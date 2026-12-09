@@ -1,19 +1,16 @@
 // Pure text-reordering helpers for ontology groups. The view owns dragging and command dispatch; the core
 // validates and applies the resulting TextItemDto move.
 
-import type { TextItemDto } from "../api/bindings";
+import type { Reorder, TextItemDto } from "../api/bindings";
 import type { Order } from "./menus";
 import type { Entry, VGroup } from "./model";
 
 /** The groups whose rows move in the text: ontology annotations, direct imports, prefixes, general class axioms. */
 export const ORDERED_GROUPS = new Set(["header.annotations", "imports.direct", "prefixes", "gca"]);
 
-/** Formats whose text keeps an order of its own. */
-const KEEPS_ORDER = new Set(["Turtle", "RDF/XML"]);
-
-/** Why rows of a document in `format` do not move; `null` if they do. */
-export function reorderReason(format: string): string | null {
-  return KEEPS_ORDER.has(format) ? null : `Reordering Needs Turtle or RDF/XML: ${format} Writes in Canonical Order`;
+/** Why rows do not move, as the core says it of the document; `null` if they do. */
+export function reorderReason(reorder: Reorder): string | null {
+  return reorder.type === "Keeps" ? null : `Reordering Needs Turtle or RDF/XML: ${reorder.format} Writes in Canonical Order`;
 }
 
 /** What the core calls the row of `entry`; `null` for rows that do not move (built-in prefixes, other kinds). */
@@ -41,13 +38,13 @@ function movable(group: VGroup): { index: number; item: TextItemDto }[] {
 }
 
 /** Whether the row `index` of `group` can move up or down; `null` if the group does not move or the document cannot
- *  change. `reason`: why not in this format. */
-export function orderOf(group: VGroup, index: number, format: string, editable: boolean): Order | null {
+ *  change. `reason`: why not in the format of the document. */
+export function orderOf(group: VGroup, index: number, reorder: Reorder, editable: boolean): Order | null {
   if (!ORDERED_GROUPS.has(group.id) || !editable) return null;
   const rows = movable(group);
   const at = rows.findIndex((r) => r.index === index);
   if (at < 0) return null;
-  const reason = reorderReason(format);
+  const reason = reorderReason(reorder);
   if (reason !== null) return { up: false, down: false, reason };
   return { up: at > 0, down: at < rows.length - 1, reason: null };
 }

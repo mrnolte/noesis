@@ -2359,6 +2359,8 @@ export type OntologyPatch = {
 	doc: DocRef,
 	/**  The format of its file. */
 	format: string,
+	/**  Whether its rows move in its text. */
+	reorder: Reorder,
 	/**  The ontology IRI. */
 	ontology_iri: string | null,
 	/**  The version IRI. */
@@ -2398,6 +2400,8 @@ export type OntologyView = {
 	doc: DocRef,
 	/**  The format of its file, e.g. „Turtle“. */
 	format: string,
+	/**  Whether its rows move in its text. */
+	reorder: Reorder,
 	/**  Ontology IRI, version IRI, annotations, figures. */
 	header: OntologyHeader,
 	/**  The direct imports; editable with the document. */
@@ -2843,6 +2847,15 @@ doc: DocIdDto } |
 { type: "Invalid"; 
 /**  The violations. */
 violations: ViolationDto[] };
+
+/**  Whether the rows of an ontology (annotations, imports, prefixes, general class axioms) move in its text. */
+export type Reorder = 
+/**  Its text keeps an order of its own; rows move in it. */
+{ type: "Keeps" } | 
+/**  Its format writes in canonical order; rows do not move. */
+{ type: "Canonical"; 
+/**  The name of the format, e.g. „Functional Syntax“. */
+format: string };
 
 /**  An entity to move in the hierarchy. */
 export type ReparentDto = {

@@ -42,7 +42,7 @@ pub use name::{Languages, NameDto, NameLang, NameSource, Rendering};
 pub(crate) use name::{Names, name_of};
 pub use ontology::{
     FIRST, ImportInfo, ImportRow, ImportSource, IndirectImport, LONG, MAX_PATHS, Metric,
-    OntologyHeader, OntologyView, PrefixRow, RowsView,
+    OntologyHeader, OntologyView, PrefixRow, Reorder, RowsView,
 };
 pub(crate) use ontology::{attempt, general_class_axiom_rows, view_ontology};
 pub use patch::{EntityPatch, GroupOrder, OntologyPatch, SectionOrder};

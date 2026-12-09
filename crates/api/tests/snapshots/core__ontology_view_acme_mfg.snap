@@ -2510,6 +2510,9 @@ expression: json(&view)
       "usages": 1
     }
   ],
+  "reorder": {
+    "type": "Keeps"
+  },
   "revision": 9,
   "source": {
     "catalog": {

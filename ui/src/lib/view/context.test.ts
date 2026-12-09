@@ -15,7 +15,7 @@ import { restoreLook, windowPart } from "../shell/persist.svelte";
 import { annotationColumns, PROPERTY_COLUMN, TYPE_COLUMN } from "./columns";
 import { menuEntries, type MenuAction, type MenuTarget, type RowInfo } from "./menus";
 import { arrangeOntology, TYPE_MIN } from "./model";
-import { gapAt, moveStep, moveTo, orderOf, reorderReason, textItem } from "./reorder";
+import { gapAt, moveStep, moveTo, orderOf, textItem } from "./reorder";
 import { COLUMN_MIN, columnKey, gridColumns, minWidth } from "./tables.svelte";
 import ViewTab from "./ViewTab.svelte";
 import { cleanUp, mountTest, until } from "../../test/helpers";
@@ -457,24 +457,39 @@ describe("reordering in the text", () => {
     // A step: up before the one above, down before the one after the next.
     expect(moveStep(g, 1, -1)).toEqual({ item: { type: "Prefix", name: name(1) }, before: { type: "Prefix", name: name(0) } });
     expect(moveStep(g, 0, -1)).toBeNull();
-    expect(orderOf(g, 0, "Turtle", true)).toEqual({ up: false, down: true, reason: null });
-    expect(orderOf(g, n - 1, "RDF/XML", true)).toEqual({ up: true, down: false, reason: null });
-    expect(orderOf(g, 0, "Turtle", false)).toBeNull();
+    expect(orderOf(g, 0, { type: "Keeps" }, true)).toEqual({ up: false, down: true, reason: null });
+    expect(orderOf(g, n - 1, { type: "Keeps" }, true)).toEqual({ up: true, down: false, reason: null });
+    expect(orderOf(g, 0, { type: "Keeps" }, false)).toBeNull();
   });
 
   it("no_drag_other_formats", () => {
     const g = group("Manchester Syntax");
-    const order = orderOf(g, 1, "Manchester Syntax", true);
-    expect(order).toEqual({ up: false, down: false, reason: reorderReason("Manchester Syntax") });
-    expect(order?.reason).toContain("Reordering Needs Turtle or RDF/XML");
+    const order = orderOf(g, 1, { type: "Canonical", format: "Manchester Syntax" }, true);
+    expect(order).toEqual({ up: false, down: false, reason: "Reordering Needs Turtle or RDF/XML: Manchester Syntax Writes in Canonical Order" });
     // The menu greys Move Up / Move Down out and says why.
     const entries = menuEntries({ type: "prefix", key: "p", name: "x", namespace: "http://x#", editable: true, builtIn: false, order }, () => {});
     const up = entries.find((e) => e.kind === "item" && e.label === "Move Up");
     expect(up?.kind === "item" && up.disabled).toBe(true);
     expect(up?.kind === "item" ? up.title : undefined).toBe(order?.reason);
     // Other groups and built-in prefixes do not move.
-    expect(orderOf({ ...g, id: "imports.indirect" }, 0, "Turtle", true)).toBeNull();
+    expect(orderOf({ ...g, id: "imports.indirect" }, 0, { type: "Keeps" }, true)).toBeNull();
     expect(textItem({ type: "prefix", prefix: { name: "xsd", namespace: "x", usages: 0, built_in: true } })).toBeNull();
+  });
+
+  it("grips_follow_the_cores_answer_not_the_name_of_the_format", async () => {
+    const more = ["a", "b"].map((name) => ({ name, namespace: `http://example.org/${name}#`, usages: 0, built_in: false }));
+    const grips = () =>
+      [...document.querySelectorAll<HTMLElement>(".cell")].filter((c) => c.querySelector('.tr[data-table="prefixes"]') && c.querySelector(".rgrip")).length;
+    for (const [format, reorder, moves] of [
+      ["Functional Syntax", { type: "Keeps" }, true],
+      ["Turtle", { type: "Canonical", format: "OWL/XML" }, false],
+    ] as const) {
+      document.body.innerHTML = "";
+      const view = mfgView();
+      await mountMfg({ ...view, format, reorder, prefixes: [...view.prefixes, ...more] });
+      await until(() => document.querySelector('.tr[data-table="prefixes"]') !== null);
+      expect(grips() > 0).toBe(moves);
+    }
   });
 
   it("move_keyboard_sends_move", async () => {

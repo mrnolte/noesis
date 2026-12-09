@@ -33,6 +33,8 @@ pub struct OntologyView {
     pub doc: DocRef,
     /// The format of its file, e.g. „Turtle“.
     pub format: String,
+    /// Whether its rows move in its text.
+    pub reorder: Reorder,
     /// Ontology IRI, version IRI, annotations, figures.
     pub header: OntologyHeader,
     /// The direct imports; editable with the document.
@@ -150,6 +152,31 @@ pub struct ImportInfo {
     pub reason: Option<String>,
     /// How many entities the imported document declares that this document uses; `None` while it is not loaded.
     pub referenced: Option<usize>,
+}
+
+/// Whether the rows of an ontology (annotations, imports, prefixes, general class axioms) move in its text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "type")]
+pub enum Reorder {
+    /// Its text keeps an order of its own; rows move in it.
+    Keeps,
+    /// Its format writes in canonical order; rows do not move.
+    Canonical {
+        /// The name of the format, e.g. „Functional Syntax“.
+        format: String,
+    },
+}
+
+impl Reorder {
+    /// Whether rows of a document in `format` move, as [`syntax::reorder`] says.
+    pub(crate) fn of(format: model::Format) -> Reorder {
+        match syntax::reorder(format) {
+            Ok(()) => Reorder::Keeps,
+            Err(no) => Reorder::Canonical {
+                format: no.format.name().to_owned(),
+            },
+        }
+    }
 }
 
 /// How an import resolved while loading.
@@ -282,7 +309,7 @@ pub(crate) fn view_ontology(
     // Turtle and RDF/XML show the text's order; items it does not place keep the order above.
     let ordered = sources
         .get(doc)
-        .filter(|source| syntax::keeps_order(source));
+        .filter(|source| syntax::reorder_text(source).is_ok());
     if let Some(source) = &ordered {
         annotations.sort_by_cached_key(|(_, row)| {
             syntax::position(source, AxiomId::from(row.id).key).unwrap_or((usize::MAX, usize::MAX))
@@ -382,6 +409,7 @@ pub(crate) fn view_ontology(
         revision: snapshot.revision().into(),
         doc: DocRef::of(state, document),
         format: document.format().name().to_owned(),
+        reorder: Reorder::of(document.format()),
         header: OntologyHeader {
             ontology_iri,
             version_iri,

@@ -171,7 +171,7 @@ fn gca_text_order_on_chebi_within_limits() {
         .unwrap_or_else(|| panic!("no document"));
     let source = sources
         .get(chebi)
-        .filter(|source| syntax::keeps_order(source))
+        .filter(|source| syntax::reorder_text(source).is_ok())
         .unwrap_or_else(|| panic!("no source text that keeps the order"));
     let store = document.store();
     let gcas: Vec<model::AxiomKey> = [
@@ -253,4 +253,64 @@ fn gca_text_order_on_chebi_within_limits() {
         edited_time < sort_time,
         "view after a change {edited_time:?}, the sort alone {sort_time:?}"
     );
+}
+
+#[test]
+fn rows_move_only_where_the_text_keeps_an_order_and_the_view_says_why() {
+    use api::view::Reorder;
+    let rdf_xml = r#"<?xml version="1.0"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:owl="http://www.w3.org/2002/07/owl#">
+  <owl:Ontology rdf:about="http://example.org/x"/>
+</rdf:RDF>
+"#;
+    let cases = [
+        ("o.ttl", TURTLE, Reorder::Keeps),
+        ("x.owl", rdf_xml, Reorder::Keeps),
+        (
+            "n.nt",
+            "<http://example.org/n> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/2002/07/owl#Ontology> .\n",
+            Reorder::Keeps,
+        ),
+        (
+            "f.ofn",
+            "Ontology(<http://example.org/f>\nAnnotation(<http://www.w3.org/2000/01/rdf-schema#label> \"B\")\nAnnotation(<http://www.w3.org/2000/01/rdf-schema#label> \"A\")\n)\n",
+            Reorder::Canonical {
+                format: "Functional Syntax".to_owned(),
+            },
+        ),
+    ];
+    for (file, text, reorder) in cases {
+        let dir = folder();
+        fs::write(dir.path.join(file), text).unwrap_or_else(|e| panic!("{e}"));
+        let project = open(&dir.path);
+        let id = doc(&project, file);
+        let v = view(&project, id);
+        assert_eq!(v.reorder, reorder, "{file}");
+        let patch = project
+            .core
+            .view_ontology_patch(id, &[])
+            .unwrap_or_else(|e| panic!("patch: {e}"));
+        assert_eq!(patch.reorder, reorder, "{file}");
+        if let Reorder::Canonical { format } = &reorder {
+            let [first, second, ..] = &v.header.annotations[..] else {
+                panic!("two annotations in {file}")
+            };
+            let err = project
+                .core
+                .move_in_text(
+                    id,
+                    &TextItemDto::Component { id: second.id },
+                    Some(&TextItemDto::Component { id: first.id }),
+                    v.revision,
+                )
+                .err()
+                .unwrap_or_else(|| panic!("{file} moved"));
+            assert!(
+                err.to_string().contains(&format!(
+                    "reordering needs Turtle or RDF/XML: {format} writes in canonical order"
+                )),
+                "{err}"
+            );
+        }
+    }
 }

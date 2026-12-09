@@ -17,6 +17,7 @@ import type {
   OntologyPatch,
   OntologyView,
   PrefixRow,
+  Reorder,
   Row,
 } from "../api/bindings";
 import { kindLabel } from "../kinds";
@@ -81,8 +82,8 @@ export interface Arranged {
   partial: boolean;
   /** The rows by axiom key, for patches. Patches only add to it: a row that is gone is no longer in the order. */
   rows: Map<string, Row>;
-  /** The format of an ontology document, e.g. „Turtle“ (reordering). */
-  format?: string;
+  /** Whether the rows of an ontology document move in its text. */
+  reorder?: Reorder;
 }
 
 /** Where the name an entity shows comes from, for its tooltip: „From rdfs:label@en“, and the name it shares
@@ -463,7 +464,7 @@ export function arrangeOntology(view: OntologyView): Arranged {
     documents: view.documents,
     partial: view.partial,
     rows,
-    format: view.format,
+    reorder: view.reorder,
   };
 }
 
@@ -516,7 +517,7 @@ export function patchOntology(previous: Arranged, patch: OntologyPatch): Arrange
     documents: patch.documents,
     partial: previous.partial,
     rows,
-    format: patch.format,
+    reorder: patch.reorder,
   };
 }
 

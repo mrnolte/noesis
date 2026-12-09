@@ -367,7 +367,7 @@ pub(crate) struct GcaTextOrder {
 impl GcaTextOrder {
     /// The order of `document` in `source`, if its format keeps an order of its own.
     pub(crate) fn build(document: &Document, source: &SourceText) -> Option<GcaTextOrder> {
-        if !syntax::keeps_order(source) {
+        if syntax::reorder_text(source).is_err() {
             return None;
         }
         let mut out = GcaTextOrder {
@@ -477,7 +477,7 @@ impl DocDerived {
     /// Whether the order in the text holds for the source text of `doc` in `sources` (also when there is none to
     /// keep).
     fn text_fits(&self, sources: &Sources, doc: DocId) -> bool {
-        let source = sources.get(doc).filter(|s| syntax::keeps_order(s));
+        let source = sources.get(doc).filter(|s| syntax::reorder_text(s).is_ok());
         match (&self.text, source) {
             (Some(text), Some(source)) => text.fits(source),
             (None, None) => true,
@@ -494,7 +494,7 @@ impl DocDerived {
         old: Option<&Arc<SourceText>>,
         new: Option<&Arc<SourceText>>,
     ) {
-        let new = new.filter(|s| syntax::keeps_order(s));
+        let new = new.filter(|s| syntax::reorder_text(s).is_ok());
         let Some(mut text) = self.text.take() else {
             return;
         };

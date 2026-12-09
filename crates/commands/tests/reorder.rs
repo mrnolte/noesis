@@ -383,10 +383,12 @@ fn move_rejected_without_order() {
             Some(TextItem::Component(keys[0])),
         )],
     );
-    assert!(matches!(
+    assert_eq!(
         not_writable(rejection),
-        syntax::NotWritable::NoForm(_)
-    ));
+        syntax::NotWritable::NoOwnOrder(syntax::NoOwnOrder {
+            format: model::Format::Manchester
+        })
+    );
     // OWL/XML, Functional, OBO: no source text, written in canonical order.
     let mut writer = Writer::new();
     let parsed = ok(model::load(
