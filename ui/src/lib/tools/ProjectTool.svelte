@@ -14,7 +14,8 @@
   import { Requests } from "../async/requests";
   import { icons } from "../icons";
   import Avatar from "../shell/Avatar.svelte";
-  import { ago } from "../row/resolution";
+  import { parentOf } from "../paths";
+  import { ago } from "../time";
   import { dragToEditor } from "../shell/rowdrag";
   import type { Selection, Workspace } from "../shell/workspace.svelte";
   import Hit from "./Hit.svelte";
@@ -177,12 +178,6 @@
     if (item?.type !== "file" || item.entry.kind === "Folder") return null;
     if (item.entry.doc === null) return { target: { type: "file", path: item.entry.path }, kind: "File" };
     return { target: { type: "ontology", doc: item.entry.doc }, kind: "Ontology" };
-  }
-
-  /** The folder of the absolute `path`. */
-  function folderOf(path: string): string {
-    const at = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-    return at > 0 ? path.slice(0, at) : path;
   }
 
   function report(err: unknown) {
@@ -380,7 +375,7 @@
         <span class="kb kb-Ontology" aria-hidden="true"></span>
         <span class="tt mono ro" data-doc-id={e.doc} title={e.iri ?? e.path}>{e.name}</span>
         <span class="tpath" title={e.path}
-          >{#if item.web}{e.fetched !== null ? `Cached ${ago(e.fetched)}` : ""}{:else}{folderOf(e.path)}{#if e.via}{" "}· via {e.via}{/if}{/if}</span
+          >{#if item.web}{e.fetched !== null ? `Cached ${ago(e.fetched)}` : ""}{:else}{parentOf(e.path)}{#if e.via}{" "}· via {e.via}{/if}{/if}</span
         >
         {#if item.web && e.iri && e.fetched !== null}
           {@const iri = e.iri}

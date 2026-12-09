@@ -3,6 +3,7 @@
 -->
 <script lang="ts">
   import type { RichText } from "../api/bindings";
+  import { fileName } from "../paths";
 
   let { text }: { text: RichText } = $props();
 
@@ -10,9 +11,6 @@
   function short(iri: string): string {
     const trimmed = iri.replace(/[#/]+$/, "");
     return trimmed.split(/[#/]/).pop() || iri;
-  }
-  function base(path: string): string {
-    return path.replace(/\\/g, "/").split("/").pop() ?? path;
   }
 </script>
 
@@ -22,7 +20,7 @@
         data-ref={segment.value}
         title={segment.value}>{short(segment.value)}</span
       >{:else if segment.type === "Ontology"}<span class="ref k-Iri" data-href={segment.value} title={segment.value}>{segment.value}</span
-      >{:else if segment.type === "File"}<span class="ref file" data-file={segment.value} title={segment.value}>{base(segment.value)}</span
+      >{:else if segment.type === "File"}<span class="ref file" data-file={segment.value} title={segment.value}>{fileName(segment.value)}</span
       >{:else}<code>{segment.value}</code>{/if}{/each}</span
 >
 

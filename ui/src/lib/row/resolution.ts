@@ -3,15 +3,7 @@
 // it resolved (`ImportSource`); this only words it.
 
 import type { ImportSource } from "../api/bindings";
-
-/** How long ago `ms` (since 1970) was, short: „5 min Ago“, „3 h Ago“, „2 d Ago“. */
-export function ago(ms: number): string {
-  const minutes = Math.max(0, Math.round((Date.now() - ms) / 60_000));
-  if (minutes < 60) return `${minutes} min Ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 48) return `${hours} h Ago`;
-  return `${Math.round(hours / 24)} d Ago`;
-}
+import { ago } from "../time";
 
 /** The column „Source“ of the imports, in one word. */
 export function sourceName(source: ImportSource): string {
@@ -38,11 +30,6 @@ export interface Origin {
   catalog: string | null;
   file: string | null;
   reason: string | null;
-}
-
-/** The file name of `path`. */
-export function fileName(path: string): string {
-  return path.split(/[\\/]/).pop() ?? path;
 }
 
 /**

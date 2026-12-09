@@ -186,6 +186,7 @@ describe("text tab", () => {
     expect(folderOf("n.md")).toBe("");
     expect(folderOf("C:/elsewhere/far.md")).toBeNull();
     expect(folderOf("/elsewhere/far.md")).toBeNull();
+    expect(folderOf("x:notes.md")).toBe("");
     // Reopen Closed Tab skips a file that is gone.
     ws.closeTab(ws.tabs.find((t) => t.key === "file:docs/m.md")?.id ?? "");
     await ws.openFile("far.md");

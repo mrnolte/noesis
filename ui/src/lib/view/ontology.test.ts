@@ -299,7 +299,7 @@ describe("ontology view polish", () => {
     pill?.click();
     await until(() => calls.links.length === 1);
     expect(calls.links).toEqual(["https://example.org/web"]);
-    expect(rows[1].querySelector(".from .cached")?.textContent).toBe("Cached 3 d Ago");
+    expect(rows[1].querySelector(".from .cached")?.textContent).toBe("Cached 3 Days Ago");
     expect(rows[1].querySelector(".from .mono")).toBeNull();
     expect(rows[1].querySelector('button[aria-label="Refresh https://example.org/web"]')).not.toBeNull();
     // A file in monospace; an unresolved import without a catalog entry is no link, its reason in the text font.

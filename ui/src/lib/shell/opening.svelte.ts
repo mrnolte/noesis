@@ -3,7 +3,7 @@
 
 import { commands, type StartupInfo, type WelcomeAfter, type WindowOrigin } from "../api/bindings";
 import { call } from "../api/core";
-import { projectName } from "./recent";
+import { fileName } from "../paths";
 import type { OpenOutcome, Workspace } from "./workspace.svelte";
 
 /** The answer to „This Window / New Window“. */
@@ -45,7 +45,7 @@ export class Opening {
   }
 
   /** Asks „This Window / New Window“ for a dialog choice or recent project. */
-  async pick(path: string, name = projectName(path)) {
+  async pick(path: string, name = fileName(path)) {
     // The native side knows what the same place is; the UI does not compare paths.
     if (this.ws.project !== null) {
       try {

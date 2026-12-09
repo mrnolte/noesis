@@ -12,6 +12,7 @@ import {
 import { call } from "../api/core";
 import { dragging, type Point } from "../drag/drag.svelte";
 import { icons } from "../icons";
+import { fileName, parentOf } from "../paths";
 import type { ProjectSession } from "./session.svelte";
 import type { TabDrop } from "./tabdrop";
 import type { TabTarget, Workspace } from "./workspace.svelte";
@@ -52,12 +53,6 @@ export function folderUnder(element: Element | null): string | null {
   if (!file) return "";
   const path = file.dataset.file ?? "";
   return file.dataset.kind === "Folder" ? path : parentOf(path);
-}
-
-/** The folder of `path` (relative with `/`). */
-function parentOf(path: string): string {
-  const at = path.lastIndexOf("/");
-  return at < 0 ? "" : path.slice(0, at);
 }
 
 /** „Copy into Project / Open as Project“ for ontologies and catalogs from outside. */
@@ -105,7 +100,7 @@ export class FileDrops {
 
   /** Files came over the window (`paths`, absolute). */
   enter(paths: string[], point: Point) {
-    this.names = paths.map((p) => p.split(/[\\/]/).pop() ?? p);
+    this.names = paths.map(fileName);
     this.over(point);
   }
 
@@ -191,10 +186,9 @@ export class FileDrops {
       policies.set(name, answer.policy);
       if (answer.all) all = answer.policy;
     }
-    const name = (path: string) => path.split(/[\\/]/).pop() ?? path;
     const added = await call(
       commands.addFiles(
-        sources.map((path) => ({ path, policy: policies.get(name(path)) ?? "KeepBoth" })),
+        sources.map((path) => ({ path, policy: policies.get(fileName(path)) ?? "KeepBoth" })),
         folder,
       ),
     );
@@ -206,7 +200,7 @@ export class FileDrops {
         Unreadable: "Unreadable",
         TargetExists: "Already There",
       };
-      const list = skipped.map((s) => `${name(s.path)} (${why[s.reason]})`).join(", ");
+      const list = skipped.map((s) => `${fileName(s.path)} (${why[s.reason]})`).join(", ");
       this.ws.notify({ kind: "warning", text: `Not Copied: ${list}` });
     }
     return added;

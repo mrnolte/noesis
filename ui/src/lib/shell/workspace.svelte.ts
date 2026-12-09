@@ -33,7 +33,8 @@ import { plain } from "../problems/quickfix";
 import type { Reveal } from "../problems/navigate";
 import type { Saving, SourceLeaveAction } from "./saving.svelte";
 import type { MissingDeclarations } from "./declarations.svelte";
-import { fileName, type TextBuffers } from "../text/textbuffers.svelte";
+import { fileName, isAbsolute, partsOf, stemOf } from "../paths";
+import type { TextBuffers } from "../text/textbuffers.svelte";
 import { ProjectSession, type SourceInput } from "./session.svelte";
 
 /** Where „New Entity“ was asked for: a kind to choose, a fixed kind, or a fixed kind
@@ -908,7 +909,7 @@ export class Workspace {
 
   /** The short name of `doc` as its tags show it, told apart from every other document of the project: `bfo (bfo-core)` beside `bfo (bfo-2020)`. */
   ontologyName(doc: number): string {
-    return this.documents.get(doc)?.name ?? uniqueNames(this.nameEntries(this.documents)).get(doc) ?? this.fileName(doc).replace(/\.[^.]+$/, "");
+    return this.documents.get(doc)?.name ?? uniqueNames(this.nameEntries(this.documents)).get(doc) ?? stemOf(this.fileName(doc));
   }
 
   /** The names of all documents of the project and of `docs`: the name views gave last, else the project's. */
@@ -922,7 +923,7 @@ export class Workspace {
   /** The file name of `doc`, for dialogs. */
   fileName(doc: number): string {
     const path = this.infos().find((d) => d.id === doc)?.path ?? this.documents.get(doc)?.path;
-    return path?.split(/[\\/]/).pop() ?? this.documents.get(doc)?.name ?? `Document ${doc}`;
+    return (path === undefined ? undefined : fileName(path)) ?? this.documents.get(doc)?.name ?? `Document ${doc}`;
   }
 
   /** Whether the project of this window may close: every window of it agreed (saved, or its changes may go). The app
@@ -1188,7 +1189,7 @@ export class Workspace {
         title ??
         doc?.name ??
         (target.type === "ontology"
-          ? (info?.path.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") ?? "Ontology")
+          ? (info === undefined ? "Ontology" : stemOf(info.path))
           : target.type === "file"
             ? fileName(target.path)
             : target.iri.split(/[#/]/).pop() || target.iri),
@@ -1883,7 +1884,7 @@ export class Workspace {
   /** The absolute path of `path` (relative to the project folder, or absolute), with the separator of the folder. */
   absolute(path: string): string {
     const root = this.project?.root;
-    if (!root || /^([a-zA-Z]:)?[\\/]/.test(path)) return path;
+    if (!root || isAbsolute(path)) return path;
     const sep = root.includes("\\") ? "\\" : "/";
     return `${root.replace(/[\\/]$/, "")}${sep}${path.split("/").join(sep)}`;
   }
@@ -2068,11 +2069,6 @@ export class Workspace {
   }
 }
 
-/** The file name of `path` without its extension. */
-function stemOf(path: string): string {
-  return path.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") ?? path;
-}
-
 /** `entries` named so that no two are alike: a name shared by several gets the file name
  *  after it (`bfo (bfo-core)`); file names alike too get as many of their folders as tell them apart
  *  (`time (cache-1/content)`, `content (a/common/content)`), at most the whole path. */
@@ -2088,7 +2084,7 @@ export function uniqueNames(entries: Map<number, { name: string; path: string }>
     // The folders and the file's stem, the stem last.
     const segments = ids.map((id) => {
       const path = entries.get(id)?.path ?? "";
-      return [...path.split(/[\\/]/).filter(Boolean).slice(0, -1), stemOf(path)];
+      return [...partsOf(path).slice(0, -1), stemOf(path)];
     });
     ids.forEach((id, i) => {
       const own = segments[i];

@@ -1,7 +1,8 @@
 <!-- Core-supplied ontology origin with catalog/file references and full-path copying. The ontology view disables its own file link; displayed paths are project-relative when possible. -->
 <script lang="ts">
   import { icons } from "../icons";
-  import { fileName, type Origin } from "./resolution";
+  import { fileName } from "../paths";
+  import type { Origin } from "./resolution";
   import { shownPath } from "./root.svelte";
 
   let { origin, compact = false, fileLink = true }: { origin: Origin; compact?: boolean; fileLink?: boolean } = $props();

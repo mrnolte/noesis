@@ -8,7 +8,7 @@
   import NewEntity from "./NewEntity.svelte";
   import NewFile from "./NewFile.svelte";
   import OntologyChooser from "./OntologyChooser.svelte";
-  import { projectName } from "./recent";
+  import { fileName } from "../paths";
   import RenameProject from "./RenameProject.svelte";
   import type { Workspace } from "./workspace.svelte";
 
@@ -36,6 +36,6 @@
   {:else if request.type === "moveAxioms"}
     <MoveAxioms {ws} ids={request.value.ids} to={request.value.to} onclose={close} />
   {:else if request.type === "renameProject"}
-    <RenameProject name={ws.project.name} folder={projectName(ws.project.root)} onrename={(name) => ws.rename(name)} onclose={close} />
+    <RenameProject name={ws.project.name} folder={fileName(ws.project.root)} onrename={(name) => ws.rename(name)} onclose={close} />
   {/if}
 {/if}
