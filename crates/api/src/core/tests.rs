@@ -329,6 +329,13 @@ fn show_nothing_early(core: &Core, other: bool) {
     core.show_early(&state, key, DiagnosticIndex::new(Vec::new(), &state.root));
 }
 
+/// `shown` lists the problems of the whole result `whole`, with their places in the texts. Not the same index:
+/// language findings that come late put the same problems into a new one.
+fn assert_shows(shown: &DiagnosticIndex, whole: &DiagnosticIndex) {
+    assert!(shown.positioned());
+    assert_eq!(shown.stand(), whole.stand());
+}
+
 #[test]
 fn the_whole_problems_take_the_place_of_the_early_ones() {
     let (dir, root) = folder(&[("a.ttl", A_TTL)]);
@@ -346,8 +353,73 @@ fn the_whole_problems_take_the_place_of_the_early_ones() {
         .diagnostic_index_soon()
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(!partial);
-    assert!(Arc::ptr_eq(&shown, &whole));
+    assert_shows(&shown, &whole);
     drop(dir);
+}
+
+#[test]
+fn a_second_caller_during_a_build_of_the_problems_takes_its_result() {
+    let (_dir, root) = folder(&[("a.ttl", A_TTL)]);
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    core.open_project(&root, &options(&root))
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    let session = Arc::clone(&core.project().unwrap_or_else(|e| panic!("{e}")).session);
+    let call = |core: &Core| {
+        let core = core.clone();
+        thread::spawn(move || core.diagnostic_index().map(|_| ()))
+    };
+    let building = tasks::pause::hold("diagnostic_index.building");
+    let first = call(&core);
+    assert!(building.reached(GUARD));
+    // The second caller has found nothing built when the first one is still at it.
+    let missed = tasks::pause::hold("diagnostic_index.missed");
+    let second = call(&core);
+    assert!(missed.reached(GUARD));
+    missed.release();
+    building.release();
+    for caller in [first, second] {
+        let built = caller.join().unwrap_or_else(|_| panic!("joins"));
+        assert!(built.is_ok(), "{built:?}");
+    }
+    assert_eq!(session.index_builds.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_second_request_during_a_build_of_a_scoped_entity_index_takes_its_result() {
+    let (_dir, root) = folder(&[("a.ttl", A_TTL)]);
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    core.open_project(&root, &options(&root))
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    let state = core.project().unwrap_or_else(|e| panic!("{e}"));
+    let doc = state.documents[0].id;
+    let session = Arc::clone(&state.session);
+    let call = |core: &Core| {
+        let core = core.clone();
+        thread::spawn(move || {
+            let scope = EntityScope {
+                mode: ScopeMode::Current,
+                current: Some(doc.into()),
+                chosen: Vec::new(),
+            };
+            core.entity_kinds_in(&scope).map(|_| ())
+        })
+    };
+    let building = tasks::pause::hold("scoped_index.building");
+    let first = call(&core);
+    assert!(building.reached(GUARD));
+    // The second request has found nothing built when the first one is still at it.
+    let missed = tasks::pause::hold("scoped_index.missed");
+    let second = call(&core);
+    assert!(missed.reached(GUARD));
+    missed.release();
+    building.release();
+    for caller in [first, second] {
+        let built = caller.join().unwrap_or_else(|_| panic!("joins"));
+        assert!(built.is_ok(), "{built:?}");
+    }
+    assert_eq!(session.entities.scoped_builds.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -360,7 +432,7 @@ fn an_early_result_after_the_whole_one_is_not_kept() {
             .diagnostic_index_soon()
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(!partial);
-        assert!(Arc::ptr_eq(&shown, &whole));
+        assert_shows(&shown, &whole);
     }
 }
 
