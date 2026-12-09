@@ -1,6 +1,7 @@
 // The dialogs of a window answer the request they were opened for: a late answer neither closes a newer request
 // nor reads what replaced it, and what it does to the project needs the project to be still open.
 
+import { shownAt } from "../fixtures";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { createRawSnippet, flushSync } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -44,7 +45,7 @@ function workspace(): Workspace {
     has_settings: false,
     revision: 4,
     current: 1,
-    documents: [1, 2].map((id) => ({ id, path: `/p/${id}.ttl`, key: `${id}.ttl`, name: `${id}`, format: "Turtle", origin: { type: "Project" as const } })),
+    documents: [1, 2].map((id) => ({ id, path: shownAt(`/p/${id}.ttl`), key: `${id}.ttl`, name: `${id}`, format: "Turtle", origin: { type: "Project" as const } })),
   };
   w.current = 1;
   w.revision = 4;

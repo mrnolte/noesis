@@ -65,7 +65,9 @@ use crate::event::{
 use crate::files::{
     self, AddPlan, AddSource, AddedFile, FileList, FileMatches, FileText, InspectedPaths,
 };
-use crate::project::{self, CloseOptions, DocumentInfo, OpenOptions, Pending, ProjectState};
+use crate::project::{
+    self, CloseOptions, DocumentInfo, DocumentRecord, OpenOptions, Pending, ProjectState,
+};
 use crate::reload::{self, ReloadOptions, ReloadReport, Work};
 use crate::save::{
     AutoSave, Choices, Hold, MergeReport, MergedDocument, OwnWrites, SaveErrorCode, SaveErrorDto,
@@ -303,7 +305,7 @@ enum Request {
         /// The file of the document that becomes the current ontology.
         current: Option<Utf8PathBuf>,
         label: String,
-        reply: Sender<(Vec<DocumentInfo>, Revision, Vec<Pending>)>,
+        reply: Sender<(Vec<DocumentRecord>, Revision, Vec<Pending>)>,
     },
     /// The source text of a pending document, mapped on its snapshot `version`; the reply says whether
     /// the writer took it.
@@ -401,18 +403,28 @@ impl Broadcast {
 /// folder `root`: the UI tells every document apart by name, also those no view named yet (a web import's file is
 /// called `content`).
 fn described(
-    mut documents: Vec<DocumentInfo>,
-    root: &Utf8Path,
+    documents: &[DocumentRecord],
+    state: &ProjectState,
     snapshot: &model::Snapshot,
 ) -> Vec<DocumentInfo> {
-    for info in &mut documents {
-        info.key = settings::FileKey::of(root, &info.path).to_string();
-        if let Some(document) = snapshot.document(info.id) {
-            info.name = crate::view::document_name(document);
-            info.format = document.format().name().to_owned();
-        }
-    }
     documents
+        .iter()
+        .map(|record| {
+            let document = snapshot.document(record.id);
+            DocumentInfo {
+                id: record.id,
+                path: state.shown(&record.path),
+                key: settings::FileKey::of(&state.root, &record.path).to_string(),
+                origin: record.origin.clone(),
+                name: document
+                    .map(|document| crate::view::document_name(document))
+                    .unwrap_or_default(),
+                format: document
+                    .map(|document| document.format().name().to_owned())
+                    .unwrap_or_default(),
+            }
+        })
+        .collect()
 }
 
 impl Core {

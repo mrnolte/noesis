@@ -2,7 +2,6 @@
 // documents for tags. Views live in their tabs; this only routes events and opens tabs. No ontology logic.
 
 import type { TreeSnapshot } from "../tools/tree.svelte";
-import { projectRoot } from "../row/root.svelte";
 import {
   commands,
   events,
@@ -33,7 +32,7 @@ import { plain } from "../problems/quickfix";
 import type { Reveal } from "../problems/navigate";
 import type { Saving, SourceLeaveAction } from "./saving.svelte";
 import type { MissingDeclarations } from "./declarations.svelte";
-import { fileName, isAbsolute, partsOf, stemOf } from "../paths";
+import { fileName, isAbsolute, partsOf, shownText, stemOf } from "../paths";
 import type { TextBuffers } from "../text/textbuffers.svelte";
 import { ProjectSession, type SourceInput } from "./session.svelte";
 
@@ -216,7 +215,6 @@ export class Workspace {
   }
   set project(info: ProjectInfo | null) {
     this.session.project = info;
-    projectRoot.root = info?.root ?? null;
   }
   get tabs(): Tab[] {
     return this.session.tabs;
@@ -822,7 +820,7 @@ export class Workspace {
 
   /** Ontologies moved on disk: the settings entries that name them followed, with „Undo“, or could not. */
   followed(event: EntriesFollowed) {
-    const shown = event.moves.slice(0, 3).map((m) => `${m.from} → ${m.to}`);
+    const shown = event.moves.slice(0, 3).map((m) => `${shownText(m.from)} → ${shownText(m.to)}`);
     if (event.moves.length > 3) shown.push(`${event.moves.length - 3} More`);
     const moves = shown.join(", ");
     const files = event.moves.length === 1 ? "File" : "Files";
@@ -915,14 +913,14 @@ export class Workspace {
   /** The names of all documents of the project and of `docs`: the name views gave last, else the project's. */
   private nameEntries(docs: Map<number, DocRef>): Map<number, { name: string; path: string }> {
     const entries = new Map<number, { name: string; path: string }>();
-    for (const info of this.infos()) entries.set(info.id, { name: this.session.rawNames.get(info.id) ?? (info.name || stemOf(info.path)), path: info.path });
-    for (const [id, doc] of docs) entries.set(id, { name: this.session.rawNames.get(id) ?? doc.name, path: doc.path });
+    for (const info of this.infos()) entries.set(info.id, { name: this.session.rawNames.get(info.id) ?? (info.name || stemOf(info.path.path)), path: info.path.path });
+    for (const [id, doc] of docs) entries.set(id, { name: this.session.rawNames.get(id) ?? doc.name, path: doc.path.path });
     return entries;
   }
 
   /** The file name of `doc`, for dialogs. */
   fileName(doc: number): string {
-    const path = this.infos().find((d) => d.id === doc)?.path ?? this.documents.get(doc)?.path;
+    const path = this.infos().find((d) => d.id === doc)?.path.path ?? this.documents.get(doc)?.path.path;
     return (path === undefined ? undefined : fileName(path)) ?? this.documents.get(doc)?.name ?? `Document ${doc}`;
   }
 
@@ -1018,7 +1016,6 @@ export class Workspace {
     const ended = this.session;
     this.session = new ProjectSession(this);
     this.session.undoState = { revision: this.revision, undo: null, redo: null, undo_len: 0, redo_len: 0 };
-    projectRoot.root = null;
     ended.end();
     this.notifications.dismissAll("info");
     this.notifications.dismissAll("warning");
@@ -1088,7 +1085,7 @@ export class Workspace {
       if (
         !old ||
         this.session.rawNames.get(doc.id) !== doc.name ||
-        old.path !== doc.path ||
+        old.path.path !== doc.path.path ||
         old.dirty !== doc.dirty ||
         old.editable !== doc.editable
       ) {
@@ -1189,7 +1186,7 @@ export class Workspace {
         title ??
         doc?.name ??
         (target.type === "ontology"
-          ? (info === undefined ? "Ontology" : stemOf(info.path))
+          ? (info === undefined ? "Ontology" : stemOf(info.path.path))
           : target.type === "file"
             ? fileName(target.path)
             : target.iri.split(/[#/]/).pop() || target.iri),
@@ -1873,7 +1870,7 @@ export class Workspace {
   async copyPath(id: string) {
     const target = this.tab(id)?.target;
     if (target?.type !== "ontology" && target?.type !== "file") return;
-    const path = target.type === "file" ? this.absolute(target.path) : (this.infos().find((d) => d.id === target.doc)?.path ?? this.documents.get(target.doc)?.path);
+    const path = target.type === "file" ? this.absolute(target.path) : (this.infos().find((d) => d.id === target.doc)?.path.path ?? this.documents.get(target.doc)?.path.path);
     try {
       if (path) await navigator.clipboard.writeText(path);
     } catch (err) {
@@ -1982,7 +1979,7 @@ export class Workspace {
     const docs = new Set([...this.inputs].filter((input) => input.holdsUntaken()).map((input) => input.doc));
     return this.infos()
       .filter((d) => docs.has(d.id))
-      .map((d) => d.path);
+      .map((d) => d.path.path);
   }
 
   /** When the core saves by itself: the text tabs follow it. */

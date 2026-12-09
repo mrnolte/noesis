@@ -44,7 +44,7 @@ fn doc(open: &Open, file: &str) -> DocId {
     open.info
         .documents
         .iter()
-        .find(|d| d.path.file_name() == Some(file))
+        .find(|d| d.path.path().file_name() == Some(file))
         .map(|d| d.id)
         .unwrap_or_else(|| panic!("{file} not loaded: {:?}", open.info.documents))
 }
@@ -390,12 +390,13 @@ fn import_info_catalog_of_unresolved() {
             .map(|i| i.source.clone())
             .unwrap_or_else(|| panic!("{iri}: {imports:#?}"))
     };
-    assert_eq!(
-        source("http://example.org/missing"),
-        ImportSource::Unresolved {
-            catalog: Some(catalog)
-        }
-    );
+    let ImportSource::Unresolved {
+        catalog: Some(found),
+    } = source("http://example.org/missing")
+    else {
+        panic!("a catalog names the missing file")
+    };
+    assert_eq!(found.path(), catalog);
     assert_eq!(
         source("http://example.org/nowhere"),
         ImportSource::Unresolved { catalog: None }

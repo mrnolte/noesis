@@ -52,9 +52,9 @@
   /** Where the pill of „Source“ leads: the catalog that resolved the import or holds a wrong
    *  entry for it, the address in the browser; `null` for none. */
   function sourceLink(src: ImportSource, iri: string): { title: string; open: () => void } | null {
-    if (src.type === "Catalog") return { title: `Open ${src.catalog}`, open: () => openFile(ctx.ws, src.catalog) };
+    if (src.type === "Catalog") return { title: `Open ${src.catalog.path}`, open: () => openFile(ctx.ws, src.catalog.path) };
     if (src.type === "Unresolved" && src.catalog !== null) {
-      const catalog = src.catalog;
+      const catalog = src.catalog.path;
       return { title: `Open ${catalog}: Its Entry for the IRI Points to a Missing File`, open: () => openFile(ctx.ws, catalog) };
     }
     if (src.type === "Web") return { title: `Open ${iri} in the Browser`, open: () => void call(commands.openLink(iri)).catch((err) => ctx.ws.report(err)) };
@@ -80,7 +80,7 @@
   /** The tooltip of „Resolved From“: why it did not resolve, else the full path of the file (and when it was cached). */
   function resolvedTitle(info: ImportInfo, src: ImportSource): string {
     if (info.reason !== null) return info.reason;
-    const file = "file" in src ? src.file : info.path;
+    const file = "file" in src ? src.file.path : info.path;
     if (file === null) return "";
     return info.cached_ms !== null ? `${file}
 Cached ${ago(info.cached_ms)}` : file;

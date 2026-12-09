@@ -277,7 +277,7 @@ pub(crate) fn view_reference(
         name: tokens::short_name(iri_text, &name_prefixes),
         shown: name_of(snapshot, iri_text, &state.names, &name_prefixes),
         kinds: kinds.into_iter().map(EntityKindDto::from).collect(),
-        declared_in: declared_in.map(|d| DocRef::of(d)),
+        declared_in: declared_in.map(|d| DocRef::of(state, d)),
         editable,
         imported_from,
         deprecated,
@@ -411,7 +411,7 @@ pub(crate) fn view_document(
     annotations.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
     Ok(DocumentView {
         revision: snapshot.revision().into(),
-        doc: DocRef::of(document),
+        doc: DocRef::of(state, document),
         title: title(state, document),
         ontology_iri,
         version_iri,
@@ -425,6 +425,7 @@ pub(crate) fn view_document(
 
 /// The popup of the namespace `namespace` of a prefix of document `doc`.
 pub(crate) fn view_namespace(
+    state: &ProjectState,
     snapshot: &Snapshot,
     doc: DocId,
     namespace: &str,
@@ -446,7 +447,7 @@ pub(crate) fn view_namespace(
     };
     Ok(NamespaceView {
         revision: snapshot.revision().into(),
-        doc: DocRef::of(document),
+        doc: DocRef::of(state, document),
         prefixes: document
             .prefixes()
             .iter()
@@ -490,7 +491,7 @@ pub(crate) fn view_import_paths(
     };
     let found = match imports.of(doc).into_iter().find(|e| e.iri == iri) {
         Some(edge) => Some((
-            source(edge.resolution),
+            source(state, edge.resolution),
             import_info(state, snapshot, document, &edge),
             edge.target,
             vec![vec![edge.iri.clone()]],
@@ -516,7 +517,7 @@ pub(crate) fn view_import_paths(
         iri: iri.to_owned(),
         doc: target
             .and_then(|t| snapshot.document(t))
-            .map(|d| DocRef::of(d)),
+            .map(|d| DocRef::of(state, d)),
         source,
         info,
         paths: paths

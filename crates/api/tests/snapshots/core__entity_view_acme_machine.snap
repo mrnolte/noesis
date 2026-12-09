@@ -9,21 +9,30 @@ expression: json(&view)
       "editable": true,
       "id": 2,
       "name": "mfg-de",
-      "path": "<corpus>/acme-mfg/ontologies/mfg-de.ttl"
+      "path": {
+        "path": "<corpus>/acme-mfg/ontologies/mfg-de.ttl",
+        "relative": "ontologies/mfg-de.ttl"
+      }
     },
     {
       "dirty": false,
       "editable": true,
       "id": 3,
       "name": "mfg",
-      "path": "<corpus>/acme-mfg/ontologies/mfg.ttl"
+      "path": {
+        "path": "<corpus>/acme-mfg/ontologies/mfg.ttl",
+        "relative": "ontologies/mfg.ttl"
+      }
     },
     {
       "dirty": false,
       "editable": true,
       "id": 0,
       "name": "bfo",
-      "path": "<corpus>/acme-mfg/imports/bfo-2020.owl"
+      "path": {
+        "path": "<corpus>/acme-mfg/imports/bfo-2020.owl",
+        "relative": "imports/bfo-2020.owl"
+      }
     }
   ],
   "editable": true,

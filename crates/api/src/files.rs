@@ -85,7 +85,7 @@ pub enum FileTarget {
 /// The document of `documents` at the place `path`, else the path of the text tab of `path`.
 pub(crate) fn target(
     root: &Utf8Path,
-    documents: &[crate::project::DocumentInfo],
+    documents: &[crate::project::DocumentRecord],
     path: &Utf8Path,
 ) -> FileTarget {
     let path = root.join(path);
@@ -280,7 +280,7 @@ pub struct ExternalEntry {
     pub doc: DocIdDto,
     /// The ontology IRI; for a web import the IRI after redirects.
     pub iri: Option<String>,
-    /// The catalog it was found through, relative to the project folder with `/` (absolute outside it).
+    /// The catalog it was found through, as [`ShownPath::text`](crate::paths::ShownPath::text) shows it.
     pub via: Option<String>,
     /// When a web import was fetched, in milliseconds since the Unix epoch.
     pub fetched: Option<u64>,
@@ -332,7 +332,7 @@ pub(crate) fn external(state: &ProjectState, snapshot: &Snapshot) -> ExternalFil
                 iri: ontology_iri,
                 via: import.and_then(|i| match &i.resolution {
                     resolver::Resolution::Catalog { catalog, .. } => {
-                        Some(relative(&state.root, catalog))
+                        Some(state.shown(catalog).text().to_owned())
                     }
                     _ => None,
                 }),
@@ -582,7 +582,10 @@ pub(crate) fn inspect(
             let relative = if state.single_file {
                 None
             } else {
-                crate::paths::below(&state.root, &path).filter(|rel| !rel.is_empty())
+                crate::paths::ShownPath::new(&state.root, &path)
+                    .relative()
+                    .filter(|rel| !rel.is_empty())
+                    .map(str::to_owned)
             };
             PathInfo {
                 path: given.clone(),

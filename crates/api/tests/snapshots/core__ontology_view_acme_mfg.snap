@@ -9,7 +9,10 @@ expression: json(&view)
     "editable": true,
     "id": 3,
     "name": "mfg",
-    "path": "<corpus>/acme-mfg/ontologies/mfg.ttl"
+    "path": {
+      "path": "<corpus>/acme-mfg/ontologies/mfg.ttl",
+      "relative": "ontologies/mfg.ttl"
+    }
   },
   "documents": [
     {
@@ -17,14 +20,20 @@ expression: json(&view)
       "editable": true,
       "id": 0,
       "name": "bfo",
-      "path": "<corpus>/acme-mfg/imports/bfo-2020.owl"
+      "path": {
+        "path": "<corpus>/acme-mfg/imports/bfo-2020.owl",
+        "relative": "imports/bfo-2020.owl"
+      }
     },
     {
       "dirty": false,
       "editable": true,
       "id": 3,
       "name": "mfg",
-      "path": "<corpus>/acme-mfg/ontologies/mfg.ttl"
+      "path": {
+        "path": "<corpus>/acme-mfg/ontologies/mfg.ttl",
+        "relative": "ontologies/mfg.ttl"
+      }
     }
   ],
   "format": "Turtle",
@@ -2265,8 +2274,14 @@ expression: json(&view)
         ]
       },
       "source": {
-        "catalog": "<corpus>/acme-mfg/catalog-v001.xml",
-        "file": "<corpus>/acme-mfg/imports/bfo-2020.owl",
+        "catalog": {
+          "path": "<corpus>/acme-mfg/catalog-v001.xml",
+          "relative": "catalog-v001.xml"
+        },
+        "file": {
+          "path": "<corpus>/acme-mfg/imports/bfo-2020.owl",
+          "relative": "imports/bfo-2020.owl"
+        },
         "line": 4,
         "type": "Catalog"
       }
@@ -2399,7 +2414,10 @@ expression: json(&view)
         ]
       },
       "source": {
-        "catalog": "<corpus>/acme-mfg/catalog-v001.xml",
+        "catalog": {
+          "path": "<corpus>/acme-mfg/catalog-v001.xml",
+          "relative": "catalog-v001.xml"
+        },
         "type": "Unresolved"
       }
     }
@@ -2494,8 +2512,14 @@ expression: json(&view)
   ],
   "revision": 9,
   "source": {
-    "catalog": "<corpus>/acme-mfg/catalog-v001.xml",
-    "file": "<corpus>/acme-mfg/ontologies/mfg.ttl",
+    "catalog": {
+      "path": "<corpus>/acme-mfg/catalog-v001.xml",
+      "relative": "catalog-v001.xml"
+    },
+    "file": {
+      "path": "<corpus>/acme-mfg/ontologies/mfg.ttl",
+      "relative": "ontologies/mfg.ttl"
+    },
     "line": 6,
     "type": "Catalog"
   }

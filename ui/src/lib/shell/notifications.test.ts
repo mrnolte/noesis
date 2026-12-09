@@ -1,5 +1,6 @@
 // Messages as popups at the bottom left and in the Notifications tool window, with quick fixes.
 
+import { shownAt } from "../fixtures";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -136,7 +137,7 @@ describe("notifications", () => {
     ws.project = {
       revision: 1,
       root: "/p",
-      documents: [{ id: 3, path: "/p/mfg.ttl", key: "mfg.ttl", name: "", format: "Turtle", origin: { type: "Project" } }],
+      documents: [{ id: 3, path: shownAt("/p/mfg.ttl"), key: "mfg.ttl", name: "", format: "Turtle", origin: { type: "Project" } }],
       current: 3,
       name: "p",
       has_settings: true,

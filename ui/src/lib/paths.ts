@@ -1,6 +1,13 @@
 // Shown parts of paths the core sends: absolute ones as the platform writes them, relative ones (keys in the project
 // folder) with `/`. Whether a path lies in the project is the core's answer (`ShownPath.relative`), never decided here.
 
+import type { ShownPath } from "./api/bindings";
+
+/** The text of `path`: relative to the project folder if it lies in it, else absolute. */
+export function shownText(path: ShownPath): string {
+  return path.relative ?? path.path;
+}
+
 /** The length of the root of `path`: `C:\`, `/`, `\\server\share\`; 0 for a relative path. */
 function rootLength(path: string): number {
   const unc = /^[\\/]{2}[^\\/]+[\\/][^\\/]+[\\/]?/.exec(path);

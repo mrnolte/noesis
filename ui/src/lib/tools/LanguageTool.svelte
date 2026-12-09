@@ -350,7 +350,7 @@
       (info): MenuEntry => ({
         kind: "item",
         label: ws.ontologyName(info.id),
-        title: info.path,
+        title: info.path.path,
         checked: ws.languageUi.doc === info.id ? "●" : "",
         run: () => (ws.languageUi = { ...ws.languageUi, doc: info.id }),
       }),

@@ -1,3 +1,4 @@
+import { shownAt } from "../fixtures";
 import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { tick } from "svelte";
@@ -19,7 +20,7 @@ function project(revision: number, root: string, docs: number[]): ProjectInfo {
   return {
     revision,
     root,
-    documents: docs.map((id) => ({ id, path: `${root}/o${id}.ttl`, key: `o${id}.ttl`, name: "", format: "Turtle", origin: { type: "Project" } })),
+    documents: docs.map((id) => ({ id, path: shownAt(`${root}/o${id}.ttl`), key: `o${id}.ttl`, name: "", format: "Turtle", origin: { type: "Project" } })),
     current: docs[0] ?? null,
     name: root.split("/").pop() ?? root,
     has_settings: true,
@@ -60,7 +61,7 @@ function opened(): Workspace {
   w.project = project(4, "/a", [0, 1]);
   w.revision = 6;
   w.current = 0;
-  w.know([{ id: 0, name: "o0", path: "/a/o0.ttl", editable: true, dirty: false }]);
+  w.know([{ id: 0, name: "o0", path: shownAt("/a/o0.ttl"), editable: true, dirty: false }]);
   w.openTab({ type: "ontology", doc: 0 });
   w.openTab({ type: "entity", iri: "http://example.org/A" });
   w.undoState = undoState(6, "Edit");
@@ -423,7 +424,7 @@ describe("workspace", () => {
 
   it("added_and_moved_documents_update_the_project", async () => {
     const after = project(9, "/a", [0, 1, 2]);
-    after.documents[1].path = "/a/renamed.ttl";
+    after.documents[1].path = shownAt("/a/renamed.ttl");
     mockIPC(
       (cmd, args) => {
         if (cmd === "project_info") return after;
@@ -449,7 +450,7 @@ describe("workspace", () => {
     await emitCore("ModelChanged", externalChange(9, { documents_added: [2], documents_moved: [1] }));
     const w = ws;
     await until(() => w.project?.documents.length === 3);
-    expect(w.project?.documents[1].path).toBe("/a/renamed.ttl");
+    expect(w.project?.documents[1].path.path).toBe("/a/renamed.ttl");
     await until(() => w.tab("doc:1")?.title === "renamed");
   });
 });
@@ -497,8 +498,8 @@ describe("names of documents", () => {
       revision: 1,
       root: "/p",
       documents: [
-        { id: 1, path: "/cache/a1/content", key: "/cache/a1/content", name: "time", format: "RDF/XML", origin: { type: "Project" } },
-        { id: 2, path: "/cache/b2/content", key: "/cache/b2/content", name: "prov", format: "RDF/XML", origin: { type: "Project" } },
+        { id: 1, path: shownAt("/cache/a1/content"), key: "/cache/a1/content", name: "time", format: "RDF/XML", origin: { type: "Project" } },
+        { id: 2, path: shownAt("/cache/b2/content"), key: "/cache/b2/content", name: "prov", format: "RDF/XML", origin: { type: "Project" } },
       ],
       current: null,
       name: "p",

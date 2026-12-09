@@ -30,7 +30,7 @@
       class="mi"
       role="menuitemcheckbox"
       aria-checked={on}
-      title={info.path}
+      title={info.path.path}
       onclick={() => chooser.set(toggled(chooser.get(), info.id))}
     >
       <span class="chk">{on ? "✓" : ""}</span>

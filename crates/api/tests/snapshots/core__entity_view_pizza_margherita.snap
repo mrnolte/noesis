@@ -9,7 +9,10 @@ expression: json(&view)
       "editable": true,
       "id": 0,
       "name": "pizza",
-      "path": "<corpus>/pizza/pizza.ttl"
+      "path": {
+        "path": "<corpus>/pizza/pizza.ttl",
+        "relative": "pizza.ttl"
+      }
     }
   ],
   "editable": true,

@@ -4,6 +4,7 @@ import type { ModelChanged, SourceView } from "../api/bindings";
 import { Workspace } from "../shell/workspace.svelte";
 import SourceEditor from "./SourceEditor.svelte";
 import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
+import { shownAt } from "../fixtures";
 
 let ws: Workspace | null = null;
 
@@ -18,7 +19,7 @@ function source(partial: boolean): SourceView {
   return {
     revision: partial ? 4 : 5,
     partial,
-    doc: { id: 3, name: "a.ttl", path: "/p/a.ttl", editable: true, dirty: false, origin: { type: "Project" } } as SourceView["doc"],
+    doc: { id: 3, name: "a.ttl", path: shownAt("/p/a.ttl"), editable: true, dirty: false, origin: { type: "Project" } } as SourceView["doc"],
     format: "Turtle",
     language: "turtle",
     text: TEXT,

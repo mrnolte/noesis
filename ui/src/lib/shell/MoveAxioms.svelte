@@ -23,7 +23,7 @@
       .filter((info) => !(sources.size === 1 && sources.has(info.id))),
   );
   const name = (doc: number) => {
-    const path = ws.infos().find((d) => d.id === doc)?.path;
+    const path = ws.infos().find((d) => d.id === doc)?.path.path;
     return ws.documents.get(doc)?.name ?? (path === undefined ? "…" : fileName(path));
   };
 
@@ -99,7 +99,7 @@
           }}
           ><span class="od {ws.tagClass(info.id)}"></span><span class="ont strong">{name(info.id)}</span>{#if info.id === ws.current}<span class="cur"
               >Current Ontology</span
-            >{/if}<span class="path">{fileName(info.path)}</span></button
+            >{/if}<span class="path">{fileName(info.path.path)}</span></button
         >
       {:else}
         <div class="chk block">No Other Editable Ontology</div>

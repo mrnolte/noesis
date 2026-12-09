@@ -1,6 +1,7 @@
 // Typed source the core does not take stays in the editor, marked, and is said like a refused command; the next
 // change takes it along.
 
+import { shownAt } from "../fixtures";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import type { EditorView } from "@codemirror/view";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -91,7 +92,7 @@ async function editor(input: (input: InputDto) => unknown, area = false, readFil
   w.project = {
     revision: 5,
     root: "/p",
-    documents: [{ id: 3, path: "/p/a.omn", key: "a.omn", name: "a", format: "Manchester Syntax", origin: { type: "Project" } }],
+    documents: [{ id: 3, path: shownAt("/p/a.omn"), key: "a.omn", name: "a", format: "Manchester Syntax", origin: { type: "Project" } }],
     current: 3,
     name: "p",
     has_settings: false,

@@ -115,7 +115,7 @@
   /** The file the active tab shows, or the file of `doc`: a text tab's path as the tab holds it, an ontology's path. */
   function fileOf(doc: number | null = active?.type === "ontology" ? active.doc : null): string | null {
     if (doc === null) return active?.type === "file" ? active.path : null;
-    return ws.infos().find((d) => d.id === doc)?.path ?? null;
+    return ws.infos().find((d) => d.id === doc)?.path.path ?? null;
   }
 
   /** The row of `doc` under „External Files“ or „Online Resources“, with its place, if it is one of those. */

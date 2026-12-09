@@ -135,8 +135,8 @@ impl Core {
     /// What the context popup shows for the namespace `namespace` of a prefix of document `doc`: its
     /// prefixes and how many IRIs of the document lie in it.
     pub fn view_namespace(&self, doc: DocId, namespace: &str) -> Result<NamespaceView, ApiError> {
-        self.project()?;
-        view_namespace(&self.inner.snapshots.latest(), doc, namespace)
+        let state = self.project()?;
+        view_namespace(&state, &self.inner.snapshots.latest(), doc, namespace)
     }
 
     /// What the context popup shows for the import `iri` of document `doc` or of its closure: how it
@@ -197,7 +197,7 @@ impl Core {
         self.inner.mapping.raise(&BTreeSet::from([doc]));
         let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
         let pending = self.inner.mapping.pending_text(doc);
-        let mut view = view_source(&snapshot, &sources, doc, pending)?;
+        let mut view = view_source(&state, &snapshot, &sources, doc, pending)?;
         view.partial = self.partial(&sources, [doc]);
         if view.partial && view.text.is_empty() {
             view.reason = Some("The source text is being prepared".to_owned());
@@ -495,7 +495,7 @@ impl Core {
             folds,
             documents: scope
                 .iter()
-                .filter_map(|d| snapshot.document(*d).map(|d| DocRef::of(d)))
+                .filter_map(|d| snapshot.document(*d).map(|d| DocRef::of(&state, d)))
                 .collect(),
         })
     }

@@ -825,7 +825,7 @@ mod tests {
         let doc = info
             .documents
             .iter()
-            .find(|d| d.path.ends_with("main.ttl"))
+            .find(|d| d.path.path().ends_with("main.ttl"))
             .map(|d| d.id)
             .unwrap_or_else(|| panic!("main.ttl"));
         let state = core.project().unwrap_or_else(|e| panic!("{e}"));

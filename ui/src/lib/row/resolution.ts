@@ -2,7 +2,7 @@
 // view below its IRI, the popups of ontologies and imports, and the columns of the import tables. The core says how
 // it resolved (`ImportSource`); this only words it.
 
-import type { ImportSource } from "../api/bindings";
+import type { ImportSource, ShownPath } from "../api/bindings";
 import { ago } from "../time";
 
 /** The column „Source“ of the imports, in one word. */
@@ -27,8 +27,8 @@ export function sourceName(source: ImportSource): string {
  *  open with Ctrl+click), or why it was not loaded. */
 export interface Origin {
   text: string;
-  catalog: string | null;
-  file: string | null;
+  catalog: ShownPath | null;
+  file: ShownPath | null;
   reason: string | null;
 }
 
@@ -37,8 +37,8 @@ export interface Origin {
  * leads to it: a file of the project, read from `path`), `cachedMs` when a web import went into the cache, `reason` why
  * it did not resolve.
  */
-export function originOf(source: ImportSource | null, cachedMs: number | null, path: string | null, reason: string | null = null): Origin {
-  const origin = (text: string, file: string | null, catalog: string | null = null): Origin => ({ text, catalog, file, reason: null });
+export function originOf(source: ImportSource | null, cachedMs: number | null, path: ShownPath | null, reason: string | null = null): Origin {
+  const origin = (text: string, file: ShownPath | null, catalog: ShownPath | null = null): Origin => ({ text, catalog, file, reason: null });
   if (source === null) return origin("Project File", path);
   switch (source.type) {
     case "Catalog":

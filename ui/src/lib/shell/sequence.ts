@@ -22,7 +22,7 @@ export async function projectSequence({ ws, layout, theme }: SequenceContext) {
   await openRow("project", "ontologies");
   await shoot("project");
   // The metrics of mfg with its expressivity and profiles, then the Language window they open.
-  const mfg = ws.infos().find((d) => d.path.replace(/\\/g, "/").endsWith("/mfg.ttl")) ?? ws.infos()[0];
+  const mfg = ws.infos().find((d) => d.path.path.replace(/\\/g, "/").endsWith("/mfg.ttl")) ?? ws.infos()[0];
   if (mfg) {
     // Closed first: kept open from an earlier run, the window would cover the metrics.
     layout.hide("language");

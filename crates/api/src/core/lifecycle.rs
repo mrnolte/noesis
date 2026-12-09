@@ -196,7 +196,7 @@ impl Core {
         Ok(ProjectInfo {
             revision: revision.into(),
             root: state.root.clone(),
-            documents: described(documents, &state.root, &snapshot),
+            documents: described(&documents, &state, &snapshot),
             current: current.map(DocIdDto::from),
             name: self.display_name(&state),
             has_settings: state.settings_root().is_some(),
@@ -225,7 +225,7 @@ impl Core {
         Ok(ProjectInfo {
             revision: snapshot.revision().into(),
             root: state.root.clone(),
-            documents: described(state.documents.clone(), &state.root, &snapshot),
+            documents: described(&state.documents, &state, &snapshot),
             current: snapshot.current_ontology().map(DocIdDto::from),
             name: self.display_name(&state),
             has_settings: state.settings_root().is_some(),

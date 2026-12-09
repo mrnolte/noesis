@@ -256,7 +256,7 @@ impl Core {
                 })
                 .collect(),
         };
-        let mut documents: Vec<DocumentInfo> = state
+        let mut documents: Vec<DocumentRecord> = state
             .documents
             .iter()
             .filter(|info| !changed.documents_removed.contains(&info.id))
@@ -274,7 +274,7 @@ impl Core {
         }
         documents.extend(plan.added_infos(&applied.added));
         documents.sort_by(|a, b| {
-            let rank = |info: &DocumentInfo| info.origin != project::Origin::Project;
+            let rank = |info: &DocumentRecord| info.origin != project::Origin::Project;
             (rank(a), &a.path).cmp(&(rank(b), &b.path))
         });
         let next = Arc::new(ProjectState {
@@ -282,6 +282,7 @@ impl Core {
             closed: Arc::clone(&state.closed),
             language_findings: Arc::clone(&state.language_findings),
             session: Arc::clone(&state.session),
+            shown: Arc::default(),
             root: state.root.clone(),
             documents,
             problems: std::mem::take(&mut plan.problems),
@@ -394,8 +395,8 @@ impl Core {
         let moved: Vec<crate::event::MovedFile> = moves
             .iter()
             .map(|(from, to)| crate::event::MovedFile {
-                from: from.to_string(),
-                to: to.to_string(),
+                from: state.shown(&from.path(&state.root)),
+                to: state.shown(&to.path(&state.root)),
             })
             .collect();
         let tell = |token: Option<u64>, error: Option<String>| {

@@ -13,7 +13,6 @@
   import VirtualList from "../list/VirtualList.svelte";
   import Characteristics from "../row/Characteristics.svelte";
   import IriLine from "../row/IriLine.svelte";
-  import { shownPath } from "../row/root.svelte";
   import OntologyEntry from "../row/OntologyEntry.svelte";
   import DeclarationPills from "../row/DeclarationPills.svelte";
   import StatementRow from "../row/StatementRow.svelte";
@@ -1235,9 +1234,7 @@
     const path = part?.dataset.path;
     if (part?.dataset.menu === "catalog" && path) out.push({ type: "catalog", path });
     if (part?.dataset.menu === "path" && path) {
-      const relative = shownPath(path);
-      const inside = relative !== path;
-      out.push({ type: "path", path, relative: inside ? relative : null, doc: target.type === "ontology" ? target.doc : null });
+      out.push({ type: "path", path, relative: part.dataset.relative || null, doc: target.type === "ontology" ? target.doc : null });
     }
     // Rows of imports and prefixes have their own menu for their IRIs.
     const plain = item.type === "nested" || (item.type === "entry" && item.entry.type === "row");
@@ -1311,7 +1308,7 @@
             key: item.key,
             iri: entry.imp.iri,
             doc: entry.imp.resolved,
-            catalog: source.type === "Catalog" ? source.catalog : null,
+            catalog: source.type === "Catalog" ? source.catalog.path : null,
             web: source.type === "Web",
             cached: entry.imp.info.cached_ms !== null,
             editable,

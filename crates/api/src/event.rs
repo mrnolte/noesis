@@ -50,7 +50,7 @@ pub enum Event {
 pub struct EntriesFollowed {
     /// What takes the change back; `None` if nothing was written.
     pub token: Option<u64>,
-    /// The moves, relative to the project folder with `/`.
+    /// The moves.
     pub moves: Vec<MovedFile>,
     /// Why the entries could not follow; they name the old places then.
     pub error: Option<String>,
@@ -60,9 +60,9 @@ pub struct EntriesFollowed {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct MovedFile {
     /// Where it was.
-    pub from: String,
+    pub from: crate::paths::ShownPath,
     /// Where it is.
-    pub to: String,
+    pub to: crate::paths::ShownPath,
 }
 
 /// The block starts of `doc`, a document being mapped, were found: a request for its provisional colors gets them at

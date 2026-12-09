@@ -1,6 +1,7 @@
 // Which document a file is, and which open files lie in a deleted folder, the core says: the window compares no
 // paths itself.
 
+import { shownAt } from "../fixtures";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CoreError } from "../api/core";
@@ -37,8 +38,8 @@ function workspace(handler: (cmd: string, args: Record<string, unknown>) => unkn
     revision: 4,
     current: 1,
     documents: [
-      { id: 1, path: "/p/A.ttl", key: "A.ttl", name: "A", format: "Turtle", origin: { type: "Project" } },
-      { id: 2, path: "/p/a.ttl", key: "a.ttl", name: "a", format: "Turtle", origin: { type: "Project" } },
+      { id: 1, path: shownAt("/p/A.ttl"), key: "A.ttl", name: "A", format: "Turtle", origin: { type: "Project" } },
+      { id: 2, path: shownAt("/p/a.ttl"), key: "a.ttl", name: "a", format: "Turtle", origin: { type: "Project" } },
     ],
   };
   w.current = 1;

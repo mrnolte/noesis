@@ -15,7 +15,7 @@
   const editable = $derived(docs.filter((d) => d.ref?.editable ?? d.info.origin.type === "Project"));
   const imported = $derived(docs.filter((d) => !(d.ref?.editable ?? d.info.origin.type === "Project")));
   const name = (id: number) => {
-    const path = ws.infos().find((d) => d.id === id)?.path;
+    const path = ws.infos().find((d) => d.id === id)?.path.path;
     return ws.documents.get(id)?.name ?? (path === undefined ? "…" : fileName(path));
   };
   const tasks = $derived(ws.tasks.filter((t) => t.parent === null));
@@ -61,7 +61,7 @@
           >
             <span class="chk">{d.info.id === ws.current ? "✓" : ""}</span><span class="od {ws.tagClass(d.info.id)}"></span><span
               class="mono">{name(d.info.id)}</span
-            ><span class="kbd">{fileName(d.info.path)}</span>
+            ><span class="kbd">{fileName(d.info.path.path)}</span>
           </button>
         {/each}
         {#if imported.length > 0}

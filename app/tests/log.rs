@@ -47,7 +47,9 @@ fn log_file_has_core_spans() {
         let doc = info
             .documents
             .iter()
-            .find(|d| matches!(d.origin, Origin::Project) && d.path.extension() == Some("ttl"))
+            .find(|d| {
+                matches!(d.origin, Origin::Project) && d.path.path().extension() == Some("ttl")
+            })
             .unwrap_or_else(|| panic!("no Turtle file in the project: {:?}", info.documents));
         let revision: RevisionDto = core.snapshots().latest().revision().into();
         let applied = core

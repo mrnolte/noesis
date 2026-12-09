@@ -1,3 +1,4 @@
+import { shownAt } from "../fixtures";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { flushSync, tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
@@ -20,7 +21,7 @@ afterEach(() =>
   }),
 );
 
-const bfoDoc = { id: 0, name: "bfo", path: "/p/imports/bfo-2020.owl", editable: false, dirty: false };
+const bfoDoc = { id: 0, name: "bfo", path: shownAt("/p/imports/bfo-2020.owl"), editable: false, dirty: false };
 
 const entity: ReferenceView = {
   revision: 4,
@@ -61,7 +62,7 @@ const document_: DocumentView = {
   version_iri: null,
   format: "RDF/XML",
   components: 908,
-  source: { type: "Catalog", file: "/p/imports/bfo-2020.owl", catalog: "/p/catalog-v001.xml", line: 4 },
+  source: { type: "Catalog", file: shownAt("/p/imports/bfo-2020.owl"), catalog: shownAt("/p/catalog-v001.xml"), line: 4 },
   cached_ms: null,
   annotations: [
     {
@@ -81,7 +82,7 @@ const paths: ImportPathsView = {
   revision: 4,
   iri: "http://e/a",
   doc: null,
-  source: { type: "ProjectFile", file: "/p/a.ttl" },
+  source: { type: "ProjectFile", file: shownAt("/p/a.ttl") },
   info: { title: null, path: "a.ttl", cached_ms: null, reason: null, referenced: null },
   paths: [
     [

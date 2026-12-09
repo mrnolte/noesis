@@ -1,3 +1,4 @@
+import { shownAt } from "../fixtures";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -24,7 +25,7 @@ function setup(): Workspace {
   ws.project = {
     revision: 1,
     root: "/p",
-    documents: [0, 1].map((id) => ({ id, path: `/p/o${id}.ttl`, key: `o${id}.ttl`, name: "", format: "Turtle", origin: { type: "Project" } })),
+    documents: [0, 1].map((id) => ({ id, path: shownAt(`/p/o${id}.ttl`), key: `o${id}.ttl`, name: "", format: "Turtle", origin: { type: "Project" } })),
     current: 0,
     name: "p",
     has_settings: true,

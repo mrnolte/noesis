@@ -1,3 +1,4 @@
+import { shownAt } from "../fixtures";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { flushSync, tick } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -35,7 +36,7 @@ function project(docs: number[]): ProjectInfo {
   return {
     revision: 1,
     root: "/p",
-    documents: docs.map((id) => ({ id, path: `/p/o${id}.ttl`, key: `o${id}.ttl`, name: "", format: "Turtle", origin: { type: "Project" } })),
+    documents: docs.map((id) => ({ id, path: shownAt(`/p/o${id}.ttl`), key: `o${id}.ttl`, name: "", format: "Turtle", origin: { type: "Project" } })),
     current: docs[0] ?? null,
     name: "p",
     has_settings: true,
