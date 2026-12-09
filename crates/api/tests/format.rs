@@ -115,18 +115,38 @@ fn n_triples_is_a_project_file_and_converts_both_ways() {
     assert_eq!(formatted(&project, &path, None), nt);
 }
 
-/// `write.read_back` comes from the project settings before the user's; a settings file that does not read counts as
-/// unset, and the text is read back.
+/// `write.read_back` comes from the project settings before the user's, as they were when the project opened; a
+/// settings file that does not read counts as empty, and the text is read back.
 #[test]
 fn read_back_follows_the_project_setting() {
     let (folder, project, _) = project_with("o.ttl", &turtle("c"));
     assert_eq!(project.read_back_setting(), api::ReadBack::Check);
     let settings = folder.path.join(".noesis/settings.toml");
     fs::create_dir_all(folder.path.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+    let opened =
+        || Project::open(&folder.path, &OpenOptions::default()).unwrap_or_else(|e| panic!("{e}"));
     fs::write(&settings, "[write]\nread_back = false\n").unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(project.read_back_setting(), api::ReadBack::Skip);
+    assert_eq!(
+        project.read_back_setting(),
+        api::ReadBack::Check,
+        "read when opened"
+    );
+    assert_eq!(opened().read_back_setting(), api::ReadBack::Skip);
+    let user = folder.path.join("user.toml");
+    fs::write(&user, "[write]\nread_back = true\n").unwrap_or_else(|e| panic!("{e}"));
+    let with_user = Project::open_with(
+        &folder.path,
+        &OpenOptions::default(),
+        &api::UserSettings::at(user),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        with_user.read_back_setting(),
+        api::ReadBack::Skip,
+        "the project's first"
+    );
     fs::write(&settings, "[write\nread_back = false\n").unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(project.read_back_setting(), api::ReadBack::Check);
+    assert_eq!(opened().read_back_setting(), api::ReadBack::Check);
 }
 
 #[test]

@@ -6,9 +6,13 @@
 //! its values; another type where a table belongs is an error, never replaced.
 
 use camino::{Utf8Path, Utf8PathBuf};
-use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, TableLike, Value};
+use toml_edit::{ArrayOfTables, DocumentMut, Item, Key, Table, TableLike, Value};
 
 use crate::project::{SettingsError, read_text};
+
+/// The version of the settings files this Noesis writes. A file without `version` is of version 1; one of a newer
+/// version is read as far as understood and never written.
+pub(crate) const CURRENT_VERSION: i64 = 1;
 
 /// A settings file read for a change. It is written with the line ends it had.
 pub(crate) struct SettingsDocument {
@@ -19,12 +23,23 @@ pub(crate) struct SettingsDocument {
 }
 
 impl SettingsDocument {
-    /// The file `path`; empty if it does not exist.
+    /// The file `path`; empty if it does not exist. A file of a newer version is refused, so that nothing it holds
+    /// is lost.
     pub(crate) fn open(path: &Utf8Path) -> Result<SettingsDocument, SettingsError> {
         let (original, doc) = match read_text(path)? {
             Some((text, doc)) => (Some(text), doc),
             None => (None, DocumentMut::new()),
         };
+        if let Some(version) = doc
+            .get("version")
+            .and_then(Item::as_integer)
+            .filter(|version| *version > CURRENT_VERSION)
+        {
+            return Err(SettingsError::Newer {
+                path: path.to_owned(),
+                version,
+            });
+        }
         Ok(SettingsDocument {
             path: path.to_owned(),
             doc,
@@ -135,9 +150,22 @@ impl SettingsDocument {
         }
     }
 
-    /// The text of the file with the changes, with CRLF line ends if the file had them.
+    /// The text of the file with the changes, with CRLF line ends if the file had them. A changed file without
+    /// `version` gets one, first.
     pub(crate) fn bytes(&self) -> Vec<u8> {
-        let text = self.doc.to_string();
+        let bytes = self.text_of(&self.doc);
+        let unchanged = match &self.original {
+            Some(original) => original.as_bytes() == bytes.as_slice(),
+            None => bytes.is_empty(),
+        };
+        if unchanged || self.doc.contains_key("version") {
+            return bytes;
+        }
+        self.text_of(&versioned(&self.doc))
+    }
+
+    fn text_of(&self, doc: &DocumentMut) -> Vec<u8> {
+        let text = doc.to_string();
         let crlf = self
             .original
             .as_deref()
@@ -150,17 +178,63 @@ impl SettingsDocument {
             text.into_bytes()
         }
     }
+}
 
-    /// Writes the file with the changes under `policy`.
-    pub(crate) fn save(&self, policy: &atomic_file::Policy) -> Result<(), SettingsError> {
-        atomic_file::write(&self.path, &self.bytes(), policy).map_err(|source| {
-            SettingsError::Io {
-                path: self.path.clone(),
-                source,
-            }
-        })?;
-        Ok(())
+/// `doc` with `version` as its first entry, after a comment that heads the file (one an empty line parts from what
+/// follows); a comment right above the first entry stays with it.
+fn versioned(doc: &DocumentMut) -> DocumentMut {
+    let mut doc = doc.clone();
+    let header = take_header(&mut doc);
+    let root = doc.as_table_mut();
+    let entries: Vec<(Key, Item)> = root
+        .iter()
+        .filter_map(|(key, _)| root.get_key_value(key))
+        .map(|(key, item)| (key.clone(), item.clone()))
+        .collect();
+    root.clear();
+    root.insert("version", toml_edit::value(CURRENT_VERSION));
+    if let (Some(header), Some(mut key)) = (header, root.key_mut("version")) {
+        key.leaf_decor_mut().set_prefix(header);
     }
+    for (key, item) in entries {
+        root.insert_formatted(&key, item);
+    }
+    doc
+}
+
+/// Takes the comment that heads `doc` from the decor of its first entry: what comes before the last empty line there.
+fn take_header(doc: &mut DocumentMut) -> Option<String> {
+    let root = doc.as_table_mut();
+    let first_value = root
+        .iter()
+        .find(|(_, item)| item.is_value())
+        .map(|(key, _)| key.to_owned());
+    // The last empty line, also with CRLF: `at` is the `\n` that ends the line before it.
+    let split = |prefix: &str| {
+        [prefix.rfind("\n\n"), prefix.rfind("\n\r\n")]
+            .into_iter()
+            .flatten()
+            .max()
+            .map(|at| (prefix[..=at].to_owned(), prefix[at + 1..].to_owned()))
+    };
+    if let Some(name) = first_value {
+        let mut key = root.key_mut(&name)?;
+        let decor = key.leaf_decor_mut();
+        let (header, rest) = split(decor.prefix()?.as_str()?)?;
+        decor.set_prefix(rest);
+        return Some(header);
+    }
+    let first_table = root
+        .iter()
+        .filter_map(|(key, item)| item.as_table().map(|t| (key.to_owned(), t.position())))
+        .filter_map(|(key, position)| position.map(|p| (p, key)))
+        .min()
+        .map(|(_, key)| key)?;
+    let table = root.get_mut(&first_table)?.as_table_mut()?;
+    let decor = table.decor_mut();
+    let (header, rest) = split(decor.prefix()?.as_str()?)?;
+    decor.set_prefix(rest);
+    Some(header)
 }
 
 /// Sets `key` of `table` to `item`; an existing key keeps its place and the comments around it.

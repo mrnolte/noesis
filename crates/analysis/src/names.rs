@@ -26,6 +26,26 @@ pub const LABEL_PROPERTIES: &[&str] = &[
     "http://www.w3.org/2004/02/skos/core#prefLabel",
 ];
 
+/// The annotation properties whose values count as labels: the names an entity shows. Without a list of their own,
+/// [`LABEL_PROPERTIES`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LabelProperties(Option<Vec<String>>);
+
+impl LabelProperties {
+    /// The properties `iris`, in their order.
+    pub fn new(iris: Vec<String>) -> LabelProperties {
+        LabelProperties(Some(iris))
+    }
+
+    /// Whether the values of `property` count as labels.
+    pub fn contains(&self, property: &str) -> bool {
+        match &self.0 {
+            Some(iris) => iris.iter().any(|iri| iri == property),
+            None => LABEL_PROPERTIES.contains(&property),
+        }
+    }
+}
+
 /// Properties for comments and definitions (P08, P20).
 pub const COMMENT_PROPERTIES: &[&str] = &[
     model::rdfs!("comment"),

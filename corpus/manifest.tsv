@@ -77,3 +77,6 @@ edge-cases/ttl/crlf.ttl	turtle	ok	local	0f74c6fb035722857e11fefd72741f22d2567dce
 edge-cases/ttl/literals.ttl	turtle	ok	local	82c14f1426ec7dc7291c6788b3fda1c60393ee6e2056c1ff87f806b14dfda04f	GPL-3.0-or-later	small
 edge-cases/ttl/prefixes.ttl	turtle	ok	local	67e6ed294ba3fec06c41aa52dbc914b9851337a247cd433a6d33a07f0c94c527	GPL-3.0-or-later	small
 edge-cases/ttl/unicode.ttl	turtle	ok	local	70d5f30cb869f631c6b813649e31fa1ab24dbdd04c0b5ba0e6cab77abcf08679	GPL-3.0-or-later	small
+settings/project/.noesis/settings.toml	text	ok	local	7f7f18f7159b036bddbfc51685b9120191bb6f3b2a37429b3ac9fcbddedc654a	GPL-3.0-or-later	small
+settings/project/.noesis/suppressions.toml	text	ok	local	75ad382e298b9dfc33b2dd49ba4d3f2af062f83bc8451d473b2c2aa5e7403660	GPL-3.0-or-later	small
+settings/user/settings.toml	text	ok	local	438c71779843464ae07ff87888010f87d7a32cdf24e8658aa776f99795ae6766	GPL-3.0-or-later	small

@@ -100,6 +100,8 @@ pub struct Index {
     pub domain_of: HashMap<Iri, BTreeMap<Iri, u32>>,
     /// Sub-annotation-property edges: sub → sup → count.
     pub sub_annotation: HashMap<Iri, BTreeMap<Iri, u32>>,
+    /// The annotation properties whose values count as labels.
+    pub label_properties: names::LabelProperties,
 }
 
 fn bump<K: Ord>(map: &mut BTreeMap<K, u32>, key: K, add: bool) {
@@ -126,8 +128,8 @@ pub fn name_key(iri: &Iri) -> Option<LabelKey> {
     })
 }
 
-/// The label keys of an annotation assertion or a declaration.
-pub fn label_keys(facts: &Facts) -> Vec<(LabelKey, Iri)> {
+/// The label keys of an annotation assertion or a declaration, with `labels` the properties of labels.
+pub fn label_keys(facts: &Facts, labels: &names::LabelProperties) -> Vec<(LabelKey, Iri)> {
     let mut out = Vec::new();
     if let Some((_, iri)) = &facts.declares
         && let Some(key) = name_key(iri)
@@ -139,7 +141,7 @@ pub fn label_keys(facts: &Facts) -> Vec<(LabelKey, Iri)> {
         property,
         value: value @ Value::Literal { .. },
     } = &facts.shape
-        && names::LABEL_PROPERTIES.contains(&&**property)
+        && labels.contains(property)
     {
         let text = names::normalize_label(value.text().unwrap_or_default());
         if !text.is_empty() {
@@ -185,7 +187,7 @@ impl Index {
                 }
             }
         }
-        for (key, iri) in label_keys(facts) {
+        for (key, iri) in label_keys(facts, &self.label_properties) {
             let entry = self.labels.entry(key.clone()).or_default();
             bump(entry, iri.clone(), add);
             if entry.is_empty() {
@@ -261,7 +263,7 @@ impl Index {
                 value,
             } => {
                 let property = &**property;
-                let is_label = names::LABEL_PROPERTIES.contains(&property);
+                let is_label = self.label_properties.contains(property);
                 let is_comment = names::COMMENT_PROPERTIES.contains(&property);
                 let is_deprecated = model::facts::deprecates(property, value);
                 let replacement = match value {
@@ -457,7 +459,7 @@ AnnotationAssertion(rdfs:label _:x \"blank\")",
                 key: AxiomKey::from_raw(n as u64),
             };
             index.apply(id, facts, true);
-            for (_, subject) in label_keys(facts) {
+            for (_, subject) in label_keys(facts, &names::LabelProperties::default()) {
                 assert!(
                     index
                         .annotations

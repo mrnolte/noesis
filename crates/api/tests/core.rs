@@ -208,7 +208,8 @@ fn open_project_reports_progress() {
             | Event::DiagnosticsChanged(_)
             | Event::LanguageChanged(_)
             | Event::ProvisionalColors(_)
-            | Event::EntriesFollowed(_) => {}
+            | Event::EntriesFollowed(_)
+            | Event::SettingsChanged(_) => {}
             Event::ModelChanged(changed) if !changed.documents_added.is_empty() => {
                 loaded = Some(changed);
             }

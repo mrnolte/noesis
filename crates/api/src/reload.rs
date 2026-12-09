@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 use commands::{AddedDocument, ExternalChange, MovedDocument, Reloaded, Unsaved};
 use model::{Comp, ComponentKind, DocId, Kinded, ParsedOntology, Snapshot, Unmapped};
 use syntax::PendingSource;
@@ -235,7 +235,41 @@ impl Plan {
                 source: loaded.source,
             });
         }
+        plan.follow_locks(state, snapshot);
         plan
+    }
+
+    /// Makes every document as locked as the settings say now, also one whose file did not change: a document whose
+    /// lock changed counts as moved to where it is.
+    fn follow_locks(&mut self, state: &ProjectState, snapshot: &Snapshot) {
+        let settings = state.settings();
+        let lock = |path: &Utf8Path, editable| crate::project::locked(&settings, path, editable);
+        for new in &mut self.added {
+            new.editable = lock(&new.path, new.editable);
+        }
+        for (moved, _) in &mut self.moved {
+            moved.editable = lock(&moved.path, moved.editable);
+        }
+        let moved: BTreeSet<DocId> = self.moved.iter().map(|(m, _)| m.doc).collect();
+        for info in &state.documents {
+            if moved.contains(&info.id) || self.removed.contains(&info.id) {
+                continue;
+            }
+            let Some(document) = snapshot.document(info.id) else {
+                continue;
+            };
+            let editable = lock(&info.path, document.editable());
+            if editable != document.editable() {
+                self.moved.push((
+                    MovedDocument {
+                        doc: info.id,
+                        path: info.path.clone(),
+                        editable,
+                    },
+                    info.origin.clone(),
+                ));
+            }
+        }
     }
 
     /// The next attempt to apply the plan; `unsaved` says what happens to documents with unsaved changes.

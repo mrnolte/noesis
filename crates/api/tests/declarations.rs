@@ -36,7 +36,7 @@ fn open_with(source: &str) -> Open {
     let other = folder();
     let user = other.path.join("config/noesis/settings.toml");
     let core = Core::with(api::CoreOptions {
-        user_settings: Some(user.clone()),
+        user_settings: api::UserSettings::at(user.clone()),
         ..api::CoreOptions::default()
     })
     .unwrap_or_else(|e| panic!("{e}"));

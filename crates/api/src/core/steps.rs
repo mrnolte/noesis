@@ -63,12 +63,9 @@ impl Core {
         waiting(false)?;
         // The decision is kept before the change goes: if it cannot be kept, the change still waits.
         if remember {
-            let user = self.user_settings().ok_or_else(|| {
-                ApiError::Invalid("There are no user settings to remember the decision in".into())
-            })?;
-            settings::set_user_missing_declarations(
-                &user,
-                settings::MissingDeclarationsSetting::Add,
+            self.user_settings().set(
+                &settings::options::WRITE_MISSING_DECLARATIONS,
+                Some(&settings::MissingDeclarations::Add),
             )?;
         }
         let pending = waiting(true)?.ok_or_else(gone)?;
@@ -130,7 +127,7 @@ impl Core {
         &self,
         mut pending: PendingDeclarations,
     ) -> Result<AppliedDto, ApiError> {
-        if self.missing_declarations_setting()? == settings::MissingDeclarationsSetting::Add {
+        if self.missing_declarations_setting()? == settings::MissingDeclarations::Add {
             return self.apply_once(pending.with_declarations());
         }
         pending.token = NEXT_PENDING.fetch_add(1, Ordering::Relaxed);

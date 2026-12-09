@@ -283,7 +283,7 @@ export class FileDrops {
       },
       () => this.answerExternalQuestion(null, false),
     );
-    if (answer.choice !== null && answer.remember) void Promise.resolve(commands.setExternalDrop(answer.choice)).catch(() => {});
+    if (answer.choice !== null && answer.remember) void call(commands.setExternalDrop(answer.choice)).catch((err) => this.ws.report(err));
     return answer.choice;
   }
 

@@ -1,0 +1,438 @@
+//! Settings in the core: read once into the project's session, changed in one way, and in effect without a restart;
+//! what a settings file gets wrong shows as a problem in it.
+
+use std::fs;
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
+
+use api::{Core, CoreOptions, Event, Layer, OpenOptions, SettingValueDto, UserSettings, options};
+use camino::{Utf8Path, Utf8PathBuf};
+
+const ONTOLOGY: &str = "@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+<http://e/main> a owl:Ontology .
+";
+
+/// Upper bound for every wait; reached only if a test hangs.
+const GUARD: Duration = Duration::from_secs(20);
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    project: Utf8PathBuf,
+    user: Utf8PathBuf,
+}
+
+fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("temp dir: {e}"));
+    let path = Utf8PathBuf::from_path_buf(dir.path().to_owned())
+        .unwrap_or_else(|p| panic!("not UTF-8: {}", p.display()));
+    let path = api::absolute_path(&path).unwrap_or_else(|e| panic!("{e}"));
+    let project = path.join("acme");
+    fs::create_dir_all(project.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+    fs::create_dir_all(project.join("vendor")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(project.join("main.ttl"), ONTOLOGY).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        project.join("vendor/other.ttl"),
+        ONTOLOGY.replace("main", "other"),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    Fixture {
+        user: path.join("config/settings.toml"),
+        _dir: dir,
+        project,
+    }
+}
+
+fn project_settings(project: &Utf8Path) -> Utf8PathBuf {
+    project
+        .join(api::workspace::WORKSPACE_FILE)
+        .with_file_name("settings.toml")
+}
+
+fn write(path: &Utf8Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap_or(path)).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(path, text).unwrap_or_else(|e| panic!("{e}"));
+}
+
+fn core_with(settings: UserSettings) -> (Core, Receiver<Event>) {
+    let core = Core::with(CoreOptions {
+        user_settings: settings,
+        ..CoreOptions::default()
+    })
+    .unwrap_or_else(|e| panic!("core: {e}"));
+    let events = core.subscribe();
+    (core, events)
+}
+
+fn open(core: &Core, target: &Utf8Path, watch: bool) {
+    core.open_project(
+        target,
+        &OpenOptions {
+            offline: true,
+            cache: Some(target.with_file_name("cache")),
+            watch,
+            ..OpenOptions::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("{target}: {e}"));
+    // Mapping the source texts changes documents too; the tests watch what the settings change.
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// The keys of the next `SettingsChanged`, or `None` if none comes within `wait`.
+fn changed_keys(events: &Receiver<Event>, wait: Duration) -> Option<Vec<String>> {
+    let end = Instant::now() + wait;
+    while let Some(left) = end.checked_duration_since(Instant::now()) {
+        if let Ok(Event::SettingsChanged(event)) = events.recv_timeout(left) {
+            return Some(event.keys);
+        }
+    }
+    None
+}
+
+/// Forgets the events so far.
+fn drain(events: &Receiver<Event>) {
+    while events.try_recv().is_ok() {}
+}
+
+/// The rules and places of the problems of `core` in `file`.
+fn problems_in(core: &Core, file: &Utf8Path) -> Vec<(String, Option<usize>)> {
+    let deadline = Instant::now() + GUARD;
+    loop {
+        let check = core.check().unwrap_or_else(|e| panic!("{e}"));
+        if !check.partial || Instant::now() > deadline {
+            return check
+                .diagnostics
+                .iter()
+                .filter(|d| d.location().is_some_and(|l| &*l.file == file))
+                .map(|d| (d.rule.to_owned(), d.location().and_then(|l| l.line)))
+                .collect();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn changing_a_settings_file_sends_the_changed_keys() {
+    let f = fixture();
+    let (core, events) = core_with(UserSettings::none());
+    open(&core, &f.project, true);
+    drain(&events);
+    write(
+        &project_settings(&f.project),
+        "[write]\nread_back = false\nmissing_declarations = \"add\"\n",
+    );
+    assert_eq!(
+        changed_keys(&events, GUARD),
+        Some(vec![
+            "write.missing_declarations".to_owned(),
+            "write.read_back".to_owned()
+        ])
+    );
+    assert!(!core.settings().get(&options::WRITE_READ_BACK));
+}
+
+#[test]
+fn unchanged_values_send_no_event() {
+    let f = fixture();
+    write(
+        &project_settings(&f.project),
+        "[write]\nread_back = false\n",
+    );
+    let (core, events) = core_with(UserSettings::none());
+    open(&core, &f.project, true);
+    drain(&events);
+    // Another form of the same values, and a comment.
+    write(
+        &project_settings(&f.project),
+        "# ours\nwrite = { read_back = false }\n",
+    );
+    assert_eq!(changed_keys(&events, Duration::from_secs(2)), None);
+}
+
+#[test]
+fn setting_written_through_the_core_sends_one_event_and_undoes() {
+    let f = fixture();
+    let (core, events) = core_with(UserSettings::none());
+    open(&core, &f.project, true);
+    drain(&events);
+    core.set_setting(
+        Layer::Project,
+        options::WRITE_READ_BACK.key(),
+        Some(SettingValueDto::Bool(false)),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        changed_keys(&events, GUARD),
+        Some(vec!["write.read_back".to_owned()])
+    );
+    // The watcher sees the same file: it changes nothing more.
+    assert_eq!(changed_keys(&events, Duration::from_secs(2)), None);
+    assert!(!core.settings().get(&options::WRITE_READ_BACK));
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        changed_keys(&events, GUARD),
+        Some(vec!["write.read_back".to_owned()])
+    );
+    assert!(core.settings().get(&options::WRITE_READ_BACK));
+    // A value of another kind, a layer the option does not allow, no option: refused.
+    for (layer, key, value) in [
+        (
+            Layer::Project,
+            "write.read_back",
+            SettingValueDto::Text("no".to_owned()),
+        ),
+        (
+            Layer::Project,
+            "windows.unsaved_on_close",
+            SettingValueDto::Text("each_window".to_owned()),
+        ),
+        (Layer::Project, "write.nothing", SettingValueDto::Bool(true)),
+    ] {
+        assert!(core.set_setting(layer, key, Some(value)).is_err(), "{key}");
+    }
+}
+
+#[test]
+fn user_settings_written_by_one_core_reach_another() {
+    let f = fixture();
+    let user = UserSettings::at(f.user.clone());
+    user.watch();
+    let (first, _) = core_with(user.clone());
+    let (second, events) = core_with(user);
+    open(&first, &f.project, false);
+    open(&second, &f.project, false);
+    drain(&events);
+    first
+        .set_setting(
+            Layer::User,
+            options::WRITE_MISSING_DECLARATIONS.key(),
+            Some(SettingValueDto::Text("add".to_owned())),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        changed_keys(&events, GUARD),
+        Some(vec!["write.missing_declarations".to_owned()])
+    );
+    assert_eq!(
+        second.settings().get(&options::WRITE_MISSING_DECLARATIONS),
+        api::options::MissingDeclarations::Add
+    );
+    // On disk, as another program writes it: the watcher reads it.
+    write(&f.user, "[write]\nmissing_declarations = \"ask\"\n");
+    assert_eq!(
+        changed_keys(&events, GUARD),
+        Some(vec!["write.missing_declarations".to_owned()])
+    );
+}
+
+#[test]
+fn invalid_settings_appear_as_problems_in_their_file() {
+    let f = fixture();
+    write(&f.user, "[write]\nreed_back = false\n");
+    let settings = project_settings(&f.project);
+    write(&settings, "[write]\nread_back = \"no\"\n");
+    let (core, events) = core_with(UserSettings::at(f.user.clone()));
+    open(&core, &f.project, true);
+    assert_eq!(
+        problems_in(&core, &settings),
+        [("settings.invalid".to_owned(), Some(2))]
+    );
+    assert_eq!(
+        problems_in(&core, &f.user),
+        [("settings.unknown".to_owned(), Some(2))]
+    );
+    assert!(
+        core.settings().get(&options::WRITE_READ_BACK),
+        "the default"
+    );
+    // Fixed on disk: the problem goes.
+    drain(&events);
+    write(&settings, "[write]\nread_back = true\n");
+    let end = Instant::now() + GUARD;
+    while !problems_in(&core, &settings).is_empty() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(problems_in(&core, &settings).is_empty());
+}
+
+/// Whether a `ModelChanged` that changed documents came, of the events so far.
+fn documents_changed(events: &Receiver<Event>) -> bool {
+    events.try_iter().any(
+        |event| matches!(event, Event::ModelChanged(changed) if !changed.changed_docs.is_empty()),
+    )
+}
+
+#[test]
+fn only_options_that_need_it_reload_the_project() {
+    let f = fixture();
+    let (core, events) = core_with(UserSettings::none());
+    open(&core, &f.project, false);
+    // Changed on disk, unseen: only loading again reads it.
+    write(
+        &f.project.join("main.ttl"),
+        &format!("{ONTOLOGY}<http://e/A> a owl:Class .\n"),
+    );
+    drain(&events);
+    core.set_setting(
+        Layer::Project,
+        options::WRITE_READ_BACK.key(),
+        Some(SettingValueDto::Bool(false)),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!documents_changed(&events), "nothing is loaded again");
+    // Excluding a file loads the project again without it.
+    core.set_setting(
+        Layer::Project,
+        options::PROJECT_EXCLUDE.key(),
+        Some(SettingValueDto::List(vec!["vendor/other.ttl".to_owned()])),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(documents_changed(&events), "loaded again");
+    let info = core.project_info().unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        info.documents.iter().all(|d| !d.key.ends_with("other.ttl")),
+        "{:?}",
+        info.documents.iter().map(|d| &d.key).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn locked_files_are_read_only() {
+    let f = fixture();
+    write(
+        &project_settings(&f.project),
+        "[project]\nlocked = [\"vendor\"]\n",
+    );
+    let (core, _events) = core_with(UserSettings::none());
+    open(&core, &f.project, false);
+    let editable = |name: &str| {
+        let info = core.project_info().unwrap_or_else(|e| panic!("{e}"));
+        let doc = info
+            .documents
+            .iter()
+            .find(|d| d.key.ends_with(name))
+            .unwrap_or_else(|| panic!("{name}"))
+            .id;
+        core.snapshots()
+            .latest()
+            .document(doc)
+            .map(|d| d.editable())
+            .unwrap_or_else(|| panic!("{name}"))
+    };
+    assert!(editable("other.ttl").contains(model::ReadOnlyReason::LockedBySetting));
+    assert!(editable("main.ttl").is_editable());
+    // Unlocked without a restart; locked again by its file name.
+    core.set_setting(Layer::Project, options::PROJECT_LOCKED.key(), None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(editable("other.ttl").is_editable());
+    core.set_setting(
+        Layer::ProjectLocal,
+        options::PROJECT_LOCKED.key(),
+        Some(SettingValueDto::List(vec!["main.ttl".to_owned()])),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(editable("main.ttl").contains(model::ReadOnlyReason::LockedBySetting));
+    let ignore = fs::read_to_string(f.project.join(".noesis/.gitignore")).unwrap_or_default();
+    assert!(ignore.contains("settings.local.toml"), "{ignore}");
+}
+
+#[test]
+fn settings_of_a_closed_project_do_not_reach_the_next() {
+    let f = fixture();
+    write(
+        &project_settings(&f.project),
+        "[write]\nread_back = false\n",
+    );
+    let other = f.project.with_file_name("other");
+    write(&other.join("main.ttl"), ONTOLOGY);
+    let (core, _events) = core_with(UserSettings::none());
+    open(&core, &f.project, false);
+    assert!(!core.settings().get(&options::WRITE_READ_BACK));
+    core.close_project(&api::CloseOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        core.settings().get(&options::WRITE_READ_BACK),
+        "no project: defaults"
+    );
+    open(&core, &other, false);
+    assert!(core.settings().get(&options::WRITE_READ_BACK));
+    assert_eq!(
+        core.settings().origin(&options::WRITE_READ_BACK),
+        Layer::Default
+    );
+}
+
+#[test]
+fn project_without_user_settings_reads_no_user_file() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::none());
+    open(&core, &f.project, false);
+    assert!(core.settings().user().is_none());
+    assert!(
+        core.set_setting(
+            Layer::User,
+            options::WRITE_READ_BACK.key(),
+            Some(SettingValueDto::Bool(false))
+        )
+        .is_err()
+    );
+}
+
+/// The subjects of the problems `missing-label` of `core`, by the end of their message.
+fn missing_labels(core: &Core) -> Vec<String> {
+    let deadline = Instant::now() + GUARD;
+    loop {
+        let check = core.check().unwrap_or_else(|e| panic!("{e}"));
+        if !check.partial || Instant::now() > deadline {
+            let mut found: Vec<String> = check
+                .diagnostics
+                .iter()
+                .filter(|d| d.rule == "annotation.missing-label")
+                .map(|d| format!("{:?}", d.message))
+                .collect();
+            found.sort();
+            return found;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn label_rules_follow_the_rendering_names() {
+    let f = fixture();
+    write(
+        &f.project.join("main.ttl"),
+        &format!(
+            "{ONTOLOGY}@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n\
+             <http://e/name> a owl:AnnotationProperty .\n\
+             <http://e/Named> a owl:Class ; <http://e/name> \"Named\" .\n\
+             <http://e/Labelled> a owl:Class ; rdfs:label \"Labelled\" .\n"
+        ),
+    );
+    write(
+        &project_settings(&f.project),
+        "[rendering]\nnames = [\"<http://e/name>\", \"fragment\"]\n[diagnostics.rules]\n\"annotation.missing-label\" = true\n",
+    );
+    let (core, _events) = core_with(UserSettings::none());
+    open(&core, &f.project, false);
+    let missing = missing_labels(&core);
+    assert!(
+        missing.len() == 1 && missing[0].contains("Labelled"),
+        "the property the names come from counts: {missing:?}"
+    );
+    core.set_setting(Layer::Project, options::RENDERING_NAMES.key(), None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let missing = missing_labels(&core);
+    assert!(
+        missing.len() == 1 && missing[0].contains("Named"),
+        "by default rdfs:label counts: {missing:?}"
+    );
+}
+
+#[test]
+fn schema_export_is_current() {
+    let schema =
+        serde_json::to_string_pretty(&api::settings_schema()).unwrap_or_else(|e| panic!("{e}"));
+    insta::assert_snapshot!(schema);
+}

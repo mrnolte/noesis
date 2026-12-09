@@ -118,6 +118,7 @@ fn model_events(events: &Receiver<Event>) -> Vec<ModelChanged> {
             | Event::DiagnosticsChanged(_)
             | Event::LanguageChanged(_)
             | Event::ProvisionalColors(_)
+            | Event::SettingsChanged(_)
             | Event::EntriesFollowed(_) => None,
         })
         .collect()
@@ -963,7 +964,7 @@ fn read_only_import_is_mapped_in_the_background_if_the_setting_says_so() {
     let user = folder.path.join("settings.toml");
     fs::write(&user, "[load]\nmap_read_only_on_demand = false\n").unwrap_or_else(|e| panic!("{e}"));
     let core = Core::with(api::CoreOptions {
-        user_settings: Some(user),
+        user_settings: api::UserSettings::at(user),
         ..api::CoreOptions::default()
     })
     .unwrap_or_else(|e| panic!("core: {e}"));

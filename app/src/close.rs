@@ -22,7 +22,6 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_specta::Event;
 
 use crate::bridge::{focus, internal};
-use crate::profile::Dirs;
 use crate::windows::{WELCOME, Windows};
 
 /// What an attempt closes once every window agreed.
@@ -376,10 +375,9 @@ pub struct CloseRequestedEvent {
 
 /// `windows.unsaved_on_close` from the user settings now.
 fn mode(app: &AppHandle) -> UnsavedOnClose {
-    let user = app
-        .try_state::<Dirs>()
-        .and_then(|dirs| dirs.user_settings());
-    api::unsaved_on_close(user.as_deref())
+    app.try_state::<crate::shell::Shell>()
+        .map(|shell| api::unsaved_on_close(&shell.settings))
+        .unwrap_or(UnsavedOnClose::EachWindow)
 }
 
 /// What the project window `owner` and its editor windows hold unsaved.

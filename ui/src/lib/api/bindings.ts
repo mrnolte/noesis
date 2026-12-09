@@ -43,8 +43,8 @@ export const commands = {
 	forgetRecent: (path: string) => __TAURI_INVOKE<void>("forget_recent", { path }),
 	/**  The color theme. */
 	theme: () => __TAURI_INVOKE<Theme>("theme"),
-	/**  Sets the color theme of every window. */
-	setTheme: (theme: Theme) => __TAURI_INVOKE<void>("set_theme", { theme }),
+	/**  Sets the color theme of every window: `appearance.theme` in the user's settings, which the windows follow. */
+	setTheme: (theme: Theme) => typedError<null, ErrorDto>(__TAURI_INVOKE("set_theme", { theme })),
 	/**
 	 *  The answer kept with „Don't Ask Again“ for ontologies and catalogs from outside dropped on the editor; `None`
 	 *  asks.
@@ -54,12 +54,15 @@ export const commands = {
 "CopyIntoProject" | 
 /**  Open it as a project of its own. */
 "OpenAsProject" | null>("external_drop"),
-	/**  Keeps the answer for ontologies and catalogs from outside dropped on the editor; `None` asks again. */
+	/**
+	 *  Keeps the answer for ontologies and catalogs from outside dropped on the editor (`editor.external_drop` in the
+	 *  user's settings); `None` asks again.
+	 */
 	setExternalDrop: (answer: 
 /**  Copy it into the project folder and open it there. */
 "CopyIntoProject" | 
 /**  Open it as a project of its own. */
-"OpenAsProject" | null) => __TAURI_INVOKE<void>("set_external_drop", { answer }),
+"OpenAsProject" | null) => typedError<null, ErrorDto>(__TAURI_INVOKE("set_external_drop", { answer })),
 	/**
 	 *  Shows the native open dialog modal to this window and returns the chosen file or
 	 *  folder, or `None` if the user cancelled. Starts in the folder chosen last, else this window's project folder,
@@ -878,7 +881,9 @@ export type CoreEventKind =
 /**  The source view of a document being mapped asks for its colors again. */
 { type: "ProvisionalColors"; payload: ProvisionalColors } | 
 /**  The settings entries of moved files followed them, or could not. */
-{ type: "EntriesFollowed"; payload: EntriesFollowed };
+{ type: "EntriesFollowed"; payload: EntriesFollowed } | 
+/**  The value of options changed. */
+{ type: "SettingsChanged"; payload: SettingsChanged };
 
 /**  A datatype the popover offers. */
 export type DatatypeRef = {
@@ -3069,6 +3074,12 @@ export type Segment =
 { type: "File"; value: string } | 
 /**  Code: a keyword, a prefix, an IRI start. */
 { type: "Code"; value: string };
+
+/**  Options whose value changed. */
+export type SettingsChanged = {
+	/**  Their keys, in the order of the schema. */
+	keys: string[],
+};
 
 /**  How severe a problem is. */
 export type Severity = 

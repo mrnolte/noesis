@@ -130,7 +130,7 @@ impl Core {
             .web_file_of(iri)
             .map(Utf8Path::to_owned)
             .ok_or_else(|| ApiError::TaskFailed(format!("{iri} is no web import")))?;
-        let options = project::resolver_options(&state.options, state.settings_root());
+        let options = project::resolver_options(&state.options, &state.settings());
         let cache = options
             .cache
             .clone()
@@ -180,20 +180,34 @@ impl Core {
             self.files_changed(&paths.iter().cloned().collect());
             return Ok(());
         }
-        let mut reload_paths = paths.to_vec();
-        let project_settings = state.settings_file(settings::PROJECT_SETTINGS);
-        let settings_changed = paths.iter().any(|p| project_settings.as_ref() == Some(p));
-        if settings_changed {
-            reload_paths.push(state.root.clone());
+        // The settings take effect as their options say; the other files load again.
+        let settings_files = [settings::PROJECT_SETTINGS, settings::LOCAL_SETTINGS]
+            .map(|name| state.settings_file(name));
+        let (settings_paths, files): (Vec<Utf8PathBuf>, Vec<Utf8PathBuf>) = paths
+            .iter()
+            .filter(|p| suppressions.as_ref() != Some(*p))
+            .cloned()
+            .partition(|p| settings_files.contains(&Some(p.clone())));
+        // The step is done on disk: settings, suppressions and the file tree follow it even if loading fails.
+        let reloaded = if files.is_empty() {
+            Ok(())
+        } else {
+            self.reload(
+                &files,
+                &ReloadOptions {
+                    discard_unsaved: true,
+                },
+            )
+            .map(drop)
+        };
+        if !settings_paths.is_empty() {
+            self.refresh_settings(true);
         }
-        self.reload(
-            &reload_paths,
-            &ReloadOptions {
-                discard_unsaved: !settings_changed,
-            },
-        )?;
+        if paths.iter().any(|p| suppressions.as_ref() == Some(p)) {
+            self.diagnostics_reset();
+        }
         self.files_changed(&paths.iter().cloned().collect());
-        Ok(())
+        reloaded
     }
 
     /// Carries out `step` forwards, reloads and records it on the undo stack.

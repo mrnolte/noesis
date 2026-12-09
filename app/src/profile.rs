@@ -77,11 +77,18 @@ impl Dirs {
         }
     }
 
-    /// The user settings file as the core takes it.
-    pub fn user_settings(&self) -> Option<camino::Utf8PathBuf> {
-        self.settings
+    /// The user's settings, read from their file and watched; none without a file.
+    pub fn user_settings(&self) -> api::UserSettings {
+        let Some(file) = self
+            .settings
             .clone()
             .and_then(|file| camino::Utf8PathBuf::from_path_buf(file).ok())
+        else {
+            return api::UserSettings::none();
+        };
+        let settings = api::UserSettings::at(file);
+        settings.watch();
+        settings
     }
 
     /// The folders of the app `app` started with `launch`.

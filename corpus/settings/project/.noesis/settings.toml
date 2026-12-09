@@ -1,0 +1,47 @@
+# Project settings as teams write them by hand: every key Noesis reads, in every TOML form for its table.
+
+# An inline table.
+rendering = { names = ["rdfs:label@project", " skos:prefLabel ", "fragment", 7], disambiguate = true, show_ambiguous = false }
+
+# Dotted keys.
+new_entities.separator = "underscore"
+new_entities.label_case = " lower "
+new_entities.iri_display = "full"
+new_entities.namespace = "SOMA:"
+new_entities.namespaces = { DUL = "ontology", "SOMA-HOME.owl" = "http://example.org/home#" }
+
+# A header table.
+[project]
+name = "  Settings Corpus "
+languages = ["de", " en ", 3, ""]
+exclude = ["vendor/./x.ttl", "a/../imports/old.owl", "C:/elsewhere/y.ttl"]
+
+[diagnostics]
+exclude = ["imports", "/vendor/obo/", ""]
+
+[diagnostics.rules]
+"import.unused" = false
+"prefix.unused" = "Error"
+" owl.punning " = "WeakWarning"
+"meta.version-mismatch" = 3
+
+[diagnostics.groups]
+modeling = false
+naming = "off"
+
+# An array of tables, and one entry of it as an inline table further down.
+[[language.target]]
+file = "ontologies/mfg.ttl"
+ontology = "ALC"
+closure = ["EL", "SROIQ(D)"]
+
+[[language.target]]
+file = "./ontologies/../core.ttl"
+ontology = ["QL", "RL"]
+
+[write]
+missing_declarations = "add"
+read_back = "no"
+
+[load]
+map_read_only_on_demand = false

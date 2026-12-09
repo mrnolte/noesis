@@ -102,7 +102,7 @@ impl Core {
         let found = resolver::reload(
             previous,
             &paths,
-            &project::resolver_options(&state.options, state.settings_root()),
+            &project::resolver_options(&state.options, &state.settings()),
             &group,
         )
         .map_err(project::open_error)?;

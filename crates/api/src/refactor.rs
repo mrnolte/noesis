@@ -134,27 +134,7 @@ pub struct NewEntityApplied {
     pub iri: String,
 }
 
-/// How the words of a name join in the IRI fragment.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Separator {
-    /// `CuttingTool`, `hasPart`.
-    #[default]
-    Camel,
-    /// `Cutting_Tool`, `has_Part`.
-    Underscore,
-}
-
-/// How the label of a new entity is written.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum LabelCase {
-    /// `Cutting Tool`.
-    #[default]
-    Title,
-    /// `cutting tool`, acronyms stay: `HTTP server`.
-    Lower,
-    /// The name as typed, without outer white space.
-    AsTyped,
-}
+pub use settings::{LabelCase, Separator};
 
 /// Naming and display rules from the project settings `[new_entities]`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -175,46 +155,27 @@ pub struct NewEntityRules {
 }
 
 impl Default for NewEntityRules {
+    /// The rules without settings.
     fn default() -> NewEntityRules {
-        NewEntityRules {
-            label: true,
-            separator: Separator::Camel,
-            label_case: LabelCase::Title,
-            prefixed: true,
-            namespace: ONTOLOGY.to_owned(),
-            namespaces: Vec::new(),
-        }
+        NewEntityRules::from_settings(&settings::Settings::default())
     }
 }
 
 impl NewEntityRules {
-    /// The rules of the project settings `settings`; unknown values keep the defaults.
-    pub fn from_settings(settings: Option<settings::NewEntitySettings>) -> NewEntityRules {
-        let mut rules = NewEntityRules::default();
-        let Some(settings) = settings else {
-            return rules;
+    /// The rules `settings` give.
+    pub(crate) fn from_settings(settings: &settings::Settings) -> NewEntityRules {
+        use settings::options::{
+            NEW_ENTITIES_IRI_DISPLAY, NEW_ENTITIES_LABEL_CASE, NEW_ENTITIES_NAMESPACE,
+            NEW_ENTITIES_NAMESPACES, NEW_ENTITIES_SEPARATOR,
         };
-        match settings.separator.as_deref() {
-            Some("underscore") => rules.separator = Separator::Underscore,
-            Some("camel") | None => {}
-            Some(other) => tracing::warn!(other, "unknown new_entities.separator"),
+        NewEntityRules {
+            separator: settings.get(&NEW_ENTITIES_SEPARATOR),
+            label_case: settings.get(&NEW_ENTITIES_LABEL_CASE),
+            prefixed: settings.get(&NEW_ENTITIES_IRI_DISPLAY) == settings::IriDisplay::Prefixed,
+            namespace: settings.get(&NEW_ENTITIES_NAMESPACE),
+            namespaces: settings.get(&NEW_ENTITIES_NAMESPACES),
+            label: true,
         }
-        match settings.label_case.as_deref() {
-            Some("lower") => rules.label_case = LabelCase::Lower,
-            Some("as_typed") => rules.label_case = LabelCase::AsTyped,
-            Some("title") | None => {}
-            Some(other) => tracing::warn!(other, "unknown new_entities.label_case"),
-        }
-        if let Some(namespace) = settings.namespace.filter(|n| !n.is_empty()) {
-            rules.namespace = namespace;
-        }
-        rules.namespaces = settings.namespaces;
-        match settings.iri_display.as_deref() {
-            Some("full") => rules.prefixed = false,
-            Some("prefixed") | None => {}
-            Some(other) => tracing::warn!(other, "unknown new_entities.iri_display"),
-        }
-        rules
     }
 }
 
@@ -570,7 +531,7 @@ pub(crate) fn preview_new_entity(
     snapshot: &Snapshot,
     request: &NewEntityDto,
 ) -> Result<NewEntityPreview, ApiError> {
-    Ok(plan(state, snapshot, request, &state.new_entities)?.preview)
+    Ok(plan(state, snapshot, request, &state.new_entities())?.preview)
 }
 
 /// The transaction of a new entity and its IRI; an error if a check blocks it.
@@ -580,7 +541,7 @@ pub(crate) fn plan_new_entity(
     request: &NewEntityDto,
     expected: RevisionDto,
 ) -> Result<(Transaction, String), ApiError> {
-    let planned = plan(state, snapshot, request, &state.new_entities)?;
+    let planned = plan(state, snapshot, request, &state.new_entities())?;
     if let Some(blocker) = planned.preview.checks.iter().find(|c| c.blocker) {
         return Err(ApiError::Invalid(blocker.message.clone()));
     }

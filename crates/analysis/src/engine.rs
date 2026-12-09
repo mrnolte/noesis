@@ -251,6 +251,10 @@ impl Analysis {
     /// Like [`Analysis::new`], telling `progress` how many of the scopes to check are done (`done`, `total`) as it goes.
     pub fn with_progress(context: Context, snapshot: &Snapshot, hooks: &mut Hooks<'_>) -> Analysis {
         let mut analysis = Analysis {
+            index: Index {
+                label_properties: context.labels.clone(),
+                ..Index::default()
+            },
             context,
             ..Analysis::default()
         };
@@ -299,6 +303,17 @@ impl Analysis {
         new: &Snapshot,
         hooks: &mut Hooks<'_>,
     ) -> Changes {
+        if self.context.labels != context.labels {
+            // Which properties give labels decides the index entries of every annotation: built anew.
+            let before: BTreeSet<FindingId> = self.ids.keys().cloned().collect();
+            *self = Analysis::with_progress(context, new, hooks);
+            let after: BTreeSet<FindingId> = self.ids.keys().cloned().collect();
+            return Changes {
+                added: after.difference(&before).cloned().collect(),
+                removed: before.difference(&after).cloned().collect(),
+                changed: after.intersection(&before).cloned().collect(),
+            };
+        }
         let docs: BTreeSet<_> = old
             .documents()
             .chain(new.documents())
@@ -497,7 +512,7 @@ impl Analysis {
                 touched.docs.insert(id.doc);
                 touched.comps.insert(*id);
                 touched.iris.extend(model::component_iris(comp));
-                for (key, _) in label_keys(facts) {
+                for (key, _) in label_keys(facts, &self.context.labels) {
                     touched.labels.insert(key);
                 }
                 match &facts.shape {
@@ -633,7 +648,7 @@ impl Analysis {
             for id in annotations.labels.keys() {
                 if let Some(comp) = new.component(*id) {
                     keys.extend(
-                        label_keys(&facts::facts(comp))
+                        label_keys(&facts::facts(comp), &self.context.labels)
                             .into_iter()
                             .filter(|(_, subject)| subject == iri)
                             .map(|(key, _)| key),

@@ -165,61 +165,33 @@ pub struct Rendering {
 }
 
 impl Default for Rendering {
-    /// The default: `rdfs:label` in the project's languages, without a tag, in the system's
-    /// languages, in English; the same for `skos:prefLabel`; then the fragment, then the prefixed name. Told apart,
-    /// with the shared name in parentheses.
+    /// The rendering without settings: the schema's default of each option.
     fn default() -> Rendering {
-        let mut sources = Vec::new();
-        for property in [RDFS_LABEL, SKOS_PREF_LABEL] {
-            for lang in [
-                NameLang::Project,
-                NameLang::Untagged,
-                NameLang::System,
-                NameLang::Tag("en".to_owned()),
-            ] {
-                sources.push(NameSource::Annotation {
-                    property: property.to_owned(),
-                    lang,
-                });
-            }
-        }
-        sources.extend([NameSource::Fragment, NameSource::Prefixed]);
-        Rendering {
-            sources,
-            disambiguate: true,
-            show_ambiguous: true,
-        }
+        Rendering::from_settings(&settings::Settings::default())
     }
 }
 
 impl Rendering {
-    /// The rendering the settings give, the default for what they leave out. Entries that do not read are left out;
-    /// none left is the default list.
-    pub fn from_settings(settings: Option<settings::RenderingSettings>) -> Rendering {
-        let default = Rendering::default();
-        let Some(settings) = settings else {
-            return default;
+    /// The rendering `settings` give. Entries that name no source are left out (the settings file shows them as
+    /// problems); none left is the default list.
+    pub fn from_settings(settings: &settings::Settings) -> Rendering {
+        use settings::options::{
+            RENDERING_DISAMBIGUATE, RENDERING_NAMES, RENDERING_SHOW_AMBIGUOUS,
         };
-        let sources: Vec<NameSource> = settings
-            .names
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|entry| {
-                let source = NameSource::parse(entry);
-                if source.is_none() {
-                    tracing::warn!(entry, "an entry of `names` in [rendering] does not read");
-                }
-                source
-            })
-            .collect();
+        let parse = |entries: Vec<String>| -> Vec<NameSource> {
+            entries
+                .iter()
+                .filter_map(|entry| NameSource::parse(entry))
+                .collect()
+        };
+        let mut sources = parse(settings.get(&RENDERING_NAMES));
+        if sources.is_empty() {
+            sources = parse(RENDERING_NAMES.default_value());
+        }
         Rendering {
-            sources: if sources.is_empty() {
-                default.sources
-            } else {
-                sources
-            },
-            disambiguate: settings.disambiguate.unwrap_or(default.disambiguate),
-            show_ambiguous: settings.show_ambiguous.unwrap_or(default.show_ambiguous),
+            sources,
+            disambiguate: settings.get(&RENDERING_DISAMBIGUATE),
+            show_ambiguous: settings.get(&RENDERING_SHOW_AMBIGUOUS),
         }
     }
 }
@@ -521,13 +493,41 @@ mod tests {
             })
         );
         assert_eq!(NameSource::parse("label"), None);
-        let rendering = Rendering::from_settings(Some(settings::RenderingSettings {
-            names: Some(vec!["nonsense".to_owned()]),
-            disambiguate: Some(false),
-            show_ambiguous: None,
-        }));
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let root = camino::Utf8PathBuf::from_path_buf(dir.path().to_owned())
+            .unwrap_or_else(|p| panic!("{}", p.display()));
+        std::fs::create_dir_all(root.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            root.join(settings::PROJECT_SETTINGS),
+            "[rendering]\nnames = [\"nonsense\"]\ndisambiguate = false\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let settings = crate::project::read_settings(None, Some(&root));
+        let rendering = Rendering::from_settings(&settings);
         assert_eq!(rendering.sources, Rendering::default().sources);
         assert!(!rendering.disambiguate && rendering.show_ambiguous);
+        assert!(
+            settings
+                .problems()
+                .any(|p| p.message.contains("`nonsense`")),
+            "the entry is a problem of the file"
+        );
+        let mut expected = Vec::new();
+        for property in [RDFS_LABEL, SKOS_PREF_LABEL] {
+            for lang in [
+                NameLang::Project,
+                NameLang::Untagged,
+                NameLang::System,
+                NameLang::Tag("en".to_owned()),
+            ] {
+                expected.push(NameSource::Annotation {
+                    property: property.to_owned(),
+                    lang,
+                });
+            }
+        }
+        expected.extend([NameSource::Fragment, NameSource::Prefixed]);
+        assert_eq!(Rendering::default().sources, expected);
     }
 
     #[test]

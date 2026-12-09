@@ -99,7 +99,10 @@ fn rename_writes_settings_and_tells() {
     assert_eq!(name, "Acme Manufacturing");
     assert!(renamed(&events, "Acme Manufacturing"));
     let text = fs::read_to_string(settings(&f.project)).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(text, "[project]\nname = \"Acme Manufacturing\"\n");
+    assert_eq!(
+        text,
+        "version = 1\n\n[project]\nname = \"Acme Manufacturing\"\n"
+    );
     // No name: the folder's again.
     let name = core.rename_project(None).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(name, "acme");

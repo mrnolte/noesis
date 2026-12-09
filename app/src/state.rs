@@ -1,6 +1,8 @@
-//! What the app keeps between starts in its data folder: the recent projects, the folder chosen last, the theme, and
-//! from earlier versions the current ontology per project folder, which the UI state of the project takes over once.
-//! JSON files; a missing or broken file is an empty one.
+//! What the app keeps between starts in its data folder: the recent projects, the folder chosen last, the projects
+//! open at exit, and from earlier versions the current ontology per project folder, which the UI state of the project
+//! takes over once. JSON files; a missing or broken file is an empty one. What the user chooses (theme, answers kept
+//! with „Don't Ask Again“) are settings, not state; earlier versions kept them here, and [`move_preferences`] takes
+//! them over once.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -42,8 +44,8 @@ impl Kept {
     }
 }
 
-/// The file of the user-wide state in the app's data folder: recent projects, the folder chosen last, the
-/// theme.
+/// The file of the user-wide state in the app's data folder: recent projects, the folder chosen last, the projects
+/// open at exit.
 const USER_FILE: &str = "user.json";
 
 /// How many recent projects are kept.
@@ -78,11 +80,11 @@ struct UserFile {
     /// The folder chosen last in the open dialog.
     #[serde(default)]
     last_folder: Option<String>,
-    #[serde(default)]
-    theme: Theme,
-    /// The answer kept with „Don't Ask Again“ for ontologies and catalogs from outside dropped on the editor; `None`
-    /// asks.
-    #[serde(default)]
+    /// The theme as earlier versions kept it; read once to take it over into the settings, never written.
+    #[serde(default, skip_serializing)]
+    theme: Option<Theme>,
+    /// The answer for dropped ontologies and catalogs as earlier versions kept it; as `theme`.
+    #[serde(default, skip_serializing)]
     external_drop: Option<ExternalDrop>,
     /// The projects of the project windows, kept up to date while they open and close and left as they are when the
     /// app ends: the next start without a project on the command line opens them again.
@@ -99,6 +101,26 @@ pub enum ExternalDrop {
     OpenAsProject,
 }
 
+impl ExternalDrop {
+    /// The answer the setting `editor.external_drop` keeps; `None`: it asks.
+    pub fn of(setting: api::options::ExternalDrop) -> Option<ExternalDrop> {
+        match setting {
+            api::options::ExternalDrop::Ask => None,
+            api::options::ExternalDrop::CopyIntoProject => Some(ExternalDrop::CopyIntoProject),
+            api::options::ExternalDrop::OpenAsProject => Some(ExternalDrop::OpenAsProject),
+        }
+    }
+
+    /// The setting that keeps `answer`; `None`: ask.
+    pub fn setting(answer: Option<ExternalDrop>) -> api::options::ExternalDrop {
+        match answer {
+            None => api::options::ExternalDrop::Ask,
+            Some(ExternalDrop::CopyIntoProject) => api::options::ExternalDrop::CopyIntoProject,
+            Some(ExternalDrop::OpenAsProject) => api::options::ExternalDrop::OpenAsProject,
+        }
+    }
+}
+
 /// The color theme of every window (user-wide).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub enum Theme {
@@ -111,7 +133,56 @@ pub enum Theme {
     Light,
 }
 
-/// The user-wide state: the recent projects, the folder chosen last in the open dialog, the theme. A JSON
+impl Theme {
+    /// The theme the setting `appearance.theme` names.
+    pub fn of(setting: api::options::Theme) -> Theme {
+        match setting {
+            api::options::Theme::System => Theme::System,
+            api::options::Theme::Dark => Theme::Dark,
+            api::options::Theme::Light => Theme::Light,
+        }
+    }
+
+    /// The setting that names this theme.
+    pub fn setting(self) -> api::options::Theme {
+        match self {
+            Theme::System => api::options::Theme::System,
+            Theme::Dark => api::options::Theme::Dark,
+            Theme::Light => api::options::Theme::Light,
+        }
+    }
+}
+
+/// Takes the preferences earlier versions kept in the user-wide state `kept` over into the user settings
+/// `settings`, once: they leave the state, and a value the settings already have stays.
+pub fn move_preferences(kept: &UserState, settings: &api::UserSettings) {
+    let (theme, drop) = kept.preferences();
+    // Taken over, or the settings have their own: only then does the state forget it.
+    let moved = |key: &str, set: &dyn Fn() -> Result<(), api::ApiError>| {
+        settings.is_set(key)
+            || set()
+                .inspect_err(|err| {
+                    tracing::warn!(%err, key, "cannot take a preference over into the user settings");
+                })
+                .is_ok()
+    };
+    let theme_moved = theme.is_some_and(|theme| {
+        moved(api::options::APPEARANCE_THEME.key(), &|| {
+            settings.set(&api::options::APPEARANCE_THEME, Some(&theme.setting()))
+        })
+    });
+    let drop_moved = drop.is_some_and(|drop| {
+        moved(api::options::EDITOR_EXTERNAL_DROP.key(), &|| {
+            settings.set(
+                &api::options::EDITOR_EXTERNAL_DROP,
+                Some(&ExternalDrop::setting(Some(drop))),
+            )
+        })
+    });
+    kept.forget_preferences(theme.filter(|_| theme_moved), drop.filter(|_| drop_moved));
+}
+
+/// The user-wide state: the recent projects, the folder chosen last in the open dialog, the projects open at exit. A JSON
 /// file in the app's data folder; a missing or broken file is an empty one. The lock keeps two windows of this
 /// process from writing at once; nothing that may wait for the file system (comparing places) runs under it.
 pub struct UserState {
@@ -252,24 +323,24 @@ impl UserState {
         self.change(|state| state.last_folder = Some(folder.to_string()));
     }
 
-    /// The color theme.
-    pub fn theme(&self) -> Theme {
-        self.read().theme
+    /// The preferences earlier versions kept here: the theme and the answer for dropped files.
+    fn preferences(&self) -> (Option<Theme>, Option<ExternalDrop>) {
+        let kept = self.read();
+        (kept.theme, kept.external_drop)
     }
 
-    /// Keeps `theme` as the color theme.
-    pub fn set_theme(&self, theme: Theme) {
-        self.change(|state| state.theme = theme);
-    }
-
-    /// The answer kept for ontologies and catalogs from outside dropped on the editor; `None` asks.
-    pub fn external_drop(&self) -> Option<ExternalDrop> {
-        self.read().external_drop
-    }
-
-    /// Keeps the answer for ontologies and catalogs from outside dropped on the editor; `None` asks again.
-    pub fn set_external_drop(&self, answer: Option<ExternalDrop>) {
-        self.change(|state| state.external_drop = answer);
+    /// Removes the preferences earlier versions kept here if they are still `theme` and `drop`; `None` keeps one.
+    fn forget_preferences(&self, theme: Option<Theme>, drop: Option<ExternalDrop>) {
+        if theme.is_some() || drop.is_some() {
+            self.change(|state| {
+                if theme.is_some() && state.theme == theme {
+                    state.theme = None;
+                }
+                if drop.is_some() && state.external_drop == drop {
+                    state.external_drop = None;
+                }
+            });
+        }
     }
 
     /// The projects open when the app ended last, in the order of their windows; gone ones left out.
@@ -298,18 +369,61 @@ mod tests {
     }
 
     #[test]
-    fn external_drop_answer_is_kept() {
+    fn preferences_stay_when_the_settings_cannot_take_them() {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
-        let user = recent_in(&dir);
-        assert_eq!(user.external_drop(), None);
-        user.set_external_drop(Some(ExternalDrop::OpenAsProject));
-        user.set_theme(Theme::Dark);
-        // Read again from the file, beside the rest of the state.
-        let again = recent_in(&dir);
-        assert_eq!(again.external_drop(), Some(ExternalDrop::OpenAsProject));
-        assert_eq!(again.theme(), Theme::Dark);
-        again.set_external_drop(None);
-        assert_eq!(recent_in(&dir).external_drop(), None);
+        let folder = dir.path().join("state");
+        fs::create_dir_all(&folder).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(folder.join(USER_FILE), r#"{"theme":"Dark"}"#).unwrap_or_else(|e| panic!("{e}"));
+        let user = UserState::new(Some(folder.clone()));
+        move_preferences(&user, &api::UserSettings::none());
+        assert_eq!(user.preferences().0, Some(Theme::Dark));
+    }
+
+    #[test]
+    fn preferences_move_from_user_state_once() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let folder = dir.path().join("state");
+        fs::create_dir_all(&folder).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(
+            folder.join(USER_FILE),
+            r#"{"projects":[],"last_folder":"/x","theme":"Dark","external_drop":"OpenAsProject"}"#,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let path = Utf8PathBuf::from_path_buf(dir.path().join("settings.toml"))
+            .unwrap_or_else(|p| panic!("{}", p.display()));
+        let settings = api::UserSettings::at(path.clone());
+        let user = UserState::new(Some(folder.clone()));
+        move_preferences(&user, &settings);
+        let now = settings.settings();
+        assert_eq!(
+            now.get(&api::options::APPEARANCE_THEME),
+            api::options::Theme::Dark
+        );
+        assert_eq!(
+            now.get(&api::options::EDITOR_EXTERNAL_DROP),
+            api::options::ExternalDrop::OpenAsProject
+        );
+        let left = fs::read_to_string(folder.join(USER_FILE)).unwrap_or_default();
+        assert!(
+            !left.contains("theme") && !left.contains("external_drop"),
+            "{left}"
+        );
+        assert!(left.contains("/x"), "the state stays: {left}");
+        // Once: a later change stays, also when a file of an earlier version shows up with a theme again.
+        settings
+            .set(
+                &api::options::APPEARANCE_THEME,
+                Some(&api::options::Theme::Light),
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+        move_preferences(&user, &settings);
+        fs::write(folder.join(USER_FILE), r#"{"theme":"Dark"}"#).unwrap_or_else(|e| panic!("{e}"));
+        move_preferences(&user, &settings);
+        assert_eq!(
+            settings.settings().get(&api::options::APPEARANCE_THEME),
+            api::options::Theme::Light,
+            "a value the settings have stays"
+        );
     }
 
     fn paths(recent: &UserState) -> Vec<String> {
@@ -354,7 +468,7 @@ mod tests {
         let writer = std::thread::spawn({
             let recent = Arc::clone(&recent);
             move || {
-                recent.set_theme(Theme::Dark);
+                recent.set_last_folder(Utf8Path::new("/work"));
                 // The same place in another spelling, written while the comparison ran: it goes as well.
                 recent.change(|state| {
                     state.projects.insert(
@@ -374,7 +488,10 @@ mod tests {
         writer.join().unwrap_or_else(|_| panic!("writer"));
         adding.join().unwrap_or_else(|_| panic!("adding"));
         assert!(unheld, "a comparison held the lock");
-        assert_eq!(recent.theme(), Theme::Dark);
+        assert_eq!(
+            recent.last_folder().as_deref(),
+            Some(Utf8Path::new("/work"))
+        );
         assert_eq!(paths(&recent), ["/b", "/a"]);
     }
 
@@ -482,15 +599,6 @@ mod tests {
             recent_in(&dir).last_folder().as_deref(),
             Some(Utf8Path::new("/work"))
         );
-    }
-
-    #[test]
-    fn theme_is_kept_user_wide() {
-        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(recent_in(&dir).theme(), Theme::System);
-        recent_in(&dir).set_theme(Theme::Light);
-        recent_in(&dir).add(Utf8Path::new("/a"), true, 1);
-        assert_eq!(recent_in(&dir).theme(), Theme::Light);
     }
 
     #[test]

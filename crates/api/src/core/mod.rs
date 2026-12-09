@@ -60,7 +60,7 @@ use crate::edit::{
 use crate::error::ApiError;
 use crate::event::{
     DiagnosticsChanged, EntityIndexReady, Event, ExternallyChanged, FilesChanged, LanguageChanged,
-    ModelChanged, ProjectRenamed, ProvisionalColors,
+    ModelChanged, ProvisionalColors,
 };
 use crate::files::{
     self, AddPlan, AddSource, AddedFile, FileList, FileMatches, FileText, InspectedPaths,
@@ -95,6 +95,7 @@ mod project_files;
 mod quick_fix;
 mod reloading;
 mod saving;
+mod settings_flow;
 mod steps;
 mod task_list;
 mod views;
@@ -181,8 +182,10 @@ struct Inner {
     reloading: Mutex<()>,
     /// The files being written by saving.
     own_writes: OwnWrites,
-    /// The user settings file, if the embedding has one.
-    user_settings: Option<Utf8PathBuf>,
+    /// The user's settings.
+    user_settings: crate::UserSettings,
+    /// Hears changes of the user's settings while the core lives.
+    _user_listener: Arc<dyn Fn() + Send + Sync>,
     /// When the core saves by itself.
     auto_save: Mutex<AutoSave>,
     /// One auto-save at a time.
@@ -207,8 +210,8 @@ struct Inner {
 pub struct CoreOptions {
     /// Where steps on files put what they remove; `None` keeps it in memory for undo.
     pub trash: Option<Arc<dyn crate::trash::Trash>>,
-    /// The user settings file the core reads and writes; `None` uses none.
-    pub user_settings: Option<Utf8PathBuf>,
+    /// The user's settings; the default has none, so only the defaults and the project's settings count.
+    pub user_settings: crate::UserSettings,
 }
 
 /// What belongs to one opening of a project and ends with it: dropped when the last holder lets go, so a late
@@ -217,8 +220,10 @@ pub struct CoreOptions {
 pub(crate) struct Session {
     /// Watches the files of the project, if asked to.
     watcher: Mutex<Option<resolver::watch::Watcher>>,
-    /// The project's name from its settings, if it has one.
-    name: Mutex<Option<String>>,
+    /// The settings in effect: the user's and the project's, as last read.
+    settings: RwLock<Arc<settings::Settings>>,
+    /// Serializes reading the settings again, so that an older read never replaces a newer one.
+    settings_refresh: Mutex<()>,
     /// Documents with unsaved changes whose files changed on disk and were not reloaded.
     externally_changed: Mutex<BTreeSet<DocId>>,
     /// What the user decided about saving documents.
@@ -269,8 +274,17 @@ impl std::fmt::Debug for Session {
 }
 
 impl Session {
-    fn lock_name(&self) -> std::sync::MutexGuard<'_, Option<String>> {
-        self.name.lock().unwrap_or_else(PoisonError::into_inner)
+    /// A session whose settings are `settings`.
+    pub(crate) fn with_settings(settings: settings::Settings) -> Session {
+        Session {
+            settings: RwLock::new(Arc::new(settings)),
+            ..Session::default()
+        }
+    }
+
+    /// The settings in effect now.
+    pub(crate) fn settings(&self) -> Arc<settings::Settings> {
+        Arc::clone(&self.settings.read().unwrap_or_else(PoisonError::into_inner))
     }
 
     fn lock_bases(&self) -> std::sync::MutexGuard<'_, HashMap<DocId, (Revision, Arc<SourceText>)>> {
@@ -480,6 +494,19 @@ impl Core {
         let forward = events.clone();
         let task_docs = Arc::new(TaskDocs::default());
         let thread_docs = Arc::clone(&task_docs);
+        let listened: Arc<Mutex<Weak<Inner>>> = Arc::new(Mutex::new(Weak::new()));
+        let user_listener: Arc<dyn Fn() + Send + Sync> = {
+            let listened = Arc::clone(&listened);
+            Arc::new(move || {
+                let inner = listened
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .upgrade();
+                if let Some(inner) = inner {
+                    Core { inner }.refresh_settings(false);
+                }
+            })
+        };
         thread::Builder::new()
             .name("task-events".to_owned())
             .spawn(move || {
@@ -501,7 +528,8 @@ impl Core {
                 mapping,
                 reloading: Mutex::new(()),
                 own_writes: OwnWrites::default(),
-                user_settings: options.user_settings,
+                user_settings: options.user_settings.clone(),
+                _user_listener: Arc::clone(&user_listener),
                 auto_save: Mutex::new(AutoSave::default()),
                 auto_saving: Mutex::new(()),
                 save_hold: Arc::default(),
@@ -513,6 +541,8 @@ impl Core {
             }),
         };
         let weak = Arc::downgrade(&core.inner);
+        *listened.lock().unwrap_or_else(PoisonError::into_inner) = Weak::clone(&weak);
+        core.inner.user_settings.listen(&core.inner._user_listener);
         let start_from = Weak::clone(&weak);
         core.inner
             .mapping
@@ -545,40 +575,31 @@ impl Core {
         self.inner.trash.clone()
     }
 
-    /// The user settings file, if any.
-    fn user_settings(&self) -> Option<Utf8PathBuf> {
-        self.inner.user_settings.clone()
+    /// The user's settings.
+    pub(crate) fn user_settings(&self) -> &crate::UserSettings {
+        &self.inner.user_settings
     }
 
-    /// `load.map_read_only_on_demand` for the project of `state`; settings that do not read count as unset (on
-    /// demand).
+    /// `load.map_read_only_on_demand` for the project of `state`.
     fn map_read_only_on_demand(&self, state: &ProjectState) -> bool {
-        let user = self.user_settings();
-        settings::map_read_only_on_demand(user.as_deref(), state.settings_root()).unwrap_or_else(
-            |err| {
-                tracing::warn!(%err, "the settings do not read; read-only documents are mapped on demand");
-                true
-            },
-        )
+        state
+            .settings()
+            .get(&settings::options::LOAD_MAP_READ_ONLY_ON_DEMAND)
     }
 
     /// `write.read_back` for the open project.
     fn read_back_setting(&self) -> Result<model::ReadBack, ApiError> {
-        let user = self.user_settings();
-        let state = self.project()?;
-        Ok(crate::format::read_back_setting(&state, user.as_deref()))
+        Ok(crate::format::read_back_setting(
+            &self.project()?.settings(),
+        ))
     }
 
     /// `write.missing_declarations` for the open project.
-    fn missing_declarations_setting(
-        &self,
-    ) -> Result<settings::MissingDeclarationsSetting, ApiError> {
-        let user = self.user_settings();
-        let state = self.project()?;
-        Ok(crate::format::missing_declarations_setting(
-            &state,
-            user.as_deref(),
-        ))
+    fn missing_declarations_setting(&self) -> Result<settings::MissingDeclarations, ApiError> {
+        Ok(self
+            .project()?
+            .settings()
+            .get(&settings::options::WRITE_MISSING_DECLARATIONS))
     }
 
     /// The state of the open project; [`ApiError::NoProject`] without one.

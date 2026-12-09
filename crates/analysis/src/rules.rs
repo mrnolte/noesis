@@ -754,7 +754,12 @@ pub(crate) fn document(analysis: &Analysis, snapshot: &Snapshot, doc: DocId) -> 
         })
         .collect();
     if let Some(iri) = &ontology_iri {
-        out.extend(functional_annotations(doc, iri, &annotations));
+        out.extend(functional_annotations(
+            doc,
+            iri,
+            &annotations,
+            &analysis.context().labels,
+        ));
     }
     if let Some(version_iri) = ontology.as_ref().and_then(|o| o.viri.clone())
         && let Some(span) = names::version_span(&version_iri)
@@ -1308,7 +1313,12 @@ pub(crate) fn subject(analysis: &Analysis, snapshot: &Snapshot, iri: &Iri) -> Ve
                 ));
             }
         }
-        out.extend(functional_annotations(*doc, iri, &assertions));
+        out.extend(functional_annotations(
+            *doc,
+            iri,
+            &assertions,
+            &analysis.context().labels,
+        ));
     }
     out
 }
@@ -1318,12 +1328,13 @@ fn functional_annotations(
     doc: DocId,
     iri: &Iri,
     assertions: &[(AxiomId, Iri, Value)],
+    labels: &names::LabelProperties,
 ) -> Vec<Finding> {
     let mut out = Vec::new();
     // Several values of a functional annotation: labels per language.
     let mut by_lang: BTreeMap<(Iri, String), BTreeMap<String, Vec<AxiomId>>> = BTreeMap::new();
     for (id, property, value) in assertions {
-        if names::LABEL_PROPERTIES.contains(&&**property) {
+        if labels.contains(property) {
             let lang = value.lang().unwrap_or_default();
             by_lang
                 .entry((property.clone(), lang.to_lowercase()))

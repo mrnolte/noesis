@@ -1,6 +1,7 @@
 //! Where the UI state of a project lives and how it is written:
-//! `.noesis/workspace.json` in the project folder, with a `.noesis/.gitignore` that keeps it out of Git; for a project
-//! of a single file a file in the app's data folder. Only reading and writing: the format belongs to the app.
+//! `.noesis/workspace.json` in the project folder, with a `.noesis/.gitignore` that keeps it and the local settings out
+//! of Git; for a project of a single file a file in the app's data folder. Only reading and writing: the format
+//! belongs to the app.
 
 use std::fs;
 use std::io;
@@ -14,6 +15,12 @@ pub const WORKSPACE_FILE: &str = ".noesis/workspace.json";
 
 /// The `.gitignore` next to it, relative to the project folder.
 const GITIGNORE: &str = ".noesis/.gitignore";
+
+/// What Noesis writes into [`GITIGNORE`]: the files of one machine.
+const IGNORED: &str = "workspace.json\nsettings.local.toml\n";
+
+/// What Noesis wrote into [`GITIGNORE`] before there were local settings; it grows to [`IGNORED`].
+const IGNORED_BEFORE: &str = "workspace.json\n";
 
 /// Where the UI state of the project opened from `target` lives: in the project folder, or for a single file in
 /// `data/workspaces/` under the BLAKE3 hash of its path.
@@ -50,9 +57,8 @@ pub fn set_aside(path: &Utf8Path) -> Result<Utf8PathBuf, SettingsError> {
     Ok(backup)
 }
 
-/// Writes the UI state `text` to `path` atomically. In a project folder (`path` is its [`WORKSPACE_FILE`]) a
-/// `.noesis/.gitignore` with `workspace.json` comes along the first time, unless there is one; the user's own
-/// `.gitignore` files stay as they are.
+/// Writes the UI state `text` to `path` atomically. In a project folder (`path` is its [`WORKSPACE_FILE`]) the
+/// `.noesis/.gitignore` comes along ([`ignore_local_settings`]).
 pub fn write_workspace(path: &Utf8Path, text: &str) -> Result<(), SettingsError> {
     let io = |source| SettingsError::Io {
         path: path.to_owned(),
@@ -60,18 +66,32 @@ pub fn write_workspace(path: &Utf8Path, text: &str) -> Result<(), SettingsError>
     };
     atomic_file::write(path, text.as_bytes(), &atomic_file::Policy::PRIVATE).map_err(io)?;
     if let Some(root) = project_folder(path) {
-        let ignore = root.join(GITIGNORE);
-        if !ignore.exists() {
-            atomic_file::write(
-                &ignore,
-                b"workspace.json\n",
-                &atomic_file::Policy::PROJECT_SETTINGS,
-            )
-            .map_err(|source| SettingsError::Io {
-                path: ignore.clone(),
-                source,
-            })?;
-        }
+        ignore_local_settings(root)?;
+    }
+    Ok(())
+}
+
+/// Keeps the files of one machine in the project folder `root` (the UI state, the local settings) out of Git: a
+/// `.noesis/.gitignore` that names them, made if there is none and grown if it is the one an earlier Noesis wrote.
+/// One the user changed stays as it is.
+pub fn ignore_local_settings(root: &Utf8Path) -> Result<(), SettingsError> {
+    let ignore = root.join(GITIGNORE);
+    let io = |source| SettingsError::Io {
+        path: ignore.clone(),
+        source,
+    };
+    let write = match fs::read_to_string(&ignore) {
+        Ok(text) => text == IGNORED_BEFORE,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => true,
+        Err(err) => return Err(io(err)),
+    };
+    if write {
+        atomic_file::write(
+            &ignore,
+            IGNORED.as_bytes(),
+            &atomic_file::Policy::PROJECT_SETTINGS,
+        )
+        .map_err(io)?;
     }
     Ok(())
 }
@@ -141,7 +161,7 @@ mod tests {
         let ignore = root.join(".noesis/.gitignore");
         assert_eq!(
             fs::read_to_string(&ignore).unwrap_or_else(|e| panic!("{e}")),
-            "workspace.json\n"
+            IGNORED
         );
         // The user changed it: it stays as it is.
         fs::write(&ignore, "# mine\n").unwrap_or_else(|e| panic!("{e}"));
@@ -152,6 +172,25 @@ mod tests {
         );
         // The project's own .gitignore is never touched.
         assert!(!root.join(".gitignore").exists());
+    }
+
+    #[test]
+    fn local_settings_join_the_gitignore_only_as_noesis_wrote_it() {
+        let (_dir, root) = folder();
+        let ignore = root.join(GITIGNORE);
+        fs::create_dir_all(root.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(&ignore, IGNORED_BEFORE).unwrap_or_else(|e| panic!("{e}"));
+        ignore_local_settings(&root).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(fs::read_to_string(&ignore).unwrap_or_default(), IGNORED);
+        fs::write(&ignore, "workspace.json\r\n# mine\n").unwrap_or_else(|e| panic!("{e}"));
+        ignore_local_settings(&root).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            fs::read_to_string(&ignore).unwrap_or_default(),
+            "workspace.json\r\n# mine\n"
+        );
+        fs::remove_file(&ignore).unwrap_or_else(|e| panic!("{e}"));
+        ignore_local_settings(&root).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(fs::read_to_string(&ignore).unwrap_or_default(), IGNORED);
     }
 
     #[test]

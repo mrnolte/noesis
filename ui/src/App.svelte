@@ -6,6 +6,7 @@
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
   import { onMount, tick } from "svelte";
   import { commands, events, type RecentProject, type Theme, type ViewRef, type WindowPart } from "./lib/api/bindings";
+  import { call } from "./lib/api/core";
   import DataViewBench from "./lib/bench/DataViewBench.svelte";
   import Dialog from "./lib/shell/Dialog.svelte";
   import EditorArea from "./lib/shell/EditorArea.svelte";
@@ -134,7 +135,7 @@
     exit: () => void commands.exit(),
     undo: () => void ws.step("undo"),
     redo: () => void ws.step("redo"),
-    setTheme: (t) => void commands.setTheme(t),
+    setTheme: (t) => void call(commands.setTheme(t)).catch((err) => ws.report(err)),
     nextProblem: () => void ws.stepProblem(true),
     previousProblem: () => void ws.stepProblem(false),
     nextTab: () => ws.cycleTab(1),

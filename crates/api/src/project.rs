@@ -159,8 +159,6 @@ pub(crate) struct ProjectState {
     /// The content languages the project's settings give, without the system's: the language of the label of a new
     /// entity. Read when opening.
     pub(crate) project_languages: Arc<[String]>,
-    /// How new entities are named (IRI and label). Read when opening.
-    pub(crate) new_entities: crate::refactor::NewEntityRules,
     /// Set when the project is closed; shared by the states of one opening (reloads). Its tasks stop at their next
     /// check, so they hold nothing the next project waits for.
     pub(crate) closed: Arc<std::sync::atomic::AtomicBool>,
@@ -172,24 +170,63 @@ pub(crate) struct ProjectState {
     pub(crate) shown: Arc<crate::paths::ShownPaths>,
 }
 
-/// What `read` finds in the settings of the project folder `root`; `None` for a single file (no settings of its own)
-/// and for settings that do not read (with a warning).
-fn setting<T>(
-    root: Option<&Utf8Path>,
-    read: impl FnOnce(&Utf8Path) -> Result<Option<T>, settings::SettingsError>,
-) -> Option<T> {
-    read(root?).unwrap_or_else(|err| {
-        tracing::warn!(%err, "cannot read the project settings");
-        None
-    })
+/// The settings of the project opened from `target` over the user's settings `user`: a folder's own, none for a
+/// single file.
+pub(crate) fn settings_of(
+    user: Option<Arc<settings::LayerFile>>,
+    target: &Utf8Path,
+) -> settings::Settings {
+    let target = resolver::absolute(target).unwrap_or_else(|_| target.to_owned());
+    read_settings(user, target.is_dir().then_some(target.as_path()))
 }
 
-/// The name in the settings of the project folder `root`; errors are logged.
-pub(crate) fn settings_name(root: &Utf8Path) -> Option<String> {
-    settings::project_name(root).unwrap_or_else(|err| {
-        tracing::warn!(%err, "cannot read the project settings");
-        None
-    })
+/// The settings of the project in the folder `root` (`None` for a single file, which has none) over the user's
+/// settings `user`.
+pub(crate) fn read_settings(
+    user: Option<Arc<settings::LayerFile>>,
+    root: Option<&Utf8Path>,
+) -> settings::Settings {
+    settings::Settings::new(
+        user,
+        root.map(|root| settings::ProjectLayers::read(root, crate::settings_checks::CHECKS)),
+    )
+}
+
+/// `editable` of the document at `path` with [`ReadOnlyReason::LockedBySetting`](model::ReadOnlyReason) as the
+/// option `project.locked` in `settings` says: only files in the project folder can be locked.
+pub(crate) fn locked(
+    settings: &settings::Settings,
+    path: &Utf8Path,
+    mut editable: model::Editable,
+) -> model::Editable {
+    let is_locked = settings.project().is_some_and(|project| {
+        let key = settings::FileKey::of(project.root(), path);
+        key.is_inside() && settings.is_locked(key.as_str())
+    });
+    if is_locked {
+        editable.insert(model::ReadOnlyReason::LockedBySetting);
+    } else {
+        editable.remove(model::ReadOnlyReason::LockedBySetting);
+    }
+    editable
+}
+
+/// How entities are named and the content languages, as `settings` and the languages of the system `system` make
+/// them: what is derived again whenever the project is loaded.
+pub(crate) fn naming(
+    settings: &settings::Settings,
+    system: &[String],
+) -> (Arc<Names>, Arc<[String]>, Arc<[String]>) {
+    let languages = Languages::new(
+        Some(settings.get(&settings::options::PROJECT_LANGUAGES)),
+        system,
+    );
+    let rendering = Rendering::from_settings(settings);
+    (
+        Arc::new(Names::new(&rendering, &languages)),
+        languages.content().into(),
+        languages.project().into(),
+    )
 }
 
 /// Loads the project in `target` with its import closure through the file tasks in `group`.
@@ -198,25 +235,30 @@ pub(crate) fn settings_name(root: &Utf8Path) -> Option<String> {
 pub(crate) fn load(
     target: &Utf8Path,
     options: &OpenOptions,
+    settings: &settings::Settings,
     group: &TaskGroup,
 ) -> Result<resolver::Project, ApiError> {
-    let settings = target.is_dir().then_some(target);
-    resolver::open(target, &resolver_options(options, settings), group).map_err(open_error)
+    let mut project =
+        resolver::open(target, &resolver_options(options, settings), group).map_err(open_error)?;
+    for document in &mut project.documents {
+        document.editable = locked(settings, &document.path, document.editable);
+    }
+    Ok(project)
 }
 
-/// The options of the resolver for opening and reloading with `options`; the excluded files from the settings in
-/// `settings_root` ([`ProjectState::settings_root`]).
+/// The options of the resolver for opening and reloading with `options`; the excluded files from `settings`.
 pub(crate) fn resolver_options(
     options: &OpenOptions,
-    settings_root: Option<&Utf8Path>,
+    settings: &settings::Settings,
 ) -> ProjectOptions {
     ProjectOptions {
-        excluded: settings_root
-            .map(|root| {
-                settings::project_excluded_files(root)
-                    .unwrap_or_default()
+        excluded: settings
+            .project()
+            .map(|project| {
+                settings
+                    .excluded_files()
                     .into_iter()
-                    .map(|file| file.path(root))
+                    .map(|file| file.path(project.root()))
                     .collect()
             })
             .unwrap_or_default(),
@@ -352,40 +394,43 @@ pub(crate) fn map_sources(
 }
 
 impl ProjectState {
+    /// The settings in effect now.
+    pub(crate) fn settings(&self) -> Arc<settings::Settings> {
+        self.session.settings()
+    }
+
+    /// How new entities are named (IRI and label), as the settings say now.
+    pub(crate) fn new_entities(&self) -> crate::refactor::NewEntityRules {
+        crate::refactor::NewEntityRules::from_settings(&self.settings())
+    }
+
     /// Whether the project was closed (its tasks stop).
     pub(crate) fn is_closed(&self) -> bool {
         self.closed.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// The state of `loaded` without its documents, which go to the writer; opened from `target` with `options`.
+    /// The state of `loaded` without its documents, which go to the writer; opened from `target` with `options`
+    /// and `settings` ([`settings_of`]).
     pub(crate) fn new(
         loaded: &mut resolver::Project,
         target: &Utf8Path,
         options: &OpenOptions,
+        settings: settings::Settings,
     ) -> ProjectState {
         let target = resolver::absolute(target).unwrap_or_else(|_| target.to_owned());
         let single_file = target.is_file();
-        let root = (!single_file).then_some(loaded.root.as_path());
-        let languages = Languages::new(
-            setting(root, settings::project_languages),
-            &options.system_languages,
-        );
-        let rendering = Rendering::from_settings(setting(root, settings::project_rendering));
+        let (names, languages, project_languages) = naming(&settings, &options.system_languages);
         ProjectState {
             web: Arc::default(),
             closed: Arc::default(),
             language_findings: Arc::default(),
-            session: Arc::default(),
+            session: Arc::new(crate::core::Session::with_settings(settings)),
             shown: Arc::default(),
             options: options.clone(),
             single_file,
-            names: Arc::new(Names::new(&rendering, &languages)),
-            languages: languages.content().into(),
-            project_languages: languages.project().into(),
-            new_entities: crate::refactor::NewEntityRules::from_settings(setting(
-                root,
-                settings::project_new_entities,
-            )),
+            names,
+            languages,
+            project_languages,
             default_name: crate::names::default_project_name(&target),
             root: loaded.root.clone(),
             documents: Vec::new(),
@@ -403,11 +448,21 @@ impl Project {
     /// Opens the project in folder `target`, or the file `target` as a project of its own, with its import
     /// closure. Problems while loading do not fail; [`Project::check`] reports them.
     pub fn open(target: &Utf8Path, options: &OpenOptions) -> Result<Project, ApiError> {
+        Project::open_with(target, options, &crate::UserSettings::none())
+    }
+
+    /// As [`Project::open`], with the user's settings `user` under the project's; they are read once.
+    pub fn open_with(
+        target: &Utf8Path,
+        options: &OpenOptions,
+        user: &crate::UserSettings,
+    ) -> Result<Project, ApiError> {
         let tasks = TaskManager::new().map_err(ApiError::Tasks)?;
         let group = tasks.group(crate::names::open_task_title(target), TaskKind::Load, true);
-        let mut loaded = load(target, options, &group)?;
+        let settings = settings_of(user.layer(), target);
+        let mut loaded = load(target, options, &settings, &group)?;
         group.finish();
-        let mut state = ProjectState::new(&mut loaded, target, options);
+        let mut state = ProjectState::new(&mut loaded, target, options, settings);
         let mut writer = Writer::new();
         let (documents, pending) = add_documents(&mut writer, loaded.documents);
         state.documents = documents;
@@ -575,14 +630,8 @@ impl ProjectState {
         out
     }
 
-    /// The settings of the diagnostics; none for a single file.
+    /// The settings of the diagnostics.
     pub(crate) fn diagnostic_settings(&self) -> settings::DiagnosticSettings {
-        let Some(root) = self.settings_root() else {
-            return settings::DiagnosticSettings::default();
-        };
-        settings::project_diagnostics(root).unwrap_or_else(|err| {
-            tracing::warn!(%err, "cannot read the diagnostics settings");
-            settings::DiagnosticSettings::default()
-        })
+        self.settings().diagnostics()
     }
 }

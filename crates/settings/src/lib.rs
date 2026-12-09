@@ -1,41 +1,42 @@
-//! Settings schema, layers and validation.
+//! Settings: every option once in a schema ([`SCHEMA`], [`options`]), read in layers (default, user, project,
+//! project local, document) into unchangeable [`Settings`], whose problems say where a file does not fit; changed
+//! through one document core that keeps comments and the form of the file.
 //!
-//! Project settings live in the versioned `.noesis/settings.toml`, user settings in `<config>/noesis/settings.toml`;
-//! [`workspace`] stores UI state separately.
+//! Project settings live in the versioned `.noesis/settings.toml` and `.noesis/settings.local.toml`, user settings in
+//! `<config>/noesis/settings.toml`; [`workspace`] stores UI state separately.
 
 // Rebuilds this crate when another checkout built into the same `target/` (`.cargo/config.toml`).
 const _: &str = env!("NOESIS_CHECKOUT");
 
+mod change;
 mod diagnostics;
 mod document;
 mod key;
 mod language;
-mod load;
+mod layers;
 mod moved;
+pub mod options;
 mod project;
+mod schema;
 mod suppressions;
-mod windows;
+mod value;
 pub mod workspace;
-mod write;
 
+pub use change::{plan, plan_value, user_settings_file, write, write_value};
 pub use diagnostics::{
-    DEFAULT_EXCLUDE, DiagnosticSettings, RuleSetting, project_diagnostics, with_project_group,
-    with_project_rule,
+    DiagnosticSettings, RuleSetting, SEVERITIES, with_project_group, with_project_rule,
 };
 pub use key::FileKey;
-pub use language::{LanguageTarget, read_language_targets, with_language_target};
-pub use load::{map_read_only_on_demand, set_user_map_read_only_on_demand};
+pub use language::{LanguageTarget, with_language_target};
+pub use layers::{At, Check, Checks, LayerFile, Problem, ProblemKind, ProjectLayers, Settings};
 pub use moved::{FollowedEntries, with_file_moved};
-pub use project::{
-    NewEntitySettings, PROJECT_SETTINGS, RenderingSettings, SettingsError, project_excluded_files,
-    project_languages, project_name, project_new_entities, project_rendering, set_project_name,
-    with_excluded_project_file,
+pub use options::{
+    ExternalDrop, IriDisplay, LabelCase, MissingDeclarations, SCHEMA, Separator, Theme,
+    UnsavedOnClose,
 };
+pub use project::{LOCAL_SETTINGS, PROJECT_SETTINGS, SettingsError, with_excluded_project_file};
+pub use schema::{Applies, Kind, Layer, Levels, Setting, Spec};
 pub use suppressions::{
     SUPPRESSIONS, Suppression, read_suppressions, with_suppression, without_suppression,
 };
-pub use windows::{UnsavedOnClose, unsaved_on_close};
-pub use write::{
-    MissingDeclarationsSetting, missing_declarations, read_back, set_user_missing_declarations,
-    set_user_read_back, user_settings_file,
-};
+pub use value::{Choice, SettingValue, TargetEntry, Value};

@@ -144,7 +144,7 @@ impl Core {
         let found = resolver::reload(
             previous,
             &changed,
-            &project::resolver_options(&state.options, state.settings_root()),
+            &project::resolver_options(&state.options, &state.settings()),
             &group,
         )
         .map_err(project::open_error)?;
@@ -277,6 +277,8 @@ impl Core {
             let rank = |info: &DocumentRecord| info.origin != project::Origin::Project;
             (rank(a), &a.path).cmp(&(rank(b), &b.path))
         });
+        let (names, languages, project_languages) =
+            crate::project::naming(&state.settings(), &state.options.system_languages);
         let next = Arc::new(ProjectState {
             web: Arc::clone(&state.web),
             closed: Arc::clone(&state.closed),
@@ -294,10 +296,9 @@ impl Core {
             options: state.options.clone(),
             single_file: state.single_file,
             default_name: state.default_name.clone(),
-            names: Arc::clone(&state.names),
-            languages: Arc::clone(&state.languages),
-            project_languages: Arc::clone(&state.project_languages),
-            new_entities: state.new_entities.clone(),
+            names,
+            languages,
+            project_languages,
         });
         {
             let mut project = self

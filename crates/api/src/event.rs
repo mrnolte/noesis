@@ -42,6 +42,15 @@ pub enum Event {
     ProvisionalColors(ProvisionalColors),
     /// Ontologies moved on disk, and the settings entries that name them followed, or could not.
     EntriesFollowed(EntriesFollowed),
+    /// The value of options changed: set here, in another window or in a settings file on disk.
+    SettingsChanged(SettingsChanged),
+}
+
+/// Options whose value changed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct SettingsChanged {
+    /// Their keys, in the order of the schema.
+    pub keys: Vec<String>,
 }
 
 /// The settings entries (language targets, exclusions, suppressions) that name moved files were written to name the

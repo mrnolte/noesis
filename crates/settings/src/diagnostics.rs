@@ -10,14 +10,15 @@
 //! ```
 //!
 //! `exclude` (in `[diagnostics]`) names folders whose files are not checked; without it, every folder is checked.
+//! The values are read with the other options ([`crate::Settings::diagnostics`]); this module plans changes.
 
 use std::collections::BTreeMap;
 
 use camino::Utf8Path;
-use toml_edit::{Item, Value, value};
+use toml_edit::{Value, value};
 
 use crate::document::{SettingsDocument, set};
-use crate::project::{PROJECT_SETTINGS, SettingsError, read};
+use crate::project::{PROJECT_SETTINGS, SettingsError};
 
 /// What the settings say about one rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,76 +29,42 @@ pub enum RuleSetting {
     Severity(String),
 }
 
-/// The table `[diagnostics]`.
+/// What the settings say about the diagnostics.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DiagnosticSettings {
     /// By rule id.
     pub rules: BTreeMap<String, RuleSetting>,
     /// By group key: on or off.
     pub groups: BTreeMap<String, bool>,
-    /// `exclude = ["imports", "vendor/obo"]`: files not checked, by folder relative to the project (a name without
-    /// `/` matches a folder of that name anywhere); `None` if the settings do not say.
-    pub exclude: Option<Vec<String>>,
+    /// Folders whose files are not checked, relative to the project (a name without `/` matches a folder of that
+    /// name anywhere).
+    pub exclude: Vec<String>,
 }
 
-/// The folders whose files are not checked when the settings name none: none.
-pub const DEFAULT_EXCLUDE: &[&str] = &[];
+/// The severities a rule can be given, as the settings write them.
+pub const SEVERITIES: &[&str] = &["Error", "Warning", "WeakWarning", "Info"];
 
 impl DiagnosticSettings {
     /// Whether the file at `relative` (to the project folder, with `/`) is excluded from the checks.
     pub fn excludes(&self, relative: &str) -> bool {
-        let default: Vec<String> = DEFAULT_EXCLUDE.iter().map(|s| (*s).to_owned()).collect();
-        let folders = self.exclude.as_ref().unwrap_or(&default);
-        let parents: Vec<&str> = relative.split('/').collect();
-        let parents = &parents[..parents.len().saturating_sub(1)];
-        folders.iter().any(|folder| {
-            if folder.contains('/') {
-                relative.starts_with(&format!("{folder}/"))
-            } else {
-                parents.iter().any(|p| p == folder)
-            }
-        })
+        matches_any(&self.exclude, relative)
     }
 }
 
-/// The table `[diagnostics]` of the project in the folder `root`; empty without file or table.
-pub fn project_diagnostics(root: &Utf8Path) -> Result<DiagnosticSettings, SettingsError> {
-    let Some(doc) = read(&root.join(PROJECT_SETTINGS))? else {
-        return Ok(DiagnosticSettings::default());
-    };
-    let mut out = DiagnosticSettings::default();
-    let Some(table) = doc.get("diagnostics") else {
-        return Ok(out);
-    };
-    if let Some(rules) = table.get("rules").and_then(Item::as_table_like) {
-        for (key, item) in rules.iter() {
-            let setting = if let Some(on) = item.as_bool() {
-                RuleSetting::Enabled(on)
-            } else if let Some(severity) = item.as_str() {
-                RuleSetting::Severity(severity.trim().to_owned())
-            } else {
-                continue;
-            };
-            out.rules.insert(key.trim().to_owned(), setting);
+/// Whether the file at `relative` (to the project folder, with `/`) lies in one of `patterns`: a pattern with `/` is
+/// a file or folder relative to the project folder, one without a file or folder of that name anywhere.
+pub(crate) fn matches_any(patterns: &[String], relative: &str) -> bool {
+    let parts: Vec<&str> = relative.split('/').collect();
+    patterns.iter().any(|pattern| {
+        let pattern = pattern.trim().trim_matches('/');
+        if pattern.is_empty() {
+            false
+        } else if pattern.contains('/') {
+            relative == pattern || relative.starts_with(&format!("{pattern}/"))
+        } else {
+            parts.contains(&pattern)
         }
-    }
-    if let Some(exclude) = table.get("exclude").and_then(Item::as_array) {
-        out.exclude = Some(
-            exclude
-                .iter()
-                .filter_map(|v| v.as_str().map(|s| s.trim().trim_matches('/').to_owned()))
-                .filter(|s| !s.is_empty())
-                .collect(),
-        );
-    }
-    if let Some(groups) = table.get("groups").and_then(Item::as_table_like) {
-        for (key, item) in groups.iter() {
-            if let Some(on) = item.as_bool() {
-                out.groups.insert(key.trim().to_owned(), on);
-            }
-        }
-    }
-    Ok(out)
+    })
 }
 
 /// The settings file of the project in `root` with `key` set in the table `keys`, or removed for `None` (a table left
@@ -190,10 +157,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let root = Utf8PathBuf::from_path_buf(dir.path().to_owned())
             .unwrap_or_else(|p| panic!("{}", p.display()));
-        assert_eq!(
-            project_diagnostics(&root).unwrap_or_else(|e| panic!("{e}")),
-            DiagnosticSettings::default()
-        );
+        let read =
+            || crate::Settings::read(None, Some(&root), crate::Checks::default()).diagnostics();
+        assert_eq!(read(), DiagnosticSettings::default());
         set_project_rule(&root, "import.unused", Some(&RuleSetting::Enabled(false)))
             .unwrap_or_else(|e| panic!("{e}"));
         set_project_rule(
@@ -203,23 +169,20 @@ mod tests {
         )
         .unwrap_or_else(|e| panic!("{e}"));
         set_project_group(&root, "modeling", Some(false)).unwrap_or_else(|e| panic!("{e}"));
-        let read = project_diagnostics(&root).unwrap_or_else(|e| panic!("{e}"));
+        let now = read();
         assert_eq!(
-            read.rules.get("import.unused"),
+            now.rules.get("import.unused"),
             Some(&RuleSetting::Enabled(false))
         );
         assert_eq!(
-            read.rules.get("prefix.unused"),
+            now.rules.get("prefix.unused"),
             Some(&RuleSetting::Severity("Error".into()))
         );
-        assert_eq!(read.groups.get("modeling"), Some(&false));
+        assert_eq!(now.groups.get("modeling"), Some(&false));
         set_project_rule(&root, "import.unused", None).unwrap_or_else(|e| panic!("{e}"));
         set_project_rule(&root, "prefix.unused", None).unwrap_or_else(|e| panic!("{e}"));
         set_project_group(&root, "modeling", None).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(
-            project_diagnostics(&root).unwrap_or_else(|e| panic!("{e}")),
-            DiagnosticSettings::default()
-        );
+        assert_eq!(read(), DiagnosticSettings::default());
     }
 
     #[test]
@@ -228,16 +191,25 @@ mod tests {
         assert!(!default.excludes("imports/bfo.owl"));
         assert!(!default.excludes("ontologies/mfg.ttl"));
         let named = DiagnosticSettings {
-            exclude: Some(vec!["imports".into()]),
+            exclude: vec!["imports".into()],
             ..DiagnosticSettings::default()
         };
         assert!(named.excludes("src/ontology/imports/ro_import.owl"));
         assert!(!named.excludes("imports.ttl"));
         let custom = DiagnosticSettings {
-            exclude: Some(vec!["vendor/obo".into()]),
+            exclude: vec!["vendor/obo".into()],
             ..DiagnosticSettings::default()
         };
         assert!(custom.excludes("vendor/obo/x.owl"));
         assert!(!custom.excludes("imports/bfo.owl"));
+        assert!(!custom.excludes("vendor/obo2/x.owl"));
+        let file = DiagnosticSettings {
+            exclude: vec!["core.ttl".into(), "/a/b.ttl/".into()],
+            ..DiagnosticSettings::default()
+        };
+        assert!(
+            file.excludes("core.ttl") && file.excludes("x/core.ttl") && file.excludes("a/b.ttl")
+        );
+        assert!(!file.excludes("a/b.ttl.bak"));
     }
 }

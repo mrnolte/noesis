@@ -10,11 +10,11 @@
 //! ```
 
 use camino::Utf8Path;
-use toml_edit::{DocumentMut, Item, Table, TableLike, value};
+use toml_edit::{Item, Table, TableLike, value};
 
-use crate::document::{SettingsDocument, set, tables};
+use crate::document::{SettingsDocument, set};
 use crate::key::FileKey;
-use crate::project::{PROJECT_SETTINGS, SettingsError, read};
+use crate::project::{PROJECT_SETTINGS, SettingsError};
 
 /// The targets of one ontology, as written.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,45 +40,6 @@ fn entry_file(root: &Utf8Path, table: &dyn TableLike) -> Option<FileKey> {
         .map(str::trim)
         .filter(|file| !file.is_empty())
         .map(|file| FileKey::of_entry(root, file))
-}
-
-fn of(root: &Utf8Path, table: &dyn TableLike) -> Option<LanguageTarget> {
-    // A string or an array of strings; empty texts are left out.
-    let texts = |key: &str| -> Vec<String> {
-        let item = table.get(key);
-        let list: Vec<&str> = match item.and_then(Item::as_array) {
-            Some(array) => array.iter().filter_map(|v| v.as_str()).collect(),
-            None => item.and_then(Item::as_str).into_iter().collect(),
-        };
-        list.into_iter()
-            .map(|v| v.trim().to_owned())
-            .filter(|v| !v.is_empty())
-            .collect()
-    };
-    Some(LanguageTarget {
-        file: entry_file(root, table)?,
-        ontology: texts("ontology"),
-        closure: texts("closure"),
-    })
-}
-
-fn entries(doc: &DocumentMut) -> Vec<&dyn TableLike> {
-    tables(doc.get("language").and_then(|l| l.get("target")))
-}
-
-/// The targets of the project in `root`, in the order of the file; none without file. Entries without `file` are
-/// left out; of two for the same file the first counts.
-pub fn read_language_targets(root: &Utf8Path) -> Result<Vec<LanguageTarget>, SettingsError> {
-    let Some(doc) = read(&root.join(PROJECT_SETTINGS))? else {
-        return Ok(Vec::new());
-    };
-    let mut out: Vec<LanguageTarget> = Vec::new();
-    for target in entries(&doc).into_iter().filter_map(|t| of(root, t)) {
-        if !out.iter().any(|t| t.file == target.file) {
-            out.push(target);
-        }
-    }
-    Ok(out)
 }
 
 /// The file with the targets of `target.file` set to `target` (an entry without targets goes), comments and other
@@ -219,6 +180,10 @@ mod tests {
         String::from_utf8(bytes).unwrap_or_default()
     }
 
+    fn targets(root: &Utf8Path) -> Vec<LanguageTarget> {
+        crate::Settings::read(None, Some(root), crate::Checks::default()).language_targets()
+    }
+
     fn target(file: &str, ontology: Option<&str>, closure: Option<&str>) -> LanguageTarget {
         LanguageTarget {
             file: FileKey::of(Utf8Path::new("/p"), Utf8Path::new(file)),
@@ -238,23 +203,26 @@ mod tests {
         let text = set(&root, &several);
         assert!(text.contains(r#"ontology = ["EL", "QL", "ALC"]"#), "{text}");
         assert!(text.contains(r#"closure = "DL""#), "{text}");
-        assert_eq!(read_language_targets(&root).unwrap_or_default(), [several]);
+        assert_eq!(targets(&root), [several]);
     }
 
     #[test]
     fn target_round_trip_keeps_comments() {
         let (_dir, root) = root();
-        assert!(read_language_targets(&root).unwrap_or_default().is_empty());
+        assert!(targets(&root).is_empty());
         let before = "# Team conventions\n[project]\nname = \"Acme\" # shown\n";
         fs::write(root.join(PROJECT_SETTINGS), before).unwrap_or_else(|e| panic!("{e}"));
         let text = set(&root, &target("mfg.ttl", Some("ALC"), None));
-        assert!(text.starts_with(before), "{text}");
+        assert!(
+            text.starts_with(&format!("version = 1\n{before}")),
+            "{text}"
+        );
         assert!(text.contains("[[language.target]]"), "{text}");
         assert!(!text.contains("\n[language]\n"), "{text}");
         set(&root, &target("core.owl", None, Some("EL")));
         set(&root, &target("mfg.ttl", Some("SHIQ(D)"), Some("SROIQ(D)")));
         assert_eq!(
-            read_language_targets(&root).unwrap_or_default(),
+            targets(&root),
             [
                 target("mfg.ttl", Some("SHIQ(D)"), Some("SROIQ(D)")),
                 target("core.owl", None, Some("EL"))
@@ -263,7 +231,7 @@ mod tests {
         // No targets: the entry goes, and with the last one the table.
         set(&root, &target("mfg.ttl", None, None));
         let text = set(&root, &target("core.owl", None, None));
-        assert_eq!(text, before);
+        assert_eq!(text, format!("version = 1\n{before}"));
     }
 
     #[test]
@@ -275,23 +243,20 @@ mod tests {
             [[language.target]]\nfile = \"a.ttl\"\nclosure = \"EL\"\n";
         fs::write(root.join(PROJECT_SETTINGS), duplicates).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
-            read_language_targets(&root).unwrap_or_default(),
+            targets(&root),
             [
                 target("a.ttl", Some("EL"), None),
                 target("b.ttl", Some("RL"), None)
             ]
         );
         set(&root, &target("a.ttl", None, None));
-        assert_eq!(
-            read_language_targets(&root).unwrap_or_default(),
-            [target("b.ttl", Some("RL"), None)]
-        );
+        assert_eq!(targets(&root), [target("b.ttl", Some("RL"), None)]);
 
         fs::write(root.join(PROJECT_SETTINGS), duplicates).unwrap_or_else(|e| panic!("{e}"));
         let text = set(&root, &target("a.ttl", None, Some("QL")));
         assert_eq!(text.matches("a.ttl").count(), 1, "{text}");
         assert_eq!(
-            read_language_targets(&root).unwrap_or_default(),
+            targets(&root),
             [
                 target("a.ttl", None, Some("QL")),
                 target("b.ttl", Some("RL"), None)
@@ -315,15 +280,12 @@ mod tests {
         )
         .unwrap_or_else(|e| panic!("{e}"));
         let key = FileKey::of_entry(&root, "sub/mfg.ttl");
-        let read = read_language_targets(&root).unwrap_or_default();
+        let read = targets(&root);
         assert_eq!(read.iter().map(|t| &t.file).collect::<Vec<_>>(), [&key]);
         // Set again under its key: the one entry changes, no second one comes.
         let text = set(&root, &target("sub/./mfg.ttl", Some("QL"), None));
         assert_eq!(text.matches("[[language.target]]").count(), 1, "{text}");
-        assert_eq!(
-            read_language_targets(&root).unwrap_or_default(),
-            [target("sub/mfg.ttl", Some("QL"), None)]
-        );
+        assert_eq!(targets(&root), [target("sub/mfg.ttl", Some("QL"), None)]);
     }
 
     fn with_language_target_moved(
@@ -346,10 +308,7 @@ mod tests {
         fs::write(root.join(PROJECT_SETTINGS), bytes).unwrap_or_else(|e| panic!("{e}"));
         let text = fs::read_to_string(root.join(PROJECT_SETTINGS)).unwrap_or_default();
         assert_eq!(text.matches("[[language.target]]").count(), 1, "{text}");
-        assert_eq!(
-            read_language_targets(&root).unwrap_or_default(),
-            [target("old.ttl", Some("QL"), None)]
-        );
+        assert_eq!(targets(&root), [target("old.ttl", Some("QL"), None)]);
     }
 
     #[test]
@@ -364,9 +323,6 @@ mod tests {
             .unwrap_or_default()
             .unwrap_or_else(|| panic!("moved"));
         fs::write(root.join(PROJECT_SETTINGS), bytes).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(
-            read_language_targets(&root).unwrap_or_default(),
-            [target("sub/mfg.ttl", Some("ALC"), None)]
-        );
+        assert_eq!(targets(&root), [target("sub/mfg.ttl", Some("ALC"), None)]);
     }
 }

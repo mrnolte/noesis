@@ -518,6 +518,9 @@ export class Workspace {
         return this.renamed(event.payload.name);
       case "EntriesFollowed":
         return this.followed(event.payload);
+      case "SettingsChanged":
+        // What shows follows from the events the change brings (model, diagnostics, name).
+        return;
       case "EntityIndexReady":
         for (const listener of this.indexListeners) listener(event.payload.revision);
         return;

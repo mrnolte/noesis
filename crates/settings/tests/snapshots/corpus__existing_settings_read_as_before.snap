@@ -1,0 +1,29 @@
+---
+source: crates/settings/tests/corpus.rs
+expression: "effective(&root, &user)"
+---
+project.name = Some("Settings Corpus")
+project.languages = Some(["de", "en"])
+project.exclude = ["vendor/x.ttl", "imports/old.owl", "C:/elsewhere/y.ttl"]
+rendering.names = Some(["rdfs:label@project", "skos:prefLabel", "fragment"])
+rendering.disambiguate = Some(true)
+rendering.show_ambiguous = Some(false)
+new_entities.separator = Some("underscore")
+new_entities.label_case = Some("lower")
+new_entities.iri_display = Some("full")
+new_entities.namespace = Some("SOMA:")
+new_entities.namespaces = [("DUL", "ontology"), ("SOMA-HOME.owl", "http://example.org/home#")]
+diagnostics.rules = {"import.unused": Enabled(false), "owl.punning": Severity("WeakWarning"), "prefix.unused": Severity("Error")}
+diagnostics.groups = {"modeling": false}
+diagnostics.exclude = Some(["imports", "vendor/obo"])
+language.target = ontologies/mfg.ttl ["ALC"] ["EL", "SROIQ(D)"]
+language.target = core.ttl ["QL", "RL"] []
+suppress = prefix.unused ontologies/mfg.ttl Some("prefix:prov")
+suppress = import.unused core.ttl None
+write.missing_declarations (project only) = Add
+write.read_back (project only) = true
+load.map_read_only_on_demand (project only) = false
+write.missing_declarations (with user) = Add
+write.read_back (with user) = false
+load.map_read_only_on_demand (with user) = false
+windows.unsaved_on_close = ProjectWindow

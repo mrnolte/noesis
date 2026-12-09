@@ -8,7 +8,8 @@ use std::sync::{Mutex, PoisonError};
 use api::dto::TaskEventDto;
 use api::{
     DiagnosticsChanged, EntityIndexReady, EntriesFollowed, ExternallyChanged, FilesChanged,
-    LanguageChanged, ModelChanged, ProjectRenamed, ProvisionalColors, SaveReport, TaskList,
+    LanguageChanged, ModelChanged, ProjectRenamed, ProvisionalColors, SaveReport, SettingsChanged,
+    TaskList,
 };
 use serde::Serialize;
 use specta::Type;
@@ -51,6 +52,8 @@ pub enum CoreEventKind {
     ProvisionalColors(ProvisionalColors),
     /// The settings entries of moved files followed them, or could not.
     EntriesFollowed(EntriesFollowed),
+    /// The value of options changed.
+    SettingsChanged(SettingsChanged),
 }
 
 impl CoreEventKind {
@@ -68,6 +71,7 @@ impl CoreEventKind {
             CoreEventKind::LanguageChanged(_) => "LanguageChanged",
             CoreEventKind::ProvisionalColors(_) => "ProvisionalColors",
             CoreEventKind::EntriesFollowed(_) => "EntriesFollowed",
+            CoreEventKind::SettingsChanged(_) => "SettingsChanged",
         }
     }
 
@@ -84,6 +88,7 @@ impl CoreEventKind {
                 | CoreEventKind::DiagnosticsChanged(_)
                 | CoreEventKind::LanguageChanged(_)
                 | CoreEventKind::ProvisionalColors(_)
+                | CoreEventKind::SettingsChanged(_)
         )
     }
 }
@@ -102,6 +107,7 @@ impl From<api::Event> for CoreEventKind {
             api::Event::LanguageChanged(e) => CoreEventKind::LanguageChanged(e),
             api::Event::ProvisionalColors(e) => CoreEventKind::ProvisionalColors(e),
             api::Event::EntriesFollowed(e) => CoreEventKind::EntriesFollowed(e),
+            api::Event::SettingsChanged(e) => CoreEventKind::SettingsChanged(e),
         }
     }
 }

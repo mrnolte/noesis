@@ -31,11 +31,14 @@ mod project;
 pub mod refactor;
 mod reload;
 mod save;
+mod settings_checks;
+mod settings_dto;
 pub mod source;
 mod stats;
 mod task;
 mod task_docs;
 pub mod trash;
+mod user_settings;
 pub mod view;
 
 /// Where the UI state of a project lives and how it is read and written: for the app, which has no other way
@@ -63,7 +66,7 @@ pub use error::{ApiError, Refused};
 pub use event::{
     AxiomChanges, DiagnosticsChanged, EntityIndexReady, EntriesFollowed, Event, ExternallyChanged,
     FilesChanged, LanguageChanged, ModelChanged, MovedFile, PrefixRef, ProjectRenamed,
-    ProvisionalColors,
+    ProvisionalColors, SettingsChanged,
 };
 pub use format::{FormatOutcome, FormatRequest};
 #[cfg(any(test, feature = "test-hooks"))]
@@ -79,6 +82,8 @@ pub use save::SaveHold;
 pub use save::{
     AutoSave, MergeReport, MergedDocument, SaveErrorCode, SaveErrorDto, SaveReport, SaveRequest,
 };
-pub use settings::{UnsavedOnClose, user_settings_file};
+pub use settings::{Layer, UnsavedOnClose, options, user_settings_file};
+pub use settings_dto::{SettingSpecDto, SettingValueDto, settings_schema};
 pub use stats::{Counts, DocumentStats, Stats};
+pub use user_settings::UserSettings;
 pub use view::{EntityView, LinkTarget, OntologyView};

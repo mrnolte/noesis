@@ -24,8 +24,12 @@ use crate::windows::{SPLASH, WELCOME, WindowOrigin, Windows};
 
 /// The state of the shell, shared by all windows.
 pub struct Shell {
-    /// The user-wide state: recent projects, the folder chosen last, the theme.
+    /// The user-wide state: recent projects, the folder chosen last, the projects open at exit.
     pub user: UserState,
+    /// The user's settings, one handle for every core and window.
+    pub settings: api::UserSettings,
+    /// Tells the windows when the theme in the user's settings changed, here or on disk.
+    _theme: std::sync::Arc<dyn Fn() + Send + Sync>,
     /// Whether the start window may close.
     pub splash: Splash,
     /// The step the start is at, for the start window.
@@ -37,10 +41,37 @@ pub struct Shell {
 }
 
 impl Shell {
-    /// The shell of an app started at `started`, keeping its user-wide state in `folder`.
-    pub fn new(folder: Option<PathBuf>, started: Instant) -> Shell {
+    /// The shell of an app started at `started`, keeping its user-wide state in `folder`, with the user's settings
+    /// `settings`; `app` hears when their theme changes.
+    pub fn new(
+        app: &AppHandle,
+        folder: Option<PathBuf>,
+        started: Instant,
+        settings: api::UserSettings,
+    ) -> Shell {
+        let user = UserState::new(folder);
+        crate::state::move_preferences(&user, &settings);
+        let shown = Mutex::new(theme_of(&settings));
+        let theme = {
+            let app = app.clone();
+            let watched = settings.clone();
+            settings.on_change(move || {
+                let theme = theme_of(&watched);
+                let mut shown = shown
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if *shown != theme {
+                    *shown = theme;
+                    if let Err(err) = ThemeChangedEvent(theme).emit(&app) {
+                        tracing::warn!(%err, "cannot tell the windows about the theme");
+                    }
+                }
+            })
+        };
         Shell {
-            user: UserState::new(folder),
+            user,
+            settings,
+            _theme: theme,
             splash: Splash::new(started),
             step: Mutex::new("Starting Core…".to_owned()),
             welcome_error: Mutex::new(None),
@@ -132,8 +163,9 @@ pub(crate) fn new_core(app: &AppHandle) -> Result<AppCore, api::ApiError> {
     api::Core::with(api::CoreOptions {
         trash: api::trash::default_trash(),
         user_settings: app
-            .try_state::<crate::profile::Dirs>()
-            .and_then(|dirs| dirs.user_settings()),
+            .try_state::<Shell>()
+            .map(|shell| shell.settings.clone())
+            .unwrap_or_default(),
     })
     .map(AppCore)
 }
@@ -530,21 +562,26 @@ pub fn forget_recent(app: AppHandle, shell: State<'_, Shell>, path: String) {
     recent_changed(&app, &shell);
 }
 
+/// The theme the user's settings `settings` give.
+fn theme_of(settings: &api::UserSettings) -> Theme {
+    Theme::of(settings.settings().get(&api::options::APPEARANCE_THEME))
+}
+
 /// The color theme.
 #[tauri::command]
 #[specta::specta]
 pub fn theme(shell: State<'_, Shell>) -> Theme {
-    shell.user.theme()
+    theme_of(&shell.settings)
 }
 
-/// Sets the color theme of every window.
+/// Sets the color theme of every window: `appearance.theme` in the user's settings, which the windows follow.
 #[tauri::command]
 #[specta::specta]
-pub fn set_theme(app: AppHandle, shell: State<'_, Shell>, theme: Theme) {
-    shell.user.set_theme(theme);
-    if let Err(err) = ThemeChangedEvent(theme).emit(&app) {
-        tracing::warn!(%err, "cannot tell the windows about the theme");
-    }
+pub fn set_theme(shell: State<'_, Shell>, theme: Theme) -> Result<(), ErrorDto> {
+    shell
+        .settings
+        .set(&api::options::APPEARANCE_THEME, Some(&theme.setting()))
+        .map_err(ErrorDto::from)
 }
 
 /// The answer kept with „Don't Ask Again“ for ontologies and catalogs from outside dropped on the editor; `None`
@@ -552,14 +589,28 @@ pub fn set_theme(app: AppHandle, shell: State<'_, Shell>, theme: Theme) {
 #[tauri::command]
 #[specta::specta]
 pub fn external_drop(shell: State<'_, Shell>) -> Option<ExternalDrop> {
-    shell.user.external_drop()
+    ExternalDrop::of(
+        shell
+            .settings
+            .settings()
+            .get(&api::options::EDITOR_EXTERNAL_DROP),
+    )
 }
 
-/// Keeps the answer for ontologies and catalogs from outside dropped on the editor; `None` asks again.
+/// Keeps the answer for ontologies and catalogs from outside dropped on the editor (`editor.external_drop` in the
+/// user's settings); `None` asks again.
 #[tauri::command]
 #[specta::specta]
-pub fn set_external_drop(shell: State<'_, Shell>, answer: Option<ExternalDrop>) {
-    shell.user.set_external_drop(answer);
+pub fn set_external_drop(
+    shell: State<'_, Shell>,
+    answer: Option<ExternalDrop>,
+) -> Result<(), ErrorDto> {
+    let setting = ExternalDrop::setting(answer);
+    let value = (setting != api::options::ExternalDrop::Ask).then_some(setting);
+    shell
+        .settings
+        .set(&api::options::EDITOR_EXTERNAL_DROP, value.as_ref())
+        .map_err(ErrorDto::from)
 }
 
 /// Shows the native open dialog modal to this window and returns the chosen file or

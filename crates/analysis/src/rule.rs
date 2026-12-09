@@ -199,6 +199,10 @@ pub mod ids {
     pub const PROJECT_TARGET_UNUSABLE: &str = "project.target-unusable";
     /// A check of the language targets that could not be computed: its findings may be missing.
     pub const PROJECT_LANGUAGE_CHECK_FAILED: &str = "project.language-check-failed";
+    /// A settings file that does not read, or a value that does not fit its option: the value does not count.
+    pub const SETTINGS_INVALID: &str = "settings.invalid";
+    /// A key no option has, or a settings file of a newer version.
+    pub const SETTINGS_UNKNOWN: &str = "settings.unknown";
     /// An axiom outside OWL 2 DL.
     pub const OWL_PROFILE_VIOLATION: &str = "owl.profile-violation";
     /// The same annotation in several ontologies of the closure.
@@ -559,6 +563,22 @@ pub const RULES: &[RuleInfo] = &[
         S::Error,
         "Language check failed",
         "A check of OWL 2 DL or of a profile target could not be computed because of an internal error; its findings may be missing until the next change.",
+        None,
+    ),
+    rule(
+        ids::SETTINGS_INVALID,
+        G::Project,
+        S::Warning,
+        "Invalid setting",
+        "A settings file that does not read, or a value that does not fit its option; the value does not count, and the one of the layer before or the default does.",
+        None,
+    ),
+    rule(
+        ids::SETTINGS_UNKNOWN,
+        G::Project,
+        S::WeakWarning,
+        "Unknown setting",
+        "A key in a settings file that no option has, often a typo, or a settings file written by a newer Noesis.",
         None,
     ),
     rule(

@@ -130,9 +130,9 @@ impl Core {
                 group.cancel();
             }
         }
-        let mut loaded = project::load(target, options, &group)?;
-        let mut state = ProjectState::new(&mut loaded, target, options);
-        let own_name = state.settings_root().and_then(project::settings_name);
+        let settings = project::settings_of(self.inner.user_settings.layer(), target);
+        let mut loaded = project::load(target, options, &settings, &group)?;
+        let mut state = ProjectState::new(&mut loaded, target, options, settings);
         let current = current_on_open(
             target,
             options.current.as_ref(),
@@ -150,8 +150,6 @@ impl Core {
         })?;
         group.finish();
         state.documents = documents.clone();
-        // The name is part of the state it is published with.
-        *state.session.lock_name() = own_name;
         let state = Arc::new(state);
         {
             let mut opening = self.lock_opening();
@@ -188,6 +186,9 @@ impl Core {
             self.map_read_only_on_demand(&state),
             || deliver_to_writer(Arc::clone(&requests)),
         );
+        // The settings were read before loading; what changed since, while no project could hear it, counts now,
+        // once the source texts are on their way like after any other opening.
+        self.refresh_settings(true);
         // The answer is of this opening alone, whatever opened since.
         let snapshot = self.inner.snapshots.latest();
         let current = snapshot
@@ -232,43 +233,25 @@ impl Core {
         })
     }
 
-    /// Names the project: writes `name` to its `.noesis/settings.toml`; `None` or an empty
-    /// name removes it, and the folder's name shows again. Returns the display name and tells the subscribers
-    /// ([`Event::ProjectRenamed`]). A project opened as a single file has no settings of its own.
+    /// Names the project: sets `project.name` in its `.noesis/settings.toml` as an undoable step; `None` or an empty
+    /// name removes it, and the folder's name shows again. Returns the display name; a changed one is told to the
+    /// subscribers ([`Event::ProjectRenamed`]). A project opened as a single file has no settings of its own.
     pub fn rename_project(&self, name: Option<&str>) -> Result<String, ApiError> {
+        let name = name.map(str::trim).filter(|name| !name.is_empty());
+        self.set_setting(
+            settings::Layer::Project,
+            settings::options::PROJECT_NAME.key(),
+            name.map(|name| crate::SettingValueDto::Text(name.to_owned())),
+        )?;
         let state = self.project()?;
-        settings::set_project_name(state.settings_to_change()?, name)?;
-        Ok(self.settings_changed(&state, true))
-    }
-
-    /// Reads the project's name from its settings again; tells the subscribers if it changed, or always with
-    /// `tell`. Returns the display name.
-    pub(super) fn settings_changed(&self, state: &ProjectState, tell: bool) -> String {
-        let own = state.settings_root().and_then(project::settings_name);
-        let changed = {
-            let session = &state.session;
-            let mut name = session.lock_name();
-            let changed = *name != own;
-            *name = own;
-            changed
-        };
-        let name = self.display_name(state);
-        if changed || tell {
-            self.inner
-                .events
-                .send(&Event::ProjectRenamed(ProjectRenamed {
-                    name: name.clone(),
-                }));
-        }
-        name
+        Ok(self.display_name(&state))
     }
 
     /// The display name of the open project `state`.
     pub(super) fn display_name(&self, state: &ProjectState) -> String {
         state
-            .session
-            .lock_name()
-            .clone()
+            .settings()
+            .get(&settings::options::PROJECT_NAME)
             .unwrap_or_else(|| state.default_name.clone())
     }
 
@@ -285,7 +268,7 @@ impl Core {
             if !changes.noted.is_empty()
                 && let Ok(state) = core.project()
             {
-                core.settings_changed(&state, false);
+                core.refresh_settings(true);
                 if state
                     .settings_file(settings::SUPPRESSIONS)
                     .is_some_and(|file| changes.noted.contains(&file))
@@ -307,6 +290,7 @@ impl Core {
                 if let Some(root) = state.settings_root() {
                     watcher.note([
                         root.join(settings::PROJECT_SETTINGS),
+                        root.join(settings::LOCAL_SETTINGS),
                         root.join(settings::SUPPRESSIONS),
                     ]);
                 }

@@ -24,6 +24,8 @@ pub struct Context {
     pub imports: BTreeMap<DocId, Vec<Import>>,
     /// The content languages of the project, the first is the default.
     pub languages: Vec<String>,
+    /// The annotation properties whose values count as labels.
+    pub labels: crate::names::LabelProperties,
 }
 
 impl Context {

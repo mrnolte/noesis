@@ -8,8 +8,8 @@ use std::fs;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use settings::{
-    FileKey, LanguageTarget, MissingDeclarationsSetting, PROJECT_SETTINGS, RuleSetting,
-    SUPPRESSIONS, Suppression,
+    Checks, DiagnosticSettings, FileKey, LanguageTarget, MissingDeclarations, PROJECT_SETTINGS,
+    RuleSetting, SUPPRESSIONS, Settings, Suppression, options,
 };
 
 fn key(root: &Utf8Path, file: &str) -> FileKey {
@@ -57,6 +57,47 @@ fn set_project_group(
     write(root, settings::with_project_group(root, group, on))
 }
 
+fn read(root: &Utf8Path) -> Settings {
+    Settings::read(None, Some(root), Checks::default())
+}
+
+fn name(root: &Utf8Path) -> Option<String> {
+    read(root).get(&options::PROJECT_NAME)
+}
+
+fn languages(root: &Utf8Path) -> Vec<String> {
+    read(root).get(&options::PROJECT_LANGUAGES)
+}
+
+fn excluded(root: &Utf8Path) -> Vec<FileKey> {
+    read(root).excluded_files()
+}
+
+fn diagnostics(root: &Utf8Path) -> DiagnosticSettings {
+    read(root).diagnostics()
+}
+
+fn set_name(root: &Utf8Path, name: Option<&str>) -> Result<(), settings::SettingsError> {
+    settings::write(
+        &root.join(PROJECT_SETTINGS),
+        &options::PROJECT_NAME,
+        name.map(|name| Some(name.to_owned())).as_ref(),
+        &atomic_file::Policy::PROJECT_SETTINGS,
+    )
+}
+
+fn set_user_missing_declarations(
+    user: &Utf8Path,
+    setting: MissingDeclarations,
+) -> Result<(), settings::SettingsError> {
+    settings::write(
+        user,
+        &options::WRITE_MISSING_DECLARATIONS,
+        Some(&setting),
+        &atomic_file::Policy::PRIVATE,
+    )
+}
+
 fn project_text(root: &Utf8Path) -> String {
     fs::read_to_string(root.join(PROJECT_SETTINGS)).unwrap()
 }
@@ -73,35 +114,19 @@ fn renaming_keeps_the_other_values_of_an_inline_project_table() {
     ] {
         let (_dir, root) = folder();
         project_file(&root, form);
-        settings::set_project_name(&root, Some("New")).unwrap();
-        assert_eq!(
-            settings::project_name(&root).unwrap().as_deref(),
-            Some("New"),
-            "{form}"
-        );
-        assert_eq!(
-            settings::project_languages(&root).unwrap(),
-            Some(vec!["de".to_owned()]),
-            "{form}"
-        );
-        assert_eq!(
-            settings::project_excluded_files(&root).unwrap(),
-            ["a.ttl"],
-            "{form}"
-        );
+        set_name(&root, Some("New")).unwrap();
+        assert_eq!(name(&root).as_deref(), Some("New"), "{form}");
+        assert_eq!(languages(&root), vec!["de".to_owned()], "{form}");
+        assert_eq!(excluded(&root), ["a.ttl"], "{form}");
         let text = project_text(&root);
         assert!(text.contains("# team\n"), "{text}");
         assert!(
             text.contains("[project]") && text.contains("mine = 1"),
             "{text}"
         );
-        settings::set_project_name(&root, None).unwrap();
-        assert_eq!(settings::project_name(&root).unwrap(), None, "{form}");
-        assert_eq!(
-            settings::project_languages(&root).unwrap(),
-            Some(vec!["de".to_owned()]),
-            "{form}"
-        );
+        set_name(&root, None).unwrap();
+        assert_eq!(name(&root), None, "{form}");
+        assert_eq!(languages(&root), vec!["de".to_owned()], "{form}");
     }
 }
 
@@ -114,14 +139,8 @@ fn excluding_a_file_keeps_the_other_values_of_an_inline_project_table() {
     );
     let bytes = settings::with_excluded_project_file(&root, &key(&root, "b.ttl")).unwrap();
     apply(&root, PROJECT_SETTINGS, bytes);
-    assert_eq!(
-        settings::project_name(&root).unwrap().as_deref(),
-        Some("Old")
-    );
-    assert_eq!(
-        settings::project_excluded_files(&root).unwrap(),
-        ["a.ttl", "b.ttl"]
-    );
+    assert_eq!(name(&root).as_deref(), Some("Old"));
+    assert_eq!(excluded(&root), ["a.ttl", "b.ttl"]);
 }
 
 #[test]
@@ -133,27 +152,27 @@ fn resetting_a_rule_keeps_the_other_rules_of_an_inline_table() {
     );
     set_project_rule(&root, "prefix.unused", None).unwrap();
     set_project_group(&root, "modeling", None).unwrap();
-    let read = settings::project_diagnostics(&root).unwrap();
-    assert_eq!(read.rules.get("prefix.unused"), None);
+    let found = diagnostics(&root);
+    assert_eq!(found.rules.get("prefix.unused"), None);
     assert_eq!(
-        read.rules.get("import.unused"),
+        found.rules.get("import.unused"),
         Some(&RuleSetting::Enabled(false))
     );
-    assert_eq!(read.groups.get("modeling"), None);
-    assert_eq!(read.groups.get("naming"), Some(&false));
+    assert_eq!(found.groups.get("modeling"), None);
+    assert_eq!(found.groups.get("naming"), Some(&false));
     set_project_rule(&root, "class.cycle", Some(&RuleSetting::Enabled(false))).unwrap();
     set_project_group(&root, "imports", Some(false)).unwrap();
-    let read = settings::project_diagnostics(&root).unwrap();
+    let found = diagnostics(&root);
     assert_eq!(
-        read.rules.get("import.unused"),
+        found.rules.get("import.unused"),
         Some(&RuleSetting::Enabled(false))
     );
     assert_eq!(
-        read.rules.get("class.cycle"),
+        found.rules.get("class.cycle"),
         Some(&RuleSetting::Enabled(false))
     );
-    assert_eq!(read.groups.get("naming"), Some(&false));
-    assert_eq!(read.groups.get("imports"), Some(&false));
+    assert_eq!(found.groups.get("naming"), Some(&false));
+    assert_eq!(found.groups.get("imports"), Some(&false));
 }
 
 #[test]
@@ -169,13 +188,13 @@ fn setting_a_target_keeps_the_others_of_an_inline_array_of_tables() {
         closure: Vec::new(),
     };
     assert_eq!(
-        settings::read_language_targets(&root).unwrap(),
+        read(&root).language_targets(),
         [target("a.ttl", "EL"), target("b.ttl", "QL")]
     );
     let bytes = settings::with_language_target(&root, &target("b.ttl", "RL")).unwrap();
     apply(&root, PROJECT_SETTINGS, bytes);
     assert_eq!(
-        settings::read_language_targets(&root).unwrap(),
+        read(&root).language_targets(),
         [target("a.ttl", "EL"), target("b.ttl", "RL")]
     );
     assert!(
@@ -227,10 +246,11 @@ fn remembering_a_decision_keeps_the_other_values_of_an_inline_user_table() {
         "write = { missing_declarations = \"ask\", mine = 1 }\n",
     )
     .unwrap();
-    settings::set_user_missing_declarations(&user, MissingDeclarationsSetting::Add).unwrap();
+    set_user_missing_declarations(&user, MissingDeclarations::Add).unwrap();
     assert_eq!(
-        settings::missing_declarations(Some(&user), None).unwrap(),
-        MissingDeclarationsSetting::Add
+        Settings::read(Some(&user), None, Checks::default())
+            .get(&options::WRITE_MISSING_DECLARATIONS),
+        MissingDeclarations::Add
     );
     let text = fs::read_to_string(&user).unwrap();
     assert!(
@@ -248,7 +268,7 @@ fn writing_where_a_table_holds_another_type_is_rejected() {
         assert_eq!(project_text(&root), text);
     };
     unchanged("project = \"x\"\n", &|| {
-        settings::set_project_name(&root, Some("New")).is_ok()
+        set_name(&root, Some("New")).is_ok()
     });
     unchanged("project = \"x\"\n", &|| {
         settings::with_excluded_project_file(&root, &key(&root, "a.ttl")).is_ok()
@@ -275,9 +295,7 @@ fn writing_where_a_table_holds_another_type_is_rejected() {
     });
     let user = root.join("settings.toml");
     fs::write(&user, "write = 1\n").unwrap();
-    assert!(
-        settings::set_user_missing_declarations(&user, MissingDeclarationsSetting::Add).is_err()
-    );
+    assert!(set_user_missing_declarations(&user, MissingDeclarations::Add).is_err());
     assert_eq!(fs::read_to_string(&user).unwrap(), "write = 1\n");
 }
 
@@ -288,10 +306,10 @@ fn changing_a_value_keeps_the_comments_of_its_line() {
         &root,
         "[project]\n# shown in the title\nname = \"Old\" # not the folder\n",
     );
-    settings::set_project_name(&root, Some("New")).unwrap();
+    set_name(&root, Some("New")).unwrap();
     assert_eq!(
         project_text(&root),
-        "[project]\n# shown in the title\nname = \"New\" # not the folder\n"
+        "version = 1\n[project]\n# shown in the title\nname = \"New\" # not the folder\n"
     );
 }
 
@@ -300,13 +318,13 @@ fn removing_what_is_not_there_changes_no_file() {
     let (_dir, root) = folder();
     set_project_rule(&root, "r", None).unwrap();
     set_project_group(&root, "g", None).unwrap();
-    settings::set_project_name(&root, None).unwrap();
+    set_name(&root, None).unwrap();
     assert!(!root.join(PROJECT_SETTINGS).exists());
     let inline = "project = { languages = [\"de\"] }\ndiagnostics = { rules = { a = false } }\n";
     project_file(&root, inline);
     set_project_rule(&root, "b", None).unwrap();
     set_project_group(&root, "g", None).unwrap();
-    settings::set_project_name(&root, None).unwrap();
+    set_name(&root, None).unwrap();
     assert_eq!(project_text(&root), inline);
     let target = LanguageTarget {
         file: key(&root, "a.ttl"),
@@ -325,9 +343,9 @@ fn empty_inline_arrays_and_nested_inline_tables_take_entries() {
         "diagnostics = { rules = { a = false } }\nlanguage = { target = [] }\n",
     );
     set_project_rule(&root, "b", Some(&RuleSetting::Enabled(false))).unwrap();
-    let read = settings::project_diagnostics(&root).unwrap();
-    assert_eq!(read.rules.get("a"), Some(&RuleSetting::Enabled(false)));
-    assert_eq!(read.rules.get("b"), Some(&RuleSetting::Enabled(false)));
+    let found = diagnostics(&root);
+    assert_eq!(found.rules.get("a"), Some(&RuleSetting::Enabled(false)));
+    assert_eq!(found.rules.get("b"), Some(&RuleSetting::Enabled(false)));
     let target = LanguageTarget {
         file: key(&root, "a.ttl"),
         ontology: vec!["EL".to_owned()],
@@ -335,7 +353,7 @@ fn empty_inline_arrays_and_nested_inline_tables_take_entries() {
     };
     let bytes = settings::with_language_target(&root, &target).unwrap();
     apply(&root, PROJECT_SETTINGS, bytes);
-    assert_eq!(settings::read_language_targets(&root).unwrap(), [target]);
+    assert_eq!(read(&root).language_targets(), [target]);
 
     fs::write(root.join(SUPPRESSIONS), "suppress = []\n").unwrap();
     let one = Suppression {
@@ -352,7 +370,7 @@ fn empty_inline_arrays_and_nested_inline_tables_take_entries() {
 fn a_file_with_crlf_keeps_crlf() {
     let (_dir, root) = folder();
     project_file(&root, "# team\r\n[project]\r\nname = \"Old\"\r\n");
-    settings::set_project_name(&root, Some("New")).unwrap();
+    set_name(&root, Some("New")).unwrap();
     set_project_rule(&root, "r", Some(&RuleSetting::Enabled(false))).unwrap();
     let text = project_text(&root);
     assert!(text.contains("name = \"New\"\r\n"), "{text:?}");
@@ -367,7 +385,7 @@ fn settings_write_keeps_permissions() {
     project_file(&root, "[project]\nname = \"Old\"\n");
     let path = root.join(PROJECT_SETTINGS);
     fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
-    settings::set_project_name(&root, Some("New")).unwrap();
+    set_name(&root, Some("New")).unwrap();
     assert!(project_text(&root).contains("New"));
     assert_eq!(
         fs::metadata(&path).unwrap().permissions().mode() & 0o777,
@@ -391,7 +409,7 @@ fn locked_settings_file_is_retried() {
         std::thread::sleep(std::time::Duration::from_millis(60));
         drop(held);
     });
-    settings::set_project_name(&root, Some("New")).unwrap();
+    set_name(&root, Some("New")).unwrap();
     release.join().unwrap();
     assert!(project_text(&root).contains("New"));
 }

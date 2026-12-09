@@ -26,6 +26,7 @@ impl ProjectState {
         let mut out = Vec::new();
         out.extend(self.web.diagnostics(self, snapshot, sources));
         out.extend(self.language_findings.diagnostics(self, snapshot, sources));
+        out.extend(crate::diagnostic::settings::problems(&self.settings()));
         for problem in &self.problems {
             if let ProblemKind::CatalogIriMismatch { iri, target, .. } = &problem.kind
                 && self

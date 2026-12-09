@@ -7,11 +7,9 @@ use crate::project::{Origin, ProjectState};
 
 /// The context of `snapshot` in `state`; excluded files remain available to import closures but are not checked.
 pub(crate) fn context(state: &ProjectState, snapshot: &Snapshot) -> analysis::Context {
-    let settings = state.diagnostic_settings();
-    let excluded = state
-        .settings_root()
-        .map(|root| settings::project_excluded_files(root).unwrap_or_default())
-        .unwrap_or_default();
+    let all = state.settings();
+    let settings = all.diagnostics();
+    let excluded = all.excluded_files();
     let checked = |path: &Utf8Path| {
         let key = settings::FileKey::of(&state.root, path);
         !key.is_inside() || !settings.excludes(key.as_str()) && !excluded.contains(&key)
@@ -28,6 +26,7 @@ pub(crate) fn context(state: &ProjectState, snapshot: &Snapshot) -> analysis::Co
             .map(|d| d.id)
             .collect(),
         languages: state.project_languages.to_vec(),
+        labels: label_properties(&all),
         ..analysis::Context::default()
     };
     let graph = state.imports.graph(snapshot);
@@ -44,4 +43,23 @@ pub(crate) fn context(state: &ProjectState, snapshot: &Snapshot) -> analysis::Co
         context.imports.insert(document.id(), imports);
     }
     context
+}
+
+/// The properties of labels: those the names of entities come from (`rendering.names`), in their order, so that the
+/// rules about labels see the names the views show; names from no annotation (only the IRI) leave the usual label
+/// properties.
+fn label_properties(settings: &settings::Settings) -> analysis::names::LabelProperties {
+    let mut properties: Vec<String> = Vec::new();
+    for source in crate::view::Rendering::from_settings(settings).sources {
+        if let crate::view::NameSource::Annotation { property, .. } = source
+            && !properties.contains(&property)
+        {
+            properties.push(property);
+        }
+    }
+    if properties.is_empty() {
+        analysis::names::LabelProperties::default()
+    } else {
+        analysis::names::LabelProperties::new(properties)
+    }
 }

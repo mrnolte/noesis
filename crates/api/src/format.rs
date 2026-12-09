@@ -6,7 +6,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use model::{Format, MissingDeclarations, ParsedOntology, ReadBack};
 
 use crate::error::ApiError;
-use crate::project::{Project, ProjectState};
+use crate::project::Project;
 use crate::view::{Imports, declarations};
 
 /// What to format how.
@@ -35,47 +35,31 @@ pub enum FormatOutcome {
     Written(Utf8PathBuf),
 }
 
-/// `write.missing_declarations` for the project of `state` and the user settings file `user`: the project's
-/// settings (a project of a single file has none) before the user's; settings that do not read count as unset.
-pub(crate) fn missing_declarations_setting(
-    state: &ProjectState,
-    user: Option<&Utf8Path>,
-) -> settings::MissingDeclarationsSetting {
-    let root = state.settings_root();
-    settings::missing_declarations(user, root).unwrap_or_else(|err| {
-        tracing::warn!(%err, "the settings do not read; missing declarations are asked for");
-        settings::MissingDeclarationsSetting::default()
-    })
-}
-
-/// `write.read_back` for the project of `state` and the user settings file `user`, as
-/// [`missing_declarations_setting`] reads it; settings that do not read count as unset (read back).
-pub(crate) fn read_back_setting(state: &ProjectState, user: Option<&Utf8Path>) -> ReadBack {
-    let root = state.settings_root();
-    match settings::read_back(user, root) {
-        Ok(true) => ReadBack::Check,
-        Ok(false) => ReadBack::Skip,
-        Err(err) => {
-            tracing::warn!(%err, "the settings do not read; written documents are read back");
-            ReadBack::Check
-        }
+/// `write.read_back` in `settings`.
+pub(crate) fn read_back_setting(settings: &settings::Settings) -> ReadBack {
+    if settings.get(&settings::options::WRITE_READ_BACK) {
+        ReadBack::Check
+    } else {
+        ReadBack::Skip
     }
 }
 
 impl Project {
-    /// What `write.read_back` in the project and the user's settings says for writing a whole document.
+    /// What `write.read_back` in the settings the project was opened with says for writing a whole document.
     pub fn read_back_setting(&self) -> ReadBack {
-        let user = settings::user_settings_file();
-        read_back_setting(&self.state, user.as_deref())
+        read_back_setting(&self.state.settings())
     }
 
-    /// What `write.missing_declarations` in the project and the user's settings says for writing a whole document:
-    /// add them, or ask, which a tool without questions takes as reject.
+    /// What `write.missing_declarations` in the settings the project was opened with says for writing a whole
+    /// document: add them, or ask, which a tool without questions takes as reject.
     pub fn missing_declarations(&self) -> MissingDeclarations {
-        let user = settings::user_settings_file();
-        match missing_declarations_setting(&self.state, user.as_deref()) {
-            settings::MissingDeclarationsSetting::Add => MissingDeclarations::Add,
-            settings::MissingDeclarationsSetting::Ask => MissingDeclarations::Reject,
+        match self
+            .state
+            .settings()
+            .get(&settings::options::WRITE_MISSING_DECLARATIONS)
+        {
+            settings::MissingDeclarations::Add => MissingDeclarations::Add,
+            settings::MissingDeclarations::Ask => MissingDeclarations::Reject,
         }
     }
 

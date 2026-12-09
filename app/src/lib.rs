@@ -150,6 +150,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
             #[cfg(target_os = "macos")]
             api::trash::install(std::sync::Arc::new(trash::MacTrash));
             let data = dirs.data.clone();
+            let user_settings = dirs.user_settings();
             app.manage(dirs);
             app.manage(launch.clone());
             app.manage(Session {
@@ -159,7 +160,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
                 data.clone()
                     .and_then(|d| camino::Utf8PathBuf::from_path_buf(d).ok()),
             ));
-            app.manage(Shell::new(data, started));
+            app.manage(Shell::new(app.handle(), data, started, user_settings));
             let handle = app.handle();
             shell::splash_window(handle)?;
             shell::watch_start(handle.clone());

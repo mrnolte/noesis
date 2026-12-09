@@ -1,0 +1,9 @@
+# The user's settings, written on Windows.
+windows = { unsaved_on_close = "project_window" }
+
+[write]
+missing_declarations = "ask"
+read_back = false
+
+[load]
+map_read_only_on_demand = "yes"

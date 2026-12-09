@@ -37,7 +37,9 @@ pub fn project_display_name(target: &Utf8Path) -> String {
     if !target.is_dir() {
         return own;
     }
-    crate::project::settings_name(target).unwrap_or(own)
+    crate::project::read_settings(None, Some(target))
+        .get(&settings::options::PROJECT_NAME)
+        .unwrap_or(own)
 }
 
 /// The title of the task group that opens the project in `target`, and of the step that adds it to the model.

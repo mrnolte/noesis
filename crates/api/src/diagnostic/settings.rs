@@ -34,6 +34,45 @@ pub(crate) fn effective(
     }
 }
 
+/// The problems of the settings files in `settings`, as problems of their files.
+pub(crate) fn problems(settings: &settings::Settings) -> Vec<crate::diagnostic::Diagnostic> {
+    use crate::diagnostic::{Diagnostic, Location, RichText, rules};
+    settings
+        .problems()
+        .map(|problem| {
+            let (rule, detail) = match problem.kind {
+                settings::ProblemKind::Invalid => (
+                    rules::SETTINGS_INVALID,
+                    "The value does not count: the one of the layer before, or the default, does.",
+                ),
+                settings::ProblemKind::Unknown => (
+                    rules::SETTINGS_UNKNOWN,
+                    "Noesis leaves it as it is and does not use it.",
+                ),
+            };
+            let severity =
+                analysis::rule_info(rule).map_or(Severity::Warning, |r| r.severity.into());
+            let location = Location {
+                file: std::sync::Arc::from(problem.file.as_path()),
+                line: problem.line,
+                column: problem.column,
+                range: problem.range.clone(),
+                doc: None,
+                axiom: None,
+                anchor: None,
+                view: None,
+            };
+            Diagnostic::new(
+                rule,
+                severity,
+                location,
+                RichText::new().text(problem.message.clone()),
+                RichText::new().text(detail),
+            )
+        })
+        .collect()
+}
+
 /// A rule as the settings page shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct RuleDto {

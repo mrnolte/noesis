@@ -1,0 +1,204 @@
+//! The user's settings: one handle per app, made from the file the app names and handed to every core and project,
+//! so that nothing else finds or reads the user's settings by itself.
+
+use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
+
+use camino::{Utf8Path, Utf8PathBuf};
+use settings::{Layer, LayerFile, Setting, SettingValue};
+
+use crate::error::ApiError;
+
+/// Is told that the user's settings changed.
+type Listener = dyn Fn() + Send + Sync;
+
+/// The user's settings file and what it holds now. Clones share it: a change through one, or on disk while it is
+/// watched, reaches every holder.
+#[derive(Clone, Default)]
+pub struct UserSettings {
+    inner: Arc<Inner>,
+}
+
+#[derive(Default)]
+struct Inner {
+    /// The file; `None`: no user settings, only the defaults.
+    path: Option<Utf8PathBuf>,
+    layer: RwLock<Option<Arc<LayerFile>>>,
+    listeners: Mutex<Vec<Weak<Listener>>>,
+    watcher: Mutex<Option<resolver::watch::Watcher>>,
+    /// Serializes reading the file again, so that an older read never replaces a newer one.
+    reread: Mutex<()>,
+}
+
+impl std::fmt::Debug for UserSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UserSettings")
+            .field("path", &self.inner.path)
+            .finish_non_exhaustive()
+    }
+}
+
+impl UserSettings {
+    /// No user settings: every option has its default unless a project sets it. What tests and tools take that must
+    /// not depend on the user.
+    pub fn none() -> UserSettings {
+        UserSettings::default()
+    }
+
+    /// The user settings in the file `path`, read now.
+    pub fn at(path: Utf8PathBuf) -> UserSettings {
+        let layer = read(&path);
+        UserSettings {
+            inner: Arc::new(Inner {
+                path: Some(path),
+                layer: RwLock::new(Some(Arc::new(layer))),
+                ..Inner::default()
+            }),
+        }
+    }
+
+    /// The file, if there are user settings.
+    pub fn path(&self) -> Option<&Utf8Path> {
+        self.inner.path.as_deref()
+    }
+
+    /// What the file holds now; `None` without user settings.
+    pub fn layer(&self) -> Option<Arc<LayerFile>> {
+        self.inner
+            .layer
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Whether the user's file sets the option `key`.
+    pub fn is_set(&self, key: &str) -> bool {
+        self.settings().value_at(key, Layer::User).is_some()
+    }
+
+    /// The settings in effect without a project.
+    pub fn settings(&self) -> settings::Settings {
+        settings::Settings::new(self.layer(), None)
+    }
+
+    /// Watches the file: a change on disk is read and told to the listeners. Its folder is made if it is missing.
+    /// Watching ends with the last holder.
+    pub fn watch(&self) {
+        let Some(path) = self.path() else {
+            return;
+        };
+        let Some(folder) = path.parent() else {
+            return;
+        };
+        if let Err(err) = std::fs::create_dir_all(folder) {
+            tracing::warn!(%err, %folder, "cannot make the folder of the user settings; changes on disk go unnoticed");
+            return;
+        }
+        let weak = Arc::downgrade(&self.inner);
+        let watched = path.to_owned();
+        let watcher = resolver::watch::Watcher::new(folder, [], move |changes| {
+            let Some(inner) = weak.upgrade() else {
+                return;
+            };
+            if changes.noted.contains(&watched) || changes.listed.contains(&watched) {
+                UserSettings {
+                    inner: Arc::clone(&inner),
+                }
+                .reread();
+            }
+            // If every holder lets go meanwhile, this is the last one: dropping the watcher on its own thread would
+            // wait for itself.
+            std::thread::spawn(move || drop(inner));
+        });
+        match watcher {
+            Ok(mut watcher) => {
+                watcher.note([path.to_owned()]);
+                *self
+                    .inner
+                    .watcher
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = Some(watcher);
+            }
+            Err(err) => {
+                tracing::warn!(%err, "cannot watch the user settings; changes on disk go unnoticed")
+            }
+        }
+    }
+
+    /// Tells `listener` of every change while it lives.
+    pub(crate) fn listen(&self, listener: &Arc<Listener>) {
+        let mut listeners = self
+            .inner
+            .listeners
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        listeners.retain(|l| l.strong_count() > 0);
+        listeners.push(Arc::downgrade(listener));
+    }
+
+    /// Tells `listener` of every change while it lives; for the app, whose windows show user settings.
+    pub fn on_change(
+        &self,
+        listener: impl Fn() + Send + Sync + 'static,
+    ) -> Arc<dyn Fn() + Send + Sync> {
+        let listener: Arc<Listener> = Arc::new(listener);
+        self.listen(&listener);
+        listener
+    }
+
+    /// Sets `setting` in the user's file (`None` removes it, so the default counts again), reads the file again and
+    /// tells the listeners.
+    pub fn set<T: SettingValue>(
+        &self,
+        setting: &Setting<T>,
+        value: Option<&T>,
+    ) -> Result<(), ApiError> {
+        let path = self.path().ok_or_else(|| {
+            ApiError::Invalid("There is no user settings file to remember this in".to_owned())
+        })?;
+        settings::write(path, setting, value, &atomic_file::Policy::PRIVATE)?;
+        self.reread();
+        Ok(())
+    }
+
+    /// Reads the file again; tells the listeners if what it holds changed.
+    pub(crate) fn reread(&self) {
+        let Some(path) = self.path() else {
+            return;
+        };
+        let changed = {
+            let _one = self
+                .inner
+                .reread
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let layer = read(path);
+            let mut now = self
+                .inner
+                .layer
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            let changed = now.as_deref() != Some(&layer);
+            if changed {
+                *now = Some(Arc::new(layer));
+            }
+            changed
+        };
+        if changed {
+            let listeners: Vec<Arc<Listener>> = self
+                .inner
+                .listeners
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .filter_map(Weak::upgrade)
+                .collect();
+            for listener in listeners {
+                listener();
+            }
+        }
+    }
+}
+
+fn read(path: &Utf8Path) -> LayerFile {
+    LayerFile::read(path, Layer::User, None, crate::settings_checks::CHECKS)
+}

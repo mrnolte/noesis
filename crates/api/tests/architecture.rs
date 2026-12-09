@@ -221,6 +221,57 @@ fn arch_only_model_depends_on_horned_owl() {
 }
 
 #[test]
+fn arch_only_settings_reads_toml() {
+    let actual = direct_dependencies(&metadata().expect("cargo metadata runs"));
+    let offenders: Vec<String> = actual
+        .iter()
+        .filter(|(name, _)| name.as_str() != "settings")
+        .flat_map(|(name, deps)| {
+            deps.iter()
+                .filter(|dep| matches!(dep.as_str(), "toml" | "toml_edit"))
+                .map(move |dep| format!("{name} -> {dep}"))
+        })
+        .collect();
+    assert!(
+        offenders.is_empty(),
+        "only `settings` may read settings files: {offenders:?}"
+    );
+}
+
+#[test]
+fn arch_only_the_programs_find_the_user_settings() {
+    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = Vec::new();
+    for folder in ["crates", "app/src"] {
+        rust_files(&workspace.join(folder), &mut files);
+    }
+    let allowed = |path: &std::path::Path| {
+        let path = path.to_string_lossy().replace('\\', "/");
+        [
+            "crates/settings/src/",
+            "crates/cli/src/",
+            "app/src/",
+            "/tests/",
+        ]
+        .iter()
+        .any(|place| path.contains(place))
+            || path.ends_with("crates/api/src/lib.rs")
+    };
+    let offenders: Vec<String> = files
+        .iter()
+        .filter(|path| !allowed(path))
+        .filter(|path| {
+            std::fs::read_to_string(path).is_ok_and(|text| text.contains("user_settings_file"))
+        })
+        .map(|path| path.display().to_string())
+        .collect();
+    assert!(
+        offenders.is_empty(),
+        "only the app and the command line find the user settings and hand them on: {offenders:?}"
+    );
+}
+
+#[test]
 fn arch_only_syntax_depends_on_tree_sitter() {
     let actual = direct_dependencies(&metadata().expect("cargo metadata runs"));
     let offenders: Vec<String> = actual

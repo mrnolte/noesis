@@ -135,7 +135,10 @@ mod tests {
         let bytes = with_suppression(&root, &second).unwrap_or_else(|e| panic!("{e}"));
         fs::write(&path, &bytes).unwrap_or_else(|e| panic!("{e}"));
         let text = fs::read_to_string(&path).unwrap_or_default();
-        assert!(text.starts_with("# why: legacy prefixes\n"), "{text}");
+        assert!(
+            text.starts_with("version = 1\n# why: legacy prefixes\n"),
+            "{text}"
+        );
         assert_eq!(
             read_suppressions(&root).unwrap_or_default(),
             [first.clone(), second.clone()]

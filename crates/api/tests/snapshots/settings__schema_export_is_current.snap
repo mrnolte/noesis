@@ -1,0 +1,394 @@
+---
+source: crates/api/tests/settings.rs
+expression: schema
+---
+[
+  {
+    "key": "project.name",
+    "kind": "text",
+    "range": null,
+    "choices": [],
+    "default": {
+      "type": "Text",
+      "value": ""
+    },
+    "description": "The name the project shows. Without one, the name of its folder shows.",
+    "levels": [
+      "project"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "project.languages",
+    "kind": "text-list",
+    "range": null,
+    "choices": [],
+    "default": {
+      "type": "List",
+      "value": []
+    },
+    "description": "The languages of the project's content, in their order, as language tags (`en`, `de`). Without any, the languages of the system count.",
+    "levels": [
+      "project"
+    ],
+    "when": null,
+    "applies": "reload"
+  },
+  {
+    "key": "project.exclude",
+    "kind": "text-list",
+    "range": null,
+    "choices": [],
+    "default": {
+      "type": "List",
+      "value": []
+    },
+    "description": "Files in the project folder that do not belong to the project. They can still be imported.",
+    "levels": [
+      "project"
+    ],
+    "when": null,
+    "applies": "reload"
+  },
+  {
+    "key": "project.locked",
+    "kind": "text-list",
+    "range": null,
+    "choices": [],
+    "default": {
+      "type": "List",
+      "value": []
+    },
+    "description": "Documents that stay read-only: a file or folder relative to the project folder, or a folder name without `/`, which matches a folder of that name anywhere.",
+    "levels": [
+      "project",
+      "project-local"
+    ],
+    "when": null,
+    "applies": "reload"
+  },
+  {
+    "key": "rendering.names",
+    "kind": "text-list",
+    "range": null,
+    "choices": [],
+    "default": {
+      "type": "List",
+      "value": [
+        "rdfs:label@project",
+        "rdfs:label",
+        "rdfs:label@system",
+        "rdfs:label@en",
+        "skos:prefLabel@project",
+        "skos:prefLabel",
+        "skos:prefLabel@system",
+        "skos:prefLabel@en",
+        "fragment",
+        "prefixed"
+      ]
+    },
+    "description": "Where the name of an entity comes from, the first source that gives one: `fragment`, `prefixed`, `iri`, or an annotation property (`rdfs:label`, `skos:prefLabel` or an IRI) with `@` and a language tag, `project`, `system` or `*`; without `@`, literals without a tag.",
+    "levels": [
+      "user",
+      "project"
+    ],
+    "when": null,
+    "applies": "reload"
+  },
+  {
+    "key": "rendering.disambiguate",
+    "kind": "bool",
+    "range": null,
+    "choices": [],
+    "default": {
+      "type": "Bool",
+      "value": true
+    },
+    "description": "Two entities with the same name take, each, the next source that tells them apart.",
+    "levels": [
+      "user",
+      "project"
+    ],
+    "when": null,
+    "applies": "reload"
+  },
+  {
+    "key": "rendering.show_ambiguous",
+    "kind": "bool",
+    "range": null,
+    "choices": [],
+    "default": {
+      "type": "Bool",
+      "value": true
+    },
+    "description": "The name entities that were told apart share follows in parentheses.",
+    "levels": [
+      "user",
+      "project"
+    ],
+    "when": "rendering.disambiguate",
+    "applies": "reload"
+  },
+  {
+    "key": "new_entities.separator",
+    "kind": "choice",
+    "range": null,
+    "choices": [
+      "camel",
+      "underscore"
+    ],
+    "default": {
+      "type": "Text",
+      "value": "camel"
+    },
+    "description": "How the words of the name of a new entity join in its IRI: `camel` (`CuttingTool`) or `underscore` (`Cutting_Tool`).",
+    "levels": [
+      "project"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "new_entities.label_case",
+    "kind": "choice",
+    "range": null,
+    "choices": [
+      "title",
+      "lower",
+      "as_typed"
+    ],
+    "default": {
+      "type": "Text",
+      "value": "title"
+    },
+    "description": "How the label of a new entity is written: `title` (`Cutting Tool`), `lower` (`cutting tool`) or `as_typed`.",
+    "levels": [
+      "project"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "new_entities.iri_display",
+    "kind": "choice",
+    "range": null,
+    "choices": [
+      "prefixed",
+      "full"
+    ],
+    "default": {
+      "type": "Text",
+      "value": "prefixed"
+    },
+    "description": "How the dialog for a new entity shows its IRI: `prefixed` or `full`.",
+    "levels": [
+      "project"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "new_entities.namespace",
+    "kind": "text",
+    "range": null,
+    "choices": [],
+    "default": {
+      "type": "Text",
+      "value": "ontology"
+    },
+    "description": "Where the IRIs of new entities begin: `ontology` (the IRI of the target ontology), an IRI, or a prefix with `:`.",
+    "levels": [
+      "project"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "new_entities.namespaces",
+    "kind": "text-map",
+    "range": null,
+    "choices": [],
+    "default": {
+      "type": "Map",
+      "value": []
+    },
+    "description": "The namespace of new entities for single ontologies, by ontology IRI, file name, or name without extension; as `new_entities.namespace`.",
+    "levels": [
+      "project"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "diagnostics.rules",
+    "kind": "rules",
+    "range": null,
+    "choices": [],
+    "default": null,
+    "description": "Rules by id: `false` turns one off, `\"Error\"`, `\"Warning\"`, `\"WeakWarning\"` or `\"Info\"` gives it another severity.",
+    "levels": [
+      "project",
+      "project-local"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "diagnostics.groups",
+    "kind": "flags",
+    "range": null,
+    "choices": [],
+    "default": null,
+    "description": "Groups of rules by key: `false` turns all rules of the group off.",
+    "levels": [
+      "project",
+      "project-local"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "diagnostics.exclude",
+    "kind": "text-list",
+    "range": null,
+    "choices": [],
+    "default": {
+      "type": "List",
+      "value": []
+    },
+    "description": "Folders whose files are not checked, relative to the project folder; a name without `/` matches a folder of that name anywhere.",
+    "levels": [
+      "project",
+      "project-local"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "language.target",
+    "kind": "targets",
+    "range": null,
+    "choices": [],
+    "default": null,
+    "description": "What an ontology and its imports closure should stay within: OWL 2 profiles (`EL`, `QL`, `RL`, `DL`) or a description logic name (`ALC`, `SROIQ(D)`), per file.",
+    "levels": [
+      "project"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "write.missing_declarations",
+    "kind": "choice",
+    "range": null,
+    "choices": [
+      "ask",
+      "add"
+    ],
+    "default": {
+      "type": "Text",
+      "value": "ask"
+    },
+    "description": "When a document lacks declarations its format needs to keep what is written: `ask` before adding them, or `add` them without asking.",
+    "levels": [
+      "user",
+      "project"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "write.read_back",
+    "kind": "bool",
+    "range": null,
+    "choices": [],
+    "default": {
+      "type": "Bool",
+      "value": true
+    },
+    "description": "A document written anew (converted, or saved without its source text) is read back before it is written. Off, a loss or text that does not read goes unnoticed.",
+    "levels": [
+      "user",
+      "project"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "load.map_read_only_on_demand",
+    "kind": "bool",
+    "range": null,
+    "choices": [],
+    "default": {
+      "type": "Bool",
+      "value": true
+    },
+    "description": "Read-only imports are mapped to their text only once a view, a jump or a command needs them; until then their problems have no line and syntax errors are missing. Off, every document is mapped in the background after opening.",
+    "levels": [
+      "user",
+      "project"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "windows.unsaved_on_close",
+    "kind": "choice",
+    "range": null,
+    "choices": [
+      "each_window",
+      "project_window"
+    ],
+    "default": {
+      "type": "Text",
+      "value": "each_window"
+    },
+    "description": "When a project window closes with its editor windows: `each_window` asks in every editor window about its text, `project_window` asks once for all.",
+    "levels": [
+      "user"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "appearance.theme",
+    "kind": "choice",
+    "range": null,
+    "choices": [
+      "system",
+      "dark",
+      "light"
+    ],
+    "default": {
+      "type": "Text",
+      "value": "system"
+    },
+    "description": "The color theme of every window: `system`, `dark` or `light`.",
+    "levels": [
+      "user"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "editor.external_drop",
+    "kind": "choice",
+    "range": null,
+    "choices": [
+      "ask",
+      "copy_into_project",
+      "open_as_project"
+    ],
+    "default": {
+      "type": "Text",
+      "value": "ask"
+    },
+    "description": "What an ontology or catalog from outside the project does when dropped on the editor: `ask`, `copy_into_project` or `open_as_project`.",
+    "levels": [
+      "user"
+    ],
+    "when": null,
+    "applies": "on-read"
+  }
+]

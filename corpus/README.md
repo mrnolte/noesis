@@ -49,6 +49,7 @@ After changing a committed corpus file, put its new checksum into `manifest.tsv`
 | `acme-mfg/` | own | every flow of the application, with deliberate problems (`acme-mfg/expected-problems.tsv`) | GPL-3.0-or-later |
 | `acme-mfg/imports/bfo-2020.owl`, `bfo-core.owl` | copies of the fetched BFO files, made by `fetch.sh` | local imports resolved via catalog | CC BY 4.0 |
 | `edge-cases/{ttl,omn,ofn,owx,rdf}/` | own | comments, blank-node lists, reified axiom annotations, Unicode, CRLF, BOM, broken blocks | GPL-3.0-or-later |
+| `settings/project/.noesis/`, `settings/user/` | own | settings files written by hand: every key in every TOML form, CRLF, invalid values | GPL-3.0-or-later |
 | `diff/mfg-v2.ttl` | own, changed copy of `acme-mfg/ontologies/mfg.ttl` (changes listed in its header) | structural diff | GPL-3.0-or-later |
 
 GO releases no longer carry `owl:imports` (`go-base` and `go-plus` were merged), hence the own root ontology. The

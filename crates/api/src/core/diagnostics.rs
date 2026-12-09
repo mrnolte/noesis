@@ -879,7 +879,9 @@ impl Core {
             .map(ToString::to_string)
             .collect();
         let file = self.target_file(&state, doc)?;
-        let mut entry = settings::read_language_targets(root)?
+        let mut entry = state
+            .settings()
+            .language_targets()
             .into_iter()
             .find(|t| t.file == file)
             .unwrap_or_else(|| settings::LanguageTarget {
@@ -960,7 +962,7 @@ impl Core {
 
     /// Writes `after` as the new file `path` of the settings in one step on files. If the file holds that already
     /// (or `after` is empty and there is no file), nothing is written and no step made: the answer has no effect.
-    fn settings_step(
+    pub(super) fn settings_step(
         &self,
         path: &Utf8Path,
         label: String,

@@ -135,7 +135,8 @@ fn main() -> ExitCode {
 fn run(command: Command) -> Result<ExitCode, String> {
     match command {
         Command::Check { path, open } => {
-            let project = Project::open(&path, &open.options()?).map_err(|e| e.to_string())?;
+            let project = Project::open_with(&path, &open.options()?, &user_settings())
+                .map_err(|e| e.to_string())?;
             let diagnostics = project.check();
             print!("{}", render_check(project.root(), &diagnostics));
             let errors = diagnostics.iter().any(|d| d.severity == Severity::Error);
@@ -154,7 +155,8 @@ fn run(command: Command) -> Result<ExitCode, String> {
             no_read_back,
             open,
         } => {
-            let project = Project::open(&file, &open.options()?).map_err(|e| e.to_string())?;
+            let project = Project::open_with(&file, &open.options()?, &user_settings())
+                .map_err(|e| e.to_string())?;
             let missing_declarations = if add_declarations {
                 MissingDeclarations::Add
             } else {
@@ -204,7 +206,8 @@ fn run(command: Command) -> Result<ExitCode, String> {
             })
         }
         Command::Stats { path, open } => {
-            let project = Project::open(&path, &open.options()?).map_err(|e| e.to_string())?;
+            let project = Project::open_with(&path, &open.options()?, &user_settings())
+                .map_err(|e| e.to_string())?;
             print!("{}", render_stats(&project));
             Ok(ExitCode::SUCCESS)
         }
@@ -351,6 +354,13 @@ fn render_diff(report: &DiffReport) -> String {
         report.changed.len()
     ));
     out
+}
+
+/// The user's settings, under the settings of the project a command opens.
+fn user_settings() -> api::UserSettings {
+    api::user_settings_file()
+        .map(api::UserSettings::at)
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

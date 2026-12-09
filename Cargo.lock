@@ -4039,6 +4039,7 @@ dependencies = [
  "blake3",
  "camino",
  "dirs 6.0.0",
+ "insta",
  "tempfile",
  "thiserror 2.0.21",
  "toml_edit 0.25.18+spec-1.1.0",

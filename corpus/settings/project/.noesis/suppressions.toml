@@ -1,0 +1,10 @@
+# Problems the team hid.
+
+[[suppress]]
+rule = "prefix.unused"
+file = "ontologies/mfg.ttl"
+at = "prefix:prov"
+
+[[suppress]]
+rule = "import.unused"
+file = "./core.ttl"

@@ -78,10 +78,7 @@ impl Targets {
         let Some(root) = state.settings_root() else {
             return targets;
         };
-        let entries = settings::read_language_targets(root).unwrap_or_else(|err| {
-            tracing::warn!(%err, "cannot read the language targets");
-            Vec::new()
-        });
+        let entries = state.settings().language_targets();
         for entry in entries {
             let doc = snapshot
                 .documents()
@@ -859,10 +856,12 @@ mod tests {
             .count()
     }
 
-    fn set_targets(state: &ProjectState, text: &str) {
+    /// Writes the project settings `text`, as an editor would, and has `core` read them, as its watcher would.
+    fn set_targets(core: &Core, state: &ProjectState, text: &str) {
         std::fs::create_dir_all(state.root.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
         std::fs::write(state.root.join(settings::PROJECT_SETTINGS), text)
             .unwrap_or_else(|e| panic!("{e}"));
+        core.refresh_settings(true);
     }
 
     fn wanted(core: &Core, state: &ProjectState) -> bool {
@@ -896,6 +895,7 @@ mod tests {
         assert!(!wanted(&core, &state), "no new run for the same state");
         // The next change runs again, and this time the check computes.
         set_targets(
+            &core,
             &state,
             "[[language.target]]\nfile = \"main.ttl\"\nontology = [\"EL\"]\n",
         );
@@ -942,6 +942,7 @@ mod tests {
         let changed = Arc::new(AtomicBool::new(false));
         let (once, inner) = (Arc::clone(&changed), Arc::clone(&state));
         let snapshots = core.snapshots();
+        let editor = core.clone();
         let run = manager.submit(checking(
             &core,
             &state,
@@ -950,6 +951,7 @@ mod tests {
                 // While the run goes: the targets change, and a request for them bounces off the running run.
                 if !once.swap(true, Ordering::SeqCst) {
                     set_targets(
+                        &editor,
                         &inner,
                         "[[language.target]]\nfile = \"main.ttl\"\nontology = [\"EL\"]\n",
                     );
@@ -988,6 +990,7 @@ mod tests {
         );
         // The run has read the state it ends with; the targets change after that, and the request bounces off.
         set_targets(
+            &core,
             &state,
             "[[language.target]]
 file = \"main.ttl\"

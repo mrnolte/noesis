@@ -192,7 +192,10 @@ mod tests {
         );
         assert!(settings.contains("file = \"sub/b.ttl\""), "{settings}");
         let suppressions = text(followed.suppressions);
-        assert!(suppressions.starts_with("# hidden\n"), "{suppressions}");
+        assert!(
+            suppressions.starts_with("version = 1\n# hidden\n"),
+            "{suppressions}"
+        );
         assert!(
             suppressions.contains("file = \"sub/b.ttl\""),
             "{suppressions}"
@@ -245,7 +248,8 @@ mod tests {
         .unwrap_or_else(|e| panic!("{e}"));
         fs::write(root.join(PROJECT_SETTINGS), text(followed.settings))
             .unwrap_or_else(|e| panic!("{e}"));
-        let targets = crate::read_language_targets(&root).unwrap_or_default();
+        let targets =
+            crate::Settings::read(None, Some(&root), crate::Checks::default()).language_targets();
         let of = |file: &str| {
             targets
                 .iter()
