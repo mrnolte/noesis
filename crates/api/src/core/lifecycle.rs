@@ -104,8 +104,10 @@ impl Core {
             label,
             new_history: true,
             reply,
-        })?;
-        Ok(revision.into())
+        });
+        // Without the project, the user's settings alone count, whether or not the writer still answers.
+        self.refresh_settings(false);
+        Ok(revision?.into())
     }
 
     fn lock_opening(&self) -> std::sync::MutexGuard<'_, Opening> {

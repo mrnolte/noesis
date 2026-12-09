@@ -114,6 +114,8 @@ pub enum Applies {
     OnRead,
     /// Handed to a part that does not read settings; the core does that on every change.
     Push,
+    /// Filters the problems found: the problems shown are built again, nothing is checked anew.
+    Recheck,
     /// Changes what is loaded: the project is loaded again.
     Reload,
     /// Takes effect after a restart of Noesis.
