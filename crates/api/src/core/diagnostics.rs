@@ -287,12 +287,29 @@ impl Core {
         let mapping = self.partial(&sources, state.documents.iter().map(|d| d.id));
         let key = self.index_key(&state, &snapshot);
         let texts = crate::diagnostic::view::texts_key(&sources);
-        let cached = Self::cached_index(&state, &key);
-        if let Some(index) = &cached
-            && (mapping || index.fits_texts(&texts))
-        {
-            return Ok((snapshot.revision().into(), false, Arc::clone(index)));
+        let fitting = |cached: &Option<Arc<DiagnosticIndex>>| {
+            cached
+                .as_ref()
+                .filter(|index| mapping || index.fits_texts(&texts))
+                .map(Arc::clone)
+        };
+        if let Some(index) = fitting(&Self::cached_index(&state, &key)) {
+            return Ok((snapshot.revision().into(), false, index));
         }
+        tasks::pause::point("diagnostic_index.missed");
+        // One build of the project's problems at a time: a caller that comes during one takes its result.
+        let _build = state
+            .session
+            .index_build
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let cached = Self::cached_index(&state, &key);
+        if let Some(index) = fitting(&cached) {
+            return Ok((snapshot.revision().into(), false, index));
+        }
+        tasks::pause::point("diagnostic_index.building");
+        #[cfg(test)]
+        state.session.index_builds.fetch_add(1, Ordering::SeqCst);
         // Stage 1, without the source texts: the rules read the model. The problems have their place in the model
         // (axiom, entity, prefix, header); the check is whole with this, the window stops waiting. The check task
         // makes them at its end (one progress); if the findings fitted already, they are made here.

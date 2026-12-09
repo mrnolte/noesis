@@ -8,6 +8,11 @@ use super::*;
 pub(super) struct EntityIndexCache {
     state: Mutex<IndexState>,
     built: Condvar,
+    /// Held while an index over some documents is built.
+    scoped_build: Mutex<()>,
+    /// How often an index over some documents was built, for tests.
+    #[cfg(test)]
+    pub(super) scoped_builds: std::sync::atomic::AtomicUsize,
 }
 
 #[derive(Default)]
@@ -269,15 +274,30 @@ impl Core {
         only.dedup();
         let revision = snapshot.revision();
         let cache = &state.session.entities;
-        {
+        let kept = || {
             let state = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some((at, docs, index)) = &state.scoped
-                && *at == revision
-                && *docs == only
-            {
-                return Ok((Arc::clone(index), focus));
-            }
+            state
+                .scoped
+                .as_ref()
+                .filter(|(at, docs, _)| *at == revision && *docs == only)
+                .map(|(_, _, index)| Arc::clone(index))
+        };
+        if let Some(index) = kept() {
+            return Ok((index, focus));
         }
+        tasks::pause::point("scoped_index.missed");
+        // One build at a time: a request that comes during one waits and takes its result if it is for the same
+        // documents.
+        let _build = cache
+            .scoped_build
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(index) = kept() {
+            return Ok((index, focus));
+        }
+        tasks::pause::point("scoped_index.building");
+        #[cfg(test)]
+        cache.scoped_builds.fetch_add(1, Ordering::SeqCst);
         let names = Arc::clone(&state.names);
         let wanted = only.clone();
         let outcome = self

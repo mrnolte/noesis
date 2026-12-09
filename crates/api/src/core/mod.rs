@@ -242,8 +242,14 @@ pub(crate) struct Session {
     shown: Mutex<Option<Shown>>,
     /// Why the last background build failed, and for what; it is not started again for the same until a retry.
     index_failed: Mutex<Option<(IndexKey, String)>>,
-    /// Whether the diagnostic index is being built in the background (the Problems window does not wait for it).
+    /// Whether a background build of the diagnostic index is under way, so that the views start at most one (the
+    /// Problems window does not wait for it); the builds themselves take turns on `index_build`.
     index_building: AtomicBool,
+    /// Held while the diagnostic index is built.
+    index_build: Mutex<()>,
+    /// How often the problems were built, for tests.
+    #[cfg(test)]
+    index_builds: std::sync::atomic::AtomicUsize,
     /// Requested expressivity and profile results.
     language: Arc<crate::language::LanguageCache>,
     /// Construct and violation details requested by the Language window.
