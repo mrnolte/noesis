@@ -1,6 +1,7 @@
 // Tool visibility, slot order and geometry. Components render this state; persistence stores it.
 
 import type { EntityKindDto } from "../api/bindings";
+import { KINDS } from "../kinds";
 
 /** Tool IDs shared by layout, persistence, stripes and native tool windows. */
 export type ToolId =
@@ -47,12 +48,12 @@ interface ToolInfo {
 
 export const TOOLS: ToolInfo[] = [
   { id: "entities", title: "Entities", shortcut: "Alt+1" },
-  { id: "classes", title: "Classes", shortcut: null, kind: "Class" },
-  { id: "objectProperties", title: "Object Properties", shortcut: null, kind: "ObjectProperty" },
-  { id: "dataProperties", title: "Data Properties", shortcut: null, kind: "DataProperty" },
-  { id: "annotationProperties", title: "Annotation Properties", shortcut: null, kind: "AnnotationProperty" },
-  { id: "individuals", title: "Individuals", shortcut: null, kind: "NamedIndividual" },
-  { id: "datatypes", title: "Datatypes", shortcut: null, kind: "Datatype" },
+  { id: "classes", title: KINDS.Class.plural, shortcut: null, kind: "Class" },
+  { id: "objectProperties", title: KINDS.ObjectProperty.plural, shortcut: null, kind: "ObjectProperty" },
+  { id: "dataProperties", title: KINDS.DataProperty.plural, shortcut: null, kind: "DataProperty" },
+  { id: "annotationProperties", title: KINDS.AnnotationProperty.plural, shortcut: null, kind: "AnnotationProperty" },
+  { id: "individuals", title: KINDS.NamedIndividual.plural, shortcut: null, kind: "NamedIndividual" },
+  { id: "datatypes", title: KINDS.Datatype.plural, shortcut: null, kind: "Datatype" },
   { id: "project", title: "Project", shortcut: "Alt+2" },
   { id: "notifications", title: "Notifications", shortcut: null },
   { id: "problems", title: "Problems", shortcut: "Alt+6" },

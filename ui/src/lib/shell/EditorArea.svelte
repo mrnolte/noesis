@@ -12,7 +12,7 @@
   import { icons } from "../icons";
   import SourceEditor from "../source/SourceEditor.svelte";
   import TextEditor from "../text/TextEditor.svelte";
-  import { badgeLetter } from "../view/model";
+  import { badgeLetter } from "../kinds";
   import ViewTab from "../view/ViewTab.svelte";
   import FocusBar from "./FocusBar.svelte";
   import type { EditorNode } from "./groups.svelte";

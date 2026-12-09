@@ -1,6 +1,7 @@
 // Selection-based tree menus; the owning tool executes their actions.
 
 import type { EntityKindDto, NewFileKind } from "../api/bindings";
+import { KINDS, subName } from "../kinds";
 import type { MenuEntry } from "../shell/menu";
 import type { NewEntityContext } from "../shell/workspace.svelte";
 
@@ -20,21 +21,10 @@ export type EntityMenuAction =
   | { type: "delete" }
   | { type: "newOfKind"; kind: EntityKindDto };
 
-/** The name of a kind in menus. */
-export const KIND_NAMES: Record<EntityKindDto, string> = {
-  Class: "Class",
-  ObjectProperty: "Object Property",
-  DataProperty: "Data Property",
-  AnnotationProperty: "Annotation Property",
-  NamedIndividual: "Individual",
-  Datatype: "Datatype",
-};
-
 /** „New Subclass…“ for a class, „New Subproperty…“ for a property; nothing for individuals and datatypes. */
 export function belowLabel(kind: EntityKindDto): string | null {
-  if (kind === "Class") return "New Subclass…";
-  if (kind === "ObjectProperty" || kind === "DataProperty" || kind === "AnnotationProperty") return "New Subproperty…";
-  return null;
+  const sub = KINDS[kind].sub;
+  return sub === null ? null : `New ${sub}…`;
 }
 
 /** What „+“ in the head of an entity tree makes: below the focused entity if it
@@ -48,8 +38,8 @@ export function newEntityContext(focused: (MenuEntity & { name: string }) | null
 
 /** The title of „+“ for `context`. */
 export function newEntityTitle(context: NewEntityContext): string {
-  if (context.type === "below") return `New ${context.kind === "Class" ? "Subclass" : "Subproperty"} of ${context.name}`;
-  return `New ${KIND_NAMES[context.kind]}`;
+  if (context.type === "below") return `New ${subName(context.kind)} of ${context.name}`;
+  return `New ${KINDS[context.kind].name}`;
 }
 
 /** The menu of the selected entities `selected` (one or more). */
@@ -79,7 +69,7 @@ export function entityMenu(selected: MenuEntity[], act: (action: EntityMenuActio
 
 /** The menu of the row of a kind in the Entities tool window. */
 export function kindMenu(kind: EntityKindDto, act: (action: EntityMenuAction) => void): MenuEntry[] {
-  return [{ kind: "item", label: `New ${KIND_NAMES[kind]}…`, run: () => act({ type: "newOfKind", kind }) }];
+  return [{ kind: "item", label: `New ${KINDS[kind].name}…`, run: () => act({ type: "newOfKind", kind }) }];
 }
 
 /** A file of the Project tool window as the menu needs it. */

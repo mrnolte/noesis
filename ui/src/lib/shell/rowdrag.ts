@@ -3,7 +3,7 @@
 import { startDrag } from "../drag/drag.svelte";
 import { icons } from "../icons";
 import { fileName } from "../text/textbuffers.svelte";
-import { badgeLetter } from "../view/model";
+import { badgeLetter } from "../kinds";
 import type { Selection, Workspace } from "./workspace.svelte";
 
 /** Watches a press on a row that shows `shown` for a drag into the editor; `more` are the other rows of a selection of

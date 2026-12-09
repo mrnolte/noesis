@@ -19,6 +19,7 @@ import type {
   PrefixRow,
   Row,
 } from "../api/bindings";
+import { kindLabel } from "../kinds";
 import { originOf, type Origin } from "../row/resolution";
 
 /** The key of an axiom. */
@@ -82,45 +83,6 @@ export interface Arranged {
   rows: Map<string, Row>;
   /** The format of an ontology document, e.g. „Turtle“ (reordering). */
   format?: string;
-}
-
-const KIND_LABELS: Record<EntityKindDto, string> = {
-  Class: "Class",
-  ObjectProperty: "Object Property",
-  DataProperty: "Data Property",
-  AnnotationProperty: "Annotation Property",
-  NamedIndividual: "Individual",
-  Datatype: "Datatype",
-};
-
-export function kindLabel(kind: EntityKindDto | "Ontology"): string {
-  return kind === "Ontology" ? "Ontology" : KIND_LABELS[kind];
-}
-
-/** The letter of a kind badge. */
-export function badgeLetter(kind: EntityKindDto | "Ontology" | "Iri" | "File"): string {
-  switch (kind) {
-    case "Class":
-      return "C";
-    case "ObjectProperty":
-      return "O";
-    case "DataProperty":
-      return "D";
-    case "NamedIndividual":
-      return "I";
-    case "AnnotationProperty":
-      return "A";
-    case "Datatype":
-      return "T";
-    case "Ontology":
-      // An icon, drawn by `.kb-Ontology`.
-      return "";
-    case "Iri":
-      return "#";
-    case "File":
-      // A text tab shows the file icon instead.
-      return "";
-  }
 }
 
 /** Where the name an entity shows comes from, for its tooltip: „From rdfs:label@en“, and the name it shares

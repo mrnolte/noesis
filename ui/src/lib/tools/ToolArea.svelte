@@ -7,7 +7,7 @@
   import { followPress, startDrag } from "../drag/drag.svelte";
   import { applyToolDrop, toolTarget, type WorkGeometry } from "./drop";
   import { TOOLS, type Box, type Sizes, type Slot, type ToolId, type ToolLayout } from "./layout.svelte";
-  import { badgeLetter } from "../view/model";
+  import { badgeLetter } from "../kinds";
 
   let {
     layout,

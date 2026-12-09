@@ -2,7 +2,7 @@
 
 import { cubicOut } from "svelte/easing";
 import { flip } from "svelte/animate";
-import { badgeLetter } from "../view/model";
+import { badgeLetter } from "../kinds";
 import type { WideTables } from "../api/bindings";
 import { wideTablesMenu, type MenuEntry } from "./menu";
 import type { TabKind } from "./workspace.svelte";

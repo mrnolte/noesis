@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
   import { icons } from "../icons";
-  import { badgeLetter } from "../view/model";
+  import { badgeLetter } from "../kinds";
   import FramedTab from "./FramedTab.svelte";
   import type { Tab } from "./workspace.svelte";
 
