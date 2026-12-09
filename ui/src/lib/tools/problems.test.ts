@@ -58,7 +58,7 @@ async function mountTool(partial: boolean, calls: string[] = []) {
           title: file,
           counts: { error: 0, warning, weak_warning: 0, info: 0 },
         });
-        return { revision: 4, partial, groups: [group("a.ttl", 3, 3), ...extraGroups.map(([file, doc, n]) => group(file, doc, n))] };
+        return { revision: 4, stand: 1, partial, groups: [group("a.ttl", 3, 3), ...extraGroups.map(([file, doc, n]) => group(file, doc, n))] };
       }
       if (cmd === "problem_group_of") {
         // The core knows the place: here a file system with case.
@@ -69,7 +69,7 @@ async function mountTool(partial: boolean, calls: string[] = []) {
         // Each group its own problems: a.ttl d1 to d3, the others from d100 on.
         const key = (args as { key: { type: string; path?: string } }).key;
         const base = key.path === undefined || key.path === "/p/a.ttl" ? 0 : 100 * (1 + extraGroups.findIndex(([f]) => key.path === `/p/${f}`));
-        return { revision: 4, total: 3, items: [1, 2, 3].map((n) => diagnostic(base + n)) };
+        return { revision: 4, stand: 1, total: 3, items: [1, 2, 3].map((n) => diagnostic(base + n)) };
       }
       return null;
     },
@@ -285,18 +285,23 @@ describe("pages of the problems as the content changes", () => {
     page: (filterText: string | null) => unknown;
     byId?: (ids: string[]) => unknown;
     positioned?: boolean;
+    stand?: number;
+    summaries?: number;
   }) {
     mockIPC(
       (cmd, args) => {
         const a = args as { filter: { text: string | null } };
-        if (cmd === "problem_summary")
+        if (cmd === "problem_summary") {
+          core.summaries = (core.summaries ?? 0) + 1;
           return {
             revision: core.revision,
+            stand: core.stand,
             partial: false,
             positioned: core.positioned ?? true,
             failed: null,
             groups: [{ key: { type: "File", path: "/p/a.ttl", doc: 3 }, title: "a.ttl", counts: { error: 0, warning: 1, weak_warning: 0, info: 0 } }],
           };
+        }
         if (cmd === "problem_page") return core.page(a.filter.text ?? null);
         if (cmd === "diagnostics_by_id") return core.byId?.((args as { ids: string[] }).ids) ?? [];
         if (cmd === "read_file") return { path: (args as { path: string }).path, text: "", hash: "h" };
@@ -364,6 +369,23 @@ describe("pages of the problems as the content changes", () => {
     core.positioned = true;
     await emitCore("DiagnosticsChanged", { revision: 4, added: [], removed: [], changed: [], all: true });
     await until(() => shown().includes("placed"));
+  });
+
+  it("a_page_of_other_lists_than_the_summary_is_not_joined_and_the_summary_is_asked_again", async () => {
+    const core = {
+      revision: 4,
+      text: null,
+      stand: 1,
+      summaries: 0,
+      page: (_: string | null): unknown => ({ revision: 4, total: 1, stand: 2, items: [problem("d1", "from the newer lists")] }),
+    };
+    mountPages(core);
+    await until(() => core.summaries > 1);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(shown()).not.toContain("from the newer lists");
+    core.stand = 2;
+    await emitCore("DiagnosticsChanged", { revision: 4, added: [], removed: [], changed: [], all: true });
+    await until(() => shown().includes("from the newer lists"));
   });
 
   it("opening_a_row_whose_page_comes_again_opens_the_problem_as_it_is_now", async () => {

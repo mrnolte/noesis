@@ -60,6 +60,7 @@ impl Core {
             mapping: self.partial(&sources, state.documents.iter().map(|d| d.id)),
             positioned: index.positioned(),
             failed,
+            stand: index.stand(),
         })
     }
 
@@ -113,6 +114,7 @@ impl Core {
             revision,
             total,
             items: self.with_fixes(items)?,
+            stand: index.stand(),
         })
     }
 

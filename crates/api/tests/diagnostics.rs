@@ -1237,9 +1237,19 @@ fn problem_page_is_paged_and_sorted() {
         .max_by_key(|g| g.counts.weak_warning + g.counts.warning + g.counts.error)
         .unwrap_or_else(|| panic!("a group"));
     let key: &ProblemGroupKey = &group.key;
-    let all = core
-        .problem_page(key, &ProblemFilter::default(), 0, 1000)
-        .unwrap_or_else(|e| panic!("{e}"));
+    // Two pages join only if they come from one stand of the lists; the places in the texts may still follow.
+    let deadline = Instant::now() + GUARD;
+    let (all, second) = loop {
+        let all = core
+            .problem_page(key, &ProblemFilter::default(), 0, 1000)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let second = core
+            .problem_page(key, &ProblemFilter::default(), 2, 2)
+            .unwrap_or_else(|e| panic!("{e}"));
+        if all.stand == second.stand || Instant::now() > deadline {
+            break (all, second);
+        }
+    };
     assert!(all.total >= 4, "{}", all.total);
     assert_eq!(all.items.len(), all.total);
     let order: Vec<_> = all
@@ -1251,13 +1261,62 @@ fn problem_page_is_paged_and_sorted() {
         })
         .collect();
     assert!(order.is_sorted(), "{order:?}");
-    let second = core
-        .problem_page(key, &ProblemFilter::default(), 2, 2)
-        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(second.stand, all.stand);
     assert_eq!(second.total, all.total);
     assert_eq!(
         second.items.iter().map(|d| &d.id).collect::<Vec<_>>(),
         all.items[2..4].iter().map(|d| &d.id).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn pages_of_one_stand_of_the_problems_agree_while_the_texts_are_mapped() {
+    use api::{ProblemFilter, ProblemGroupKey};
+    let f = fixture();
+    let core = Core::new().unwrap_or_else(|e| panic!("core: {e}"));
+    let hold = core.hold_source_mapping();
+    core.open_project(
+        &f.project,
+        &OpenOptions {
+            offline: true,
+            cache: Some(f.project.with_file_name("cache")),
+            ..OpenOptions::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("{}: {e}", f.project));
+    // The whole check, with the texts not yet mapped; then the texts come, which is a new revision.
+    let summary = summary_of(&core, &ProblemFilter::default()).unwrap_or_else(|e| panic!("{e}"));
+    let key: ProblemGroupKey = summary
+        .groups
+        .iter()
+        .max_by_key(|g| g.counts.weak_warning + g.counts.warning + g.counts.error)
+        .map(|g| g.key.clone())
+        .unwrap_or_else(|| panic!("a group"));
+    drop(hold);
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    let page = || {
+        core.problem_page(&key, &ProblemFilter::default(), 0, 1000)
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    let first = page();
+    let deadline = Instant::now() + GUARD;
+    let last = loop {
+        let now = page();
+        if now.items != first.items || Instant::now() > deadline {
+            break now;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_ne!(
+        first.items, last.items,
+        "the places in the texts reorder the problems"
+    );
+    // Pages that came from two stands of the problems say so, so that a client does not join them.
+    assert!(
+        last.items == first.items || (last.revision, last.stand) != (first.revision, first.stand),
+        "two orders under one stand: {:?} and {:?}",
+        first.items.iter().map(|d| &d.id).collect::<Vec<_>>(),
+        last.items.iter().map(|d| &d.id).collect::<Vec<_>>()
     );
 }
 

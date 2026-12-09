@@ -187,6 +187,8 @@ pub struct ProblemSummary {
     pub positioned: bool,
     /// Why the check of this revision failed, if it did (an error or a panic of the build); `retry_check` tries again.
     pub failed: Option<String>,
+    /// The fingerprint of the lists its groups come from; see [`ProblemPage::stand`].
+    pub stand: u64,
 }
 
 /// The group of the Problems window of a tab in the foreground: the problems its view counts, under the filter of the
@@ -212,6 +214,10 @@ pub struct ProblemPage {
     pub total: usize,
     /// The problems from `offset`, by severity, then line and column.
     pub items: Vec<Diagnostic>,
+    /// The lists the page comes from: equal for two answers whose groups hold the same problems in the same order with
+    /// the same lines and columns, else different, also within one revision (the places in the texts come after the
+    /// check). Pages of different stands do not join. At most 2^53 − 1, so that it stays exact as a JavaScript number.
+    pub stand: u64,
 }
 
 /// A range of a source text with problems, in UTF-16 units.
@@ -284,6 +290,8 @@ pub(crate) struct DiagnosticIndex {
     texts: Option<TextsKey>,
     /// What the search looks in, per diagnostic; made at the first search.
     search: std::sync::OnceLock<Vec<String>>,
+    /// The stand of the lists: see [`ProblemPage::stand`].
+    stand: u64,
 }
 
 /// The source texts of the documents by address: a text that changes, changes its address.
@@ -402,9 +410,15 @@ impl DiagnosticIndex {
             (_, ProblemGroupKey::Project) => std::cmp::Ordering::Greater,
             _ => a.title.cmp(&b.title),
         });
+        index.stand = stand_of(&groups, &diagnostics);
         index.groups = groups;
         index.diagnostics = diagnostics;
         index
+    }
+
+    /// The stand of the lists, which pages and summaries name.
+    pub(crate) fn stand(&self) -> u64 {
+        self.stand
     }
 
     /// The index with the problems of `rules` replaced by `new` (settled and sorted like the rest), the rest and
@@ -690,4 +704,20 @@ impl DiagnosticIndex {
 struct Collector {
     problems: Vec<ViewProblem>,
     seen: HashSet<(usize, Anchor)>,
+}
+
+/// The stand of `groups`: a fingerprint of each group's problems in their order, with their places.
+fn stand_of(groups: &[Group], diagnostics: &[Diagnostic]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    for group in groups {
+        group.title.hash(&mut hasher);
+        for &i in &group.items {
+            let d = &diagnostics[i];
+            d.id.hash(&mut hasher);
+            d.location().map(|l| (l.line, l.column)).hash(&mut hasher);
+        }
+    }
+    // Exact as a JavaScript number.
+    hasher.finish() & ((1 << 53) - 1)
 }
