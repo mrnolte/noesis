@@ -1,10 +1,13 @@
 //! Paths as places: whether two paths name the same place, whether one lies in a folder, and how a path is shown.
 //! The persisted name of a file is [`settings::FileKey`]; the UI never compares paths itself.
 
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use same_file::Handle;
+use serde::Serialize;
+use specta::Type;
 
 pub use settings::FileKey;
 
@@ -73,10 +76,72 @@ pub fn below(folder: &Utf8Path, path: &Utf8Path) -> Option<String> {
     }
 }
 
-/// `path` as the UI shows it: relative to the project folder `root` with `/` if it lies in it, else absolute as the
-/// platform writes it.
+/// A path as the UI gets it: absolute as the platform writes it, and relative to the project folder with `/` if it
+/// lies in it ([`below`]). The UI shows `relative`, else `path`, and never decides itself whether a path lies in the
+/// project.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Type)]
+pub struct ShownPath {
+    /// The path, absolute.
+    path: Utf8PathBuf,
+    /// The path relative to the project folder with `/`, if it lies in it; `""` for the folder itself.
+    relative: Option<String>,
+}
+
+impl ShownPath {
+    /// `path` as shown in the project with the folder `root`. Asks the file system ([`below`]); where many paths
+    /// are shown again and again, [`ShownPaths`] keeps the answers.
+    pub fn new(root: &Utf8Path, path: &Utf8Path) -> ShownPath {
+        let path = absolute(path);
+        let relative = below(root, &path);
+        ShownPath { path, relative }
+    }
+
+    /// The path, absolute.
+    pub fn path(&self) -> &Utf8Path {
+        &self.path
+    }
+
+    /// The path relative to the project folder with `/`, if it lies in it.
+    pub fn relative(&self) -> Option<&str> {
+        self.relative.as_deref()
+    }
+
+    /// What the UI shows: the relative path in the project, else the absolute one.
+    pub fn text(&self) -> &str {
+        self.relative.as_deref().unwrap_or(self.path.as_str())
+    }
+}
+
+/// The shown paths of one state of an opened project, kept: the documents of a project are shown in every view, and
+/// each [`ShownPath::new`] may open files along the path. Owned by the state, so the answers end with it.
+#[derive(Debug, Default)]
+pub(crate) struct ShownPaths {
+    known: Mutex<HashMap<(Utf8PathBuf, Utf8PathBuf), ShownPath>>,
+}
+
+impl ShownPaths {
+    /// `path` as shown in the project with the folder `root`, as [`ShownPath::new`] gives it.
+    pub(crate) fn get(&self, root: &Utf8Path, path: &Utf8Path) -> ShownPath {
+        let key = (root.to_owned(), path.to_owned());
+        if let Some(known) = self.lock().get(&key) {
+            return known.clone();
+        }
+        // Outside the lock: the file system may wait for a drive.
+        let shown = ShownPath::new(root, path);
+        self.lock().insert(key, shown.clone());
+        shown
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<(Utf8PathBuf, Utf8PathBuf), ShownPath>> {
+        self.known
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// `path` as the UI shows it: the text of its [`ShownPath`] in the project with the folder `root`.
 pub fn shown(root: &Utf8Path, path: &Utf8Path) -> String {
-    below(root, path).unwrap_or_else(|| absolute(path).to_string())
+    ShownPath::new(root, path).text().to_owned()
 }
 
 /// `path` without separators at its end, except where they make its root: `C:\` and `/` keep theirs and do not
@@ -248,5 +313,76 @@ mod tests {
             below(&root.join("project"), &upper.join("PROJECT").join("a")).as_deref(),
             Some("a")
         );
+    }
+
+    #[test]
+    fn a_shown_path_is_relative_inside_and_absolute_outside() {
+        let (_dir, root) = folder();
+        fs::create_dir_all(root.join("p/a")).unwrap_or_else(|e| panic!("{e}"));
+        let project = root.join("p");
+        let inside = ShownPath::new(&project, &project.join("a/x.ttl"));
+        assert_eq!(inside.relative(), Some("a/x.ttl"));
+        assert_eq!(inside.text(), "a/x.ttl");
+        assert_eq!(inside.path(), project.join("a/x.ttl"));
+        let outside = ShownPath::new(&project, &root.join("q/x.ttl"));
+        assert_eq!(outside.relative(), None);
+        assert_eq!(outside.text(), absolute(&root.join("q/x.ttl")).as_str());
+        assert_eq!(ShownPath::new(&project, &project).relative(), Some(""));
+        for path in [project.join("a/x.ttl"), root.join("q/x.ttl")] {
+            assert_eq!(
+                shown(&project, &path),
+                ShownPath::new(&project, &path).text()
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_shown_path_ignores_the_case_of_the_project_folder_where_the_volume_does() {
+        let (_dir, root) = folder();
+        fs::create_dir_all(root.join("Project/a")).unwrap_or_else(|e| panic!("{e}"));
+        let spelt = Utf8PathBuf::from(root.as_str().to_uppercase()).join("PROJECT/a/x.ttl");
+        let shown = ShownPath::new(&root.join("project"), &spelt);
+        assert_eq!(shown.relative(), Some("a/x.ttl"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shown_path_through_a_link_to_the_project_folder_is_inside() {
+        let (_dir, root) = folder();
+        fs::create_dir(root.join("real")).unwrap_or_else(|e| panic!("{e}"));
+        std::os::unix::fs::symlink(root.join("real"), root.join("link"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let shown = ShownPath::new(&root.join("real"), &root.join("link/x.ttl"));
+        assert_eq!(shown.relative(), Some("x.ttl"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_shown_path_below_a_drive_or_share_root_is_relative_to_it() {
+        let drive = ShownPath::new(Utf8Path::new(r"C:\"), Utf8Path::new(r"C:\onto\a.ttl"));
+        assert_eq!(drive.relative(), Some("onto/a.ttl"));
+        let share = ShownPath::new(
+            Utf8Path::new(r"\noesis-test-server\share"),
+            Utf8Path::new(r"\noesis-test-server\share\a.ttl"),
+        );
+        assert_eq!(share.relative(), Some("a.ttl"));
+        let other = ShownPath::new(
+            Utf8Path::new(r"\noesis-test-server\share"),
+            Utf8Path::new(r"\noesis-test-server\other\a.ttl"),
+        );
+        assert_eq!(other.relative(), None);
+    }
+
+    #[test]
+    fn kept_shown_paths_answer_for_the_folder_they_were_asked_with() {
+        let (_dir, root) = folder();
+        fs::create_dir_all(root.join("p/q")).unwrap_or_else(|e| panic!("{e}"));
+        let kept = ShownPaths::default();
+        let file = root.join("p/q/x.ttl");
+        assert_eq!(kept.get(&root.join("p"), &file).relative(), Some("q/x.ttl"));
+        assert_eq!(kept.get(&root.join("p/q"), &file).relative(), Some("x.ttl"));
+        assert_eq!(kept.get(&root.join("p"), &file).relative(), Some("q/x.ttl"));
+        assert_eq!(kept.get(&root.join("other"), &file).relative(), None);
     }
 }

@@ -10,7 +10,7 @@ import { type Component, mount, tick, unmount } from "svelte";
 import { expect } from "vitest";
 import { commands, type Locator, page } from "vitest/browser";
 import type { EntityNode, ProjectInfo, Theme } from "./api/bindings";
-import { machineView, mfgView } from "./fixtures";
+import { machineView, mfgView, shownAt } from "./fixtures";
 
 declare module "vitest/browser" {
   interface BrowserCommands {
@@ -104,8 +104,8 @@ export function projectInfo(): ProjectInfo {
     revision: 4,
     root: "/p/acme-mfg",
     documents: [
-      { id: 0, path: "/p/acme-mfg/imports/bfo-2020.owl", key: "imports/bfo-2020.owl", format: "RDF/XML", origin: { type: "Project" }, name: "bfo-2020" },
-      { id: 3, path: "/p/acme-mfg/ontologies/mfg.ttl", key: "ontologies/mfg.ttl", format: "Turtle", origin: { type: "Project" }, name: "mfg" },
+      { id: 0, path: shownAt("/p/acme-mfg/imports/bfo-2020.owl"), key: "imports/bfo-2020.owl", format: "RDF/XML", origin: { type: "Project" }, name: "bfo-2020" },
+      { id: 3, path: shownAt("/p/acme-mfg/ontologies/mfg.ttl"), key: "ontologies/mfg.ttl", format: "Turtle", origin: { type: "Project" }, name: "mfg" },
     ],
     current: 3,
     name: "Acme Manufacturing",

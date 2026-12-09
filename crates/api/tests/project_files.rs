@@ -97,6 +97,7 @@ fn files(open: &Open) -> Vec<String> {
         .iter()
         .filter_map(|d| {
             d.path
+                .path()
                 .strip_prefix(&open.root)
                 .ok()
                 .map(ToString::to_string)

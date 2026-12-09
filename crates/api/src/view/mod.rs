@@ -13,7 +13,6 @@ mod reference;
 
 use std::collections::{BTreeSet, VecDeque};
 
-use camino::Utf8PathBuf;
 use model::annotation::{self as ann, ValueType};
 use model::{
     Annotation, AxiomId, Comp, DocId, Document, EntityKind, Prefixes, Snapshot, Token, tokens,
@@ -322,7 +321,7 @@ pub struct DocRef {
     /// A short name for tags: the file name without extension.
     pub name: String,
     /// The file.
-    pub path: Utf8PathBuf,
+    pub path: crate::paths::ShownPath,
     /// Whether it may be changed.
     pub editable: bool,
     /// Whether it has unsaved changes (the tab marker).
@@ -330,11 +329,11 @@ pub struct DocRef {
 }
 
 impl DocRef {
-    pub(crate) fn of(document: &Document) -> DocRef {
+    pub(crate) fn of(state: &ProjectState, document: &Document) -> DocRef {
         DocRef {
             id: document.id().into(),
             name: document_name(document),
-            path: document.path().to_owned(),
+            path: state.shown(document.path()),
             editable: document.editable().is_editable(),
             dirty: document.dirty(),
         }
@@ -387,7 +386,7 @@ pub struct ImportedFrom {
 impl ImportedFrom {
     pub(crate) fn of(state: &ProjectState, document: &Document) -> ImportedFrom {
         ImportedFrom {
-            doc: DocRef::of(document),
+            doc: DocRef::of(state, document),
             title: ontology::title(state, document).unwrap_or_else(|| document_name(document)),
         }
     }

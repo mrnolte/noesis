@@ -1,9 +1,15 @@
 // Typed sample answers of the core for the tests. They are checked against the generated bindings, so a changed
 // Rust type breaks them at `pnpm check`.
 
-import type { AxiomIdDto, EntityPatch, EntityView, Group, OntologyView, Row, TokenDto } from "./api/bindings";
+import type { AxiomIdDto, EntityPatch, EntityView, Group, OntologyView, Row, ShownPath, TokenDto } from "./api/bindings";
 
 const space: TokenDto = { type: "Space", text: " " };
+
+/** `path` as the core shows it in the project with the folder `root`, by default the project of the scenes; lexical,
+ *  as the paths of the fixtures are. */
+export function shownAt(path: string, root = "/p/acme-mfg"): ShownPath {
+  return { path, relative: path.startsWith(`${root}/`) ? path.slice(root.length + 1) : null };
+}
 
 export function entity(text: string, iri: string): TokenDto {
   return { type: "Entity", kind: "Class", iri, text };
@@ -73,8 +79,8 @@ export function machineView(revision = 4): EntityView {
     editable: true,
     imported_from: null,
     documents: [
-      { id: 0, name: "bfo-2020", path: "/p/imports/bfo-2020.owl", editable: false, dirty: false },
-      { id: 3, name: "mfg", path: "/p/ontologies/mfg.ttl", editable: true, dirty: false },
+      { id: 0, name: "bfo-2020", path: shownAt("/p/imports/bfo-2020.owl"), editable: false, dirty: false },
+      { id: 3, name: "mfg", path: shownAt("/p/ontologies/mfg.ttl"), editable: true, dirty: false },
     ],
     sections: [
       {
@@ -168,7 +174,7 @@ export function mfgView(revision = 4): OntologyView {
   return {
     revision,
     partial: false,
-    doc: { id: 3, name: "mfg", path: "/p/ontologies/mfg.ttl", editable: true, dirty: false },
+    doc: { id: 3, name: "mfg", path: shownAt("/p/ontologies/mfg.ttl"), editable: true, dirty: false },
     format: "Turtle",
     source: null,
     cached_ms: null,
@@ -209,7 +215,7 @@ export function mfgView(revision = 4): OntologyView {
         ]),
         iri: `${bfo}bfo/2020/bfo.owl`,
         resolved: 0,
-        source: { type: "Catalog", file: "/p/imports/bfo-2020.owl", catalog: "/p/catalog-v001.xml", line: 4 },
+        source: { type: "Catalog", file: shownAt("/p/imports/bfo-2020.owl"), catalog: shownAt("/p/catalog-v001.xml"), line: 4 },
         info: { title: "BFO 2020", path: "imports/bfo-2020.owl", cached_ms: null, reason: null, referenced: 9 },
       },
     ],
@@ -223,7 +229,7 @@ export function mfgView(revision = 4): OntologyView {
           ["http://example.org/d", "http://example.org/c"],
         ],
         cycle: false,
-        source: { type: "ProjectFile", file: "/p/c.ttl" },
+        source: { type: "ProjectFile", file: shownAt("/p/c.ttl") },
         info: { title: "C", path: "c.ttl", cached_ms: null, reason: null, referenced: 2 },
       },
       {
@@ -232,7 +238,7 @@ export function mfgView(revision = 4): OntologyView {
         via: ["http://example.org/b", "http://example.org/c", "http://example.org/a"],
         paths: [["http://example.org/b", "http://example.org/c", "http://example.org/a"]],
         cycle: true,
-        source: { type: "ProjectFile", file: "/p/ontologies/mfg.ttl" },
+        source: { type: "ProjectFile", file: shownAt("/p/ontologies/mfg.ttl") },
         info: { title: null, path: null, cached_ms: null, reason: null, referenced: null },
       },
     ],
@@ -255,8 +261,8 @@ export function mfgView(revision = 4): OntologyView {
       ]),
     ],
     documents: [
-      { id: 0, name: "bfo-2020", path: "/p/imports/bfo-2020.owl", editable: true, dirty: false },
-      { id: 3, name: "mfg", path: "/p/ontologies/mfg.ttl", editable: true, dirty: false },
+      { id: 0, name: "bfo-2020", path: shownAt("/p/imports/bfo-2020.owl"), editable: true, dirty: false },
+      { id: 3, name: "mfg", path: shownAt("/p/ontologies/mfg.ttl"), editable: true, dirty: false },
     ],
   };
 }

@@ -1,3 +1,4 @@
+import { shownAt } from "../fixtures";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ProjectInfo, SaveReport } from "../api/bindings";
@@ -18,7 +19,7 @@ const project: ProjectInfo = {
   revision: 1,
   current: 0,
   has_settings: true,
-  documents: [{ id: 0, path: "/a/a.ttl", key: "a.ttl", name: "a", format: "Turtle", origin: { type: "Project" } }],
+  documents: [{ id: 0, path: shownAt("/a/a.ttl"), key: "a.ttl", name: "a", format: "Turtle", origin: { type: "Project" } }],
 };
 
 function opened(): Workspace {

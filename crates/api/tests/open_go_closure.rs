@@ -295,7 +295,7 @@ fn entities_on_go_closure_within_limit() {
     let closure = info
         .documents
         .iter()
-        .find(|d| d.path.file_name() == Some("closure.ttl"))
+        .find(|d| d.path.path().file_name() == Some("closure.ttl"))
         .unwrap_or_else(|| panic!("closure.ttl not loaded"));
     core.execute(TransactionDto {
         label: "Set Prefix".to_owned(),
@@ -406,7 +406,7 @@ fn go_base_annotate_general_class_axiom() {
     let base = info
         .documents
         .iter()
-        .find(|d| d.path.as_str().ends_with("go-base.owl"))
+        .find(|d| d.path.path().as_str().ends_with("go-base.owl"))
         .unwrap_or_else(|| panic!("no go-base.owl"))
         .id;
 
@@ -495,7 +495,7 @@ fn go_base_columns_within_limit() {
     let base = info
         .documents
         .iter()
-        .find(|d| d.path.as_str().ends_with("go-base.owl"))
+        .find(|d| d.path.path().as_str().ends_with("go-base.owl"))
         .unwrap_or_else(|| panic!("no go-base.owl"))
         .id;
     let start = Instant::now();
@@ -610,7 +610,7 @@ fn go_base_delete_right_after_opening() {
     let base = info
         .documents
         .iter()
-        .find(|d| d.path.as_str().ends_with("go-base.owl"))
+        .find(|d| d.path.path().as_str().ends_with("go-base.owl"))
         .unwrap_or_else(|| panic!("no go-base.owl"))
         .id;
     let view = core.view_ontology(base).unwrap_or_else(|e| panic!("{e}"));
@@ -855,7 +855,7 @@ fn go_language_first_runs() {
     let doc: DocId = info
         .documents
         .iter()
-        .find(|d| d.path.file_name() == Some("closure.ttl"))
+        .find(|d| d.path.path().file_name() == Some("closure.ttl"))
         .map(|d| d.id)
         .unwrap_or_else(|| panic!("no closure.ttl"));
     core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));

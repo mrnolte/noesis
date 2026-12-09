@@ -1,3 +1,4 @@
+import { shownAt } from "../fixtures";
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync, tick } from "svelte";
@@ -24,8 +25,8 @@ function project(): ProjectInfo {
     name: "p",
     has_settings: true,
     documents: [
-      { id: 1, path: "/p/a.ttl", key: "a.ttl", name: "", format: "Turtle", origin: { type: "Project" } },
-      { id: 2, path: "/p/o.ofn", key: "o.ofn", name: "", format: "Functional Syntax", origin: { type: "Project" } },
+      { id: 1, path: shownAt("/p/a.ttl"), key: "a.ttl", name: "", format: "Turtle", origin: { type: "Project" } },
+      { id: 2, path: shownAt("/p/o.ofn"), key: "o.ofn", name: "", format: "Functional Syntax", origin: { type: "Project" } },
     ],
     current: 1,
   };

@@ -1,3 +1,4 @@
+import { shownAt } from "../fixtures";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AxiomIdDto, ProjectInfo, WindowPart } from "../api/bindings";
@@ -15,8 +16,8 @@ function project(): ProjectInfo {
     revision: 4,
     root: "C:\\p",
     documents: [
-      { id: 3, path: "C:\\p\\onto\\a.ttl", key: "onto/a.ttl", name: "", format: "Turtle", origin: { type: "Project" } },
-      { id: 5, path: "C:\\p\\b.owl", key: "b.owl", name: "", format: "RDF/XML", origin: { type: "Project" } },
+      { id: 3, path: shownAt("C:\\p\\onto\\a.ttl"), key: "onto/a.ttl", name: "", format: "Turtle", origin: { type: "Project" } },
+      { id: 5, path: shownAt("C:\\p\\b.owl"), key: "b.owl", name: "", format: "RDF/XML", origin: { type: "Project" } },
     ],
     current: 3,
     name: "p",
@@ -89,7 +90,7 @@ describe("UI state", () => {
     ws.project = {
       ...ws.project,
       root: "c:\\P",
-      documents: ws.project.documents.map((d) => (d.id === 3 ? { ...d, path: "C:\\p\\onto\\a.ttl" } : d)),
+      documents: ws.project.documents.map((d) => (d.id === 3 ? { ...d, path: shownAt("C:\\p\\onto\\a.ttl") } : d)),
     };
     const part = await windowPart(ws, layout);
     expect(part?.tabs?.[0].target).toEqual({ type: "Ontology", path: "onto/a.ttl" });

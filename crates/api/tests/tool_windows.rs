@@ -663,7 +663,7 @@ fn files_classified() {
     let doc = info
         .documents
         .iter()
-        .find(|d| d.path.file_name() == Some("main.ttl"))
+        .find(|d| d.path.path().file_name() == Some("main.ttl"))
         .map(|d| d.id);
     assert_eq!(main.doc, doc.map(Into::into));
     assert_eq!(main.path, "main.ttl");
@@ -717,7 +717,7 @@ fn files_skip_git_target_and_noesis() {
     assert!(
         info.documents
             .iter()
-            .all(|d| !d.path.as_str().contains(".noesis"))
+            .all(|d| !d.path.path().as_str().contains(".noesis"))
     );
     let found = core
         .project_files_filter("TTL", 10)

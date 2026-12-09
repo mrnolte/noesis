@@ -88,7 +88,7 @@ fn doc(open: &Open, file: &str) -> DocId {
     open.info
         .documents
         .iter()
-        .find(|d| d.path.file_name() == Some(file))
+        .find(|d| d.path.path().file_name() == Some(file))
         .map(|d| d.id)
         .unwrap_or_else(|| panic!("{file} not loaded: {:?}", open.info.documents))
 }

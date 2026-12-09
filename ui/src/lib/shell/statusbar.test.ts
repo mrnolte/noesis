@@ -1,3 +1,4 @@
+import { shownAt } from "../fixtures";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync, tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
@@ -100,7 +101,7 @@ describe("status bar", () => {
         name: "p",
         has_settings: false,
         current: 1,
-        documents: [1, 2].map((id) => ({ id, path: `/p/${id}.ttl`, key: `${id}.ttl`, name: `o${id}`, format: "Turtle", origin: { type: "Project" as const } })),
+        documents: [1, 2].map((id) => ({ id, path: shownAt(`/p/${id}.ttl`), key: `${id}.ttl`, name: `o${id}`, format: "Turtle", origin: { type: "Project" as const } })),
       };
       ws.current = 1;
       return ws;

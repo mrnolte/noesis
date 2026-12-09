@@ -475,7 +475,7 @@ pub fn docs_of(info: &ProjectInfo, paths: &[String]) -> Vec<DocId> {
         .collect();
     info.documents
         .iter()
-        .filter(|d| keys.contains(&FileKey::of(&info.root, &d.path)))
+        .filter(|d| keys.contains(&FileKey::of(&info.root, d.path.path())))
         .map(|d| d.id)
         .collect()
 }
@@ -764,7 +764,7 @@ impl Workspaces {
                     .documents
                     .iter()
                     .filter(|d| allowed.contains(&d.id))
-                    .map(|d| doc_path(&info.root, &d.path))
+                    .map(|d| doc_path(&info.root, d.path.path()))
                     .collect();
             }
             held.state.version = VERSION;
@@ -1041,7 +1041,7 @@ mod tests {
         let document = |id: u32, path: Utf8PathBuf| api::DocumentInfo {
             id: DocId::from_raw(id),
             key: String::new(),
-            path,
+            path: api::paths::ShownPath::new(&root, &path),
             origin: api::Origin::Project,
             name: String::new(),
             format: String::new(),

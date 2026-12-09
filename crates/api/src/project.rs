@@ -86,41 +86,44 @@ pub enum Origin {
     },
 }
 
-/// A loaded document.
+/// A loaded document as the project keeps it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocumentRecord {
+    /// Its id.
+    pub id: DocId,
+    /// The absolute path (for a web import the file in the cache).
+    pub path: Utf8PathBuf,
+    /// Where it comes from.
+    pub origin: Origin,
+}
+
+impl DocumentRecord {
+    /// The record of the document `id` at `path`.
+    pub(crate) fn new(id: DocId, path: Utf8PathBuf, origin: Origin) -> DocumentRecord {
+        DocumentRecord { id, path, origin }
+    }
+}
+
+/// A loaded document as the UI gets it, from the project and the document as they are at the answer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct DocumentInfo {
     /// Its id.
     #[serde(serialize_with = "crate::dto::doc_id")]
     #[specta(type = DocIdDto)]
     pub id: DocId,
-    /// The absolute path (for a web import the file in the cache).
-    pub path: Utf8PathBuf,
-    /// The name under which saved state records its file: its [`FileKey`](settings::FileKey) in the project folder,
-    /// as of the answer it came with; empty until then. The UI compares files by it, never by `path`.
+    /// Its file (for a web import the file in the cache).
+    pub path: crate::paths::ShownPath,
+    /// The name under which saved state records its file: its [`FileKey`](settings::FileKey) in the project folder.
+    /// The UI compares files by it, never by `path`.
     pub key: String,
     /// Where it comes from.
     pub origin: Origin,
     /// Its short name as views name it (`vann:preferredNamespacePrefix`, else the end of its ontology IRI, else the
-    /// file name), as of the answer it came with; empty until then.
+    /// file name); empty for a document the snapshot does not have.
     pub name: String,
-    /// The name of the format its file was read in (`Turtle`, `OWL/XML`); empty until an answer brings it. A file read
-    /// again in another format is another document.
+    /// The name of the format its file was read in (`Turtle`, `OWL/XML`); empty for a document the snapshot does not
+    /// have. A file read again in another format is another document.
     pub format: String,
-}
-
-impl DocumentInfo {
-    /// The info of the document `id` at `path`; its name and format come with each answer, from the document as it
-    /// is then.
-    pub(crate) fn new(id: DocId, path: Utf8PathBuf, origin: Origin) -> DocumentInfo {
-        DocumentInfo {
-            id,
-            path,
-            key: String::new(),
-            origin,
-            name: String::new(),
-            format: String::new(),
-        }
-    }
 }
 
 /// An open project.
@@ -136,7 +139,7 @@ pub struct Project {
 pub(crate) struct ProjectState {
     pub(crate) web: Arc<crate::diagnostic::web::Probes>,
     pub(crate) root: Utf8PathBuf,
-    pub(crate) documents: Vec<DocumentInfo>,
+    pub(crate) documents: Vec<DocumentRecord>,
     pub(crate) problems: Vec<resolver::Problem>,
     /// The texts of the catalogs, for the columns of their problems.
     pub(crate) catalogs: HashMap<Utf8PathBuf, String>,
@@ -165,6 +168,8 @@ pub(crate) struct ProjectState {
     pub(crate) language_findings: Arc<crate::diagnostic::language::LanguageFindings>,
     /// What else ends with this opening; shared by its states.
     pub(crate) session: Arc<crate::core::Session>,
+    /// The paths shown so far by this state; a reload starts anew, so no answer outlives the files it was given for.
+    pub(crate) shown: Arc<crate::paths::ShownPaths>,
 }
 
 /// What `read` finds in the settings of the project folder `root`; `None` for a single file (no settings of its own)
@@ -249,7 +254,7 @@ pub(crate) struct Pending {
 pub(crate) fn add_documents(
     writer: &mut Writer,
     documents: Vec<resolver::LoadedDocument>,
-) -> (Vec<DocumentInfo>, Vec<Pending>) {
+) -> (Vec<DocumentRecord>, Vec<Pending>) {
     let mut out = Vec::with_capacity(documents.len());
     let mut pending = Vec::new();
     for doc in documents {
@@ -279,7 +284,7 @@ pub(crate) fn add_documents(
                 fetched: source.fetched,
             },
         };
-        out.push(DocumentInfo::new(id, path, origin));
+        out.push(DocumentRecord::new(id, path, origin));
     }
     (out, pending)
 }
@@ -371,6 +376,7 @@ impl ProjectState {
             closed: Arc::default(),
             language_findings: Arc::default(),
             session: Arc::default(),
+            shown: Arc::default(),
             options: options.clone(),
             single_file,
             names: Arc::new(Names::new(&rendering, &languages)),
@@ -447,12 +453,12 @@ impl Project {
     }
 
     /// The loaded documents: the project's files first, then the rest of the closure.
-    pub fn documents(&self) -> &[DocumentInfo] {
+    pub fn documents(&self) -> &[DocumentRecord] {
         &self.state.documents
     }
 
     /// The document loaded from `path` (absolute or relative to the current folder).
-    pub fn document(&self, path: &Utf8Path) -> Option<&DocumentInfo> {
+    pub fn document(&self, path: &Utf8Path) -> Option<&DocumentRecord> {
         self.state.document(path)
     }
 
@@ -523,6 +529,11 @@ impl Project {
 }
 
 impl ProjectState {
+    /// `path` as the UI shows it in this project.
+    pub(crate) fn shown(&self, path: &Utf8Path) -> crate::paths::ShownPath {
+        self.shown.get(&self.root, path)
+    }
+
     /// The folder whose `.noesis/` holds the project's settings: the project folder. `None` for a project opened as a
     /// single file: the folder around it belongs to no project, so no settings are read from or written to it.
     pub(crate) fn settings_root(&self) -> Option<&Utf8Path> {
@@ -541,7 +552,7 @@ impl ProjectState {
     }
 
     /// The document loaded from `path` (absolute or relative to the current folder).
-    pub(crate) fn document(&self, path: &Utf8Path) -> Option<&DocumentInfo> {
+    pub(crate) fn document(&self, path: &Utf8Path) -> Option<&DocumentRecord> {
         let path = resolver::absolute(path).ok()?;
         self.documents.iter().find(|d| d.path == path)
     }

@@ -172,6 +172,7 @@ const RDF_XML_READ_ONLY: &str = "RDF/XML is read-only in the source view; edit i
 
 /// The source view of `doc`, showing pending text read-only until its mapping is attached.
 pub(crate) fn view_source(
+    state: &crate::project::ProjectState,
     snapshot: &Snapshot,
     sources: &Sources,
     doc: DocId,
@@ -181,7 +182,7 @@ pub(crate) fn view_source(
         .document(doc)
         .ok_or(ApiError::UnknownDocument(doc))?;
     let format = document.format().name().to_owned();
-    let doc_ref = DocRef::of(document);
+    let doc_ref = DocRef::of(state, document);
     // Still being mapped: the text as it was read, read-only until the mapping is done.
     if sources.get(doc).is_none()
         && let Some((text, language)) = pending

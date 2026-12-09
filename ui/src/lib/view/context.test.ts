@@ -4,12 +4,11 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import type { OntologyView, ReferenceView } from "../api/bindings";
-import { mfgView } from "../fixtures";
+import { mfgView, shownAt } from "../fixtures";
 import { clearAnswers } from "../popup/answers";
 import { OPEN_DELAY } from "../popup/hover.svelte";
 import ValueTypeTag from "../row/ValueTypeTag.svelte";
 import OriginLine from "../row/OriginLine.svelte";
-import { projectRoot, shownPath } from "../row/root.svelte";
 import type { MenuEntry } from "../shell/menu";
 import { Workspace } from "../shell/workspace.svelte";
 import { restoreLook, windowPart } from "../shell/persist.svelte";
@@ -307,6 +306,21 @@ describe("context menus in the view", () => {
     expect(menuLabels()).toEqual(["Expand All", "Collapse All", "—", "Wide Tables"]);
   });
 
+  it("path_menu_offers_project_entries_only_for_a_file_the_core_places_in_the_project", async () => {
+    for (const [root, inside] of [["/p", true], ["/elsewhere", false]] as const) {
+      document.body.innerHTML = "";
+      const view = mfgView();
+      view.doc = { ...view.doc, path: shownAt(view.doc.path.path, root) };
+      await mountMfg(view);
+      await until(() => document.querySelector('.obox [data-menu="path"]') !== null);
+      rightClick(document.querySelector('.obox [data-menu="path"]'));
+      expect(menuItem("Copy Relative Path")?.getAttribute("aria-disabled") === "true").toBe(!inside);
+      expect(menuItem("Focus in Project View")?.getAttribute("aria-disabled") === "true").toBe(!inside);
+      document.querySelector(".menu-pop")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      flushSync();
+    }
+  });
+
   it("context_menu_keyboard", async () => {
     await mountMfg();
     const prefix = [...document.querySelectorAll<HTMLElement>(".cell[data-focus]")].find((c) => c.querySelector('.tr[data-table="prefixes"]'));
@@ -506,10 +520,9 @@ describe("reordering in the text", () => {
 
 describe("the source box of an ontology", () => {
   it("origin_relative_path_and_copy", async () => {
-    projectRoot.root = "/p";
     mountTest(OriginLine, {
       target: document.body,
-      props: { origin: { text: "Resolved via Catalog", catalog: "/p/catalog-v001.xml", file: "/p/imports/bfo.owl", reason: null } },
+      props: { origin: { text: "Resolved via Catalog", catalog: shownAt("/p/catalog-v001.xml", "/p"), file: shownAt("/p/imports/bfo.owl", "/p"), reason: null } },
     });
     flushSync();
     const file = document.querySelector<HTMLElement>('[data-menu="path"]');
@@ -525,7 +538,12 @@ describe("the source box of an ontology", () => {
     await until(() => copied !== "");
     expect(copied).toBe("/p/imports/bfo.owl");
     // Outside the project: as it is.
-    expect(shownPath("/elsewhere/x.owl", "/p")).toBe("/elsewhere/x.owl");
-    projectRoot.root = null;
+    document.body.innerHTML = "";
+    mountTest(OriginLine, {
+      target: document.body,
+      props: { origin: { text: "Local File, Given as file: IRI", catalog: null, file: shownAt("/elsewhere/x.owl"), reason: null } },
+    });
+    flushSync();
+    expect(document.querySelector('[data-menu="path"]')?.textContent).toBe("/elsewhere/x.owl");
   });
 });

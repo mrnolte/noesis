@@ -10,7 +10,7 @@ use resolver::{Attempt, Obtained, ProblemKind};
 use syntax::{Broken, SourceText};
 
 use crate::diagnostic::{Diagnostic, Location, RichText, Severity, rules};
-use crate::project::{DocumentInfo, ProjectState};
+use crate::project::{DocumentRecord, ProjectState};
 
 impl ProjectState {
     /// The problems of `snapshot`: resolver, syntax and the findings of `analysis`, as the settings
@@ -666,7 +666,7 @@ fn age(time: SystemTime) -> String {
 }
 
 fn parse_error(
-    info: &DocumentInfo,
+    info: &DocumentRecord,
     file: &Arc<Utf8Path>,
     source: &SourceText,
     broken: &Broken,

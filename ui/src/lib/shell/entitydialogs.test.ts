@@ -1,5 +1,6 @@
 // The dialogs „New Entity“ and „Move Axioms“.
 
+import { shownAt } from "../fixtures";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync, mount, tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
@@ -31,9 +32,9 @@ function workspace(): Workspace {
     revision: 4,
     root: "/p",
     documents: [
-      { id: 1, path: "/p/mfg.ttl", key: "mfg.ttl", name: "", format: "Turtle", origin: { type: "Project" } },
-      { id: 2, path: "/p/mfg-de.ttl", key: "mfg-de.ttl", name: "", format: "Turtle", origin: { type: "Project" } },
-      { id: 3, path: "/p/bfo.owl", key: "bfo.owl", name: "", format: "RDF/XML", origin: { type: "External" } },
+      { id: 1, path: shownAt("/p/mfg.ttl"), key: "mfg.ttl", name: "", format: "Turtle", origin: { type: "Project" } },
+      { id: 2, path: shownAt("/p/mfg-de.ttl"), key: "mfg-de.ttl", name: "", format: "Turtle", origin: { type: "Project" } },
+      { id: 3, path: shownAt("/p/bfo.owl"), key: "bfo.owl", name: "", format: "RDF/XML", origin: { type: "External" } },
     ],
     current: 1,
     name: "p",
@@ -41,9 +42,9 @@ function workspace(): Workspace {
   };
   w.current = 1;
   w.documents = new Map([
-    [1, { id: 1, name: "mfg", path: "/p/mfg.ttl", editable: true, dirty: false }],
-    [2, { id: 2, name: "mfg-de", path: "/p/mfg-de.ttl", editable: true, dirty: false }],
-    [3, { id: 3, name: "bfo", path: "/p/bfo.owl", editable: false, dirty: false }],
+    [1, { id: 1, name: "mfg", path: shownAt("/p/mfg.ttl"), editable: true, dirty: false }],
+    [2, { id: 2, name: "mfg-de", path: shownAt("/p/mfg-de.ttl"), editable: true, dirty: false }],
+    [3, { id: 3, name: "bfo", path: shownAt("/p/bfo.owl"), editable: false, dirty: false }],
   ]);
   return w;
 }

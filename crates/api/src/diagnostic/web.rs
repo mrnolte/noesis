@@ -237,7 +237,7 @@ mod tests {
             let sources = writer.sources();
             let state = ProjectState {
                 root: root.to_owned(),
-                documents: vec![crate::DocumentInfo::new(
+                documents: vec![crate::DocumentRecord::new(
                     doc,
                     root.join("main.ttl"),
                     crate::Origin::Project,

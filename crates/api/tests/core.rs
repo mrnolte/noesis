@@ -111,7 +111,7 @@ fn doc(open: &Open, file: &str) -> DocId {
     open.info
         .documents
         .iter()
-        .find(|d| d.path.file_name() == Some(file))
+        .find(|d| d.path.path().file_name() == Some(file))
         .map(|d| d.id)
         .unwrap_or_else(|| {
             panic!(
@@ -1524,8 +1524,8 @@ fn ontology_view_source_and_popup_annotations() {
     let Some(api::view::ImportSource::Catalog { catalog, file, .. }) = &view.source else {
         panic!("BFO comes through the catalog: {:?}", view.source);
     };
-    assert_eq!(catalog.file_name(), Some("catalog-v001.xml"));
-    assert_eq!(file.file_name(), Some("bfo-2020.owl"));
+    assert_eq!(catalog.path().file_name(), Some("catalog-v001.xml"));
+    assert_eq!(file.path().file_name(), Some("bfo-2020.owl"));
     assert_eq!(view.cached_ms, None);
     let patch = open
         .core

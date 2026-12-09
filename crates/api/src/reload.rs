@@ -12,7 +12,7 @@ use tasks::{Task, TaskCtx, TaskError, TaskGroup, TaskKind};
 
 use crate::dto::RevisionDto;
 use crate::error::ApiError;
-use crate::project::{DocumentInfo, Origin, Pending, ProjectState};
+use crate::project::{DocumentRecord, Origin, Pending, ProjectState};
 
 /// The label of the change a reload makes.
 pub(crate) const LABEL: &str = "External Change";
@@ -271,11 +271,11 @@ impl Plan {
     }
 
     /// The infos of the added documents, which got the ids `ids` in order.
-    pub(crate) fn added_infos(&self, ids: &[DocId]) -> Vec<DocumentInfo> {
+    pub(crate) fn added_infos(&self, ids: &[DocId]) -> Vec<DocumentRecord> {
         self.added
             .iter()
             .zip(ids)
-            .map(|(new, id)| DocumentInfo::new(*id, new.path.clone(), origin(&new.origin)))
+            .map(|(new, id)| DocumentRecord::new(*id, new.path.clone(), origin(&new.origin)))
             .collect()
     }
 

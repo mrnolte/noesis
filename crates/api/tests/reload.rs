@@ -90,7 +90,7 @@ fn open(core: &Core, folder: &Folder, watch: bool) -> ProjectInfo {
 fn doc(info: &ProjectInfo, file: &str) -> DocId {
     info.documents
         .iter()
-        .find(|d| d.path.file_name() == Some(file))
+        .find(|d| d.path.path().file_name() == Some(file))
         .map(|d| d.id)
         .unwrap_or_else(|| panic!("{file} not loaded"))
 }
@@ -288,12 +288,13 @@ fn new_deleted_and_renamed_files() {
     let view = core
         .view_document(added.into())
         .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(view.doc.path, new);
+    assert_eq!(view.doc.path.path(), new);
     assert_eq!(
         core.view_document(b)
             .unwrap_or_else(|e| panic!("{e}"))
             .doc
-            .path,
+            .path
+            .path(),
         renamed
     );
     assert!(matches!(
@@ -579,7 +580,7 @@ fn an_external_file_moved_into_the_project_becomes_editable() {
         .iter()
         .find(|d| d.id == b)
         .unwrap_or_else(|| panic!("b is gone: {:?}", now.documents));
-    assert_eq!(entry.path, moved);
+    assert_eq!(entry.path.path(), moved);
     assert_eq!(entry.origin, api::Origin::Project);
 }
 
@@ -623,13 +624,13 @@ fn entries_follow_a_moved_file() {
         panic!("one event")
     };
     assert_eq!(event.error, None);
-    assert_eq!(
-        event.moves,
-        [api::MovedFile {
-            from: "b.ttl".to_owned(),
-            to: "sub/b.ttl".to_owned()
-        }]
-    );
+    let texts: Vec<(&str, &str)> = event
+        .moves
+        .iter()
+        .map(|m| (m.from.text(), m.to.text()))
+        .collect();
+    assert_eq!(texts, [("b.ttl", "sub/b.ttl")]);
+    assert_eq!(event.moves[0].to.path(), new);
     assert!(read(&settings).contains("file = \"sub/b.ttl\""));
     assert!(read(&suppressions).contains("file = \"sub/b.ttl\""));
     let token = event.token.unwrap_or_else(|| panic!("a token"));
@@ -708,4 +709,31 @@ fn import_graph_follows_reload() {
         resolved(&core),
         [("http://example.org/c".to_owned(), Some(doc(&info, "c.owl")))]
     );
+}
+
+#[test]
+fn shown_paths_follow_the_folder_of_the_project_now_open() {
+    let folder = common::folder();
+    fs::create_dir(folder.path.join("sub")).unwrap_or_else(|e| panic!("{e}"));
+    folder.write("sub/a.ttl", A_TTL);
+    let core = core();
+    let relative = |core: &Core| {
+        let info = core.project_info().unwrap_or_else(|e| panic!("{e}"));
+        let doc = doc(&info, "a.ttl");
+        let view = core.view_document(doc).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            info.documents.iter().find(|d| d.id == doc).map(|d| &d.path),
+            Some(&view.doc.path)
+        );
+        view.doc.path.relative().map(str::to_owned)
+    };
+    open(&core, &folder, false);
+    assert_eq!(relative(&core).as_deref(), Some("sub/a.ttl"));
+    core.close_project(&CloseOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let sub = folder.path.join("sub");
+    core.open_project(&sub, &options(&sub, false))
+        .unwrap_or_else(|e| panic!("{sub}: {e}"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(relative(&core).as_deref(), Some("a.ttl"));
 }

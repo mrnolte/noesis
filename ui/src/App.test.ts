@@ -2,7 +2,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import App from "./App.svelte";
-import { mfgView } from "./lib/fixtures";
+import { mfgView, shownAt } from "./lib/fixtures";
 import { cleanUp, mountTest, until } from "./test/helpers";
 
 
@@ -29,7 +29,7 @@ describe("App", () => {
             return {
               revision: 4,
               root: "/p",
-              documents: [{ id: 3, path: "/p/ontologies/mfg.ttl", origin: { type: "Project" } }],
+              documents: [{ id: 3, path: shownAt("/p/ontologies/mfg.ttl"), origin: { type: "Project" } }],
               current: 3,
             };
           case "view_ontology":
@@ -65,7 +65,7 @@ describe("App", () => {
             return {
               revision: 4,
               root: "/p",
-              documents: [{ id: 3, path: "/p/ontologies/mfg.owl", origin: { type: "Project" }, name: "mfg", format: "OWL/XML" }],
+              documents: [{ id: 3, path: shownAt("/p/ontologies/mfg.owl"), origin: { type: "Project" }, name: "mfg", format: "OWL/XML" }],
               current: 3,
             };
           case "view_ontology":

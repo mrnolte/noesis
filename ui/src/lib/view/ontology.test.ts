@@ -6,7 +6,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync, mount, tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import type { FieldEditDto, OntologyView, Row } from "../api/bindings";
-import { mfgView, row } from "../fixtures";
+import { mfgView, row, shownAt } from "../fixtures";
 import IriLine from "../row/IriLine.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import { flatten, folding } from "./flatten";
@@ -280,7 +280,7 @@ describe("ontology view polish", () => {
       row: row(2, []),
       iri: "https://example.org/web",
       resolved: null,
-      source: { type: "Web" as const, file: "/c/web.ttl", iri: "https://example.org/web" },
+      source: { type: "Web" as const, file: shownAt("/c/web.ttl"), iri: "https://example.org/web" },
     };
     web.info = { ...web.info, cached_ms: Date.now() - 3 * 86_400_000, path: "/c/web.ttl" };
     const unresolved = {

@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use camino::Utf8PathBuf;
 use model::frame::is_general_class_axiom;
 use model::{
     AxiomId, Component, ComponentKind, DocId, Document, EntityKind, Format, Snapshot, Token, tokens,
@@ -160,26 +159,26 @@ pub enum ImportSource {
     /// Through a catalog entry.
     Catalog {
         /// The file.
-        file: Utf8PathBuf,
+        file: crate::paths::ShownPath,
         /// The catalog.
-        catalog: Utf8PathBuf,
+        catalog: crate::paths::ShownPath,
         /// The line of the entry.
         line: usize,
     },
     /// To the project file with this ontology IRI.
     ProjectFile {
         /// The file.
-        file: Utf8PathBuf,
+        file: crate::paths::ShownPath,
     },
     /// A `file:` IRI.
     File {
         /// The file.
-        file: Utf8PathBuf,
+        file: crate::paths::ShownPath,
     },
     /// From the web, through the cache.
     Web {
         /// The file in the cache.
-        file: Utf8PathBuf,
+        file: crate::paths::ShownPath,
         /// The IRI after redirects.
         iri: String,
     },
@@ -187,7 +186,7 @@ pub enum ImportSource {
     Unresolved {
         /// The catalog with an entry for the IRI whose file does not exist (a wrong mapping);
         /// `None` if no catalog names the IRI.
-        catalog: Option<Utf8PathBuf>,
+        catalog: Option<crate::paths::ShownPath>,
     },
     /// Added after loading; resolved on the next reload.
     NotLoaded,
@@ -331,7 +330,7 @@ pub(crate) fn view_ontology(
             ImportRow {
                 row,
                 resolved: edge.target.map(DocIdDto::from),
-                source: source(edge.resolution),
+                source: source(state, edge.resolution),
                 iri: edge.iri,
                 info,
             }
@@ -381,7 +380,7 @@ pub(crate) fn view_ontology(
         source: doc_from,
         cached_ms,
         revision: snapshot.revision().into(),
-        doc: DocRef::of(document),
+        doc: DocRef::of(state, document),
         format: document.format().name().to_owned(),
         header: OntologyHeader {
             ontology_iri,
@@ -396,33 +395,40 @@ pub(crate) fn view_ontology(
         general_class_axioms: general_rows,
         documents: referred
             .into_iter()
-            .filter_map(|doc| snapshot.document(doc).map(|d| DocRef::of(d)))
+            .filter_map(|doc| snapshot.document(doc).map(|d| DocRef::of(state, d)))
             .collect(),
     })
 }
 
-pub(crate) fn source(resolution: Option<&resolver::Resolution>) -> ImportSource {
+pub(crate) fn source(
+    state: &ProjectState,
+    resolution: Option<&resolver::Resolution>,
+) -> ImportSource {
     match resolution {
         Some(resolver::Resolution::Catalog {
             file,
             catalog,
             line,
         }) => ImportSource::Catalog {
-            file: file.clone(),
-            catalog: catalog.clone(),
+            file: state.shown(file),
+            catalog: state.shown(catalog),
             line: *line,
         },
-        Some(resolver::Resolution::ProjectFile { file }) => {
-            ImportSource::ProjectFile { file: file.clone() }
-        }
-        Some(resolver::Resolution::File { file }) => ImportSource::File { file: file.clone() },
+        Some(resolver::Resolution::ProjectFile { file }) => ImportSource::ProjectFile {
+            file: state.shown(file),
+        },
+        Some(resolver::Resolution::File { file }) => ImportSource::File {
+            file: state.shown(file),
+        },
         Some(resolver::Resolution::Web { file, source, .. }) => ImportSource::Web {
-            file: file.clone(),
+            file: state.shown(file),
             iri: source.iri.clone(),
         },
         Some(resolver::Resolution::Unresolved { attempts }) => ImportSource::Unresolved {
             catalog: attempts.iter().find_map(|a| match a {
-                resolver::Attempt::CatalogTargetMissing { catalog, .. } => Some(catalog.clone()),
+                resolver::Attempt::CatalogTargetMissing { catalog, .. } => {
+                    Some(state.shown(catalog))
+                }
                 _ => None,
             }),
         },
@@ -482,7 +488,7 @@ pub(crate) fn indirect_imports(
             match edge.target {
                 Some(target) if path.contains(&target) => out.push(IndirectImport {
                     info: import_info(state, snapshot, document, &edge),
-                    source: source(edge.resolution),
+                    source: source(state, edge.resolution),
                     iri: edge.iri,
                     resolved: Some(target.into()),
                     paths: vec![via.clone()],
@@ -497,7 +503,7 @@ pub(crate) fn indirect_imports(
                         all.truncate(MAX_PATHS);
                         out.push(IndirectImport {
                             info: import_info(state, snapshot, document, &edge),
-                            source: source(edge.resolution),
+                            source: source(state, edge.resolution),
                             iri: edge.iri,
                             resolved: Some(target.into()),
                             via: via.clone(),
@@ -513,7 +519,7 @@ pub(crate) fn indirect_imports(
                     if unresolved.insert(edge.iri.clone()) {
                         out.push(IndirectImport {
                             info: import_info(state, snapshot, document, &edge),
-                            source: source(edge.resolution),
+                            source: source(state, edge.resolution),
                             iri: edge.iri,
                             resolved: None,
                             paths: vec![via.clone()],
@@ -625,7 +631,10 @@ pub(crate) fn doc_source(
         .imports
         .leading_to(document.path())
         .map(|i| &i.resolution);
-    (resolution.map(|r| source(Some(r))), cached(resolution))
+    (
+        resolution.map(|r| source(state, Some(r))),
+        cached(resolution),
+    )
 }
 
 /// What was tried for an unresolved import, in words.

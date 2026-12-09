@@ -1,9 +1,8 @@
 <!-- Core-supplied ontology origin with catalog/file references and full-path copying. The ontology view disables its own file link; displayed paths are project-relative when possible. -->
 <script lang="ts">
   import { icons } from "../icons";
-  import { fileName } from "../paths";
+  import { fileName, shownText } from "../paths";
   import type { Origin } from "./resolution";
-  import { shownPath } from "./root.svelte";
 
   let { origin, compact = false, fileLink = true }: { origin: Origin; compact?: boolean; fileLink?: boolean } = $props();
 
@@ -21,22 +20,22 @@
 
 <div class="org" class:compact>
   <span class="txt" class:bad={origin.reason !== null && origin.file === null}
-    >{origin.text}{#if origin.catalog}{" ("}<span class="ref k-File mono" data-file={origin.catalog} data-menu="catalog" data-path={origin.catalog} title={origin.catalog}
-        >{fileName(origin.catalog)}</span
+    >{origin.text}{#if origin.catalog}{" ("}<span class="ref k-File mono" data-file={origin.catalog.path} data-menu="catalog" data-path={origin.catalog.path} title={origin.catalog.path}
+        >{fileName(origin.catalog.path)}</span
       >{")"}{/if}</span
   >
   {#if origin.file}
     {@const file = origin.file}
     <span class="file"
-      >{#if fileLink}<span class="ref mono" data-file={file} data-menu="path" data-path={file} title="{file}&#10;Ctrl+Click to Open"
-          >{shownPath(file)}</span
-        >{:else}<span class="mono" data-menu="path" data-path={file} title={file}>{shownPath(file)}</span>{/if}<button
+      >{#if fileLink}<span class="ref mono" data-file={file.path} data-menu="path" data-path={file.path} data-relative={file.relative} title="{file.path}&#10;Ctrl+Click to Open"
+          >{shownText(file)}</span
+        >{:else}<span class="mono" data-menu="path" data-path={file.path} data-relative={file.relative} title={file.path}>{shownText(file)}</span>{/if}<button
         type="button"
         class="cp"
         class:done={copied}
         title={copied ? "Copied" : "Copy Path"}
         aria-label="Copy Path"
-        onclick={() => void copyPath(file)}>{@html copied ? icons.check : icons.copy}</button
+        onclick={() => void copyPath(file.path)}>{@html copied ? icons.check : icons.copy}</button
       ></span
     >
   {:else if origin.reason}

@@ -63,7 +63,7 @@ fn fixture() -> Fixture {
     let id = |name: &str| {
         documents
             .iter()
-            .find(|d| d.path.file_name() == Some(name))
+            .find(|d| d.path.path().file_name() == Some(name))
             .map(|d| DocIdDto::from(d.id))
             .unwrap_or_else(|| panic!("no {name}"))
     };

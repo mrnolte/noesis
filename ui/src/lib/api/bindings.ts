@@ -971,34 +971,34 @@ export type DocRef = {
 	/**  A short name for tags: the file name without extension. */
 	name: string,
 	/**  The file. */
-	path: string,
+	path: ShownPath,
 	/**  Whether it may be changed. */
 	editable: boolean,
 	/**  Whether it has unsaved changes (the tab marker). */
 	dirty: boolean,
 };
 
-/**  A loaded document. */
+/**  A loaded document as the UI gets it, from the project and the document as they are at the answer. */
 export type DocumentInfo = {
 	/**  Its id. */
 	id: DocIdDto,
-	/**  The absolute path (for a web import the file in the cache). */
-	path: string,
+	/**  Its file (for a web import the file in the cache). */
+	path: ShownPath,
 	/**
-	 *  The name under which saved state records its file: its [`FileKey`](settings::FileKey) in the project folder,
-	 *  as of the answer it came with; empty until then. The UI compares files by it, never by `path`.
+	 *  The name under which saved state records its file: its [`FileKey`](settings::FileKey) in the project folder.
+	 *  The UI compares files by it, never by `path`.
 	 */
 	key: string,
 	/**  Where it comes from. */
 	origin: Origin,
 	/**
 	 *  Its short name as views name it (`vann:preferredNamespacePrefix`, else the end of its ontology IRI, else the
-	 *  file name), as of the answer it came with; empty until then.
+	 *  file name); empty for a document the snapshot does not have.
 	 */
 	name: string,
 	/**
-	 *  The name of the format its file was read in (`Turtle`, `OWL/XML`); empty until an answer brings it. A file read
-	 *  again in another format is another document.
+	 *  The name of the format its file was read in (`Turtle`, `OWL/XML`); empty for a document the snapshot does not
+	 *  have. A file read again in another format is another document.
 	 */
 	format: string,
 };
@@ -1254,7 +1254,7 @@ export type EntityView = {
 export type EntriesFollowed = {
 	/**  What takes the change back; `None` if nothing was written. */
 	token: number | null,
-	/**  The moves, relative to the project folder with `/`. */
+	/**  The moves. */
 	moves: MovedFile[],
 	/**  Why the entries could not follow; they name the old places then. */
 	error: string | null,
@@ -1360,7 +1360,7 @@ export type ExternalEntry = {
 	doc: DocIdDto,
 	/**  The ontology IRI; for a web import the IRI after redirects. */
 	iri: string | null,
-	/**  The catalog it was found through, relative to the project folder with `/` (absolute outside it). */
+	/**  The catalog it was found through, as [`ShownPath::text`](crate::paths::ShownPath::text) shows it. */
 	via: string | null,
 	/**  When a web import was fetched, in milliseconds since the Unix epoch. */
 	fetched: number | null,
@@ -1746,23 +1746,23 @@ export type ImportSource =
 /**  Through a catalog entry. */
 { type: "Catalog"; 
 /**  The file. */
-file: string; 
+file: ShownPath; 
 /**  The catalog. */
-catalog: string; 
+catalog: ShownPath; 
 /**  The line of the entry. */
 line: number } | 
 /**  To the project file with this ontology IRI. */
 { type: "ProjectFile"; 
 /**  The file. */
-file: string } | 
+file: ShownPath } | 
 /**  A `file:` IRI. */
 { type: "File"; 
 /**  The file. */
-file: string } | 
+file: ShownPath } | 
 /**  From the web, through the cache. */
 { type: "Web"; 
 /**  The file in the cache. */
-file: string; 
+file: ShownPath; 
 /**  The IRI after redirects. */
 iri: string } | 
 /**  Not resolved; `noesis check` and the problems view say why. */
@@ -1771,7 +1771,7 @@ iri: string } |
  *  The catalog with an entry for the IRI whose file does not exist (a wrong mapping);
  *  `None` if no catalog names the IRI.
  */
-catalog: string | null } | 
+catalog: ShownPath | null } | 
 /**  Added after loading; resolved on the next reload. */
 { type: "NotLoaded" };
 
@@ -2149,9 +2149,9 @@ export type MovePreview = {
 /**  A file that moved. */
 export type MovedFile = {
 	/**  Where it was. */
-	from: string,
+	from: ShownPath,
 	/**  Where it is. */
-	to: string,
+	to: ShownPath,
 };
 
 /**  The name an entity shows, with where it comes from. */
@@ -3070,6 +3070,18 @@ export type SeverityCounts = {
 	weak_warning: number,
 	/**  Information. */
 	info: number,
+};
+
+/**
+ *  A path as the UI gets it: absolute as the platform writes it, and relative to the project folder with `/` if it
+ *  lies in it ([`below`]). The UI shows `relative`, else `path`, and never decides itself whether a path lies in the
+ *  project.
+ */
+export type ShownPath = {
+	/**  The path, absolute. */
+	path: string,
+	/**  The path relative to the project folder with `/`, if it lies in it; `""` for the folder itself. */
+	relative: string | null,
 };
 
 /**  Why an entry was not copied. */

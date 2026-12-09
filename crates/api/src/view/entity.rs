@@ -423,7 +423,7 @@ pub(crate) fn view_entity_rows(
         if !inside.contains(doc) && document.store().by_iri(&iri).next().is_none() {
             continue;
         }
-        documents.push(DocRef::of(document));
+        documents.push(DocRef::of(state, document));
         let store = document.store();
         let prefixes = document.prefixes();
         let mut places = views.as_deref_mut().map(|views| {

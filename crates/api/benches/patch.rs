@@ -51,7 +51,7 @@ fn patch(c: &mut Criterion) {
     let Some(base) = info
         .documents
         .iter()
-        .find(|d| d.path.as_str().ends_with("go-base.owl"))
+        .find(|d| d.path.path().as_str().ends_with("go-base.owl"))
         .map(|d| d.id)
     else {
         panic!("no go-base.owl");
