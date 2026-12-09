@@ -10,7 +10,8 @@
   import { icons } from "../icons";
   import { entityScope, everything, filters, scopeLabel, scopeMenu } from "../shell/scope";
   import type { Selection, Workspace } from "../shell/workspace.svelte";
-  import { badgeLetter, shownName } from "../view/model";
+  import { badgeLetter, KINDS } from "../kinds";
+  import { shownName } from "../view/model";
   import { TOOLS, type ToolId, type ToolLayout } from "./layout.svelte";
   import Hit from "./Hit.svelte";
   import ToolWindow from "./ToolWindow.svelte";
@@ -43,15 +44,6 @@
 
   /** A kind with its count, or an entity. */
   type Item = { type: "kind"; kind: EntityKindDto; count: number } | { type: "entity"; node: EntityNode };
-
-  const KIND_TITLES: Record<EntityKindDto, string> = {
-    Class: "Classes",
-    ObjectProperty: "Object Properties",
-    DataProperty: "Data Properties",
-    AnnotationProperty: "Annotation Properties",
-    NamedIndividual: "Individuals",
-    Datatype: "Datatypes",
-  };
 
   /** The kind of a tool window of one kind; `null` for Entities. */
   const only: EntityKindDto | null = TOOLS.find((t) => t.id === id)?.kind ?? null;
@@ -372,7 +364,7 @@
   >
     {#snippet content(item)}
       {#if item.type === "kind"}
-        <span class="tt grp">{KIND_TITLES[item.kind]}</span>
+        <span class="tt grp">{KINDS[item.kind].plural}</span>
         <span class="tright"><span class="n">{item.count}</span></span>
       {:else}
         <span class="kb kb-{item.node.kind}" aria-hidden="true">{badgeLetter(item.node.kind)}</span>

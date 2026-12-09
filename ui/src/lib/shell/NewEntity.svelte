@@ -14,8 +14,8 @@
   import { call } from "../api/core";
   import { icons } from "../icons";
   import Tokens from "../row/Tokens.svelte";
-  import { KIND_NAMES } from "../tools/menus";
-  import { badgeLetter } from "../view/model";
+  import { badgeLetter, KIND_ORDER, KINDS, subName } from "../kinds";
+  import { newEntityTitle } from "../tools/menus";
   import { checkedInput } from "./checked.svelte";
   import { DialogAction } from "./dialogs.svelte";
   import Dialog from "./Dialog.svelte";
@@ -23,8 +23,6 @@
   import type { NewEntityContext, Workspace } from "./workspace.svelte";
 
   let { ws, context, onclose }: { ws: Workspace; context: NewEntityContext; onclose: () => void } = $props();
-
-  const KINDS: EntityKindDto[] = ["Class", "ObjectProperty", "DataProperty", "AnnotationProperty", "NamedIndividual", "Datatype"];
 
   // svelte-ignore state_referenced_locally
   let kind = $state<EntityKindDto>(context.kind);
@@ -35,11 +33,7 @@
   let input: HTMLInputElement | undefined = $state();
 
   const parent = $derived(context.type === "below" ? context.parent : null);
-  const title = $derived(
-    context.type === "below"
-      ? `New ${kind === "Class" ? "Subclass" : "Subproperty"} of ${context.name}`
-      : `New ${KIND_NAMES[kind]}`,
-  );
+  const title = $derived(newEntityTitle(context.type === "below" ? context : { type: "kind", kind }));
   /** An explicit target ontology; `null` follows the current one. */
   let chosen = $state<number | null>(null);
   let choosing = $state(false);
@@ -114,18 +108,18 @@
   {#snippet head()}
     {#if context.type === "below"}
       New <span class="kb kb-{kind}" aria-hidden="true">{badgeLetter(kind)}</span>
-      {kind === "Class" ? "Subclass" : "Subproperty"} of
+      {subName(kind)} of
       <span class="ref k-{kind}" data-ref={context.parent} data-kind={kind}>{context.name}</span>
     {:else}
-      New <span class="kb kb-{kind}" aria-hidden="true">{badgeLetter(kind)}</span> {KIND_NAMES[kind]}
+      New <span class="kb kb-{kind}" aria-hidden="true">{badgeLetter(kind)}</span> {KINDS[kind].name}
     {/if}
   {/snippet}
   <div class="ne">
     {#if context.type === "any"}
       <div class="kinds" role="radiogroup" aria-label="Kind">
-        {#each KINDS as k (k)}
-          <button type="button" class="kind" role="radio" aria-checked={kind === k} class:on={kind === k} title={KIND_NAMES[k]} onclick={() => (kind = k)}
-            ><span class="kb kb-{k}" aria-hidden="true">{badgeLetter(k)}</span>{KIND_NAMES[k]}</button
+        {#each KIND_ORDER as k (k)}
+          <button type="button" class="kind" role="radio" aria-checked={kind === k} class:on={kind === k} title={KINDS[k].name} onclick={() => (kind = k)}
+            ><span class="kb kb-{k}" aria-hidden="true">{badgeLetter(k)}</span>{KINDS[k].name}</button
           >
         {/each}
       </div>

@@ -23,7 +23,8 @@
   import type { Tab, TabTarget, Workspace } from "../shell/workspace.svelte";
   import { coreActions, setTab } from "./context";
   import { axiomOfKey, copyFolding, estimate, flatten, focusable, touch, type Folding, type Item } from "./flatten";
-  import { arrangeEntity, arrangeOntology, countRows, onlyDocuments, onlyRows, axiomKey, badgeLetter, pending, typeColumn, TYPE_MIN, withRows, patchEntity, patchOntology, type Arranged, type VGroup } from "./model";
+  import { badgeLetter } from "../kinds";
+  import { arrangeEntity, arrangeOntology, countRows, onlyDocuments, onlyRows, axiomKey, pending, typeColumn, TYPE_MIN, withRows, patchEntity, patchOntology, type Arranged, type VGroup } from "./model";
   import { EXTERNAL_CHANGE, FOCUS } from "../shell/workspace.svelte";
   import { motion } from "../shell/tabbar";
   import { everything, filters } from "../shell/scope";

@@ -7,7 +7,7 @@
   import { icons } from "../icons";
   import { tab } from "../view/context";
   import { entryKey } from "../view/flatten";
-  import { badgeLetter } from "../view/model";
+  import { badgeLetter } from "../kinds";
   import TableRow from "./TableRow.svelte";
   import Tokens from "./Tokens.svelte";
   import { classes, ids, marksForRow } from "../problems/anchors";

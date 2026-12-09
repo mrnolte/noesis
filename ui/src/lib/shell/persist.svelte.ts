@@ -13,6 +13,7 @@ import {
   type WindowPart,
 } from "../api/bindings";
 import { call } from "../api/core";
+import { KIND_ORDER } from "../kinds";
 import type { ToolLayout } from "../tools/layout.svelte";
 import { folding, type Folding } from "../view/flatten";
 import type { EditorNode } from "./groups.svelte";
@@ -35,7 +36,7 @@ export function tabTarget(ws: Workspace, saved: SavedTarget): TabTarget | null {
   return info ? { type: "ontology", doc: info.id } : null;
 }
 
-const KINDS: TabKind[] = ["Class", "ObjectProperty", "DataProperty", "AnnotationProperty", "NamedIndividual", "Datatype", "Ontology", "File"];
+const KINDS: TabKind[] = [...KIND_ORDER, "Ontology", "File"];
 
 function kindOf(kind: string): TabKind | undefined {
   return KINDS.find((k) => k === kind);

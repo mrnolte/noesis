@@ -8,7 +8,8 @@
   import { originOf } from "../row/resolution";
   import RichText from "../row/RichText.svelte";
   import Tokens from "../row/Tokens.svelte";
-  import { badgeLetter, kindLabel, nameSource, shownName } from "../view/model";
+  import { badgeLetter, kindLabel } from "../kinds";
+  import { nameSource, shownName } from "../view/model";
   import type { PathStep, ReferenceAnnotation } from "../api/bindings";
   import type { Answer } from "./answers";
   import { annotationLines, MANY } from "./layout";
