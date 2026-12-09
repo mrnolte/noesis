@@ -40,8 +40,8 @@ use crate::{SyntaxLanguage, SyntaxTree};
 
 pub use fresh::write_new;
 pub use reorder::{
-    Place, TextGroup, TextItem, group_items, group_of, keeps_order, move_before, move_in_text,
-    position,
+    NoOwnOrder, Place, TextGroup, TextItem, group_items, group_of, move_before, move_in_text,
+    position, reorder, reorder_text,
 };
 
 /// Blank node labels for the triples of new components, so that the blank nodes of different components and of
@@ -421,6 +421,9 @@ pub enum NotWritable {
     /// The component has no form in the syntax of the document (e.g. a general class axiom in Manchester Syntax).
     #[error("the component cannot be written in this syntax: {0}")]
     NoForm(String),
+    /// The text of the document keeps no order of its own to move items in.
+    #[error(transparent)]
+    NoOwnOrder(#[from] NoOwnOrder),
     /// A Manchester frame would lose its declaration but keep other entries, or a new frame lacks one.
     #[error("the frame of {0} needs its declaration")]
     NeedsDeclaration(String),

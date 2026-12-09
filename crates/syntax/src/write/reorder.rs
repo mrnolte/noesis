@@ -11,7 +11,7 @@
 use std::ops::Range;
 
 use model::frame::is_general_class_axiom;
-use model::{AxiomKey, Component, ComponentKind, Document};
+use model::{AxiomKey, Component, ComponentKind, Document, Format};
 use tree_sitter::Node;
 
 use crate::SyntaxLanguage;
@@ -70,13 +70,26 @@ pub fn group_of(doc: &Document, item: &TextItem) -> Option<TextGroup> {
     }
 }
 
-/// Whether the text of `source` keeps an order of its own for moving: Turtle and RDF/XML. Manchester has no spans
-/// of single frame entries; other formats are written in canonical order.
-pub fn keeps_order(source: &SourceText) -> bool {
-    matches!(
-        source.tree().language(),
-        SyntaxLanguage::Turtle | SyntaxLanguage::RdfXml
-    )
+/// Why the items of a document do not move in its text: its format writes them in canonical order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("reordering needs Turtle or RDF/XML: {format} writes in canonical order")]
+pub struct NoOwnOrder {
+    /// The format of the document.
+    pub format: Format,
+}
+
+/// Whether the text of a document in `format` keeps an order of its own to move items in: Turtle (also N-Triples)
+/// and RDF/XML. Manchester has no spans of single frame entries; the other formats are written in canonical order.
+pub fn reorder(format: Format) -> Result<(), NoOwnOrder> {
+    match SyntaxLanguage::for_format(format) {
+        Some(SyntaxLanguage::Turtle | SyntaxLanguage::RdfXml) => Ok(()),
+        _ => Err(NoOwnOrder { format }),
+    }
+}
+
+/// [`reorder`] for the text `source`.
+pub fn reorder_text(source: &SourceText) -> Result<(), NoOwnOrder> {
+    reorder(source.tree().language().format())
 }
 
 /// The items of `group` in `doc`, in the order of the text of `source`; items the text does not place come last, in
@@ -175,11 +188,7 @@ pub fn move_before(
     item: &TextItem,
     before: Option<&TextItem>,
 ) -> Result<(Written, Option<TextItem>), NotWritable> {
-    if !keeps_order(source) {
-        return Err(NotWritable::NoForm(
-            "reordering needs Turtle or RDF/XML".to_owned(),
-        ));
-    }
+    reorder_text(source)?;
     let group = group_of(doc, item).ok_or_else(|| NotWritable::NotLocated(format!("{item:?}")))?;
     if let Some(target) = before
         && group_of(doc, target) != Some(group)
@@ -234,11 +243,7 @@ pub(crate) fn move_edits(
     item: &TextItem,
     place: &Place,
 ) -> Result<Vec<TextEdit>, NotWritable> {
-    if !keeps_order(source) {
-        return Err(NotWritable::NoForm(
-            "the order of this format is not kept".to_owned(),
-        ));
-    }
+    reorder_text(source)?;
     let (target, after) = match place {
         Place::Before(target) => (target, false),
         Place::After(target) => (target, true),

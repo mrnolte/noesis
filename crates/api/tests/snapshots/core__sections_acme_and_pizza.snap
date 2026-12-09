@@ -21299,6 +21299,9 @@ expression: "json(&Value::Object(views))"
         "usages": 1
       }
     ],
+    "reorder": {
+      "type": "Keeps"
+    },
     "revision": 9,
     "source": {
       "catalog": {
@@ -22207,6 +22210,9 @@ expression: "json(&Value::Object(views))"
         "usages": 3
       }
     ],
+    "reorder": {
+      "type": "Keeps"
+    },
     "revision": 3,
     "source": null
   },

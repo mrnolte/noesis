@@ -75,7 +75,7 @@ pub use tree::{
 pub use utf16::Utf16Index;
 pub use whole::{WriteError, write_whole};
 pub use write::{
-    DocChange, NotWritable, Place, PrefixChange, TextEdit, TextGroup, TextItem, Written,
-    group_items, group_of, keeps_order, move_before, move_in_text, position, replay_document,
-    write_document, write_new,
+    DocChange, NoOwnOrder, NotWritable, Place, PrefixChange, TextEdit, TextGroup, TextItem,
+    Written, group_items, group_of, move_before, move_in_text, position, reorder, reorder_text,
+    replay_document, write_document, write_new,
 };

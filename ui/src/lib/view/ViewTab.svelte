@@ -1059,9 +1059,9 @@
 
   /** Whether the row of `item` moves in the text: only rows of the ordered groups of an editable ontology. */
   function orderFor(item: Item): Order | null {
-    if (item.type !== "entry" || !view || target.type !== "ontology") return null;
+    if (item.type !== "entry" || !view?.reorder || target.type !== "ontology") return null;
     const editable = ws.documents.get(target.doc)?.editable ?? false;
-    return orderOf(item.group, item.group.entries.indexOf(item.entry), view.format ?? "", editable);
+    return orderOf(item.group, item.group.entries.indexOf(item.entry), view.reorder, editable);
   }
 
   /** Sends a move of the text; the view follows with the event. */

@@ -84,6 +84,7 @@ describe("arranged views", () => {
       revision: 5,
       doc: view.doc,
       format: view.format,
+      reorder: view.reorder,
       ontology_iri: view.header.ontology_iri,
       version_iri: view.header.version_iri,
       metrics: view.header.metrics,
@@ -196,6 +197,7 @@ describe("items after a patch", () => {
       revision: dto.revision + 1,
       doc: dto.doc,
       format: dto.format,
+      reorder: dto.reorder,
       ontology_iri: dto.header.ontology_iri,
       version_iri: dto.header.version_iri,
       metrics: dto.header.metrics,
@@ -215,7 +217,7 @@ describe("items after a patch", () => {
     const current = group(after, item.group.id);
     expect(item.group).toBe(current);
     // First now: it moves down only.
-    expect(orderOf(item.group, item.group.entries.indexOf(item.entry), "Turtle", true)).toEqual({ up: false, down: true, reason: null });
+    expect(orderOf(item.group, item.group.entries.indexOf(item.entry), { type: "Keeps" }, true)).toEqual({ up: false, down: true, reason: null });
   });
 });
 
