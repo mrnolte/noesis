@@ -12,7 +12,8 @@
   import Avatar from "../lib/shell/Avatar.svelte";
   import Logo from "../lib/shell/Logo.svelte";
   import WindowButtons from "../lib/shell/WindowButtons.svelte";
-  import { firstOpenable, matching, relativeTime } from "../lib/shell/recent";
+  import { firstOpenable, matching } from "../lib/shell/recent";
+  import { ago } from "../lib/time";
   import { followTheme } from "../lib/theme/theme";
   import { shortcutLetter } from "../lib/shell/keys";
 
@@ -166,7 +167,7 @@
               >
                 <Avatar {name} size="lg" />
                 <span class="wpt"><span class="wpn">{name}</span><span class="wpp">{project.path}</span></span>
-                <span class="wpw">{project.missing ? "Not Found" : relativeTime(project.opened_ms)}</span>
+                <span class="wpw">{project.missing ? "Not Found" : ago(project.opened_ms)}</span>
               </button>
               <button
                 type="button"

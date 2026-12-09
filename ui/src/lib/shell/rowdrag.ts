@@ -2,7 +2,7 @@
 
 import { startDrag } from "../drag/drag.svelte";
 import { icons } from "../icons";
-import { fileName } from "../text/textbuffers.svelte";
+import { fileName, stemOf } from "../paths";
 import { badgeLetter } from "../kinds";
 import type { Selection, Workspace } from "./workspace.svelte";
 
@@ -13,7 +13,7 @@ export function dragToEditor(event: PointerEvent, ws: Workspace, shown: Selectio
   const kind = target.type === "file" ? "File" : (shown.kind ?? (target.type === "ontology" ? "Ontology" : "Class"));
   const title =
     shown.title ??
-    (target.type === "ontology" ? ws.fileName(target.doc).replace(/\.[^.]+$/, "") : target.type === "file" ? fileName(target.path) : target.iri);
+    (target.type === "ontology" ? stemOf(ws.fileName(target.doc)) : target.type === "file" ? fileName(target.path) : target.iri);
   const label = more.length > 0 ? `${title} +${more.length}` : title;
   startDrag(
     event,

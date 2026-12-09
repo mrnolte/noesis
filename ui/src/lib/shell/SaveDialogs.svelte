@@ -3,7 +3,7 @@
   unsaved-close questions. Saving owns the queue and all save/close operations.
 -->
 <script lang="ts">
-  import { fileName } from "../text/textbuffers.svelte";
+  import { fileName } from "../paths";
   import Dialog from "./Dialog.svelte";
   import type { Workspace } from "./workspace.svelte";
 

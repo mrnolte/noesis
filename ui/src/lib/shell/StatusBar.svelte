@@ -7,14 +7,17 @@
   import ProgressBar from "./ProgressBar.svelte";
   import { motion } from "./tabbar";
   import type { Workspace } from "./workspace.svelte";
+  import { fileName } from "../paths";
 
   let { ws, format }: { ws: Workspace; format: string | null } = $props();
 
   const docs = $derived(ws.infos().map((info) => ({ info, ref: ws.documents.get(info.id) })));
   const editable = $derived(docs.filter((d) => d.ref?.editable ?? d.info.origin.type === "Project"));
   const imported = $derived(docs.filter((d) => !(d.ref?.editable ?? d.info.origin.type === "Project")));
-  const name = (id: number) =>
-    ws.documents.get(id)?.name ?? ws.infos().find((d) => d.id === id)?.path.split(/[\\/]/).pop() ?? "…";
+  const name = (id: number) => {
+    const path = ws.infos().find((d) => d.id === id)?.path;
+    return ws.documents.get(id)?.name ?? (path === undefined ? "…" : fileName(path));
+  };
   const tasks = $derived(ws.tasks.filter((t) => t.parent === null));
   const main = $derived(tasks[0] ?? null);
 </script>
@@ -58,7 +61,7 @@
           >
             <span class="chk">{d.info.id === ws.current ? "✓" : ""}</span><span class="od {ws.tagClass(d.info.id)}"></span><span
               class="mono">{name(d.info.id)}</span
-            ><span class="kbd">{d.info.path.split(/[\\/]/).pop()}</span>
+            ><span class="kbd">{fileName(d.info.path)}</span>
           </button>
         {/each}
         {#if imported.length > 0}

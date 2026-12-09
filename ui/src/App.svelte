@@ -15,7 +15,8 @@
   import { Opening } from "./lib/shell/opening.svelte";
   import OpeningArea from "./lib/shell/OpeningArea.svelte";
   import { Persister, restoreLook, restoreTabs, windowPart } from "./lib/shell/persist.svelte";
-  import { currentRecent, projectName } from "./lib/shell/recent";
+  import { fileName } from "./lib/paths";
+  import { currentRecent } from "./lib/shell/recent";
   import StatusBar from "./lib/shell/StatusBar.svelte";
   import TitleBar from "./lib/shell/TitleBar.svelte";
   import { targetOf } from "./lib/shell/transfer";
@@ -203,7 +204,7 @@
 
   async function openToolWindow(id: ToolId) {
     const title = TOOLS.find((t) => t.id === id)?.title ?? id;
-    const name = ws.project?.name ?? (project ? projectName(project) : "Noesis");
+    const name = ws.project?.name ?? (project ? fileName(project) : "Noesis");
     // Dragged out of the window: where it was released, its head under the pointer.
     const at = layout.windowAt[id];
     await commands.openToolWindow(id, `${title} – ${name}`, layout.tools[id].slot, at ? { x: Math.round(at.x - 60), y: Math.round(at.y - 16) } : null);
@@ -356,7 +357,7 @@
     {#if ws.project === null && ws.opening && (ws.openingPath ?? path) !== null}
       <!-- The final structure at once: tool windows and editor with quiet skeletons until the project is there;
            also when it replaces the project of this window. -->
-      {@const name = projectName(ws.openingPath ?? path ?? "")}
+      {@const name = fileName(ws.openingPath ?? path ?? "")}
       <ToolArea {layout}>
         {#snippet editor()}
           <OpeningArea {ws} {name} oncancel={() => void opening.cancel()} />

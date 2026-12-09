@@ -6,7 +6,8 @@
   import Warning from "./icons/Warning.svelte";
   import type { FieldError, ImportInfo, ImportSource } from "../api/bindings";
   import OriginLine from "./OriginLine.svelte";
-  import { ago, sourceName } from "./resolution";
+  import { sourceName } from "./resolution";
+  import { ago } from "../time";
   import { commands } from "../api/bindings";
   import { call } from "../api/core";
   import { openFile } from "../popup/links";

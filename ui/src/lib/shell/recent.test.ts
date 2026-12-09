@@ -2,7 +2,8 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it } from "vitest";
 import type { RecentProject } from "../api/bindings";
 import { recentEntries } from "./menu";
-import { avatarColor, currentRecent, firstOpenable, initials, matching, projectName, relativeTime } from "./recent";
+import { avatarColor, currentRecent, firstOpenable, initials, matching } from "./recent";
+import { fileName } from "../paths";
 
 function recent(path: string, missing = false): RecentProject {
   return { path, name: path.split("/").pop() ?? path, folder: true, opened_ms: 0, missing };
@@ -11,12 +12,6 @@ function recent(path: string, missing = false): RecentProject {
 afterEach(() => clearMocks());
 
 describe("recent projects", () => {
-  it("names a project after its folder or file", () => {
-    expect(projectName("/work/acme-mfg")).toBe("acme-mfg");
-    expect(projectName("C:\\Work\\pizza.owl")).toBe("pizza.owl");
-    expect(projectName("/work/go/")).toBe("go");
-  });
-
   it("gives initials and a stable color", () => {
     expect(initials("acme-mfg")).toBe("AM");
     expect(initials("pizza.owl")).toBe("PI");
@@ -27,9 +22,9 @@ describe("recent projects", () => {
 
   it("welcome_search_matches_name_and_path", () => {
     const list = [recent("/work/acme-mfg"), recent("/data/pizza.owl"), recent("/work/go", true)];
-    expect(matching(list, "").map((p) => projectName(p.path))).toEqual(["acme-mfg", "pizza.owl", "go"]);
-    expect(matching(list, "PIZ").map((p) => projectName(p.path))).toEqual(["pizza.owl"]);
-    expect(matching(list, "work").map((p) => projectName(p.path))).toEqual(["acme-mfg", "go"]);
+    expect(matching(list, "").map((p) => fileName(p.path))).toEqual(["acme-mfg", "pizza.owl", "go"]);
+    expect(matching(list, "PIZ").map((p) => fileName(p.path))).toEqual(["pizza.owl"]);
+    expect(matching(list, "work").map((p) => fileName(p.path))).toEqual(["acme-mfg", "go"]);
   });
 
   it("a_project_is_found_by_its_shown_name_as_well", () => {
@@ -46,16 +41,6 @@ describe("recent projects", () => {
     const list = [recent("/work/go", true), recent("/work/acme-mfg")];
     expect(firstOpenable(matching(list, "work"))?.path).toBe("/work/acme-mfg");
     expect(firstOpenable(matching(list, "go"))).toBeNull();
-  });
-
-  it("says when it was opened", () => {
-    const now = Date.UTC(2026, 9, 27, 12);
-    expect(relativeTime(now - 30_000, now)).toBe("Just Now");
-    expect(relativeTime(now - 5 * 60_000, now)).toBe("5 Minutes Ago");
-    expect(relativeTime(now - 60 * 60_000, now)).toBe("1 Hour Ago");
-    expect(relativeTime(now - 26 * 3_600_000, now)).toBe("Yesterday");
-    expect(relativeTime(now - 3 * 86_400_000, now)).toBe("3 Days Ago");
-    expect(relativeTime(Date.UTC(2026, 0, 5), now)).toBe(new Date(Date.UTC(2026, 0, 5)).toLocaleDateString());
   });
 
   it("checks the project of the window however its path is spelt", async () => {

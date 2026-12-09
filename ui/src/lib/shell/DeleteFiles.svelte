@@ -11,6 +11,7 @@
   import Dialog from "./Dialog.svelte";
   import { mounted } from "./mounted";
   import type { Workspace } from "./workspace.svelte";
+  import { fileName } from "../paths";
 
   let { ws, paths, onclose }: { ws: Workspace; paths: string[]; onclose: () => void } = $props();
 
@@ -30,7 +31,7 @@
   });
 
   const blocked = $derived(preview === null || preview.checks.some((c) => c.blocker));
-  const title = $derived(paths.length === 1 ? `Delete ${paths[0].split("/").pop()}` : `Delete ${paths.length} Files`);
+  const title = $derived(paths.length === 1 ? `Delete ${fileName(paths[0])}` : `Delete ${paths.length} Files`);
 
   async function run() {
     if (blocked) return;

@@ -3,6 +3,7 @@
 
 import { commands, type AutoSave, type UnsavedText } from "../api/bindings";
 import { call, CoreError } from "../api/core";
+import { isAbsolute, parentOf } from "../paths";
 
 /** What the status bar says when a file does not open as text, by the core's error code. */
 const CANNOT_OPEN: Record<string, string> = {
@@ -52,14 +53,7 @@ interface TextHost {
 
 /** The folder of `path` (relative with `/`) as `FilesChanged` names it; `null` outside the project. */
 export function folderOf(path: string): string | null {
-  if (/^([a-zA-Z]:)?[\\/]/.test(path)) return null;
-  const at = path.lastIndexOf("/");
-  return at < 0 ? "" : path.slice(0, at);
-}
-
-/** The file name of `path`. */
-export function fileName(path: string): string {
-  return path.split(/[\\/]/).pop() ?? path;
+  return isAbsolute(path) ? null : parentOf(path);
 }
 
 export class TextBuffers {

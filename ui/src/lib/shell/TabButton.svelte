@@ -7,6 +7,7 @@
   import { badgeLetter } from "../kinds";
   import FramedTab from "./FramedTab.svelte";
   import type { Tab } from "./workspace.svelte";
+  import { isAbsolute, parentOf } from "../paths";
 
   let {
     tab,
@@ -31,7 +32,7 @@
 
   const file = $derived(tab.target.type === "file" ? tab.target.path : null);
   /** The folder of a file outside the project (an absolute path). */
-  const outside = $derived(file !== null && /^([a-zA-Z]:)?[\\/]/.test(file) ? file.replace(/[\\/][^\\/]*$/, "") : null);
+  const outside = $derived(file !== null && isAbsolute(file) ? parentOf(file) : null);
 </script>
 
 <FramedTab {active} {first} extra={[tab.readOnly ? "ro" : "", tab.preview ? "preview" : "", pinned ? "pinned" : ""].join(" ")}>

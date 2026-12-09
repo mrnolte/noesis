@@ -10,6 +10,7 @@
   import { DialogAction } from "./dialogs.svelte";
   import Dialog from "./Dialog.svelte";
   import type { Workspace } from "./workspace.svelte";
+  import { fileName } from "../paths";
 
   let { ws, ids, to: first = null, onclose }: { ws: Workspace; ids: AxiomIdDto[]; to?: number | null; onclose: () => void } = $props();
 
@@ -21,7 +22,10 @@
       .filter((info) => ws.documents.get(info.id)?.editable ?? info.origin.type === "Project")
       .filter((info) => !(sources.size === 1 && sources.has(info.id))),
   );
-  const name = (doc: number) => ws.documents.get(doc)?.name ?? ws.infos().find((d) => d.id === doc)?.path.split(/[\\/]/).pop() ?? "…";
+  const name = (doc: number) => {
+    const path = ws.infos().find((d) => d.id === doc)?.path;
+    return ws.documents.get(doc)?.name ?? (path === undefined ? "…" : fileName(path));
+  };
 
   // svelte-ignore state_referenced_locally
   let to = $state<number | null>(first ?? (ws.current !== null && !sources.has(ws.current) ? ws.current : null));
@@ -95,7 +99,7 @@
           }}
           ><span class="od {ws.tagClass(info.id)}"></span><span class="ont strong">{name(info.id)}</span>{#if info.id === ws.current}<span class="cur"
               >Current Ontology</span
-            >{/if}<span class="path">{info.path.split(/[\\/]/).pop()}</span></button
+            >{/if}<span class="path">{fileName(info.path)}</span></button
         >
       {:else}
         <div class="chk block">No Other Editable Ontology</div>

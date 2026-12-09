@@ -7,7 +7,7 @@
   import Popup from "./Popup.svelte";
   import WindowButtons from "./WindowButtons.svelte";
   import { recentEntries, type Menu, type MenuEntry } from "./menu";
-  import { projectName } from "./recent";
+  import { fileName } from "../paths";
 
   let {
     menus,
@@ -35,7 +35,7 @@
   } = $props();
 
   const mac = typeof navigator !== "undefined" && /Mac/.test(navigator.userAgent);
-  const name = $derived(shown ?? (project === null ? "Noesis" : projectName(project)));
+  const name = $derived(shown ?? (project === null ? "Noesis" : fileName(project)));
 
   const main = $derived<MenuEntry[]>(menus.map((m) => ({ kind: "submenu", label: m.label, items: m.items })));
   const switcher = $derived<MenuEntry[]>([

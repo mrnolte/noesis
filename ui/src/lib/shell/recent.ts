@@ -2,11 +2,6 @@
 
 import { commands, type RecentProject } from "../api/bindings";
 
-/** The folder or file name of a project path, Windows or Unix. */
-export function projectName(path: string): string {
-  return path.split(/[\\/]+/).filter((part) => part !== "").at(-1) ?? path;
-}
-
 /** The path of the entry of `recent` that names the same place as `place`, as the shell compares places (case,
  *  separators, links); `null` for none. */
 export async function currentRecent(place: string | null, recent: RecentProject[]): Promise<string | null> {
@@ -47,17 +42,4 @@ export function matching(projects: RecentProject[], query: string): RecentProjec
 /** The first project that can open (its path is there); Enter in the search opens it. */
 export function firstOpenable(projects: RecentProject[]): RecentProject | null {
   return projects.find((p) => !p.missing) ?? null;
-}
-
-/** When a project was opened, said simply: „5 Minutes Ago“, „Yesterday“, else the date. */
-export function relativeTime(ms: number, now = Date.now()): string {
-  const minutes = Math.floor((now - ms) / 60_000);
-  if (minutes < 1) return "Just Now";
-  if (minutes < 60) return minutes === 1 ? "1 Minute Ago" : `${minutes} Minutes Ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return hours === 1 ? "1 Hour Ago" : `${hours} Hours Ago`;
-  const days = Math.floor(hours / 24);
-  if (days < 2) return "Yesterday";
-  if (days < 7) return `${days} Days Ago`;
-  return new Date(ms).toLocaleDateString();
 }
