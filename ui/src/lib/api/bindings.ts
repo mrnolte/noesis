@@ -2584,6 +2584,12 @@ export type ProblemPage = {
 	total: number,
 	/**  The problems from `offset`, by severity, then line and column. */
 	items: Diagnostic[],
+	/**
+	 *  The lists the page comes from: equal for two answers whose groups hold the same problems in the same order with
+	 *  the same lines and columns, else different, also within one revision (the places in the texts come after the
+	 *  check). Pages of different stands do not join. At most 2^53 − 1, so that it stays exact as a JavaScript number.
+	 */
+	stand: number,
 };
 
 /**  The groups of the Problems window. */
@@ -2603,6 +2609,8 @@ export type ProblemSummary = {
 	positioned: boolean,
 	/**  Why the check of this revision failed, if it did (an error or a panic of the build); `retry_check` tries again. */
 	failed: string | null,
+	/**  The fingerprint of the lists its groups come from; see [`ProblemPage::stand`]. */
+	stand: number,
 };
 
 /**  The state of the Problems tool window. */

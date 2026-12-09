@@ -59,7 +59,7 @@
     | { type: "pending"; key: string; group: Group; index: number };
 
   /** The groups and counts the core gave, and the question (`query`) they answer. */
-  let summary = $state.raw<{ revision: number; partial: boolean; positioned: boolean; failed: string | null; groups: Group[]; query: string } | null>(null);
+  let summary = $state.raw<{ revision: number; stand: number; partial: boolean; positioned: boolean; failed: string | null; groups: Group[]; query: string } | null>(null);
   /** Why asking the core failed, while no answer is there. */
   let loadError = $state<string | null>(null);
   /** The pages loaded, by group and page number, with what they answer: the question and the state of the summary.
@@ -190,6 +190,7 @@
       if (
         summary !== null &&
         summary.query === asks &&
+        summary.stand === next.stand &&
         summary.partial === next.partial &&
         summary.positioned === next.positioned &&
         summary.failed === next.failed &&
@@ -286,8 +287,8 @@
   }
 
   /** The state of the summary a page answers: a page of another state is asked for again. */
-  function stateOf(now: { revision: number; partial: boolean; positioned: boolean; failed: string | null }): string {
-    return `${now.revision}|${now.partial}|${now.positioned}|${now.failed}`;
+  function stateOf(now: { revision: number; stand: number; partial: boolean; positioned: boolean; failed: string | null }): string {
+    return `${now.revision}|${now.stand}|${now.partial}|${now.positioned}|${now.failed}`;
   }
 
   // Another question: what showed answers another one; placeholders at once, until its pages come.
@@ -320,6 +321,14 @@
       void call(commands.problemPage(key, JSON.parse(now.query), page * PAGE, PAGE))
         .then((answer) => {
           if (asked.get(id) !== at) return;
+          // From other lists than the summary's (the places in the texts came meanwhile): not joined with its rows.
+          // The summary is asked again; a new stand there fills the rows anew, and the check that made the other
+          // lists announces them when it ends. Asking for the pages here again could go round without end.
+          if (answer.stand !== now.stand) {
+            asked.delete(id);
+            void load();
+            return;
+          }
           const next = new Map(pages);
           next.set(id, { query: now.query, state, items: answer.items });
           pages = next;
