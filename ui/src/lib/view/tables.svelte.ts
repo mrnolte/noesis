@@ -7,6 +7,10 @@
 
 import type { WideTables } from "../api/bindings";
 import { offsetOf, thumbOf } from "../scroll/thumb";
+import { followPress } from "../drag/drag.svelte";
+import { annotationColumns } from "./columns";
+import type { Item } from "./flatten";
+import { typeColumn, type VGroup } from "./model";
 
 /** A column of a table. */
 export interface Column {
@@ -191,4 +195,39 @@ export function offsetAt(id: string, width: number, bar: { track: number; size: 
 export function sideways(by: { x: number; y: number }, shift: boolean): number {
   if (shift) return by.x !== 0 ? by.x : by.y;
   return Math.abs(by.x) > Math.abs(by.y) ? by.x : 0;
+}
+
+/** The tables of the list by their items: from the header row to the last item of the group. */
+export function tableRangesOf(items: Item[]): { id: string; start: number; end: number }[] {
+  const out: { id: string; start: number; end: number }[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (it.type !== "thead") continue;
+    let end = i + 1;
+    while (end < items.length && "group" in items[end] && (items[end] as { group: { id: string } }).group.id === it.group.id) end++;
+    out.push({ id: it.group.id, start: i, end });
+    i = end - 1;
+  }
+  return out;
+}
+
+/** The widths of the annotation columns of `group` as CSS variables; `undefined` without any. */
+export function columnStyle(widths: Widths, group: VGroup): string | undefined {
+  const vars = annotationColumns(widths, typeColumn(group));
+  const text = Object.entries(vars)
+    .map(([name, value]) => `${name}: ${value}`)
+    .join("; ");
+  return text === "" ? undefined : text;
+}
+
+/** Dragging the thumb of a table's bar scrolls the table. */
+export function grabBar(event: PointerEvent, bar: TableBar, scroll: TableScroll, widths: Widths) {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  const thumb = event.currentTarget as HTMLElement;
+  thumb.classList.add("held");
+  const start = event.clientX;
+  const from = bar.from;
+  const move = (e: PointerEvent) => scroll.set(bar.id, offsetAt(bar.id, scroll.width, bar, from + e.clientX - start, widths));
+  followPress(event, move, () => thumb.classList.remove("held"));
 }

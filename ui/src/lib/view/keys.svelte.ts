@@ -1,0 +1,217 @@
+// Selection and keys of a view tab: which rows can be selected, presses with Ctrl/Shift, the arrow keys, Delete.
+
+import type { AxiomIdDto, Row } from "../api/bindings";
+import { shortcutLetter } from "../shell/keys";
+import type { coreActions } from "./context";
+import { focusable, type Item } from "./flatten";
+import type { MenuTarget } from "./menus";
+import { pending } from "./model";
+import type { ViewState } from "./state.svelte";
+
+type Entry = Extract<Item, { type: "entry" }>;
+/** The commands of one step. */
+type Commands = Parameters<ReturnType<typeof coreActions>["run"]>[1];
+
+/** Whether `item` can be selected: a row of an axiom. */
+export function selectable(item: Item | undefined): item is Entry & { entry: { type: "row" } } {
+  return item?.type === "entry" && item.entry.type === "row" && !pending(item.entry.row);
+}
+
+/** Whether `item` is a prefix, which selects among the prefixes. */
+export function prefixSelectable(item: Item | undefined): item is Entry & { entry: { type: "prefix" } } {
+  return item?.type === "entry" && item.entry.type === "prefix";
+}
+
+/** What the keys reach beyond the selection. */
+export interface KeyActions {
+  /** Runs commands as one step (deleted rows leave at once). */
+  run(label: string, list: Commands): Promise<boolean>;
+  /** Opens the context menu of `element` (`null`: the view's), at `point` or beside the element. */
+  openMenu(element: HTMLElement | null, point: { x: number; y: number } | null): void;
+  /** Moves the row `key` one step in the text. */
+  moveRow(key: string, step: -1 | 1): void;
+  /** The problems of the row in focus (Alt+Enter). */
+  problemsHere(first: boolean): void;
+  /** Opens or shuts the section or group `id`. */
+  toggleFold(id: string): void;
+}
+
+export class ViewKeys {
+  /** When the keyboard opened a menu: the `contextmenu` the key also sends is not a second one. */
+  keyboardMenu = 0;
+
+  constructor(
+    private readonly s: ViewState,
+    private readonly act: KeyActions,
+  ) {}
+
+  /** The keys of the selectable rows in the order of the list. */
+  readonly selectableKeys = $derived.by(() => this.s.items.filter((it) => selectable(it) || prefixSelectable(it)).map((it) => it.key));
+
+  /** The keys a selection that holds `item` spans: the prefixes, else the rows of axioms. */
+  private keysFor(item: Item | undefined): string[] {
+    return this.s.items.filter(prefixSelectable(item) ? prefixSelectable : selectable).map((it) => it.key);
+  }
+
+  /** The rows of the selection, in the order of the list. */
+  readonly selectedRows = (): Row[] => {
+    const keys = new Set(this.s.selection.keys);
+    return this.s.items.flatMap((it) => (selectable(it) && keys.has(it.key) ? [it.entry.row] : []));
+  };
+
+  /** A press with Ctrl/Cmd or Shift on a row selects; Ctrl/Cmd on a reference opens it as before. */
+  readonly onpress = (event: MouseEvent, item: Item) => {
+    const { selection, current } = this.s;
+    // The pill of a row acts on the selection it is part of.
+    if ((!selectable(item) && !prefixSelectable(item)) || (event.target as Element).closest("button.ont")) return;
+    const ctrl = event.ctrlKey || event.metaKey;
+    if (!ctrl && !event.shiftKey) {
+      if (!selection.has(item.key) || selection.many) selection.only(item.key);
+      return;
+    }
+    const target = event.target as Element;
+    if (ctrl && !event.shiftKey && target.closest("[data-ref],[data-doc],a")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!this.keysFor(item).includes(selection.focus ?? "")) selection.clear();
+    selection.press(item.key, { ctrl, shift: event.shiftKey }, this.keysFor(item));
+    current.focus = item.key;
+    (event.currentTarget as HTMLElement).focus();
+  };
+
+  /** The rows of editable axioms „Move Axioms“ takes: the selection, else the focused row. */
+  readonly movableIds = (): AxiomIdDto[] => {
+    const chosen = this.s.selection.size > 0 ? this.selectedRows() : [];
+    const focused = this.s.items.find((it) => it.key === this.s.current.focus);
+    const rowsToMove = chosen.length > 0 ? chosen : selectable(focused) ? [focused.entry.row] : [];
+    return rowsToMove.filter((row) => row.provenance.editable).map((row) => row.id);
+  };
+
+  /** The ids a move of `row` takes: the editable rows of the selection if `row` is one of several, else `row`. */
+  readonly moveIdsOf = (row: Row): AxiomIdDto[] => {
+    const key = this.s.items.find((it) => selectable(it) && it.entry.row === row)?.key;
+    if (key !== undefined && this.s.selection.many && this.s.selection.has(key)) return this.selectedRows().filter((r) => r.provenance.editable).map((r) => r.id);
+    return [row.id];
+  };
+
+  /** Whether the document of the view is an ontology that may change. */
+  private editableOntology(): boolean {
+    const target = this.s.target;
+    return target.type === "ontology" && (this.s.ws.documents.get(target.doc)?.editable ?? false);
+  }
+
+  /** The selected prefixes, in the order of the list. */
+  private selectedPrefixes() {
+    return this.s.items.filter(prefixSelectable).filter((it) => this.s.selection.has(it.key));
+  }
+
+  /** Deletes the selected rows as one step. */
+  readonly deleteSelected = () => {
+    const { selection, target } = this.s;
+    const prefixes = this.selectedPrefixes();
+    if (prefixes.length && prefixes.every((it) => !it.entry.prefix.built_in) && target.type === "ontology" && this.editableOntology()) {
+      void this.act.run(`Delete ${prefixes.length} Prefixes`, prefixes.map((it) => ({ type: "RemovePrefix" as const, doc: target.doc, prefix: it.entry.prefix.name })));
+      selection.clear();
+      return;
+    }
+    const list = this.selectedRows().filter((row) => row.provenance.editable);
+    if (list.length === 0) return;
+    void this.act.run(
+      list.length === 1 ? `Delete ${list[0].tokens.map((t) => t.text).join("")}` : `Delete ${list.length} Rows`,
+      list.map((row) => ({ type: "RemoveComponent" as const, id: row.id })),
+    );
+    selection.clear();
+  };
+
+  /** What the context menu offers for the selection. */
+  readonly selectionTarget = (): MenuTarget => {
+    const { selection, items } = this.s;
+    const prefixes = this.selectedPrefixes();
+    if (prefixes.length)
+      return {
+        type: "prefixSelection",
+        count: prefixes.length,
+        editable: this.editableOntology() && prefixes.every((it) => !it.entry.prefix.built_in),
+        text: prefixes.map((it) => `${it.entry.prefix.name}: ${it.entry.prefix.namespace}`).join("\n"),
+      };
+    const list = this.selectedRows();
+    const editable = list.filter((row) => row.provenance.editable).length;
+    const selected = items.filter((it) => selectable(it) && selection.has(it.key));
+    const noun = selected.every((it) => it.type === "entry" && it.group.id === "gca") ? "GCAs" : list.every((row) => row.annotation !== null) ? "Annotations" : "Axioms";
+    return {
+      type: "selection",
+      keys: [...selection.keys],
+      count: list.length,
+      editable,
+      noun,
+      text: list.map((row) => row.tokens.map((t) => t.text).join("")).join("\n"),
+    };
+  };
+
+  /** The keys of the view: menus, the selection, moving rows and the focus, Enter and Delete. */
+  readonly onkeydown = (event: KeyboardEvent) => {
+    const s = this.s;
+    const { selection, current, items } = s;
+    if (event.key === "Escape" && s.ws.rejected.length > 0) s.ws.rejected = [];
+    if (s.editing.key !== null) return;
+    if ((event.key === "F10" && event.shiftKey) || event.key === "ContextMenu") {
+      event.preventDefault();
+      const active = document.activeElement;
+      this.keyboardMenu = performance.now();
+      this.act.openMenu(active instanceof HTMLElement && s.list?.element()?.contains(active) ? active : null, null);
+      return;
+    }
+    const index = items.findIndex((it) => it.key === current.focus);
+    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && event.shiftKey && !event.altKey) {
+      // Shift+↑/↓ widens the selection over the rows of axioms.
+      event.preventDefault();
+      if (selection.focus !== current.focus && (selectable(items[index]) || prefixSelectable(items[index]))) selection.only(items[index].key);
+      const next = selection.extend(event.key === "ArrowDown" ? 1 : -1, this.keysFor(items[index]));
+      const at = items.findIndex((it) => it.key === next);
+      if (at >= 0) void s.focusAt(at);
+      return;
+    }
+    if (shortcutLetter(event) === "a" && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
+      if ((event.target as Element).closest("input, textarea, [contenteditable]")) return;
+      event.preventDefault();
+      selection.all(this.keysFor(items[index]));
+      return;
+    }
+    if (event.key === "Escape" && selection.many) {
+      event.preventDefault();
+      selection.collapse();
+      return;
+    }
+    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && event.altKey) {
+      event.preventDefault();
+      if (index >= 0) this.act.moveRow(items[index].key, event.key === "ArrowDown" ? 1 : -1);
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      for (let i = index + step; i >= 0 && i < items.length; i += step) {
+        if (focusable(items[i])) {
+          void s.focusAt(i);
+          if (selectable(items[i]) || prefixSelectable(items[i])) selection.only(items[i].key);
+          else selection.clear();
+          break;
+        }
+      }
+    } else if (event.key === "Enter" && event.altKey && index >= 0) {
+      // The problems of the row: Alt+Enter shows them with their fixes, Alt+Shift+Enter applies the first fix.
+      event.preventDefault();
+      this.act.problemsHere(event.shiftKey);
+    } else if (event.key === "Enter" && index >= 0) {
+      const item = items[index];
+      if (item.type === "section" && item.foldable) this.act.toggleFold(item.id);
+      else if (item.type === "group" && item.foldable) this.act.toggleFold(item.group.id);
+      else s.rows.get(item.key)?.act("edit");
+      event.preventDefault();
+    } else if (event.key === "Delete" && selection.many) {
+      this.deleteSelected();
+      event.preventDefault();
+    } else if (event.key === "Delete" && index >= 0) {
+      s.rows.get(items[index].key)?.act("delete");
+      event.preventDefault();
+    }
+  };
+}
