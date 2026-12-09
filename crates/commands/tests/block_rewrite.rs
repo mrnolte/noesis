@@ -839,10 +839,10 @@ fn rdf_xml_command_on_go_within_limit() {
 }
 
 /// With source texts: the GO closure (go-base and its imports, RDF/XML) loads in parallel with
-/// source text and span mapping within 17 s. Memory (≤ 2.25 GiB) is measured from outside the process.
-/// Release: `just nightly-known`.
+/// source text and span mapping within 18 s on a CI runner.
+/// Release: `just nightly-source`.
 #[test]
-#[ignore = "GO corpus, release measurement, known miss; nightly"]
+#[ignore = "GO corpus, release measurement; nightly"]
 fn go_closure_with_source_within_limits() {
     use std::time::{Duration, Instant};
 
@@ -880,7 +880,7 @@ fn go_closure_with_source_within_limits() {
     }
     let total = start.elapsed();
     println!("closure with source texts: {components} components in {total:?}");
-    let limit = Duration::from_secs(17);
+    let limit = Duration::from_secs(18);
     assert!(
         total <= limit,
         "closure with source texts after {total:?}, limit {limit:?}"

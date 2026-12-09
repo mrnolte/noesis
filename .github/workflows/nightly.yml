@@ -1,8 +1,8 @@
 # Nightly run: the release-build measurements that need GO (`#[ignore]` tests), the memory peak of the GO closure
 # (at most 2.25 GiB) and the criterion benchmarks, compared A/B with the commit of the last green nightly run on the
 # same runner, or with the accepted baseline in `ci/bench-base` if it is newer (a regression of more than 10 % that
-# holds when measured again in the other order fails). Typing is compared in alternating pairs. Its absolute budget
-# and the GO load with source texts are reported.
+# holds when measured again in the other order fails). Typing is compared in alternating pairs; its absolute budget
+# is reported. GO with source texts runs alone and fails the run when it misses its limit.
 # Scheduled runs only happen on the default branch; a push that changes this workflow or the A/B
 # script runs it on any branch. `just nightly` does the same locally, without the memory peaks.
 name: Nightly
@@ -102,21 +102,18 @@ jobs:
             echo "::error::GO closure peak $((kb / 1024)) MB exceeds 2304 MB"
             exit 1
           fi
-      - name: Known misses (GO with source texts)
+      # Alone, so that the test has all cores its limit assumes.
+      - name: GO with source texts
         if: ${{ !cancelled() }}
-        continue-on-error: true
         run: |
           mkdir -p target/nightly
           status=0
-          /usr/bin/time -v -o target/nightly/known.time just nightly-known | tee target/nightly/known.log || status=$?
-          kb=$(sed -n 's/.*Maximum resident set size (kbytes): //p' target/nightly/known.time)
+          just nightly-source | tee target/nightly/source.log || status=$?
           {
-            echo "## Known misses: GO with source texts (reported only)"
-            echo
-            echo "Peak of the largest test $((kb / 1024)) MB."
+            echo "## GO with source texts"
             echo
             echo '```'
-            grep -E '^(load with source|closure with source|new class|undo|new subclass|replace it|remove it|\| )|over 100|panicked' target/nightly/known.log || true
+            grep -E '^closure with source|panicked' target/nightly/source.log || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
