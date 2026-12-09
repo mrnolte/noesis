@@ -1,0 +1,286 @@
+// What the context menu of a view tab acts on, and what its entries do. Without state of its own: the view hands in
+// what it shows (`MenuView`) and what it can do (`MenuHost`).
+
+import { commands, type EntityKindDto, type Row } from "../api/bindings";
+import { call } from "../api/core";
+import { followLink, openFile, openTarget } from "../popup/links";
+import type { HoverTarget } from "../popup/hover.svelte";
+import type { TabTarget, Workspace } from "../shell/workspace.svelte";
+import type { Item } from "./flatten";
+import { prefixSelectable, selectable } from "./keys.svelte";
+import type { MenuAction, MenuTarget, Order, RowInfo } from "./menus";
+import type { Arranged } from "./model";
+
+/** What a view shows, as the menu needs it. */
+export interface MenuView {
+  ws: Workspace;
+  view: Arranged | null;
+  target: TabTarget;
+  items: Item[];
+  /** The menu information of the row in the DOM with the item key `key`. */
+  rowInfo(key: string): RowInfo | undefined;
+  orderFor(item: Item): Order | null;
+  selection: { many: boolean; has(key: string): boolean; only(key: string): void };
+  /** What the menu offers for the selection of several. */
+  selectionTarget(): MenuTarget;
+}
+
+/** What the entries of the menu can do in a view. */
+export interface MenuHost {
+  ws: Workspace;
+  view: Arranged | null;
+  target: TabTarget;
+  items: Item[];
+  /** Hands `what` to the row in the DOM with the item key `key`. */
+  act(key: string, what: string): void;
+  deleteSelected(): void;
+  selectedRows(): Row[];
+  moveRow(key: string, step: -1 | 1): void;
+  addTo(id: string): void;
+  toggleFold(id: string): void;
+  foldAll(open: boolean): void;
+  /** Shows the popup of `target` beside `node`. */
+  popupAt(node: HTMLElement, target: HoverTarget): void;
+  /** The element of the list, to find rows in. */
+  listElement(): HTMLElement | undefined;
+}
+
+/** The menu of the empty room of the view. */
+export function emptyTarget(ws: Workspace): MenuTarget {
+  return { type: "empty", wide: ws.wideTables };
+}
+
+/** What `element` is part of, most specific first: a file path, a reference or an ontology pill, then its row. A row
+ *  outside the selection is selected alone. */
+export function menuTargets(element: Element, v: MenuView): MenuTarget[] {
+  const cell = element.closest<HTMLElement>(".cell[data-key]");
+  const item = cell ? v.items.find((it) => it.key === cell.dataset.key) : undefined;
+  if (!item) return [];
+  const out: MenuTarget[] = [];
+  const part = element.closest<HTMLElement>("[data-menu]");
+  const path = part?.dataset.path;
+  if (part?.dataset.menu === "catalog" && path) out.push({ type: "catalog", path });
+  if (part?.dataset.menu === "path" && path) {
+    out.push({ type: "path", path, relative: part.dataset.relative || null, doc: v.target.type === "ontology" ? v.target.doc : null });
+  }
+  // Rows of imports and prefixes have their own menu for their IRIs.
+  const plain = item.type === "nested" || (item.type === "entry" && item.entry.type === "row");
+  const pill = plain ? element.closest<HTMLElement>(".ont[data-doc]") : null;
+  const reference = plain && !pill ? element.closest<HTMLElement>("[data-ref],[data-doc]") : null;
+  if (pill) {
+    const doc = Number(pill.dataset.doc);
+    out.push({ type: "pill", doc, current: v.ws.current === doc });
+  } else if (reference) {
+    const ref = referenceOf(reference, v.ws);
+    if (ref) out.push(ref);
+  }
+  // A row of a selection of several: the menu acts on all of them; another row is selected alone.
+  if ((selectable(item) || prefixSelectable(item)) && v.selection.many && v.selection.has(item.key)) {
+    out.push(v.selectionTarget());
+    return out;
+  }
+  if ((selectable(item) || prefixSelectable(item)) && !v.selection.has(item.key)) v.selection.only(item.key);
+  const own = itemTarget(item, element, v);
+  if (own) out.push(own);
+  return out;
+}
+
+/** The reference `element` shows: an entity by `data-ref`, a document by `data-doc`. */
+export function referenceOf(element: HTMLElement, ws: Workspace): MenuTarget | null {
+  if (element.dataset.ref) {
+    const iri = element.dataset.ref;
+    const kind = (element.dataset.kind as EntityKindDto | undefined) ?? null;
+    return { type: "reference", target: { type: "entity", iri }, iri, name: element.textContent?.trim() || iri, kind };
+  }
+  const doc = Number(element.dataset.doc);
+  if (!Number.isFinite(doc)) return null;
+  return { type: "reference", target: { type: "doc", doc }, iri: null, name: ws.documents.get(doc)?.name ?? element.textContent?.trim() ?? "" };
+}
+
+/** The menu of `item` itself, at `element` within it. */
+export function itemTarget(item: Item, element: Element, v: MenuView): MenuTarget | null {
+  const { ws, view, target } = v;
+  const editable = target.type === "ontology" && (ws.documents.get(target.doc)?.editable ?? false);
+  switch (item.type) {
+    case "section": {
+      const groups = view?.sections.find((s) => s.id === item.id)?.groups;
+      const bare =
+        groups && groups.length === 1 && groups[0].bare ? groups[0] : item.id === "imports" && ws.compactEmpty && groups?.every((group) => group.entries.length === 0) ? groups[0] : null;
+      return { type: "title", id: item.id, addId: bare?.id, open: item.open, foldable: item.foldable, add: bare && bare.add !== null && bare.add !== "Characteristic" ? item.title : null };
+    }
+    case "group":
+      return { type: "title", id: item.group.id, open: item.open, foldable: item.foldable, add: item.group.add !== null ? item.group.title : null };
+    case "head":
+      return view
+        ? {
+            type: "iri",
+            key: item.key,
+            which: "IRI",
+            value: view.head.iri,
+            editable: false,
+            pinned: ws.pinIri,
+            entity: view.head.kind !== "Ontology" ? { kind: view.head.kind, name: view.head.title } : null,
+          }
+        : null;
+    case "nested": {
+      const info = v.rowInfo(item.key);
+      return info ? { type: "row", key: item.key, info, order: null } : null;
+    }
+    case "entry": {
+      const entry = item.entry;
+      if (entry.type === "row") {
+        const info = v.rowInfo(item.key);
+        return info ? { type: "row", key: item.key, info, order: v.orderFor(item) } : null;
+      }
+      if (entry.type === "import") {
+        const source = entry.imp.source;
+        return {
+          type: "import",
+          key: item.key,
+          iri: entry.imp.iri,
+          doc: entry.imp.resolved,
+          catalog: source.type === "Catalog" ? source.catalog.path : null,
+          web: source.type === "Web",
+          cached: entry.imp.info.cached_ms !== null,
+          editable,
+          order: v.orderFor(item),
+        };
+      }
+      if (entry.type === "indirect") {
+        return { type: "indirect", key: item.key, iri: entry.imp.iri, doc: entry.imp.resolved, importDoc: target.type === "ontology" ? target.doc : 0 };
+      }
+      if (entry.type === "prefix") {
+        const prefix = entry.prefix;
+        return { type: "prefix", key: item.key, name: prefix.name, namespace: prefix.namespace, editable, builtIn: prefix.built_in, order: v.orderFor(item) };
+      }
+      if (entry.type === "ids") {
+        if (element.closest(".obox")) return null;
+        const lines = [...(element.closest(".iris")?.querySelectorAll(".iri") ?? [])];
+        const line = element.closest(".iri");
+        return line !== null && lines.indexOf(line) === 1
+          ? { type: "iri", key: item.key, which: "Version IRI", value: entry.versionIri, editable, pinned: null }
+          : { type: "iri", key: item.key, which: "Ontology IRI", value: entry.ontologyIri, editable, pinned: ws.pinIri };
+      }
+      return null;
+    }
+    default:
+      return null;
+  }
+}
+
+/** The tab a reference opens in: an ontology or an entity. */
+export function tabTarget(ref: HoverTarget): TabTarget | null {
+  if (ref.type === "doc") return { type: "ontology", doc: ref.doc };
+  if (ref.type === "entity") return { type: "entity", iri: ref.iri };
+  return null;
+}
+
+async function copyText(ws: Workspace, text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (err) {
+    ws.report(err);
+  }
+}
+
+/** Does what the menu entry `action` says. */
+export function runMenu(action: MenuAction, h: MenuHost) {
+  const { ws } = h;
+  const revision = h.view?.revision ?? ws.revision;
+  switch (action.type) {
+    case "edit":
+      h.act(action.key, action.part === "name" ? "name" : action.part === "version" ? "version" : "edit");
+      break;
+    case "deleteRows":
+      h.deleteSelected();
+      break;
+    case "newBelow":
+      ws.requestNewEntity({ type: "below", kind: action.kind, parent: action.iri, name: action.name });
+      break;
+    case "copyRows": {
+      const ids = h
+        .selectedRows()
+        .filter((row) => !row.provenance.editable)
+        .map((row) => row.id);
+      if (ids.length > 0) void call(commands.copyToCurrent(ids, revision)).catch((err) => ws.report(err));
+      break;
+    }
+    case "moveRows": {
+      const ids = action.keys.flatMap((key) => {
+        const it = h.items.find((i) => i.key === key);
+        return selectable(it) && it.entry.row.provenance.editable ? [it.entry.row.id] : [];
+      });
+      if (ids.length > 0) ws.requestMove(ids);
+      break;
+    }
+    case "annotate":
+    case "valueType":
+    case "copyTo":
+    case "delete":
+    case "refresh":
+      h.act(action.key, action.type);
+      break;
+    case "move":
+      h.moveRow(action.key, action.step);
+      break;
+    case "copy":
+      void copyText(ws, action.text);
+      break;
+    case "copyIri": {
+      const ref = action.target;
+      if (ref.type === "entity") void copyText(ws, ref.iri);
+      else if (ref.type === "doc")
+        void call(commands.viewDocument(ref.doc))
+          .then((doc) => (doc.ontology_iri === null ? ws.notify({ kind: "info", text: "No Ontology IRI" }) : copyText(ws, doc.ontology_iri)))
+          .catch((err) => ws.report(err));
+      break;
+    }
+    case "open":
+      openTarget(ws, action.target);
+      break;
+    case "openRight": {
+      const to = tabTarget(action.target);
+      if (to) ws.openToTheRight(to);
+      break;
+    }
+    case "openFile":
+      openFile(ws, action.path);
+      break;
+    case "browser":
+      void followLink(ws, action.href);
+      break;
+    case "importPaths": {
+      const node = h.listElement()?.querySelector<HTMLElement>(`.cell[data-key="${CSS.escape(action.key)}"] .via`);
+      const it = h.items.find((i) => i.key === action.key);
+      if (node && it?.type === "entry" && it.entry.type === "indirect" && h.target.type === "ontology") {
+        h.popupAt(node, { type: "import", doc: h.target.doc, iri: it.entry.imp.iri });
+      }
+      break;
+    }
+    case "pin":
+      ws.pinIri = action.on;
+      break;
+    case "focusProject":
+      if (action.doc !== null) ws.shell?.selectInProject(action.doc);
+      else ws.shell?.selectFileInProject(action.path);
+      break;
+    case "reveal":
+      void call(commands.revealInExplorer(action.path)).catch((err) => ws.report(err));
+      break;
+    case "add":
+      h.addTo(action.id);
+      break;
+    case "fold":
+      h.toggleFold(action.id);
+      break;
+    case "foldAll":
+      h.foldAll(action.open);
+      break;
+    case "wide":
+      ws.wideTables = action.mode;
+      break;
+    case "makeCurrent":
+      void ws.setCurrent(action.doc);
+      break;
+  }
+}
