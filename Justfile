@@ -168,12 +168,10 @@ nightly_packages := "-p model -p syntax -p commands -p api -p analysis"
 nightly_tests := "test(/(^|::)large_corpus_loads$/) | test(/(^|::)large_document_edit_with_held_snapshot$/) | test(/(^|::)diff_two_go_versions_within_1s$/) | test(/(^|::)mapping_keeps_ids_of_unchanged_axioms$/) | test(/(^|::)replace_changes_only_affected_block_all$/) | test(/(^|::)fuzz_text_input_long$/) | test(/(^|::)dirty_check_on_large_document$/) | test(/(^|::)rdf_xml_triples_match_reference_parser_large$/) | test(/(^|::)rdf_xml_triples_load_matches_text_load_large$/) | test(/(^|::)data_view_has_10000_rows$/) | test(/(^|::)rdf_xml_command_on_go_within_limit$/) | test(/(^|::)turtle_distant_edits_within_limit$/) | test(/(^|::)entities_on_go_closure_within_limit$/) | test(/(^|::)go_closure_filter_finds_membrane$/) | test(/(^|::)large_local_rules_within_200ms$/) | test(/(^|::)go_base_summary_and_page_within_limits$/) | test(/(^|::)go_closure_loads_within_limits$/) | test(/(^|::)go_closure_first_build$/) | test(/(^|::)go_check_shows_open_tabs_early$/)"
 # The GO closure through the core until usable with the source texts mapped afterwards, alone: its time is only
 # reported (15 s are missed on a busy machine); the nightly run fails if its memory peak exceeds 2.25 GiB. Nothing
-# else runs here, as the peak is that of the largest test: the check of the whole GO folder (two versions of go-base)
-# peaked at 5.6 GB and moved to `nightly_tests` with the first build, as did the load of the GO closure without
-# source texts.
+# else runs here, as the peak is that of the largest test.
 nightly_closure := "test(/(^|::)go_closure_usable_within_limit$/)"
-# Known misses: GO with source texts. Reported, it does not fail the nightly run.
-nightly_known := "test(/(^|::)go_closure_with_source_within_limits$/)"
+# GO with source texts, alone: its limit holds for a test that has all cores; a failure fails the nightly run.
+nightly_source := "test(/(^|::)go_closure_with_source_within_limits$/)"
 
 # Builds the tests of the nightly run, with the same package selection as the runs below.
 nightly-build:
@@ -187,17 +185,17 @@ nightly-tests:
 nightly-closure:
     cargo nextest run --release {{nightly_packages}} --run-ignored only --no-fail-fast --no-capture -E '{{nightly_closure}}'
 
-# The known misses; fails as long as they miss.
-nightly-known:
-    cargo nextest run --release {{nightly_packages}} --run-ignored only --no-fail-fast --no-capture -E '{{nightly_known}}'
+# GO with source texts, alone.
+nightly-source:
+    cargo nextest run --release {{nightly_packages}} --run-ignored only --no-fail-fast --no-capture -E '{{nightly_source}}'
 
 # What the nightly run does, without the memory peaks (Linux, `.github/workflows/nightly.yml`): the measurements,
-# the GO closure through the core and the known misses (both reported only), then the A/B benchmarks against commit
-# `base` (empty: no comparison).
+# the GO closure through the core (reported only), the A/B benchmarks against commit `base` (empty: no comparison),
+# then GO with source texts, so that its miss does not skip the benchmarks.
 nightly base="": nightly-tests
     -{{just_executable()}} nightly-closure
-    -{{just_executable()}} nightly-known
     {{bash}} ci/bench-ab.sh --typing {{base}}
+    {{just_executable()}} nightly-source
 
 # Regenerate the vendored grammars' `src/` from `grammar.js` with the pinned tree-sitter CLI (needs Node.js).
 # Not part of `check`: the generated parsers are committed. See `grammars/*/UPSTREAM.md`.
