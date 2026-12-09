@@ -1,0 +1,14 @@
+# Accepted baseline of the A/B benchmarks in the nightly run (`.github/workflows/nightly.yml`): a commit whose numbers
+# were accepted although they regressed against the last green run (a deliberate trade-off). The run compares with
+# this commit if it is newer than the commit of the last green run, otherwise with the latter. Write the reason
+# below the commit.
+
+b90cf9d2feb528feb62117a2c95c5003ef7ec1a8
+
+# Against 04bffe3, slower in both measurement orders:
+# - Turtle commands and input (`command/{add,remove,replace,undo}` on pizza.ttl, bfo-core.ttl, turtle-1.2mb;
+#   `input/{plan,keystroke}` on pizza.ttl and mfg.ttl; `open/acme-mfg`), +15 to +53 %: writing RDF reads the new
+#   components back with Horned-OWL (6d29292) and anonymous individuals are names (9ad0fd4); both are correctness
+#   fixes, and their cost lies in reading back, not in a step that could be dropped.
+# - `load/parse/bfo-core.owl`, about +8 % (0.2 ms): the RDF/XML reader of the oxigraph fork on quick-xml 0.41
+#   (8faa6a4); the same commit with the older oxigraph revision is faster. Not our code.

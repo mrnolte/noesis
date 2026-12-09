@@ -1,0 +1,42 @@
+# Edge case: prefix and base handling - SPARQL-style PREFIX/BASE in mixed case, a prefix redefined
+# mid-file, a base changed mid-file, relative IRIs, and unusual local names.
+PREFIX : <http://example.org/noesis/edge-cases/ttl/prefixes#>
+prefix owl: <http://www.w3.org/2002/07/owl#>
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix ex: <http://example.org/noesis/edge-cases/ttl/prefixes/first#> .
+Base <http://example.org/noesis/edge-cases/ttl/prefixes>
+
+<> rdf:type owl:Ontology .
+
+<#Relative> rdf:type owl:Class ;
+    rdfs:label "resolved against the first base" .
+
+ex:A rdf:type owl:Class ;
+    rdfs:label "in the first namespace" .
+
+@prefix ex: <http://example.org/noesis/edge-cases/ttl/prefixes/second#> .
+
+ex:A rdf:type owl:Class ;
+    rdfs:label "same prefixed name, second namespace" ;
+    rdfs:subClassOf <http://example.org/noesis/edge-cases/ttl/prefixes/first#A> .
+
+@base <http://example.org/noesis/edge-cases/ttl/other/> .
+
+<B> rdf:type owl:Class ;
+    rdfs:label "resolved against the second base" .
+
+:a.b rdf:type owl:Class ;
+    rdfs:label "dot inside a local name" .
+
+:123 rdf:type owl:Class ;
+    rdfs:label "local name starting with a digit" .
+
+:a\~b rdf:type owl:Class ;
+    rdfs:label "escaped character in a local name" .
+
+:a%20b rdf:type owl:Class ;
+    rdfs:label "percent-encoded local name" .
+
+: rdf:type owl:Class ;
+    rdfs:label "empty local name" .

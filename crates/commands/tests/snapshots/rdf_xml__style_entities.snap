@@ -1,0 +1,15 @@
+---
+source: crates/commands/tests/rdf_xml.rs
+expression: changed
+---
+@@ line 33
++     <!-- http://example.org/noesis/edge-cases/rdf/comments#AB -->
++ 
++     <owl:Class rdf:about="&ex;AB"/>
++ 
+      <!-- http://example.org/noesis/edge-cases/rdf/comments#B -->
+  
++     <owl:Class rdf:about="&ex;B">
++         <rdfs:subClassOf rdf:resource="&ex;A"/>
++     </owl:Class>
+-     <owl:Class rdf:about="&ex;B"/>

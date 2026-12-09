@@ -1,0 +1,85 @@
+# Data view benchmark: the statement list with 10 000 rows measured on the three systems. Started by hand, or by a
+# push that changes this workflow (manual runs need it on the default branch); GitHub runners have no real GPU, so
+# their values only approximate a desktop. Each system runs the measurement three times; the job summary shows
+# all reports as one table, the reports are uploaded as artifacts.
+name: Data View Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: Runs per system
+        default: "3"
+  push:
+    paths:
+      - .github/workflows/data-view-bench.yml
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  data-view-bench:
+    name: Data View Benchmark (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - name: Free disk space
+        if: runner.os == 'Linux'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@v7
+      - run: rustup install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - name: Linux packages for Tauri and a virtual display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev xvfb
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: ui/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.22.0
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - name: Build UI
+        run: |
+          pnpm -C ui install --frozen-lockfile
+          pnpm -C ui build
+      - name: Data
+        run: cargo run -q -p testkit --bin data-view-bench-data -- target/data-view-bench
+      - name: Build app
+        run: cargo build --release -p app
+      - name: Measure
+        timeout-minutes: 40
+        shell: bash
+        env:
+          RUNS: ${{ inputs.runs || '3' }}
+        run: |
+          for run in $(seq 1 "$RUNS"); do
+            if [ "$RUNNER_OS" = Linux ]; then
+              # A session bus of its own inside the display: without one, the start of the app waits 25 s for a
+              # D-Bus timeout; inside it, the services the bus starts reach the display too.
+              xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- cargo run --release -p app -- target/data-view-bench/a.ttl --data-view-bench "target/data-view-bench/report-$RUNNER_OS-$run.json"
+            else
+              cargo run --release -p app -- target/data-view-bench/a.ttl --data-view-bench "target/data-view-bench/report-$RUNNER_OS-$run.json"
+            fi
+          done
+      - name: Summary
+        if: always()
+        shell: bash
+        run: node ci/data-view-bench-summary.mjs target/data-view-bench/report-*.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: data-view-bench-${{ runner.os }}
+          path: target/data-view-bench/report-*.json

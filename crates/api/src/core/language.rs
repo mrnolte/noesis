@@ -1,0 +1,461 @@
+//! Expressivity, profiles and the Language window.
+
+use super::*;
+
+/// Whether an item of the Language window passes its filter: its place, and for a violation
+/// what it says.
+type LanguagePass =
+    Box<dyn Fn(&crate::language::key::Place, Option<&model::language::Described>) -> bool>;
+
+impl Core {
+    /// The expressivity and OWL 2 profiles of the ontology document `doc` and of its import closure. A
+    /// value that does not fit the latest revision is computed on a task; meanwhile the previous one is returned with
+    /// `pending`, and `LanguageChanged` follows.
+    pub fn ontology_language(&self, doc: DocId) -> Result<crate::language::LanguageDto, ApiError> {
+        use crate::language::{Computing, LanguageDto, Need};
+        use model::language::Scope;
+
+        let state = self.project()?;
+        let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
+        let document = snapshot
+            .document(doc)
+            .ok_or(ApiError::UnknownDocument(doc))?;
+        let imports = Imports::new(&state, &snapshot, &sources);
+        let closure = imports.closure(doc);
+        let incomplete = closure
+            .iter()
+            .any(|d| imports.of(*d).iter().any(|edge| edge.target.is_none()));
+        let docs = imports.closure_documents(doc);
+        state
+            .session
+            .language
+            .retain(|d| snapshot.document(d).is_some());
+        let name = document
+            .path()
+            .file_stem()
+            .unwrap_or(document.path().as_str())
+            .to_owned();
+        let mut pending = false;
+        let mut value = |scope: Scope| {
+            let (figures, need) = state.session.language.get(doc, scope, &docs);
+            if matches!(need, Need::Task) {
+                let weak = Arc::downgrade(&self.inner);
+                let events = self.inner.events.clone();
+                self.inner.tasks.submit(Computing {
+                    name: name.clone(),
+                    doc,
+                    scope,
+                    cache: Arc::clone(&state.session.language),
+                    docs: Box::new(move || {
+                        let inner = weak.upgrade()?;
+                        Core { inner }.language_documents(doc)
+                    }),
+                    announce: Box::new(move |doc| {
+                        events.send(&Event::LanguageChanged(LanguageChanged { doc }));
+                    }),
+                });
+            }
+            pending |= !matches!(need, Need::Nothing) || figures.is_none();
+            figures
+        };
+        let document_figures = value(Scope::Document);
+        let closure_figures = value(Scope::Closure);
+        let (document_targets, closure_targets) =
+            crate::diagnostic::language::Targets::read(&state, &snapshot).of(doc);
+        Ok(LanguageDto {
+            document_targets: crate::language::target_dtos(
+                &document_targets,
+                document_figures.as_ref(),
+            ),
+            closure_targets: crate::language::target_dtos(
+                &closure_targets,
+                closure_figures.as_ref(),
+            ),
+            document: document_figures,
+            closure: closure_figures,
+            incomplete,
+            pending,
+        })
+    }
+
+    /// What the Language window shows for the ontology `doc` or its imports closure:
+    /// the constructs of the name and the profiles with their counts under `filter`. Never waits: a task computes
+    /// them when they do not fit the latest model; until then the older ones (or none) come with `pending`, and
+    /// `LanguageChanged` follows.
+    pub fn language_details(
+        &self,
+        doc: DocId,
+        side: crate::language::TargetSide,
+        filter: &crate::language_details::LanguageFilter,
+    ) -> Result<crate::language_details::LanguageDetails, ApiError> {
+        use crate::language_details::LanguageDetails;
+        let state = self.project()?;
+        let snapshot = self.inner.snapshots.latest();
+        snapshot
+            .document(doc)
+            .ok_or(ApiError::UnknownDocument(doc))?;
+        let scope = Self::scope_of(side);
+        let (details, pending) = self.details_of(&state, doc, scope);
+        let pass = self.language_filter(filter)?;
+        let (groups, filtered) = details
+            .as_ref()
+            .map(|details| crate::language_details::groups(details, &pass))
+            .unwrap_or_default();
+        let targets = crate::diagnostic::language::Targets::read(&state, &snapshot).of(doc);
+        let target = match side {
+            crate::language::TargetSide::Ontology => targets.0,
+            crate::language::TargetSide::Closure => targets.1,
+        };
+        let figures = details.as_ref().map(|d| crate::language::LanguageFigures {
+            expressivity: d.expressivity.to_string(),
+            profiles: d
+                .profiles
+                .iter()
+                .filter(|(_, met, _)| *met)
+                .map(|(p, _, _)| (*p).into())
+                .collect(),
+        });
+        Ok(LanguageDetails {
+            revision: snapshot.revision().into(),
+            pending,
+            doc: doc.into(),
+            side,
+            expressivity: details.as_ref().map(|d| d.expressivity.to_string()),
+            targets: crate::language::target_dtos(&target, figures.as_ref()),
+            groups,
+            filtered,
+        })
+    }
+
+    /// `limit` items of the group `key` from `offset` under `filter`: axioms with their
+    /// rows, violations with what they say.
+    pub fn language_page(
+        &self,
+        doc: DocId,
+        side: crate::language::TargetSide,
+        key: &crate::language_details::LanguageGroupKey,
+        filter: &crate::language_details::LanguageFilter,
+        offset: usize,
+        limit: usize,
+    ) -> Result<crate::language_details::LanguagePage, ApiError> {
+        use crate::language::key::Place;
+        use crate::language_details::{LanguageGroupKey, LanguageItem, LanguagePage};
+        let state = self.project()?;
+        let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
+        let scope = Self::scope_of(side);
+        let (details, _) = self.details_of(&state, doc, scope);
+        let Some(details) = details else {
+            return Ok(LanguagePage {
+                revision: snapshot.revision().into(),
+                total: 0,
+                items: Vec::new(),
+            });
+        };
+        let pass = self.language_filter(filter)?;
+        let items: Vec<(Place, Option<&model::language::Described>)> = match key {
+            LanguageGroupKey::Construct { letter } => {
+                let construct = model::language::construct(letter)
+                    .ok_or_else(|| ApiError::Invalid(format!("no construct {letter}")))?;
+                details
+                    .constructs
+                    .get(&construct)
+                    .into_iter()
+                    .flatten()
+                    .map(|id| (Place::Axiom(*id), None))
+                    .collect()
+            }
+            LanguageGroupKey::Profile { profile } => {
+                let profile = model::language::Profile::from(*profile);
+                details
+                    .profiles
+                    .iter()
+                    .filter(|(p, _, _)| *p == profile)
+                    .flat_map(|(_, _, items)| items)
+                    .map(|(place, described)| (place.clone(), Some(described)))
+                    .collect()
+            }
+        };
+        let items: Vec<_> = items
+            .into_iter()
+            .filter(|(place, described)| pass(place, *described))
+            .collect();
+        let locator = crate::diagnostic::locate::Locator {
+            snapshot: &snapshot,
+            sources: &sources,
+        };
+        let page = items
+            .iter()
+            .skip(offset)
+            .take(limit)
+            .map(|(place, described)| {
+                let message = described
+                    .map(crate::diagnostic::language::rich)
+                    .unwrap_or_default();
+                let category = described.map_or("", |d| d.category).to_owned();
+                match place {
+                    Place::Axiom(id) => {
+                        let row = snapshot.document(id.doc).and_then(|document| {
+                            let comp = document.store().get(id.key)?;
+                            let shown = model::tokens::component(comp, document.prefixes());
+                            Some(crate::view::row(document, &sources, *id, shown))
+                        });
+                        let location = row.as_ref().map(|_| {
+                            locator.locate(&analysis::Target::Component { id: *id, iri: None })
+                        });
+                        LanguageItem {
+                            message,
+                            row,
+                            location,
+                            category,
+                        }
+                    }
+                    Place::Iri(doc, iri) => LanguageItem {
+                        message,
+                        category,
+                        row: None,
+                        location: snapshot.document(*doc).map(|_| {
+                            locator.locate(&analysis::Target::Entity {
+                                doc: *doc,
+                                iri: iri.clone(),
+                            })
+                        }),
+                    },
+                }
+            })
+            .collect();
+        Ok(LanguagePage {
+            revision: snapshot.revision().into(),
+            total: items.len(),
+            items: page,
+        })
+    }
+
+    fn scope_of(side: crate::language::TargetSide) -> model::language::Scope {
+        match side {
+            crate::language::TargetSide::Ontology => model::language::Scope::Document,
+            crate::language::TargetSide::Closure => model::language::Scope::Closure,
+        }
+    }
+
+    /// The details of `doc` in `scope` as kept, and whether they are pending; starts a task if they do not fit the
+    /// latest model.
+    fn details_of(
+        &self,
+        state: &Arc<ProjectState>,
+        doc: DocId,
+        scope: model::language::Scope,
+    ) -> (Option<Arc<crate::language_details::Details>>, bool) {
+        use crate::language::key::ModelKey;
+        use crate::language_details::{Building, compute};
+        let snapshot = self.inner.snapshots.latest();
+        let session = Arc::clone(&state.session);
+        let details = session.language_details.get(doc, scope);
+        let fits = details
+            .as_ref()
+            .is_some_and(|d| d.model == ModelKey::of(&snapshot));
+        if !fits && let Some(reservation) = session.language_details.start(doc, scope) {
+            let language = Arc::clone(&session.language);
+            let weak = Arc::downgrade(&self.inner);
+            let closed = Arc::clone(&state.closed);
+            let events = self.inner.events.clone();
+            let name = crate::names::doc_label(&snapshot, doc);
+            self.inner.tasks.submit(Building {
+                name,
+                reservation,
+                run: Box::new(move || {
+                    let core = Core {
+                        inner: weak.upgrade()?,
+                    };
+                    let snapshot = core.inner.snapshots.latest();
+                    let docs = core.language_documents(doc)?;
+                    let stop = move || closed.load(Ordering::SeqCst);
+                    language
+                        .with(doc, scope, docs, &stop, |language| {
+                            compute(language, &snapshot)
+                        })
+                        .done()
+                        .map(|(details, _)| details)
+                }),
+                announce: Box::new(move || {
+                    events.send(&Event::LanguageChanged(LanguageChanged { doc: doc.into() }));
+                }),
+            });
+        }
+        (details, !fits)
+    }
+
+    /// What `filter` lets through: the axioms the views show (an entity view its axioms,
+    /// an ontology view its document), within the ontologies of its scope.
+    fn language_filter(
+        &self,
+        filter: &crate::language_details::LanguageFilter,
+    ) -> Result<LanguagePass, ApiError> {
+        use crate::language::key::Place;
+        use std::collections::HashSet;
+        let docs = self.problem_docs(&ProblemFilter {
+            scope: filter.scope.clone(),
+            ..ProblemFilter::default()
+        })?;
+        let snapshot = self.inner.snapshots.latest();
+        let views = filter.views.clone().map(|views| {
+            let mut comps: HashSet<AxiomId> = HashSet::new();
+            let mut shown_docs: HashSet<DocId> = HashSet::new();
+            let mut iris: HashSet<model::Iri> = HashSet::new();
+            for view in views {
+                match view {
+                    ViewRef::Entity { iri } => {
+                        let iri = model::iri(&iri);
+                        for document in snapshot.documents() {
+                            for key in document.store().by_iri(&iri) {
+                                comps.insert(AxiomId {
+                                    doc: document.id(),
+                                    key,
+                                });
+                            }
+                        }
+                        iris.insert(iri);
+                    }
+                    ViewRef::Ontology { doc } => {
+                        shown_docs.insert(DocId::from(doc));
+                    }
+                }
+            }
+            (comps, shown_docs, iris)
+        });
+        let text = filter
+            .text
+            .as_deref()
+            .map(|t| t.trim().to_lowercase())
+            .filter(|t| !t.is_empty());
+        // The text of an item as the window shows it: the axiom in its row's words, the IRI, the sentence.
+        let says = move |place: &Place, described: Option<&model::language::Described>| {
+            let Some(text) = &text else {
+                return true;
+            };
+            let found = |s: &str| s.to_lowercase().contains(text.as_str());
+            let shown = match place {
+                Place::Axiom(id) => snapshot.document(id.doc).and_then(|document| {
+                    let comp = document.store().get(id.key)?;
+                    Some(model::tokens::plain(&model::tokens::component(
+                        comp,
+                        document.prefixes(),
+                    )))
+                }),
+                Place::Iri(_, iri) => Some(iri.to_string()),
+            };
+            shown.is_some_and(|s| found(&s))
+                || described.is_some_and(|d| {
+                    found(&d.text) || found(d.category) || d.iris.iter().any(|i| found(i.as_ref()))
+                })
+        };
+        Ok(Box::new(move |place: &Place, described| {
+            let doc = match place {
+                Place::Axiom(id) => id.doc,
+                Place::Iri(doc, _) => *doc,
+            };
+            says(place, described)
+                && docs.as_ref().is_none_or(|docs| docs.contains(&doc))
+                && views.as_ref().is_none_or(|(comps, shown_docs, iris)| {
+                    shown_docs.contains(&doc)
+                        || match place {
+                            Place::Axiom(id) => comps.contains(id),
+                            Place::Iri(_, iri) => iris.contains(iri),
+                        }
+                })
+        }))
+    }
+
+    /// Starts checking the language findings if they do not fit `snapshot` and no check
+    /// runs. Never waits: the task tells what it finds as it goes.
+    pub(super) fn check_language(&self, state: &Arc<ProjectState>, snapshot: &model::Snapshot) {
+        use crate::diagnostic::language::{Checking, Targets};
+        let targets = Targets::read(state, snapshot);
+        if !state.language_findings.needs_run(snapshot, &targets) {
+            return;
+        }
+        let core = |weak: &std::sync::Weak<Inner>| weak.upgrade().map(|inner| Core { inner });
+        let (w1, w2, w3, w4) = (
+            Arc::downgrade(&self.inner),
+            Arc::downgrade(&self.inner),
+            Arc::downgrade(&self.inner),
+            Arc::downgrade(&self.inner),
+        );
+        let closed = Arc::clone(&state.closed);
+        let events = self.inner.events.clone();
+        let findings = Arc::clone(&state.language_findings);
+        let cache = Arc::clone(&state.session.language);
+        self.inner.tasks.submit(Checking {
+            state: Arc::clone(state),
+            snapshot: Box::new(move || {
+                core(&w1).map_or_else(model::Snapshot::default, |c| c.inner.snapshots.latest())
+            }),
+            closure: Box::new(move |doc| core(&w2)?.language_documents(doc)),
+            language: Box::new(move |doc, scope, f| {
+                use crate::language::Computed;
+                let Some(docs) = core(&w3).and_then(|core| core.language_documents(doc)) else {
+                    return Computed::Gone;
+                };
+                let closed = Arc::clone(&closed);
+                let stop = move || closed.load(Ordering::SeqCst);
+                match cache.with(doc, scope, docs, &stop, |language| f(language)) {
+                    Computed::Done((violations, changed)) => {
+                        if changed {
+                            events
+                                .send(&Event::LanguageChanged(LanguageChanged { doc: doc.into() }));
+                        }
+                        Computed::Done(violations)
+                    }
+                    Computed::Gone => Computed::Gone,
+                    Computed::Failed => Computed::Failed,
+                }
+            }),
+            announce: Box::new(move || {
+                if let Some(core) = core(&w4) {
+                    core.language_announce(&findings);
+                }
+            }),
+        });
+    }
+
+    /// The language findings changed: their problems replace those in the index of the latest model (the rest
+    /// stays), and the views are told.
+    pub(super) fn language_announce(
+        &self,
+        findings: &Arc<crate::diagnostic::language::LanguageFindings>,
+    ) {
+        // The project as it is now: a reload (a target set writes the settings) makes a new state, which shares the
+        // findings with the one the task was started with; the task's own state would match no index any more. A
+        // project opened since has findings of its own and is left alone.
+        if let Ok(state) = self.project()
+            && Arc::ptr_eq(&state.language_findings, findings)
+        {
+            // Under the lock: an index stored meanwhile takes the findings itself (`store_index`), none is lost.
+            let mut shown = state
+                .session
+                .shown
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some(shown) = shown
+                .as_mut()
+                .filter(|shown| shown.key.state == Arc::as_ptr(&state) as usize)
+            {
+                let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
+                let new = state.language_diagnostics(&snapshot, &sources);
+                shown.index = Arc::new(shown.index.replacing(
+                    &crate::diagnostic::language::RULES,
+                    new,
+                    &state.root,
+                ));
+            }
+        }
+        self.diagnostics_announce();
+    }
+
+    /// The import closure of `doc` in the latest snapshot, `doc` first; `None` if it is gone.
+    fn language_documents(&self, doc: DocId) -> Option<Vec<(DocId, Arc<model::Document>)>> {
+        let state = self.project().ok()?;
+        let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
+        snapshot.document(doc)?;
+        Some(Imports::new(&state, &snapshot, &sources).closure_documents(doc))
+    }
+}

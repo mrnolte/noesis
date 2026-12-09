@@ -1,0 +1,363 @@
+<!--
+  Creates an entity in the current or explicitly chosen editable ontology. Context can fix
+  its kind and parent. The core previews generated/custom IRIs, axioms and checks; creation opens its tab.
+-->
+<script lang="ts" module>
+  /** Preview expansion is shared by dialog instances for this session. */
+  let axiomsOpen = $state(false);
+</script>
+
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { setPlanned } from "../popup/answers";
+  import { commands, type EntityKindDto, type NewEntityDto } from "../api/bindings";
+  import { call } from "../api/core";
+  import { icons } from "../icons";
+  import Tokens from "../row/Tokens.svelte";
+  import { KIND_NAMES } from "../tools/menus";
+  import { badgeLetter } from "../view/model";
+  import { checkedInput } from "./checked.svelte";
+  import { DialogAction } from "./dialogs.svelte";
+  import Dialog from "./Dialog.svelte";
+  import PickPopup from "./PickPopup.svelte";
+  import type { NewEntityContext, Workspace } from "./workspace.svelte";
+
+  let { ws, context, onclose }: { ws: Workspace; context: NewEntityContext; onclose: () => void } = $props();
+
+  const KINDS: EntityKindDto[] = ["Class", "ObjectProperty", "DataProperty", "AnnotationProperty", "NamedIndividual", "Datatype"];
+
+  // svelte-ignore state_referenced_locally
+  let kind = $state<EntityKindDto>(context.kind);
+  let name = $state("");
+  /** The IRI the user wrote; `null` while it follows the name. */
+  let edited = $state<string | null>(null);
+  const action = new DialogAction();
+  let input: HTMLInputElement | undefined = $state();
+
+  const parent = $derived(context.type === "below" ? context.parent : null);
+  const title = $derived(
+    context.type === "below"
+      ? `New ${kind === "Class" ? "Subclass" : "Subproperty"} of ${context.name}`
+      : `New ${KIND_NAMES[kind]}`,
+  );
+  /** An explicit target ontology; `null` follows the current one. */
+  let chosen = $state<number | null>(null);
+  let choosing = $state(false);
+  let pickAnchor: HTMLButtonElement | undefined = $state();
+  /** The editable ontologies it can go to. */
+  const ontologies = $derived(ws.infos().filter((info) => ws.documents.get(info.id)?.editable ?? info.origin.type === "Project"));
+  const docName = (doc: number) => ws.documents.get(doc)?.name ?? ws.fileName(doc);
+  const request = $derived<NewEntityDto>({ kind, name, iri: edited, parent, doc: chosen });
+
+  onMount(() => input?.focus());
+
+  // The preview follows the fields, a little after the last key.
+  const checked = checkedInput(
+    () => request,
+    (asked) => call(commands.previewNewEntity(asked)),
+    (err) => ws.report(err),
+    150,
+  );
+  const preview = $derived(checked.last);
+
+  const iri = $derived(edited ?? preview?.generated_shown ?? "");
+
+  // Popup references can inspect the proposed entity before it exists.
+  $effect(() => {
+    const full = preview?.iri;
+    if (!full || name.trim() === "") return;
+    const doc = preview?.doc ?? null;
+    setPlanned(full, {
+      iri: full,
+      kind,
+      name: name.trim(),
+      doc: doc === null ? null : { id: doc, name: docName(doc) },
+      axioms: preview?.axioms ?? [],
+    });
+    return () => setPlanned(full, null);
+  });
+  const generate = $derived(edited === null);
+
+  /** Ticked: the IRI follows the name again; unticked: it starts from what it shows. */
+  function setGenerate(on: boolean) {
+    edited = on ? null : (preview?.generated_shown ?? "");
+  }
+  const blockers = $derived(preview?.checks.filter((c) => c.blocker) ?? []);
+  const warnings = $derived(preview?.checks.filter((c) => !c.blocker) ?? []);
+  /** Blockers only once there is a name: an empty field is no error yet. */
+  const shownBlockers = $derived(name.trim() === "" && edited === null ? blockers.filter((b) => b.code !== "NameMissing") : blockers);
+  /** Only a preview of the fields as they are now lets it be created. */
+  const ready = $derived(checked.current !== null && checked.current.checks.every((c) => !c.blocker));
+  const target = $derived(chosen ?? preview?.doc ?? ws.current);
+
+  async function create() {
+    if (!ready) return;
+    // Capture the values used by the continuation before the request can close.
+    const madeKind = kind;
+    const title = name.trim();
+    const session = ws.session;
+    await action.run(async () => {
+      const made = await call(commands.newEntity(request, checked.current?.revision ?? ws.revision));
+      if (!session.alive) return;
+      onclose();
+      ws.lastKind = madeKind;
+      ws.openTab({ type: "entity", iri: made.iri }, title, madeKind);
+      ws.shell?.selectInEntities(made.iri);
+    }, (err) => {
+      if (session.alive) ws.report(err);
+    });
+  }
+
+</script>
+
+<Dialog onsubmit={create} busy={action.busy} submitReady={ready} {title} {onclose}>
+  {#snippet head()}
+    {#if context.type === "below"}
+      New <span class="kb kb-{kind}" aria-hidden="true">{badgeLetter(kind)}</span>
+      {kind === "Class" ? "Subclass" : "Subproperty"} of
+      <span class="ref k-{kind}" data-ref={context.parent} data-kind={kind}>{context.name}</span>
+    {:else}
+      New <span class="kb kb-{kind}" aria-hidden="true">{badgeLetter(kind)}</span> {KIND_NAMES[kind]}
+    {/if}
+  {/snippet}
+  <div class="ne">
+    {#if context.type === "any"}
+      <div class="kinds" role="radiogroup" aria-label="Kind">
+        {#each KINDS as k (k)}
+          <button type="button" class="kind" role="radio" aria-checked={kind === k} class:on={kind === k} title={KIND_NAMES[k]} onclick={() => (kind = k)}
+            ><span class="kb kb-{k}" aria-hidden="true">{badgeLetter(k)}</span>{KIND_NAMES[k]}</button
+          >
+        {/each}
+      </div>
+    {/if}
+    <label class="field">
+      <span class="lab">Name</span>
+      <input class="in lg" bind:this={input} bind:value={name} spellcheck="false" placeholder="e.g. cutting tool" aria-label="Name" />
+    </label>
+    <div class="field">
+      <span class="lab">IRI</span>
+      <input
+        class="in iri-in"
+        class:fixed={generate}
+        value={iri}
+        readonly={generate}
+        tabindex={generate ? -1 : 0}
+        spellcheck="false"
+        aria-label="IRI"
+        title={preview?.iri ?? undefined}
+        oninput={(e) => (edited = (e.currentTarget as HTMLInputElement).value)}
+      />
+      <label class="gen"><input type="checkbox" checked={generate} onchange={(e) => setGenerate((e.currentTarget as HTMLInputElement).checked)} /> Generate IRI from Name</label>
+    </div>
+    <!-- A null choice follows the current ontology; the popup offers editable targets. -->
+    <div class="into">
+      In
+      <button
+        type="button"
+        class="pick"
+        aria-expanded={choosing}
+        aria-haspopup="listbox"
+        aria-label="Target Ontology"
+        bind:this={pickAnchor}
+        title="Choose the Ontology"
+        disabled={ontologies.length === 0}
+        onclick={() => (choosing = !choosing)}
+        >{#if target !== null && target !== undefined}<span class="od {ws.tagClass(target)}"></span><span class="ont strong">{docName(target)}</span>
+          {#if target === ws.current}<span class="muted">(Current Ontology)</span>{/if}{:else}<span class="muted">No Current Ontology</span>{/if}<span class="car"
+          >{@html icons.caretDown}</span
+        ></button
+      >
+    </div>
+    {#if choosing && pickAnchor}
+      <PickPopup
+        heading="Create In"
+        targets={ontologies.map((info) => ({
+          id: info.id,
+          name: docName(info.id),
+          tag: ws.tagClass(info.id),
+          on: target === info.id,
+          note: info.id === ws.current ? "Current Ontology" : undefined,
+        }))}
+        extra={[]}
+        anchor={pickAnchor}
+        onpick={(item) => (chosen = item.id === ws.current ? null : item.id)}
+        onclose={() => {
+          choosing = false;
+          pickAnchor?.focus();
+        }}
+      />
+    {/if}
+    {#if preview && preview.axioms.length > 0 && name.trim() !== ""}
+      <div class="ax">
+        <button type="button" class="fold" aria-expanded={axiomsOpen} onclick={() => (axiomsOpen = !axiomsOpen)}
+          ><span class="car" class:rot={axiomsOpen}>{@html icons.caretRight}</span>{preview.axioms.length}
+          {preview.axioms.length === 1 ? "Axiom" : "Axioms"}</button
+        >
+        {#if axiomsOpen}
+          <ul class="axioms" aria-label="Axioms">
+            {#each preview.axioms as tokens, i (i)}
+              <li><Tokens {tokens} /></li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
+    {/if}
+    {#each shownBlockers as check, i (i)}<div class="chk block">{check.message}</div>{/each}
+    {#each warnings as check, i (i)}<div class="chk">{check.message}</div>{/each}
+  </div>
+  {#snippet footer()}
+    <button type="button" class="btn" onclick={onclose}>Cancel</button>
+    <button type="button" class="btn pri" disabled={!ready || action.busy} onclick={() => void create()}>Create</button>
+  {/snippet}
+</Dialog>
+
+<style>
+  .ne {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: min(520px, calc(100vw - 80px));
+  }
+  .kinds {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .kind {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 26px;
+    padding: 0 8px 0 4px;
+    border: 1px solid var(--border-field);
+    border-radius: var(--radius-control);
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: var(--size-small);
+    cursor: pointer;
+  }
+  .kind.on {
+    background: var(--bg-select);
+    border-color: transparent;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .lab {
+    font-size: var(--size-small);
+    color: var(--text-muted);
+  }
+  .fold {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: var(--size-small);
+    cursor: pointer;
+  }
+  .car {
+    display: inline-flex;
+    transition: transform 0.15s ease;
+  }
+  .car :global(svg) {
+    width: 10px;
+    height: 10px;
+  }
+  .car.rot {
+    transform: rotate(90deg);
+  }
+  .ax {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+  .ax .axioms {
+    align-self: stretch;
+  }
+  /* Generated IRIs remain selectable text without an editable field frame. */
+  .iri-in {
+    font-family: var(--font-mono);
+    font-size: var(--size-small);
+    color: var(--text);
+  }
+  .iri-in.fixed {
+    border-color: transparent;
+    padding-left: 0;
+    color: var(--text-faint);
+    cursor: default;
+  }
+  .iri-in.fixed:focus {
+    border-color: transparent;
+    box-shadow: none;
+  }
+  .gen {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--size-small);
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+  .gen input {
+    height: auto;
+    margin: 0;
+    accent-color: var(--accent);
+  }
+  .into {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--size-small);
+    color: var(--text-muted);
+  }
+  .pick {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 24px;
+    padding: 0 6px;
+    margin-left: -6px;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  .pick:hover:not(:disabled) {
+    background: var(--bg-hover);
+  }
+  .pick .car {
+    color: var(--text-faint);
+  }
+  .muted {
+    color: var(--text-faint);
+  }
+  .axioms {
+    margin: 0;
+    padding: 8px 10px;
+    list-style: none;
+    border-radius: var(--radius-control);
+    background: var(--bg-hover);
+    font-family: var(--font-mono);
+    font-size: var(--size-list);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .chk {
+    font-size: var(--size-small);
+    color: var(--warning-text);
+  }
+  .chk.block {
+    color: var(--error-text);
+  }
+</style>

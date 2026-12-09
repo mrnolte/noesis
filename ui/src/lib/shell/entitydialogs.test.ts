@@ -1,0 +1,474 @@
+// The dialogs „New Entity“ and „Move Axioms“.
+
+import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { flushSync, mount, tick } from "svelte";
+import { afterEach, describe, expect, it } from "vitest";
+import type { MovePreview, NewEntityDto, NewEntityPreview } from "../api/bindings";
+import MoveAxioms from "./MoveAxioms.svelte";
+import NewEntity from "./NewEntity.svelte";
+import { Workspace, type NewEntityContext } from "./workspace.svelte";
+import { cleanUp, mountTest, unmountTest, until as untilEvery } from "../../test/helpers";
+
+const until10 = (check: () => boolean) => untilEvery(check, 10);
+
+let component: ReturnType<typeof mount> | null = null;
+let ws: Workspace | null = null;
+
+afterEach(() =>
+  cleanUp({
+    afterUnmount: () => {
+      ws?.stop();
+      ws = null;
+    },
+  }),
+);
+
+function workspace(): Workspace {
+  mockWindows("main");
+  const w = new Workspace();
+  ws = w;
+  w.project = {
+    revision: 4,
+    root: "/p",
+    documents: [
+      { id: 1, path: "/p/mfg.ttl", key: "mfg.ttl", name: "", format: "Turtle", origin: { type: "Project" } },
+      { id: 2, path: "/p/mfg-de.ttl", key: "mfg-de.ttl", name: "", format: "Turtle", origin: { type: "Project" } },
+      { id: 3, path: "/p/bfo.owl", key: "bfo.owl", name: "", format: "RDF/XML", origin: { type: "External" } },
+    ],
+    current: 1,
+    name: "p",
+    has_settings: true,
+  };
+  w.current = 1;
+  w.documents = new Map([
+    [1, { id: 1, name: "mfg", path: "/p/mfg.ttl", editable: true, dirty: false }],
+    [2, { id: 2, name: "mfg-de", path: "/p/mfg-de.ttl", editable: true, dirty: false }],
+    [3, { id: 3, name: "bfo", path: "/p/bfo.owl", editable: false, dirty: false }],
+  ]);
+  return w;
+}
+
+function input(element: HTMLInputElement | null, value: string) {
+  if (!element) throw new Error("no input");
+  element.value = value;
+  element.dispatchEvent(new Event("input", { bubbles: true }));
+  flushSync();
+}
+
+describe("New Entity", () => {
+  function mountNew(context: NewEntityContext) {
+    const asked: NewEntityDto[] = [];
+    const made: NewEntityDto[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "preview_new_entity") {
+        const request = (args as { request: NewEntityDto }).request;
+        asked.push(request);
+        const fragment = request.name.trim().replace(/\s+(\w)/g, (_, c: string) => c.toUpperCase());
+        const generated = `http://e/mfg#${fragment.charAt(0).toUpperCase()}${fragment.slice(1)}`;
+        const preview: NewEntityPreview = {
+          revision: 4,
+          doc: request.doc ?? 1,
+          generated,
+          generated_shown: generated.replace("http://e/mfg#", "mfg:"),
+          iri: request.iri?.replace("mfg:", "http://e/mfg#") ?? generated,
+          axioms: [[{ type: "Keyword", text: "Declaration" }]],
+          checks: request.name.trim() === "" ? [{ code: "NameMissing", blocker: true, message: "Enter a name" }] : [],
+        };
+        return preview;
+      }
+      if (cmd === "new_entity") {
+        const request = (args as { request: NewEntityDto }).request;
+        made.push(request);
+        return { applied: { revision: 5, label: "New Class", effect: true, created: [] }, iri: request.iri ?? "http://e/mfg#CuttingTool" };
+      }
+      return null;
+    });
+    const w = workspace();
+    let closed = false;
+    component = mountTest(NewEntity, { target: document.body, props: { ws: w, context, onclose: () => (closed = true) } });
+    flushSync();
+    return { asked, made, closed: () => closed, w };
+  }
+
+  it("title_follows_the_context", () => {
+    mountNew({ type: "below", kind: "Class", parent: "http://e/mfg#Machine", name: "Machine" });
+    expect(document.querySelector(".dlg-h .t")?.textContent?.replace(/\s+/g, " ").trim()).toBe("New C Subclass of Machine");
+    // Kind and parent are fixed: no choice of the kind.
+    expect(document.querySelector('[role="radiogroup"]')).toBeNull();
+  });
+
+  it("iri_follows_the_name_until_unticked_then_ticked_again", async () => {
+    const { asked } = mountNew({ type: "any", kind: "Class" });
+    // Nothing chosen: the kind can still be changed.
+    expect(document.querySelectorAll('[role="radio"]').length).toBe(6);
+    const iri = () => document.querySelector<HTMLInputElement>('input[aria-label="IRI"]');
+    const generate = () => document.querySelector<HTMLInputElement>(".gen input");
+    input(document.querySelector('input[aria-label="Name"]'), "cutting tool");
+    // Ticked: shown as the settings say, not to be typed in.
+    await until10(() => iri()?.value === "mfg:CuttingTool");
+    expect(iri()?.readOnly).toBe(true);
+    generate()?.click();
+    flushSync();
+    expect(iri()?.readOnly).toBe(false);
+    input(iri(), "mfg:Tool");
+    await until10(() => asked.some((r) => r.iri === "mfg:Tool"));
+    // The name no longer changes it.
+    input(document.querySelector('input[aria-label="Name"]'), "drill");
+    expect(iri()?.value).toBe("mfg:Tool");
+    generate()?.click();
+    flushSync();
+    await until10(() => iri()?.value === "mfg:Drill");
+  });
+
+  it("target_is_the_current_ontology_until_another_is_chosen", async () => {
+    const { asked, made } = mountNew({ type: "kind", kind: "Class" });
+    const pick = () => document.querySelector<HTMLButtonElement>('button[aria-label="Target Ontology"]');
+    expect(pick()?.textContent).toContain("mfg");
+    expect(pick()?.textContent).toContain("Current Ontology");
+    pick()?.click();
+    flushSync();
+    // A popup like a combobox with a filter, only editable ontologies.
+    expect(document.querySelector('input[aria-label="Filter Ontologies"]')).not.toBeNull();
+    const options = [...document.querySelectorAll<HTMLButtonElement>(".mopt")];
+    expect(options.map((o) => o.querySelector(".name")?.textContent)).toEqual(["mfg", "mfg-de"]);
+    options[1].click();
+    flushSync();
+    expect(document.querySelector(".mopt")).toBeNull();
+    expect(pick()?.textContent).toContain("mfg-de");
+    expect(pick()?.textContent).not.toContain("Current Ontology");
+    input(document.querySelector('input[aria-label="Name"]'), "drill");
+    await until10(() => asked.some((r) => r.doc === 2));
+    const create = [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Create");
+    await until10(() => create?.disabled === false);
+    create?.click();
+    await until10(() => made.length === 1);
+    expect(made[0].doc).toBe(2);
+  });
+
+  it("focus_returns_after_esc", async () => {
+    const before = document.createElement("button");
+    document.body.append(before);
+    before.focus();
+    const { closed } = mountNew({ type: "kind", kind: "Class" });
+    expect(document.activeElement).not.toBe(before);
+    document.querySelector(".dlg")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(closed()).toBe(true);
+    if (component) await unmountTest(component);
+    component = null;
+    await tick();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(document.activeElement).toBe(before);
+  });
+
+  it("axioms_fold", async () => {
+    mountNew({ type: "kind", kind: "Class" });
+    input(document.querySelector('input[aria-label="Name"]'), "drill");
+    await until10(() => document.querySelector(".ax .fold") !== null);
+    expect(document.querySelector(".axioms")).toBeNull();
+    (document.querySelector(".ax .fold") as HTMLButtonElement).click();
+    flushSync();
+    expect(document.querySelector(".axioms")).not.toBeNull();
+  });
+
+  it("create_makes_it_and_opens_its_tab", async () => {
+    const { made, closed, w } = mountNew({ type: "kind", kind: "Class" });
+    const create = [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Create");
+    expect(create?.disabled).toBe(true);
+    input(document.querySelector('input[aria-label="Name"]'), "cutting tool");
+    await until10(() => create?.disabled === false);
+    create?.click();
+    await until10(() => closed());
+    expect(made[0]).toMatchObject({ kind: "Class", name: "cutting tool", iri: null, parent: null });
+    expect(w.tabs.some((t) => t.target.type === "entity" && t.target.iri === "http://e/mfg#CuttingTool")).toBe(true);
+  });
+
+  it("changed_name_waits_for_its_preview_before_create", async () => {
+    const { made, closed } = mountNew({ type: "kind", kind: "Class" });
+    const create = () => [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Create");
+    const name = document.querySelector<HTMLInputElement>('input[aria-label="Name"]');
+    input(name, "drill");
+    await until10(() => create()?.disabled === false);
+    // Typed on: the preview of „drill“ still shows, but it is not the new name's.
+    input(name, "drill press");
+    expect(create()?.disabled).toBe(true);
+    create()?.click();
+    document.querySelector(".ne")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(made).toEqual([]);
+    await until10(() => create()?.disabled === false);
+    create()?.click();
+    await until10(() => closed());
+    expect(made[0]).toMatchObject({ name: "drill press" });
+  });
+});
+
+describe("Move Axioms", () => {
+  it("move_takes_only_the_preview_of_the_last_choice", async () => {
+    const pending: { to: number; reply: (p: MovePreview) => void }[] = [];
+    const applied: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "preview_move") {
+        return new Promise<MovePreview>((resolve) => pending.push({ to: (args as { to: number }).to, reply: resolve }));
+      }
+      if (cmd === "move_axioms") applied.push(args);
+      return null;
+    });
+    component = mountTest(MoveAxioms, { target: document.body, props: { ws: workspace(), ids: [{ doc: 3, key: 7 }], to: 1, onclose: () => {} } });
+    flushSync();
+    await until10(() => pending.length === 1);
+    const targets = () => document.querySelectorAll<HTMLButtonElement>(".target");
+    // mfg-de, then mfg again: three questions, the first and the last for the same target.
+    targets()[1].click();
+    flushSync();
+    await until10(() => pending.length === 2);
+    targets()[0].click();
+    flushSync();
+    await until10(() => pending.length === 3);
+    const preview = (revision: number, message: string): MovePreview => ({
+      revision,
+      moved: [{ doc: 3, key: 7 }],
+      removed: [],
+      unchanged: [],
+      axioms: [],
+      imports: [],
+      checks: [{ code: "ImportCycle", blocker: false, message }],
+    });
+    pending[2].reply(preview(6, "latest"));
+    await until10(() => document.querySelector(".chk")?.textContent === "latest");
+    // The answer to the first question comes last: it is older and not taken.
+    pending[0].reply(preview(4, "oldest"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(document.querySelector(".chk")?.textContent).toBe("latest");
+    [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Move")?.click();
+    await until10(() => applied.length === 1);
+    expect(applied[0]).toMatchObject({ to: 1, expected: 6 });
+  });
+
+  it("move_dialog_targets_imports_and_summary", async () => {
+    const moved: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "preview_move") {
+        const preview: MovePreview = {
+          revision: 4,
+          moved: [{ doc: 1, key: 7 }],
+          removed: [{ doc: 1, key: 8 }],
+          unchanged: [],
+          axioms: [],
+          imports: [{ from: 1, iri: "http://e/mfg", name: "mfg", cycle: false }],
+          checks: [],
+        };
+        return preview;
+      }
+      if (cmd === "move_axioms") {
+        moved.push(args);
+        return { revision: 5, label: "Move 2 Axioms to mfg-de", effect: true, created: [] };
+      }
+      return null;
+    });
+    const w = workspace();
+    let closed = false;
+    component = mountTest(MoveAxioms, {
+      target: document.body,
+      props: {
+        ws: w,
+        ids: [
+          { doc: 1, key: 7 },
+          { doc: 1, key: 8 },
+        ],
+        onclose: () => (closed = true),
+      },
+    });
+    flushSync();
+    // Only the other editable ontology: not the source, not the read-only one.
+    const targets = [...document.querySelectorAll(".target .ont")].map((e) => e.textContent);
+    expect(targets).toEqual(["mfg-de"]);
+    await until10(() => document.querySelector(".sum")?.textContent === "1 Axiom Moved · 1 Already There, Removed · 1 Import Added");
+    // The import is optional.
+    const check = document.querySelector<HTMLInputElement>('.check input[type="checkbox"]');
+    expect(check?.checked).toBe(true);
+    check?.click();
+    flushSync();
+    expect(document.querySelector(".sum")?.textContent).toBe("1 Axiom Moved · 1 Already There, Removed");
+    [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Move")?.click();
+    await until10(() => closed);
+    expect(moved[0]).toMatchObject({ to: 2, addImports: false });
+  });
+});
+
+describe("files of the Project tool window", () => {
+  it("new_ontology_file_dialog", async () => {
+    const made: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "new_file_formats") {
+        return [
+          { format: "Turtle", name: "Turtle" },
+          { format: "RdfXml", name: "RDF/XML" },
+          { format: "Manchester", name: "Manchester Syntax" },
+        ];
+      }
+      if (cmd === "preview_new_file") {
+        const request = (args as { request: { name: string; format: string } }).request;
+        return {
+          path: `mods/${request.name}.${request.format === "RdfXml" ? "owl" : "ttl"}`,
+          suggested_iri: `http://e/${request.name}`,
+          checks: request.name === "" ? [{ code: "NameMissing", blocker: true, message: "Enter a name" }] : [],
+        };
+      }
+      if (cmd === "new_file") {
+        made.push((args as { request: unknown }).request);
+        return { path: "mods/tools.owl", doc: 7, label: "New Ontology tools.owl" };
+      }
+      if (cmd === "undo_state") return { revision: 4, undo: "New Ontology tools.owl", redo: null, undo_len: 1, redo_len: 0 };
+      return null;
+    });
+    const w = workspace();
+    let closed = false;
+    const NewFile = (await import("./NewFile.svelte")).default;
+    component = mountTest(NewFile, { target: document.body, props: { ws: w, kind: "Ontology", folder: "mods", onclose: () => (closed = true) } });
+    flushSync();
+    input(document.querySelector('input[aria-label="Name"]'), "tools");
+    // The names come from the core.
+    await until10(() => document.querySelectorAll(".fmt").length === 3);
+    expect([...document.querySelectorAll(".fmt")].map((b) => b.textContent)).toEqual(["Turtle", "RDF/XML", "Manchester Syntax"]);
+    [...document.querySelectorAll<HTMLButtonElement>(".fmt")].find((b) => b.textContent === "RDF/XML")?.click();
+    flushSync();
+    await until10(() => document.querySelector(".path .mono")?.textContent === "mods/tools.owl");
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="Ontology IRI"]')?.value).toBe("http://e/tools");
+    const create = [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Create");
+    await until10(() => create?.disabled === false);
+    create?.click();
+    await until10(() => closed);
+    expect(made[0]).toMatchObject({ kind: "Ontology", folder: "mods", name: "tools", format: "RdfXml", ontology_iri: null, set_current: true });
+    expect(w.tabs.some((t) => t.target.type === "ontology" && t.target.doc === 7)).toBe(true);
+  });
+
+  it("new_ontology_preselects_the_format_the_core_lists_first", async () => {
+    const made: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "new_file_formats") return [{ format: "Functional", name: "Functional Syntax" }, { format: "Turtle", name: "Turtle" }];
+      if (cmd === "preview_new_file") return { path: "mods/x.ofn", suggested_iri: "http://e/x", checks: [] };
+      if (cmd === "new_file") made.push((args as { request: unknown }).request);
+      return null;
+    });
+    const NewFile = (await import("./NewFile.svelte")).default;
+    component = mountTest(NewFile, { target: document.body, props: { ws: workspace(), kind: "Ontology", folder: "mods", onclose: () => {} } });
+    flushSync();
+    await until10(() => document.querySelector('.fmt[aria-checked="true"]')?.textContent === "Functional Syntax");
+    input(document.querySelector('input[aria-label="Name"]'), "x");
+    const create = [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Create");
+    await until10(() => create?.disabled === false);
+    create?.click();
+    await until10(() => made.length === 1);
+    expect(made[0]).toMatchObject({ format: "Functional" });
+  });
+
+  it("new_file_waits_for_the_preview_of_its_name", async () => {
+    const made: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "preview_new_file") {
+        const request = (args as { request: { name: string } }).request;
+        const taken = request.name === "taken.md";
+        return {
+          path: `mods/${request.name}`,
+          suggested_iri: null,
+          checks: taken ? [{ code: "Exists", blocker: true, message: "mods/taken.md exists already" }] : [],
+        };
+      }
+      if (cmd === "new_file") made.push((args as { request: unknown }).request);
+      return null;
+    });
+    const NewFile = (await import("./NewFile.svelte")).default;
+    component = mountTest(NewFile, { target: document.body, props: { ws: workspace(), kind: "Text", folder: "mods", onclose: () => {} } });
+    flushSync();
+    const create = () => [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Create");
+    const name = document.querySelector<HTMLInputElement>('input[aria-label="Name"]');
+    input(name, "notes.md");
+    await until10(() => create()?.disabled === false);
+    // A taken name, typed in before its preview: nothing is created with the preview of the name before.
+    input(name, "taken.md");
+    expect(create()?.disabled).toBe(true);
+    create()?.click();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(create()?.disabled).toBe(true);
+    expect(document.querySelector(".chk")?.textContent).toBe("mods/taken.md exists already");
+    expect(made).toEqual([]);
+  });
+
+  it("new_folder_closes_without_error", async () => {
+    for (const kind of ["Folder", "Text", "Catalog"] as const) {
+      mockIPC((cmd) => {
+        if (cmd === "preview_new_file") return { path: "mods/x", suggested_iri: null, checks: [] };
+        if (cmd === "new_file") return { path: "mods/x", doc: null, label: `New ${kind} x` };
+        if (cmd === "undo_state") return { revision: 4, undo: `New ${kind} x`, redo: null, undo_len: 1, redo_len: 0 };
+        if (cmd === "read_file") return { path: "mods/x", text: "", hash: "h" };
+        return null;
+      });
+      const w = workspace();
+      const errors: unknown[] = [];
+      w.report = (err) => void errors.push(err);
+      const request = w.dialog.replace({ type: "newFile", value: { kind, folder: "mods" } });
+      const NewFile = (await import("./NewFile.svelte")).default;
+      component = mountTest(NewFile, {
+        target: document.body,
+        props: {
+          ws: w,
+          get kind() {
+            if (w.dialog.current !== request) throw new Error("read after close");
+            return request.value.kind;
+          },
+          get folder() {
+            if (w.dialog.current !== request) throw new Error("read after close");
+            return request.value.folder;
+          },
+          onclose: () => {
+            w.dialog.close(request);
+            const shown = component;
+            component = null;
+            if (shown) void unmountTest(shown);
+          },
+        },
+      });
+      flushSync();
+      input(document.querySelector('input[aria-label="Name"]'), "x");
+      const create = [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Create");
+      await until10(() => create?.disabled === false);
+      create?.click();
+      await until10(() => w.dialog.current === null && w.undoState !== null);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(errors).toEqual([]);
+      w.stop();
+      clearMocks();
+      document.body.innerHTML = "";
+    }
+  });
+
+  it("delete_files_dialog_names_consequences", async () => {
+    const deleted: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "preview_delete_files")
+        return {
+          revision: 4,
+          files: [{ path: "mfg.ttl", kind: "Ontology", notes: ["mfg-de.ttl imports it (http://e/mfg); the import will be resolved anew."] }],
+          checks: [],
+          trash: true,
+        };
+      if (cmd === "delete_files") {
+        deleted.push((args as { paths: string[] }).paths);
+        return "Delete mfg.ttl";
+      }
+      if (cmd === "undo_state") return { revision: 4, undo: "Delete mfg.ttl", redo: null, undo_len: 1, redo_len: 0 };
+      return null;
+    });
+    const w = workspace();
+    let closed = false;
+    const DeleteFiles = (await import("./DeleteFiles.svelte")).default;
+    component = mountTest(DeleteFiles, { target: document.body, props: { ws: w, paths: ["mfg.ttl"], onclose: () => (closed = true) } });
+    await until10(() => document.querySelector(".notes li") !== null);
+    expect(document.querySelector(".notes li")?.textContent).toContain("mfg-de.ttl imports it");
+    expect(document.querySelector(".df")?.textContent).toContain("Moves it to the trash");
+    [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Delete")?.click();
+    await until10(() => closed);
+    expect(deleted).toEqual([["mfg.ttl"]]);
+    expect(w.undoState?.undo).toBe("Delete mfg.ttl");
+  });
+});

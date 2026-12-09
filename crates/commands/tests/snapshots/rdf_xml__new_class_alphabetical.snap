@@ -1,0 +1,11 @@
+---
+source: crates/commands/tests/rdf_xml.rs
+expression: changed
+---
+@@ line 33
++     <!-- http://example.org/o#B -->
++ 
++     <owl:Class rdf:about="http://example.org/o#B"/>
++ 
++ 
++

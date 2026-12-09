@@ -1,0 +1,58 @@
+/* The marks of problems in the text: error and warning wavy, weak warning dashed,
+   information not at all. Shared by the views and the source editor. */
+.sq-error,
+.sq-warning,
+.sq-weak {
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  text-decoration-skip-ink: none;
+}
+.sq-error {
+  text-decoration-style: wavy;
+  text-decoration-color: var(--squiggle-error);
+}
+.sq-warning {
+  text-decoration-style: wavy;
+  text-decoration-color: var(--squiggle-warning);
+}
+.sq-weak {
+  text-decoration-style: dashed;
+  text-decoration-color: var(--squiggle-weak);
+}
+/* A deprecated entity is struck through as well: one plain line in the text color, not a second
+   squiggle. */
+.sq-depr {
+  position: relative;
+}
+.sq-depr::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 55%;
+  border-top: 1px solid var(--text);
+  pointer-events: none;
+}
+/* A mark of a whole row lies on the row's block; the text of the row is in a field (`.fbw`, an inline block), which
+   a text decoration does not reach by itself: it is drawn on the field again. */
+.sq-error .fbw,
+.sq-warning .fbw,
+.sq-weak .fbw {
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  text-decoration-skip-ink: none;
+}
+.sq-error .fbw {
+  text-decoration-style: wavy;
+  text-decoration-color: var(--squiggle-error);
+}
+.sq-warning .fbw {
+  text-decoration-style: wavy;
+  text-decoration-color: var(--squiggle-warning);
+}
+.sq-weak .fbw {
+  text-decoration-style: dashed;
+  text-decoration-color: var(--squiggle-weak);
+}

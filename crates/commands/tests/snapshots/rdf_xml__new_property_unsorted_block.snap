@@ -1,0 +1,6 @@
+---
+source: crates/commands/tests/rdf_xml.rs
+expression: changed
+---
+@@ line 44
++         <rdfs:subClassOf rdf:resource="http://example.org/o#A"/>

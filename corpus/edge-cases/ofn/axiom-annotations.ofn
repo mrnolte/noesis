@@ -1,0 +1,25 @@
+# Edge case: axiom annotations in functional-style syntax, nested annotations on annotations,
+# annotated ontology annotations and an annotated general class axiom.
+Prefix(:=<http://example.org/noesis/edge-cases/ofn/axiom-annotations#>)
+Prefix(dcterms:=<http://purl.org/dc/terms/>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+
+Ontology(<http://example.org/noesis/edge-cases/ofn/axiom-annotations>
+<http://example.org/noesis/edge-cases/ofn/axiom-annotations/1.0>
+Annotation(Annotation(dcterms:created "2026-10-15"^^xsd:date) rdfs:comment "Ontology annotation with its own annotation."@en)
+
+Declaration(Class(:Asset))
+Declaration(Class(:Machine))
+Declaration(Class(:Sensor))
+Declaration(Class(:MonitoredAsset))
+Declaration(ObjectProperty(:hasPart))
+Declaration(AnnotationProperty(dcterms:created))
+Declaration(AnnotationProperty(dcterms:creator))
+
+SubClassOf(Annotation(rdfs:comment "Every machine is an asset."@en) Annotation(dcterms:creator <https://example.org/people/a>) :Machine :Asset)
+AnnotationAssertion(Annotation(Annotation(dcterms:created "2025-06-12"^^xsd:date) rdfs:comment "Preferred term."@en) rdfs:label :Machine "machine"@en)
+SubClassOf(Annotation(rdfs:comment "General class axiom with an annotation."@en) ObjectIntersectionOf(:Asset ObjectSomeValuesFrom(:hasPart :Sensor)) :MonitoredAsset)
+DisjointClasses(Annotation(rdfs:comment "Machines are not sensors."@en) :Machine :Sensor)
+)

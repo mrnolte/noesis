@@ -1,0 +1,194 @@
+// The tables of a view: Usages, Imports, Indirect and
+// Prefixes. Every row of a table is a grid of its own in the virtual list, so the columns are fixed per table: each
+// has a least width and a share of the rest. How a table wider than the view shows is a choice per window
+// (`WideTables`): each table scrolls sideways on its own, with one offset for all its rows; cells wrap and the table
+// takes the view's width; or the whole list gets the width of the widest table and scrolls as a whole. A column the
+// user dragged has that width (`Widths`).
+
+import type { WideTables } from "../api/bindings";
+import { offsetOf, thumbOf } from "../scroll/thumb";
+
+/** A column of a table. */
+export interface Column {
+  /** The title in the header row; empty for the status and action columns. */
+  title: string;
+  /** The least width, in px. */
+  min: number;
+  /** The share of the room left over; 0 for a column of fixed width. */
+  share: number;
+  /** A number, right-aligned. */
+  num?: boolean;
+}
+
+/** The status column at the left (Loaded, Not Loaded, a stale row): inside the indent of the rows. */
+const STATUS: Column = { title: "", min: 16, share: 0 };
+/** Actions or the lock at the right. */
+const ACTIONS: Column = { title: "", min: 70, share: 0 };
+/** The ontology tag. */
+const ONTOLOGY: Column = { title: "Ontology", min: 96, share: 0 };
+
+/** The columns of each table, by the id of its group. */
+export const TABLES: Record<string, Column[]> = {
+  usages: [STATUS, { title: "Edit In", min: 150, share: 1 }, { title: "Axiom", min: 320, share: 2.4 }, ONTOLOGY, ACTIONS],
+  "imports.direct": [
+    STATUS,
+    { title: "Ontology", min: 260, share: 1.5 },
+    { title: "Source", min: 96, share: 0 },
+    { title: "Resolved From", min: 160, share: 1 },
+    { title: "Referenced", min: 80, share: 0, num: true },
+    { title: "", min: 48, share: 0 },
+  ],
+  "imports.indirect": [
+    STATUS,
+    { title: "Ontology", min: 260, share: 1.5 },
+    { title: "Imported Via", min: 160, share: 1 },
+    { title: "Resolved From", min: 160, share: 1 },
+    { title: "Referenced", min: 80, share: 0, num: true },
+    { title: "", min: 48, share: 0 },
+  ],
+  prefixes: [
+    STATUS,
+    { title: "Prefix", min: 110, share: 0 },
+    { title: "Namespace", min: 280, share: 1 },
+    { title: "Usages", min: 64, share: 0, num: true },
+    { title: "", min: 48, share: 0 },
+  ],
+};
+
+/** The widths of columns the user set, in px, by `columnKey`. */
+type Widths = Record<string, number>;
+
+/** The key of column `index` of table `id` in `Widths`. */
+export function columnKey(id: string, index: number): string {
+  return `${id}:${index}`;
+}
+
+/** The narrowest a dragged column gets, in px. */
+export const COLUMN_MIN = 48;
+
+/** The width of column `index` of table `id` the user set, if any. */
+function setWidth(id: string, index: number, widths: Widths): number | undefined {
+  const width = widths[columnKey(id, index)];
+  return typeof width === "number" && width >= COLUMN_MIN ? width : undefined;
+}
+
+/** The room between columns, in px. */
+export const GAP = 10;
+/** The room left of the status column: the status column and a gap end where the rows' content starts. */
+export const LEAD = 5;
+/** The room right of the last column, clear of the overlay scroll bar: `--scroll-guard` in pixels. */
+export const GUARD = 12;
+
+/** Whether the group `id` is a table. */
+export function isTable(id: string): boolean {
+  return id in TABLES;
+}
+
+/** The least width of the rows of table `id` in the modes with one, in px; 0 for no table. */
+export function minWidth(id: string, widths: Widths = {}): number {
+  const columns = TABLES[id];
+  if (!columns) return 0;
+  return LEAD + GUARD + columns.reduce((n, c, i) => n + (setWidth(id, i, widths) ?? c.min), 0) + GAP * (columns.length - 1);
+}
+
+/** The `grid-template-columns` of table `id`: in „Wrap to View Width“ the shared columns may shrink to nothing. A
+ *  column the user set keeps its width. */
+export function gridColumns(id: string, mode: WideTables, widths: Widths = {}): string {
+  return (TABLES[id] ?? [])
+    .map((c, i) => {
+      const set = setWidth(id, i, widths);
+      if (set !== undefined) return `${set}px`;
+      return c.share === 0 ? `${c.min}px` : mode === "Wrap" ? `minmax(0, ${c.share}fr)` : `minmax(${c.min}px, ${c.share}fr)`;
+    })
+    .join(" ");
+}
+
+/** The widest of the tables `ids`: the width of the list in „Scroll Whole View“. */
+export function widest(ids: Iterable<string>, widths: Widths = {}): number {
+  let max = 0;
+  for (const id of ids) max = Math.max(max, minWidth(id, widths));
+  return max;
+}
+
+/** How far table `id` scrolls sideways at most in rows `width` px wide. */
+export function maxOffset(id: string, width: number, widths: Widths = {}): number {
+  return Math.max(0, minWidth(id, widths) - width);
+}
+
+/** The sideways offsets of the tables of one view in „Scroll Each Table“: one value per table, which all its rows
+ *  share, kept in bounds of the width of the rows. */
+export class TableScroll {
+  offsets: Record<string, number> = $state({});
+  /** The width of the rows, in px; 0 until measured. */
+  width = $state(0);
+
+  /** `widths` gives the widths of columns the user set. */
+  constructor(readonly widths: () => Widths = () => ({})) {}
+
+  /** The offset of table `id`. */
+  of(id: string): number {
+    return Math.min(this.offsets[id] ?? 0, maxOffset(id, this.width, this.widths()));
+  }
+
+  /** Scrolls table `id` to `x`, in bounds; whether it moved. */
+  set(id: string, x: number): boolean {
+    const next = Math.round(Math.max(0, Math.min(maxOffset(id, this.width, this.widths()), x)));
+    if (next === this.of(id)) return false;
+    this.offsets[id] = next;
+    return true;
+  }
+
+  /** Scrolls table `id` by `dx`; whether it moved. */
+  by(id: string, dx: number): boolean {
+    return this.set(id, this.of(id) + dx);
+  }
+}
+
+/** The part of the list a table takes: from its header row to its last row, in px from the top of the list. */
+export interface TableSpan {
+  id: string;
+  top: number;
+  bottom: number;
+}
+
+/** The sideways scroll bar of a table, in the content of the list: it spans the table from top to bottom and its rail
+ *  sticks to the bottom of what shows of it, so it scrolls with the content without being placed anew. */
+export interface TableBar {
+  id: string;
+  /** Where the table starts and how high it is, in px of the content. */
+  top: number;
+  height: number;
+  /** The length of the rail: the rows' width, without the end the up and down bar takes. */
+  track: number;
+  /** The thumb. */
+  from: number;
+  size: number;
+}
+
+/** The breadth of a rail: slimmer than the bars of the list. */
+export const RAIL = 8;
+
+/** The bars of the tables `spans` (in px of the content) that are wider than the rows. */
+export function tableBars(spans: TableSpan[], scroll: TableScroll): TableBar[] {
+  const out: TableBar[] = [];
+  const width = scroll.width;
+  const track = width - RAIL;
+  if (track <= 0) return out;
+  for (const span of spans) {
+    const thumb = thumbOf(track, width, minWidth(span.id, scroll.widths()), scroll.of(span.id));
+    if (thumb) out.push({ id: span.id, top: span.top, height: span.bottom - span.top, track, ...thumb });
+  }
+  return out;
+}
+
+/** The offset of table `id` in rows `width` px wide with its thumb at `from` on the rail of `bar`. */
+export function offsetAt(id: string, width: number, bar: { track: number; size: number }, from: number, widths: Widths = {}): number {
+  return offsetOf(bar.track, width, Math.max(width, minWidth(id, widths)), from, bar.size);
+}
+
+/** The sideways move, in px, of a wheel move `by` px over a table: Shift turns the wheel sideways, a touchpad moves
+ *  sideways itself; 0 for an up or down move. */
+export function sideways(by: { x: number; y: number }, shift: boolean): number {
+  if (shift) return by.x !== 0 ? by.x : by.y;
+  return Math.abs(by.x) > Math.abs(by.y) ? by.x : 0;
+}

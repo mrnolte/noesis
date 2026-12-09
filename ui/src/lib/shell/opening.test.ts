@@ -1,0 +1,261 @@
+import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { afterEach, describe, expect, it } from "vitest";
+import type { ErrorCode, ProjectInfo } from "../api/bindings";
+import { Opening } from "./opening.svelte";
+import { Workspace } from "./workspace.svelte";
+import { emitCore, until } from "../../test/helpers";
+
+let ws: Workspace | null = null;
+
+afterEach(async () => {
+  ws?.stop();
+  ws = null;
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  clearMocks();
+});
+
+function project(root: string): ProjectInfo {
+  return { revision: 4, root, documents: [{ id: 0, path: `${root}/o.ttl`, key: `o.ttl`, name: "", format: "Turtle", origin: { type: "Project" } }], current: 0, name: root.split("/").pop() ?? root, has_settings: true };
+}
+
+function error(code: ErrorCode, message: string = code) {
+  return { code, message, rejection: null, field: null, unsaved: null };
+}
+
+type Answer = (args: Record<string, unknown>) => unknown;
+
+/** Mocks the bridge: `answers` by command, every call recorded in `calls`. */
+function bridge(answers: Record<string, Answer> = {}) {
+  const calls: [string, unknown][] = [];
+  mockWindows("main");
+  mockIPC((cmd, args) => {
+    calls.push([cmd, args]);
+    const answer = answers[cmd];
+    if (answer) return answer((args ?? {}) as Record<string, unknown>);
+    if (cmd === "undo_state") return { revision: 4, undo: null, redo: null, undo_len: 0, redo_len: 0 };
+    // The windows of the project agree to close it.
+    if (cmd === "request_close") return true;
+    return null;
+  });
+  return calls;
+}
+
+function names(calls: [string, unknown][]) {
+  return calls.map(([cmd]) => cmd).filter((cmd) => cmd !== "undo_state" && cmd !== "shows_project");
+}
+
+/** A window that shows the project in /a. */
+function withProject(): Workspace {
+  const w = new Workspace();
+  w.project = project("/a");
+  return w;
+}
+
+describe("opening", () => {
+  it("opening_a_project_asks_the_core_whether_it_is_open", async () => {
+    // On a file system with case, /A is another project than the open /a; /a/./ is the same place.
+    const calls = bridge({ shows_project: (a) => a.path === "/a/./" });
+    ws = withProject();
+    const opening = new Opening(ws);
+    await opening.pick("/A");
+    expect(opening.question?.path).toBe("/A");
+    opening.answer("cancel");
+    await opening.pick("/a/./");
+    expect(opening.question).toBeNull();
+    expect(calls.filter(([cmd]) => cmd === "shows_project").map(([, args]) => args)).toEqual([{ path: "/A" }, { path: "/a/./" }]);
+  });
+
+  it("open_asks_this_or_new_window_when_project_open", async () => {
+    const calls = bridge();
+    ws = withProject();
+    const opening = new Opening(ws);
+    await opening.pick("/b");
+    expect(opening.question?.path).toBe("/b");
+    expect(opening.question?.name).toBe("b");
+    expect(names(calls)).toEqual([]);
+    opening.answer("cancel");
+    expect(opening.question).toBeNull();
+    expect(names(calls)).toEqual([]);
+  });
+
+  it("this_window_replaces_current", async () => {
+    const calls = bridge({ open_project: () => project("/b") });
+    ws = withProject();
+    const opening = new Opening(ws);
+    await opening.pick("/b");
+    await opening.answer("this");
+    await until(() => ws?.project?.root === "/b");
+    expect(calls).toContainEqual(["open_project", { path: "/b", replace: true, discardUnsaved: true, languages: ["en-US", "en"] }]);
+    expect(names(calls)).not.toContain("close_project_window");
+  });
+
+  it("this_window_looks_like_a_new_window_at_once", async () => {
+    // The core takes long to open /b; it closes /a first and says so.
+    let finish: (info: ProjectInfo) => void = () => {};
+    mockWindows("main");
+    const looks: (string | null)[] = [];
+    mockIPC(
+      (cmd) => {
+        if (cmd === "request_close") return true;
+        if (cmd === "open_project") return new Promise<ProjectInfo>((resolve) => (finish = resolve));
+        if (cmd === "undo_state") return { revision: 6, undo: null, redo: null, undo_len: 0, redo_len: 0 };
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    ws = withProject();
+    ws.listen();
+    ws.saved = { before: async (path) => void looks.push(path), after: async () => false };
+    ws.openTab({ type: "ontology", doc: 0 });
+    const opened = ws.open("/b", true);
+    await until(() => ws?.openingPath === "/b");
+    expect(ws.project?.root).toBe("/a");
+    await emitCore("ModelChanged", {
+      revision: 5,
+      label: "Close a",
+      changed_docs: [],
+      changed_iris: [],
+      headers: [],
+      prefixes: [],
+      texts: [],
+      saved: [],
+      current_ontology: false,
+      current: null,
+      documents_added: [],
+      documents_removed: [0],
+      documents_moved: [],
+      undo_forgotten: [],
+      axioms: { added: [], removed: [], replaced: [] },
+      rerender: false,
+      input: null,
+    });
+    // Nothing of /a is left while /b opens; the kept layout of /b shows.
+    await until(() => ws?.project === null);
+    expect(ws.tabs).toEqual([]);
+    expect(ws.opening).toBe(true);
+    expect(looks).toEqual([null]);
+    finish({ ...project("/b"), revision: 6 });
+    await opened;
+    expect(ws.project?.root).toBe("/b");
+    expect(ws.openingPath).toBeNull();
+  });
+
+  it("new_window_leaves_window_unchanged", async () => {
+    const calls = bridge({ open_in_new_window: () => "project-1" });
+    ws = withProject();
+    const opening = new Opening(ws);
+    await opening.pick("/b");
+    await opening.answer("new");
+    expect(calls).toContainEqual(["open_in_new_window", { path: "/b" }]);
+    expect(names(calls)).not.toContain("open_project");
+    expect(ws.project?.root).toBe("/a");
+  });
+
+  it("project_shown_elsewhere_only_focuses", async () => {
+    const calls = bridge({ open_project: () => null, shows_project: (a) => a.path === "/a/" });
+    ws = withProject();
+    const opening = new Opening(ws);
+    // The window's own project: nothing to ask, nothing to open.
+    await opening.pick("/a/");
+    expect(opening.question).toBeNull();
+    expect(names(calls)).toEqual([]);
+    // Another window shows it: that one came to the front, this one stays as it was.
+    await opening.pick("/c");
+    await opening.answer("this");
+    expect(ws.project?.root).toBe("/a");
+    expect(names(calls)).toEqual(["request_close", "open_project"]);
+  });
+
+  it("choose_opens_the_native_dialog", async () => {
+    let chosen: string | null = null;
+    const calls = bridge({ choose_project: () => chosen });
+    ws = withProject();
+    const opening = new Opening(ws);
+    await opening.choose();
+    expect(opening.question).toBeNull();
+    chosen = "/b/o.ttl";
+    await opening.choose();
+    expect(opening.question?.name).toBe("o.ttl");
+    expect(names(calls)).toEqual(["choose_project", "choose_project"]);
+  });
+
+  it("cancel_from_welcome_shows_welcome", async () => {
+    const calls = bridge({
+      open_project: () => {
+        throw error("Cancelled");
+      },
+    });
+    ws = new Workspace();
+    const opening = new Opening(ws);
+    await opening.start({ path: "/b", data_view_bench: false, origin: "Welcome" });
+    await until(() => names(calls).includes("close_project_window"));
+    expect(calls).toContainEqual(["close_project_window", { welcome: "Always", error: null }]);
+  });
+
+  it("cancel_after_this_window_shows_welcome", async () => {
+    const calls = bridge({
+      open_project: () => {
+        throw error("Cancelled");
+      },
+    });
+    ws = withProject();
+    const opening = new Opening(ws);
+    await opening.pick("/b");
+    await opening.answer("this");
+    await until(() => names(calls).includes("close_project_window"));
+    expect(calls).toContainEqual(["close_project_window", { welcome: "Always", error: null }]);
+  });
+
+  it("cancel_in_new_window_closes_it", async () => {
+    const calls = bridge({
+      open_project: () => {
+        throw error("Cancelled");
+      },
+    });
+    ws = new Workspace();
+    const opening = new Opening(ws);
+    await opening.start({ path: "/b", data_view_bench: false, origin: "NewWindow" });
+    await until(() => names(calls).includes("close_project_window"));
+    expect(calls).toContainEqual(["close_project_window", { welcome: "Never", error: null }]);
+  });
+
+  it("cancel_button_cancels_the_opening", async () => {
+    const calls = bridge({ close_project: () => 5 });
+    ws = new Workspace();
+    const opening = new Opening(ws);
+    await opening.cancel();
+    expect(calls).toContainEqual(["close_project", { discardUnsaved: true }]);
+  });
+
+  it("failed_opening_shows_welcome_with_the_error", async () => {
+    const calls = bridge({
+      open_project: () => {
+        throw error("Io", "/b: access denied");
+      },
+    });
+    ws = new Workspace();
+    const opening = new Opening(ws);
+    await opening.start({ path: "/b", data_view_bench: false, origin: "CommandLine" });
+    await until(() => names(calls).includes("close_project_window"));
+    expect(calls).toContainEqual(["close_project_window", { welcome: "Always", error: "/b: access denied" }]);
+  });
+
+  it("close_project_shows_the_welcome_window", async () => {
+    const calls = bridge({ close_project: () => 9 });
+    ws = withProject();
+    const opening = new Opening(ws);
+    await opening.closeProject();
+    expect(names(calls)).toEqual(["request_close", "close_project", "close_project_window"]);
+    expect(calls).toContainEqual(["close_project_window", { welcome: "Always", error: null }]);
+  });
+
+  it("close_project_refused_keeps_the_window", async () => {
+    // „Cancel“ in a window of the project.
+    const calls = bridge({ request_close: () => false });
+    ws = withProject();
+    const opening = new Opening(ws);
+    await opening.closeProject();
+    expect(names(calls)).toEqual(["request_close"]);
+    expect(ws.project?.root).toBe("/a");
+  });
+});

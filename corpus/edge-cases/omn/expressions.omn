@@ -1,0 +1,111 @@
+# Edge case: every class expression and data range of Manchester syntax, nested several levels deep,
+# plus misc frames (EquivalentClasses, DisjointClasses, SameIndividual, DifferentIndividuals).
+# Stays within OWL 2 DL: cardinalities and Self only use the simple property :hasDirectPart.
+Prefix: : <http://example.org/noesis/edge-cases/omn/expressions#>
+Prefix: owl: <http://www.w3.org/2002/07/owl#>
+Prefix: rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+Prefix: xsd: <http://www.w3.org/2001/XMLSchema#>
+
+Ontology: <http://example.org/noesis/edge-cases/omn/expressions>
+
+Datatype: :Percentage
+    EquivalentTo:
+        xsd:decimal[>= 0.0, <= 100.0]
+
+ObjectProperty: :hasPart
+    Characteristics:
+        Transitive
+    InverseOf:
+        :partOf
+
+ObjectProperty: :hasDirectPart
+    SubPropertyOf:
+        :hasPart
+
+ObjectProperty: :partOf
+
+ObjectProperty: :locatedIn
+
+ObjectProperty: :hasLocation
+    SubPropertyChain:
+        :partOf o :locatedIn
+
+ObjectProperty: :hasNeighbour
+    Characteristics:
+        Symmetric
+
+DataProperty: :serialNumber
+    Characteristics:
+        Functional
+    Range:
+        xsd:string
+
+DataProperty: :load
+    Range:
+        :Percentage
+
+DataProperty: :age
+    Range:
+        xsd:integer[>= 0, < 150]
+
+Class: :Device
+    HasKey:
+        :serialNumber
+
+Class: :Equipment
+
+Class: :Wheel
+
+Class: :Axle
+
+Class: :Hall
+
+Class: :Vehicle
+    SubClassOf:
+        :Device
+         and (:hasPart some (:Axle and (:hasDirectPart min 2 :Wheel)))
+         and (:hasPart only (:Axle or :Wheel or (not (:Vehicle))))
+         and (inverse (:partOf) some :Axle)
+         and (:hasDirectPart max 8 :Wheel)
+         and (:hasDirectPart exactly 1 (:Device that :locatedIn value :hall_A))
+         and (:age some xsd:integer[> 0])
+         and (:load only (:Percentage or {"0.0"^^xsd:decimal}))
+
+Class: :Coupled
+    EquivalentTo:
+        :hasNeighbour Self
+
+Class: :Colour
+    EquivalentTo:
+        {:red , :green , :blue}
+
+Individual: :hall_A
+    Types:
+        :Hall
+
+Individual: :red
+
+Individual: :green
+
+Individual: :blue
+
+Individual: :rot
+
+Individual: :car_1
+    Types:
+        :Vehicle
+    Facts:
+        :serialNumber "C-1",
+        not :hasNeighbour :car_1
+
+EquivalentClasses:
+    :Device, :Equipment
+
+DisjointClasses:
+    :Wheel, :Axle, :Hall
+
+SameIndividual:
+    :red, :rot
+
+DifferentIndividuals:
+    :red, :green, :blue

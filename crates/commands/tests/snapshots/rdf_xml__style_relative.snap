@@ -1,0 +1,12 @@
+---
+source: crates/commands/tests/rdf_xml.rs
+expression: changed
+---
+@@ line 9
++   <owl:Class rdf:about="#B">
++     <rdfs:subClassOf>
++       <owl:Class>
++         <owl:complementOf rdf:resource="#A"/>
++       </owl:Class>
++     </rdfs:subClassOf>
++   </owl:Class>

@@ -1,0 +1,25 @@
+---
+source: crates/api/src/literal.rs
+expression: outline(&blocks(value))
+---
+h1 +0 Title
+p +1 Some **bold** and *it*.
+list 1
+  item
+    p +1 one
+    list •
+      item
+        p +0 a
+      item
+        p +0 b
+    p +1 more of one
+  item
+    p +0 two
+quote
+  p +1 quoted
+  list •
+    item
+      p +0 in a quote
+code ttl +2 :A a owl:Class .
+rule +2
+h2 +1 Sub

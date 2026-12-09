@@ -1,0 +1,192 @@
+<!--
+  Quick-fix preview and input dialogs. Apply refetches the plan; changed rows require another acceptance.
+-->
+<script lang="ts">
+  import { onMount, untrack } from "svelte";
+  import { commands, type QuickFixPreview } from "../api/bindings";
+  import { call } from "../api/core";
+  import Dialog from "../shell/Dialog.svelte";
+  import { DialogAction, type QuickfixRequest } from "../shell/dialogs.svelte";
+  import Tokens from "../row/Tokens.svelte";
+  import { openFile } from "../popup/links";
+  import type { Workspace } from "../shell/workspace.svelte";
+
+  let { ws, request, onclose }: { ws: Workspace; request: QuickfixRequest; onclose: () => void } = $props();
+  const session = untrack(() => ws.session);
+  const action = new DialogAction();
+  const dialog = $derived(request.value);
+  let text = $state(untrack(() => request.type === "quickfixInput" ? request.value.initial : ""));
+  let field: HTMLInputElement | undefined = $state();
+
+  onMount(() => field?.focus());
+  let refreshed = $state<QuickFixPreview | null>(null);
+
+  const preview = $derived(dialog.type === "preview" ? (refreshed ?? dialog.preview) : null);
+  const current = () => session.alive && ws.dialog.current === request;
+
+  function report(error: unknown) {
+    if (current()) ws.report(error);
+  }
+
+  function apply() {
+    const asked = dialog;
+    const shown = preview;
+    if (asked.type !== "preview" || shown === null || !current()) return;
+    void action.run(async () => {
+      const fresh = await asked.refetch();
+      if (!current()) return;
+      const contents = (plan: QuickFixPreview) => JSON.stringify([plan.added, plan.removed, plan.other, plan.files]);
+      if (contents(fresh) !== contents(shown)) {
+        refreshed = fresh;
+        return;
+      }
+      asked.resolve(fresh);
+    }, report);
+  }
+
+  async function browse() {
+    if (dialog.type !== "input" || !current()) return;
+    try {
+      const chosen = await call(commands.chooseFile(dialog.prompt));
+      if (chosen !== null && current()) text = chosen;
+    } catch (error) {
+      report(error);
+    }
+  }
+
+  function submit() {
+    const value = text.trim();
+    const asked = dialog;
+    if (asked.type !== "input" || value === "" || !current()) return;
+    void action.run(async () => asked.resolve(value), report);
+  }
+</script>
+
+{#if dialog.type === "preview" && preview}
+  <Dialog onsubmit={apply} busy={action.busy} title={dialog.title} {onclose}>
+    <div class="qp">
+      {#if refreshed}<div class="note">The Project Changed; This Is What the Fix Does Now.</div>{/if}
+      {#each preview.removed as tokens, i (i)}
+        <div class="line rm"><span class="sign">−</span><Tokens {tokens} /></div>
+      {/each}
+      {#each preview.added as tokens, i (i)}
+        <div class="line ad"><span class="sign">+</span><Tokens {tokens} /></div>
+      {/each}
+      {#if preview.other.length > 0}
+        <ul class="other">
+          {#each preview.other as line, i (i)}<li>{line}</li>{/each}
+        </ul>
+      {/if}
+      {#if preview.removed.length === 0 && preview.added.length === 0 && preview.other.length === 0}
+        <div class="note">No Axioms Change.</div>
+      {/if}
+      {#if preview.files.length > 0}
+        <div class="files">
+          {#each preview.files as file (file)}
+            <button type="button" class="file" onclick={() => openFile(ws, file)}>{file}</button>
+          {/each}
+        </div>
+      {/if}
+    </div>
+    {#snippet footer()}
+      <button type="button" class="btn" onclick={onclose}>Cancel</button>
+      <button type="button" class="btn pri" disabled={action.busy} onclick={apply}>Apply</button>
+    {/snippet}
+  </Dialog>
+{:else if dialog.type === "input"}
+  <Dialog onsubmit={submit} busy={action.busy} submitReady={text.trim() !== ""} title={dialog.title} {onclose}>
+    <div class="qi">
+      <label for="fix-input">{dialog.prompt}</label>
+      <div class="row">
+        <input id="fix-input" class="in lg" type="text" bind:this={field} bind:value={text} spellcheck="false" />
+        {#if dialog.kind === "FilePath"}<button type="button" class="btn" onclick={() => void browse()}>Browse…</button>{/if}
+      </div>
+    </div>
+    {#snippet footer()}
+      <button type="button" class="btn" onclick={onclose}>Cancel</button>
+      <button type="button" class="btn pri" disabled={action.busy || text.trim() === ""} onclick={submit}>OK</button>
+    {/snippet}
+  </Dialog>
+{/if}
+
+<style>
+  .qp {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 360px;
+    max-width: 640px;
+    font-size: var(--size-mono);
+  }
+  .line {
+    display: flex;
+    gap: 8px;
+    padding: 2px 8px;
+    border-radius: var(--radius-control);
+    font-family: var(--font-mono);
+  }
+  .rm {
+    background: color-mix(in srgb, var(--diff-removed) 26%, transparent);
+    box-shadow: inset 3px 0 0 var(--diff-removed);
+  }
+  .ad {
+    background: color-mix(in srgb, var(--diff-added) 28%, transparent);
+    box-shadow: inset 3px 0 0 var(--diff-added);
+  }
+  .sign {
+    flex: none;
+    width: 1ch;
+    font-weight: 700;
+  }
+  .rm .sign {
+    color: var(--diff-removed);
+  }
+  .ad .sign {
+    color: var(--diff-added);
+  }
+  .other {
+    margin: 4px 0 0;
+    padding-left: 18px;
+    color: var(--text-soft);
+  }
+  .note {
+    color: var(--text-muted);
+  }
+  .files {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-top: 6px;
+  }
+  .file {
+    align-self: flex-start;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-family: var(--font-mono);
+    font-size: var(--size-small);
+    color: var(--link);
+    cursor: pointer;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  .file:hover {
+    text-decoration: underline;
+  }
+  .qi {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 420px;
+  }
+  .qi .row {
+    display: flex;
+    gap: 6px;
+  }
+  .qi .in {
+    flex: 1;
+    min-width: 0;
+    font-family: var(--font-mono);
+  }
+</style>

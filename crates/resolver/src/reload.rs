@@ -1,0 +1,280 @@
+//! Reloading a project after its files changed.
+//!
+//! The loader starts with the documents loaded before, unchanged. Only the files that changed are read again, new
+//! project files and files that failed before are read, and catalogs are read again; then every import is resolved
+//! anew, which costs no parse. Ontologies an import now reaches are loaded, those nothing reaches any more go. A
+//! file whose bytes are as before is not read again; a deleted file and a new one with its bytes are a
+//! move. A file loaded before that fails to read again keeps its document and is reported.
+
+use std::collections::{BTreeSet, HashMap};
+use std::fs;
+use std::sync::Arc;
+
+use camino::{Utf8Path, Utf8PathBuf};
+use model::{ContentHash, Editable, ParsedOntology};
+use tasks::TaskGroup;
+
+use crate::catalogs::CatalogFile;
+use crate::path::{absolute, is_catalog, project_files};
+use crate::problem::Problem;
+use crate::project::{
+    Before, Import, LoadedDocument, Loader, OpenError, Origin, ProjectOptions, Resolution, State,
+    editable, loaded_document, setup, sort_documents, sort_problems,
+};
+
+/// A document loaded before.
+#[derive(Clone, Debug)]
+pub struct Known {
+    /// Its file.
+    pub path: Utf8PathBuf,
+    /// Where it comes from.
+    pub origin: Origin,
+    /// Its ontology id, imports and declarations (other components may be left out), and the state of its file:
+    /// what resolving imports and reading the files that import it need.
+    pub parsed: Arc<ParsedOntology>,
+}
+
+/// What was loaded before: the starting point of [`reload`].
+#[derive(Clone, Debug)]
+pub struct Previous {
+    /// The project folder.
+    pub root: Utf8PathBuf,
+    /// Whether the project is a single file: new files in the folder do not join it.
+    pub single_file: bool,
+    /// The documents loaded.
+    pub known: Vec<Known>,
+    /// How the imports resolved; web imports are not fetched again.
+    pub imports: Vec<Import>,
+    /// The catalogs read.
+    pub catalogs: Vec<Utf8PathBuf>,
+    /// The project files that failed to load: they are tried again.
+    pub failed: Vec<Utf8PathBuf>,
+    /// Files of documents read again even if their bytes are as before: their unsaved changes are discarded
+    /// (the user took the external changes).
+    pub reread: BTreeSet<Utf8PathBuf>,
+    /// Files of documents kept as they are although they changed: documents with unsaved changes. Their
+    /// imports resolve as before.
+    pub keep: BTreeSet<Utf8PathBuf>,
+}
+
+/// A file renamed with its bytes kept, or one whose role changed where it is: the document stays, with the place and
+/// role of its path now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Moved {
+    /// The file before.
+    pub from: Utf8PathBuf,
+    /// The file now.
+    pub to: Utf8PathBuf,
+    /// Where it comes from now: a file moved into the project folder is a project file, one moved out of it is
+    /// external.
+    pub origin: Origin,
+    /// Whether it may be changed now, by its origin and file.
+    pub editable: Editable,
+}
+
+/// What reloading found.
+#[derive(Debug, Default)]
+pub struct Reload {
+    /// Documents loaded before whose files changed, read again; sorted like [`Project::documents`](crate::Project).
+    pub changed: Vec<LoadedDocument>,
+    /// New documents: new project files, files that loaded now, newly imported ontologies; sorted the same way.
+    pub added: Vec<LoadedDocument>,
+    /// Files of documents loaded before that are gone or that nothing imports any more, sorted.
+    pub removed: Vec<Utf8PathBuf>,
+    /// Files renamed with their bytes kept, and files whose role changed in place (`from` is `to`), sorted.
+    pub moved: Vec<Moved>,
+    /// Every import of every loaded document and how it resolved, as after opening.
+    pub imports: Vec<Import>,
+    /// What went wrong, as after opening.
+    pub problems: Vec<Problem>,
+    /// The catalogs read.
+    pub catalogs: Vec<CatalogFile>,
+}
+
+/// Reloads the project `previous` after the files or folders `changed` changed (created, written, deleted,
+/// renamed), with the file tasks as children of `group`. Call it outside the I/O pool: it waits for them there.
+pub fn reload(
+    previous: Previous,
+    changed: &BTreeSet<Utf8PathBuf>,
+    options: &ProjectOptions,
+    group: &TaskGroup,
+) -> Result<Reload, OpenError> {
+    group.checkpoint().map_err(|_| OpenError::Cancelled)?;
+    let root = previous.root;
+    let changed: BTreeSet<Utf8PathBuf> = changed
+        .iter()
+        .map(|path| absolute(path).unwrap_or_else(|_| path.clone()))
+        .collect();
+    let (reread, keep) = (previous.reread, previous.keep);
+    let affected = |path: &Utf8Path| {
+        !keep.contains(path)
+            && (reread.contains(path) || changed.iter().any(|c| path.starts_with(c)))
+    };
+    let mut catalog_files: BTreeSet<Utf8PathBuf> = previous.catalogs.into_iter().collect();
+    catalog_files.extend(changed.iter().filter(|path| is_catalog(path)).cloned());
+    let (web, mut loader) = setup(options, root.clone(), &catalog_files)?;
+    loader.single_file = previous.single_file;
+
+    // The documents loaded before: those under a changed path are read again, unless they are gone.
+    let mut gone: Vec<Known> = Vec::new();
+    let mut pending = Vec::new();
+    let mut resolve = Vec::new();
+    let mut moved = Vec::new();
+    for mut known in previous.known {
+        if affected(&known.path) && !known.path.is_file() {
+            gone.push(known);
+            continue;
+        }
+        // The role of a file follows from its place now, not from what it was (an exclusion changed).
+        if !matches!(known.origin, Origin::Web(_)) {
+            let origin = loader.origin_of(&known.path);
+            if origin != known.origin {
+                moved.push(Moved {
+                    from: known.path.clone(),
+                    to: known.path.clone(),
+                    editable: editable(&known.path, &origin),
+                    origin: origin.clone(),
+                });
+                known.origin = origin;
+            }
+        }
+        let read_again = affected(&known.path);
+        let forced = reread.contains(&known.path);
+        let unit = loader.known(known);
+        loader.units[unit].reread = forced;
+        if read_again {
+            pending.push(unit);
+        } else {
+            resolve.push(unit);
+        }
+    }
+
+    // New project files: under a changed path, or failed before.
+    let mut candidates: BTreeSet<Utf8PathBuf> = BTreeSet::new();
+    if !previous.single_file {
+        for path in &changed {
+            if path.is_dir() && path.starts_with(&root) {
+                if let Ok((ontologies, _)) = project_files(path) {
+                    candidates.extend(ontologies);
+                }
+            } else if path.is_file() {
+                candidates.insert(path.clone());
+            }
+        }
+    }
+    candidates.extend(previous.failed.into_iter().filter(|path| path.is_file()));
+    candidates.retain(|path| !loader.by_path.contains_key(path) && loader.admits(path));
+
+    // A gone file whose bytes are in a new one moved there.
+    if !gone.is_empty() {
+        let mut hashes: HashMap<ContentHash, Utf8PathBuf> = HashMap::new();
+        for path in &candidates {
+            if let Ok(bytes) = fs::read(path) {
+                hashes
+                    .entry(ContentHash::of(&bytes))
+                    .or_insert_with(|| path.clone());
+            }
+        }
+        gone.retain(|known| match hashes.remove(&known.parsed.file.hash) {
+            Some(path) => {
+                candidates.remove(&path);
+                let origin = match &known.origin {
+                    Origin::Web(web) => Origin::Web(web.clone()),
+                    _ => loader.origin_of(&path),
+                };
+                moved.push(Moved {
+                    from: known.path.clone(),
+                    editable: editable(&path, &origin),
+                    to: path.clone(),
+                    origin: origin.clone(),
+                });
+                // Its role follows from its new place.
+                let unit = loader.known(Known {
+                    path,
+                    origin,
+                    parsed: Arc::clone(&known.parsed),
+                });
+                if let Some(before) = &mut loader.units[unit].before {
+                    before.path = known.path.clone();
+                }
+                resolve.push(unit);
+                false
+            }
+            None => true,
+        });
+    }
+    for path in candidates {
+        let (unit, new) = loader.unit(path, Origin::Project);
+        if new {
+            pending.push(unit);
+        }
+    }
+
+    // Web imports resolved before are not fetched again: under the address fetched, and under the address a redirect
+    // ended at, which an import added now may name.
+    let Loader {
+        fetched, by_path, ..
+    } = &mut loader;
+    for import in &previous.imports {
+        if let Resolution::Web { file, fetch, .. } = &import.resolution
+            && let Some(&unit) = by_path.get(file)
+        {
+            fetched.insert(fetch.clone(), Ok(unit));
+        }
+    }
+    for import in &previous.imports {
+        if let Resolution::Web { fetch, source, .. } = &import.resolution
+            && let Some(Ok(unit)) = fetched.get(fetch).cloned()
+        {
+            fetched.entry(source.iri.clone()).or_insert(Ok(unit));
+        }
+    }
+
+    loader.close(pending, resolve, &web, group)?;
+    loader.read_rdf(group)?;
+
+    let reached = loader.reached();
+    let (imports, mut problems) = loader.report(&reached);
+    let catalogs = loader.catalogs.files().cloned().collect();
+    let mut out = Reload {
+        imports,
+        catalogs,
+        removed: gone.into_iter().map(|known| known.path).collect(),
+        ..Reload::default()
+    };
+    for (index, unit) in loader.units.into_iter().enumerate() {
+        let reach = reached.contains(&index);
+        match (&unit.before, &unit.state) {
+            (Some(before), _) if !reach => out.removed.push(before.path.clone()),
+            (Some(_), State::Parsed(..)) => out.changed.extend(loaded_document(unit)),
+            (Some(_), _) => {}
+            (None, _) if reach => out.added.extend(loaded_document(unit)),
+            (None, _) => {}
+        }
+    }
+    out.moved = moved
+        .into_iter()
+        .filter(|moved| !out.removed.contains(&moved.from))
+        .collect();
+    sort_documents(&mut out.changed);
+    sort_documents(&mut out.added);
+    out.removed.sort();
+    out.moved.sort_by(|a, b| a.from.cmp(&b.from));
+    sort_problems(&mut problems);
+    out.problems = problems;
+    Ok(out)
+}
+
+impl Loader {
+    /// The unit of the document `known` loaded before, at its path.
+    fn known(&mut self, known: Known) -> usize {
+        let (unit, _) = self.unit(known.path.clone(), known.origin);
+        let u = &mut self.units[unit];
+        u.state = State::Known(Arc::clone(&known.parsed));
+        u.before = Some(Before {
+            path: known.path,
+            parsed: known.parsed,
+        });
+        unit
+    }
+}

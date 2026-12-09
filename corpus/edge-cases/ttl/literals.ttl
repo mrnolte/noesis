@@ -1,0 +1,33 @@
+# Edge case: literal forms - long strings with both quote styles, escaped quotes, numbers in every
+# short form, booleans, typed literals with prefixed and full datatype IRIs, language tag case, empty strings.
+@prefix : <http://example.org/noesis/edge-cases/ttl/literals#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<http://example.org/noesis/edge-cases/ttl/literals> rdf:type owl:Ontology ;
+    owl:versionInfo "1.0" .
+
+:count rdf:type owl:DatatypeProperty .
+:ratio rdf:type owl:DatatypeProperty .
+:active rdf:type owl:DatatypeProperty .
+:measuredAt rdf:type owl:DatatypeProperty .
+:note rdf:type owl:DatatypeProperty .
+
+:Thing rdf:type owl:Class ;
+    rdfs:comment """A long string
+spanning "several" lines, with ""two"" quotes and a trailing quote\"""" ;
+    rdfs:comment '''Single-quote long string with 'quotes' and a """ sequence.'''@en ;
+    rdfs:comment "" ;
+    rdfs:comment "   " ;
+    rdfs:comment "Upper-case language tag"@EN-gb ;
+    rdfs:comment 'Short single-quoted string with a "double" quote'@en .
+
+:sample rdf:type owl:NamedIndividual , :Thing ;
+    :count 42 , -7 , +3 , 0 ;
+    :ratio 3.14 , -.5 , 1.0e3 , 2E-2 , "NaN"^^xsd:double , "INF"^^xsd:float ;
+    :active true , false , "1"^^xsd:boolean ;
+    :measuredAt "2026-10-15T08:30:00+02:00"^^xsd:dateTime ;
+    :note "typed with a full IRI"^^<http://www.w3.org/2001/XMLSchema#string> ,
+          "plain" .

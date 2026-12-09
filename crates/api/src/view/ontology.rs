@@ -1,0 +1,722 @@
+//! The view of one ontology document, as its editor tab shows it: header with figures, imports (direct ones editable,
+//! indirect ones read-only with their import path, cycles marked), prefixes and general class axioms.
+
+use std::collections::{BTreeSet, HashMap};
+
+use camino::Utf8PathBuf;
+use model::frame::is_general_class_axiom;
+use model::{
+    AxiomId, Component, ComponentKind, DocId, Document, EntityKind, Format, Snapshot, Token, tokens,
+};
+use serde::Serialize;
+use specta::Type;
+use syntax::Sources;
+
+use super::derived::{DocDerived, PREDEFINED};
+use super::{
+    DocRef, Field, FieldKind, ImportEdge, Imports, Row, annotation_cell, annotation_field, row,
+    with_annotations,
+};
+use crate::dto::{AxiomIdDto, DocIdDto, RevisionDto};
+use crate::error::ApiError;
+use crate::literal::Literals;
+use crate::project::ProjectState;
+
+/// The view of an ontology document.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct OntologyView {
+    /// The revision it shows.
+    pub revision: RevisionDto,
+    /// Whether a document it reads has no source text yet, which follows after opening: source order,
+    /// stale marks and source lines are missing until a `ModelChanged` names its text.
+    pub partial: bool,
+    /// The document.
+    pub doc: DocRef,
+    /// The format of its file, e.g. „Turtle“.
+    pub format: String,
+    /// Ontology IRI, version IRI, annotations, figures.
+    pub header: OntologyHeader,
+    /// The direct imports; editable with the document.
+    pub imports: Vec<ImportRow>,
+    /// The rest of the import closure, read-only.
+    pub indirect_imports: Vec<IndirectImport>,
+    /// The prefix table, ordered by name; in Turtle and RDF/XML in the order of the text.
+    pub prefixes: Vec<PrefixRow>,
+    /// All general class axioms, in order; in Turtle and RDF/XML in the order of the text.
+    pub general_class_axiom_ids: Vec<AxiomIdDto>,
+    /// The rows of the general class axioms: all of them, or of the first [`FIRST`] if there are more than
+    /// [`LONG`]; the UI asks for the others as they come into sight (`view_rows`).
+    pub general_class_axioms: Vec<Row>,
+    /// The documents the rows and imports refer to.
+    pub documents: Vec<DocRef>,
+    /// How the document came into the project, shown below its IRI: how an import resolved
+    /// to it; `None` if no import leads to it (a file of the project).
+    pub source: Option<ImportSource>,
+    /// For a web cache entry: when it was last checked, in ms since 1970.
+    pub cached_ms: Option<u64>,
+}
+
+/// A section with more rows than this sends the content of its first ones only:
+/// the 43 000 general class axioms of ChEBI were 43 MB.
+pub const LONG: usize = 1000;
+/// How many rows of a long section come with the view.
+pub const FIRST: usize = 100;
+
+/// Rows of a view asked for as they come into sight.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct RowsView {
+    /// The revision they show.
+    pub revision: RevisionDto,
+    /// The rows of the ids asked for that are there, in their order.
+    pub rows: Vec<Row>,
+}
+
+/// The rows of the general class axioms `ids` of `doc`; ids that name none are left out.
+pub(crate) fn general_class_axiom_rows(
+    state: &ProjectState,
+    snapshot: &Snapshot,
+    sources: &Sources,
+    doc: DocId,
+    ids: &[AxiomIdDto],
+) -> Result<Vec<Row>, ApiError> {
+    let document = snapshot
+        .document(doc)
+        .ok_or(ApiError::UnknownDocument(doc))?;
+    let store = document.store();
+    let prefixes = document.prefixes();
+    let closure = Imports::new(state, snapshot, sources).closure(doc);
+    let literals = Literals::new(snapshot, &closure);
+    Ok(ids
+        .iter()
+        .map(|id| AxiomId::from(*id))
+        .filter(|id| id.doc == doc)
+        .filter_map(|id| {
+            let comp = store.get(id.key)?;
+            is_general_class_axiom(&comp.component).then(|| {
+                let shown = tokens::component(comp, prefixes);
+                with_annotations(row(document, sources, id, shown), comp, prefixes, &literals)
+            })
+        })
+        .collect())
+}
+
+/// The header of an ontology.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct OntologyHeader {
+    /// The ontology IRI.
+    pub ontology_iri: Option<String>,
+    /// The version IRI.
+    pub version_iri: Option<String>,
+    /// The ontology annotations; each row shows property and value.
+    pub annotations: Vec<Row>,
+    /// Figures: axioms, logical axioms, entities per kind, size of the import closure.
+    pub metrics: Vec<Metric>,
+}
+
+/// One figure.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct Metric {
+    /// What is counted, e.g. „Classes“.
+    pub name: String,
+    /// How many.
+    pub value: usize,
+}
+
+/// A direct import.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct ImportRow {
+    /// The import component.
+    pub row: Row,
+    /// The imported IRI.
+    pub iri: String,
+    /// The loaded document it resolved to.
+    pub resolved: Option<DocIdDto>,
+    /// How it resolved.
+    pub source: ImportSource,
+    /// What the table shows of the imported document.
+    pub info: ImportInfo,
+}
+
+/// The columns of an import beyond its IRI and source.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct ImportInfo {
+    /// The title of the imported document: `dcterms:title`, `dc:title` or `rdfs:label`, in the language names take;
+    /// `None` without one or while it is not loaded.
+    pub title: Option<String>,
+    /// The file it resolved to, relative to the project folder with `/` (absolute outside it).
+    pub path: Option<String>,
+    /// For a web cache entry: when it was last checked, in ms since 1970.
+    pub cached_ms: Option<u64>,
+    /// Why it did not resolve.
+    pub reason: Option<String>,
+    /// How many entities the imported document declares that this document uses; `None` while it is not loaded.
+    pub referenced: Option<usize>,
+}
+
+/// How an import resolved while loading.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "type")]
+pub enum ImportSource {
+    /// Through a catalog entry.
+    Catalog {
+        /// The file.
+        file: Utf8PathBuf,
+        /// The catalog.
+        catalog: Utf8PathBuf,
+        /// The line of the entry.
+        line: usize,
+    },
+    /// To the project file with this ontology IRI.
+    ProjectFile {
+        /// The file.
+        file: Utf8PathBuf,
+    },
+    /// A `file:` IRI.
+    File {
+        /// The file.
+        file: Utf8PathBuf,
+    },
+    /// From the web, through the cache.
+    Web {
+        /// The file in the cache.
+        file: Utf8PathBuf,
+        /// The IRI after redirects.
+        iri: String,
+    },
+    /// Not resolved; `noesis check` and the problems view say why.
+    Unresolved {
+        /// The catalog with an entry for the IRI whose file does not exist (a wrong mapping);
+        /// `None` if no catalog names the IRI.
+        catalog: Option<Utf8PathBuf>,
+    },
+    /// Added after loading; resolved on the next reload.
+    NotLoaded,
+}
+
+/// An import of the closure that the document does not import itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct IndirectImport {
+    /// The imported IRI.
+    pub iri: String,
+    /// The loaded document it resolved to.
+    pub resolved: Option<DocIdDto>,
+    /// The import path from this document: the IRIs of the imports that lead to it, the last one this import.
+    pub via: Vec<String>,
+    /// Every import path from this document to it, `via` first; at most [`MAX_PATHS`].
+    pub paths: Vec<Vec<String>>,
+    /// The import leads back to a document on its path (an import cycle).
+    pub cycle: bool,
+    /// How it resolved.
+    pub source: ImportSource,
+    /// What the table shows of the imported document.
+    pub info: ImportInfo,
+}
+
+/// How many import paths an indirect import lists at most.
+pub const MAX_PATHS: usize = 16;
+
+/// A prefix declaration.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct PrefixRow {
+    /// The prefix name; `""` is the default prefix.
+    pub name: String,
+    /// The namespace IRI.
+    pub namespace: String,
+    /// How many different IRIs of the document lie in the namespace.
+    pub usages: usize,
+    /// Predefined by the format (Functional and Manchester Syntax) and not set by the document: read-only.
+    pub built_in: bool,
+}
+
+/// The view of document `doc` in `snapshot`.
+pub(crate) fn view_ontology(
+    state: &ProjectState,
+    snapshot: &Snapshot,
+    sources: &Sources,
+    doc: DocId,
+    derived: &DocDerived,
+) -> Result<OntologyView, ApiError> {
+    let document = snapshot
+        .document(doc)
+        .ok_or(ApiError::UnknownDocument(doc))?;
+    let store = document.store();
+    let prefixes = document.prefixes();
+    let imports = Imports::new(state, snapshot, sources);
+    let closure = imports.closure(doc);
+    let literals = Literals::new(snapshot, &closure);
+    let editable = document.editable().is_editable();
+
+    let (ontology_iri, version_iri) = store
+        .ontology_ids()
+        .next()
+        .map(|(_, id)| {
+            (
+                id.iri.as_ref().map(ToString::to_string),
+                id.viri.as_ref().map(ToString::to_string),
+            )
+        })
+        .unwrap_or_default();
+    let mut annotations: Vec<(String, Row)> = store
+        .by_kind(ComponentKind::OntologyAnnotation)
+        .filter_map(|key| match &store.get(key)?.component {
+            Component::OntologyAnnotation(annotation) => {
+                let shown = tokens::annotation(&annotation.0, prefixes);
+                let text = tokens::plain(&shown);
+                let comp = store.get(key)?;
+                let mut row = with_annotations(
+                    row(document, sources, AxiomId { doc, key }, shown),
+                    comp,
+                    prefixes,
+                    &literals,
+                );
+                let cell = annotation_cell(&annotation.0, prefixes, &literals);
+                if editable {
+                    row.fields.extend(annotation_field(&cell));
+                }
+                row.annotation = Some(cell);
+                Some((text, row))
+            }
+            _ => None,
+        })
+        .collect();
+    annotations.sort_by(|a, b| (&a.0, a.1.id).cmp(&(&b.0, b.1.id)));
+    // Turtle and RDF/XML show the text's order; items it does not place keep the order above.
+    let ordered = sources
+        .get(doc)
+        .filter(|source| syntax::keeps_order(source));
+    if let Some(source) = &ordered {
+        annotations.sort_by_cached_key(|(_, row)| {
+            syntax::position(source, AxiomId::from(row.id).key).unwrap_or((usize::MAX, usize::MAX))
+        });
+    }
+    let figures = derived.figures.counts();
+    let entity = |kind: EntityKind| derived.figures.entities(kind);
+    let metrics = [
+        ("Axioms", figures.components),
+        ("Logical Axioms", figures.logical_axioms),
+        ("Classes", entity(EntityKind::Class)),
+        ("Object Properties", entity(EntityKind::ObjectProperty)),
+        ("Data Properties", entity(EntityKind::DataProperty)),
+        (
+            "Annotation Properties",
+            entity(EntityKind::AnnotationProperty),
+        ),
+        ("Individuals", entity(EntityKind::NamedIndividual)),
+        ("Datatypes", entity(EntityKind::Datatype)),
+        ("Imports Closure", closure.len()),
+    ]
+    .into_iter()
+    .map(|(name, value)| Metric {
+        name: name.to_owned(),
+        value,
+    })
+    .collect();
+
+    let edges = imports.of(doc);
+    let direct: Vec<ImportRow> = edges
+        .into_iter()
+        .map(|edge| {
+            let info = import_info(state, snapshot, document, &edge);
+            let shown = vec![Token::Iri {
+                iri: edge.iri.clone(),
+                text: format!("<{}>", edge.iri),
+            }];
+            let mut row = row(document, sources, edge.id, shown);
+            if editable {
+                row.fields.push(Field {
+                    kind: FieldKind::Iri,
+                    text: edge.iri.clone(),
+                });
+            }
+            ImportRow {
+                row,
+                resolved: edge.target.map(DocIdDto::from),
+                source: source(edge.resolution),
+                iri: edge.iri,
+                info,
+            }
+        })
+        .collect();
+    let indirect = indirect_imports(state, snapshot, &imports, doc);
+
+    // In the order of the text, kept along; sorted here only if it is not for this text.
+    let general: Vec<AxiomId> = match (&ordered, &derived.text) {
+        (Some(source), Some(text)) if text.fits(source) => text.ids(doc, &derived.gcas),
+        (Some(source), _) => {
+            let mut general: Vec<AxiomId> = derived.gcas.ids().collect();
+            general.sort_by_cached_key(|id| {
+                syntax::position(source, id.key).unwrap_or((usize::MAX, usize::MAX))
+            });
+            general
+        }
+        (None, _) => derived.gcas.ids().collect(),
+    };
+    let shown = if general.len() > LONG {
+        FIRST
+    } else {
+        general.len()
+    };
+    let general_rows: Vec<Row> = general
+        .iter()
+        .copied()
+        .take(shown)
+        .filter_map(|id| {
+            let comp = store.get(id.key)?;
+            let shown = tokens::component(comp, prefixes);
+            Some(with_annotations(
+                row(document, sources, id, shown),
+                comp,
+                prefixes,
+                &literals,
+            ))
+        })
+        .collect();
+
+    let mut referred: BTreeSet<DocId> = BTreeSet::from([doc]);
+    referred.extend(direct.iter().filter_map(|i| i.resolved.map(DocId::from)));
+    referred.extend(indirect.iter().filter_map(|i| i.resolved.map(DocId::from)));
+    let (doc_from, cached_ms) = doc_source(state, document);
+    Ok(OntologyView {
+        partial: false,
+        source: doc_from,
+        cached_ms,
+        revision: snapshot.revision().into(),
+        doc: DocRef::of(document),
+        format: document.format().name().to_owned(),
+        header: OntologyHeader {
+            ontology_iri,
+            version_iri,
+            annotations: annotations.into_iter().map(|(_, row)| row).collect(),
+            metrics,
+        },
+        imports: direct,
+        indirect_imports: indirect,
+        prefixes: prefix_rows(document, derived, ordered.map(|s| s.as_ref())),
+        general_class_axiom_ids: general.into_iter().map(AxiomIdDto::from).collect(),
+        general_class_axioms: general_rows,
+        documents: referred
+            .into_iter()
+            .filter_map(|doc| snapshot.document(doc).map(|d| DocRef::of(d)))
+            .collect(),
+    })
+}
+
+pub(crate) fn source(resolution: Option<&resolver::Resolution>) -> ImportSource {
+    match resolution {
+        Some(resolver::Resolution::Catalog {
+            file,
+            catalog,
+            line,
+        }) => ImportSource::Catalog {
+            file: file.clone(),
+            catalog: catalog.clone(),
+            line: *line,
+        },
+        Some(resolver::Resolution::ProjectFile { file }) => {
+            ImportSource::ProjectFile { file: file.clone() }
+        }
+        Some(resolver::Resolution::File { file }) => ImportSource::File { file: file.clone() },
+        Some(resolver::Resolution::Web { file, source, .. }) => ImportSource::Web {
+            file: file.clone(),
+            iri: source.iri.clone(),
+        },
+        Some(resolver::Resolution::Unresolved { attempts }) => ImportSource::Unresolved {
+            catalog: attempts.iter().find_map(|a| match a {
+                resolver::Attempt::CatalogTargetMissing { catalog, .. } => Some(catalog.clone()),
+                _ => None,
+            }),
+        },
+        None => ImportSource::NotLoaded,
+    }
+}
+
+/// The imports of the closure of `root` beyond its own, breadth-first: each imported document once, with the
+/// first path that reaches it and all paths (at most [`MAX_PATHS`]); an import back to a document on its path is a
+/// cycle. A document importing itself adds nothing to the closure: its own view shows that import, the closures of
+/// others do not.
+pub(crate) fn indirect_imports(
+    state: &ProjectState,
+    snapshot: &Snapshot,
+    imports: &Imports<'_>,
+    root: DocId,
+) -> Vec<IndirectImport> {
+    let Some(document) = snapshot.document(root) else {
+        return Vec::new();
+    };
+    let mut edges: HashMap<DocId, Vec<(String, Option<DocId>)>> = HashMap::new();
+    let mut of = |doc: DocId| -> Vec<(String, Option<DocId>)> {
+        edges
+            .entry(doc)
+            .or_insert_with(|| {
+                imports
+                    .of(doc)
+                    .into_iter()
+                    .map(|e| (e.iri, e.target))
+                    .collect()
+            })
+            .clone()
+    };
+    let paths = all_paths(&mut of, root);
+    let mut out = Vec::new();
+    let mut listed: BTreeSet<DocId> = BTreeSet::from([root]);
+    let mut unresolved: BTreeSet<String> = BTreeSet::new();
+    // Documents to expand, with the import IRIs and documents on the way from `root`.
+    let mut queue: std::collections::VecDeque<(DocId, Vec<String>, Vec<DocId>)> = imports
+        .of(root)
+        .into_iter()
+        .filter_map(|edge| {
+            let target = edge.target?;
+            Some((target, vec![edge.iri], vec![root, target]))
+        })
+        .collect();
+    for (target, _, _) in &queue {
+        listed.insert(*target);
+    }
+    while let Some((doc, via, path)) = queue.pop_front() {
+        for edge in imports.of(doc) {
+            if edge.target == Some(doc) {
+                continue;
+            }
+            let mut via = via.clone();
+            via.push(edge.iri.clone());
+            match edge.target {
+                Some(target) if path.contains(&target) => out.push(IndirectImport {
+                    info: import_info(state, snapshot, document, &edge),
+                    source: source(edge.resolution),
+                    iri: edge.iri,
+                    resolved: Some(target.into()),
+                    paths: vec![via.clone()],
+                    via,
+                    cycle: true,
+                }),
+                Some(target) => {
+                    if listed.insert(target) {
+                        let mut all = paths.get(&target).cloned().unwrap_or_default();
+                        all.retain(|p| *p != via);
+                        all.insert(0, via.clone());
+                        all.truncate(MAX_PATHS);
+                        out.push(IndirectImport {
+                            info: import_info(state, snapshot, document, &edge),
+                            source: source(edge.resolution),
+                            iri: edge.iri,
+                            resolved: Some(target.into()),
+                            via: via.clone(),
+                            paths: all,
+                            cycle: false,
+                        });
+                        let mut path = path.clone();
+                        path.push(target);
+                        queue.push_back((target, via, path));
+                    }
+                }
+                None => {
+                    if unresolved.insert(edge.iri.clone()) {
+                        out.push(IndirectImport {
+                            info: import_info(state, snapshot, document, &edge),
+                            source: source(edge.resolution),
+                            iri: edge.iri,
+                            resolved: None,
+                            paths: vec![via.clone()],
+                            via,
+                            cycle: false,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Every import path without a cycle from `root` to each document of its closure, as import IRIs; at most
+/// [`MAX_PATHS`] per document.
+pub(super) fn all_paths(
+    of: &mut impl FnMut(DocId) -> Vec<(String, Option<DocId>)>,
+    root: DocId,
+) -> HashMap<DocId, Vec<Vec<String>>> {
+    fn walk(
+        of: &mut impl FnMut(DocId) -> Vec<(String, Option<DocId>)>,
+        doc: DocId,
+        on: &mut Vec<DocId>,
+        via: &mut Vec<String>,
+        out: &mut HashMap<DocId, Vec<Vec<String>>>,
+    ) {
+        for (iri, target) in of(doc) {
+            let Some(target) = target else { continue };
+            if on.contains(&target) {
+                continue;
+            }
+            let found = out.entry(target).or_default();
+            if found.len() >= MAX_PATHS {
+                continue;
+            }
+            via.push(iri);
+            found.push(via.clone());
+            on.push(target);
+            walk(of, target, on, via, out);
+            on.pop();
+            via.pop();
+        }
+    }
+    let mut out = HashMap::new();
+    walk(of, root, &mut vec![root], &mut Vec::new(), &mut out);
+    out
+}
+
+/// The title properties of an imported document, in order.
+const TITLES: [&str; 3] = [
+    "http://purl.org/dc/terms/title",
+    "http://purl.org/dc/elements/1.1/title",
+    model::rdfs!("label"),
+];
+
+/// The columns of the import `edge` seen from `document`: title, provenance, unresolved reason and the number
+/// of entities declared by its target that `document` mentions.
+pub(crate) fn import_info(
+    state: &ProjectState,
+    snapshot: &Snapshot,
+    document: &Document,
+    edge: &ImportEdge<'_>,
+) -> ImportInfo {
+    let target = edge.target.and_then(|doc| snapshot.document(doc));
+    let path = edge
+        .resolution
+        .and_then(|r| r.file())
+        .map(|file| crate::files::relative(&state.root, file));
+    let cached_ms = cached(edge.resolution);
+    let reason = match edge.resolution {
+        Some(resolver::Resolution::Unresolved { attempts }) => Some(if attempts.is_empty() {
+            "No catalog entry, project file or cached copy".to_owned()
+        } else {
+            attempts.iter().map(attempt).collect::<Vec<_>>().join("; ")
+        }),
+        _ => None,
+    };
+    ImportInfo {
+        title: target.and_then(|t| title(state, t)),
+        path,
+        cached_ms,
+        reason,
+        referenced: target.map(|t| referenced(t, document)),
+    }
+}
+
+/// For a web cache entry: when it was last checked, in ms since 1970.
+pub(crate) fn cached(resolution: Option<&resolver::Resolution>) -> Option<u64> {
+    match resolution {
+        Some(resolver::Resolution::Web { file, source, .. }) => file
+            .parent()
+            .and_then(|folder| folder.parent())
+            .and_then(|root| resolver::Cache::new(root.to_owned()).lookup(&source.iri))
+            .map(|entry| entry.checked)
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|d| u64::try_from(d.as_millis()).ok()),
+        _ => None,
+    }
+}
+
+/// How an import resolved to `document`, with its web cache entry's last check time; `None` if no import leads
+/// to it (a file of the project).
+pub(crate) fn doc_source(
+    state: &ProjectState,
+    document: &Document,
+) -> (Option<ImportSource>, Option<u64>) {
+    let resolution = state
+        .imports
+        .leading_to(document.path())
+        .map(|i| &i.resolution);
+    (resolution.map(|r| source(Some(r))), cached(resolution))
+}
+
+/// What was tried for an unresolved import, in words.
+pub(crate) fn attempt(attempt: &resolver::Attempt) -> String {
+    match attempt {
+        resolver::Attempt::CatalogTargetMissing { target, line, .. } => {
+            format!("Catalog entry in line {line} points to a missing file: {target}")
+        }
+        resolver::Attempt::NotHttp => "Neither a file nor an HTTP(S) IRI".to_owned(),
+        resolver::Attempt::Offline => "Offline and not in the cache".to_owned(),
+        resolver::Attempt::Http { status } => format!("The server answered {status}"),
+        resolver::Attempt::Network { message } => message.clone(),
+    }
+}
+
+/// The title of `document`: the first of [`TITLES`] it has, in the language names take.
+pub(crate) fn title(state: &ProjectState, document: &Document) -> Option<String> {
+    let store = document.store();
+    TITLES.iter().find_map(|property| {
+        let values: Vec<(String, Option<String>)> = store
+            .by_kind(ComponentKind::OntologyAnnotation)
+            .filter_map(|key| match &store.get(key)?.component {
+                Component::OntologyAnnotation(a) if &*a.0.ap.0 == *property => {
+                    let parts = model::annotation::parts(&a.0);
+                    let lang = match parts.value_type {
+                        model::annotation::ValueType::Language(tag) => Some(tag),
+                        _ => None,
+                    };
+                    Some((parts.value, lang))
+                }
+                _ => None,
+            })
+            .filter(|(text, _)| !text.trim().is_empty())
+            .collect();
+        state.names.pick(&values).map(str::to_owned)
+    })
+}
+
+/// How many entities `imported` declares that `user` uses.
+fn referenced(imported: &Document, user: &Document) -> usize {
+    let mut seen: BTreeSet<&model::Iri> = BTreeSet::new();
+    let ours = user.store();
+    imported
+        .store()
+        .declared_iris()
+        .filter(|(_, iri)| seen.insert(iri) && ours.mentions(iri))
+        .count()
+}
+
+/// The prefixes of `document` and those its format predefines that it does not set, by
+/// name, each with the number of different IRIs of the document in its namespace (carried along).
+fn prefix_rows(
+    document: &Document,
+    derived: &DocDerived,
+    ordered: Option<&syntax::SourceText>,
+) -> Vec<PrefixRow> {
+    let prefixes = document.prefixes();
+    let mut rows: Vec<PrefixRow> = prefixes
+        .iter()
+        .map(|(name, namespace)| PrefixRow {
+            name: name.to_owned(),
+            namespace: namespace.to_owned(),
+            usages: derived.prefixes.of(namespace),
+            built_in: false,
+        })
+        .collect();
+    if matches!(document.format(), Format::Functional | Format::Manchester) {
+        for (name, namespace) in PREDEFINED {
+            if prefixes.get(name).is_none() {
+                rows.push(PrefixRow {
+                    name: name.to_owned(),
+                    namespace: namespace.to_owned(),
+                    usages: derived.prefixes.of(namespace),
+                    built_in: true,
+                });
+            }
+        }
+        rows.sort_by(|a, b| a.name.cmp(&b.name));
+    }
+    // Turtle and RDF/XML: in the order of their declarations.
+    if let Some(source) = ordered {
+        let order: HashMap<String, usize> =
+            syntax::group_items(document, source, syntax::TextGroup::Prefixes)
+                .into_iter()
+                .enumerate()
+                .filter_map(|(i, item)| match item {
+                    syntax::TextItem::Prefix(name) => Some((name, i)),
+                    syntax::TextItem::Component(_) => None,
+                })
+                .collect();
+        rows.sort_by_key(|row| order.get(&row.name).copied().unwrap_or(usize::MAX));
+    }
+    rows
+}

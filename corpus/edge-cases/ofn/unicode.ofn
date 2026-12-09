@@ -1,0 +1,16 @@
+# Edge case: Unicode and escapes in functional-style syntax.
+Prefix(:=<http://example.org/noesis/edge-cases/ofn/unicode#>)
+Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)
+Prefix(größe:=<http://example.org/noesis/edge-cases/ofn/unicode/größe#>)
+
+Ontology(<http://example.org/noesis/edge-cases/ofn/unicode>
+Declaration(Class(:Straße))
+Declaration(Class(<http://example.org/noesis/edge-cases/ofn/unicode#Größe>))
+Declaration(Class(größe:Maß))
+AnnotationAssertion(rdfs:label :Straße "Straße"@de)
+AnnotationAssertion(rdfs:label :Straße "通り"@ja)
+AnnotationAssertion(rdfs:label :Straße "شارع"@ar)
+AnnotationAssertion(rdfs:comment :Straße "Escaped \"quote\" and backslash \\ in a literal."@en)
+AnnotationAssertion(rdfs:comment größe:Maß "Emoji 🏭 and a zero-width joiner sequence 👩‍🔧."@en)
+SubClassOf(<http://example.org/noesis/edge-cases/ofn/unicode#Größe> größe:Maß)
+)

@@ -1,0 +1,693 @@
+//! The problems of one view: which diagnostics have a place in the view, in the order
+//! the view shows it, and whether they count.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use camino::{Utf8Path, Utf8PathBuf};
+use model::{AxiomId, DocId};
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use crate::diagnostic::{Anchor, Diagnostic, Severity};
+use crate::dto::{DocIdDto, RevisionDto, SharedStr};
+use crate::edit::HeaderField;
+
+/// One place of one diagnostic in a view.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct ViewProblem {
+    /// The diagnostic.
+    pub id: String,
+    /// Its rule id.
+    pub rule: &'static str,
+    /// Its severity.
+    pub severity: Severity,
+    /// What is meant in the view.
+    pub anchor: Anchor,
+    /// Counted in the pills and visited by F2: false for information and in the usages of an entity.
+    pub counted: bool,
+}
+
+/// The problems of one view.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct ViewProblems {
+    /// The revision checked.
+    pub revision: RevisionDto,
+    /// Whether source texts are still being mapped after opening: the list may be incomplete.
+    pub partial: bool,
+    /// The problems in the order of the view; one per diagnostic and place.
+    pub problems: Vec<ViewProblem>,
+}
+
+/// Which problems the Problems window lists.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Type)]
+pub struct ProblemFilter {
+    /// The severities shown; empty: all.
+    pub severities: Vec<Severity>,
+    /// Only the problems of the files of these ontologies, as the trees filter entities; the group `Project` stays.
+    /// `None`: all.
+    #[serde(default)]
+    pub scope: Option<crate::view::EntityScope>,
+    /// Only the problems whose message, rule, file or place in the model contain this text, ignoring case.
+    /// `None` or empty: all.
+    #[serde(default)]
+    pub text: Option<String>,
+}
+
+impl ProblemFilter {
+    fn allows(&self, severity: Severity) -> bool {
+        self.severities.is_empty() || self.severities.contains(&severity)
+    }
+
+    /// The text searched for, in lower case; `None` when there is none.
+    fn needle(&self) -> Option<String> {
+        self.text
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_lowercase)
+    }
+}
+
+/// What the search of the Problems window looks in for a diagnostic, in lower case: message, rule, the file names and
+/// the places in the model of its places.
+fn searchable(d: &Diagnostic) -> String {
+    let mut out = d
+        .message
+        .plain(|p| p.file_name().unwrap_or_default().to_owned());
+    out.push(' ');
+    out.push_str(d.rule);
+    for l in &d.locations {
+        out.push(' ');
+        out.push_str(l.file.file_name().unwrap_or_default());
+        match &l.anchor {
+            Some(Anchor::Prefix { name, .. }) => {
+                out.push_str(" prefix ");
+                out.push_str(name);
+                out.push(':');
+            }
+            Some(Anchor::Header { field, .. }) => out.push_str(match field {
+                crate::edit::HeaderField::OntologyIri => " ontology iri",
+                crate::edit::HeaderField::VersionIri => " version iri",
+            }),
+            Some(Anchor::Entity { iri, .. }) => {
+                out.push(' ');
+                out.push_str(iri);
+            }
+            Some(Anchor::Row { iri, .. }) => {
+                if let Some(crate::view::ViewRef::Entity { iri }) = &l.view {
+                    out.push(' ');
+                    out.push_str(iri);
+                }
+                if let Some(iri) = iri {
+                    out.push(' ');
+                    out.push_str(iri);
+                }
+            }
+            Some(Anchor::Document { .. }) => out.push_str(" ontology"),
+            None => {}
+        }
+    }
+    out.to_lowercase()
+}
+
+/// Whether a group of the Problems window passes the ontology filter: the project's own, and files of `docs`.
+fn group_in(key: &ProblemGroupKey, docs: Option<&std::collections::HashSet<DocId>>) -> bool {
+    match (key, docs) {
+        (ProblemGroupKey::File { doc, .. }, Some(docs)) => {
+            doc.is_some_and(|d| docs.contains(&DocId::from(d)))
+        }
+        _ => true,
+    }
+}
+
+/// What a group of the Problems window is.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(tag = "type")]
+pub enum ProblemGroupKey {
+    /// The problems of the project itself: `project.*` rules.
+    Project,
+    /// The problems whose main place is in a file.
+    File {
+        /// The file.
+        path: Utf8PathBuf,
+        /// The document, if the file is a loaded one.
+        doc: Option<DocIdDto>,
+    },
+}
+
+/// How many problems of each severity.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Type)]
+pub struct SeverityCounts {
+    /// Errors.
+    pub error: usize,
+    /// Warnings.
+    pub warning: usize,
+    /// Weak warnings.
+    pub weak_warning: usize,
+    /// Information.
+    pub info: usize,
+}
+
+impl SeverityCounts {
+    fn add(&mut self, severity: Severity) {
+        match severity {
+            Severity::Error => self.error += 1,
+            Severity::Warning => self.warning += 1,
+            Severity::WeakWarning => self.weak_warning += 1,
+            Severity::Info => self.info += 1,
+        }
+    }
+}
+
+/// A group of the Problems window with its counts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct ProblemGroup {
+    /// What it is.
+    pub key: ProblemGroupKey,
+    /// Project, or the path of the file relative to the project folder.
+    pub title: String,
+    /// The problems in it, by severity.
+    pub counts: SeverityCounts,
+}
+
+/// The groups of the Problems window.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct ProblemSummary {
+    /// The revision checked.
+    pub revision: RevisionDto,
+    /// Whether source texts are still being mapped after opening: the list may be incomplete.
+    pub partial: bool,
+    /// Project first, then the files by path; groups without a problem the filter lets through are left out.
+    pub groups: Vec<ProblemGroup>,
+    /// Source texts are still being mapped after opening: the rules already run, the places follow.
+    pub mapping: bool,
+    /// Whether the problems have their places in the source texts (line, column); without, they have their place in the
+    /// model only, which the views need.
+    pub positioned: bool,
+    /// Why the check of this revision failed, if it did (an error or a panic of the build); `retry_check` tries again.
+    pub failed: Option<String>,
+}
+
+/// The group of the Problems window of a tab in the foreground: the problems its view counts, under the filter of the
+/// window.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct ViewProblemGroup {
+    /// The revision checked.
+    pub revision: RevisionDto,
+    /// Whether source texts are still being mapped after opening: the list may be incomplete.
+    pub partial: bool,
+    /// The problems listed, by severity.
+    pub counts: SeverityCounts,
+    /// The problems the view counts that the filter lets through, once each, in the order of the view.
+    pub items: Vec<Diagnostic>,
+}
+
+/// One page of a group.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct ProblemPage {
+    /// The revision checked.
+    pub revision: RevisionDto,
+    /// How many problems the group has under the filter.
+    pub total: usize,
+    /// The problems from `offset`, by severity, then line and column.
+    pub items: Vec<Diagnostic>,
+}
+
+/// A range of a source text with problems, in UTF-16 units.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct ProblemMark {
+    /// From.
+    pub from: usize,
+    /// To.
+    pub to: usize,
+    /// The highest severity of its problems; never information.
+    pub severity: Severity,
+    /// The diagnostics there.
+    pub ids: Vec<String>,
+}
+
+/// A mark on the scroll bar of a source text.
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+pub struct StripeMark {
+    /// Where it is, from 0 to 1.
+    pub at: f32,
+    /// The highest severity of the problems in its part of the file.
+    pub severity: Severity,
+    /// The first line of those problems, from 1.
+    pub line: usize,
+}
+
+/// The most marks a scroll bar gets.
+pub const MAX_STRIPE_MARKS: usize = 400;
+
+/// A range of a source text with problems, in bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ByteMark {
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    pub(crate) severity: Severity,
+    pub(crate) ids: Vec<String>,
+    pub(crate) line: usize,
+}
+
+/// A group in the index: its diagnostics by severity, line and column.
+struct Group {
+    key: ProblemGroupKey,
+    title: String,
+    items: Vec<usize>,
+}
+
+/// The file and document of a group of problems in a file; `None` in its place is the project.
+type FileGroup = (Arc<Utf8Path>, Option<DocIdDto>);
+
+/// A place of a diagnostic: the diagnostic and which of its locations.
+#[derive(Clone, Copy)]
+struct Hit {
+    diagnostic: usize,
+    location: usize,
+}
+
+/// The diagnostics of one revision with the indexes the views ask by: never a scan over all
+/// diagnostics, go-base has about 147 000.
+#[derive(Default)]
+pub(crate) struct DiagnosticIndex {
+    diagnostics: Vec<Diagnostic>,
+    by_id: HashMap<String, usize>,
+    by_axiom: HashMap<AxiomId, Vec<Hit>>,
+    by_doc: HashMap<DocId, Vec<Hit>>,
+    by_entity: HashMap<SharedStr, Vec<Hit>>,
+    /// Per document the places with a range, without information, by start.
+    ranges: HashMap<DocId, Vec<RangeHit>>,
+    groups: Vec<Group>,
+    /// The source texts the places were found in (by address), `None` without them.
+    texts: Option<TextsKey>,
+    /// What the search looks in, per diagnostic; made at the first search.
+    search: std::sync::OnceLock<Vec<String>>,
+}
+
+/// The source texts of the documents by address: a text that changes, changes its address.
+pub(crate) type TextsKey = Vec<(DocId, usize)>;
+
+/// The key of `sources`.
+pub(crate) fn texts_key(sources: &syntax::Sources) -> TextsKey {
+    sources
+        .iter()
+        .map(|(doc, text)| (doc, std::sync::Arc::as_ptr(text) as usize))
+        .collect()
+}
+
+/// A place with a range in a source text.
+#[derive(Clone, Copy)]
+struct RangeHit {
+    start: usize,
+    end: usize,
+    line: usize,
+    diagnostic: usize,
+}
+
+impl DiagnosticIndex {
+    /// The group of the problems in the file `path`, by place on the file system: how a text tab finds its group.
+    pub(crate) fn group_of_file(&self, path: &Utf8Path) -> Option<ProblemGroupKey> {
+        self.groups
+            .iter()
+            .find(|group| match &group.key {
+                ProblemGroupKey::File { path: file, .. } => crate::paths::same_location(file, path),
+                ProblemGroupKey::Project => false,
+            })
+            .map(|group| group.key.clone())
+    }
+
+    /// Indexes `diagnostics`.
+    pub(crate) fn new(diagnostics: Vec<Diagnostic>, root: &Utf8Path) -> DiagnosticIndex {
+        let mut index = DiagnosticIndex::default();
+        // By shared path: the owned key of a group is made once per group, not per problem.
+        let mut groups: HashMap<Option<FileGroup>, Vec<usize>> = HashMap::new();
+        for (i, diagnostic) in diagnostics.iter().enumerate() {
+            index.by_id.entry(diagnostic.id.clone()).or_insert(i);
+            let key = match diagnostic.location() {
+                // Conflicts between files belong to the project; an axiom beyond a target to its file.
+                _ if diagnostic.rule.starts_with("project.")
+                    && diagnostic.rule != super::rules::PROJECT_PROFILE_EXCEEDED =>
+                {
+                    None
+                }
+                Some(l) => Some((Arc::clone(&l.file), l.doc.map(Into::into))),
+                None => None,
+            };
+            groups.entry(key).or_default().push(i);
+            for (j, location) in diagnostic.locations.iter().enumerate() {
+                if diagnostic.severity != Severity::Info
+                    && let (Some(doc), Some(range)) = (location.doc, &location.range)
+                {
+                    index.ranges.entry(doc).or_default().push(RangeHit {
+                        start: range.start,
+                        end: range.end,
+                        line: location.line.unwrap_or(1),
+                        diagnostic: i,
+                    });
+                }
+                let hit = Hit {
+                    diagnostic: i,
+                    location: j,
+                };
+                match &location.anchor {
+                    Some(Anchor::Row { axiom, .. }) => {
+                        index.by_axiom.entry((*axiom).into()).or_default().push(hit);
+                    }
+                    Some(
+                        Anchor::Prefix { doc, .. }
+                        | Anchor::Header { doc, .. }
+                        | Anchor::Document { doc },
+                    ) => index.by_doc.entry((*doc).into()).or_default().push(hit),
+                    Some(Anchor::Entity { iri, .. }) => {
+                        index.by_entity.entry(iri.clone()).or_default().push(hit);
+                    }
+                    None => {}
+                }
+            }
+        }
+        for hits in index.ranges.values_mut() {
+            hits.sort_by_key(|h| (h.start, h.end, h.diagnostic));
+        }
+        let place = |d: &Diagnostic| {
+            let l = d.location();
+            (
+                d.severity,
+                l.and_then(|l| l.line).unwrap_or(0),
+                l.and_then(|l| l.column).unwrap_or(0),
+            )
+        };
+        let mut groups: Vec<Group> = groups
+            .into_iter()
+            .map(|(key, mut items)| {
+                items.sort_by_key(|i| (place(&diagnostics[*i]), *i));
+                let key = match key {
+                    None => ProblemGroupKey::Project,
+                    Some((path, doc)) => ProblemGroupKey::File {
+                        path: path.to_path_buf(),
+                        doc,
+                    },
+                };
+                let title = match &key {
+                    ProblemGroupKey::Project => "Project".to_owned(),
+                    ProblemGroupKey::File { path, .. } => crate::paths::shown(root, path),
+                };
+                Group { key, title, items }
+            })
+            .collect();
+        groups.sort_by(|a, b| match (&a.key, &b.key) {
+            (ProblemGroupKey::Project, ProblemGroupKey::Project) => std::cmp::Ordering::Equal,
+            (ProblemGroupKey::Project, _) => std::cmp::Ordering::Less,
+            (_, ProblemGroupKey::Project) => std::cmp::Ordering::Greater,
+            _ => a.title.cmp(&b.title),
+        });
+        index.groups = groups;
+        index.diagnostics = diagnostics;
+        index
+    }
+
+    /// The index with the problems of `rules` replaced by `new` (settled and sorted like the rest), the rest and
+    /// the source texts as they were.
+    pub(crate) fn replacing(
+        &self,
+        rules: &[&str],
+        new: Vec<Diagnostic>,
+        root: &Utf8Path,
+    ) -> DiagnosticIndex {
+        let mut all: Vec<Diagnostic> = self
+            .diagnostics
+            .iter()
+            .filter(|d| !rules.contains(&d.rule))
+            .cloned()
+            .chain(new)
+            .collect();
+        super::sort(&mut all);
+        let mut index = DiagnosticIndex::new(all, root);
+        index.texts = self.texts.clone();
+        index
+    }
+
+    /// Marks the index as made with the source texts `texts` (places in the text).
+    pub(crate) fn with_texts(mut self, texts: TextsKey) -> DiagnosticIndex {
+        self.texts = Some(texts);
+        self
+    }
+
+    /// Whether the problems have their places in the source texts.
+    pub(crate) fn positioned(&self) -> bool {
+        self.texts.is_some()
+    }
+
+    /// Whether the problems have their places in exactly the source texts `texts`.
+    pub(crate) fn fits_texts(&self, texts: &TextsKey) -> bool {
+        self.texts.as_ref() == Some(texts)
+    }
+
+    /// Whether diagnostic `i` passes `filter` with the search text `needle` (lower case).
+    fn passes(&self, i: usize, filter: &ProblemFilter, needle: Option<&str>) -> bool {
+        filter.allows(self.diagnostics[i].severity)
+            && needle.is_none_or(|needle| {
+                self.search
+                    .get_or_init(|| self.diagnostics.iter().map(searchable).collect())
+                    .get(i)
+                    .is_some_and(|text| text.contains(needle))
+            })
+    }
+
+    /// The groups of the Problems window under `filter`.
+    pub(crate) fn groups(
+        &self,
+        filter: &ProblemFilter,
+        docs: Option<&std::collections::HashSet<DocId>>,
+    ) -> Vec<ProblemGroup> {
+        let needle = filter.needle();
+        self.groups
+            .iter()
+            .filter(|g| group_in(&g.key, docs))
+            .filter_map(|g| {
+                let mut counts = SeverityCounts::default();
+                for i in &g.items {
+                    if self.passes(*i, filter, needle.as_deref()) {
+                        counts.add(self.diagnostics[*i].severity);
+                    }
+                }
+                (counts != SeverityCounts::default()).then(|| ProblemGroup {
+                    key: g.key.clone(),
+                    title: g.title.clone(),
+                    counts,
+                })
+            })
+            .collect()
+    }
+
+    /// `limit` diagnostics of group `key` under `filter`, from `offset`, and how many there are.
+    pub(crate) fn page(
+        &self,
+        key: &ProblemGroupKey,
+        filter: &ProblemFilter,
+        docs: Option<&std::collections::HashSet<DocId>>,
+        offset: usize,
+        limit: usize,
+    ) -> (usize, Vec<Diagnostic>) {
+        let Some(group) = self
+            .groups
+            .iter()
+            .find(|g| &g.key == key && group_in(&g.key, docs))
+        else {
+            return (0, Vec::new());
+        };
+        let needle = filter.needle();
+        if filter.severities.is_empty() && needle.is_none() {
+            let items = group.items.iter().skip(offset).take(limit);
+            return (
+                group.items.len(),
+                items.map(|i| self.diagnostics[*i].clone()).collect(),
+            );
+        }
+        let all: Vec<usize> = group
+            .items
+            .iter()
+            .copied()
+            .filter(|i| self.passes(*i, filter, needle.as_deref()))
+            .collect();
+        let items = all.iter().skip(offset).take(limit);
+        (
+            all.len(),
+            items.map(|i| self.diagnostics[*i].clone()).collect(),
+        )
+    }
+
+    /// The ranges of `doc` with problems overlapping `within` (all if `None`), places with the same range joined,
+    /// in text order.
+    pub(crate) fn marks(&self, doc: DocId, within: Option<(usize, usize)>) -> Vec<ByteMark> {
+        let Some(hits) = self.ranges.get(&doc) else {
+            return Vec::new();
+        };
+        let upto = within.map_or(hits.len(), |(_, end)| {
+            hits.partition_point(|h| h.start <= end)
+        });
+        let mut out: Vec<ByteMark> = Vec::new();
+        for hit in &hits[..upto] {
+            if within.is_some_and(|(start, _)| hit.end < start) {
+                continue;
+            }
+            let diagnostic = &self.diagnostics[hit.diagnostic];
+            match out.last_mut() {
+                Some(last) if last.start == hit.start && last.end == hit.end => {
+                    last.severity = last.severity.min(diagnostic.severity);
+                    if !last.ids.contains(&diagnostic.id) {
+                        last.ids.push(diagnostic.id.clone());
+                    }
+                }
+                _ => out.push(ByteMark {
+                    start: hit.start,
+                    end: hit.end,
+                    severity: diagnostic.severity,
+                    ids: vec![diagnostic.id.clone()],
+                    line: hit.line,
+                }),
+            }
+        }
+        out
+    }
+
+    /// The problems of a view that the Problems window lists for its tab: those of `problems` that count, once each and
+    /// in their order, that pass the severities and the search of `filter` as a group of the window does. The
+    /// ontology filter does not apply: the tab shows what it shows.
+    pub(crate) fn listed(
+        &self,
+        problems: &[ViewProblem],
+        filter: &ProblemFilter,
+    ) -> (SeverityCounts, Vec<Diagnostic>) {
+        let needle = filter.needle();
+        let mut seen = HashSet::new();
+        let mut counts = SeverityCounts::default();
+        let mut items = Vec::new();
+        for p in problems.iter().filter(|p| p.counted) {
+            if !seen.insert(p.id.as_str()) {
+                continue;
+            }
+            let Some(&i) = self.by_id.get(&p.id) else {
+                continue;
+            };
+            if self.passes(i, filter, needle.as_deref()) {
+                counts.add(self.diagnostics[i].severity);
+                items.push(self.diagnostics[i].clone());
+            }
+        }
+        (counts, items)
+    }
+
+    /// The diagnostics with `ids`, in that order; unknown ids are left out.
+    pub(crate) fn by_ids(&self, ids: &[String]) -> Vec<Diagnostic> {
+        ids.iter()
+            .filter_map(|id| self.by_id.get(id))
+            .map(|i| self.diagnostics[*i].clone())
+            .collect()
+    }
+
+    /// The problems of an ontology view in its order: the document as a whole, the header fields, the ontology
+    /// annotations, the imports, the prefixes, the general class axioms.
+    pub(crate) fn of_ontology(
+        &self,
+        doc: DocId,
+        annotations: &[AxiomId],
+        imports: &[AxiomId],
+        prefixes: &[String],
+        general_class_axioms: &[AxiomId],
+    ) -> Vec<ViewProblem> {
+        let mut out = Collector::default();
+        let own = self.by_doc.get(&doc).map(Vec::as_slice).unwrap_or_default();
+        let wanted =
+            |hit: &&Hit, keep: &dyn Fn(&Anchor) -> bool| self.anchor(**hit).is_some_and(keep);
+        let select = |keep: &dyn Fn(&Anchor) -> bool| -> Vec<Hit> {
+            own.iter().filter(|h| wanted(h, keep)).copied().collect()
+        };
+        self.push(
+            &mut out,
+            &select(&|a| matches!(a, Anchor::Document { .. })),
+            true,
+        );
+        for field in [HeaderField::OntologyIri, HeaderField::VersionIri] {
+            self.push(
+                &mut out,
+                &select(&|a| matches!(a, Anchor::Header { field: f, .. } if *f == field)),
+                true,
+            );
+        }
+        for axiom in annotations.iter().chain(imports) {
+            self.push_axiom(&mut out, *axiom, true);
+        }
+        for name in prefixes {
+            self.push(
+                &mut out,
+                &select(&|a| matches!(a, Anchor::Prefix { name: n, .. } if n == name)),
+                true,
+            );
+        }
+        for axiom in general_class_axioms {
+            self.push_axiom(&mut out, *axiom, true);
+        }
+        out.problems
+    }
+
+    /// The problems of an entity view in its order: the IRI line, then the rows of the sections; `rows` has each
+    /// row with whether it counts (not in the usages).
+    pub(crate) fn of_entity(&self, iri: &str, rows: &[(AxiomId, bool)]) -> Vec<ViewProblem> {
+        let mut out = Collector::default();
+        if let Some(hits) = self.by_entity.get(iri) {
+            self.push(&mut out, hits, true);
+        }
+        for (axiom, counted) in rows {
+            self.push_axiom(&mut out, *axiom, *counted);
+        }
+        out.problems
+    }
+
+    fn anchor(&self, hit: Hit) -> Option<&Anchor> {
+        self.diagnostics[hit.diagnostic].locations[hit.location]
+            .anchor
+            .as_ref()
+    }
+
+    fn push_axiom(&self, out: &mut Collector, axiom: AxiomId, counted: bool) {
+        if let Some(hits) = self.by_axiom.get(&axiom) {
+            self.push(out, hits, counted);
+        }
+    }
+
+    /// Adds `hits` in the order of their places in the text; a diagnostic counts once per anchor.
+    fn push(&self, out: &mut Collector, hits: &[Hit], counted: bool) {
+        let mut hits = hits.to_vec();
+        hits.sort_by_key(|h| {
+            let start = self.diagnostics[h.diagnostic].locations[h.location]
+                .range
+                .as_ref()
+                .map_or(0, |r| r.start);
+            (start, h.diagnostic)
+        });
+        for hit in hits {
+            let diagnostic = &self.diagnostics[hit.diagnostic];
+            let Some(anchor) = self.anchor(hit) else {
+                continue;
+            };
+            if !out.seen.insert((hit.diagnostic, anchor.clone())) {
+                continue;
+            }
+            out.problems.push(ViewProblem {
+                id: diagnostic.id.clone(),
+                rule: diagnostic.rule,
+                severity: diagnostic.severity,
+                anchor: anchor.clone(),
+                counted: counted && diagnostic.severity != Severity::Info,
+            });
+        }
+    }
+}
+
+#[derive(Default)]
+struct Collector {
+    problems: Vec<ViewProblem>,
+    seen: HashSet<(usize, Anchor)>,
+}

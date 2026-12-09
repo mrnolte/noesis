@@ -1,0 +1,711 @@
+//! Reloaded model/source publication, dirty-document protection, undo invalidation
+//! and watcher events for changed files.
+
+mod common;
+
+use common::Folder;
+use std::fs;
+use std::sync::mpsc::Receiver;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use api::dto::{CommandDto, RevisionDto, TransactionDto};
+use api::{
+    ApiError, CloseOptions, Core, DocId, Event, ModelChanged, OpenOptions, ProjectInfo,
+    ReloadOptions,
+};
+use camino::{Utf8Path, Utf8PathBuf};
+
+/// Upper bound for every wait; reached only if a test hangs.
+const GUARD: Duration = Duration::from_secs(20);
+
+const A_TTL: &str = "@prefix : <http://example.org/a#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<http://example.org/a> a owl:Ontology ;
+    owl:imports <http://example.org/b> .
+
+:A a owl:Class .
+
+:B a owl:Class ;
+    rdfs:subClassOf :A .
+";
+
+const B_TTL: &str = "@prefix : <http://example.org/b#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+<http://example.org/b> a owl:Ontology .
+
+:C a owl:Class .
+";
+
+const C_OWL: &str = r#"<?xml version="1.0"?>
+<rdf:RDF xmlns="http://example.org/c#"
+     xmlns:owl="http://www.w3.org/2002/07/owl#"
+     xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    <owl:Ontology rdf:about="http://example.org/c"/>
+    <owl:Class rdf:about="http://example.org/c#X"/>
+</rdf:RDF>
+"#;
+
+impl Folder {
+    fn write(&self, name: &str, text: &str) -> Utf8PathBuf {
+        let path = self.path.join(name);
+        fs::write(&path, text).unwrap_or_else(|e| panic!("{name}: {e}"));
+        path
+    }
+}
+
+fn project(files: &[(&str, &str)]) -> Folder {
+    let folder = common::folder();
+    for (name, text) in files {
+        folder.write(name, text);
+    }
+    folder
+}
+
+fn options(folder: &Utf8Path, watch: bool) -> OpenOptions {
+    OpenOptions {
+        offline: true,
+        cache: Some(folder.join(".cache")),
+        timeout: Duration::from_secs(10),
+        watch,
+        ..OpenOptions::default()
+    }
+}
+
+fn core() -> Core {
+    Core::new().unwrap_or_else(|e| panic!("core: {e}"))
+}
+
+fn open(core: &Core, folder: &Folder, watch: bool) -> ProjectInfo {
+    let info = core
+        .open_project(&folder.path, &options(&folder.path, watch))
+        .unwrap_or_else(|e| panic!("{}: {e}", folder.path));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    info
+}
+
+fn doc(info: &ProjectInfo, file: &str) -> DocId {
+    info.documents
+        .iter()
+        .find(|d| d.path.file_name() == Some(file))
+        .map(|d| d.id)
+        .unwrap_or_else(|| panic!("{file} not loaded"))
+}
+
+fn model_events(events: &Receiver<Event>) -> Vec<ModelChanged> {
+    events
+        .try_iter()
+        .filter_map(|event| match event {
+            Event::ModelChanged(changed) => Some(changed),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The events labelled „External Change“ so far.
+fn external(events: &Receiver<Event>) -> Vec<ModelChanged> {
+    model_events(events)
+        .into_iter()
+        .filter(|e| e.label == "External Change")
+        .collect()
+}
+
+fn reload(core: &Core, paths: &[&Utf8Path]) {
+    let paths: Vec<Utf8PathBuf> = paths.iter().map(|p| (*p).to_owned()).collect();
+    core.reload(&paths, &ReloadOptions::default())
+        .unwrap_or_else(|e| panic!("reload: {e}"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+}
+
+fn text(core: &Core, doc: DocId) -> String {
+    core.view_source(doc).unwrap_or_else(|e| panic!("{e}")).text
+}
+
+fn components(core: &Core, doc: DocId) -> usize {
+    core.view_document(doc)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .components
+}
+
+fn latest(core: &Core) -> RevisionDto {
+    core.snapshots().latest().revision().into()
+}
+
+/// Sets a prefix in `doc`: a change that is not saved.
+fn change(core: &Core, doc: DocId) {
+    let tx = TransactionDto {
+        label: "Set prefix".to_owned(),
+        commands: vec![CommandDto::SetPrefix {
+            doc: doc.into(),
+            prefix: "ex".to_owned(),
+            namespace: "http://example.org/ex#".to_owned(),
+        }],
+        expected: latest(core),
+    };
+    core.execute(tx).unwrap_or_else(|e| panic!("{e}"));
+}
+
+fn with_d(text: &str) -> String {
+    format!("{text}\n:D a owl:Class .\n")
+}
+
+#[test]
+fn external_edit_of_turtle_file_updates_model_and_source_text() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let a = doc(&info, "a.ttl");
+    let before = components(&core, a);
+    let events = core.subscribe();
+    let path = folder.write("a.ttl", &with_d(A_TTL));
+    reload(&core, &[&path]);
+    assert_eq!(components(&core, a), before + 1);
+    assert_eq!(text(&core, a), with_d(A_TTL), "the new text is mapped");
+    let external = external(&events);
+    let [event] = &external[..] else {
+        panic!("{external:?}")
+    };
+    assert_eq!(event.changed_docs, vec![a.into()]);
+    assert_eq!(event.axioms.added.len(), 1);
+    assert!(event.axioms.removed.is_empty() && event.axioms.replaced.is_empty());
+    assert!(event.texts.contains(&a.into()));
+    assert!(
+        !core
+            .view_document(a)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .doc
+            .dirty
+    );
+}
+
+#[test]
+fn external_edit_of_rdf_xml_file() {
+    let folder = project(&[("c.owl", C_OWL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let c = doc(&info, "c.owl");
+    let changed = C_OWL.replace(
+        "</rdf:RDF>",
+        "    <owl:Class rdf:about=\"http://example.org/c#Y\"/>\n</rdf:RDF>",
+    );
+    let path = folder.write("c.owl", &changed);
+    reload(&core, &[&path]);
+    assert_eq!(text(&core, c), changed);
+    assert_eq!(components(&core, c), 3);
+}
+
+/// `c.owl` as OWL/XML: the same name, another format.
+const C_OWX: &str = r#"<?xml version="1.0"?>
+<Ontology xmlns="http://www.w3.org/2002/07/owl#" ontologyIRI="http://example.org/c">
+    <Declaration><Class IRI="http://example.org/c#X"/></Declaration>
+</Ontology>
+"#;
+
+fn format_of(core: &Core, doc: DocId) -> String {
+    let info = core.project_info().unwrap_or_else(|e| panic!("{e}"));
+    info.documents
+        .iter()
+        .find(|d| d.id == doc)
+        .unwrap_or_else(|| panic!("{doc:?} is open"))
+        .format
+        .clone()
+}
+
+#[test]
+fn document_info_names_the_read_format() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL), ("c.owl", C_OWX)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    assert_eq!(format_of(&core, doc(&info, "a.ttl")), "Turtle");
+    let c = doc(&info, "c.owl");
+    assert_eq!(
+        format_of(&core, c),
+        "OWL/XML",
+        "the content decides, not the extension"
+    );
+}
+
+#[test]
+fn document_info_follows_a_format_change() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL), ("c.owl", C_OWL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    assert_eq!(format_of(&core, doc(&info, "c.owl")), "RDF/XML");
+    let path = folder.write("c.owl", C_OWX);
+    reload(&core, &[&path]);
+    // Another format makes it another document.
+    let info = core.project_info().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(format_of(&core, doc(&info, "c.owl")), "OWL/XML");
+}
+
+#[test]
+fn git_like_bundle_is_one_transaction() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let (a, b) = (doc(&info, "a.ttl"), doc(&info, "b.ttl"));
+    let revision = core.snapshots().latest().revision();
+    let events = core.subscribe();
+    let pa = folder.write("a.ttl", &with_d(A_TTL));
+    let pb = folder.write("b.ttl", &with_d(B_TTL));
+    let paths = vec![pa, pb];
+    core.reload(&paths, &ReloadOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let external = external(&events);
+    let [event] = &external[..] else {
+        panic!("{external:?}")
+    };
+    assert_eq!(event.changed_docs, vec![a.into(), b.into()]);
+    assert_eq!(event.revision().raw(), revision.raw() + 1, "one revision");
+}
+
+#[test]
+fn new_deleted_and_renamed_files() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL), ("c.owl", C_OWL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let (b, c) = (doc(&info, "b.ttl"), doc(&info, "c.owl"));
+    let events = core.subscribe();
+    let old = folder.path.join("b.ttl");
+    let renamed = folder.path.join("b2.ttl");
+    fs::rename(&old, &renamed).unwrap_or_else(|e| panic!("{e}"));
+    let gone = folder.path.join("c.owl");
+    fs::remove_file(&gone).unwrap_or_else(|e| panic!("{e}"));
+    let new = folder.write("n.ttl", B_TTL.replace("/b", "/n").as_str());
+    reload(&core, &[&old, &renamed, &gone, &new]);
+    let external = external(&events);
+    let [event] = &external[..] else {
+        panic!("{external:?}")
+    };
+    assert_eq!(event.documents_moved, vec![b.into()]);
+    assert_eq!(event.documents_removed, vec![c.into()]);
+    let [added] = event.documents_added[..] else {
+        panic!("{:?}", event.documents_added)
+    };
+    let view = core
+        .view_document(added.into())
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(view.doc.path, new);
+    assert_eq!(
+        core.view_document(b)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .doc
+            .path,
+        renamed
+    );
+    assert!(matches!(
+        core.view_document(c),
+        Err(ApiError::UnknownDocument(_))
+    ));
+}
+
+#[test]
+fn dirty_document_is_not_reloaded_but_reported() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let a = doc(&info, "a.ttl");
+    change(&core, a);
+    let before = components(&core, a);
+    let events = core.subscribe();
+    let path = folder.write("a.ttl", &with_d(A_TTL));
+    let report = core
+        .reload(std::slice::from_ref(&path), &ReloadOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report.externally_changed, vec![a]);
+    assert_eq!(components(&core, a), before, "my changes stay");
+    let reported: Vec<_> = events
+        .try_iter()
+        .filter_map(|e| match e {
+            Event::ExternallyChanged(changed) => Some(changed.docs),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reported, vec![vec![a.into()]]);
+    // Explicitly discard local changes and take the file.
+    core.reload_documents(
+        &[a],
+        &ReloadOptions {
+            discard_unsaved: true,
+        },
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(text(&core, a), with_d(A_TTL));
+    let view = core.view_document(a).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!view.doc.dirty);
+}
+
+#[test]
+fn event_lists_only_changed_axioms() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    open(&core, &folder, false);
+    let events = core.subscribe();
+    // A label comes (an axiom of its own), the superclass changes (removed and added: the diff matches by
+    // structure and logical equality only); the other axioms stay and are not listed.
+    let changed = A_TTL
+        .replace(
+            ":A a owl:Class .",
+            ":A a owl:Class ;\n    rdfs:label \"A\" .",
+        )
+        .replace("rdfs:subClassOf :A", "rdfs:subClassOf owl:Thing");
+    let path = folder.write("a.ttl", &changed);
+    reload(&core, &[&path]);
+    let external = external(&events);
+    let [event] = &external[..] else {
+        panic!("{external:?}")
+    };
+    // Keys depend on the order of loading; the counts and IRIs do not.
+    assert_eq!(event.axioms.added.len(), 2, "{:?}", event.axioms);
+    assert_eq!(event.axioms.removed.len(), 1, "{:?}", event.axioms);
+    assert!(event.axioms.replaced.is_empty());
+    assert!(
+        !event.rerender,
+        "the UI patches rows instead of loading its views anew"
+    );
+    let iris = [
+        "http://example.org/a#A",
+        "http://example.org/a#B",
+        "http://www.w3.org/2000/01/rdf-schema#label",
+        "http://www.w3.org/2002/07/owl#Thing",
+    ];
+    assert_eq!(event.changed_iris, iris.map(str::to_owned));
+}
+
+#[test]
+fn identical_bytes_are_ignored() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    open(&core, &folder, false);
+    let revision = latest(&core);
+    let events = core.subscribe();
+    let path = folder.write("a.ttl", A_TTL);
+    reload(&core, &[&path]);
+    assert!(model_events(&events).is_empty());
+    assert_eq!(latest(&core), revision);
+}
+
+#[test]
+fn event_names_documents_with_forgotten_undo() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let (a, b) = (doc(&info, "a.ttl"), doc(&info, "b.ttl"));
+    change(&core, b);
+    // Saved by another program: b is dirty, so it stays; a has no unsaved changes but an undo step goes.
+    change(&core, a);
+    core.reload_documents(
+        &[a],
+        &ReloadOptions {
+            discard_unsaved: true,
+        },
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let undo = core.undo_state().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(undo.undo_len, 1, "the step on b stays");
+    let events = core.subscribe();
+    let path = folder.write("b.ttl", &with_d(B_TTL));
+    let paths = vec![path];
+    core.reload(
+        &paths,
+        &ReloadOptions {
+            discard_unsaved: true,
+        },
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let external = external(&events);
+    let [event] = &external[..] else {
+        panic!("{external:?}")
+    };
+    assert_eq!(event.undo_forgotten, vec![b.into()]);
+    let undo = core.undo_state().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(undo.undo_len, 0);
+}
+
+#[test]
+fn reload_after_close_is_dropped() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    open(&core, &folder, false);
+    core.close_project(&CloseOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let path = folder.write("a.ttl", &with_d(A_TTL));
+    assert!(matches!(
+        core.reload(&[path], &ReloadOptions::default()),
+        Err(ApiError::NoProject)
+    ));
+}
+
+#[test]
+fn mapping_from_open_superseded_by_reload() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let hold = core.hold_source_mapping();
+    let info = core
+        .open_project(&folder.path, &options(&folder.path, false))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let a = doc(&info, "a.ttl");
+    let path = folder.write("a.ttl", &with_d(A_TTL));
+    let paths = vec![path];
+    core.reload(&paths, &ReloadOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    drop(hold);
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(text(&core, a), with_d(A_TTL), "the text of the new file");
+}
+
+/// Waits up to [`GUARD`] for an event labelled „External Change“.
+fn wait_external(events: &Receiver<Event>) -> ModelChanged {
+    let end = Instant::now() + GUARD;
+    loop {
+        let left = end
+            .checked_duration_since(Instant::now())
+            .unwrap_or_else(|| panic!("no external change"));
+        match events.recv_timeout(left) {
+            Ok(Event::ModelChanged(changed)) if changed.label == "External Change" => {
+                return changed;
+            }
+            Ok(_) => {}
+            Err(err) => panic!("no external change: {err}"),
+        }
+    }
+}
+
+#[test]
+fn watcher_reloads_changed_file() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, true);
+    let a = doc(&info, "a.ttl");
+    let events = core.subscribe();
+    folder.write("a.ttl", &with_d(A_TTL));
+    let event = wait_external(&events);
+    assert_eq!(event.changed_docs, vec![a.into()]);
+}
+
+#[test]
+fn watcher_ignores_identical_bytes() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    open(&core, &folder, true);
+    let events = core.subscribe();
+    folder.write("a.ttl", A_TTL);
+    // Then a real change, so the watcher has surely seen the first write.
+    folder.write("b.ttl", &with_d(B_TTL));
+    let event = wait_external(&events);
+    assert_eq!(event.changed_docs.len(), 1, "only b changed");
+    thread::sleep(Duration::from_millis(500));
+    assert!(external(&events).is_empty());
+}
+
+/// The figure of the ontology view `name` of `doc`.
+fn metric(core: &Core, doc: DocId, name: &str) -> usize {
+    core.view_ontology(doc)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .header
+        .metrics
+        .iter()
+        .find(|m| m.name == name)
+        .map(|m| m.value)
+        .unwrap_or_else(|| panic!("no figure {name}"))
+}
+
+/// After reloading a file and after merging its new content with unsaved changes,
+/// the figures, the order of the general class axioms and the usages of the prefixes are those of the new content.
+#[test]
+fn rebuilt_after_reload_and_diff() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let a = doc(&info, "a.ttl");
+    assert_eq!(metric(&core, a, "Classes"), 2);
+    let gca = "\n[ a owl:Class ; owl:intersectionOf ( :A :B ) ] rdfs:subClassOf :A .\n";
+    let path = folder.write("a.ttl", &format!("{}{gca}", with_d(A_TTL)));
+    reload(&core, &[&path]);
+    assert_eq!(metric(&core, a, "Classes"), 3, "reloaded");
+    let view = core.view_ontology(a).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(view.general_class_axiom_ids.len(), 1, "reloaded");
+    let usages = |view: &api::view::OntologyView| {
+        view.prefixes
+            .iter()
+            .find(|p| p.name.is_empty())
+            .map(|p| p.usages)
+            .unwrap_or_else(|| panic!("default prefix"))
+    };
+    assert_eq!(usages(&view), 3, ":A :B :D");
+
+    // Unsaved changes and a new file on disk: merged as a diff.
+    change(&core, a);
+    let path = folder.write("a.ttl", &format!("{}\n:E a owl:Class .\n", with_d(A_TTL)));
+    reload(&core, &[&path]);
+    assert_eq!(core.externally_changed(), vec![a]);
+    core.merge_external(&[a]).unwrap_or_else(|e| panic!("{e}"));
+    let view = core.view_ontology(a).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(metric(&core, a, "Classes"), 4, "merged");
+    assert!(view.general_class_axiom_ids.is_empty(), "merged");
+    assert_eq!(usages(&view), 4, ":A :B :D :E");
+}
+
+#[test]
+fn an_external_file_moved_into_the_project_becomes_editable() {
+    let outside = common::folder();
+    let ext = outside.write("b.ttl", B_TTL);
+    let iri = resolver::file_iri(&ext);
+    let folder = project(&[(
+        "a.ttl",
+        &A_TTL.replace("<http://example.org/b>", &format!("<{iri}>")),
+    )]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    let read_only = |core: &Core| {
+        core.snapshots()
+            .latest()
+            .document(b)
+            .map(|d| d.check_editable().is_err())
+    };
+    assert_eq!(read_only(&core), Some(true));
+    let moved = folder.path.join("b.ttl");
+    fs::rename(&ext, &moved).unwrap_or_else(|e| panic!("{e}"));
+    reload(&core, &[&ext, &moved]);
+    assert_eq!(read_only(&core), Some(false));
+    let now = core.project_info().unwrap_or_else(|e| panic!("{e}"));
+    let entry = now
+        .documents
+        .iter()
+        .find(|d| d.id == b)
+        .unwrap_or_else(|| panic!("b is gone: {:?}", now.documents));
+    assert_eq!(entry.path, moved);
+    assert_eq!(entry.origin, api::Origin::Project);
+}
+
+fn followed(events: &Receiver<Event>) -> Vec<api::EntriesFollowed> {
+    events
+        .try_iter()
+        .filter_map(|event| match event {
+            Event::EntriesFollowed(followed) => Some(followed),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn entries_follow_a_moved_file() {
+    let folder = project(&[("b.ttl", B_TTL)]);
+    fs::create_dir_all(folder.path.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+    fs::create_dir_all(folder.path.join("sub")).unwrap_or_else(|e| panic!("{e}"));
+    let settings = folder.path.join(".noesis/settings.toml");
+    let suppressions = folder.path.join(".noesis/suppressions.toml");
+    let read = |path: &Utf8Path| fs::read_to_string(path).unwrap_or_default();
+    fs::write(
+        &settings,
+        "[[language.target]]\nfile = \"b.ttl\"\nontology = \"EL\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        &suppressions,
+        "[[suppress]]\nrule = \"prefix.unused\"\nfile = \"b.ttl\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let core = core();
+    open(&core, &folder, false);
+    let events = core.subscribe();
+
+    // Moved from outside: language target and suppression name the new place, with a token to take it back.
+    let (old, new) = (folder.path.join("b.ttl"), folder.path.join("sub/b.ttl"));
+    fs::rename(&old, &new).unwrap_or_else(|e| panic!("{e}"));
+    reload(&core, &[&old, &new]);
+    let [event] = &followed(&events)[..] else {
+        panic!("one event")
+    };
+    assert_eq!(event.error, None);
+    assert_eq!(
+        event.moves,
+        [api::MovedFile {
+            from: "b.ttl".to_owned(),
+            to: "sub/b.ttl".to_owned()
+        }]
+    );
+    assert!(read(&settings).contains("file = \"sub/b.ttl\""));
+    assert!(read(&suppressions).contains("file = \"sub/b.ttl\""));
+    let token = event.token.unwrap_or_else(|| panic!("a token"));
+    core.undo_followed(token).unwrap_or_else(|e| panic!("{e}"));
+    assert!(read(&settings).contains("file = \"b.ttl\""));
+    assert!(read(&suppressions).contains("file = \"b.ttl\""));
+    assert!(core.undo_followed(token).is_err(), "taken back once");
+
+    // Moved again, the entries naming where it is: settings changed in between are not overwritten by taking it
+    // back.
+    fs::write(
+        &settings,
+        read(&settings).replace("\"b.ttl\"", "\"sub/b.ttl\""),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let newer = folder.path.join("c.ttl");
+    fs::rename(&new, &newer).unwrap_or_else(|e| panic!("{e}"));
+    reload(&core, &[&new, &newer]);
+    let [event] = &followed(&events)[..] else {
+        panic!("one event")
+    };
+    let followed_text = read(&settings);
+    let mine = format!("{followed_text}# mine\n");
+    fs::write(&settings, &mine).unwrap_or_else(|e| panic!("{e}"));
+    let token = event.token.unwrap_or_else(|| panic!("a token"));
+    assert!(matches!(
+        core.undo_followed(token),
+        Err(ApiError::Conflict(_))
+    ));
+    assert_eq!(read(&settings), mine);
+    // Once the file is as the step left it, taking it back works.
+    fs::write(&settings, &followed_text).unwrap_or_else(|e| panic!("{e}"));
+    core.undo_followed(token).unwrap_or_else(|e| panic!("{e}"));
+    assert!(read(&settings).contains("file = \"sub/b.ttl\""));
+    // The checkout below starts from entries that name where the file is.
+    fs::write(&settings, &followed_text).unwrap_or_else(|e| panic!("{e}"));
+
+    // A checkout that brings settings naming the new place along: nothing is written.
+    let last = folder.path.join("d.ttl");
+    fs::rename(&newer, &last).unwrap_or_else(|e| panic!("{e}"));
+    let checked_out = read(&settings).replace("c.ttl", "d.ttl");
+    fs::write(&settings, &checked_out).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(&suppressions, read(&suppressions).replace("c.ttl", "d.ttl"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    reload(&core, &[&newer, &last, &settings, &suppressions]);
+    assert!(followed(&events).is_empty());
+    assert_eq!(read(&settings), checked_out);
+}
+
+/// After a reload the imports lead where the new texts say: the import view and the language closure follow.
+#[test]
+fn import_graph_follows_reload() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL), ("c.owl", C_OWL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let a = doc(&info, "a.ttl");
+    let resolved = |core: &Core| -> Vec<(String, Option<DocId>)> {
+        core.view_ontology(a)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .imports
+            .iter()
+            .map(|i| (i.iri.clone(), i.resolved.map(DocId::from)))
+            .collect()
+    };
+    assert_eq!(
+        resolved(&core),
+        [("http://example.org/b".to_owned(), Some(doc(&info, "b.ttl")))]
+    );
+    let path = folder.write(
+        "a.ttl",
+        &A_TTL.replace("<http://example.org/b>", "<http://example.org/c>"),
+    );
+    reload(&core, &[&path]);
+    let info = core.project_info().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        resolved(&core),
+        [("http://example.org/c".to_owned(), Some(doc(&info, "c.owl")))]
+    );
+}

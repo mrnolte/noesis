@@ -1,0 +1,31 @@
+rule	severity	file	line	token	note
+meta.version-mismatch	Warning	ontologies/mfg.ttl	18	<https://w3id.org/acme/mfg/2.3.0>	owl:versionInfo "2.2.1" does not match the version IRI; related: the owl:versionInfo literal
+literal.no-language	WeakWarning	ontologies/mfg.ttl	27	"Aligned with [BFO 2020](https://basic-formal-ontology.org). Units follow *QUDT*; time uses `owl-time`."	ontology annotation rdfs:comment without language tag
+import.unused	Warning	ontologies/mfg.ttl	21	<http://www.w3.org/ns/prov-o>	no entity from PROV-O is referenced
+import.unresolved	Error	ontologies/mfg.ttl	22	<https://w3id.org/acme/qa/1.4.0>	catalog maps it to a missing file; the web returns HTTP 404
+prefix.unused	Warning	ontologies/mfg.ttl	11	prov:	prefix declared but never used
+prefix.duplicate-namespace	Warning	ontologies/mfg.ttl	13	sdo:	same namespace as schema:; related: the schema: prefix
+prefix.from-unresolved-import	WeakWarning	ontologies/mfg.ttl	14	qa:	namespace of the unresolved import acme-qa 1.4.0
+owl.undeclared-entity	Warning	ontologies/mfg.ttl	598	:ToolWear	used in a general class axiom, never declared; similar name :ToolCondition
+owl.deprecated-usage	Warning	ontologies/mfg.ttl	605	:LegacyController	deprecated class used in a general class axiom; replacement :PLC (dcterms:isReplacedBy)
+axiom.redundant	WeakWarning	ontologies/mfg.ttl	621	:CertifiedProcess	general class axiom entailed by the definition of :CertifiedProcess (needs a reasoner)
+catalog.target-missing	Error	catalog-v001.xml	8	imports/acme-qa-1.4.0.owl	mapped file does not exist
+catalog.rewrite-target-missing	Warning	catalog-v001.xml	9	imports/obo/	rewrite target folder does not exist
+catalog.no-local-copy	WeakWarning	catalog-v001.xml	-	http://www.w3.org/2006/time	import of ontologies/mfg.ttl resolved only from the web
+catalog.no-local-copy	WeakWarning	catalog-v001.xml	-	http://www.w3.org/ns/prov-o	import of ontologies/mfg.ttl resolved only from the web
+catalog.shadowed	WeakWarning	imports/catalog-v001.xml	5	http://purl.obolibrary.org/obo/bfo/2020/bfo.owl	the root catalog maps the same IRI first
+prefix.unused	Warning	imports/bfo-2020.owl	2	:	default prefix declared but never used
+literal.no-language	WeakWarning	imports/bfo-2020.owl	17	-	dcterms:title without language tag (local copy of BFO, checked like every project file)
+literal.no-language	WeakWarning	imports/bfo-2020.owl	41	-	rdfs:comment without language tag (local copy of BFO, checked like every project file)
+literal.no-language	WeakWarning	imports/bfo-2020.owl	296	-	skos:scopeNote without language tag (local copy of BFO, checked like every project file)
+literal.no-language	WeakWarning	imports/bfo-2020.owl	297	-	skos:scopeNote without language tag (local copy of BFO, checked like every project file)
+literal.no-language	WeakWarning	imports/bfo-2020.owl	1735	-	skos:scopeNote without language tag (local copy of BFO, checked like every project file)
+literal.no-language	WeakWarning	imports/bfo-2020.owl	1736	-	skos:scopeNote without language tag (local copy of BFO, checked like every project file)
+literal.no-language	WeakWarning	imports/bfo-core.owl	16	-	dcterms:title without language tag (local copy of BFO, checked like every project file)
+literal.no-language	WeakWarning	imports/bfo-core.owl	41	-	rdfs:comment without language tag (local copy of BFO, checked like every project file)
+literal.no-language	WeakWarning	imports/bfo-core.owl	292	-	skos:scopeNote without language tag (local copy of BFO, checked like every project file)
+literal.no-language	WeakWarning	imports/bfo-core.owl	293	-	skos:scopeNote without language tag (local copy of BFO, checked like every project file)
+literal.no-language	WeakWarning	imports/bfo-core.owl	1231	-	skos:scopeNote without language tag (local copy of BFO, checked like every project file)
+literal.no-language	WeakWarning	imports/bfo-core.owl	1232	-	skos:scopeNote without language tag (local copy of BFO, checked like every project file)
+project.duplicate-ontology-iri	Error	imports/bfo-2020.owl	13	<http://purl.obolibrary.org/obo/bfo.owl>	same ontology IRI as imports/bfo-core.owl
+project.duplicate-ontology-iri	Error	imports/bfo-core.owl	12	<http://purl.obolibrary.org/obo/bfo.owl>	same ontology IRI as imports/bfo-2020.owl

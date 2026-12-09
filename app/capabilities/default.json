@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Every window (project windows, the welcome window, the start window, tool windows in windows of their own, editor windows): the commands of the app and their events, and moving, sizing and closing its own window from our title bar.",
+  "windows": ["main", "project-*", "welcome", "splash", "tool-*", "editor-*"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-start-dragging",
+    "core:window:allow-start-resize-dragging",
+    "core:window:allow-close",
+    "core:window:allow-set-focus",
+    "core:window:allow-set-title"
+  ]
+}

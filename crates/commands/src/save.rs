@@ -1,0 +1,253 @@
+//! Saving documents to their files.
+//!
+//! In three steps, so that the writer never waits for the disk: [`prepare`] builds the bytes from a snapshot,
+//! [`write()`] puts them into the file (a task in `api`), [`Writer::mark_saved`] records the new file state.
+//! [`save_now`] does all three at once, for the command line and tests.
+
+use std::io;
+use std::sync::Arc;
+
+use camino::{Utf8Path, Utf8PathBuf};
+use model::{
+    ContentHash, DocId, Document, Encoding, FileState, Format, ParsedOntology, ReadOnly, Revision,
+    SerializeError, Snapshot,
+};
+use syntax::{NotWritable, Sources, WriteError};
+
+use crate::Writer;
+
+/// Confirmations for saving.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SaveOptions {
+    /// The user agreed that a document without format-preserving output is rewritten canonically. The
+    /// UI asks once per document; remembering the answer is up to API and UI.
+    pub allow_rewrite: bool,
+    /// The user chose „Meine behalten“: write even though the file changed or vanished since it was read.
+    pub overwrite_external: bool,
+    /// Whether a document written anew is read back before it is saved (`write.read_back`).
+    pub read_back: model::ReadBack,
+}
+
+/// The bytes of a document, ready to be written to its file.
+#[derive(Clone, Debug)]
+pub struct SaveJob {
+    /// The document.
+    pub doc: DocId,
+    /// The revision the bytes come from.
+    pub revision: Revision,
+    /// The file.
+    pub path: Utf8PathBuf,
+    /// The new content of the file.
+    pub bytes: Vec<u8>,
+    /// The hash of the file as last read or written; a file with another hash was changed by someone else.
+    pub expected: ContentHash,
+    /// Whether the bytes are a canonical rewrite rather than the document's source text.
+    pub rewrite: bool,
+    /// The document at `revision`: what the file holds once written.
+    pub(crate) version: Arc<Document>,
+    /// The fingerprint of the source text the bytes are, if they are one.
+    pub(crate) fingerprint: Option<syntax::Fingerprint>,
+}
+
+/// Why a document was not saved.
+#[derive(Debug, thiserror::Error)]
+pub enum SaveError {
+    /// The workspace holds no such document.
+    #[error("{0} does not exist")]
+    UnknownDocument(DocId),
+    /// The document is read-only.
+    #[error(transparent)]
+    ReadOnly(#[from] ReadOnly),
+    /// Saving rewrites the file canonically, which the user has not agreed to yet.
+    #[error("saving {doc} rewrites its {format} file in a new layout; this needs a confirmation")]
+    RewriteNeedsConfirmation {
+        /// The document.
+        doc: DocId,
+        /// Its format.
+        format: Format,
+    },
+    /// The file is not UTF-8; Noesis does not convert it silently.
+    #[error("{doc} is stored as {encoding}; Noesis only saves UTF-8")]
+    UnsupportedEncoding {
+        /// The document.
+        doc: DocId,
+        /// The file's encoding.
+        encoding: Encoding,
+    },
+    /// Horned-OWL could not write the document, or what was written does not read back to it.
+    #[error(transparent)]
+    Serialize(#[from] SerializeError),
+    /// The format needs declarations the document and its imports do not have.
+    #[error(transparent)]
+    MissingDeclarations(WriteError),
+    /// The syntax layer could not write the document anew.
+    #[error(transparent)]
+    NotWritable(NotWritable),
+    /// The file changed since it was last read or written: the user decides in the conflict dialog.
+    #[error("{path} was changed by another program")]
+    ExternallyChanged {
+        /// The file.
+        path: Utf8PathBuf,
+    },
+    /// The file vanished since it was last read or written.
+    #[error("{path} was deleted or moved by another program")]
+    ExternallyDeleted {
+        /// The file.
+        path: Utf8PathBuf,
+    },
+    /// Reading or writing the file failed; the file is as it was.
+    #[error("cannot save {path}: {source}")]
+    Io {
+        /// The file.
+        path: Utf8PathBuf,
+        /// The error.
+        source: io::Error,
+    },
+}
+
+/// The bytes to save `doc` with, built from `snapshot` and `sources` of the same revision; `None` if the document
+/// has no unsaved changes, so its file is never rewritten.
+///
+/// With a source text, the bytes are the text, which keeps byte order mark and line ends itself. Without one, the
+/// document is written anew ([`syntax::write_whole`]) with the byte order mark and line end of its file and read
+/// back with the declarations of `imports`, its import closure; that needs [`SaveOptions::allow_rewrite`].
+pub fn prepare(
+    snapshot: &Snapshot,
+    sources: &Sources,
+    doc: DocId,
+    options: &SaveOptions,
+    imports: &[&ParsedOntology],
+) -> Result<Option<SaveJob>, SaveError> {
+    let document = snapshot
+        .document(doc)
+        .ok_or(SaveError::UnknownDocument(doc))?;
+    document.check_editable()?;
+    if !document.dirty() {
+        return Ok(None);
+    }
+    let file = document.file();
+    if !file.encoding.is_supported() {
+        return Err(SaveError::UnsupportedEncoding {
+            doc,
+            encoding: file.encoding.clone(),
+        });
+    }
+    let fingerprint = sources.get(doc).map(|source| source.fingerprint());
+    let (bytes, rewrite) = match sources.get(doc) {
+        Some(source) => (source.text().to_string().into_bytes(), false),
+        None => {
+            if !options.allow_rewrite {
+                return Err(SaveError::RewriteNeedsConfirmation {
+                    doc,
+                    format: document.format(),
+                });
+            }
+            let written = syntax::write_whole(
+                document,
+                document.format(),
+                file.bom,
+                file.line_end,
+                imports,
+                model::MissingDeclarations::Reject,
+                options.read_back,
+            )?;
+            (written.into_bytes(), true)
+        }
+    };
+    Ok(Some(SaveJob {
+        doc,
+        revision: snapshot.revision(),
+        path: document.path().to_owned(),
+        bytes,
+        expected: file.hash,
+        rewrite,
+        version: Arc::clone(document),
+        fingerprint,
+    }))
+}
+
+impl From<WriteError> for SaveError {
+    fn from(error: WriteError) -> SaveError {
+        match error {
+            WriteError::Serialize(error) => SaveError::Serialize(error),
+            WriteError::NotWritable(error) => SaveError::NotWritable(error),
+            error @ WriteError::MissingDeclarations { .. } => SaveError::MissingDeclarations(error),
+        }
+    }
+}
+
+/// Writes `job` to its file atomically and returns the file's new state.
+///
+/// First checks that the file is still the one last read or written, unless
+/// [`SaveOptions::overwrite_external`]. A file that already holds the bytes is left alone. Otherwise the
+/// bytes go to a temporary file in the same folder, which is flushed to disk and renamed onto the file; a symbolic
+/// link is written through to its target. On any error the file is as it was and no temporary file is left.
+pub fn write(job: &SaveJob, options: &SaveOptions) -> Result<FileState, SaveError> {
+    let expected = (!options.overwrite_external).then_some(job.expected);
+    let file = write_bytes(&job.path, &job.bytes, expected)?;
+    tracing::debug!(path = %job.path, bytes = job.bytes.len(), rewrite = job.rewrite, "saved");
+    Ok(file)
+}
+
+/// Writes `bytes` to the file `path` atomically, as [`write()`] does for a document: for files written apart from
+/// saving a document, e.g. by `noesis format`. `expected` is the hash of the file as read; a file with another hash
+/// or a missing file is refused. With `None` the file is written whatever it holds, or created.
+pub fn write_bytes(
+    path: &Utf8Path,
+    bytes: &[u8],
+    expected: Option<ContentHash>,
+) -> Result<FileState, SaveError> {
+    let io_error = |source| SaveError::Io {
+        path: path.to_owned(),
+        source,
+    };
+    atomic_file::write_checked(
+        path,
+        bytes,
+        &atomic_file::Policy::PROJECT_FILE,
+        |current| match (current, expected) {
+            (Some(current), Some(expected))
+                if current != bytes && ContentHash::of(current) != expected =>
+            {
+                Err(SaveError::ExternallyChanged {
+                    path: path.to_owned(),
+                })
+            }
+            (None, Some(_)) => Err(SaveError::ExternallyDeleted {
+                path: path.to_owned(),
+            }),
+            _ => Ok(()),
+        },
+    )
+    .map_err(|err| match err {
+        atomic_file::Error::Refused(err) => err,
+        atomic_file::Error::Io(source) => io_error(source),
+    })?;
+    Ok(FileState::of(bytes))
+}
+
+/// Saves `doc` now: [`prepare`], [`write()`] and [`Writer::mark_saved`] in one go. Returns the new file state, or
+/// `None` if the document had no unsaved changes.
+pub fn save_now(
+    writer: &mut Writer,
+    doc: DocId,
+    options: &SaveOptions,
+    imports: &[&ParsedOntology],
+) -> Result<Option<FileState>, SaveError> {
+    let (snapshot, sources) = writer.snapshots().latest_with_sources();
+    let Some(job) = prepare(&snapshot, &sources, doc, options, imports)? else {
+        return Ok(None);
+    };
+    let file = write(&job, options)?;
+    writer.mark_saved(&job, file.clone());
+    Ok(Some(file))
+}
+
+/// The documents of `snapshot` with unsaved changes, ordered by id (auto-save).
+pub fn dirty_documents(snapshot: &Snapshot) -> Vec<DocId> {
+    snapshot
+        .documents()
+        .filter(|doc| doc.dirty())
+        .map(|doc| doc.id())
+        .collect()
+}

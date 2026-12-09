@@ -1,0 +1,84 @@
+//! Public, versioned core API used by the app, the CLI and plugins.
+//!
+//! The CLI uses [`Project`] to load, check, format and inspect ontologies, and [`diff()`] to compare files.
+//!
+//! The app uses [`Core`]: a dedicated writer thread, transactions and undo over a channel, snapshot-based
+//! views and [`Event`]s. TypeScript bindings are generated from [`dto`] types.
+
+// Rebuilds this crate when another checkout built into the same `target/` (`.cargo/config.toml`).
+const _: &str = env!("NOESIS_CHECKOUT");
+
+mod app_settings;
+mod core;
+mod diagnostic;
+mod diff;
+pub mod dto;
+pub mod edit;
+mod error;
+mod event;
+pub mod fileops;
+pub mod files;
+mod format;
+mod imports;
+mod keys;
+pub mod language;
+pub mod language_details;
+pub mod literal;
+mod mapping;
+mod names;
+pub mod paths;
+mod project;
+pub mod refactor;
+mod reload;
+mod save;
+pub mod source;
+mod stats;
+mod task;
+mod task_docs;
+pub mod trash;
+pub mod view;
+
+/// Where the UI state of a project lives and how it is read and written: for the app, which has no other way
+/// to `settings`.
+pub mod workspace {
+    pub use settings::SettingsError;
+    pub use settings::workspace::{
+        WORKSPACE_FILE, read_workspace, set_aside, workspace_path, write_workspace,
+    };
+}
+
+pub use app_settings::unsaved_on_close;
+pub use core::{Core, CoreOptions, CurrentOntology, Diagnostics, ProjectInfo, TaskList};
+pub use diagnostic::settings::RuleDto;
+pub use diagnostic::view::{
+    ProblemFilter, ProblemGroup, ProblemGroupKey, ProblemMark, ProblemPage, ProblemSummary,
+    SeverityCounts, StripeMark, ViewProblem, ViewProblemGroup, ViewProblems,
+};
+pub use diagnostic::{
+    Anchor, Diagnostic, InputKind, Location, QuickFix, QuickFixKind, QuickFixPreview, RichText,
+    Segment, Severity, SuppressScope, SuppressionDto, position, rules,
+};
+pub use diff::{ChangedComponent, DiffReport, diff};
+pub use error::{ApiError, Refused};
+pub use event::{
+    AxiomChanges, DiagnosticsChanged, EntityIndexReady, EntriesFollowed, Event, ExternallyChanged,
+    FilesChanged, LanguageChanged, ModelChanged, MovedFile, PrefixRef, ProjectRenamed,
+    ProvisionalColors,
+};
+pub use format::{FormatOutcome, FormatRequest};
+#[cfg(any(test, feature = "test-hooks"))]
+pub use mapping::MappingHold;
+pub use model::{AxiomId, DocId, Format, MissingDeclarations, ReadBack};
+pub use names::project_display_name;
+pub use project::{CloseOptions, DocumentInfo, OpenOptions, Origin, Project};
+pub use reload::{ReloadOptions, ReloadReport};
+/// The absolute, normalized form of a path, as the core names project folders.
+pub use resolver::absolute as absolute_path;
+#[cfg(any(test, feature = "test-hooks"))]
+pub use save::SaveHold;
+pub use save::{
+    AutoSave, MergeReport, MergedDocument, SaveErrorCode, SaveErrorDto, SaveReport, SaveRequest,
+};
+pub use settings::{UnsavedOnClose, user_settings_file};
+pub use stats::{Counts, DocumentStats, Stats};
+pub use view::{EntityView, LinkTarget, OntologyView};

@@ -1,0 +1,484 @@
+import { emit } from "@tauri-apps/api/event";
+import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { flushSync, tick } from "svelte";
+import { afterEach, describe, expect, it } from "vitest";
+import { ChangeSet } from "@codemirror/state";
+import type { InputResult, ProjectInfo, SaveErrorDto, SaveReport } from "../api/bindings";
+import App from "../../App.svelte";
+import { InputQueue } from "../source/input";
+import SaveDialogs from "./SaveDialogs.svelte";
+import { Workspace } from "./workspace.svelte";
+import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
+
+let ws: Workspace | null = null;
+
+afterEach(() => cleanUp({ afterUnmount: () => {
+  ws?.stop();
+  ws = null;
+} }));
+
+function project(): ProjectInfo {
+  return {
+    revision: 4,
+    root: "/p",
+    name: "p",
+    has_settings: true,
+    documents: [
+      { id: 1, path: "/p/a.ttl", key: "a.ttl", name: "", format: "Turtle", origin: { type: "Project" } },
+      { id: 2, path: "/p/o.ofn", key: "o.ofn", name: "", format: "Functional Syntax", origin: { type: "Project" } },
+    ],
+    current: 1,
+  };
+}
+
+function report(failed: SaveErrorDto[], saved: number[] = []): SaveReport {
+  return { revision: 5, saved, failed };
+}
+
+function failure(doc: number, code: SaveErrorDto["code"]): SaveErrorDto {
+  return { doc, path: doc === 1 ? "/p/a.ttl" : "/p/o.ofn", code, message: `${code}` };
+}
+
+/** A workspace with the project `/p` and the save dialogs mounted. */
+function opened(): Workspace {
+  const w = new Workspace();
+  w.project = project();
+  w.revision = 4;
+  mountTest(SaveDialogs, { target: document.body, props: { ws: w } });
+  flushSync();
+  ws = w;
+  return w;
+}
+
+function button(label: string): HTMLButtonElement {
+  const found = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
+  if (!found) throw new Error(`no button ${label}: ${document.body.textContent}`);
+  return found;
+}
+
+function title(): string | null {
+  return document.querySelector('[role="dialog"]')?.getAttribute("aria-label") ?? null;
+}
+
+describe("saving", () => {
+  it("ctrl_s_saves_all", async () => {
+    const calls: [string, unknown][] = [];
+    mockIPC(
+      (cmd, args) => {
+        calls.push([cmd, args]);
+        switch (cmd) {
+          case "startup":
+            return { path: "/p", data_view_bench: false };
+          case "open_project":
+            return project();
+          case "undo_state":
+            return { revision: 4, undo: null, redo: null, undo_len: 0, redo_len: 0 };
+          case "save_all":
+            return report([], [1]);
+          default:
+            return null;
+        }
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("main");
+    mountTest(App, { target: document.body });
+    await until(() => calls.some(([cmd]) => cmd === "open_project"));
+    await tick();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", code: "KeyS", ctrlKey: true }));
+    await until(() => calls.some(([cmd]) => cmd === "save_all"));
+    expect(calls.find(([cmd]) => cmd === "save_all")?.[1]).toEqual({ request: { allowRewrite: false } });
+  });
+
+  it("save_sends_input_typed_just_before", async () => {
+    const calls: string[] = [];
+    mockIPC((cmd) => {
+      calls.push(cmd);
+      return cmd === "save_all" ? report([], [1]) : null;
+    });
+    const w = opened();
+    const send = async (): Promise<InputResult> => {
+      calls.push("input_text");
+      return { diagnostics: [], seq: 1, revision: 6, applied: true, resync: null, message: null };
+    };
+    const queue = new InputQueue(1, 4, "abc", send, () => {});
+    w.inputs.add(queue);
+    // Typed, and saved before the pause of 150 ms is over.
+    queue.push(ChangeSet.of({ from: 3, insert: "d" }, 3));
+    expect(await w.saving.saveAll()).toBe(true);
+    expect(calls).toEqual(["input_text", "save_all"]);
+  });
+
+  /** A queue of document 1 whose input the core refuses, with "d" typed. */
+  function refusedInput(w: Workspace): InputQueue {
+    const refuse = async (): Promise<InputResult> => ({ diagnostics: [], seq: 1, revision: 4, applied: false, resync: null, message: "Unknown class" });
+    const queue = new InputQueue(1, 4, "abc", refuse, () => {});
+    w.inputs.add(queue);
+    queue.push(ChangeSet.of({ from: 3, insert: "d" }, 3));
+    return queue;
+  }
+
+  it("saving_says_that_typed_text_the_core_did_not_take_is_not_written", async () => {
+    const calls: string[] = [];
+    mockIPC((cmd) => {
+      calls.push(cmd);
+      return cmd === "save_all" || cmd === "save" ? report([], [1]) : null;
+    });
+    const w = opened();
+    const queue = refusedInput(w);
+    expect(await w.saving.saveAll()).toBe(false);
+    // The rest is saved; the typed text stays the editor's.
+    expect(calls).toContain("save_all");
+    expect(w.notice?.text).toBe("Input Not Taken Is Not Saved: a.ttl");
+    expect(queue.holdsUntaken()).toBe(true);
+    // Saving another document does not count it.
+    expect(await w.saving.save([2])).toBe(true);
+  });
+
+  it("closing_asks_about_typed_text_the_core_did_not_take", async () => {
+    const unsaved: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "set_unsaved_text") unsaved.push((args as { files: string[] }).files);
+      return null;
+    });
+    const w = opened();
+    const queue = refusedInput(w);
+    await queue.settle().catch(() => {});
+    w.textsChanged();
+    // The app asks before the window or the project closes, as for unsaved text.
+    await until(() => unsaved.length === 1);
+    expect(unsaved).toEqual([["/p/a.ttl"]]);
+    w.saving.closeRequested({ attempt: 1, unsaved: [], texts: [], ask: true });
+    flushSync();
+    expect(title()).toBe("p Has Unsaved Changes");
+    expect(document.body.textContent).toContain("a.ttl");
+  });
+
+  it("closing_a_source_tab_with_text_not_taken_asks_first", async () => {
+    mockIPC(() => null);
+    const w = opened();
+    const queue = refusedInput(w);
+    await queue.settle().catch(() => {});
+    w.openTab({ type: "ontology", doc: 1 }, "a", "Ontology");
+    const tab = w.tabs[0].id;
+    w.sourceInputs.set(tab, queue);
+    w.closeTab(tab);
+    flushSync();
+    expect(title()).toBe("Close a.ttl With Input Not Taken?");
+    button("Cancel").click();
+    flushSync();
+    expect(w.tabs.map((t) => t.id)).toEqual([tab]);
+    w.closeTab(tab);
+    flushSync();
+    button("Close and Discard").click();
+    flushSync();
+    expect(w.tabs).toEqual([]);
+  });
+
+  it("closing_several_tabs_with_text_not_taken_asks_once_and_closes_the_rest", async () => {
+    mockIPC(() => null);
+    const w = opened();
+    const held = refusedInput(w);
+    await held.settle().catch(() => {});
+    const other = new InputQueue(2, 4, "abc", async () => ({ diagnostics: [], seq: 1, revision: 4, applied: false, resync: null, message: "No" }), () => {});
+    other.push(ChangeSet.of({ from: 0, insert: "x" }, 3));
+    await other.settle().catch(() => {});
+    w.openTab({ type: "ontology", doc: 1 }, "a", "Ontology");
+    w.openTab({ type: "ontology", doc: 2 }, "o", "Ontology");
+    w.openTab({ type: "file", path: "notes.md" }, "notes.md", "File");
+    const [a, o, notes] = w.tabs.map((t) => t.id);
+    w.sourceInputs.set(a, held);
+    w.sourceInputs.set(o, other);
+    w.closeTabs([a, o, notes]);
+    flushSync();
+    // One question for both; the tab without such text is closed already.
+    expect(title()).toBe("Close 2 Files With Input Not Taken?");
+    expect(w.tabs.map((t) => t.id)).toEqual([a, o]);
+    button("Close and Discard").click();
+    flushSync();
+    expect(w.tabs).toEqual([]);
+    expect(w.saving.dialog).toBeNull();
+  });
+
+  it("a_deleted_document_closes_its_tab_without_asking_about_text_not_taken", async () => {
+    mockIPC(() => null);
+    const w = opened();
+    const queue = refusedInput(w);
+    await queue.settle().catch(() => {});
+    w.openTab({ type: "ontology", doc: 1 }, "a", "Ontology");
+    w.sourceInputs.set(w.tabs[0].id, queue);
+    (w as unknown as { forget(docs: number[]): void }).forget([1]);
+    flushSync();
+    expect(w.tabs).toEqual([]);
+    expect(w.saving.dialog).toBeNull();
+  });
+
+  it("window_blur_reports_focus_loss", async () => {
+    const calls: string[] = [];
+    mockIPC((cmd) => {
+      calls.push(cmd);
+      return null;
+    });
+    mockWindows("main");
+    const w = new Workspace();
+    ws = w;
+    w.listen();
+    window.dispatchEvent(new Event("blur"));
+    await until(() => calls.includes("focus_lost"));
+  });
+
+  it("refused_save_opens_rel_03_dialog", async () => {
+    mockIPC((cmd) => (cmd === "save_all" ? report([failure(1, "ExternallyChanged")]) : null));
+    const w = opened();
+    expect(await w.saving.saveAll()).toBe(false);
+    flushSync();
+    expect(title()).toBe("a.ttl Changed on Disk");
+    expect(w.externallyChanged).toEqual([1]);
+    for (const label of [
+      "Take External Changes and Discard Mine",
+      "Merge",
+      "Keep Mine (Overwrite File on Save)",
+    ]) {
+      expect(button(label)).toBeTruthy();
+    }
+  });
+
+  it("dialog_offers_choices_and_sends_command", async () => {
+    const calls: [string, unknown][] = [];
+    mockIPC((cmd, args) => {
+      calls.push([cmd, args]);
+      switch (cmd) {
+        case "reload_documents":
+          return 6;
+        case "merge_external":
+          return { revision: 7, merged: [{ doc: 1, conflicts: 2 }] };
+        case "save":
+          return report([], [1]);
+        default:
+          return null;
+      }
+    });
+    const w = opened();
+    const external = () => w.saving.externally({ revision: 5, docs: [1], deleted: [] });
+
+    external();
+    flushSync();
+    button("Take External Changes and Discard Mine").click();
+    await until(() => calls.some(([cmd]) => cmd === "reload_documents"));
+    expect(calls.at(-1)).toEqual(["reload_documents", { docs: [1], discardUnsaved: true }]);
+
+    external();
+    flushSync();
+    button("Keep Mine (Overwrite File on Save)").click();
+    await until(() => calls.some(([cmd]) => cmd === "keep_mine"));
+    expect(calls.some(([cmd]) => cmd === "save")).toBe(false);
+
+    external();
+    flushSync();
+    button("Merge").click();
+    await until(() => title() === "a.ttl Merged");
+    expect(calls.at(-1)).toEqual(["merge_external", { docs: [1] }]);
+    expect(document.body.textContent).toContain("2 changes on disk touched what you changed too");
+
+    // A deleted file cannot be merged; keeping mine recreates it.
+    w.saving.dismiss();
+    w.saving.externally({ revision: 8, docs: [1], deleted: [1] });
+    flushSync();
+    expect(title()).toBe("a.ttl Deleted on Disk");
+    expect(document.body.textContent).not.toContain("Merge");
+    button("Keep Mine (Recreate File on Save)").click();
+    await until(() => calls.filter(([cmd]) => cmd === "keep_mine").length === 2);
+  });
+
+  it("keep_mine_after_refused_save_saves_at_once", async () => {
+    const calls: string[] = [];
+    mockIPC((cmd) => {
+      calls.push(cmd);
+      if (cmd === "save_all") return report([failure(1, "ExternallyDeleted")]);
+      return cmd === "save" ? report([], [1]) : null;
+    });
+    const w = opened();
+    await w.saving.saveAll();
+    flushSync();
+    button("Keep Mine (Recreate File on Save)").click();
+    await until(() => calls.includes("save"));
+    expect(calls.indexOf("keep_mine")).toBeLessThan(calls.indexOf("save"));
+  });
+
+  it("hint_once_per_document", async () => {
+    const calls: [string, unknown][] = [];
+    mockIPC((cmd, args) => {
+      calls.push([cmd, args]);
+      if (cmd === "save_all") return report([failure(2, "RewriteNeedsConfirmation")], [1]);
+      return cmd === "save" ? report([], [2]) : null;
+    });
+    const w = opened();
+    await w.saving.saveAll();
+    flushSync();
+    expect(title()).toBe("Save o.ofn");
+    expect(document.body.textContent).toContain("You are asked once per file.");
+    button("Reformat and Save").click();
+    await until(() => calls.some((c) => (c as unknown[])[0] === "save"));
+    // The core remembers the answer for the document; the UI sends it once.
+    expect(calls.at(-1)).toEqual(["save", { docs: [2], request: { allowRewrite: true } }]);
+    flushSync();
+    expect(title()).toBeNull();
+  });
+
+  it("other_failures_are_listed", async () => {
+    mockIPC((cmd) => (cmd === "save_all" ? report([failure(1, "Io")]) : null));
+    const w = opened();
+    await w.saving.saveAll();
+    flushSync();
+    expect(title()).toBe("a.ttl Not Saved");
+    button("OK").click();
+    flushSync();
+    expect(title()).toBeNull();
+  });
+
+  it("auto_save_failure_goes_to_the_status_bar", async () => {
+    const calls: unknown[] = [];
+    mockIPC(
+      (cmd, args) => {
+        calls.push([cmd, args]);
+        return cmd === "save" ? report([], [1]) : null;
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("main");
+    const w = opened();
+    w.listen();
+    await emitCore("AutoSaveFailed", report([failure(1, "Io")]));
+    await until(() => w.notice !== null);
+    // No dialog of its own.
+    expect(title()).toBeNull();
+    expect(w.notice?.kind).toBe("warning");
+    expect(w.notice?.text).toBe("Auto-Save Failed: a.ttl");
+    w.notice?.action?.();
+    flushSync();
+    expect(title()).toBe("a.ttl Not Saved");
+    button("Retry").click();
+    await until(() => calls.some((c) => (c as unknown[])[0] === "save"));
+    expect(calls).toContainEqual(["save", { docs: [1], request: { allowRewrite: false } }]);
+  });
+
+  it("unsaved_changes_question", async () => {
+    const answers: unknown[] = [];
+    let saved = false;
+    mockIPC((cmd, args) => {
+      if (cmd === "answer_close") answers.push(args);
+      if (cmd === "save_all") return saved ? report([], [1]) : report([failure(1, "Io")]);
+      return null;
+    });
+    const w = opened();
+    const ask = (attempt: number) => {
+      w.saving.closeRequested({ attempt, unsaved: [1], texts: ["/p/notes.md"], ask: true });
+      flushSync();
+    };
+    // „Don't Save“: the changes may go; nothing is saved.
+    ask(1);
+    expect(title()).toBe("p Has Unsaved Changes");
+    expect(document.body.textContent).toContain("notes.md");
+    button("Don't Save").click();
+    await until(() => answers.length === 1);
+    // „Cancel“ and a failed „Save All“ keep the window open.
+    ask(2);
+    button("Cancel").click();
+    await until(() => answers.length === 2);
+    ask(3);
+    button("Save All").click();
+    await until(() => answers.length === 3);
+    expect(answers).toEqual([
+      { attempt: 1, answer: "Discard" },
+      { attempt: 2, answer: "Cancel" },
+      { attempt: 3, answer: "Cancel" },
+    ]);
+    w.saving.dismiss();
+    saved = true;
+    ask(4);
+    button("Save All").click();
+    await until(() => answers.length === 4);
+    expect(answers[3]).toEqual({ attempt: 4, answer: "Save" });
+  });
+
+  it("closing_the_window_saves_all_first", async () => {
+    const calls: string[] = [];
+    mockIPC(
+      (cmd) => {
+        calls.push(cmd);
+        return cmd === "save_all" ? report([], [1]) : null;
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("main");
+    const w = opened();
+    w.listen();
+    await emit("close-requested-event", { attempt: 1, unsaved: [1], texts: [], ask: true });
+    await until(() => title() === "p Has Unsaved Changes");
+    button("Save All").click();
+    await until(() => calls.includes("answer_close"));
+    expect(calls.indexOf("save_all")).toBeLessThan(calls.indexOf("answer_close"));
+  });
+
+  it("asked_again_shows_the_question_once", async () => {
+    mockIPC(() => null);
+    const w = opened();
+    w.saving.closeRequested({ attempt: 1, unsaved: [1], texts: [], ask: true });
+    w.saving.closeRequested({ attempt: 1, unsaved: [1], texts: [], ask: true });
+    flushSync();
+    expect(title()).toBe("p Has Unsaved Changes");
+    w.saving.dismiss();
+    flushSync();
+    expect(title()).toBeNull();
+  });
+
+  it("a_window_saves_its_text_without_asking_when_another_asked", async () => {
+    const answers: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "answer_close") answers.push(args);
+      return null;
+    });
+    const w = opened();
+    w.saving.closeRequested({ attempt: 5, unsaved: [], texts: [], ask: false });
+    // Asked again while it saves: one save, one answer.
+    w.saving.closeRequested({ attempt: 5, unsaved: [], texts: [], ask: false });
+    await until(() => answers.length === 1);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(answers).toEqual([{ attempt: 5, answer: "Save" }]);
+    flushSync();
+    expect(title()).toBeNull();
+  });
+
+  it("question_about_closing_ending_with_its_project_answers_cancel", async () => {
+    const answers: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "answer_close") answers.push(args);
+      return null;
+    });
+    const w = opened();
+    w.saving.show({ type: "failed", errors: [failure(1, "Io")] });
+    w.saving.closeRequested({ attempt: 7, unsaved: [1], texts: [], ask: true });
+    // The project ends while the question waits behind another dialog: the app hears „Cancel“, not nothing.
+    w.session.end();
+    await until(() => answers.length === 1);
+    expect(answers).toEqual([{ attempt: 7, answer: "Cancel" }]);
+  });
+});
+
+describe("saves at the same time", () => {
+  it("saving_stays_busy_until_the_last_save_answered", async () => {
+    const answers: ((report: SaveReport) => void)[] = [];
+    mockIPC((cmd) => (cmd === "save" ? new Promise<SaveReport>((resolve) => answers.push(resolve)) : null));
+    const w = opened();
+    const first = w.saving.save([1]);
+    const second = w.saving.save([1]);
+    await until(() => answers.length === 2);
+    expect(w.saving.busy).toBe(true);
+    answers[0](report([], [1]));
+    await first;
+    expect(w.saving.busy).toBe(true);
+    answers[1](report([], [1]));
+    await second;
+    expect(w.saving.busy).toBe(false);
+  });
+});

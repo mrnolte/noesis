@@ -1,0 +1,171 @@
+name: CI
+
+# Every push; a pull request shows the checks of its head commit, so it does not run them a second time.
+on:
+  push:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Not on master: a cancelled run saves no cache.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # Line tables only: full debug info of the workspace with Tauri filled the Ubuntu runner's disk.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  # The linker of the toolchain links the many test binaries faster than the one of MSVC. ci.yml and ui-tests.yml
+  # set the same `CARGO_` variables: they are part of the key of the cache the two share.
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      # The Ubuntu runner has about 14 GB free; the build with Tauri and WebKitGTK needs more. Toolchains Noesis
+      # does not use go first.
+      - name: Free disk space
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      # The runner is thrown away after the job; its virus scanner would check every file the build writes and every
+      # test binary it starts.
+      - name: No virus scan on the runner
+        if: runner.os == 'Windows'
+        shell: pwsh
+        continue-on-error: true
+        run: Set-MpPreference -DisableRealtimeMonitoring $true
+      - uses: actions/checkout@v7
+      # Installs the toolchain and components pinned in rust-toolchain.toml.
+      - run: rustup install
+      # One key with the UI tests (ui-tests.yml); saved only on master, whose caches branch pushes would evict.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest,just
+      # Tauri (app) needs WebKitGTK and friends on Linux.
+      - name: Linux packages for Tauri
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      # The app embeds `ui/dist` when it compiles.
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: ui/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.22.0
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - name: Build UI
+        run: |
+          pnpm -C ui install --frozen-lockfile
+          pnpm -C ui build
+      # Third-party corpus files (group `small`); the key changes whenever the manifest does.
+      - uses: actions/cache@v6
+        with:
+          path: corpus/fetched
+          key: corpus-${{ hashFiles('corpus/manifest.tsv') }}
+      - name: Fetch corpus
+        shell: bash
+        run: bash corpus/fetch.sh
+      - name: Verify corpus
+        shell: bash
+        run: bash corpus/fetch.sh --verify
+      - name: Format
+        if: runner.os == 'Linux'
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Tests
+        run: cargo nextest run --workspace
+      # The benchmarks run nightly (nightly.yml); here they only have to build, an optimized build on master only:
+      # Clippy with `--all-targets` checks that they compile on every push.
+      - name: Benchmarks build
+        if: runner.os == 'Linux' && github.ref == 'refs/heads/master'
+        run: just bench-build
+
+  deny:
+    name: cargo deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+
+  machete:
+    name: cargo machete
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-machete@0.9.2,just
+      - run: just machete
+
+  ui:
+    name: UI (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      # The runner is thrown away after the job; its virus scanner would check every file the build writes and every
+      # test binary it starts.
+      - name: No virus scan on the runner
+        if: runner.os == 'Windows'
+        shell: pwsh
+        continue-on-error: true
+        run: Set-MpPreference -DisableRealtimeMonitoring $true
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: ui/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.22.0
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - run: pnpm -C ui install --frozen-lockfile
+      # On every system: the platform packages of the build tools differ.
+      - name: Licenses
+        run: pnpm -C ui licenses:check
+      - name: Type check
+        run: pnpm -C ui check
+      # The browser download, by the lockfile that pins Playwright; saved only on master.
+      - uses: actions/cache/restore@v6
+        id: playwright
+        with:
+          path: ${{ runner.os == 'Windows' && '~/AppData/Local/ms-playwright' || runner.os == 'macOS' && '~/Library/Caches/ms-playwright' || '~/.cache/ms-playwright' }}
+          key: playwright-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
+      # Chromium for the component scenes; without reference images they only have to render.
+      - name: Browser
+        run: pnpm -C ui exec playwright install --with-deps chromium
+      - uses: actions/cache/save@v6
+        if: ${{ github.ref == 'refs/heads/master' && steps.playwright.outputs.cache-hit != 'true' }}
+        with:
+          path: ${{ runner.os == 'Windows' && '~/AppData/Local/ms-playwright' || runner.os == 'macOS' && '~/Library/Caches/ms-playwright' || '~/.cache/ms-playwright' }}
+          key: playwright-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
+      - name: Tests
+        run: pnpm -C ui test
+      - name: Build
+        run: pnpm -C ui build
+      # The scripts in `ci/` and `corpus/fetch.sh` run on every system.
+      - name: CI scripts
+        run: node --test ci/workflows.test.mjs ci/corpus.test.mjs ci/repository.test.mjs ci/requests.test.mjs ci/tokens.test.mjs ci/build-inputs.test.mjs ci/checkout.test.mjs

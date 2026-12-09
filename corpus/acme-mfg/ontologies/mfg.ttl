@@ -1,0 +1,631 @@
+@prefix : <https://w3id.org/acme/mfg#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+@prefix bfo: <http://purl.obolibrary.org/obo/> .
+@prefix time: <http://www.w3.org/2006/time#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix schema: <https://schema.org/> .
+@prefix sdo: <https://schema.org/> .
+@prefix qa: <https://w3id.org/acme/qa#> .
+@base <https://w3id.org/acme/mfg> .
+
+<https://w3id.org/acme/mfg> rdf:type owl:Ontology ;
+    owl:versionIRI <https://w3id.org/acme/mfg/2.3.0> ;
+    owl:imports <http://purl.obolibrary.org/obo/bfo/2020/bfo.owl> ,
+                <http://www.w3.org/2006/time> ,
+                <http://www.w3.org/ns/prov-o> ,
+                <https://w3id.org/acme/qa/1.4.0> ;
+    rdfs:label "ACME Manufacturing Ontology"@en ,
+               "ACME Fertigungsontologie"@de ;
+    dcterms:title "ACME Manufacturing Ontology"@en ;
+    dcterms:description "Core vocabulary for **machines**, **processes** and **quality assurance** on ACME shop floors. Covers:\n- asset hierarchies and sensor-based condition monitoring\n- process safety permits\n- certification against quality standards"@en ;
+    rdfs:comment "Aligned with [BFO 2020](https://basic-formal-ontology.org). Units follow *QUDT*; time uses `owl-time`." ;
+    dcterms:creator <https://w3id.org/acme/people/m-keller> ;
+    dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
+    dcterms:created "2024-03-11"^^xsd:date ;
+    dcterms:modified "2026-10-02"^^xsd:date ;
+    owl:versionInfo "2.2.1" ;
+    owl:priorVersion <https://w3id.org/acme/mfg/2.2.1> ;
+    vann:preferredNamespacePrefix "mfg" .
+
+[ rdf:type owl:Annotation ;
+  owl:annotatedSource <https://w3id.org/acme/mfg> ;
+  owl:annotatedProperty rdfs:comment ;
+  owl:annotatedTarget "Aligned with [BFO 2020](https://basic-formal-ontology.org). Units follow *QUDT*; time uses `owl-time`." ;
+  dcterms:contributor <https://w3id.org/acme/people/j-brandt> ;
+  dcterms:modified "2025-06-12"^^xsd:date
+] .
+
+[ rdf:type owl:Annotation ;
+  owl:annotatedSource <https://w3id.org/acme/mfg> ;
+  owl:annotatedProperty dcterms:license ;
+  owl:annotatedTarget <https://creativecommons.org/licenses/by/4.0/> ;
+  rdfs:comment "Applies to the TBox only. Instance data is licensed separately."@en
+] .
+
+#################################################################
+#    Annotation properties
+#################################################################
+
+###  http://purl.org/dc/terms/contributor
+dcterms:contributor rdf:type owl:AnnotationProperty .
+
+
+###  http://purl.org/dc/terms/created
+dcterms:created rdf:type owl:AnnotationProperty .
+
+
+###  http://purl.org/dc/terms/creator
+dcterms:creator rdf:type owl:AnnotationProperty .
+
+
+###  http://purl.org/dc/terms/description
+dcterms:description rdf:type owl:AnnotationProperty .
+
+
+###  http://purl.org/dc/terms/isReplacedBy
+dcterms:isReplacedBy rdf:type owl:AnnotationProperty .
+
+
+###  http://purl.org/dc/terms/license
+dcterms:license rdf:type owl:AnnotationProperty .
+
+
+###  http://purl.org/dc/terms/modified
+dcterms:modified rdf:type owl:AnnotationProperty .
+
+
+###  http://purl.org/dc/terms/source
+dcterms:source rdf:type owl:AnnotationProperty .
+
+
+###  http://purl.org/dc/terms/title
+dcterms:title rdf:type owl:AnnotationProperty .
+
+
+###  http://purl.org/vocab/vann/preferredNamespacePrefix
+vann:preferredNamespacePrefix rdf:type owl:AnnotationProperty .
+
+
+###  http://www.w3.org/2004/02/skos/core#altLabel
+skos:altLabel rdf:type owl:AnnotationProperty .
+
+
+###  http://www.w3.org/2004/02/skos/core#definition
+skos:definition rdf:type owl:AnnotationProperty .
+
+
+###  http://www.w3.org/2004/02/skos/core#example
+skos:example rdf:type owl:AnnotationProperty .
+
+
+###  https://schema.org/manufacturer
+schema:manufacturer rdf:type owl:AnnotationProperty .
+
+
+###  https://w3id.org/acme/mfg#safetyNote
+:safetyNote rdf:type owl:AnnotationProperty ;
+    rdfs:subPropertyOf rdfs:comment ;
+    rdfs:range xsd:string ;
+    rdfs:label "safety note"@en ;
+    skos:definition "Free-text safety instruction that applies to an entity and **must be shown to operators**. Supports Markdown."@en .
+
+
+#################################################################
+#    Datatypes
+#################################################################
+
+###  https://w3id.org/acme/mfg#TemperatureCelsius
+:TemperatureCelsius rdf:type rdfs:Datatype ;
+    owl:equivalentClass [ rdf:type rdfs:Datatype ;
+                          owl:onDatatype xsd:decimal ;
+                          owl:withRestrictions ( [ xsd:minInclusive -273.15 ]
+                                               )
+                        ] ;
+    rdfs:label "temperature (°C)"@en ;
+    skos:definition "Decimal temperature value in degrees Celsius, bounded below by *absolute zero*."@en .
+
+
+#################################################################
+#    Object Properties
+#################################################################
+
+###  https://w3id.org/acme/mfg#commissionedAt
+:commissionedAt rdf:type owl:ObjectProperty ;
+    rdfs:domain :Asset ;
+    rdfs:range time:Instant ;
+    rdfs:label "commissioned at"@en ;
+    rdfs:comment "Relates an asset to the instant it was put into operation."@en .
+
+
+###  https://w3id.org/acme/mfg#compliesWith
+:compliesWith rdf:type owl:ObjectProperty ;
+    rdfs:domain bfo:BFO_0000015 ;
+    rdfs:label "complies with"@en ;
+    rdfs:comment "Relates a process to a standard it conforms to."@en .
+
+
+###  https://w3id.org/acme/mfg#componentOf
+:componentOf rdf:type owl:ObjectProperty ;
+    rdfs:label "component of"@en ;
+    rdfs:comment "Inverse of has component."@en .
+
+
+###  https://w3id.org/acme/mfg#controls
+:controls rdf:type owl:ObjectProperty ;
+    rdfs:range :Machine ;
+    rdfs:label "controls"@en ;
+    rdfs:comment "Relates a controller to the machine it operates."@en .
+
+
+###  https://w3id.org/acme/mfg#hasComponent
+:hasComponent rdf:type owl:ObjectProperty , owl:AsymmetricProperty ;
+    rdfs:subPropertyOf bfo:BFO_0000178 ;
+    owl:inverseOf :componentOf ;
+    rdfs:domain :Asset ;
+    rdfs:range :Component ;
+    rdfs:label "has component"@en ;
+    rdfs:comment "Use `hasPart` for parts that cannot be replaced individually."@en ;
+    skos:definition "Relates an assembly to a component that is a *proper, separately replaceable* part of it."@en .
+
+
+###  https://w3id.org/acme/mfg#hasCondition
+:hasCondition rdf:type owl:ObjectProperty ;
+    rdfs:domain :Asset ;
+    rdfs:range :Condition ;
+    rdfs:label "has condition"@en ;
+    rdfs:comment "Relates an asset to an observed condition."@en .
+
+
+###  https://w3id.org/acme/mfg#hasParticipant
+:hasParticipant rdf:type owl:ObjectProperty ;
+    rdfs:domain bfo:BFO_0000015 ;
+    rdfs:label "has participant"@en ;
+    rdfs:comment "Relates a process to a continuant that takes part in it."@en .
+
+
+###  https://w3id.org/acme/mfg#locatedIn
+:locatedIn rdf:type owl:ObjectProperty ;
+    rdfs:domain :Asset ;
+    rdfs:label "located in"@en ;
+    rdfs:comment "Relates an asset to the hall or line where it is installed."@en .
+
+
+###  https://w3id.org/acme/mfg#measures
+:measures rdf:type owl:ObjectProperty ;
+    rdfs:domain :Sensor ;
+    rdfs:label "measures"@en ;
+    rdfs:comment "Relates a sensor to the quantity it observes."@en .
+
+
+###  https://w3id.org/acme/mfg#requiresPermit
+:requiresPermit rdf:type owl:ObjectProperty ;
+    rdfs:domain bfo:BFO_0000015 ;
+    rdfs:label "requires permit"@en ;
+    rdfs:comment "Relates a process to a permit needed before it may start."@en .
+
+
+#################################################################
+#    Data properties
+#################################################################
+
+###  https://w3id.org/acme/mfg#hasCapacity
+:hasCapacity rdf:type owl:DatatypeProperty ;
+    rdfs:domain :Machine ;
+    rdfs:range xsd:decimal ;
+    rdfs:label "has capacity"@en ;
+    rdfs:comment "Rated throughput per hour."@en .
+
+
+###  https://w3id.org/acme/mfg#operatingTemperature
+:operatingTemperature rdf:type owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:subPropertyOf :technicalSpecification ;
+    rdfs:domain :Machine ;
+    rdfs:range :TemperatureCelsius ;
+    rdfs:label "operating temperature"@en ;
+    skos:definition "Nominal temperature at which the machine is designed to operate **continuously**, in degrees Celsius."@en ;
+    skos:example 85.0 .
+
+
+###  https://w3id.org/acme/mfg#serialNumber
+:serialNumber rdf:type owl:DatatypeProperty ;
+    rdfs:range xsd:string ;
+    rdfs:label "serial number"@en ;
+    rdfs:comment "Manufacturer serial number."@en .
+
+
+###  https://w3id.org/acme/mfg#technicalSpecification
+:technicalSpecification rdf:type owl:DatatypeProperty ;
+    rdfs:label "technical specification"@en ;
+    rdfs:comment "Parent of all specification data properties."@en .
+
+
+#################################################################
+#    Classes
+#################################################################
+
+###  http://purl.obolibrary.org/obo/BFO_0000030
+bfo:BFO_0000030 rdfs:comment "Upper class for all plant assets in this project — see `Asset`."@en .
+
+
+###  https://w3id.org/acme/mfg#Asset
+:Asset rdf:type owl:Class ;
+    rdfs:subClassOf bfo:BFO_0000030 ;
+    owl:disjointWith :Material ;
+    rdfs:label "asset"@en ;
+    rdfs:comment "Material entity owned and maintained by the plant."@en .
+
+
+###  https://w3id.org/acme/mfg#CNCMachine
+:CNCMachine rdf:type owl:Class ;
+    rdfs:subClassOf :Machine ;
+    rdfs:label "CNC machine"@en ;
+    rdfs:comment "Machine whose motion is controlled by computer numerical control."@en .
+
+
+###  https://w3id.org/acme/mfg#CertifiedProcess
+:CertifiedProcess rdf:type owl:Class ;
+    owl:equivalentClass [ rdf:type owl:Class ;
+                          owl:intersectionOf ( bfo:BFO_0000015
+                                               [ rdf:type owl:Restriction ;
+                                                 owl:onProperty :compliesWith ;
+                                                 owl:someValuesFrom qa:QualityStandard
+                                               ]
+                                             )
+                        ] ;
+    rdfs:label "certified process"@en ;
+    rdfs:comment "Process that complies with a quality standard."@en .
+
+
+###  https://w3id.org/acme/mfg#Component
+:Component rdf:type owl:Class ;
+    rdfs:subClassOf :Asset ;
+    rdfs:label "component"@en ;
+    rdfs:comment "Separately replaceable part of an assembly."@en .
+
+
+###  https://w3id.org/acme/mfg#Condition
+:Condition rdf:type owl:Class ;
+    rdfs:label "condition"@en ;
+    rdfs:comment "Observed state of an asset, such as wear or damage."@en .
+
+
+###  https://w3id.org/acme/mfg#Controller
+:Controller rdf:type owl:Class ;
+    rdfs:subClassOf :Component ;
+    rdfs:label "controller"@en ;
+    rdfs:comment "Device that governs the operation of a machine."@en .
+
+
+###  https://w3id.org/acme/mfg#HazardousMaterial
+:HazardousMaterial rdf:type owl:Class ;
+    rdfs:subClassOf :Material ;
+    rdfs:label "hazardous material"@en ;
+    rdfs:comment "Material classified as hazardous under plant safety rules."@en .
+
+
+###  https://w3id.org/acme/mfg#HighTemperatureMachine
+:HighTemperatureMachine rdf:type owl:Class ;
+    rdfs:subClassOf :Machine ;
+    rdfs:label "high-temperature machine"@en ;
+    rdfs:comment "Machine operating above 120 °C."@en .
+
+
+###  https://w3id.org/acme/mfg#LegacyController
+:LegacyController rdf:type owl:Class ;
+    rdfs:subClassOf :Controller ;
+    owl:deprecated true ;
+    dcterms:isReplacedBy :PLC ;
+    rdfs:label "legacy controller"@en ;
+    rdfs:comment "Relay-based machine controller."@en .
+
+
+###  https://w3id.org/acme/mfg#Location
+:Location rdf:type owl:Class ;
+    rdfs:label "location"@en ;
+    rdfs:comment "Hall, line or area of a plant where assets are installed."@en .
+
+
+###  https://w3id.org/acme/mfg#Machine
+:Machine rdf:type owl:Class ;
+    rdfs:subClassOf :Asset ,
+        [ rdf:type owl:Restriction ;
+          owl:onProperty bfo:BFO_0000178 ;
+          owl:someValuesFrom :Controller
+        ] ,
+        [ rdf:type owl:Restriction ;
+          owl:onProperty :operatingTemperature ;
+          owl:someValuesFrom xsd:decimal
+        ] ;
+    owl:disjointWith :Sensor ;
+    owl:hasKey ( :serialNumber ) ;
+    rdfs:label "machine"@en ;
+    skos:altLabel "equipment"@en ;
+    skos:definition "A **physical asset** that applies mechanical, electrical or thermal power to perform a manufacturing operation on a workpiece."@en ;
+    :safetyNote "All machines must be registered in the **maintenance system** before commissioning."@en .
+
+[ rdf:type owl:Axiom ;
+  owl:annotatedSource :Machine ;
+  owl:annotatedProperty skos:definition ;
+  owl:annotatedTarget "A **physical asset** that applies mechanical, electrical or thermal power to perform a manufacturing operation on a workpiece."@en ;
+  dcterms:source <https://w3id.org/acme/docs/glossary#machine>
+] .
+
+
+###  https://w3id.org/acme/mfg#MaintenanceCandidate
+:MaintenanceCandidate rdf:type owl:Class ;
+    rdfs:subClassOf :Asset ;
+    rdfs:label "maintenance candidate"@en ;
+    rdfs:comment "Asset flagged for preventive maintenance."@en .
+
+
+###  https://w3id.org/acme/mfg#Material
+:Material rdf:type owl:Class ;
+    rdfs:subClassOf bfo:BFO_0000030 ;
+    rdfs:label "material"@en ;
+    rdfs:comment "Portion of matter processed on the shop floor."@en .
+
+
+###  https://w3id.org/acme/mfg#MonitoredAsset
+:MonitoredAsset rdf:type owl:Class ;
+    rdfs:subClassOf :Asset ;
+    rdfs:label "monitored asset"@en ;
+    rdfs:comment "Asset with at least one attached sensor."@en .
+
+
+###  https://w3id.org/acme/mfg#MonitoredMachine
+:MonitoredMachine rdf:type owl:Class ;
+    owl:equivalentClass [ rdf:type owl:Class ;
+                          owl:intersectionOf ( :Machine
+                                               [ rdf:type owl:Restriction ;
+                                                 owl:onProperty bfo:BFO_0000178 ;
+                                                 owl:someValuesFrom :Sensor
+                                               ]
+                                             )
+                        ] ;
+    rdfs:label "monitored machine"@en ;
+    rdfs:comment "Machine with at least one sensor as part."@en .
+
+
+###  https://w3id.org/acme/mfg#ObsoleteAsset
+:ObsoleteAsset rdf:type owl:Class ;
+    rdfs:subClassOf :Asset ;
+    rdfs:label "obsolete asset"@en ;
+    rdfs:comment "Asset scheduled for decommissioning."@en .
+
+
+###  https://w3id.org/acme/mfg#PLC
+:PLC rdf:type owl:Class ;
+    rdfs:subClassOf :Controller ;
+    rdfs:label "programmable logic controller"@en ;
+    rdfs:comment "Controller that runs a stored program; replaces relay-based controllers."@en .
+
+
+###  https://w3id.org/acme/mfg#Permit
+:Permit rdf:type owl:Class ;
+    rdfs:label "permit"@en ;
+    rdfs:comment "Document that authorises a process to start."@en .
+
+
+###  https://w3id.org/acme/mfg#PhysicalQuantity
+:PhysicalQuantity rdf:type owl:Class ;
+    rdfs:label "physical quantity"@en ;
+    rdfs:comment "Measurable property of a physical system."@en .
+
+
+###  https://w3id.org/acme/mfg#SafetyPermit
+:SafetyPermit rdf:type owl:Class ;
+    rdfs:subClassOf :Permit ;
+    rdfs:label "safety permit"@en ;
+    rdfs:comment "Permit issued by the safety officer."@en .
+
+
+###  https://w3id.org/acme/mfg#Sensor
+:Sensor rdf:type owl:Class ;
+    rdfs:subClassOf :Component ;
+    rdfs:label "sensor"@en ;
+    rdfs:comment "Device that detects and reports a physical quantity."@en .
+
+
+###  https://w3id.org/acme/mfg#Spindle
+:Spindle rdf:type owl:Class ;
+    rdfs:subClassOf :Component ;
+    rdfs:label "spindle"@en ;
+    rdfs:comment "Rotating machine component that holds a tool or workpiece."@en .
+
+
+###  https://w3id.org/acme/mfg#Temperature
+:Temperature rdf:type owl:Class ;
+    rdfs:subClassOf :PhysicalQuantity ;
+    rdfs:label "temperature"@en ;
+    rdfs:comment "Thermodynamic temperature as a measured quantity."@en .
+
+
+###  https://w3id.org/acme/mfg#ToolCondition
+:ToolCondition rdf:type owl:Class ;
+    rdfs:subClassOf :Condition ;
+    rdfs:label "tool condition"@en ;
+    rdfs:comment "Condition of a cutting tool, such as sharpness or chipping."@en .
+
+
+###  https://w3id.org/acme/qa#QualityStandard
+qa:QualityStandard rdf:type owl:Class .
+
+
+#################################################################
+#    Individuals
+#################################################################
+
+###  https://w3id.org/acme/mfg#ISO_9001
+:ISO_9001 rdf:type owl:NamedIndividual , qa:QualityStandard ;
+    rdfs:label "ISO 9001"@en ;
+    rdfs:comment "Quality management systems standard."@en .
+
+
+###  https://w3id.org/acme/mfg#cnc_mill_03
+:cnc_mill_03 rdf:type owl:NamedIndividual , :CNCMachine ;
+    :hasComponent :spindle_12 , :sensor_44 ;
+    :locatedIn :hall_B ;
+    :operatingTemperature 85.0 ;
+    :serialNumber "CM-03-2291" ;
+    rdfs:label "CNC mill 03"@en ;
+    rdfs:comment "Hall B, line 2. Commissioned March 2023; main spindle replaced in **August 2025** after bearing failure."@en ;
+    schema:manufacturer <https://w3id.org/acme/suppliers/dmg-mori> .
+
+[ rdf:type owl:Axiom ;
+  owl:annotatedSource :cnc_mill_03 ;
+  owl:annotatedProperty rdfs:comment ;
+  owl:annotatedTarget "Hall B, line 2. Commissioned March 2023; main spindle replaced in **August 2025** after bearing failure."@en ;
+  dcterms:modified "2025-08-14"^^xsd:date
+] .
+
+
+###  https://w3id.org/acme/mfg#hall_B
+:hall_B rdf:type owl:NamedIndividual , :Location ;
+    rdfs:label "hall B"@en ;
+    rdfs:comment "Production hall B."@en .
+
+
+###  https://w3id.org/acme/mfg#lathe_07
+:lathe_07 rdf:type owl:NamedIndividual , :Machine ;
+    rdfs:label "lathe 07"@en ;
+    rdfs:comment "Manual lathe in hall A."@en ;
+    schema:manufacturer <https://w3id.org/acme/suppliers/weiler> .
+
+
+###  https://w3id.org/acme/mfg#sensor_44
+:sensor_44 rdf:type owl:NamedIndividual , :Sensor ;
+    rdfs:label "sensor 44"@en ;
+    rdfs:comment "Temperature sensor on cnc_mill_03."@en ;
+    sdo:manufacturer <https://w3id.org/acme/suppliers/sensotec> .
+
+
+###  https://w3id.org/acme/mfg#spindle_12
+:spindle_12 rdf:type owl:NamedIndividual , :Spindle ;
+    rdfs:label "spindle 12"@en ;
+    rdfs:comment "Main spindle of cnc_mill_03."@en ;
+    sdo:manufacturer <https://w3id.org/acme/suppliers/dmg-mori> .
+
+
+#################################################################
+#    General axioms
+#################################################################
+
+_:genid1 rdf:type owl:Class ;
+  owl:intersectionOf ( :Machine
+                       [ rdf:type owl:Restriction ;
+                         owl:onProperty :hasComponent ;
+                         owl:someValuesFrom :Spindle
+                       ]
+                     ) ;
+  rdfs:subClassOf :CNCMachine .
+
+[ rdf:type owl:Axiom ;
+  owl:annotatedSource _:genid1 ;
+  owl:annotatedProperty rdfs:subClassOf ;
+  owl:annotatedTarget :CNCMachine ;
+  rdfs:comment "Plant convention: every spindle-driven machine is **CNC-controlled**. Manual lathes are modeled under `ManualMachine`."@en
+] .
+
+[ rdf:type owl:Class ;
+  owl:intersectionOf ( :Asset
+                       [ rdf:type owl:Restriction ;
+                         owl:onProperty bfo:BFO_0000178 ;
+                         owl:someValuesFrom [ rdf:type owl:Class ;
+                                              owl:intersectionOf ( :Sensor
+                                                                   [ rdf:type owl:Restriction ;
+                                                                     owl:onProperty :measures ;
+                                                                     owl:someValuesFrom :Temperature
+                                                                   ]
+                                                                 )
+                                            ]
+                       ]
+                     ) ;
+  rdfs:subClassOf :MonitoredAsset
+] .
+
+_:genid2 rdf:type owl:Class ;
+  owl:intersectionOf ( bfo:BFO_0000015
+                       [ rdf:type owl:Restriction ;
+                         owl:onProperty :hasParticipant ;
+                         owl:someValuesFrom :HazardousMaterial
+                       ]
+                     ) ;
+  rdfs:subClassOf _:genid3 .
+
+_:genid3 rdf:type owl:Restriction ;
+  owl:onProperty :requiresPermit ;
+  owl:someValuesFrom :SafetyPermit .
+
+_:genid4 rdf:type owl:Axiom ;
+  owl:annotatedSource _:genid2 ;
+  owl:annotatedProperty rdfs:subClassOf ;
+  owl:annotatedTarget _:genid3 ;
+  rdfs:comment "Derived from ACME safety rule *SR-14* (handling of hazardous materials). Applies to all shifts and subcontracted processes."@en ;
+  dcterms:source <https://w3id.org/acme/docs/safety-rules#SR-14> ;
+  dcterms:created "2025-11-04"^^xsd:date .
+
+[ rdf:type owl:Annotation ;
+  owl:annotatedSource _:genid4 ;
+  owl:annotatedProperty rdfs:comment ;
+  owl:annotatedTarget "Derived from ACME safety rule *SR-14* (handling of hazardous materials). Applies to all shifts and subcontracted processes."@en ;
+  dcterms:creator <https://w3id.org/acme/people/j-brandt>
+] .
+
+[ rdf:type owl:Class ;
+  owl:intersectionOf ( :Machine
+                       [ rdf:type owl:Restriction ;
+                         owl:onProperty :operatingTemperature ;
+                         owl:someValuesFrom [ rdf:type rdfs:Datatype ;
+                                              owl:onDatatype xsd:decimal ;
+                                              owl:withRestrictions ( [ xsd:minExclusive 120.0 ]
+                                                                   )
+                                            ]
+                       ]
+                     ) ;
+  rdfs:subClassOf :HighTemperatureMachine
+] .
+
+[ rdf:type owl:Class ;
+  owl:intersectionOf ( :Machine
+                       [ rdf:type owl:Restriction ;
+                         owl:onProperty :hasCondition ;
+                         owl:someValuesFrom :ToolWear
+                       ]
+                     ) ;
+  rdfs:subClassOf :MaintenanceCandidate
+] .
+
+[ rdf:type owl:Class ;
+  owl:intersectionOf ( :LegacyController
+                       [ rdf:type owl:Restriction ;
+                         owl:onProperty :controls ;
+                         owl:someValuesFrom :Machine
+                       ]
+                     ) ;
+  rdfs:subClassOf :ObsoleteAsset
+] .
+
+_:genid5 rdf:type owl:Class ;
+  owl:intersectionOf ( bfo:BFO_0000015
+                       [ rdf:type owl:Restriction ;
+                         owl:onProperty :compliesWith ;
+                         owl:hasValue :ISO_9001
+                       ]
+                     ) ;
+  rdfs:subClassOf :CertifiedProcess .
+
+[ rdf:type owl:Axiom ;
+  owl:annotatedSource _:genid5 ;
+  owl:annotatedProperty rdfs:subClassOf ;
+  owl:annotatedTarget :CertifiedProcess ;
+  rdfs:comment "Kept for backwards compatibility with QA tooling that does not use a reasoner."@en
+] .
+
+
+###  Generated by the OWL API (version 5.5.0) https://github.com/owlcs/owlapi

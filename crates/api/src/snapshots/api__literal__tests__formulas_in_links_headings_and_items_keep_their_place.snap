@@ -1,0 +1,10 @@
+---
+source: crates/api/src/literal.rs
+assertion_line: 850
+expression: outline(&tree)
+---
+h1 +0 Area ⟦math A⟧
+list •
+  item
+    p +1 side ⟦math a^2⟧
+p +1 [the $x$ link](https://e.org)

@@ -1,0 +1,23 @@
+# Vendored from janekx21/owl-ms-language-server (see UPSTREAM.md). Upstream inherits edition, license and
+# version from the language server's workspace; they are explicit here. Not part of the workspace lints: the
+# FFI declaration needs `unsafe extern "C"`.
+[package]
+name = "tree-sitter-owl-fn"
+description = "owl-fn (OWL 2 Functional-Style Syntax) grammar for the tree-sitter parsing library"
+version = "1.4.0"
+edition = "2024"
+rust-version.workspace = true
+license = "Apache-2.0"
+repository = "https://github.com/janekx21/owl-ms-language-server"
+publish = false
+build = "build.rs"
+include = ["build.rs", "src/*", "queries/*", "grammar.js", "tree-sitter.json", "LICENSE"]
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+tree-sitter-language.workspace = true
+
+[build-dependencies]
+cc.workspace = true

@@ -1,0 +1,342 @@
+//! Transactions on the model: execute, undo and redo, and what the writer refuses.
+
+use super::*;
+
+impl Core {
+    /// Applies `tx` on the writer thread; a rejection is an error with the structured reason.
+    /// If a document it changes is still being mapped after opening, it waits for that first.
+    pub fn execute(&self, tx: TransactionDto) -> Result<AppliedDto, ApiError> {
+        let _span = tracing::info_span!("execute", label = %tx.label).entered();
+        self.inner.tasks.user_input();
+        self.apply(tx.into())
+    }
+
+    /// Undoes the latest step; without one, the answer has no effect and names the current revision.
+    pub fn undo(&self) -> Result<AppliedDto, ApiError> {
+        self.inner.tasks.user_input();
+        let (state, _) = self.request(|reply| Request::UndoState { reply })?;
+        // A step on files first puts the files back; the writer then only moves it, before reloading, so that a
+        // failed reload leaves the step on the side the files are on.
+        let paths = match state.undo_external {
+            Some(token) => Some(self.file_step(token, true)?),
+            None => None,
+        };
+        let (result, revision) = self.request(|reply| Request::Undo { reply })?;
+        let applied = self.step(result.map_err(|r| self.rejected(r, &[]))?, revision)?;
+        if let Some(paths) = paths {
+            self.after_files(&paths)?;
+        }
+        Ok(applied)
+    }
+
+    /// Redoes the latest undone step, with the same ids.
+    pub fn redo(&self) -> Result<AppliedDto, ApiError> {
+        self.inner.tasks.user_input();
+        let (state, _) = self.request(|reply| Request::UndoState { reply })?;
+        let paths = match state.redo_external {
+            Some(token) => Some(self.file_step(token, false)?),
+            None => None,
+        };
+        let (result, revision) = self.request(|reply| Request::Redo { reply })?;
+        let applied = self.step(result.map_err(|r| self.rejected(r, &[]))?, revision)?;
+        if let Some(paths) = paths {
+            self.after_files(&paths)?;
+        }
+        Ok(applied)
+    }
+
+    /// Applies the transaction that was refused for missing declarations under `token`, with the declarations
+    /// added in the same undo step; `remember` makes adding them the user's setting.
+    pub fn add_declarations(&self, token: u64, remember: bool) -> Result<AppliedDto, ApiError> {
+        let gone = || ApiError::Invalid("The change waiting for declarations is gone".into());
+        let waiting = |take: bool| {
+            let session = self.session();
+            let mut pending = session
+                .missing_declarations
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            match pending.as_ref() {
+                Some(p) if p.token == token => Ok(if take { pending.take() } else { None }),
+                _ => Err(gone()),
+            }
+        };
+        waiting(false)?;
+        // The decision is kept before the change goes: if it cannot be kept, the change still waits.
+        if remember {
+            let user = self.user_settings().ok_or_else(|| {
+                ApiError::Invalid("There are no user settings to remember the decision in".into())
+            })?;
+            settings::set_user_missing_declarations(
+                &user,
+                settings::MissingDeclarationsSetting::Add,
+            )?;
+        }
+        let pending = waiting(true)?.ok_or_else(gone)?;
+        self.apply_once(pending.with_declarations())
+    }
+
+    /// Drops the change waiting for declarations under `token`, if it still waits.
+    pub fn discard_declarations(&self, token: u64) {
+        self.session()
+            .missing_declarations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take_if(|pending| pending.token == token);
+    }
+
+    /// The labels and sizes of the undo and redo stacks, for the menu.
+    pub fn undo_state(&self) -> Result<UndoStateDto, ApiError> {
+        let (state, revision) = self.request(|reply| Request::UndoState { reply })?;
+        Ok(UndoStateDto::of(state, revision))
+    }
+
+    /// Applies `tx` once the source texts of the documents it changes are there.
+    pub(super) fn apply(&self, tx: Transaction) -> Result<AppliedDto, ApiError> {
+        self.apply_with(tx, true)
+    }
+
+    /// [`Core::apply`] of a transaction that has its declarations already: refused again, it is not asked about.
+    fn apply_once(&self, tx: Transaction) -> Result<AppliedDto, ApiError> {
+        self.apply_with(tx, false)
+    }
+
+    fn apply_with(&self, tx: Transaction, ask: bool) -> Result<AppliedDto, ApiError> {
+        // Spans for measuring where a command waits.
+        tracing::info_span!("wait_for_mapping")
+            .in_scope(|| self.inner.mapping.wait(&tx.documents()))?;
+        let targets: Vec<_> = tx
+            .commands
+            .iter()
+            .map(crate::diagnostic::rejection::targets)
+            .collect();
+        let sent = tx.clone();
+        let result = tracing::info_span!("writer")
+            .in_scope(|| self.request(|reply| Request::Apply { tx: sent, reply }))?;
+        let applied = match result {
+            Ok(applied) => applied,
+            Err(Rejection::Invalid(violations))
+                if ask && let Some(pending) = PendingDeclarations::of(&tx, &violations) =>
+            {
+                return self.missing_declarations(pending);
+            }
+            Err(rejection) => return Err(self.rejected(rejection, &targets)),
+        };
+        self.applied(&applied);
+        Ok(AppliedDto::of(&applied))
+    }
+
+    /// Adds the declarations of `pending` as the setting says, or keeps it for the user to decide.
+    pub(super) fn missing_declarations(
+        &self,
+        mut pending: PendingDeclarations,
+    ) -> Result<AppliedDto, ApiError> {
+        if self.missing_declarations_setting()? == settings::MissingDeclarationsSetting::Add {
+            return self.apply_once(pending.with_declarations());
+        }
+        pending.token = NEXT_PENDING.fetch_add(1, Ordering::Relaxed);
+        let error = ApiError::MissingDeclarations {
+            format: pending.format,
+            iris: pending.iris(),
+            token: Some(pending.token),
+        };
+        *self
+            .project()?
+            .session
+            .missing_declarations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(pending);
+        Err(error)
+    }
+
+    /// The declarations of the documents `doc` imports, directly or not, for reading input in it (the RDF
+    /// reader needs them to map constructs that use imported entities).
+    pub(super) fn imports(
+        &self,
+        state: &ProjectState,
+        snapshot: &model::Snapshot,
+        sources: &Sources,
+        doc: DocId,
+    ) -> Vec<Arc<ParsedOntology>> {
+        let closure = Imports::new(state, snapshot, sources).closure(doc);
+        let session = &state.session;
+        let mut cache = session
+            .import_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        closure
+            .into_iter()
+            .filter(|d| *d != doc)
+            .filter_map(|d| {
+                let document = snapshot.document(d)?;
+                if let Some((version, parsed)) = cache.get(&d)
+                    && Arc::ptr_eq(version, document)
+                {
+                    return Some(Arc::clone(parsed));
+                }
+                let parsed = Arc::new(crate::view::declarations(document));
+                cache.insert(d, (Arc::clone(document), Arc::clone(&parsed)));
+                Some(parsed)
+            })
+            .collect()
+    }
+
+    /// Plans input as a task (it can take longer than 100 ms on large files) and waits for it.
+    pub(super) fn plan_input(
+        &self,
+        snapshot: model::Snapshot,
+        sources: Sources,
+        doc: DocId,
+        edits: Vec<syntax::TextEdit>,
+        imports: Vec<Arc<ParsedOntology>>,
+    ) -> Result<Result<PlannedInput, String>, ApiError> {
+        let name = crate::names::doc_label(&snapshot, doc);
+        let handle = self.inner.tasks.submit(Planning {
+            title: format!("Read Input in {name}"),
+            work: Box::new(move || {
+                let imports: Vec<&ParsedOntology> = imports.iter().map(|p| &**p).collect();
+                commands::plan_input_planned(&snapshot, &sources, doc, edits, &imports, "Typing")
+                    .map_err(|err| err.to_string())
+            }),
+        });
+        // The planning read the input and found it wrong: an answer. The task failing or stopping is none.
+        crate::task::taken(&handle)
+    }
+
+    /// Tells the task manager about an applied command: no task's result depends on a command yet, so
+    /// none is stale; they are rescheduled, not cancelled.
+    pub(super) fn applied(&self, applied: &Applied) {
+        if !applied.changed.is_empty() {
+            self.inner.tasks.command_applied(|_| false);
+        }
+    }
+
+    /// `rejection` as the writer would refuse a transaction without targets: for tests of how refusals are shown.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn refuse(&self, rejection: Rejection) -> ApiError {
+        self.rejected(rejection, &[])
+    }
+
+    /// The refusal `rejection` of the writer, located in the latest texts; `targets` are those of the commands of the
+    /// refused transaction, empty where none was sent. A change that came in between may move the places a little:
+    /// the writer does not hand out the snapshot it refused on.
+    pub(super) fn rejected(
+        &self,
+        rejection: Rejection,
+        targets: &[Vec<analysis::Target>],
+    ) -> ApiError {
+        let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
+        ApiError::Rejected(Box::new(crate::Refused::new(
+            rejection, &snapshot, &sources, targets,
+        )))
+    }
+
+    pub(super) fn step(
+        &self,
+        applied: Option<Applied>,
+        revision: Revision,
+    ) -> Result<AppliedDto, ApiError> {
+        Ok(match applied {
+            Some(applied) => {
+                self.applied(&applied);
+                AppliedDto::of(&applied)
+            }
+            None => AppliedDto::none(revision),
+        })
+    }
+}
+
+/// Planning input as a task.
+struct Planning {
+    title: String,
+    work: Box<dyn FnOnce() -> Result<PlannedInput, String> + Send>,
+}
+
+impl Task for Planning {
+    type Output = Mutex<Option<Result<PlannedInput, String>>>;
+
+    fn title(&self) -> String {
+        self.title.clone()
+    }
+
+    fn kind(&self) -> TaskKind {
+        // Work the user waits for, on the compute pool, never paused by input.
+        TaskKind::Refactoring
+    }
+
+    fn cancellable(&self) -> bool {
+        false
+    }
+
+    fn run(self: Box<Self>, ctx: &TaskCtx<Self::Output>) -> Result<Self::Output, TaskError> {
+        ctx.indeterminate();
+        Ok(Mutex::new(Some((self.work)())))
+    }
+}
+
+/// The source of the tokens of [`PendingDeclarations`].
+static NEXT_PENDING: AtomicU64 = AtomicU64::new(1);
+
+/// A transaction the writer refused because the formats of its documents need declarations it lacks.
+pub(super) struct PendingDeclarations {
+    token: u64,
+    tx: Transaction,
+    /// The commands that add the declarations, document by document.
+    additions: Vec<Command>,
+    /// The format of the first document that needs them, for the message.
+    format: model::Format,
+}
+
+impl PendingDeclarations {
+    /// The pending transaction for `tx`, if missing declarations are all the writer refused it for.
+    fn of(tx: &Transaction, violations: &[commands::Violation]) -> Option<PendingDeclarations> {
+        let mut additions = Vec::new();
+        let mut format = None;
+        for violation in violations {
+            let commands::ViolationKind::MissingDeclarations {
+                doc,
+                format: f,
+                entities,
+            } = &violation.kind
+            else {
+                return None;
+            };
+            format.get_or_insert(*f);
+            additions.extend(
+                model::declarations::declarations(entities)
+                    .into_iter()
+                    .map(|comp| Command::AddComponent {
+                        doc: *doc,
+                        component: Arc::new(comp),
+                    }),
+            );
+        }
+        Some(PendingDeclarations {
+            token: 0,
+            tx: tx.clone(),
+            additions,
+            format: format?,
+        })
+    }
+
+    /// The declared IRIs, each once, sorted, for the question.
+    fn iris(&self) -> Vec<String> {
+        self.additions
+            .iter()
+            .filter_map(|cmd| match cmd {
+                Command::AddComponent { component, .. } => {
+                    model::declared(&component.component).map(|(_, iri)| iri.to_string())
+                }
+                _ => None,
+            })
+            .collect::<BTreeSet<String>>()
+            .into_iter()
+            .collect()
+    }
+
+    /// The transaction with the declarations added: one undo step, model and text alike.
+    fn with_declarations(self) -> Transaction {
+        let mut tx = self.tx;
+        tx.commands.extend(self.additions);
+        tx
+    }
+}

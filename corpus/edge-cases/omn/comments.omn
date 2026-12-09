@@ -1,0 +1,30 @@
+# Edge case: comments in Manchester syntax - before the header, between and inside frames,
+# after list items, and a # inside quoted literals and IRIs.
+Prefix: : <http://example.org/noesis/edge-cases/omn/comments#>
+Prefix: owl: <http://www.w3.org/2002/07/owl#>
+Prefix: rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+# between prefixes and the ontology header
+Ontology: <http://example.org/noesis/edge-cases/omn/comments>
+
+Annotations:
+    rdfs:comment "A # inside a literal is not a comment."@en,
+    rdfs:seeAlso <http://example.org/docs#comments>
+
+# between frames
+ObjectProperty: :relatedTo
+
+Class: :A
+    # inside a frame, before a section
+    Annotations:
+        rdfs:label "A"  # after an annotation
+    SubClassOf:
+        :B,  # after a list item
+        :relatedTo some :C
+
+Class: :B
+
+	# indented with a tab
+Class: :C
+    EquivalentTo:
+        :A or # inside a class expression
+        :B

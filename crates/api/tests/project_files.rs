@@ -1,0 +1,700 @@
+//! Files made and deleted in the Project tool window, with undo and redo in one history.
+//! Deleted files go to a folder trash in a temporary folder, never the system's.
+
+use std::fs;
+use std::sync::Arc;
+
+use api::dto::{CommandDto, TransactionDto};
+use api::fileops::{NewFileDto, NewFileFormat, NewFileKind};
+use api::refactor::CheckCode;
+use api::trash::FolderTrash;
+use api::{Core, CoreOptions, OpenOptions};
+use camino::Utf8PathBuf;
+
+const O_TTL: &str = r#"@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix : <http://example.org/o#> .
+
+<http://example.org/o> a owl:Ontology .
+
+:A a owl:Class .
+:B a owl:Class .
+"#;
+
+/// Imports o and uses its class A.
+const USER_TTL: &str = r#"@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<http://example.org/user> a owl:Ontology ;
+    owl:imports <http://example.org/o> .
+
+<http://example.org/user#C> a owl:Class ;
+    rdfs:subClassOf <http://example.org/o#A> .
+"#;
+
+struct Open {
+    core: Core,
+    root: Utf8PathBuf,
+    trash: Arc<FolderTrash>,
+    _dirs: (tempfile::TempDir, tempfile::TempDir),
+}
+
+fn open(files: &[(&str, &str)]) -> Open {
+    open_with(files, true)
+}
+
+/// A project of `files`, opened by a core whose steps on files delete into a trash folder of the test, or with
+/// `trash` false into memory.
+fn open_with(files: &[(&str, &str)], trash: bool) -> Open {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let root = Utf8PathBuf::from_path_buf(dir.path().to_owned())
+        .unwrap_or_else(|p| panic!("{}", p.display()));
+    let root = api::absolute_path(&root).unwrap_or_else(|e| panic!("{e}"));
+    for (name, text) in files {
+        let path = root.join(name);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
+        }
+        fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
+    }
+    let cache = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let folder_trash = Arc::new(FolderTrash::new(
+        Utf8PathBuf::from_path_buf(cache.path().join("trash"))
+            .unwrap_or_else(|p| panic!("{}", p.display())),
+    ));
+    let core = Core::with(CoreOptions {
+        trash: trash.then(|| Arc::clone(&folder_trash) as Arc<dyn api::trash::Trash>),
+        ..CoreOptions::default()
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    core.open_project(
+        &root,
+        &OpenOptions {
+            offline: true,
+            cache: Some(
+                Utf8PathBuf::from_path_buf(cache.path().join("cache"))
+                    .unwrap_or_else(|p| panic!("{}", p.display())),
+            ),
+            ..OpenOptions::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("open: {e}"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    Open {
+        core,
+        root,
+        trash: folder_trash,
+        _dirs: (dir, cache),
+    }
+}
+
+fn files(open: &Open) -> Vec<String> {
+    let mut names: Vec<String> = open
+        .core
+        .project_info()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .documents
+        .iter()
+        .filter_map(|d| {
+            d.path
+                .strip_prefix(&open.root)
+                .ok()
+                .map(ToString::to_string)
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+fn new(kind: NewFileKind, folder: &str, name: &str) -> NewFileDto {
+    NewFileDto {
+        kind,
+        folder: folder.to_owned(),
+        name: name.to_owned(),
+        format: None,
+        ontology_iri: None,
+        set_current: false,
+    }
+}
+
+#[test]
+fn new_file_kinds_undo_redo() {
+    let open = open(&[("o.ttl", O_TTL)]);
+    // An ontology in each format loads with its ontology IRI.
+    for (format, ext) in [
+        (NewFileFormat::Turtle, "ttl"),
+        (NewFileFormat::RdfXml, "owl"),
+        (NewFileFormat::Functional, "ofn"),
+        (NewFileFormat::Manchester, "omn"),
+        (NewFileFormat::OwlXml, "owx"),
+    ] {
+        let request = NewFileDto {
+            format: Some(format),
+            ..new(NewFileKind::Ontology, "", &format!("n{ext}"))
+        };
+        let preview = open
+            .core
+            .preview_new_file(&request)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(preview.path, format!("n{ext}.{ext}"));
+        // The folder of the current ontology's IRI with the name.
+        assert_eq!(
+            preview.suggested_iri.as_deref(),
+            Some(format!("http://example.org/n{ext}").as_str())
+        );
+        let made = open
+            .core
+            .new_file(&request)
+            .unwrap_or_else(|e| panic!("{format:?}: {e}"));
+        assert!(made.doc.is_some(), "{format:?} loads");
+        let doc = made.doc.unwrap_or_else(|| panic!("doc"));
+        let view = open
+            .core
+            .view_document(doc.into())
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            view.ontology_iri.as_deref(),
+            Some(format!("http://example.org/n{ext}").as_str())
+        );
+    }
+    assert_eq!(files(&open).len(), 6);
+    // Undo of the last one: file and document go; redo: back.
+    assert_eq!(
+        open.core
+            .undo_state()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .undo
+            .as_deref(),
+        Some("New Ontology nowx.owx")
+    );
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(!open.root.join("nowx.owx").exists());
+    assert_eq!(files(&open).len(), 5);
+    open.core.redo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(open.root.join("nowx.owx").exists());
+    assert_eq!(files(&open).len(), 6);
+    // A folder, a text file in it, a catalog.
+    open.core
+        .new_file(&new(NewFileKind::Folder, "", "docs"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    open.core
+        .new_file(&new(NewFileKind::Text, "docs", "notes.md"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    open.core
+        .new_file(&new(NewFileKind::Catalog, "", "catalog-v001"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(open.root.join("docs/notes.md").is_file());
+    assert!(
+        fs::read_to_string(open.root.join("catalog-v001.xml"))
+            .unwrap_or_default()
+            .contains("<catalog")
+    );
+    // Taken names are refused.
+    let taken = open
+        .core
+        .preview_new_file(&new(NewFileKind::Folder, "", "docs"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(taken.checks.iter().any(|c| c.blocker), "{taken:?}");
+    // A text file edited after it was made comes back edited with redo.
+    fs::write(open.root.join("docs/notes.md"), "edited").unwrap_or_else(|e| panic!("{e}"));
+    open.core.undo().unwrap_or_else(|e| panic!("{e}")); // catalog
+    open.core.undo().unwrap_or_else(|e| panic!("{e}")); // notes.md
+    assert!(!open.root.join("docs/notes.md").exists());
+    open.core.redo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        fs::read_to_string(open.root.join("docs/notes.md")).unwrap_or_default(),
+        "edited"
+    );
+}
+
+/// Each finding says what it is by its code; its text is only for the user.
+#[test]
+fn new_file_checks_carry_their_code() {
+    let open = open(&[("o.ttl", O_TTL)]);
+    let codes = |kind, name: &str| {
+        open.core
+            .preview_new_file(&new(kind, "", name))
+            .unwrap_or_else(|e| panic!("{e}"))
+            .checks
+            .iter()
+            .map(|c| (c.code, c.blocker))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        codes(NewFileKind::Text, " "),
+        [(CheckCode::NameMissing, true)]
+    );
+    assert_eq!(
+        codes(NewFileKind::Text, "a/b"),
+        [(CheckCode::NameInvalid, true)]
+    );
+    assert_eq!(
+        codes(NewFileKind::Text, "o.ttl"),
+        [(CheckCode::Exists, true)]
+    );
+    assert!(codes(NewFileKind::Text, "notes.md").is_empty());
+}
+
+#[test]
+fn new_ontology_becomes_current() {
+    let open = open(&[("o.ttl", O_TTL)]);
+    let made = open
+        .core
+        .new_file(&NewFileDto {
+            set_current: true,
+            ontology_iri: Some("http://example.org/fresh".to_owned()),
+            ..new(NewFileKind::Ontology, "", "fresh")
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        open.core
+            .project_info()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .current,
+        made.doc
+    );
+}
+
+#[test]
+fn delete_files_consequences() {
+    let open = open(&[
+        ("o.ttl", O_TTL),
+        ("user.ttl", USER_TTL),
+        ("notes.md", "hello"),
+    ]);
+    let preview = open
+        .core
+        .preview_delete_files(&["o.ttl".to_owned(), "notes.md".to_owned()])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(preview.checks.is_empty(), "{preview:?}");
+    let o = &preview.files[0];
+    let all = o.notes.join("\n");
+    // From its role: the entity user.ttl uses, the import that resolves to it.
+    assert!(all.contains("declares 2 entities"), "{all}");
+    assert!(all.contains("undeclared") && all.contains("A"), "{all}");
+    assert!(all.contains("user.ttl imports it"), "{all}");
+    assert_eq!(
+        preview.files[1].notes,
+        vec!["No other file depends on it.".to_owned()]
+    );
+    // Deleting user.ttl too: o's entities are no longer used elsewhere.
+    let both = open
+        .core
+        .preview_delete_files(&["o.ttl".to_owned(), "user.ttl".to_owned()])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        !both.files[0].notes.join("\n").contains("undeclared"),
+        "{both:?}"
+    );
+    // Not in the project.
+    let outside = open
+        .core
+        .preview_delete_files(&["../x".to_owned()])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(outside.checks.iter().any(|c| c.blocker));
+}
+
+#[test]
+fn delete_ontology_file_undo_restores_document() {
+    let open = open(&[("o.ttl", O_TTL), ("user.ttl", USER_TTL)]);
+    let label = open
+        .core
+        .delete_files(&["o.ttl".to_owned()])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(label, "Delete o.ttl");
+    assert!(!open.root.join("o.ttl").exists());
+    assert_eq!(files(&open), vec!["user.ttl"]);
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        fs::read_to_string(open.root.join("o.ttl")).unwrap_or_default(),
+        O_TTL
+    );
+    assert_eq!(files(&open), vec!["o.ttl", "user.ttl"]);
+    open.core.redo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(files(&open), vec!["user.ttl"]);
+}
+
+#[test]
+fn file_steps_keep_their_place_among_model_steps() {
+    let open = open(&[("o.ttl", O_TTL), ("p/x.md", "x")]);
+    let info = open.core.project_info().unwrap_or_else(|e| panic!("{e}"));
+    let doc = info.documents[0].id;
+    let prefix = |name: &str| {
+        open.core
+            .execute(TransactionDto {
+                label: format!("Prefix {name}"),
+                commands: vec![CommandDto::SetPrefix {
+                    doc: doc.into(),
+                    prefix: name.to_owned(),
+                    namespace: format!("http://example.org/{name}#"),
+                }],
+                expected: open.core.snapshots().latest().revision().into(),
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+    };
+    prefix("a");
+    open.core
+        .delete_files(&["p".to_owned()])
+        .unwrap_or_else(|e| panic!("{e}"));
+    prefix("b");
+    let undo = |expected: &str| {
+        assert_eq!(
+            open.core
+                .undo_state()
+                .unwrap_or_else(|e| panic!("{e}"))
+                .undo
+                .as_deref(),
+            Some(expected)
+        );
+        open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    };
+    undo("Prefix b");
+    assert!(!open.root.join("p").exists());
+    undo("Delete p");
+    assert_eq!(
+        fs::read_to_string(open.root.join("p/x.md")).unwrap_or_default(),
+        "x"
+    );
+    undo("Prefix a");
+    // A path taken meanwhile: undo refuses and the step stays.
+    open.core.redo().unwrap_or_else(|e| panic!("{e}"));
+    open.core.redo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(!open.root.join("p").exists());
+    fs::create_dir_all(open.root.join("p")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(open.core.undo().is_err(), "p is taken");
+    assert_eq!(
+        open.core
+            .undo_state()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .undo
+            .as_deref(),
+        Some("Delete p")
+    );
+}
+
+#[test]
+fn delete_catalog_undo_redo() {
+    let catalog = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n\
+        <catalog prefer=\"public\" xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\n    \
+        <uri name=\"http://example.org/o\" uri=\"o.ttl\"/>\n</catalog>\n";
+    let open = open(&[
+        ("o.ttl", O_TTL),
+        ("user.ttl", USER_TTL),
+        ("catalog-v001.xml", catalog),
+    ]);
+    let preview = open
+        .core
+        .preview_delete_files(&["catalog-v001.xml".to_owned()])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(preview.files[0].kind, api::files::FileEntryKind::Catalog);
+    let notes = preview.files[0].notes.join("\n");
+    assert!(
+        notes.contains("http://example.org/o in user.ttl resolves through it"),
+        "{notes}"
+    );
+    open.core
+        .delete_files(&["catalog-v001.xml".to_owned()])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!open.root.join("catalog-v001.xml").exists());
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        fs::read_to_string(open.root.join("catalog-v001.xml")).unwrap_or_default(),
+        catalog
+    );
+    open.core.redo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(!open.root.join("catalog-v001.xml").exists());
+}
+
+#[test]
+fn delete_files_to_trash_undo_restores() {
+    let open = open(&[
+        ("o.ttl", O_TTL),
+        ("docs/notes.md", "hello"),
+        ("docs/a/b.md", "b"),
+    ]);
+    let preview = open
+        .core
+        .preview_delete_files(&["o.ttl".to_owned(), "docs".to_owned()])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(preview.trash);
+    open.core
+        .delete_files(&["o.ttl".to_owned(), "docs".to_owned()])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!open.root.join("o.ttl").exists());
+    assert!(!open.root.join("docs").exists());
+    assert_eq!(open.trash.items().len(), 2, "both in the trash");
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        fs::read_to_string(open.root.join("o.ttl")).unwrap_or_default(),
+        O_TTL
+    );
+    assert_eq!(
+        fs::read_to_string(open.root.join("docs/a/b.md")).unwrap_or_default(),
+        "b"
+    );
+    assert!(open.trash.items().is_empty(), "back from the trash");
+    assert_eq!(files(&open), vec!["o.ttl"]);
+    open.core.redo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(!open.root.join("docs").exists());
+    assert_eq!(open.trash.items().len(), 2, "in the trash again");
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(open.root.join("docs/notes.md").exists());
+}
+
+#[test]
+fn files_removed_by_a_step_go_to_the_trash_given_at_creation() {
+    let open = open(&[("o.ttl", O_TTL), ("notes.md", "hello")]);
+    let preview = open
+        .core
+        .preview_delete_files(&["notes.md".to_owned()])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(preview.trash);
+    open.core
+        .delete_files(&["notes.md".to_owned()])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(open.trash.items().len(), 1);
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(open.trash.items().is_empty());
+    assert!(open.root.join("notes.md").exists());
+}
+
+#[test]
+fn core_without_trash_keeps_removed_files_for_undo() {
+    let open = open_with(&[("o.ttl", O_TTL), ("notes.md", "hello")], false);
+    let preview = open
+        .core
+        .preview_delete_files(&["notes.md".to_owned()])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!preview.trash);
+    open.core
+        .delete_files(&["notes.md".to_owned()])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!open.root.join("notes.md").exists());
+    assert!(open.trash.items().is_empty());
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        fs::read_to_string(open.root.join("notes.md")).unwrap_or_default(),
+        "hello"
+    );
+}
+
+#[test]
+fn undo_when_gone_from_trash_refuses() {
+    let open = open(&[("o.ttl", O_TTL), ("notes.md", "hello")]);
+    open.core
+        .delete_files(&["notes.md".to_owned()])
+        .unwrap_or_else(|e| panic!("{e}"));
+    // The user empties the trash.
+    for item in open.trash.items() {
+        fs::remove_file(&item).unwrap_or_else(|e| panic!("{e}"));
+    }
+    let err = open.core.undo().err().map(|e| e.to_string());
+    assert!(
+        err.as_deref()
+            .is_some_and(|e| e.contains("no longer in the trash")),
+        "{err:?}"
+    );
+    assert!(!open.root.join("notes.md").exists());
+}
+
+#[test]
+fn undo_new_file_trashes_content() {
+    let open = open(&[("o.ttl", O_TTL)]);
+    open.core
+        .new_file(&new(NewFileKind::Text, "", "notes.md"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    // Empty: undo keeps it in memory, nothing goes to the trash.
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(!open.root.join("notes.md").exists());
+    assert!(open.trash.items().is_empty());
+    open.core.redo().unwrap_or_else(|e| panic!("{e}"));
+    fs::write(open.root.join("notes.md"), "written meanwhile").unwrap_or_else(|e| panic!("{e}"));
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(open.trash.items().len(), 1, "with content: to the trash");
+    open.core.redo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        fs::read_to_string(open.root.join("notes.md")).unwrap_or_default(),
+        "written meanwhile"
+    );
+}
+
+/// The system's trash. Ignored: it uses the trash of whoever runs it. On Linux, run it with a trash of its
+/// own: `XDG_DATA_HOME=$(mktemp -d) cargo test -p api --test project_files -- --ignored`.
+#[test]
+#[ignore = "uses the system's trash"]
+fn system_trash_round_trip() {
+    let Some(trash) = api::trash::system() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let root = Utf8PathBuf::from_path_buf(dir.path().to_owned())
+        .unwrap_or_else(|p| panic!("{}", p.display()));
+    let file = root.join("notes.md");
+    fs::write(&file, "hello").unwrap_or_else(|e| panic!("{e}"));
+    let item = trash.trash(&file).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!file.exists());
+    trash
+        .restore(&item, &file)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(fs::read_to_string(&file).unwrap_or_default(), "hello");
+    // Taken back, it is gone from the trash. (Under freedesktop.org the id is the name of its info file, which may
+    // be given again once free; a step replaces its item each time it removes, so an old id is never used.)
+    trash
+        .restore(&item, &root.join("again.md"))
+        .err()
+        .map_or_else(
+            || panic!("the item is gone"),
+            |err| assert!(matches!(err, api::trash::RestoreError::Gone), "{err}"),
+        );
+    let again = trash.trash(&file).unwrap_or_else(|e| panic!("{e}"));
+    trash
+        .restore(&again, &file)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(fs::read_to_string(&file).unwrap_or_default(), "hello");
+}
+
+#[test]
+fn new_ontology_with_markup_characters_in_its_iri_reads_back() {
+    let open = open(&[("o.ttl", O_TTL)]);
+    for (iri, namespace) in [(
+        "http://example.org/a?x=1&y='2'",
+        Some("http://example.org/a?x=1&y='2'#"),
+    )] {
+        for (format, ext) in [
+            (NewFileFormat::Turtle, "ttl"),
+            (NewFileFormat::RdfXml, "owl"),
+            (NewFileFormat::Functional, "ofn"),
+            (NewFileFormat::Manchester, "omn"),
+            (NewFileFormat::OwlXml, "owx"),
+        ] {
+            let name = format!("n{}.{ext}", iri.len());
+            let request = NewFileDto {
+                format: Some(format),
+                ontology_iri: Some(iri.to_owned()),
+                ..new(NewFileKind::Ontology, "", &name)
+            };
+            let made = open
+                .core
+                .new_file(&request)
+                .unwrap_or_else(|e| panic!("{format:?}: {e}"));
+            let doc = made
+                .doc
+                .unwrap_or_else(|| panic!("{format:?} does not load"));
+            let view = open
+                .core
+                .view_document(doc.into())
+                .unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(
+                view.ontology_iri.as_deref(),
+                (!iri.is_empty()).then_some(iri),
+                "{format:?}"
+            );
+            let snapshot = open.core.snapshots().latest();
+            let document = snapshot
+                .document(doc.into())
+                .unwrap_or_else(|| panic!("{format:?}"));
+            assert_eq!(document.prefixes().get(""), namespace, "{format:?} {iri}");
+        }
+    }
+}
+
+#[test]
+fn undo_after_reopening_does_not_touch_the_old_project() {
+    for replace in [true, false] {
+        let a = open(&[("o.ttl", O_TTL)]);
+        a.core
+            .delete_files(&["o.ttl".to_owned()])
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(!a.root.join("o.ttl").exists());
+        let b_dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let b = Utf8PathBuf::from_path_buf(b_dir.path().to_owned())
+            .unwrap_or_else(|p| panic!("{}", p.display()));
+        fs::write(b.join("user.ttl"), USER_TTL).unwrap_or_else(|e| panic!("{e}"));
+        if !replace {
+            a.core
+                .close_project(&api::CloseOptions::default())
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        a.core
+            .open_project(
+                &b,
+                &OpenOptions {
+                    offline: true,
+                    replace,
+                    ..OpenOptions::default()
+                },
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+        let state = a.core.undo_state().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(state.undo, None, "replace: {replace}");
+        let undone = a.core.undo().unwrap_or_else(|e| panic!("{e}"));
+        assert!(!undone.effect, "replace: {replace}");
+        assert!(!a.root.join("o.ttl").exists(), "replace: {replace}");
+    }
+}
+
+#[test]
+fn failed_reload_after_undo_keeps_the_stack() {
+    let a = open(&[("o.ttl", O_TTL), ("notes.md", "notes")]);
+    a.core
+        .delete_files(&["o.ttl".to_owned()])
+        .unwrap_or_else(|e| panic!("{e}"));
+    let hold = tasks::pause::hold("reload.started");
+    let undoing = {
+        let core = a.core.clone();
+        std::thread::spawn(move || core.undo())
+    };
+    assert!(hold.reached(std::time::Duration::from_secs(20)));
+    let reload = a
+        .core
+        .tasks()
+        .tasks
+        .into_iter()
+        .find(|t| t.title.starts_with("Reload "))
+        .unwrap_or_else(|| panic!("a reload runs"));
+    a.core
+        .cancel_task(reload.id.into())
+        .unwrap_or_else(|e| panic!("{e}"));
+    hold.release();
+    let undone = undoing.join().unwrap_or_else(|_| panic!("joins"));
+    assert!(undone.is_err(), "the reload was cancelled");
+    // The file is back and the step is where the file says: on the redo side.
+    assert!(a.root.join("o.ttl").exists());
+    let state = a.core.undo_state().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(state.redo.as_deref(), Some("Delete o.ttl"));
+    assert_eq!(state.undo, None);
+    a.core.redo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(!a.root.join("o.ttl").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn undoing_a_delete_keeps_a_linked_file_linked() {
+    let a = open(&[("o.ttl", O_TTL), ("shared.toml", "# shared\n")]);
+    let settings = a.root.join(".noesis/settings.toml");
+    fs::create_dir_all(a.root.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+    std::os::unix::fs::symlink("../shared.toml", &settings).unwrap_or_else(|e| panic!("{e}"));
+    let doc = a
+        .core
+        .project_info()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .documents[0]
+        .id;
+    a.core
+        .set_language_targets(doc, api::language::TargetSide::Ontology, &["EL".to_owned()])
+        .unwrap_or_else(|e| panic!("{e}"));
+    let linked = || fs::symlink_metadata(&settings).is_ok_and(|m| m.file_type().is_symlink());
+    assert!(linked());
+    assert!(
+        fs::read_to_string(a.root.join("shared.toml"))
+            .unwrap_or_default()
+            .contains("EL")
+    );
+    // Undoing deletes the entry again: the bytes go back through the link.
+    a.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(linked());
+    assert_eq!(
+        fs::read_to_string(a.root.join("shared.toml")).unwrap_or_default(),
+        "# shared\n"
+    );
+}

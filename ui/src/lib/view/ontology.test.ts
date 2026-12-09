@@ -1,0 +1,348 @@
+// The polish of the ontology view: the floating bar, the source box, the „+“ on hover of the
+// content, new annotations, the columns of annotations, the value type popup, the gap after sections, imports and
+// prefixes, and the room below the content.
+
+import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { flushSync, mount, tick } from "svelte";
+import { afterEach, describe, expect, it } from "vitest";
+import type { FieldEditDto, OntologyView, Row } from "../api/bindings";
+import { mfgView, row } from "../fixtures";
+import IriLine from "../row/IriLine.svelte";
+import { Workspace } from "../shell/workspace.svelte";
+import { flatten, folding } from "./flatten";
+import { arrangeOntology, typeColumn } from "./model";
+import ViewTab from "./ViewTab.svelte";
+import { cleanUp, mountTest, unmountTest, until } from "../../test/helpers";
+
+let component: ReturnType<typeof mount> | null = null;
+let ws: Workspace | null = null;
+
+afterEach(() => cleanUp({ afterUnmount: () => {
+  ws?.stop();
+  ws = null;
+} }));
+
+const COMMENT = "http://www.w3.org/2000/01/rdf-schema#comment";
+
+/** An editable annotation row of the header: `rdfs:comment` with `value` of the type `label` shows. */
+function annotationRow(key: number, value: string, label = "@en"): Row {
+  const value_type = label === "" ? ({ type: "Plain" } as const) : ({ type: "Language", tag: label.slice(1) } as const);
+  return {
+    ...row(key, [{ type: "Entity", kind: "AnnotationProperty", iri: COMMENT, text: "rdfs:comment" }]),
+    fields: [{ kind: "Annotation", text: value }],
+    annotation: {
+      property: { type: "Entity", kind: "AnnotationProperty", iri: COMMENT, text: "rdfs:comment" },
+      value: {
+        text: value,
+        value_type,
+        type_label: label,
+        display: { markdown: false, blocks: [{ type: "Paragraph", gap: 0, runs: [{ type: "Text", text: value, bold: false, italic: false }] }] },
+      },
+    },
+  };
+}
+
+/** The view of mfg with annotation rows in its header. */
+function annotated(): OntologyView {
+  const view = mfgView();
+  return { ...view, header: { ...view.header, annotations: [annotationRow(5, "About mfg."), annotationRow(6, "Über mfg.", "@de-CH")] } };
+}
+
+interface Calls {
+  edits: FieldEditDto[];
+  links: string[];
+}
+
+/** Mounts the ontology tab of mfg; `edit` answers `edit_field` (a thrown object is an error of the core). */
+async function mountMfg(view: OntologyView = annotated(), edit?: (edit: FieldEditDto) => unknown): Promise<Calls> {
+  const calls: Calls = { edits: [], links: [] };
+  mockIPC(
+    (cmd, args) => {
+      switch (cmd) {
+        case "view_ontology":
+          return view;
+        case "edit_field": {
+          const value = (args as { edit: FieldEditDto }).edit;
+          calls.edits.push(value);
+          const answer = edit?.(value);
+          if (answer !== undefined) return answer;
+          return { revision: view.revision, label: "", effect: false, changed_docs: [], created: [] };
+        }
+        case "value_types":
+          return { revision: view.revision, languages: ["de", "en", "x-unknown"], datatypes: [] };
+        case "open_link":
+          calls.links.push((args as { href: string }).href);
+          return null;
+        case "undo_state":
+          return { revision: view.revision, undo: null, redo: null, undo_len: 0, redo_len: 0 };
+        default:
+          return null;
+      }
+    },
+    { shouldMockEvents: true },
+  );
+  mockWindows("main");
+  const w = new Workspace();
+  ws = w;
+  w.listen();
+  w.project = { revision: 4, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
+  w.current = 3;
+  w.openTab({ type: "ontology", doc: 3 });
+  const tab = w.tab(w.active);
+  if (!tab) throw new Error("no tab");
+  component = mountTest(ViewTab, { target: document.body, props: { ws: w, tab } });
+  await until(() => document.querySelector('.tr[data-table="imports.direct"]:not(.th)') !== null);
+  return calls;
+}
+
+function fieldError(message: string, part: "Text" | "Name") {
+  return { code: "Field", message, rejection: null, field: { message, range: null, part }, unsaved: null };
+}
+
+describe("ontology view polish", () => {
+  it("compact_empty_imports_and_read_only_groups", () => {
+    const source = mfgView();
+    source.imports = [];
+    source.indirect_imports = [];
+    const view = arrangeOntology(source);
+    const compact = flatten(view, folding());
+    expect(compact.some((it) => it.type === "group" && it.group.id.startsWith("imports."))).toBe(false);
+    // An empty section has no caret and does not open; its plus shows the row to add while it is being added.
+    expect(compact.find((it) => it.type === "section" && it.id === "imports")).toMatchObject({ foldable: false, open: false });
+    expect(compact.some((it) => it.type === "add")).toBe(false);
+    const adding = folding();
+    adding.adding.add("imports.direct");
+    expect(flatten(view, adding).some((it) => it.type === "add" && it.group.id === "imports.direct")).toBe(true);
+    expect(flatten(view, folding(), false).filter((it) => it.type === "group" && it.group.id.startsWith("imports."))).toHaveLength(2);
+    source.imports = mfgView().imports;
+    const indirect = flatten(arrangeOntology(source), folding()).find((it) => it.type === "group" && it.group.id === "imports.indirect");
+    expect(indirect).toMatchObject({ foldable: false, open: false });
+  });
+
+  it("add_general_class_axiom", async () => {
+    const calls = await mountMfg();
+    const button = document.querySelector<HTMLButtonElement>('[aria-label="Add General Class Axioms"]');
+    expect(button).not.toBeNull();
+    button?.click();
+    await until(() => document.querySelector('[aria-label="New General Class Axioms"][contenteditable]') !== null);
+    const input = document.querySelector<HTMLElement>('[aria-label="New General Class Axioms"][contenteditable]');
+    if (!input) throw new Error("no GCA editor");
+    input.textContent = "A and B SubClassOf C";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await until(() => calls.edits.length > 0);
+    expect(calls.edits[0].target).toEqual({ type: "AddToOntology", doc: 3, group: "GeneralClassAxioms" });
+  });
+  it("floating_bar_one_line_without_label", () => {
+    component = mountTest(IriLine, { target: document.body, props: { label: "Ontology IRI", value: "https://w3id.org/acme/mfg", editable: false, flat: true } });
+    flushSync();
+    // Above the content the IRI stands alone, on one line; in the list it keeps its label.
+    expect(document.querySelector(".iri.flat")).not.toBeNull();
+    expect(document.querySelector(".lbl")).toBeNull();
+    void unmountTest(component);
+    component = mountTest(IriLine, { target: document.body, props: { label: "Ontology IRI", value: "https://w3id.org/acme/mfg", editable: false } });
+    flushSync();
+    expect(document.querySelector(".lbl")?.textContent).toBe("Ontology IRI");
+  });
+
+  it("origin_box_after_version_iri", async () => {
+    await mountMfg();
+    const ids = document.querySelector(".idg");
+    const parts = [...(ids?.children ?? [])].map((c) => c.className.split(" ")[0]);
+    expect(parts).toEqual(["iris", "obox"]);
+    const labels = [...document.querySelectorAll(".iris .lbl")].map((l) => l.textContent);
+    expect(labels).toEqual(["Ontology IRI", "Version IRI"]);
+    // No label in the box; its file is no reference of its own.
+    const box = document.querySelector(".obox");
+    expect(box?.textContent).toContain("Project File");
+    expect(box?.textContent).not.toContain("Source");
+    expect(box?.querySelector("[data-file]")).toBeNull();
+  });
+
+  it("add_button_on_content_hover", async () => {
+    await mountMfg();
+    const head = () => [...document.querySelectorAll<HTMLElement>(".grp-h")].find((h) => h.textContent?.includes("Annotations"));
+    const add = () => head()?.querySelector(".add");
+    expect(add()?.classList.contains("show")).toBe(false);
+    // Over a row of the group, its „+“ shows.
+    document.querySelector('[data-row="r:3:5"]')?.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+    flushSync();
+    expect(add()?.classList.contains("show")).toBe(true);
+    // Over the imports, the imports' „+“.
+    document.querySelector('.tr[data-table="imports.direct"]:not(.th)')?.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+    flushSync();
+    expect(add()?.classList.contains("show")).toBe(false);
+  });
+
+  it("add_row_on_top", () => {
+    const view = arrangeOntology(annotated());
+    const state = folding();
+    state.adding.add("header.annotations");
+    const items = flatten(view, state);
+    const at = items.findIndex((it) => it.key === "g:header.annotations");
+    // The column headings precede the add row, which stays above the existing rows.
+    expect(items[at + 1].type).toBe("annotationHead");
+    expect(items[at + 2].type).toBe("add");
+    expect(items[at + 3].key).toBe("r:3:5");
+  });
+
+  it("new_annotation_property_empty_focused", async () => {
+    const calls = await mountMfg();
+    const head = [...document.querySelectorAll<HTMLElement>(".grp-h")].find((h) => h.textContent?.includes("Annotations"));
+    head?.querySelector<HTMLButtonElement>(".add")?.click();
+    await until(() => document.querySelector('[aria-label="Annotation Property"][contenteditable]') !== null);
+    // The property first, empty, with the focus.
+    const property = document.querySelector<HTMLElement>('[aria-label="Annotation Property"][contenteditable]');
+    expect(property?.textContent).toBe("");
+    expect(document.activeElement).toBe(property);
+    // On to the value; an empty value is sent as it is.
+    if (property) property.textContent = "rdfs:comment";
+    property?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await until(() => document.querySelector('[aria-label="Annotation Value"][contenteditable]') !== null);
+    document.querySelector('[aria-label="Annotation Value"][contenteditable]')?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await until(() => calls.edits.length === 1);
+    expect(calls.edits[0].value).toEqual({ type: "Annotation", property: "rdfs:comment", value: "", value_type: { type: "Plain" } });
+  });
+
+  it("annotation_columns_property_type_value", async () => {
+    await mountMfg();
+    const annb = document.querySelector('[data-row="r:3:5"] .annb');
+    expect([...(annb?.children ?? [])].map((c) => c.className.split(" ")[0])).toEqual(["pcell", "tcell", "vv"]);
+    // The type column as wide as the widest pill of the group: „@de-CH“.
+    const group = arrangeOntology(annotated())
+      .sections.flatMap((s) => s.groups)
+      .find((g) => g.id === "header.annotations");
+    const width = group ? typeColumn(group) : null;
+    expect(width).toBe(Math.ceil(6 * 6.6) + 12);
+    const cell = document.querySelector<HTMLElement>('[data-row="r:3:5"]')?.closest<HTMLElement>(".cell");
+    expect(cell?.style.getPropertyValue("--type-w")).toBe(`${width}px`);
+  });
+
+  it("no_provenance_in_header_tables", async () => {
+    await mountMfg();
+    // Ontology annotations and general class axioms belong to the document of the view.
+    expect(document.querySelector('[data-row="r:3:5"] .ont')).toBeNull();
+    expect(document.querySelector('[data-row="r:3:247"]')).not.toBeNull();
+    expect(document.querySelector('[data-row="r:3:247"] .ont')).toBeNull();
+  });
+
+  it("value_type_change_while_error", async () => {
+    await mountMfg(annotated(), (edit) => {
+      if (edit.value.type === "Annotation" && edit.value.value_type.type === "Iri") throw fieldError("`About mfg.` is no valid IRI", "Text");
+      return undefined;
+    });
+    const tag = () => document.querySelector<HTMLButtonElement>('[data-row="r:3:5"] .tag');
+    const choose = async (name: string) => {
+      tag()?.click();
+      await until(() => document.querySelector("[aria-label='Value Type']") !== null);
+      [...document.querySelectorAll<HTMLButtonElement>(".seg button")].find((b) => b.textContent === name)?.click();
+      await tick();
+    };
+    await choose("IRI");
+    await until(() => document.querySelector('[data-row="r:3:5"] .fb.ed.err') !== null);
+    expect(tag()?.textContent).toBe("IRI");
+    // Another type while the error shows: it takes, the error goes.
+    await choose("None");
+    await until(() => tag()?.textContent === "none");
+    expect(document.querySelector('[data-row="r:3:5"] .fb.ed.err')).toBeNull();
+  });
+
+  it("languages_without_at_with_name", async () => {
+    await mountMfg();
+    document.querySelector<HTMLButtonElement>('[data-row="r:3:5"] .tag')?.click();
+    await until(() => document.querySelectorAll("[aria-label='Value Type'] .topt").length === 3);
+    const options = [...document.querySelectorAll<HTMLElement>("[aria-label='Value Type'] .topt")];
+    expect(options.map((o) => o.firstChild?.textContent)).toEqual(["de", "en", "x-unknown"]);
+    expect(options.map((o) => o.querySelector(".lname")?.textContent)).toEqual(["German", "English", ""]);
+    // A list follows the segments: room beneath them.
+    expect(document.querySelector(".seg")?.classList.contains("over")).toBe(true);
+  });
+
+  it("section_gap_folds", () => {
+    const view = arrangeOntology(annotated());
+    const state = folding();
+    const keys = flatten(view, state).map((it) => it.key);
+    // A gap after every section but the last, inside it.
+    const header = keys.indexOf("sg:header");
+    expect(header).toBeGreaterThan(keys.indexOf("g:header.metrics"));
+    expect(keys[header + 1]).toBe("s:imports");
+    expect(keys.at(-1)).not.toMatch(/^sg:/);
+    // A folded group keeps it; a folded section takes it along.
+    state.collapsed.add("header.metrics");
+    expect(flatten(view, state).map((it) => it.key)).toContain("sg:header");
+    state.collapsed.add("header");
+    expect(flatten(view, state).map((it) => it.key)).not.toContain("sg:header");
+  });
+
+  it("import_source_pills_link", async () => {
+    const view = mfgView();
+    const web = {
+      ...view.imports[0],
+      row: row(2, []),
+      iri: "https://example.org/web",
+      resolved: null,
+      source: { type: "Web" as const, file: "/c/web.ttl", iri: "https://example.org/web" },
+    };
+    web.info = { ...web.info, cached_ms: Date.now() - 3 * 86_400_000, path: "/c/web.ttl" };
+    const unresolved = {
+      ...view.imports[0],
+      row: row(8, []),
+      iri: "https://example.org/gone",
+      resolved: null,
+      source: { type: "Unresolved" as const, catalog: null },
+    };
+    unresolved.info = { ...unresolved.info, reason: "Offline and not in the cache", path: null };
+    const calls = await mountMfg({ ...view, imports: [...view.imports, web, unresolved] });
+    const rows = [...document.querySelectorAll<HTMLElement>('.tr[data-table="imports.direct"]:not(.th)')];
+    // Web: a link to the browser; cached, in the text font, with Refresh.
+    const pill = rows[1].querySelector<HTMLButtonElement>("button.chip.link");
+    expect(pill?.textContent).toBe("Web");
+    pill?.click();
+    await until(() => calls.links.length === 1);
+    expect(calls.links).toEqual(["https://example.org/web"]);
+    expect(rows[1].querySelector(".from .cached")?.textContent).toBe("Cached 3 d Ago");
+    expect(rows[1].querySelector(".from .mono")).toBeNull();
+    expect(rows[1].querySelector('button[aria-label="Refresh https://example.org/web"]')).not.toBeNull();
+    // A file in monospace; an unresolved import without a catalog entry is no link, its reason in the text font.
+    expect(rows[0].querySelector(".from .mono")?.textContent).toBe("imports/bfo-2020.owl");
+    expect(rows[2].querySelector("button.chip")).toBeNull();
+    expect(rows[2].querySelector(".from .why")?.textContent).toBe("Offline and not in the cache");
+  });
+
+  it("via_leads_to_via", async () => {
+    await mountMfg();
+    const via = document.querySelector('.tr[data-table="imports.indirect"]:not(.th) .via');
+    // „via b“ leads to b, „+1“ shows the paths.
+    expect(via?.querySelector(".ref[data-href]")?.getAttribute("data-href")).toBe("http://example.org/b");
+    expect(via?.querySelector(".more")?.getAttribute("data-import")).toBe("http://example.org/c");
+    expect(via?.hasAttribute("data-import")).toBe(false);
+  });
+
+  it("prefix_draft_keeps_name", async () => {
+    const calls = await mountMfg(annotated(), (edit) => {
+      if (edit.target.type === "Prefix" && edit.value.type === "Prefix" && edit.value.name === "bfo")
+        throw fieldError("Prefix `bfo:` already exists; edit its row", "Name");
+      return undefined;
+    });
+    const head = [...document.querySelectorAll<HTMLElement>(".grp-h, .sec-h")].find((h) => h.textContent?.includes("Prefixes"));
+    head?.querySelector<HTMLButtonElement>(".add")?.click();
+    await until(() => document.querySelector('[aria-label="Prefix Name"][contenteditable]') !== null);
+    const name = document.querySelector<HTMLElement>('[aria-label="Prefix Name"][contenteditable]');
+    if (name) name.textContent = "bfo";
+    name?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await until(() => document.querySelector('[aria-label="Prefix Namespace"][contenteditable]') !== null);
+    // The name stays while the namespace is typed.
+    expect(document.querySelector('.tr.add [aria-label="Edit Prefix Name"]')?.textContent).toBe("bfo");
+    const namespace = document.querySelector<HTMLElement>('[aria-label="Prefix Namespace"][contenteditable]');
+    if (namespace) namespace.textContent = "http://bla.example/";
+    namespace?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await until(() => calls.edits.length === 1);
+    // A name the core refuses opens the name again with its error.
+    await until(() => document.querySelector('[aria-label="Prefix Name"][contenteditable].err') !== null);
+  });
+
+  it("list_tail_room", async () => {
+    await mountMfg();
+    // Room below the content to scroll past its end.
+    expect(document.querySelector(".viewport > .tail")).not.toBeNull();
+  });
+});

@@ -1,0 +1,28 @@
+# Edge case (expect: parse-error): broken frames between intact ones. A tolerant parser must confine
+# each error to its frame and keep :Intact1 to :Intact3.
+Prefix: : <http://example.org/noesis/edge-cases/omn/broken-frame#>
+Prefix: rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+
+Ontology: <http://example.org/noesis/edge-cases/omn/broken-frame>
+
+ObjectProperty: :hasPart
+
+Class: :Intact1
+
+# Broken: unbalanced parenthesis.
+Class: :Unbalanced
+    SubClassOf:
+        :hasPart some (:Intact1 and :Intact2
+
+Class: :Intact2
+    SubClassOf:
+        :Intact1
+
+# Broken: section keyword without a colon and a dangling operator.
+Class: :BadSection
+    SubClassOf
+        :Intact1 and
+
+Class: :Intact3
+    Annotations:
+        rdfs:label "intact 3"

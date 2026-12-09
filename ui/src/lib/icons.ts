@@ -1,0 +1,124 @@
+// Icons from Phosphor (MIT), as SVG text through Vite's `?raw`; nothing is drawn by hand.
+
+import check from "@phosphor-icons/core/assets/regular/check.svg?raw";
+import functionIcon from "@phosphor-icons/core/assets/regular/function.svg?raw";
+import arrowSquareIn from "@phosphor-icons/core/assets/regular/arrow-square-in.svg?raw";
+import chatText from "@phosphor-icons/core/assets/regular/chat-text.svg?raw";
+import caretDown from "@phosphor-icons/core/assets/regular/caret-down.svg?raw";
+import caretRight from "@phosphor-icons/core/assets/regular/caret-right.svg?raw";
+import code from "@phosphor-icons/core/assets/regular/code.svg?raw";
+import copy from "@phosphor-icons/core/assets/regular/copy.svg?raw";
+import folderOpen from "@phosphor-icons/core/assets/regular/folder-open.svg?raw";
+import gauge from "@phosphor-icons/core/assets/regular/gauge.svg?raw";
+import gear from "@phosphor-icons/core/assets/regular/gear.svg?raw";
+import info from "@phosphor-icons/core/assets/regular/info.svg?raw";
+import list from "@phosphor-icons/core/assets/regular/list.svg?raw";
+import lock from "@phosphor-icons/core/assets/regular/lock-simple.svg?raw";
+import magnifyingGlass from "@phosphor-icons/core/assets/regular/magnifying-glass.svg?raw";
+import minus from "@phosphor-icons/core/assets/regular/minus.svg?raw";
+import plus from "@phosphor-icons/core/assets/regular/plus.svg?raw";
+import restore from "@phosphor-icons/core/assets/regular/copy-simple.svg?raw";
+import rows from "@phosphor-icons/core/assets/regular/rows.svg?raw";
+import funnel from "@phosphor-icons/core/assets/regular/funnel.svg?raw";
+import browsers from "@phosphor-icons/core/assets/regular/browsers.svg?raw";
+import square from "@phosphor-icons/core/assets/regular/square.svg?raw";
+import textBold from "@phosphor-icons/core/assets/regular/text-b.svg?raw";
+import textItalic from "@phosphor-icons/core/assets/regular/text-italic.svg?raw";
+import trash from "@phosphor-icons/core/assets/regular/trash.svg?raw";
+import warning from "@phosphor-icons/core/assets/regular/warning.svg?raw";
+import x from "@phosphor-icons/core/assets/regular/x.svg?raw";
+import brackets from "@phosphor-icons/core/assets/regular/brackets-curly.svg?raw";
+import collapseAll from "@phosphor-icons/core/assets/regular/arrows-in-line-vertical.svg?raw";
+import expandAll from "@phosphor-icons/core/assets/regular/arrows-out-line-vertical.svg?raw";
+import locate from "@phosphor-icons/core/assets/regular/crosshair-simple.svg?raw";
+import dotsVertical from "@phosphor-icons/core/assets/regular/dots-three-vertical.svg?raw";
+import grip from "@phosphor-icons/core/assets/regular/dots-six-vertical.svg?raw";
+import arrowLeft from "@phosphor-icons/core/assets/regular/arrow-left.svg?raw";
+import arrowRight from "@phosphor-icons/core/assets/regular/arrow-right.svg?raw";
+import pin from "@phosphor-icons/core/assets/regular/push-pin-simple.svg?raw";
+import file from "@phosphor-icons/core/assets/regular/file.svg?raw";
+import fileText from "@phosphor-icons/core/assets/regular/file-text.svg?raw";
+import folderFill from "@phosphor-icons/core/assets/fill/folder-simple-fill.svg?raw";
+import warningCircle from "@phosphor-icons/core/assets/regular/warning-circle.svg?raw";
+import bell from "@phosphor-icons/core/assets/regular/bell.svg?raw";
+import globe from "@phosphor-icons/core/assets/regular/globe.svg?raw";
+import hardDrives from "@phosphor-icons/core/assets/regular/hard-drives.svg?raw";
+import fileFill from "@phosphor-icons/core/assets/fill/file-fill.svg?raw";
+import fileTextFill from "@phosphor-icons/core/assets/fill/file-text-fill.svg?raw";
+import folderSimple from "@phosphor-icons/core/assets/regular/folder-simple.svg?raw";
+import treeStructure from "@phosphor-icons/core/assets/regular/tree-structure.svg?raw";
+import arrowSquareOut from "@phosphor-icons/core/assets/regular/arrow-square-out.svg?raw";
+import refresh from "@phosphor-icons/core/assets/regular/arrows-clockwise.svg?raw";
+import lightbulb from "@phosphor-icons/core/assets/regular/lightbulb.svg?raw";
+import xCircle from "@phosphor-icons/core/assets/regular/x-circle.svg?raw";
+import checkCircle from "@phosphor-icons/core/assets/regular/check-circle.svg?raw";
+import cube from "@phosphor-icons/core/assets/regular/cube.svg?raw";
+import stack from "@phosphor-icons/core/assets/regular/stack.svg?raw";
+import caretUp from "@phosphor-icons/core/assets/regular/caret-up.svg?raw";
+
+export const icons = {
+  check,
+  functionIcon,
+  lightbulb,
+  xCircle,
+  checkCircle,
+  caretUp,
+  caretDown,
+  caretRight,
+  chatText,
+  code,
+  copy,
+  folderOpen,
+  gauge,
+  gear,
+  info,
+  list,
+  lock,
+  magnifyingGlass,
+  minus,
+  plus,
+  restore,
+  rows,
+  funnel,
+  square,
+  textBold,
+  textItalic,
+  trash,
+  warning,
+  x,
+  brackets,
+  browsers,
+  collapseAll,
+  expandAll,
+  locate,
+  dotsVertical,
+  grip,
+  arrowLeft,
+  arrowRight,
+  file,
+  fileText,
+  folderFill,
+  fileFill,
+  globe,
+  bell,
+  warningCircle,
+  hardDrives,
+  fileTextFill,
+  folderSimple,
+  treeStructure,
+  pin,
+  refresh,
+  arrowSquareIn,
+  cube,
+  stack,
+} as const;
+
+/** The pointer over links that leave the view: „arrow square out“, dark with a light rim so it
+ *  shows on either theme, its hot spot at the tip of the arrow. */
+export const externalCursor = (() => {
+  const inner = arrowSquareOut.replace(/^[\s\S]*?<svg[^>]*>/, "").replace(/<\/svg>\s*$/, "");
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="-16 -16 288 288">` +
+    `<g fill="#fff" stroke="#fff" stroke-width="28" stroke-linejoin="round">${inner}</g><g fill="#1e1f22">${inner}</g></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 17 3, pointer`;
+})();

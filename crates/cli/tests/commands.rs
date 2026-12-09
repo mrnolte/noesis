@@ -1,0 +1,481 @@
+//! Corpus checks of CLI output, exit codes and format roundtrips.
+
+use std::fs;
+use std::process::Command;
+use std::time::SystemTime;
+
+use api::{OpenOptions, Project, Severity};
+use camino::{Utf8Path, Utf8PathBuf};
+use testkit::Group;
+
+const BIN: &str = env!("CARGO_BIN_EXE_noesis");
+
+/// Expected corpus rules that require a reasoner and are excluded from the current CLI gate.
+const REASONER_RULES: [&str; 1] = ["axiom.redundant"];
+
+struct Run {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+fn noesis(args: &[&str]) -> Run {
+    let output = Command::new(BIN)
+        .args(args)
+        .output()
+        .unwrap_or_else(|e| panic!("noesis starts: {e}"));
+    Run {
+        code: output.status.code(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
+}
+
+fn corpus(path: &str) -> Utf8PathBuf {
+    let dir = Utf8PathBuf::from_path_buf(testkit::corpus_dir())
+        .unwrap_or_else(|p| panic!("not UTF-8: {}", p.display()));
+    resolver::absolute(&dir.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+struct Folder {
+    _dir: tempfile::TempDir,
+    path: Utf8PathBuf,
+}
+
+fn folder() -> Folder {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("temp dir: {e}"));
+    let path = Utf8PathBuf::from_path_buf(dir.path().to_owned())
+        .unwrap_or_else(|p| panic!("not UTF-8: {}", p.display()));
+    let path = resolver::absolute(&path).unwrap_or_else(|e| panic!("{e}"));
+    Folder { _dir: dir, path }
+}
+
+/// A cache holding the pinned OWL-Time and PROV-O of the corpus under their IRIs, as a fetch would leave it.
+fn web_cache() -> Folder {
+    let entries = [
+        testkit::entry("fetched/web/time.ttl"),
+        testkit::entry("fetched/web/prov-o.ttl"),
+    ];
+    testkit::require_present(&entries);
+    let dir = folder();
+    let cache = resolver::Cache::new(dir.path.join("cache"));
+    for (iri, entry) in [
+        ("http://www.w3.org/2006/time", &entries[0]),
+        ("http://www.w3.org/ns/prov-o", &entries[1]),
+    ] {
+        let bytes = entry.read();
+        cache
+            .store(
+                &resolver::Response {
+                    requested: iri,
+                    iri,
+                    bytes: &bytes,
+                    content_type: Some("text/turtle".to_owned()),
+                    ..resolver::Response::default()
+                },
+                SystemTime::now(),
+            )
+            .unwrap_or_else(|e| panic!("{iri}: {e}"));
+    }
+    dir
+}
+
+/// acme-mfg copied without its `.noesis` folder: the settings someone set while working on it (a language target,
+/// suppressions) do not change what the tests see.
+fn acme() -> Folder {
+    let entries: Vec<_> = testkit::ontologies(Group::Small)
+        .into_iter()
+        .filter(|e| e.path.starts_with("acme-mfg/"))
+        .collect();
+    testkit::require_present(&entries);
+    let copy = folder();
+    copy_dir(&corpus("acme-mfg"), &copy.path);
+    copy
+}
+
+fn copy_dir(from: &Utf8Path, to: &Utf8Path) {
+    fs::create_dir_all(to).unwrap_or_else(|e| panic!("{to}: {e}"));
+    for entry in fs::read_dir(from).unwrap_or_else(|e| panic!("{from}: {e}")) {
+        let entry = entry.unwrap_or_else(|e| panic!("{e}"));
+        let name = entry
+            .file_name()
+            .into_string()
+            .unwrap_or_else(|n| panic!("{n:?}"));
+        if name == ".noesis" {
+            continue;
+        }
+        if entry.file_type().unwrap_or_else(|e| panic!("{e}")).is_dir() {
+            copy_dir(&from.join(&name), &to.join(&name));
+        } else {
+            fs::copy(entry.path(), to.join(&name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
+    }
+}
+
+/// `noesis check` reports every problem of acme-mfg in `expected-problems.tsv` but those that need a
+/// reasoner, with OWL-Time and PROV-O from the cache. Only rules the file names are
+/// compared; the other findings (modeling rules) are in the snapshot.
+#[test]
+fn check_acme_mfg_matches_expected_problems() {
+    let acme = acme();
+    let root = acme.path.clone();
+    let cache = web_cache();
+    let cache_dir = cache.path.join("cache");
+    let run = noesis(&[
+        "check",
+        root.as_str(),
+        "--offline",
+        "--cache",
+        cache_dir.as_str(),
+    ]);
+    assert_eq!(run.code, Some(1), "errors found; stderr: {}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+
+    // Independently compare the API's rule, severity, file and line with the corpus oracle.
+    let options = OpenOptions {
+        offline: true,
+        cache: Some(cache_dir),
+        ..OpenOptions::default()
+    };
+    let project = Project::open(&root, &options).unwrap_or_else(|e| panic!("{e}"));
+    let tsv =
+        fs::read_to_string(root.join("expected-problems.tsv")).unwrap_or_else(|e| panic!("{e}"));
+    let named: Vec<&str> = tsv
+        .lines()
+        .skip(1)
+        .filter_map(|row| row.split('\t').next())
+        .collect();
+    let mut found: Vec<(String, String, String, String)> = project
+        .check()
+        .iter()
+        .filter(|d| named.contains(&d.rule))
+        .filter_map(|d| {
+            let location = d.location()?;
+            let file = location.file.strip_prefix(&root).map_or_else(
+                |_| location.file.to_string(),
+                |p| p.as_str().replace('\\', "/"),
+            );
+            let line = location.line.map_or("-".to_owned(), |l| l.to_string());
+            Some((
+                d.rule.to_owned(),
+                severity(d.severity).to_owned(),
+                file,
+                line,
+            ))
+        })
+        .collect();
+    let mut expected: Vec<(String, String, String, String)> = tsv
+        .lines()
+        .skip(1)
+        .filter_map(|row| {
+            let cols: Vec<&str> = row.split('\t').collect();
+            (cols.len() >= 4 && !REASONER_RULES.contains(&cols[0])).then(|| {
+                (
+                    cols[0].to_owned(),
+                    cols[1].to_owned(),
+                    cols[2].to_owned(),
+                    cols[3].to_owned(),
+                )
+            })
+        })
+        .collect();
+    assert_eq!(expected.len(), 29, "rows without reasoner");
+    found.sort();
+    expected.sort();
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn pizza_diagnostics_snapshot() {
+    let cache = folder();
+    let run = noesis(&[
+        "check",
+        corpus("pizza/pizza.ttl").as_str(),
+        "--offline",
+        "--cache",
+        cache.path.as_str(),
+    ]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    insta::assert_snapshot!(run.stdout);
+}
+
+fn severity(severity: Severity) -> &'static str {
+    severity.name()
+}
+
+/// Offline without a cache, OWL-Time and PROV-O do not resolve either.
+#[test]
+fn check_offline_without_cache() {
+    let acme = acme();
+    let root = acme.path.clone();
+    let cache = folder();
+    let run = noesis(&[
+        "check",
+        root.as_str(),
+        "--offline",
+        "--cache",
+        cache.path.as_str(),
+    ]);
+    assert_eq!(run.code, Some(1));
+    insta::assert_snapshot!(run.stdout);
+}
+
+/// The deliberately broken files of the corpus: each syntax error costs only its block, or the file does not load.
+#[test]
+fn check_reports_parse_errors() {
+    let entries = testkit::ontologies(Group::Small);
+    testkit::require_present(&entries);
+    let cache = folder();
+    let run = noesis(&[
+        "check",
+        corpus("edge-cases").as_str(),
+        "--offline",
+        "--cache",
+        cache.path.as_str(),
+    ]);
+    assert_eq!(run.code, Some(1));
+    insta::assert_snapshot!(run.stdout);
+}
+
+#[test]
+fn check_clean_file_succeeds() {
+    let cache = folder();
+    let run = noesis(&[
+        "check",
+        corpus("pizza/pizza.ttl").as_str(),
+        "--offline",
+        "--cache",
+        cache.path.as_str(),
+    ]);
+    // Only errors fail the check; warnings and informational findings still appear.
+    assert_eq!(run.code, Some(0), "{}", run.stdout);
+    assert!(run.stdout.contains("\n0 errors, "), "{}", run.stdout);
+}
+
+#[test]
+fn diff_mfg_v2() {
+    let cache = folder();
+    let old = corpus("acme-mfg/ontologies/mfg.ttl");
+    let new = corpus("diff/mfg-v2.ttl");
+    let run = noesis(&[
+        "diff",
+        old.as_str(),
+        new.as_str(),
+        "--offline",
+        "--cache",
+        cache.path.as_str(),
+    ]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    let stdout = run
+        .stdout
+        .replace(old.as_str(), "acme-mfg/ontologies/mfg.ttl")
+        .replace(new.as_str(), "diff/mfg-v2.ttl");
+    insta::assert_snapshot!(stdout);
+}
+
+#[test]
+fn diff_of_equal_files_is_empty() {
+    let cache = folder();
+    let file = corpus("pizza/pizza.ttl");
+    let run = noesis(&[
+        "diff",
+        file.as_str(),
+        file.as_str(),
+        "--offline",
+        "--cache",
+        cache.path.as_str(),
+    ]);
+    assert_eq!(run.code, Some(0));
+    assert!(
+        run.stdout.ends_with("0 removed, 0 added, 0 changed\n"),
+        "{}",
+        run.stdout
+    );
+}
+
+#[test]
+fn stats_pizza() {
+    let cache = folder();
+    let run = noesis(&[
+        "stats",
+        corpus("pizza/pizza.ttl").as_str(),
+        "--offline",
+        "--cache",
+        cache.path.as_str(),
+    ]);
+    assert_eq!(run.code, Some(0));
+    insta::assert_snapshot!(run.stdout);
+}
+
+/// The same ontology in RDF/XML and Turtle has the same figures. (`pizza.omn` has more.)
+#[test]
+fn stats_agree_across_formats() {
+    let cache = folder();
+    let options = OpenOptions {
+        offline: true,
+        cache: Some(cache.path.clone()),
+        ..OpenOptions::default()
+    };
+    let logical = |path: &str| {
+        let project = Project::open(&corpus(path), &options).unwrap_or_else(|e| panic!("{e}"));
+        project.stats().documents[0].counts.logical_axioms
+    };
+    let owl = logical("fetched/pizza/pizza.owl");
+    assert_eq!(logical("pizza/pizza.ttl"), owl);
+    assert!(logical("pizza/pizza.omn") > owl);
+}
+
+fn copy(from: &Utf8Path, to: &Utf8Path) {
+    fs::copy(from, to).unwrap_or_else(|e| panic!("{from}: {e}"));
+}
+
+/// `format` writes the file anew; it reads back to the same model, a second run leaves it alone.
+#[test]
+fn format_reads_back_to_model() {
+    let dir = folder();
+    let cache = folder();
+    for source in [
+        "pizza/pizza.ttl",
+        "acme-mfg/ontologies/mfg-de.ttl",
+        "pizza/pizza.omn",
+    ] {
+        let original = corpus(source);
+        let file = dir.path.join(original.file_name().unwrap_or("x"));
+        copy(&original, &file);
+        let open = ["--offline", "--cache", cache.path.as_str()];
+        let check = noesis(&[&["format", file.as_str(), "--check"][..], &open].concat());
+        assert_eq!(check.code, Some(1), "{source}: {}", check.stdout);
+        assert!(
+            check.stdout.ends_with(": would change\n"),
+            "{}",
+            check.stdout
+        );
+        assert_eq!(
+            fs::read(&file).ok(),
+            fs::read(&original).ok(),
+            "--check writes nothing"
+        );
+
+        let run = noesis(&[&["format", file.as_str()][..], &open].concat());
+        assert_eq!(run.code, Some(0), "{source}: {}", run.stderr);
+        assert!(run.stdout.ends_with(": written\n"), "{}", run.stdout);
+        let diff = noesis(&[&["diff", original.as_str(), file.as_str()][..], &open].concat());
+        assert_eq!(diff.code, Some(0), "{source}:\n{}", diff.stdout);
+
+        let again = noesis(&[&["format", file.as_str()][..], &open].concat());
+        assert!(again.stdout.ends_with(": unchanged\n"), "{}", again.stdout);
+        let check = noesis(&[&["format", file.as_str(), "--check"][..], &open].concat());
+        assert_eq!(check.code, Some(0));
+    }
+}
+
+/// `format --to` converts between the formats; the result reads back to the same model.
+#[test]
+fn format_converts_between_formats() {
+    let dir = folder();
+    let cache = folder();
+    let original = corpus("pizza/pizza.ttl");
+    let open = ["--offline", "--cache", cache.path.as_str()];
+    for to in ["omn", "ofn", "owx", "owl", "ttl"] {
+        let output = dir.path.join(format!("pizza-out.{to}"));
+        let run = noesis(
+            &[
+                &[
+                    "format",
+                    original.as_str(),
+                    "--to",
+                    to,
+                    "-o",
+                    output.as_str(),
+                ][..],
+                &open,
+            ]
+            .concat(),
+        );
+        assert_eq!(run.code, Some(0), "{to}: {}", run.stderr);
+        let diff = noesis(&[&["diff", original.as_str(), output.as_str()][..], &open].concat());
+        assert_eq!(diff.code, Some(0), "{to}:\n{}", diff.stdout);
+    }
+    // Without `-o`, the file next to the original with the target's extension.
+    let file = dir.path.join("pizza.ttl");
+    copy(&original, &file);
+    let run = noesis(&[&["format", file.as_str(), "--to", "ofn"][..], &open].concat());
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(dir.path.join("pizza.ofn").is_file());
+}
+
+/// A `DisjointClasses` of more than two classes converts to RDF as `owl:AllDisjointClasses` (horned-owl#289 and
+/// #342, fixed in our Horned-OWL variant).
+#[test]
+fn format_converts_nary_disjointness() {
+    let dir = folder();
+    let cache = folder();
+    let output = dir.path.join("pizza.ttl");
+    let run = noesis(&[
+        "format",
+        corpus("pizza/pizza.omn").as_str(),
+        "--to",
+        "ttl",
+        "-o",
+        output.as_str(),
+        "--offline",
+        "--cache",
+        cache.path.as_str(),
+    ]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let written = fs::read_to_string(&output).unwrap_or_else(|e| panic!("{output}: {e}"));
+    assert!(written.contains("owl:AllDisjointClasses"), "{written}");
+}
+
+#[test]
+fn cli_reports_failures_on_stderr() {
+    let run = noesis(&["check", "no/such/folder"]);
+    assert_eq!(run.code, Some(2));
+    assert!(run.stderr.starts_with("error: "), "{}", run.stderr);
+    let run = noesis(&["format", "x.ttl", "--to", "docx"]);
+    assert_eq!(run.code, Some(2));
+    assert!(run.stderr.contains("unknown format"), "{}", run.stderr);
+}
+
+/// RDF types a property only through its declaration: `format` into Turtle refuses an ontology that lacks them
+/// unless asked to add them, and then keeps every axiom.
+#[test]
+fn format_to_rdf_adds_missing_declarations_only_when_asked() {
+    let dir = folder();
+    let cache = folder();
+    let file = dir.path.join("o.ofn");
+    std::fs::write(
+        &file,
+        "Prefix(:=<http://e/>)\nPrefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)\n\
+         Ontology(<http://e/o>\nDeclaration(Class(:A))\nDeclaration(Class(:B))\n\
+         SubClassOf(:A ObjectSomeValuesFrom(:p :B))\nSubClassOf(:B DataSomeValuesFrom(:d xsd:integer))\n)\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    // The project's setting comes before the user's, so the test does not depend on the machine.
+    std::fs::create_dir_all(dir.path.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        dir.path.join(".noesis/settings.toml"),
+        "[write]\nmissing_declarations = \"ask\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let open = ["--offline", "--cache", cache.path.as_str()];
+    let output = dir.path.join("o.ttl");
+    let run = noesis(&[&["format", file.as_str(), "--to", "ttl"][..], &open].concat());
+    assert_eq!(run.code, Some(2), "{}", run.stdout);
+    assert!(run.stderr.contains("--add-declarations"), "{}", run.stderr);
+    assert!(!output.exists());
+    let run = noesis(
+        &[
+            &["format", file.as_str(), "--to", "ttl", "--add-declarations"][..],
+            &open,
+        ]
+        .concat(),
+    );
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let text = std::fs::read_to_string(&output).unwrap_or_default();
+    assert_eq!(text.matches("someValuesFrom").count(), 2, "{text}");
+    assert!(
+        text.contains("owl#ObjectProperty") && text.contains("owl#DatatypeProperty"),
+        "{text}"
+    );
+}

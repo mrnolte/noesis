@@ -1,0 +1,376 @@
+//! Names of entities: which label, in which language, the fragment and the
+//! prefixed name after them, names told apart, the settings, where it shows (Entities tool window, entity view,
+//! context popup), and that it follows commands.
+
+mod common;
+
+use common::Folder;
+use std::fs;
+
+use api::dto::{CommandDto, TransactionDto};
+use api::view::{EntityKindDto, EntityNode, NameDto, OWL_THING};
+use api::{Core, OpenOptions};
+use camino::Utf8Path;
+
+const MAIN_TTL: &str = r#"@prefix : <http://e/main#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+<http://e/main> a owl:Ontology .
+skos:prefLabel a owl:AnnotationProperty .
+
+:A a owl:Class ; rdfs:label "Zelle"@de , "cell"@en , "cellule"@fr .
+:B a owl:Class ; rdfs:subClassOf :A ; rdfs:label "plain membrane" , "Membran"@de .
+:Q a owl:Class ; rdfs:subClassOf :A ; skos:prefLabel "Apical part"@en .
+:D a owl:Class ; rdfs:subClassOf :A .
+:E a owl:Class ; rdfs:label "zeta"@fr , "alpha"@fr , "beta"@af .
+:F a owl:Class ; rdfs:subClassOf :E ; rdfs:label "membrane"@en .
+:G a owl:Class ; rdfs:subClassOf :E ; rdfs:label "a membrane part"@en .
+"#;
+
+/// A project folder with `main.ttl` and, if given, `languages` in its settings.
+fn folder(languages: Option<&str>) -> Folder {
+    let settings = languages.map(|languages| format!("[project]\nlanguages = {languages}\n"));
+    folder_with(MAIN_TTL, settings.as_deref())
+}
+
+/// A project folder with `text` as `main.ttl` and `settings` as its settings.
+fn folder_with(text: &str, settings: Option<&str>) -> Folder {
+    let made = common::folder();
+    let path = made.path.clone();
+    fs::write(path.join("main.ttl"), text).unwrap_or_else(|e| panic!("{e}"));
+    if let Some(settings) = settings {
+        fs::create_dir_all(path.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(path.join(".noesis/settings.toml"), settings).unwrap_or_else(|e| panic!("{e}"));
+    }
+    made
+}
+
+fn open(folder: &Utf8Path, system: &[&str]) -> Core {
+    let core = Core::new().unwrap_or_else(|e| panic!("core: {e}"));
+    let options = OpenOptions {
+        offline: true,
+        cache: Some(folder.join(".cache")),
+        system_languages: system.iter().map(|s| (*s).to_owned()).collect(),
+        ..OpenOptions::default()
+    };
+    core.open_project(folder, &options)
+        .unwrap_or_else(|e| panic!("{folder}: {e}"));
+    // Mapping a source text publishes a revision of its own: until then an expected revision can go stale.
+    core.wait_for_sources()
+        .unwrap_or_else(|e| panic!("{folder}: {e}"));
+    core
+}
+
+fn main(name: &str) -> String {
+    format!("http://e/main#{name}")
+}
+
+fn label(core: &Core, name: &str) -> NameDto {
+    core.view_entity(&main(name))
+        .unwrap_or_else(|e| panic!("{e}"))
+        .shown
+}
+
+fn text(core: &Core, name: &str) -> String {
+    label(core, name).text
+}
+
+/// The names the tool window shows.
+fn shown(nodes: &[EntityNode]) -> Vec<&str> {
+    nodes.iter().map(|n| n.shown.text.as_str()).collect()
+}
+
+fn name(text: &str, source: &str) -> NameDto {
+    NameDto {
+        text: text.to_owned(),
+        source: source.to_owned(),
+        ambiguous: None,
+    }
+}
+
+#[test]
+fn label_prefers_project_languages_then_untagged() {
+    let f = folder(Some(r#"["de", "en"]"#));
+    // The project's languages come first, before the system's.
+    let core = open(&f.path, &["fr-FR"]);
+    assert_eq!(label(&core, "A"), name("Zelle", "From rdfs:label@de"));
+    assert_eq!(text(&core, "B"), "Membran");
+
+    let f = folder(Some(r#"["en"]"#));
+    let core = open(&f.path, &[]);
+    assert_eq!(text(&core, "A"), "cell");
+    // No English label: the one without a tag.
+    assert_eq!(text(&core, "B"), "plain membrane");
+    // Only other languages: they do not count, so the fragment names it.
+    assert_eq!(label(&core, "E"), name("E", "From the IRI Fragment"));
+}
+
+#[test]
+fn system_languages_without_setting() {
+    let f = folder(None);
+    let core = open(&f.path, &["fr-FR", "de-DE"]);
+    // The label without a tag first, then the system's languages; `fr-FR` stands for `fr` too.
+    assert_eq!(text(&core, "B"), "plain membrane");
+    assert_eq!(text(&core, "A"), "cellule");
+    assert_eq!(text(&core, "E"), "alpha");
+}
+
+#[test]
+fn label_falls_back_to_pref_label_and_fragment() {
+    let f = folder(Some(r#"["en"]"#));
+    let core = open(&f.path, &[]);
+    assert_eq!(
+        label(&core, "Q"),
+        name("Apical part", "From skos:prefLabel@en")
+    );
+    let d = core
+        .view_entity(&main("D"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        (d.shown, d.name.as_str()),
+        (name("D", "From the IRI Fragment"), "D")
+    );
+    // The context popup names it the same way.
+    let popup = core
+        .view_reference(&main("Q"), None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(popup.shown.text, "Apical part");
+}
+
+#[test]
+fn label_choice_is_stable_across_reload() {
+    let f = folder(Some(r#"["en"]"#));
+    let first = open(&f.path, &[]);
+    let before: Vec<_> = ["A", "B", "Q", "E"].map(|n| label(&first, n)).into();
+    drop(first);
+    // The same file with its statements in another order.
+    let reordered: String = {
+        let mut lines: Vec<&str> = MAIN_TTL.lines().collect();
+        let body = lines.split_off(7);
+        lines.extend(body.iter().rev());
+        lines.join("\n")
+    };
+    fs::write(f.path.join("main.ttl"), reordered).unwrap_or_else(|e| panic!("{e}"));
+    let second = open(&f.path, &[]);
+    let after: Vec<_> = ["A", "B", "Q", "E"].map(|n| label(&second, n)).into();
+    assert_eq!(before, after);
+}
+
+#[test]
+fn entities_filter_matches_labels() {
+    let f = folder(Some(r#"["en"]"#));
+    let core = open(&f.path, &[]);
+    let found = core
+        .entity_filter_in(&api::view::EntityScope::default(), "MEMBRANE", 10, None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    // The exact name first, then names that start with the text, then the others (GO: „membrane“ among 2 400).
+    assert_eq!(
+        shown(&found.nodes),
+        vec!["membrane", "a membrane part", "plain membrane"]
+    );
+    assert_eq!(found.nodes[2].name, "B");
+    // The short name still finds it.
+    let by_short = core
+        .entity_filter_in(&api::view::EntityScope::default(), "q", 10, None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(shown(&by_short.nodes), vec!["Apical part"]);
+}
+
+#[test]
+fn children_sorted_by_shown_name() {
+    let f = folder(Some(r#"["en"]"#));
+    let core = open(&f.path, &[]);
+    let roots = core
+        .entity_children_in(
+            &api::view::EntityScope::default(),
+            EntityKindDto::Class,
+            Some(OWL_THING),
+            0,
+            50,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(shown(&roots.nodes), vec!["cell", "E"]);
+    let children = core
+        .entity_children_in(
+            &api::view::EntityScope::default(),
+            EntityKindDto::Class,
+            Some(&main("A")),
+            0,
+            50,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    // „D“ has no label and sorts by its fragment.
+    assert_eq!(
+        shown(&children.nodes),
+        vec!["Apical part", "D", "plain membrane"]
+    );
+}
+
+#[test]
+fn label_follows_command() {
+    let f = folder(Some(r#"["en"]"#));
+    let core = open(&f.path, &[]);
+    let view = core
+        .view_entity(&main("A"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let english = view
+        .sections
+        .iter()
+        .flat_map(|s| &s.groups)
+        .flat_map(|g| &g.rows)
+        .find(|r| {
+            r.annotation
+                .as_ref()
+                .is_some_and(|a| a.value.text == "cell")
+        })
+        .map(|r| r.id)
+        .unwrap_or_else(|| panic!("no English label: {view:#?}"));
+    core.execute(TransactionDto {
+        label: "Delete Label".to_owned(),
+        commands: vec![CommandDto::RemoveComponent { id: english }],
+        expected: view.revision,
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    // No English label left, none without a tag either: the fragment.
+    assert_eq!(text(&core, "A"), "A");
+    let roots = core
+        .entity_children_in(
+            &api::view::EntityScope::default(),
+            EntityKindDto::Class,
+            Some(OWL_THING),
+            0,
+            50,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(shown(&roots.nodes), vec!["A", "E"]);
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(text(&core, "A"), "cell");
+}
+
+const STATES_TTL: &str = r#"@prefix soma: <http://e/soma#> .
+@prefix dul: <http://e/dul#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<http://e/main> a owl:Ontology .
+<http://e/p> a owl:AnnotationProperty .
+
+soma:State a owl:Class ; rdfs:label "State" ; <http://e/p> "a SOMA state"@en .
+dul:State a owl:Class ; rdfs:label "State" .
+soma:Event a owl:Class ; rdfs:label "Event" .
+"#;
+
+fn state(core: &Core, prefix: &str) -> NameDto {
+    core.view_entity(&format!("http://e/{prefix}#State"))
+        .unwrap_or_else(|e| panic!("{e}"))
+        .shown
+}
+
+/// Two entities with the same name each take the next source that tells them apart, with
+/// the shared name in parentheses; the views take that name once the index is there.
+#[test]
+fn shared_names_told_apart() {
+    let f = folder_with(STATES_TTL, None);
+    let core = open(&f.path, &[]);
+    // Before the index, a view names it without telling it apart.
+    assert_eq!(state(&core, "soma").text, "State");
+    let roots = core
+        .entity_children_in(
+            &api::view::EntityScope::default(),
+            EntityKindDto::Class,
+            Some(OWL_THING),
+            0,
+            50,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        shown(&roots.nodes),
+        vec!["dul:State (State)", "Event", "soma:State (State)"]
+    );
+    assert_eq!(roots.nodes[0].shown.ambiguous.as_deref(), Some("State"));
+    assert_eq!(roots.nodes[1].shown.ambiguous, None);
+    assert_eq!(
+        state(&core, "soma"),
+        NameDto {
+            text: "soma:State (State)".to_owned(),
+            source: "From the Short Name with Prefix soma:".to_owned(),
+            ambiguous: Some("State".to_owned()),
+        }
+    );
+    // The filter finds them by the shared name too.
+    let found = core
+        .entity_filter_in(&api::view::EntityScope::default(), "state", 10, None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(found.total, 2);
+}
+
+#[test]
+fn rendering_from_settings() {
+    // Without parentheses.
+    let f = folder_with(STATES_TTL, Some("[rendering]\nshow_ambiguous = false\n"));
+    let core = open(&f.path, &[]);
+    core.entity_kinds_in(&api::view::EntityScope::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(state(&core, "soma").text, "soma:State");
+    // Not told apart.
+    let f = folder_with(STATES_TTL, Some("[rendering]\ndisambiguate = false\n"));
+    let core = open(&f.path, &[]);
+    core.entity_kinds_in(&api::view::EntityScope::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(state(&core, "dul").text, "State");
+    // Another property in any language first, then the fragment; the index reads that property.
+    let f = folder_with(
+        STATES_TTL,
+        Some("[rendering]\nnames = [\"<http://e/p>@*\", \"fragment\"]\n"),
+    );
+    let core = open(&f.path, &[]);
+    core.entity_kinds_in(&api::view::EntityScope::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        state(&core, "soma"),
+        name("a SOMA state", "From <http://e/p>")
+    );
+    assert_eq!(state(&core, "dul"), name("State", "From the IRI Fragment"));
+}
+
+/// Once the entity index is built, the core says so; a view opened before it gets the name
+/// that tells shared names apart with a patch without rows.
+#[test]
+fn index_ready_event_refreshes_names() {
+    let f = folder_with(STATES_TTL, None);
+    let core = open(&f.path, &[]);
+    let events = core.subscribe();
+    let soma = "http://e/soma#State";
+    assert_eq!(state(&core, "soma").text, "State", "before the index");
+    let kinds = core
+        .entity_kinds_in(&api::view::EntityScope::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let ready: Vec<api::EntityIndexReady> = events
+        .try_iter()
+        .filter_map(|event| match event {
+            api::Event::EntityIndexReady(ready) => Some(ready),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        ready,
+        vec![api::EntityIndexReady {
+            revision: kinds.revision
+        }]
+    );
+    let patch = core
+        .view_entity_patch(soma, &[])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(patch.shown.text, "soma:State (State)");
+    assert!(patch.rows.is_empty());
+    // Asked again, the index is there: no second event.
+    core.entity_kinds_in(&api::view::EntityScope::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        !events
+            .try_iter()
+            .any(|event| matches!(event, api::Event::EntityIndexReady(_)))
+    );
+}

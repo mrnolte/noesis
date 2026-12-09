@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<catalog prefer="public" xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog">
+    <group id="Folder Repository, directory=imports, recursive=true, Auto-Update=true, version=2" prefer="public" xml:base="">
+        <uri id="Automatically generated entry, Timestamp=1760531460000" name="http://purl.obolibrary.org/obo/bfo/2020/bfo.owl" uri="imports/bfo-2020.owl"/>
+    </group>
+    <uri id="User entered" name="https://w3id.org/acme/mfg" uri="ontologies/mfg.ttl"/>
+    <uri id="User entered" name="https://w3id.org/acme/mfg-de" uri="ontologies/mfg-de.ttl"/>
+    <uri id="User entered" name="https://w3id.org/acme/qa/1.4.0" uri="imports/acme-qa-1.4.0.owl"/>
+    <rewriteURI uriStartString="http://purl.obolibrary.org/obo/" rewritePrefix="imports/obo/"/>
+    <nextCatalog catalog="imports/catalog-v001.xml"/>
+</catalog>

@@ -1,0 +1,282 @@
+//! Tool windows in windows of their own (mode „Window“): a window `tool-<owner>-<id>` with
+//! the page `tool.html`, on the core of its project window. Clicks in it open tabs in the project window, the
+//! project window tells it which target its active tab shows, and changes from its ⋮ menu go back to the project
+//! window, which owns the layout. × in such a window docks the tool window again.
+
+use api::dto::{DocIdDto, ErrorDto};
+use api::view::EntityKindDto;
+use serde::{Deserialize, Serialize};
+use specta::Type;
+use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri_specta::Event;
+
+use crate::bridge::{focus, internal};
+use crate::windows::Windows;
+
+/// What a click in a tool window opens in its project window, and what the active tab of the project window shows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "type")]
+pub enum ToolTarget {
+    /// An entity tab.
+    Entity {
+        /// The IRI.
+        iri: String,
+        /// The name for the tab title.
+        name: String,
+        /// The kind for the tab badge.
+        kind: EntityKindDto,
+    },
+    /// An ontology tab.
+    Ontology {
+        /// The document.
+        doc: DocIdDto,
+    },
+    /// A text tab.
+    File {
+        /// The file: relative to the project folder with `/`, or absolute outside it.
+        path: String,
+    },
+}
+
+/// A change from the ⋮ menu of a tool window in its own window, for the layout of its project window.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "type")]
+pub enum ToolChange {
+    /// „View Mode“, e.g. `pinned`.
+    Mode {
+        /// The mode.
+        mode: String,
+    },
+    /// „Move To“, e.g. `lt`.
+    Slot {
+        /// The slot.
+        slot: String,
+    },
+    /// „Hide“.
+    Hide,
+    /// × of the window: back to its slot, docked pinned.
+    Dock,
+}
+
+/// A point on the screen in logical px.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct ScreenPoint {
+    /// From the left.
+    pub x: i32,
+    /// From the top.
+    pub y: i32,
+}
+
+/// How a tool window in its own window starts: which one, of which project window.
+#[derive(Clone, Debug, Serialize, Type)]
+pub struct ToolStartup {
+    /// The tool window, e.g. `entities`.
+    pub id: String,
+    /// Its slot in the project window.
+    pub slot: String,
+    /// The label of the project window.
+    pub owner: String,
+}
+
+/// To a project window: open `target` in a tab (a click in one of its tool windows).
+#[derive(Clone, Debug, Serialize, Type, Event)]
+#[serde(transparent)]
+pub struct ToolOpenEvent(pub ToolTarget);
+
+/// To a project window: `target` was selected in one of its tool windows; its preview tab shows it.
+#[derive(Clone, Debug, Serialize, Type, Event)]
+#[serde(transparent)]
+pub struct ToolSelectEvent(pub ToolTarget);
+
+/// To a project window: change the layout of tool window `id` (from its own window).
+#[derive(Clone, Debug, Serialize, Type, Event)]
+pub struct ToolChangeEvent {
+    /// The tool window.
+    pub id: String,
+    /// The change.
+    pub change: ToolChange,
+}
+
+/// To a tool window: the active tab of its project window shows `target` (none: no tab, or another kind of tab).
+#[derive(Clone, Debug, Serialize, Type, Event)]
+pub struct ActiveTargetEvent {
+    /// What the tab shows.
+    pub target: Option<ToolTarget>,
+}
+
+/// Opens tool window `id` of this project window in a window of its own, or brings that window to the front; `at`
+/// places it on the screen (logical px; dragged out of the project window), else it opens where it was
+/// last time. Async: a window made in a synchronous command blocks under Windows.
+#[tauri::command]
+#[specta::specta]
+pub async fn open_tool_window(
+    app: AppHandle,
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    id: String,
+    title: String,
+    slot: String,
+    at: Option<ScreenPoint>,
+) -> Result<(), ErrorDto> {
+    let label = Windows::tool_label(window.label(), &id);
+    if app.get_webview_window(&label).is_some() {
+        focus(&app, &label);
+        return Ok(());
+    }
+    windows.add_tool(window.label(), &id, &slot);
+    let mut builder = crate::shell::window_builder(&app, &label, "tool.html")
+        .title(&title)
+        .inner_size(360.0, 560.0);
+    let geometry = match at {
+        Some(at) => {
+            builder = builder.position(f64::from(at.x), f64::from(at.y));
+            None
+        }
+        None => app
+            .state::<crate::workspace::Workspaces>()
+            .tool_geometry(window.label(), &id),
+    };
+    builder = crate::workspace::place(
+        &app,
+        builder,
+        geometry,
+        crate::profile::WindowSize {
+            width: 220.0,
+            height: 200.0,
+        },
+    );
+    let built = builder.build();
+    if let Err(err) = built {
+        windows.remove_tool(&label);
+        return Err(internal(err.to_string()));
+    }
+    Ok(())
+}
+
+/// Closes the window of tool window `id` of this project window: it docked again or was hidden there. No event
+/// goes back, the project window knows.
+#[tauri::command]
+#[specta::specta]
+pub async fn close_tool_window(
+    app: AppHandle,
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    id: String,
+) -> Result<(), ErrorDto> {
+    let label = Windows::tool_label(window.label(), &id);
+    windows.remove_tool(&label);
+    if let Some(tool) = app.get_webview_window(&label) {
+        tool.destroy().map_err(|err| internal(err.to_string()))?;
+    }
+    Ok(())
+}
+
+/// Which tool window this window shows; `None` in any other window.
+#[tauri::command]
+#[specta::specta]
+pub fn tool_startup(window: WebviewWindow, windows: State<'_, Windows>) -> Option<ToolStartup> {
+    windows.tool(window.label()).map(|tool| ToolStartup {
+        id: tool.id,
+        slot: tool.slot,
+        owner: tool.owner,
+    })
+}
+
+/// A click in this tool window: its project window opens `target` and comes to the front.
+#[tauri::command]
+#[specta::specta]
+pub fn open_from_tool(
+    app: AppHandle,
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    target: ToolTarget,
+) -> Result<(), ErrorDto> {
+    let tool = windows
+        .tool(window.label())
+        .ok_or_else(|| internal(format!("{} is no tool window", window.label())))?;
+    ToolOpenEvent(target)
+        .emit_to(&app, tool.owner.as_str())
+        .map_err(|err| internal(err.to_string()))?;
+    focus(&app, &tool.owner);
+    Ok(())
+}
+
+/// A selection in this tool window: its project window's preview tab shows `target`; the focus stays here.
+#[tauri::command]
+#[specta::specta]
+pub fn select_from_tool(
+    app: AppHandle,
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    target: ToolTarget,
+) -> Result<(), ErrorDto> {
+    let tool = windows
+        .tool(window.label())
+        .ok_or_else(|| internal(format!("{} is no tool window", window.label())))?;
+    ToolSelectEvent(target)
+        .emit_to(&app, tool.owner.as_str())
+        .map_err(|err| internal(err.to_string()))
+}
+
+/// The ⋮ menu of this tool window: the change goes to the layout of its project window.
+#[tauri::command]
+#[specta::specta]
+pub fn change_tool(
+    app: AppHandle,
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    change: ToolChange,
+) -> Result<(), ErrorDto> {
+    let tool = windows
+        .tool(window.label())
+        .ok_or_else(|| internal(format!("{} is no tool window", window.label())))?;
+    ToolChangeEvent {
+        id: tool.id,
+        change,
+    }
+    .emit_to(&app, tool.owner.as_str())
+    .map_err(|err| internal(err.to_string()))
+}
+
+/// The active tab of this project window shows `target`: its tool windows in own windows mark it.
+#[tauri::command]
+#[specta::specta]
+pub fn set_active_target(
+    app: AppHandle,
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    target: Option<ToolTarget>,
+) -> Result<(), ErrorDto> {
+    for label in windows.tools_of(window.label()) {
+        ActiveTargetEvent {
+            target: target.clone(),
+        }
+        .emit_to(&app, label.as_str())
+        .map_err(|err| internal(err.to_string()))?;
+    }
+    Ok(())
+}
+
+/// The window `label` was closed. A tool window closed by its × (not by its project window) docks there again. A
+/// project window takes its tool windows with it.
+pub(crate) fn closed(app: &AppHandle, label: &str) {
+    let windows = app.state::<Windows>();
+    if let Some(tool) = windows.remove_tool(label) {
+        let docked = ToolChangeEvent {
+            id: tool.id,
+            change: ToolChange::Dock,
+        };
+        if let Err(err) = docked.emit_to(app, tool.owner.as_str()) {
+            tracing::debug!(%err, "the project window of the tool window is gone");
+        }
+        return;
+    }
+    for tool in windows.tools_of(label) {
+        windows.remove_tool(&tool);
+        if let Some(window) = app.get_webview_window(&tool)
+            && let Err(err) = window.destroy()
+        {
+            tracing::warn!(%err, label = tool, "cannot close the tool window");
+        }
+    }
+}

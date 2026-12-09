@@ -1,0 +1,379 @@
+<!--
+  Context-popup diagnostics, fixes and suppression. Pinned mode selects fixes with arrow keys,
+  applies with Enter and closes with Escape; the selected Change fix has a delayed inline preview.
+-->
+<script lang="ts">
+  import { onDestroy, untrack } from "svelte";
+  import { commands, type Diagnostic, type QuickFixPreview } from "../api/bindings";
+  import { call } from "../api/core";
+  import { Requests } from "../async/requests";
+  import { icons } from "../icons";
+  import Tokens from "../row/Tokens.svelte";
+  import type { Workspace } from "../shell/workspace.svelte";
+  import Message from "./Message.svelte";
+  import { disableRule, runFix, suppress } from "./quickfix";
+
+  let {
+    ws,
+    ids,
+    revision,
+    pinned = false,
+    position = null,
+    onclose,
+  }: {
+    ws: Workspace;
+    ids: string[];
+    revision: number;
+    pinned?: boolean;
+    /** „Problem 2 of 7“ while navigating with F2. */
+    position?: { n: number; of: number } | null;
+    onclose?: () => void;
+  } = $props();
+
+  /** The most diagnostics shown before „+n More“. */
+  const MAX = 3;
+
+  let diagnostics: Diagnostic[] = $state([]);
+  let all = $state(false);
+  let menu = $state(false);
+  /** The chosen fix, as an index into the flat list of the fixes shown. */
+  let chosen = $state(0);
+  let side: QuickFixPreview | null = $state(null);
+  let box: HTMLDivElement | undefined = $state();
+
+  const shown = $derived(all ? diagnostics : diagnostics.slice(0, MAX));
+  const flat = $derived(shown.flatMap((d, di) => d.fixes.map((_, fi) => ({ d, di, fi }))));
+
+  const loads = new Requests();
+  const previews = new Requests();
+  onDestroy(() => {
+    loads.end();
+    previews.end();
+  });
+
+  $effect(() => {
+    const wanted = ids;
+    void revision;
+    const ticket = loads.next();
+    void call(commands.diagnosticsById(wanted))
+      .then((found) => {
+        if (ticket.current) diagnostics = found;
+      })
+      .catch(() => {});
+  });
+
+  // The preview of the chosen fix, once the choice rests for a moment.
+  $effect(() => {
+    const pick = flat[chosen];
+    side = null;
+    if (!pinned || !pick || pick.d.fixes[pick.fi].kind.type !== "Change") return;
+    const ticket = previews.next();
+    const timer = setTimeout(() => {
+      void call(commands.previewQuickFix(pick.d.id, pick.fi, null))
+        .then((p) => {
+          if (ticket.current) side = p;
+        })
+        .catch(() => {});
+    }, 150);
+    return () => {
+      clearTimeout(timer);
+      previews.drop();
+    };
+  });
+
+  /** Where the focus was when the popup was pinned: the first focus goes to the area only from there or from inside
+   *  the popup, never away from where the user went meanwhile. */
+  let trigger: Element | null = null;
+  /** The pinning whose first focus is still to come. */
+  let focusDue = false;
+  $effect(() => {
+    if (!pinned) {
+      focusDue = false;
+      return;
+    }
+    trigger = untrack(() => document.activeElement);
+    focusDue = true;
+    // Focus moved elsewhere while the diagnostics come: the first focus is off, also if it comes back later.
+    const moved = (event: FocusEvent) => {
+      const to = event.target;
+      if (to instanceof Element && to !== trigger && to.closest("[data-popup]") === null && !box?.contains(to)) focusDue = false;
+    };
+    document.addEventListener("focusin", moved);
+    return () => document.removeEventListener("focusin", moved);
+  });
+  // The area stands once its diagnostics are there; then it takes the focus of the pinning.
+  $effect(() => {
+    if (!pinned || !box || !focusDue) return;
+    focusDue = false;
+    const active = document.activeElement;
+    const popup = box.closest("[data-popup]") ?? box;
+    if (active === null || active === document.body || active === trigger || popup.contains(active)) box.focus();
+  });
+
+  const LABEL: Record<string, string> = { Error: "ERROR", Warning: "WARNING", WeakWarning: "WEAK WARNING", Info: "INFO" };
+
+  async function apply(d: Diagnostic, index: number) {
+    onclose?.();
+    await runFix(ws, d, index);
+  }
+
+  function onkeydown(event: KeyboardEvent) {
+    if (!pinned) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      onclose?.();
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (flat.length > 0) chosen = (chosen + (event.key === "ArrowDown" ? 1 : flat.length - 1)) % flat.length;
+    } else if (event.key === "Enter" && event.target === box) {
+      // Enter on a button inside (Suppress, Close, More, a menu) is that button's.
+      event.preventDefault();
+      const pick = flat[chosen];
+      if (pick) void apply(pick.d, pick.fi);
+    }
+  }
+
+  const first = $derived(diagnostics[0]);
+</script>
+
+{#if diagnostics.length > 0}
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+  <div class="pa" class:pinned bind:this={box} tabindex={pinned ? 0 : -1} role="group" aria-label="Problems" {onkeydown}>
+    {#if pinned}
+      <button type="button" class="x" title="Close (Esc)" aria-label="Close" onclick={() => onclose?.()}>{@html icons.x}</button>
+    {/if}
+    {#each shown as d, di (d.id)}
+      <div class="pd">
+        <div class="ph">
+          <span class="ip-sev sev-{d.severity}">{LABEL[d.severity]}</span>
+          <Message text={d.message} />
+        </div>
+        {#if d.detail.length > 0}<div class="pdet"><Message text={d.detail} /></div>{/if}
+        {#if d.fixes.length > 0}
+          <ul class="fixes">
+            {#each d.fixes as fix, fi (fi)}
+              {@const at = flat.findIndex((f) => f.d === d && f.fi === fi)}
+              <li>
+                <button type="button" class="fix" class:sel={pinned && at === chosen} onclick={() => void apply(d, fi)} onpointerenter={() => (chosen = at)}>
+                  <span class="bulb">{@html icons.lightbulb}</span><span class="ft"><Message text={fix.title} /></span>
+                  {#if di === 0 && fi === 0}<span class="key">Alt+Shift+Enter</span>{/if}
+                </button>
+                {#if pinned && at === chosen && side && (side.added.length > 0 || side.removed.length > 0)}
+                  <div class="pv">
+                    {#each side.removed as tokens, i (i)}<div class="l rm"><span>−</span><Tokens {tokens} /></div>{/each}
+                    {#each side.added as tokens, i (i)}<div class="l ad"><span>+</span><Tokens {tokens} /></div>{/each}
+                  </div>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
+    {/each}
+    {#if !all && diagnostics.length > MAX}
+      <button type="button" class="more" onclick={() => (all = true)}>+{diagnostics.length - MAX} More</button>
+    {/if}
+    <div class="pf">
+      <!-- Suppressions and rules live in the project settings; a single file has none. -->
+      {#if ws.project?.has_settings}
+        <span class="sup">
+          <button type="button" class="sbtn" aria-expanded={menu} onclick={() => (menu = !menu)}>Suppress ▸</button>
+          {#if menu && first}
+            <div class="smenu" role="menu">
+              {#if first.suppressible}
+                <button type="button" role="menuitem" onclick={() => { menu = false; onclose?.(); void suppress(ws, first, "Here"); }}>Suppress Here</button>
+              {/if}
+              <button type="button" role="menuitem" onclick={() => { menu = false; onclose?.(); void suppress(ws, first, "File"); }}>Suppress in File</button>
+              <button type="button" role="menuitem" onclick={() => { menu = false; onclose?.(); void disableRule(ws, first); }}>Disable Rule {first.rule}</button>
+            </div>
+          {/if}
+        </span>
+      {/if}
+      <span class="keys">{#if position}Problem {position.n} of {position.of} · F2 Next{:else}Alt+Enter · F2 Next Problem{/if}</span>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .pa {
+    position: relative;
+    background: var(--bg-popup-problem);
+    border-bottom: 1px solid var(--separator);
+    outline: none;
+  }
+  .pd {
+    padding: 8px 12px 6px;
+  }
+  .pd + .pd {
+    border-top: 1px solid var(--separator);
+  }
+  .ph {
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    padding-right: 18px;
+  }
+  .ip-sev {
+    flex: none;
+    font-size: var(--size-badge);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+  }
+  .sev-Error {
+    color: var(--squiggle-error);
+  }
+  .sev-Warning {
+    color: var(--squiggle-warning);
+  }
+  .sev-WeakWarning {
+    color: var(--squiggle-weak);
+  }
+  .sev-Info {
+    color: var(--text-muted);
+  }
+  .pdet {
+    margin-top: 3px;
+    color: var(--text-muted);
+    font-size: var(--size-list);
+  }
+  .fixes {
+    margin: 6px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .fix {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 2px 6px;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: none;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .fix:hover,
+  .fix.sel {
+    background: var(--bg-hover);
+  }
+  .bulb {
+    display: inline-flex;
+    flex: none;
+    color: var(--squiggle-warning);
+  }
+  .bulb :global(svg) {
+    width: 14px;
+    height: 14px;
+  }
+  .ft {
+    flex: 1;
+    min-width: 0;
+  }
+  .key {
+    flex: none;
+    font-size: var(--size-badge);
+    color: var(--text-faint);
+  }
+  .pv {
+    margin: 2px 0 4px 26px;
+    padding: 4px 6px;
+    border-radius: var(--radius-control);
+    background: var(--bg-popup);
+    font-family: var(--font-mono);
+    font-size: var(--size-small);
+  }
+  .l {
+    display: flex;
+    gap: 6px;
+  }
+  .rm {
+    color: var(--squiggle-error);
+  }
+  .ad {
+    color: var(--diff-added);
+    font-weight: 600;
+  }
+  .more {
+    margin: 0 12px 6px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--link);
+    font: inherit;
+    font-size: var(--size-small);
+    cursor: pointer;
+  }
+  .pf {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 12px 6px;
+    font-size: var(--size-small);
+    color: var(--text-faint);
+  }
+  .sup {
+    position: relative;
+  }
+  .sbtn {
+    padding: 0 4px;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: none;
+    color: var(--link);
+    font: inherit;
+    cursor: pointer;
+  }
+  .smenu {
+    position: absolute;
+    left: 0;
+    bottom: 100%;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 180px;
+    padding: 4px;
+    border: 1px solid var(--border-popup);
+    border-radius: var(--radius-popup);
+    background: var(--bg-popup);
+    box-shadow: var(--shadow-menu);
+  }
+  .smenu button {
+    padding: 3px 8px;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: none;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .smenu button:hover {
+    background: var(--bg-hover);
+  }
+  .x {
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    display: inline-flex;
+    padding: 2px;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: none;
+    color: var(--text-faint);
+    cursor: pointer;
+  }
+  .x:hover {
+    color: var(--text);
+    background: var(--bg-hover);
+  }
+  .x :global(svg) {
+    width: 12px;
+    height: 12px;
+  }
+</style>

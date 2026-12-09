@@ -1,0 +1,293 @@
+//! The writer thread: it alone changes the model.
+
+use super::*;
+
+/// What hands a mapped source text to the writer thread and waits for its answer. The sender is taken only while
+/// sending, so that the writer thread ends with the core.
+pub(super) fn deliver_to_writer(requests: Arc<Mutex<Option<Sender<Request>>>>) -> Deliver {
+    Box::new(move |doc, generation, version, text| {
+        let Some(sender) = requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        else {
+            return false;
+        };
+        let (reply, answer) = mpsc::channel();
+        let sent = sender
+            .send(Request::AttachSource {
+                doc,
+                generation,
+                version,
+                text: Box::new(text),
+                reply,
+            })
+            .is_ok();
+        drop(sender);
+        sent && answer.recv().unwrap_or(false)
+    })
+}
+
+/// The writer thread: applies requests one after the other and reports every change with effect.
+pub(super) fn run_writer(
+    mut writer: Writer,
+    requests: &Receiver<Request>,
+    events: &Broadcast,
+    mapping: &Mapping,
+    project: &RwLock<Option<Arc<ProjectState>>>,
+) {
+    let changed = |writer: &Writer,
+                   before: (&model::Snapshot, &Sources),
+                   label: &str,
+                   set: &ChangeSet,
+                   input: Option<u64>,
+                   how: Follow| {
+        if !set.is_empty() {
+            let after = (writer.snapshot(), writer.sources());
+            // The caches of the project open now; a closed project's ended with it.
+            let session = open_session(project);
+            if let Some(session) = &session {
+                session
+                    .derived
+                    .follow(set, before, (&after.0, &after.1), how);
+                // Before the event: whoever asks for the entities after it finds the index carried over.
+                session.entities.follow(before.0, &after.0, set);
+            }
+            let event = ModelChanged::new(label, set, before, (&after.0, &after.1), input);
+            events.send(&Event::ModelChanged(event));
+            // After the model: the diagnostics of the new revision.
+            let followed = session
+                .as_ref()
+                .and_then(|session| session.analysis.follow(before.0, &after.0, set));
+            if followed.as_ref().is_none_or(|c| !c.is_empty()) {
+                let hex = |ids: &[analysis::FindingId]| {
+                    ids.iter().map(|id| format!("{:016x}", id.0)).collect()
+                };
+                let event = match &followed {
+                    Some(changes) => DiagnosticsChanged {
+                        revision: after.0.revision().into(),
+                        added: hex(&changes.added),
+                        removed: hex(&changes.removed),
+                        changed: hex(&changes.changed),
+                        all: false,
+                    },
+                    None => DiagnosticsChanged {
+                        revision: after.0.revision().into(),
+                        added: Vec::new(),
+                        removed: Vec::new(),
+                        changed: Vec::new(),
+                        all: true,
+                    },
+                };
+                events.send(&Event::DiagnosticsChanged(event));
+            }
+        }
+    };
+    for request in requests {
+        let before_snapshot = writer.snapshot();
+        let before_sources = writer.sources();
+        let before = (&before_snapshot, &before_sources);
+        match request {
+            Request::Load {
+                documents,
+                current,
+                label,
+                reply,
+            } => {
+                let (infos, pending) = project::add_documents(&mut writer, documents);
+                let mut set = ChangeSet {
+                    documents_added: infos.iter().map(|info| info.id).collect(),
+                    ..ChangeSet::default()
+                };
+                let current = current.and_then(|path| infos.iter().find(|i| i.path == path));
+                if let Some(info) = current {
+                    let tx = Transaction {
+                        label: label.clone(),
+                        commands: vec![Command::SetCurrentOntology { doc: Some(info.id) }],
+                        expected: writer.revision(),
+                    };
+                    match writer.apply(tx) {
+                        Ok(applied) => set.current_ontology = applied.changed.current_ontology,
+                        Err(err) => tracing::warn!(%err, "cannot set the current ontology"),
+                    }
+                }
+                changed(&writer, before, &label, &set, None, Follow::Rebuild);
+                let _ = reply.send((infos, writer.revision(), pending));
+            }
+            Request::AttachSource {
+                doc,
+                generation,
+                version,
+                text,
+                reply,
+            } => {
+                // A text of a mapping that was superseded or forgotten meanwhile is not taken.
+                if mapping.is_dropped(doc, generation) {
+                    let _ = reply.send(true);
+                    continue;
+                }
+                let set = writer.attach_source(doc, &version, *text);
+                if let Some(set) = &set {
+                    let after = (writer.snapshot(), writer.sources());
+                    if let Some(session) = open_session(project) {
+                        session
+                            .derived
+                            .follow(set, before, (&after.0, &after.1), Follow::Rebuild);
+                    }
+                    let mut event = ModelChanged::new(
+                        "Map Source Text",
+                        set,
+                        before,
+                        (&after.0, &after.1),
+                        None,
+                    );
+                    // Views that were partial show source order, stale marks and lines now.
+                    event.rerender = true;
+                    events.send(&Event::ModelChanged(event));
+                    // After the event: whoever waited for the text gets it with the event sent. Views find the text
+                    // in the snapshot already.
+                    mapping.done(doc, generation);
+                }
+                let _ = reply.send(set.is_some());
+            }
+            Request::Apply { tx, reply } => {
+                let result = writer.apply(tx);
+                if let Ok(applied) = &result {
+                    changed(
+                        &writer,
+                        before,
+                        &applied.inverse.label,
+                        &applied.changed,
+                        None,
+                        Follow::Carry,
+                    );
+                }
+                let _ = reply.send(result);
+            }
+            Request::Input {
+                planned,
+                coalesce,
+                doc,
+                seq,
+                reply,
+            } => {
+                let result = writer.apply_planned(*planned, coalesce);
+                if let Ok(applied) = &result {
+                    changed(
+                        &writer,
+                        before,
+                        &applied.inverse.label,
+                        &applied.changed,
+                        Some(seq),
+                        Follow::Carry,
+                    );
+                }
+                let text = writer.sources().get(doc).cloned();
+                let _ = reply.send((result, text));
+            }
+            Request::Undo { reply } => {
+                let result = writer.undo();
+                if let Ok(Some(applied)) = &result {
+                    changed(
+                        &writer,
+                        before,
+                        &applied.inverse.label,
+                        &applied.changed,
+                        None,
+                        Follow::Carry,
+                    );
+                }
+                let _ = reply.send((result, writer.revision()));
+            }
+            Request::Redo { reply } => {
+                let result = writer.redo();
+                if let Ok(Some(applied)) = &result {
+                    changed(
+                        &writer,
+                        before,
+                        &applied.inverse.label,
+                        &applied.changed,
+                        None,
+                        Follow::Carry,
+                    );
+                }
+                let _ = reply.send((result, writer.revision()));
+            }
+            Request::RecordExternal {
+                label,
+                token,
+                reply,
+            } => {
+                writer.record_external(label, token);
+                let _ = reply.send(());
+            }
+            Request::UndoState { reply } => {
+                let _ = reply.send((writer.undo_state(), writer.revision()));
+            }
+            Request::External { build, reply } => {
+                let change = build(&writer.snapshot());
+                let result = writer.apply_external(change);
+                if let Ok(applied) = &result {
+                    changed(
+                        &writer,
+                        before,
+                        reload::LABEL,
+                        &applied.changed,
+                        None,
+                        Follow::Rebuild,
+                    );
+                }
+                // Removed documents are free when the caller learns they are gone.
+                drop(before_sources);
+                drop(before_snapshot);
+                let _ = reply.send(result);
+            }
+            Request::MarkSaved { job, file, reply } => {
+                let doc = job.doc;
+                let there = writer.mark_saved(&job, file);
+                if there {
+                    let set = ChangeSet {
+                        saved: BTreeSet::from([doc]),
+                        ..ChangeSet::default()
+                    };
+                    changed(&writer, before, "Save", &set, None, Follow::Carry);
+                }
+                let _ = reply.send(there);
+            }
+            Request::SavedVersion { doc, reply } => {
+                let _ = reply.send(writer.saved_version(doc));
+            }
+            Request::Merge { external, reply } => {
+                let result = writer.merge_external(&external);
+                if let Ok(merged) = &result {
+                    let set = &merged.applied.changed;
+                    changed(
+                        &writer,
+                        before,
+                        commands::merge::LABEL,
+                        set,
+                        None,
+                        Follow::Rebuild,
+                    );
+                }
+                let _ = reply.send(result);
+            }
+            Request::Remove {
+                docs,
+                label,
+                new_history,
+                reply,
+            } => {
+                if new_history {
+                    writer.new_history();
+                }
+                let set = writer.remove_documents(&docs);
+                changed(&writer, before, &label, &set, None, Follow::Rebuild);
+                // The removed documents are free when the caller learns they are gone.
+                drop(before_sources);
+                drop(before_snapshot);
+                let _ = reply.send(writer.revision());
+            }
+        }
+    }
+}

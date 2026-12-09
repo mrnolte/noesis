@@ -1,0 +1,22 @@
+---
+source: crates/resolver/tests/project.rs
+expression: describe(&project)
+---
+documents:
+  imports/bfo-2020.owl Project 908 components, source, editable true
+  imports/bfo-core.owl Project 638 components, source, editable true
+  ontologies/mfg-de.ttl Project 56 components, source, editable true
+  ontologies/mfg.ttl Project 249 components, source, editable true
+imports:
+  ontologies/mfg-de.ttl https://w3id.org/acme/mfg → ontologies/mfg.ttl (catalog catalog-v001.xml:6)
+  ontologies/mfg.ttl http://purl.obolibrary.org/obo/bfo/2020/bfo.owl → imports/bfo-2020.owl (catalog catalog-v001.xml:4)
+  ontologies/mfg.ttl http://www.w3.org/2006/time → unresolved
+  ontologies/mfg.ttl http://www.w3.org/ns/prov-o → unresolved
+  ontologies/mfg.ttl https://w3id.org/acme/qa/1.4.0 → unresolved
+problems:
+  catalog-v001.xml:8 catalog.target-missing Some("https://w3id.org/acme/qa/1.4.0") → imports/acme-qa-1.4.0.owl
+  catalog-v001.xml:9 catalog.rewrite-target-missing http://purl.obolibrary.org/obo/ → imports/obo
+  imports/catalog-v001.xml:5 catalog.shadowed http://purl.obolibrary.org/obo/bfo/2020/bfo.owl by catalog-v001.xml:4
+  ontologies/mfg.ttl:- import.unresolved http://www.w3.org/2006/time [Offline]
+  ontologies/mfg.ttl:- import.unresolved http://www.w3.org/ns/prov-o [Offline]
+  ontologies/mfg.ttl:- import.unresolved https://w3id.org/acme/qa/1.4.0 [catalog catalog-v001.xml:8 → missing imports/acme-qa-1.4.0.owl; Offline]

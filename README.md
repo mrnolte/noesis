@@ -1,0 +1,37 @@
+# Noesis
+
+Noesis is a native desktop IDE for OWL 2 ontologies: a Rust core with a Tauri 2 and Svelte 5 interface, reading and
+writing ontologies through Horned-OWL and parsing their source texts with tree-sitter.
+
+Noesis is in early development and has no release yet.
+
+## Building
+
+You need:
+
+- Rust in the version of `rust-toolchain.toml` (rustup installs it on the first build),
+- Node.js 24 and pnpm,
+- [just](https://github.com/casey/just),
+- on Linux the WebKitGTK development packages, e.g. on Debian or Ubuntu
+  `libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev`.
+
+```sh
+just fetch   # download the third-party test corpus (checked against pinned checksums)
+just app     # build and start the app; `just app <folder>` opens a project
+just check   # format, lints, tests, license checks, UI checks
+just quick   # the part of `check` the changes of the branch need
+```
+
+## Layout
+
+- `crates/`: the core (model, syntax, commands, analysis, resolver, API, CLI, …),
+- `app/`: the desktop app (Tauri),
+- `ui/`: the interface (Svelte),
+- `grammars/`: the tree-sitter grammars, third-party code with its own licenses,
+- `corpus/`: ontologies for tests and measurements,
+- `ci/`: scripts of the checks and the CI.
+
+## License
+
+GPL-3.0-or-later, see [LICENSE](LICENSE). Third-party code and data and their licenses are listed in
+[NOTICE](NOTICE).

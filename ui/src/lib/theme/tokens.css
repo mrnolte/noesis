@@ -1,0 +1,867 @@
+/*
+  Shared visual tokens. The system theme applies unless `data-theme` on <html> overrides it.
+  Keep the two light palettes in sync: one follows the system, the other is selected explicitly.
+*/
+@import "@fontsource/jetbrains-mono/400.css";
+@import "@fontsource/jetbrains-mono/600.css";
+
+:root {
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  --size-ui: 13px;
+  --size-mono: 12.5px;
+  --size-small: 11.5px;
+  /* Lists, menus and the fields of popups. */
+  --size-list: 12px;
+  /* Counts, pills and marks. */
+  --size-badge: 11px;
+  --size-title: 16px;
+  /* Marks and keys. */
+  --radius-small: 3px;
+  --radius-pill: 4px;
+  --radius-control: 5px;
+  --radius-popup: 8px;
+  --radius-island: 10px;
+  /* A capsule at any height. */
+  --radius-round: 999px;
+  --row-line: 20px;
+  /* The rows of the trees; virtual lists compute with the same number. */
+  --tree-row: 24px;
+  /* The layers of the window, bottom to top. Numbers up to 9 order only among siblings within a component. */
+  --z-float: 60;
+  --z-dialog: 100;
+  --z-pick: 104;
+  --z-balloon: 105;
+  --z-context: 112;
+  --z-menu: 120;
+  /* The drag image and tooltips, above everything. */
+  --z-drag: 200;
+  /* `--shadow` is the strength of the theme. */
+  --shadow-menu: 0 8px 24px rgba(0, 0, 0, calc(0.8 * var(--shadow)));
+  --shadow-popup: 0 14px 36px rgba(0, 0, 0, var(--shadow));
+  --shadow-dialog: 0 24px 70px rgba(0, 0, 0, calc(0.6 * var(--shadow)));
+  /* Removed and added text of a fix preview. */
+  --diff-removed: #e5484d;
+  --diff-added: #30a46c;
+  /* The height of the editor's tab bar and of the tool windows' heads, their lines at the same height. */
+  --head-height: 32px;
+  /* Room kept free at the right edge of text, fields and boxes for the overlay scroll bar; lines and
+     backgrounds may run beneath it. */
+  --scroll-guard: 12px;
+  /* The close button of the title bar on hover, as Windows draws it; the same in both themes. */
+  --close-hover: #c42b1c;
+}
+
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --shadow: 0.55;
+  --bg-env: #26282c;
+  --bg-island: #191a1c;
+  /* The editor's content and its active tab: darker than the islands, as in VS Code. */
+  --bg-editor: #121314;
+  /* The free part of the editor's tab bar, around the tabs. */
+  --bg-tabbar: #191a1c;
+  --bg-hover: #202124;
+  --bg-focus: #22283a;
+  --bg-child: #17181a;
+  --bg-stale: #221f19;
+  --bg-add: #1f2a40;
+  --bg-edit: #1f2229;
+  --bg-popup: #2b2d30;
+  --bg-control: #2b2d30;
+  --bg-control-hover: #393b40;
+  --bg-sunken: #1f2023;
+  --bg-select: #2e436e;
+  --bg-ref-hover: #34363b;
+  --bg-warning: #3d3523;
+  --bg-error: #3a2326;
+  --bg-info: #2f2638;
+  --bg-dim: rgba(0, 0, 0, 0.42);
+  --border: #2a2c30;
+  --tab-under: #191a1c;
+  --border-row: #222326;
+  --border-field: #3a3c41;
+  --border-field-hover: #4e5157;
+  --border-popup: #43454a;
+  --border-tree: #55585e;
+  --separator: #393b40;
+  --text: #dfe1e5;
+  --text-strong: #f0f1f3;
+  --text-soft: #c9ccd1;
+  --text-muted: #a8adb4;
+  --text-faint: #868a91;
+  --text-dim: #6b6f77;
+  --text-on-accent: #ffffff;
+  --accent: #3574f0;
+  --accent-hover: #4682fa;
+  --link: #548af7;
+  --link-hover: #8fb4ff;
+  --warning: #e8c77e;
+  --success: #5fb865;
+  --warning-text: #f2d38a;
+  --error: #f0797b;
+  --error-text: #f29a9a;
+  --squiggle-error: #f26d6d;
+  --squiggle-warning: #f2c55c;
+  --squiggle-weak: rgba(110, 160, 255, 0.75);
+  --bg-popup-problem: #232427;
+  --info-text: #d7b8ec;
+  /* Entity kinds: badges and text. */
+  --badge-class: #c2831b;
+  --badge-object: #0079ba;
+  --badge-data: #38a14a;
+  --badge-individual: #874b82;
+  --badge-annotation: #d17a00;
+  --badge-datatype: #ad3b45;
+  /* Ontologies stay distinct from the blue of object properties. */
+  --badge-ontology: #6e56cf;
+  --badge-catalog: #2f8f80;
+  --kind-class: #d9a04a;
+  --kind-object: #4aa3e0;
+  --kind-data: #5cbf6c;
+  --kind-individual: #b77cb2;
+  --kind-annotation: #e8973a;
+  --kind-datatype: #d0636d;
+  --kind-literal: #6aab73;
+  --kind-keyword: #c9ccd1;
+  --kind-punct: #9a9ea6;
+  --kind-iri: #548af7;
+  --source-comment: #868a91;
+  --source-keyword: #c9a0d8;
+  --code-bg: rgba(255, 255, 255, 0.06);
+  --ontology-1: #548af7;
+  --ontology-2: #3fb5a3;
+  --ontology-3: #b07cd8;
+  --ontology-4: #8a8f98;
+  --ontology-5: #db5c5c;
+  /* Tool windows: folder icon, catalog files, filter matches. */
+  --folder-fill: #d9a948;
+  --file-catalog: #3fbfa9;
+  --file-other: #b4b9c1;
+  --bg-hit: #4a4220;
+  --border-hit: #6d5f22;
+  /* Translucent, so that they suit every background beneath: hover, a pressed toggle, the
+     area a drag would land in, the overlay scroll bar. */
+  --hover-tint: rgba(255, 255, 255, 0.08);
+  --toggle-on: rgba(255, 255, 255, 0.13);
+  --bg-drop: rgba(255, 255, 255, 0.07);
+  --scroll-thumb: rgba(160, 163, 170, 0.32);
+  --scroll-thumb-hover: rgba(160, 163, 170, 0.55);
+  /* Pills (ontology tags, counts, value types): a faint fill with an edge of their own, so that they stay apart from
+     any hover or focus beneath. */
+  --bg-pill: rgba(255, 255, 255, 0.05);
+  --border-pill: rgba(255, 255, 255, 0.11);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    color-scheme: light;
+    --shadow: 0.18;
+    --bg-env: #eceef1;
+    --bg-island: #ffffff;
+    --bg-editor: #ffffff;
+    --bg-tabbar: #eef0f2;
+    --bg-hover: #f5f6f8;
+    --bg-focus: #e3e8f4;
+    --bg-child: #f7f8fa;
+    --bg-stale: #f7f2e9;
+    --bg-add: #e3e9f4;
+    --bg-edit: #e7ebf6;
+    --bg-popup: #eef0f2;
+    --bg-control: #eef0f2;
+    --bg-control-hover: #e1e3e7;
+    --bg-sunken: #f2f3f5;
+    --bg-select: #d8e0f0;
+    --bg-ref-hover: #e7e9ec;
+    --bg-warning: #f4efe3;
+    --bg-error: #f4e3e5;
+    --bg-info: #ece3f4;
+    --bg-dim: rgba(30, 31, 34, 0.18);
+    --border: #e6e7ea;
+    --tab-under: #d3d5da;
+    --border-row: #eeeff1;
+    --border-field: #d3d5da;
+    --border-field-hover: #c4c7cc;
+    --border-popup: #d3d5da;
+    --border-tree: #b9bcc2;
+    --separator: #e1e3e7;
+    --text: #1e1f22;
+    --text-strong: #0f1012;
+    --text-soft: #3c3f44;
+    --text-muted: #5f6369;
+    --text-faint: #7a7e85;
+    --text-dim: #9a9ea6;
+    --text-on-accent: #ffffff;
+    --link: #104cc6;
+    --link-hover: #1151d2;
+    --warning: #ba8b21;
+    --success: #3c8a41;
+    --warning-text: #ca9416;
+    --error: #c61619;
+    --error-text: #c91a1a;
+    --squiggle-error: #c81212;
+    --squiggle-warning: #b07400;
+    --squiggle-weak: #2f6fd0;
+    --bg-popup-problem: #e2e5e9;
+    --info-text: #8131b7;
+    --kind-class: #aa7524;
+    --kind-object: #1e75b1;
+    --kind-data: #3a9348;
+    --kind-individual: #874a82;
+    --kind-annotation: #b86d16;
+    --kind-datatype: #a1303b;
+    --kind-literal: #498251;
+    --kind-keyword: #3c3f44;
+    --kind-punct: #6f737a;
+    --kind-iri: #104cc6;
+    --source-comment: #7a7e85;
+    --source-keyword: #85419e;
+    --code-bg: rgba(0, 0, 0, 0.06);
+    --ontology-1: #104cc6;
+    --ontology-2: #339283;
+    --ontology-3: #7432a6;
+    --ontology-4: #6f737a;
+    --ontology-5: #c81212;
+    --folder-fill: #b8861f;
+    --file-catalog: #208a78;
+    --file-other: #6b7078;
+    --bg-hit: #f4f0e1;
+    --border-hit: #f3eed8;
+    --hover-tint: rgba(0, 0, 0, 0.05);
+    --toggle-on: rgba(0, 0, 0, 0.09);
+    --bg-drop: rgba(0, 0, 0, 0.05);
+    --scroll-thumb: rgba(110, 113, 120, 0.3);
+    --scroll-thumb-hover: rgba(110, 113, 120, 0.5);
+    --bg-pill: rgba(0, 0, 0, 0.035);
+    --border-pill: rgba(0, 0, 0, 0.12);
+  }
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --shadow: 0.18;
+  --bg-env: #eceef1;
+  --bg-island: #ffffff;
+  --bg-editor: #ffffff;
+  --bg-tabbar: #eef0f2;
+  --bg-hover: #f5f6f8;
+  --bg-focus: #e3e8f4;
+  --bg-child: #f7f8fa;
+  --bg-stale: #f7f2e9;
+  --bg-add: #e3e9f4;
+  --bg-edit: #e7ebf6;
+  --bg-popup: #eef0f2;
+  --bg-control: #eef0f2;
+  --bg-control-hover: #e1e3e7;
+  --bg-sunken: #f2f3f5;
+  --bg-select: #d8e0f0;
+  --bg-ref-hover: #e7e9ec;
+  --bg-warning: #f4efe3;
+  --bg-error: #f4e3e5;
+  --bg-info: #ece3f4;
+  --bg-dim: rgba(30, 31, 34, 0.18);
+  --border: #e6e7ea;
+  --tab-under: #d3d5da;
+  --border-row: #eeeff1;
+  --border-field: #d3d5da;
+  --border-field-hover: #c4c7cc;
+  --border-popup: #d3d5da;
+  --border-tree: #b9bcc2;
+  --separator: #e1e3e7;
+  --text: #1e1f22;
+  --text-strong: #0f1012;
+  --text-soft: #3c3f44;
+  --text-muted: #5f6369;
+  --text-faint: #7a7e85;
+  --text-dim: #9a9ea6;
+  --link: #104cc6;
+  --link-hover: #1151d2;
+  --warning: #ba8b21;
+  --success: #3c8a41;
+  --warning-text: #ca9416;
+  --error: #c61619;
+  --error-text: #c91a1a;
+  --squiggle-error: #c81212;
+  --squiggle-warning: #b07400;
+  --squiggle-weak: #2f6fd0;
+  --bg-popup-problem: #e2e5e9;
+  --info-text: #8131b7;
+  --kind-class: #aa7524;
+  --kind-object: #1e75b1;
+  --kind-data: #3a9348;
+  --kind-individual: #874a82;
+  --kind-annotation: #b86d16;
+  --kind-datatype: #a1303b;
+  --kind-literal: #498251;
+  --kind-keyword: #3c3f44;
+  --kind-punct: #6f737a;
+  --kind-iri: #104cc6;
+  --source-comment: #7a7e85;
+  --source-keyword: #85419e;
+  --code-bg: rgba(0, 0, 0, 0.06);
+  --ontology-1: #104cc6;
+  --ontology-2: #339283;
+  --ontology-3: #7432a6;
+  --ontology-4: #6f737a;
+  --ontology-5: #c81212;
+  --folder-fill: #b8861f;
+  --file-catalog: #208a78;
+  --file-other: #6b7078;
+  --bg-hit: #f4f0e1;
+  --border-hit: #f3eed8;
+  --hover-tint: rgba(0, 0, 0, 0.05);
+  --toggle-on: rgba(0, 0, 0, 0.09);
+  --bg-drop: rgba(0, 0, 0, 0.05);
+  --scroll-thumb: rgba(110, 113, 120, 0.3);
+  --scroll-thumb-hover: rgba(110, 113, 120, 0.5);
+  --bg-pill: rgba(0, 0, 0, 0.035);
+  --border-pill: rgba(0, 0, 0, 0.12);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg-env);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--size-ui);
+  /* Prevent elastic overscroll in WebView2. */
+  overscroll-behavior: none;
+}
+
+/* CodeMirror supplies its own scroll container. */
+.cm-scroller {
+  overscroll-behavior: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+/* Icon buttons without text: 26 px, 4-px grid. */
+.ib {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-control);
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0;
+  flex: none;
+}
+.ib:hover:not(:disabled) {
+  background: var(--hover-tint);
+  color: var(--text);
+}
+/* Disabled buttons stay faint without a hover fill. */
+.ib:disabled {
+  color: var(--text-faint);
+  cursor: default;
+}
+/* A pressed toggle or the button of an open menu: neutral; in the accent color only where it stands for the focused
+   area (the stripe button of the tool window with the focus). */
+.ib.on {
+  background: var(--toggle-on);
+  color: var(--text-strong);
+}
+.ib.on.focus {
+  background: var(--bg-select);
+  color: var(--text-on-accent);
+}
+.ib.sm {
+  width: 22px;
+  height: 22px;
+}
+.ib svg {
+  width: 15px;
+  height: 15px;
+}
+.ib.sm svg {
+  width: 13px;
+  height: 13px;
+}
+
+.btn {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border-field-hover);
+  background: transparent;
+  border-radius: var(--radius-control);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-size: var(--size-mono);
+  color: var(--text);
+  white-space: nowrap;
+}
+.btn:hover {
+  background: var(--bg-control);
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.btn.pri {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--text-on-accent);
+}
+.btn.pri:hover {
+  background: var(--accent-hover);
+}
+
+/* Fields of popups and tools; `lg` in dialogs. */
+.in {
+  height: 26px;
+  background: var(--bg-island);
+  border: 1px solid var(--border-field);
+  border-radius: var(--radius-control);
+  color: var(--text);
+  padding: 0 8px;
+  font: inherit;
+  font-size: var(--size-mono);
+  min-width: 0;
+}
+.in:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+/* The fields of dialogs. */
+.in.lg {
+  height: 30px;
+  font-size: var(--size-ui);
+}
+
+/* Skeletons: a grey bar where content will be, with a quiet shimmer running across; `still` where the system
+   asks for reduced motion. */
+.bone {
+  display: block;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, var(--bg-control) 0%, var(--bg-control-hover) 50%, var(--bg-control) 100%);
+  background-size: 200% 100%;
+  animation: shimmer 2.2s ease-in-out infinite;
+}
+.bone.still {
+  animation: none;
+}
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+/* Kind badges. */
+.kb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 9.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  flex: none;
+  font-style: normal;
+}
+.kb.big {
+  width: 30px;
+  height: 30px;
+  font-size: 15px;
+}
+.kb-Class {
+  background: var(--badge-class);
+}
+.kb-ObjectProperty {
+  background: var(--badge-object);
+}
+.kb-DataProperty {
+  background: var(--badge-data);
+}
+.kb-NamedIndividual {
+  background: var(--badge-individual);
+}
+.kb-AnnotationProperty {
+  background: var(--badge-annotation);
+}
+.kb-Datatype {
+  background: var(--badge-datatype);
+}
+.kb-Ontology {
+  background: var(--badge-ontology);
+  border-radius: var(--radius-pill);
+  /* The ontology badge uses the Phosphor books icon instead of a letter. */
+  font-size: 0;
+}
+.kb-Ontology::before {
+  content: "";
+  width: 72%;
+  height: 72%;
+  background: currentColor;
+  -webkit-mask: url("@phosphor-icons/core/assets/fill/books-fill.svg") center / contain no-repeat;
+  mask: url("@phosphor-icons/core/assets/fill/books-fill.svg") center / contain no-repeat;
+}
+.kb-Iri {
+  background: var(--border-field-hover);
+  border-radius: var(--radius-pill);
+}
+
+/* References: colored by kind, monospace; underlined when Ctrl/Cmd is held over them. Hover adds no
+   background: the color and the context popup say enough. No padding either: the text of a field must
+   not move when it turns into its plain text for editing. */
+.ref {
+  display: inline;
+  white-space: pre-wrap;
+}
+.ctrl .ref[data-ref]:hover,
+.ctrl .ref[data-doc]:hover,
+.ctrl .ref[data-href]:hover,
+.ctrl .ref[data-file]:hover,
+.ctrl .ref[data-import]:hover,
+.ctrl .ref[data-ns]:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  color: var(--link-hover);
+}
+/* In a context popup a plain click follows a reference: everything that does shows so on
+   hover, as with Ctrl/Cmd held. Files still need Ctrl/Cmd. */
+[data-popup] .ref:not(.pop-name):not(.pop-self)[data-ref]:hover,
+[data-popup] .ref:not(.pop-name):not(.pop-self)[data-doc]:hover,
+[data-popup] .ref:not(.pop-name):not(.pop-self)[data-href]:hover,
+[data-popup] .ref:not(.pop-name):not(.pop-self)[data-import]:hover,
+[data-popup] .ref:not(.pop-name):not(.pop-self)[data-ns]:hover,
+[data-popup] [data-click]:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  color: var(--link-hover);
+}
+[data-popup] .ont:not(.pop-self)[data-doc]:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+/* Ontology pills are references too: underlined while Ctrl/Cmd is held over them. */
+.ctrl .ont[data-doc]:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.k-Class {
+  color: var(--kind-class);
+}
+.k-ObjectProperty {
+  color: var(--kind-object);
+}
+.k-DataProperty {
+  color: var(--kind-data);
+}
+.k-NamedIndividual {
+  color: var(--kind-individual);
+}
+.k-AnnotationProperty {
+  color: var(--kind-annotation);
+}
+.k-Datatype {
+  color: var(--kind-datatype);
+}
+.k-Keyword {
+  color: var(--kind-keyword);
+  font-weight: 600;
+}
+.k-Literal,
+.k-Number {
+  color: var(--kind-literal);
+}
+.k-Punct {
+  color: var(--kind-punct);
+}
+.k-Iri {
+  color: var(--kind-iri);
+}
+
+/* Pills: ontology tags, counts, value types, filters. Each kind sets only what differs. */
+.pill,
+.ont,
+.kids {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--bg-pill);
+  box-shadow: inset 0 0 0 1px var(--border-pill);
+  color: var(--text-soft);
+  font: inherit;
+  white-space: nowrap;
+}
+/* Ontology tags. */
+.ont {
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: var(--size-badge);
+}
+/* An ontology named in the text of a dialog. */
+.ont.strong {
+  color: var(--text-strong);
+}
+/* The count of a row's children, which opens them. */
+.kids {
+  font-size: var(--size-small);
+  cursor: pointer;
+}
+.kids:hover {
+  box-shadow: inset 0 0 0 1px var(--border-field-hover);
+  color: var(--text);
+}
+.od {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  flex: none;
+  background: var(--ontology-4);
+}
+.o-1 .od,
+.od.o-1 {
+  background: var(--ontology-1);
+}
+.o-2 .od,
+.od.o-2 {
+  background: var(--ontology-2);
+}
+.o-3 .od,
+.od.o-3 {
+  background: var(--ontology-3);
+}
+.o-4 .od,
+.od.o-4 {
+  background: var(--ontology-4);
+}
+.o-5 .od,
+.od.o-5 {
+  background: var(--ontology-5);
+}
+
+/* The frame of the context popups; each places itself. */
+.pop-frame {
+  position: fixed;
+  width: max-content;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-popup);
+  border: 1px solid var(--border-popup);
+  border-radius: var(--radius-popup);
+  box-shadow: var(--shadow-popup);
+  font-size: var(--size-mono);
+  line-height: 1.45;
+  color: var(--text);
+}
+/* The line above the content of an anchored popup. */
+.pop-head {
+  flex: none;
+  padding: 4px 8px;
+  font-size: var(--size-small);
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu-pop {
+  position: fixed;
+  z-index: var(--z-menu);
+  min-width: 240px;
+  background: var(--bg-popup);
+  border: 1px solid var(--border-popup);
+  border-radius: var(--radius-popup);
+  box-shadow: var(--shadow-menu);
+  padding: 4px;
+}
+.mi {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  font-size: var(--size-ui);
+  text-align: left;
+  color: var(--text);
+  white-space: nowrap;
+}
+.mi:hover,
+.mi:focus-visible {
+  background: var(--bg-select);
+}
+.mi[aria-disabled="true"] {
+  color: var(--text-dim);
+  cursor: default;
+  font-style: italic;
+}
+.mi[aria-disabled="true"]:hover {
+  background: none;
+}
+.mi .kbd {
+  margin-left: auto;
+  color: var(--text-muted);
+  font-size: var(--size-small);
+  padding-left: 16px;
+}
+.mi .chk {
+  width: 14px;
+  display: inline-flex;
+  color: var(--link-hover);
+}
+.mlab {
+  font-size: var(--size-badge);
+  color: var(--text-faint);
+  padding: 4px 8px 2px;
+}
+.msep {
+  height: 1px;
+  background: var(--separator);
+  margin: 4px 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* Overlay scroll bars (lib/scroll/overlay.ts): the native bar is hidden, a half-transparent thumb lies over the
+   content's edge. */
+.ovs {
+  scrollbar-width: none;
+}
+.ovs::-webkit-scrollbar {
+  display: none;
+}
+.ovs-rail {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+}
+.ovs-thumb {
+  position: absolute;
+  pointer-events: auto;
+  border-radius: var(--radius-pill);
+  background: var(--scroll-thumb);
+  transition:
+    background 0.15s ease,
+    width 0.15s ease,
+    height 0.15s ease;
+}
+.ovs-y .ovs-thumb {
+  top: 0;
+  right: 2px;
+  width: 6px;
+}
+.ovs-x .ovs-thumb {
+  left: 0;
+  bottom: 2px;
+  height: 6px;
+}
+.ovs-thumb:hover,
+.ovs-thumb.held {
+  background: var(--scroll-thumb-hover);
+}
+.ovs-y .ovs-thumb:hover,
+.ovs-y .ovs-thumb.held {
+  width: 8px;
+}
+.ovs-x .ovs-thumb:hover,
+.ovs-x .ovs-thumb.held {
+  height: 8px;
+}
+/* Clickable problem marks share the vertical rail with its thumb. */
+.ovs-mark {
+  position: absolute;
+  right: 1px;
+  width: 8px;
+  height: 3px;
+  border-radius: 1px;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.ovs-mark-Error {
+  background: var(--squiggle-error);
+}
+.ovs-mark-Warning {
+  background: var(--squiggle-warning);
+}
+.ovs-mark-WeakWarning {
+  background: var(--squiggle-weak);
+}
+/* The thin bar at the top edge of a tab strip, over the tabs. */
+.ovs-x.ovs-top .ovs-thumb {
+  top: 0;
+  bottom: auto;
+  height: 3px;
+  transition:
+    background 0.15s ease,
+    height 0.15s ease;
+}
+.ovs-x.ovs-top .ovs-thumb:hover,
+.ovs-x.ovs-top .ovs-thumb.held {
+  height: 5px;
+}
+/* Bars shown on hover fade in and out; hidden, they catch no pointer. */
+.ovs-hover {
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+.ovs-hover.shown {
+  opacity: 1;
+}
+.ovs-hover:not(.shown) .ovs-thumb {
+  pointer-events: none;
+}
+
+/* Tooltips (lib/popup/tooltip.ts): the color of the popups, round corners, no frame; the same everywhere. */
+.tip {
+  position: fixed;
+  z-index: var(--z-drag);
+  max-width: 440px;
+  padding: 5px 9px;
+  border-radius: var(--radius-control);
+  background: var(--bg-popup);
+  box-shadow: var(--shadow-menu);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--size-list);
+  line-height: 1.45;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}

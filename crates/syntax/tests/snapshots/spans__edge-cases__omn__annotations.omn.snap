@@ -1,0 +1,26 @@
+---
+source: crates/syntax/tests/spans.rs
+expression: "describe(&tree, &comps)"
+---
+ComponentKind::OntologyAnnotation: block 5 [9:1-13:67]
+ComponentKind::OntologyID: block 5 [9:1-13:67]
+ComponentKind::DeclareAnnotationProperty: block 6 [15:1-15:36]
+ComponentKind::DeclareAnnotationProperty: block 7 [17:1-17:36]
+ComponentKind::DeclareAnnotationProperty: block 8 [19:1-19:35]
+ComponentKind::AnnotationAssertion: block 9 [21:1-29:15]
+ComponentKind::AsymmetricObjectProperty: block 9 [21:1-29:15]
+ComponentKind::DeclareObjectProperty: block 9 [21:1-29:15]
+ComponentKind::ObjectPropertyDomain: block 9 [21:1-29:15]
+ComponentKind::DeclareClass: block 10 [31:1-31:14]
+ComponentKind::DeclareClass: block 11 [33:1-33:15]
+ComponentKind::AnnotationAssertion: block 12 [35:1-47:35]
+ComponentKind::AnnotationAssertion: block 12 [35:1-47:35]
+ComponentKind::DeclareClass: block 12 [35:1-47:35]
+ComponentKind::SubClassOf: block 12 [35:1-47:35]
+ComponentKind::SubClassOf: block 12 [35:1-47:35]
+ComponentKind::ClassAssertion: block 13 [49:1-55:33]
+ComponentKind::DeclareNamedIndividual: block 13 [49:1-55:33]
+ComponentKind::ObjectPropertyAssertion: block 13 [49:1-55:33]
+ComponentKind::ClassAssertion: block 14 [57:1-59:16]
+ComponentKind::DeclareNamedIndividual: block 14 [57:1-59:16]
+ComponentKind::DisjointClasses: block 15 [61:1-63:22]

@@ -1,0 +1,1620 @@
+//! Core integration tests: the current ontology, inline editing, patches of views, the context
+//! popup, literals and the source view.
+
+mod common;
+
+use common::{Folder, folder};
+use std::fs;
+use std::sync::mpsc::Receiver;
+use std::time::Duration;
+
+use api::dto::{
+    AxiomIdDto, CommandDto, DocIdDto, ErrorCode, ErrorDto, RevisionDto, TransactionDto,
+};
+use api::edit::{FieldEditDto, FieldPart, FieldTarget, FieldValueDto};
+use api::literal::{TextBlock, TextRun};
+use api::source::{InputDto, TextEditDto};
+use api::view::{EntityView, FieldKind, LinkTarget, Row, ValueTypeDto, ViewRef};
+use api::{ApiError, Core, CurrentOntology, DocId, Event, ModelChanged, OpenOptions, ProjectInfo};
+use camino::{Utf8Path, Utf8PathBuf};
+
+const MAIN: &str = "http://example.org/main#";
+
+const MAIN_TTL: &str = r#"@prefix : <http://example.org/main#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix obo: <http://purl.obolibrary.org/obo/> .
+
+<http://example.org/main> a owl:Ontology ;
+    owl:imports <http://example.org/extra> , <http://purl.obolibrary.org/obo/bfo/2020/bfo-core.owl> .
+
+obo:BFO_0000040 a owl:Class .
+
+:A a owl:Class .
+
+:B a owl:Class ;
+    rdfs:subClassOf :A ;
+    rdfs:label "B"@en ;
+    rdfs:comment "Like **A**, see <http://example.org/main#C> and :A; also http://example.org/main#hasPart." .
+
+[] a owl:Axiom ;
+    owl:annotatedSource :B ;
+    owl:annotatedProperty rdfs:subClassOf ;
+    owl:annotatedTarget :A ;
+    rdfs:comment "Because." .
+
+:C a owl:Class ;
+    rdfs:subClassOf obo:BFO_0000040 .
+
+:hasPart a owl:ObjectProperty .
+"#;
+
+const EXTRA_TTL: &str = r#"@prefix : <http://example.org/main#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<http://example.org/extra> a owl:Ontology .
+
+:B rdfs:label "B extra"@de .
+"#;
+
+const CATALOG: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<catalog prefer="public" xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog">
+    <uri name="http://purl.obolibrary.org/obo/bfo/2020/bfo-core.owl" uri="../lib/bfo-core.owl"/>
+    <uri name="http://example.org/extra" uri="extra.ttl"/>
+</catalog>
+"#;
+
+fn corpus(path: &str) -> Utf8PathBuf {
+    let dir = Utf8PathBuf::from_path_buf(testkit::corpus_dir())
+        .unwrap_or_else(|p| panic!("not UTF-8: {}", p.display()));
+    resolver::absolute(&dir.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+struct Open {
+    core: Core,
+    info: ProjectInfo,
+    events: Receiver<Event>,
+    _cache: Folder,
+    _dir: Option<Folder>,
+}
+
+fn open_with(target: &Utf8Path, current: Option<CurrentOntology>) -> Open {
+    let core = Core::new().unwrap_or_else(|e| panic!("core: {e}"));
+    let events = core.subscribe();
+    let cache = folder();
+    let info = core
+        .open_project(
+            target,
+            &OpenOptions {
+                offline: true,
+                cache: Some(cache.path.join("cache")),
+                current,
+                ..OpenOptions::default()
+            },
+        )
+        .unwrap_or_else(|e| panic!("{target}: {e}"));
+    // Source-dependent assertions need the asynchronous mapping to finish.
+    core.wait_for_sources()
+        .unwrap_or_else(|e| panic!("{target}: {e}"));
+    Open {
+        core,
+        info,
+        events,
+        _cache: cache,
+        _dir: None,
+    }
+}
+
+fn open(target: &Utf8Path) -> Open {
+    open_with(target, None)
+}
+
+/// `project/main.ttl` importing `project/extra.ttl` and BFO core from `lib/` (read-only).
+fn project() -> Open {
+    let dir = folder();
+    let project = dir.path.join("project");
+    let lib = dir.path.join("lib");
+    for path in [&project, &lib] {
+        fs::create_dir_all(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    }
+    let write = |path: Utf8PathBuf, text: &str| {
+        fs::write(&path, text).unwrap_or_else(|e| panic!("{path}: {e}"));
+    };
+    write(project.join("main.ttl"), MAIN_TTL);
+    write(project.join("extra.ttl"), EXTRA_TTL);
+    write(project.join("catalog-v001.xml"), CATALOG);
+    let bfo = fs::read(corpus("acme-mfg/imports/bfo-core.owl")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(lib.join("bfo-core.owl"), bfo).unwrap_or_else(|e| panic!("{e}"));
+    let mut open = open(&project);
+    open._dir = Some(dir);
+    open
+}
+
+fn doc(open: &Open, file: &str) -> DocId {
+    open.info
+        .documents
+        .iter()
+        .find(|d| d.path.file_name() == Some(file))
+        .map(|d| d.id)
+        .unwrap_or_else(|| panic!("{file} not loaded: {:?}", open.info.documents))
+}
+
+fn entity(open: &Open, name: &str) -> EntityView {
+    open.core
+        .view_entity(&format!("{MAIN}{name}"))
+        .unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+fn rows<'a>(view: &'a EntityView, group: &str) -> Vec<&'a Row> {
+    view.sections
+        .iter()
+        .flat_map(|s| &s.groups)
+        .filter(|g| g.id == group)
+        .flat_map(|g| &g.rows)
+        .collect()
+}
+
+fn plain(row: &Row) -> String {
+    row.tokens.iter().map(|t| t.text()).collect()
+}
+
+fn row<'a>(view: &'a EntityView, group: &str, text: &str) -> &'a Row {
+    rows(view, group)
+        .into_iter()
+        .find(|r| plain(r) == text)
+        .unwrap_or_else(|| panic!("no row `{text}` in {group}: {:#?}", rows(view, group)))
+}
+
+fn edit(target: FieldTarget, value: FieldValueDto, expected: RevisionDto) -> FieldEditDto {
+    FieldEditDto {
+        target,
+        value,
+        expected,
+    }
+}
+
+fn text(text: &str) -> FieldValueDto {
+    FieldValueDto::Text {
+        text: text.to_owned(),
+    }
+}
+
+fn row_target(id: AxiomIdDto, subject: &str) -> FieldTarget {
+    FieldTarget::Row {
+        id,
+        path: Vec::new(),
+        subject: Some(format!("{MAIN}{subject}")),
+    }
+}
+
+fn model_events(events: &Receiver<Event>) -> Vec<ModelChanged> {
+    let mut out = Vec::new();
+    while let Ok(event) = events.recv_timeout(Duration::from_millis(200)) {
+        if let Event::ModelChanged(changed) = event {
+            out.push(changed);
+        }
+    }
+    out
+}
+
+fn current(open: &Open) -> Option<DocId> {
+    open.core.snapshots().latest().current_ontology()
+}
+
+#[test]
+fn links_open_entities_documents_or_the_browser() {
+    let open = project();
+    let follow = |href: &str| {
+        open.core
+            .follow_link(href)
+            .unwrap_or_else(|e| panic!("{href}: {e}"))
+    };
+    let main: DocIdDto = doc(&open, "main.ttl").into();
+    let extra: DocIdDto = doc(&open, "extra.ttl").into();
+    let bfo: DocIdDto = doc(&open, "bfo-core.owl").into();
+    assert_eq!(
+        follow("http://example.org/main#A"),
+        LinkTarget::Entity {
+            iri: "http://example.org/main#A".to_owned()
+        }
+    );
+    // By ontology IRI, in angle brackets too, and as the catalog resolves an import.
+    assert_eq!(
+        follow("<http://example.org/extra>"),
+        LinkTarget::Document { doc: extra }
+    );
+    assert_eq!(
+        follow("http://purl.obolibrary.org/obo/bfo/2020/bfo-core.owl"),
+        LinkTarget::Document { doc: bfo }
+    );
+    // A namespace of an ontology of the project.
+    assert_eq!(
+        follow("http://example.org/main#"),
+        LinkTarget::Document { doc: main }
+    );
+    assert_eq!(
+        follow("https://example.com/page"),
+        LinkTarget::Web {
+            href: "https://example.com/page".to_owned()
+        }
+    );
+    assert_eq!(
+        follow("file:///C:/Windows/notepad.exe"),
+        LinkTarget::Nothing
+    );
+}
+
+#[test]
+fn entity_outside_the_current_closure_opens() {
+    // `extra` is current; its closure is itself. `:A` is only in `main`, which the entities tree lists too.
+    let dir = folder();
+    let project = dir.path.join("project");
+    fs::create_dir_all(&project).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(project.join("main.ttl"), MAIN_TTL).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(project.join("extra.ttl"), EXTRA_TTL).unwrap_or_else(|e| panic!("{e}"));
+    let open = open_with(
+        &project,
+        Some(CurrentOntology {
+            ontology_iri: Some("http://example.org/extra".to_owned()),
+            path: None,
+        }),
+    );
+    assert_eq!(current(&open), Some(doc(&open, "extra.ttl")));
+    let a = entity(&open, "A");
+    assert!(
+        a.documents.iter().any(|d| d.name == "main"),
+        "{:?}",
+        a.documents
+    );
+    let popup = open
+        .core
+        .view_reference("http://example.org/main#A", None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!popup.kinds.is_empty(), "the popup knows it too");
+    // An entity the closure mentions shows the rows of the other documents too, marked as outside the closure:
+    // a problem there has its place in the view.
+    let b = entity(&open, "B");
+    let main = doc(&open, "main.ttl");
+    let rows: Vec<_> = b
+        .sections
+        .iter()
+        .flat_map(|s| &s.groups)
+        .flat_map(|g| &g.rows)
+        .collect();
+    assert!(rows.iter().any(|r| r.provenance.outside), "{rows:?}");
+    assert!(
+        rows.iter()
+            .all(|r| r.provenance.outside == (r.provenance.doc == main.into())),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn open_sets_current_ontology() {
+    // A folder: the root of its imports, here acme's mfg-de, which imports mfg.
+    let acme = open(&corpus("acme-mfg"));
+    assert_eq!(current(&acme), Some(doc(&acme, "mfg-de.ttl")));
+    assert_eq!(acme.info.current, Some(doc(&acme, "mfg-de.ttl").into()));
+    let (root, hint) = acme
+        .core
+        .current_ontology()
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(root, corpus("acme-mfg"));
+    let hint = hint.unwrap_or_else(|| panic!("a current ontology"));
+    assert_eq!(
+        hint.ontology_iri.as_deref(),
+        Some("https://w3id.org/acme/mfg-de")
+    );
+    // The one that was current last time, found by its ontology IRI.
+    let last = CurrentOntology {
+        ontology_iri: Some("https://w3id.org/acme/mfg".to_owned()),
+        path: Some("nowhere.ttl".into()),
+    };
+    let again = open_with(&corpus("acme-mfg"), Some(last));
+    assert_eq!(current(&again), Some(doc(&again, "mfg.ttl")));
+    // A file: the file itself.
+    let file = open(&corpus("acme-mfg/ontologies/mfg.ttl"));
+    assert_eq!(current(&file), Some(doc(&file, "mfg.ttl")));
+    // One event for loading, naming the current ontology; then one per source text mapped.
+    let events = model_events(&file.events);
+    let (loaded, texts): (Vec<_>, Vec<_>) =
+        events.iter().partition(|e| !e.documents_added.is_empty());
+    let [loaded] = loaded.as_slice() else {
+        panic!("one event for loading: {events:?}");
+    };
+    assert!(loaded.current_ontology && loaded.rerender);
+    assert!(
+        texts
+            .iter()
+            .all(|e| !e.texts.is_empty() && !e.current_ontology),
+        "{events:?}"
+    );
+}
+
+/// The ontology that was current last time, found by its path written in another spelling of the same file.
+#[test]
+fn remembered_current_ontology_is_found_by_any_spelling_of_its_path() {
+    for spelt in ["ontologies/./mfg.ttl", "imports/../ontologies/mfg.ttl"] {
+        let last = CurrentOntology {
+            ontology_iri: None,
+            path: Some(spelt.into()),
+        };
+        let again = open_with(&corpus("acme-mfg"), Some(last));
+        assert_eq!(current(&again), Some(doc(&again, "mfg.ttl")), "{spelt}");
+    }
+}
+
+#[test]
+fn added_row_goes_to_current_ontology() {
+    let open = project();
+    let main = doc(&open, "main.ttl");
+    assert_eq!(current(&open), Some(main));
+    let view = entity(&open, "C");
+    let group = view
+        .sections
+        .iter()
+        .flat_map(|s| &s.groups)
+        .find(|g| g.id == "class.subClassOf")
+        .unwrap_or_else(|| panic!("group"));
+    assert_eq!(group.add, Some(FieldKind::Expression));
+    let applied = open
+        .core
+        .edit_field(edit(
+            FieldTarget::AddToEntity {
+                iri: format!("{MAIN}C"),
+                group: "class.subClassOf".to_owned(),
+            },
+            text("hasPart some A"),
+            view.revision,
+        ))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(applied.created.len(), 1);
+    assert_eq!(applied.created[0].doc, DocIdDto::from(main));
+    let view = entity(&open, "C");
+    let added = row(&view, "class.subClassOf", "hasPart some A");
+    assert_eq!(added.id, applied.created[0]);
+    // An annotation into the current ontology too.
+    let applied = open
+        .core
+        .edit_field(edit(
+            FieldTarget::AddToEntity {
+                iri: format!("{MAIN}C"),
+                group: "annotations".to_owned(),
+            },
+            FieldValueDto::Annotation {
+                property: "rdfs:label".to_owned(),
+                value: "Ce".to_owned(),
+                value_type: ValueTypeDto::Language {
+                    tag: "fr".to_owned(),
+                },
+            },
+            view.revision,
+        ))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let view = entity(&open, "C");
+    let label = row(&view, "annotations", "rdfs:label \"Ce\"@fr");
+    assert_eq!(label.id, applied.created[0]);
+}
+
+#[test]
+fn field_edit_keeps_axiom_id_and_annotations() {
+    let open = project();
+    let view = entity(&open, "B");
+    let before = row(&view, "class.subClassOf", "A").clone();
+    assert_eq!(before.annotations.len(), 1, "the axiom annotation");
+    assert_eq!(before.fields[0].kind, FieldKind::Expression);
+    assert_eq!(before.fields[0].text, "A");
+    open.core
+        .edit_field(edit(
+            row_target(before.id, "B"),
+            text("A and (hasPart some C)"),
+            view.revision,
+        ))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let view = entity(&open, "B");
+    let after = row(&view, "class.subClassOf", "A and (hasPart some C)");
+    assert_eq!(after.id, before.id, "the id stays");
+    assert_eq!(after.annotations, before.annotations, "annotations stay");
+    // Confirmed unchanged: no effect, no event.
+    model_events(&open.events);
+    let applied = open
+        .core
+        .edit_field(edit(
+            row_target(after.id, "B"),
+            text("A and (hasPart some C)"),
+            view.revision,
+        ))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!applied.effect);
+    assert!(model_events(&open.events).is_empty());
+}
+
+#[test]
+fn field_edit_on_read_only_row_is_rejected() {
+    let open = project();
+    let view = open
+        .core
+        .view_entity("http://purl.obolibrary.org/obo/BFO_0000040")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let read_only = view
+        .sections
+        .iter()
+        .flat_map(|s| &s.groups)
+        .flat_map(|g| &g.rows)
+        .find(|r| !r.provenance.editable && r.annotation.is_some())
+        .unwrap_or_else(|| panic!("a read-only annotation of BFO: {view:#?}"));
+    assert!(read_only.fields.is_empty(), "no field on a read-only row");
+    let error = open
+        .core
+        .edit_field(edit(
+            FieldTarget::Row {
+                id: read_only.id,
+                path: Vec::new(),
+                subject: Some("http://purl.obolibrary.org/obo/BFO_0000040".to_owned()),
+            },
+            FieldValueDto::Annotation {
+                property: "rdfs:label".to_owned(),
+                value: "changed".to_owned(),
+                value_type: ValueTypeDto::Plain,
+            },
+            view.revision,
+        ))
+        .err()
+        .unwrap_or_else(|| panic!("BFO is read-only"));
+    let dto = ErrorDto::from(&error);
+    assert_eq!(dto.code, ErrorCode::Rejected, "{error}");
+}
+
+#[test]
+fn copy_to_current_ontology() {
+    let open = project();
+    let main = doc(&open, "main.ttl");
+    let view = open
+        .core
+        .view_entity("http://purl.obolibrary.org/obo/BFO_0000040")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let read_only = view
+        .sections
+        .iter()
+        .flat_map(|s| &s.groups)
+        .flat_map(|g| &g.rows)
+        .find(|r| !r.provenance.editable && r.annotation.is_some())
+        .unwrap_or_else(|| panic!("a read-only annotation"));
+    let applied = open
+        .core
+        .copy_to_current(&[read_only.id], view.revision)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(applied.created.len(), 1);
+    assert_eq!(applied.created[0].doc, DocIdDto::from(main));
+    let snapshot = open.core.snapshots().latest();
+    assert_eq!(
+        snapshot.component(applied.created[0].into()),
+        snapshot.component(read_only.id.into()),
+        "the same axiom, annotations included"
+    );
+}
+
+#[test]
+fn field_edit_on_changed_axiom_conflicts() {
+    let open = project();
+    let view = entity(&open, "B");
+    let id = row(&view, "class.subClassOf", "A").id;
+    // Someone else changes the axiom first.
+    open.core
+        .edit_field(edit(row_target(id, "B"), text("C"), view.revision))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let error = open
+        .core
+        .edit_field(edit(
+            row_target(id, "B"),
+            text("hasPart some C"),
+            view.revision,
+        ))
+        .err()
+        .unwrap_or_else(|| panic!("planned on an older revision of the same axiom"));
+    let dto = ErrorDto::from(&error);
+    assert!(
+        matches!(
+            dto.rejection.as_deref(),
+            Some(api::dto::RejectionDto::Conflict { .. })
+        ),
+        "{dto:?}"
+    );
+}
+
+#[test]
+fn field_parse_error_is_structured() {
+    let open = project();
+    let view = entity(&open, "B");
+    let id = row(&view, "class.subClassOf", "A").id;
+    for (typed, range) in [
+        ("hasPart some", Some((12, 12))),
+        ("A and nope:Ä", Some((6, 12))),
+        ("A, C", None),
+    ] {
+        let error = open
+            .core
+            .edit_field(edit(row_target(id, "B"), text(typed), view.revision))
+            .err()
+            .unwrap_or_else(|| panic!("`{typed}` does not read"));
+        let ApiError::Field(field) = &error else {
+            panic!("a field error: {error:?}");
+        };
+        assert_eq!(field.part, FieldPart::Text);
+        assert_eq!(
+            field.range.map(|r| (r.from, r.to)),
+            range,
+            "{typed}: {field:?}"
+        );
+        let dto = ErrorDto::from(&error);
+        assert_eq!(dto.code, ErrorCode::Field);
+        assert_eq!(dto.field.as_deref(), Some(field));
+    }
+    // An unknown prefix of the property is an error of the property.
+    let label = row(&view, "annotations", "rdfs:label \"B\"@en").id;
+    let error = open
+        .core
+        .edit_field(edit(
+            FieldTarget::Row {
+                id: label,
+                path: Vec::new(),
+                subject: None,
+            },
+            FieldValueDto::Annotation {
+                property: "nope:label".to_owned(),
+                value: "B".to_owned(),
+                value_type: ValueTypeDto::Plain,
+            },
+            view.revision,
+        ))
+        .err()
+        .unwrap_or_else(|| panic!("unknown prefix"));
+    assert!(
+        matches!(&error, ApiError::Field(f) if f.part == FieldPart::Property),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn value_type_iri_takes_only_an_iri() {
+    let open = project();
+    let view = entity(&open, "B");
+    let label = row(&view, "annotations", "rdfs:label \"B\"@en").id;
+    let target = || FieldTarget::Row {
+        id: label,
+        path: Vec::new(),
+        subject: None,
+    };
+    let as_iri = |value: &str| FieldValueDto::Annotation {
+        property: "rdfs:label".to_owned(),
+        value: value.to_owned(),
+        value_type: ValueTypeDto::Iri,
+    };
+    // A literal whose text is no IRI keeps its value: the type change does not make one of it with the default
+    // prefix.
+    let error = open
+        .core
+        .edit_field(edit(target(), as_iri("B"), view.revision))
+        .err()
+        .unwrap_or_else(|| panic!("no IRI"));
+    assert!(
+        matches!(&error, ApiError::Field(f) if f.part == FieldPart::Text && f.message.contains("`B` is no valid IRI")),
+        "{error:?}"
+    );
+    let view = entity(&open, "B");
+    let same = row(&view, "annotations", "rdfs:label \"B\"@en");
+    assert_eq!(same.id, label, "unchanged");
+    // A prefixed name is an IRI.
+    open.core
+        .edit_field(edit(target(), as_iri(":B"), view.revision))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let view = entity(&open, "B");
+    let cell = rows(&view, "annotations")
+        .into_iter()
+        .find_map(|r| {
+            r.annotation
+                .as_ref()
+                .filter(|a| a.value.type_label == "IRI")
+        })
+        .unwrap_or_else(|| panic!("IRI value: {:#?}", rows(&view, "annotations")));
+    assert_eq!(cell.value.text, format!("{MAIN}B"));
+}
+
+#[test]
+fn axiom_annotation_edit() {
+    let open = project();
+    let view = entity(&open, "B");
+    let axiom = row(&view, "class.subClassOf", "A");
+    let nested = &axiom.annotations[0];
+    assert_eq!(nested.path, vec![0]);
+    assert_eq!(nested.cell.value.text, "Because.");
+    assert_eq!(nested.fields[0].kind, FieldKind::Annotation);
+    let id = axiom.id;
+    open.core
+        .edit_field(edit(
+            FieldTarget::Row {
+                id,
+                path: vec![0],
+                subject: None,
+            },
+            FieldValueDto::Annotation {
+                property: "rdfs:comment".to_owned(),
+                value: "Because of A.".to_owned(),
+                value_type: ValueTypeDto::Language {
+                    tag: "en".to_owned(),
+                },
+            },
+            view.revision,
+        ))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let view = entity(&open, "B");
+    let axiom = row(&view, "class.subClassOf", "A");
+    assert_eq!(axiom.id, id, "same axiom");
+    assert_eq!(axiom.annotations[0].cell.value.text, "Because of A.");
+    assert_eq!(axiom.annotations[0].cell.value.type_label, "@en");
+    // A nested annotation of the annotation (depth 2), then removed again.
+    open.core
+        .edit_field(edit(
+            FieldTarget::AddAnnotation { id, path: vec![0] },
+            FieldValueDto::Annotation {
+                property: "rdfs:seeAlso".to_owned(),
+                value: "<http://example.org/main#C>".to_owned(),
+                value_type: ValueTypeDto::Iri,
+            },
+            view.revision,
+        ))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let view = entity(&open, "B");
+    let axiom = row(&view, "class.subClassOf", "A");
+    let inner = &axiom.annotations[0].annotations[0];
+    assert_eq!(inner.path, vec![0, 0]);
+    assert_eq!(inner.cell.value.text, format!("{MAIN}C"));
+    open.core
+        .edit_field(edit(
+            FieldTarget::Row {
+                id,
+                path: vec![0, 0],
+                subject: None,
+            },
+            FieldValueDto::Delete,
+            view.revision,
+        ))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let view = entity(&open, "B");
+    assert!(
+        row(&view, "class.subClassOf", "A").annotations[0]
+            .annotations
+            .is_empty()
+    );
+}
+
+#[test]
+fn model_changed_names_changed_axioms() {
+    let open = project();
+    let view = entity(&open, "B");
+    let id = row(&view, "class.subClassOf", "A").id;
+    model_events(&open.events);
+    open.core
+        .edit_field(edit(row_target(id, "B"), text("C"), view.revision))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let events = model_events(&open.events);
+    let [changed] = events.as_slice() else {
+        panic!("one event: {events:?}");
+    };
+    assert_eq!(changed.axioms.replaced, vec![id]);
+    assert!(changed.axioms.added.is_empty() && changed.axioms.removed.is_empty());
+    assert!(!changed.rerender, "a row changed, nothing else");
+    // A new prefix may change every row.
+    let main = doc(&open, "main.ttl");
+    open.core
+        .execute(TransactionDto {
+            label: "Prefix".to_owned(),
+            commands: vec![CommandDto::SetPrefix {
+                doc: main.into(),
+                prefix: "ex".to_owned(),
+                namespace: MAIN.to_owned(),
+            }],
+            expected: changed.revision,
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    let events = model_events(&open.events);
+    assert!(events.iter().all(|e| e.rerender), "{events:?}");
+}
+
+#[test]
+fn patch_returns_order_and_only_requested_rows() {
+    let open = project();
+    let view = entity(&open, "B");
+    let id = row(&view, "class.subClassOf", "A").id;
+    let label = row(&view, "annotations", "rdfs:label \"B\"@en").id;
+    let patch = open
+        .core
+        .view_entity_patch(&format!("{MAIN}B"), &[id])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(patch.revision, view.revision);
+    assert_eq!(patch.rows.len(), 1);
+    assert_eq!(patch.rows[0], *row(&view, "class.subClassOf", "A"));
+    let order: Vec<(String, Vec<AxiomIdDto>)> = patch
+        .sections
+        .iter()
+        .flat_map(|s| &s.groups)
+        .map(|g| (g.id.clone(), g.ids.clone()))
+        .collect();
+    let full: Vec<(String, Vec<AxiomIdDto>)> = view
+        .sections
+        .iter()
+        .flat_map(|s| &s.groups)
+        .map(|g| (g.id.clone(), g.rows.iter().map(|r| r.id).collect()))
+        .collect();
+    assert_eq!(order, full, "the order of every group");
+    assert!(order.iter().any(|(_, ids)| ids.contains(&label)));
+    // The ontology view the same way.
+    let main = doc(&open, "main.ttl");
+    let ontology = open
+        .core
+        .view_ontology(main)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let patch = open
+        .core
+        .view_ontology_patch(main, &[])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(patch.rows.is_empty());
+    assert_eq!(patch.imports, ontology.imports);
+    assert_eq!(
+        patch.general_class_axioms,
+        ontology
+            .general_class_axioms
+            .iter()
+            .map(|r| r.id)
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn reference_view_lists_annotations() {
+    let open = project();
+    let reference = open
+        .core
+        .view_reference(&format!("{MAIN}B"), None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(reference.name, "B");
+    assert_eq!(reference.kinds, vec![api::view::EntityKindDto::Class]);
+    assert_eq!(
+        reference.declared_in.as_ref().map(|d| d.name.as_str()),
+        Some("main")
+    );
+    assert!(reference.editable);
+    let values: Vec<&str> = reference
+        .annotations
+        .iter()
+        .map(|a| a.cell.value.text.as_str())
+        .collect();
+    assert!(values.contains(&"B"), "{values:?}");
+    assert!(
+        values.contains(&"B extra"),
+        "from the imported document: {values:?}"
+    );
+    // An IRI that is no entity: no kinds, still a popup.
+    let iri = open
+        .core
+        .view_reference("http://example.org/nothing", None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(iri.kinds.is_empty() && iri.annotations.is_empty());
+    let document = open
+        .core
+        .view_document(doc(&open, "extra.ttl"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(document.doc.name, "extra", "named after the ontology IRI");
+    assert_eq!(
+        document.ontology_iri.as_deref(),
+        Some("http://example.org/extra")
+    );
+    assert_eq!(document.format, "Turtle");
+}
+
+fn comment_runs(open: &Open) -> Vec<TextRun> {
+    let view = entity(open, "B");
+    let comment = rows(&view, "annotations")
+        .into_iter()
+        .find_map(|r| {
+            r.annotation
+                .as_ref()
+                .filter(|a| a.property.text() == "rdfs:comment")
+        })
+        .unwrap_or_else(|| panic!("the comment"));
+    assert!(comment.value.display.markdown, "rdfs:comment is Markdown");
+    fn runs(blocks: &[TextBlock], out: &mut Vec<TextRun>) {
+        for block in blocks {
+            match block {
+                TextBlock::Paragraph { runs, .. } | TextBlock::Heading { runs, .. } => {
+                    out.extend(runs.iter().cloned());
+                }
+                TextBlock::List { items, .. } => items.iter().for_each(|item| runs(item, out)),
+                TextBlock::Quote { blocks } => runs(blocks, out),
+                TextBlock::Code { .. } | TextBlock::Rule { .. } => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    runs(&comment.value.display.blocks, &mut out);
+    out
+}
+
+#[test]
+fn markdown_segments() {
+    let open = project();
+    let runs = comment_runs(&open);
+    assert!(
+        runs.iter().any(|r| matches!(
+            r,
+            TextRun::Text { text, bold: true, .. } if text == "A"
+        )),
+        "**A** is bold: {runs:?}"
+    );
+    // Plain literals are no Markdown.
+    let view = entity(&open, "B");
+    let label = row(&view, "annotations", "rdfs:label \"B\"@en");
+    let display = &label
+        .annotation
+        .as_ref()
+        .unwrap_or_else(|| panic!("cell"))
+        .value
+        .display;
+    assert!(!display.markdown);
+}
+
+#[test]
+fn references_in_literals_resolve() {
+    let open = project();
+    let runs = comment_runs(&open);
+    let entities: Vec<(&str, &str)> = runs
+        .iter()
+        .filter_map(|r| match r {
+            TextRun::Entity { iri, text, .. } => Some((iri.as_str(), text.as_str())),
+            _ => None,
+        })
+        .collect();
+    let c = format!("{MAIN}C");
+    let a = format!("{MAIN}A");
+    let has_part = format!("{MAIN}hasPart");
+    // `<IRI>` is a Markdown autolink in a Markdown literal; it shows without the brackets.
+    assert!(
+        entities.contains(&(c.as_str(), "http://example.org/main#C")),
+        "{entities:?}"
+    );
+    assert!(
+        entities.contains(&(a.as_str(), ":A")),
+        "CURIE: {entities:?}"
+    );
+    assert!(
+        entities.contains(&(has_part.as_str(), "http://example.org/main#hasPart")),
+        "bare IRI: {entities:?}"
+    );
+}
+
+#[test]
+fn input_is_coalesced_per_line() {
+    let open = project();
+    let main = doc(&open, "main.ttl");
+    let source = open
+        .core
+        .view_source(main)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(source.editable && source.language.as_deref() == Some("turtle"));
+    let at = source
+        .text
+        .find(":A a owl:Class")
+        .unwrap_or_else(|| panic!("A"))
+        + ":A a owl:Class".len();
+    let at = source.text[..at].encode_utf16().count();
+    let mut base = source.revision;
+    let mut seq = 0;
+    let mut offset = at;
+    for typed in [" ;", "\n    rdfs:label \"A\"", "@en"] {
+        seq += 1;
+        let result = open
+            .core
+            .input_text(InputDto {
+                doc: main.into(),
+                seq,
+                base,
+                edits: vec![TextEditDto {
+                    from: offset,
+                    to: offset,
+                    text: typed.to_owned(),
+                }],
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(result.applied, "{result:?}");
+        assert_eq!(result.seq, seq);
+        base = result.revision;
+        offset += typed.encode_utf16().count();
+    }
+    let view = entity(&open, "A");
+    row(&view, "annotations", "rdfs:label \"A\"@en");
+    // The first line is one undo step, the second line another.
+    let state = open.core.undo_state().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(state.undo_len, 2, "{state:?}");
+    // The event names the input.
+    let events = model_events(&open.events);
+    assert!(events.iter().any(|e| e.input == Some(3)), "{events:?}");
+}
+
+#[test]
+fn conflict_replans_pending_input() {
+    let open = project();
+    let main = doc(&open, "main.ttl");
+    let source = open
+        .core
+        .view_source(main)
+        .unwrap_or_else(|e| panic!("{e}"));
+    // The structured editor changes B (further down) while the source editor still has the old text.
+    let view = entity(&open, "B");
+    let id = row(&view, "class.subClassOf", "A").id;
+    open.core
+        .edit_field(edit(row_target(id, "B"), text("C"), view.revision))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let at = source
+        .text
+        .find(":hasPart a")
+        .unwrap_or_else(|| panic!("hasPart"));
+    let at = source.text[..at].encode_utf16().count();
+    let result = open
+        .core
+        .input_text(InputDto {
+            doc: main.into(),
+            seq: 1,
+            base: source.revision,
+            edits: vec![TextEditDto {
+                from: at,
+                to: at,
+                text: ":D a owl:Class .\n\n".to_owned(),
+            }],
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(result.applied && result.resync.is_none(), "{result:?}");
+    entity(&open, "D");
+    let view = entity(&open, "B");
+    row(&view, "class.subClassOf", "C");
+    // Typing where the other change was: the editor takes the core's text.
+    let source = open
+        .core
+        .view_source(main)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let old_base = source.revision;
+    let view = entity(&open, "B");
+    let id = row(&view, "class.subClassOf", "C").id;
+    open.core
+        .edit_field(edit(row_target(id, "B"), text("A"), view.revision))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let at = source
+        .text
+        .find("rdfs:subClassOf :C")
+        .unwrap_or_else(|| panic!("C"))
+        + "rdfs:subClassOf :".len();
+    let at = source.text[..at].encode_utf16().count();
+    let result = open
+        .core
+        .input_text(InputDto {
+            doc: main.into(),
+            seq: 2,
+            base: old_base,
+            edits: vec![TextEditDto {
+                from: at,
+                to: at + 1,
+                text: "X".to_owned(),
+            }],
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!result.applied, "{result:?}");
+    let latest = open
+        .core
+        .view_source(main)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(result.resync.as_deref(), Some(latest.text.as_str()));
+}
+
+#[test]
+fn input_refused_for_what_it_says_keeps_the_editor_text_and_its_base() {
+    // A Turtle import outside the project folder: read-only, so the writer refuses what is typed into it.
+    let dir = folder();
+    let project = dir.path.join("project");
+    let lib = dir.path.join("lib");
+    for path in [&project, &lib] {
+        fs::create_dir_all(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    }
+    let write = |path: Utf8PathBuf, text: &str| {
+        fs::write(&path, text).unwrap_or_else(|e| panic!("{path}: {e}"));
+    };
+    write(
+        project.join("main.ttl"),
+        "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n\n<http://example.org/main> a owl:Ontology ;\n    owl:imports <http://example.org/lib> .\n",
+    );
+    write(
+        project.join("catalog-v001.xml"),
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<catalog prefer="public" xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog">
+    <uri name="http://example.org/lib" uri="../lib/lib.ttl"/>
+</catalog>
+"#,
+    );
+    write(
+        lib.join("lib.ttl"),
+        "@prefix : <http://example.org/lib#> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n\n<http://example.org/lib> a owl:Ontology .\n\n:L a owl:Class .\n",
+    );
+    let mut open = open(&project);
+    open._dir = Some(dir);
+    let imported = doc(&open, "lib.ttl");
+    let source = open
+        .core
+        .view_source(imported)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let end = source.text.encode_utf16().count();
+    let input = |seq: u64, text: &str| {
+        open.core
+            .input_text(InputDto {
+                doc: imported.into(),
+                seq,
+                base: source.revision,
+                edits: vec![TextEditDto {
+                    from: end,
+                    to: end,
+                    text: text.to_owned(),
+                }],
+            })
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    // Refused, with the reason; the core does not hand its text back, the editor keeps what was typed.
+    let refused = input(1, "\n:M\u{1F600} a owl:Class .\n");
+    assert!(!refused.applied, "{refused:?}");
+    assert_eq!(refused.resync, None, "{refused:?}");
+    assert!(refused.message.is_some(), "{refused:?}");
+    assert!(!refused.diagnostics.is_empty(), "{refused:?}");
+    assert_eq!(refused.revision, source.revision);
+    let unchanged = open
+        .core
+        .view_source(imported)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(unchanged.text, source.text);
+    assert_eq!(unchanged.revision, source.revision);
+    // With the next change everything typed goes out again on the same base: the base is still the one it knows.
+    let again = input(2, "\n:M\u{1F600} a owl:Class .\n:N a owl:Class .\n");
+    assert!(!again.applied, "{again:?}");
+    assert_eq!(again.resync, None, "{again:?}");
+}
+
+#[test]
+fn broken_ranges_in_decorations() {
+    let open = project();
+    let main = doc(&open, "main.ttl");
+    let source = open
+        .core
+        .view_source(main)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let at = source
+        .text
+        .find("rdfs:label \"B\"@en ;")
+        .unwrap_or_else(|| panic!("B"))
+        + "rdfs:label \"B\"@en ".len();
+    let at = source.text[..at].encode_utf16().count();
+    let result = open
+        .core
+        .input_text(InputDto {
+            doc: main.into(),
+            seq: 1,
+            base: source.revision,
+            edits: vec![TextEditDto {
+                from: at,
+                to: at + 1,
+                text: String::new(),
+            }],
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(result.applied, "{result:?}");
+    let length = open
+        .core
+        .view_source(main)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .text
+        .encode_utf16()
+        .count();
+    let decorations = open
+        .core
+        .source_decorations(main, 0, length)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(decorations.revision, result.revision);
+    assert_eq!(decorations.broken.len(), 1, "{decorations:?}");
+    let broken = &decorations.broken[0];
+    assert!(broken.region.from <= broken.range.from && broken.range.to <= broken.region.to);
+    assert!(broken.message.starts_with("Syntax error"), "{broken:?}");
+    assert!(!decorations.highlights.is_empty() && !decorations.folds.is_empty());
+    // Only the visible part.
+    let part = open
+        .core
+        .source_decorations(main, 0, 40)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(part.highlights.len() < decorations.highlights.len());
+    assert!(part.highlights.iter().all(|h| h.from <= 40));
+}
+
+/// The line of a broken region follows lines a structured edit inserts before it, and its undo.
+#[test]
+fn broken_line_follows_inserted_lines() {
+    let open = project();
+    let main = doc(&open, "main.ttl");
+    let source = open
+        .core
+        .view_source(main)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let at = source
+        .text
+        .find("rdfs:label \"B\"@en ;")
+        .unwrap_or_else(|| panic!("B"))
+        + "rdfs:label \"B\"@en ".len();
+    let at = source.text[..at].encode_utf16().count();
+    let result = open
+        .core
+        .input_text(InputDto {
+            doc: main.into(),
+            seq: 1,
+            base: source.revision,
+            edits: vec![TextEditDto {
+                from: at,
+                to: at + 1,
+                text: String::new(),
+            }],
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(result.applied, "{result:?}");
+    // The line of the first error as the current text has it.
+    let check = |when: &str| {
+        let text = open
+            .core
+            .view_source(main)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .text;
+        let decorations = open
+            .core
+            .source_decorations(main, 0, usize::MAX)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(decorations.broken.len(), 1, "{when}: {decorations:?}");
+        let broken = &decorations.broken[0];
+        let before: Vec<u16> = text.encode_utf16().take(broken.range.from).collect();
+        let line = String::from_utf16_lossy(&before).matches('\n').count() + 1;
+        assert_eq!(broken.line, line, "{when}: {broken:?}");
+        line
+    };
+    let first = check("broken");
+    let applied = open
+        .core
+        .execute(TransactionDto {
+            label: "Set Prefix".to_owned(),
+            expected: open
+                .core
+                .view_source(main)
+                .unwrap_or_else(|e| panic!("{e}"))
+                .revision,
+            commands: vec![CommandDto::SetPrefix {
+                doc: main.into(),
+                prefix: "ex".to_owned(),
+                namespace: "http://example.org/ex#".to_owned(),
+            }],
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(applied.effect, "{applied:?}");
+    assert!(check("after the prefix") > first);
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(check("after undo"), first);
+    open.core.redo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(check("after redo") > first);
+}
+
+/// After an edit in the structured editor, typing after the closing quote of a header literal of `mfg.ttl` breaks
+/// the header block; the ontology keeps its IRI, because the stale id stays.
+#[test]
+fn broken_header_keeps_ontology_iri() {
+    let open = open(&corpus("acme-mfg"));
+    let mfg = doc(&open, "mfg.ttl");
+    let machine = "https://w3id.org/acme/mfg#Machine";
+    let view = open
+        .core
+        .view_entity(machine)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let asset = rows(&view, "class.subClassOf")
+        .into_iter()
+        .find(|r| plain(r) == "Asset")
+        .unwrap_or_else(|| panic!("Asset"))
+        .id;
+    open.core
+        .edit_field(edit(
+            FieldTarget::Row {
+                id: asset,
+                path: Vec::new(),
+                subject: Some(machine.to_owned()),
+            },
+            text("Asset and (hasComponent some Spindle)"),
+            view.revision,
+        ))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let source = open.core.view_source(mfg).unwrap_or_else(|e| panic!("{e}"));
+    let title = "dcterms:title \"ACME Manufacturing Ontology\"";
+    let at = source.text.find(title).unwrap_or_else(|| panic!("title")) + title.len();
+    let at = source.text[..at].encode_utf16().count();
+    for (seq, typed) in [(1, "X"), (2, "Y")] {
+        let base = open
+            .core
+            .view_source(mfg)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .revision;
+        let offset = at + usize::try_from(seq - 1).unwrap_or(0);
+        let result = open
+            .core
+            .input_text(InputDto {
+                doc: mfg.into(),
+                seq,
+                base,
+                edits: vec![TextEditDto {
+                    from: offset,
+                    to: offset,
+                    text: typed.to_owned(),
+                }],
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(result.applied, "{result:?}");
+    }
+    let view = open
+        .core
+        .view_ontology(mfg)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        view.header.ontology_iri.as_deref(),
+        Some("https://w3id.org/acme/mfg")
+    );
+}
+
+#[test]
+fn entity_source_lines_carry_origin() {
+    let open = project();
+    let main = doc(&open, "main.ttl");
+    let extra = doc(&open, "extra.ttl");
+    let source = open
+        .core
+        .view_entity_source(&format!("{MAIN}B"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let lines: Vec<&str> = source.text.lines().collect();
+    assert_eq!(lines.len(), source.lines.len());
+    assert_eq!(lines[0], "Class: B", "{}", source.text);
+    let origin = |needle: &str| {
+        let i = lines
+            .iter()
+            .position(|l| l.contains(needle))
+            .unwrap_or_else(|| panic!("{needle} in\n{}", source.text));
+        source.lines[i].doc
+    };
+    assert_eq!(origin("\"B extra\"@de"), Some(extra.into()));
+    assert_eq!(origin("\"B\"@en"), Some(main.into()));
+    assert!(!source.highlights.is_empty());
+    // Axioms of other frames below the separator: A's view lists `B SubClassOf A`.
+    let a = open
+        .core
+        .view_entity_source(&format!("{MAIN}A"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let (own, other) = a
+        .text
+        .split_once(syntax::OTHER_FRAMES)
+        .unwrap_or_else(|| panic!("{}", a.text));
+    assert!(!own.contains("Class: B"));
+    assert!(other.contains("Class: B"), "{}", a.text);
+}
+
+#[test]
+fn rdf_xml_source_is_read_only() {
+    let open = project();
+    let bfo = doc(&open, "bfo-core.owl");
+    let source = open.core.view_source(bfo).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!source.editable);
+    assert_eq!(source.language.as_deref(), Some("rdfxml"));
+    assert!(source.reason.is_some_and(|r| r.contains("RDF/XML")));
+    assert!(!source.text.is_empty());
+}
+
+/// Every editable row of the entity and ontology views of acme-mfg and Pizza, confirmed unchanged, has no effect:
+/// the text shown reads as the same axiom.
+#[test]
+fn unchanged_fields_have_no_effect_on_the_corpus() {
+    for (target, files) in [
+        ("acme-mfg", vec!["mfg.ttl", "mfg-de.ttl"]),
+        ("pizza/pizza.ttl", vec!["pizza.ttl"]),
+        ("pizza/pizza.omn", vec!["pizza.omn"]),
+    ] {
+        let open = open(&corpus(target));
+        let snapshot = open.core.snapshots().latest();
+        let mut iris = std::collections::BTreeSet::new();
+        for file in &files {
+            let document = snapshot
+                .document(doc(&open, file))
+                .unwrap_or_else(|| panic!("{file}"));
+            for (_, comp) in document.store().iter() {
+                if let Some((_, iri)) = model::declared(&comp.component) {
+                    iris.insert(iri.to_string());
+                }
+            }
+        }
+        let mut checked = 0;
+        for iri in &iris {
+            let view = open
+                .core
+                .view_entity(iri)
+                .unwrap_or_else(|e| panic!("{iri}: {e}"));
+            for row in view
+                .sections
+                .iter()
+                .flat_map(|s| &s.groups)
+                .flat_map(|g| &g.rows)
+            {
+                for field in &row.fields {
+                    let value = match field.kind {
+                        FieldKind::Expression => text(&field.text),
+                        FieldKind::Annotation => {
+                            let cell = row.annotation.as_ref().unwrap_or_else(|| panic!("cell"));
+                            FieldValueDto::Annotation {
+                                property: cell.property.text().to_owned(),
+                                value: field.text.clone(),
+                                value_type: cell.value.value_type.clone(),
+                            }
+                        }
+                        other => panic!("{other:?} in an entity view"),
+                    };
+                    let applied = open
+                        .core
+                        .edit_field(edit(
+                            FieldTarget::Row {
+                                id: row.id,
+                                path: Vec::new(),
+                                subject: Some(iri.clone()),
+                            },
+                            value,
+                            view.revision,
+                        ))
+                        .unwrap_or_else(|e| panic!("{iri}: `{}`: {e}", field.text));
+                    assert!(!applied.effect, "{iri}: `{}` changed the axiom", field.text);
+                    checked += 1;
+                }
+            }
+        }
+        for file in &files {
+            let doc = doc(&open, file);
+            let view = open
+                .core
+                .view_ontology(doc)
+                .unwrap_or_else(|e| panic!("{e}"));
+            for row in &view.header.annotations {
+                let cell = row.annotation.as_ref().unwrap_or_else(|| panic!("cell"));
+                let applied = open
+                    .core
+                    .edit_field(edit(
+                        FieldTarget::Row {
+                            id: row.id,
+                            path: Vec::new(),
+                            subject: None,
+                        },
+                        FieldValueDto::Annotation {
+                            property: cell.property.text().to_owned(),
+                            value: cell.value.text.clone(),
+                            value_type: cell.value.value_type.clone(),
+                        },
+                        view.revision,
+                    ))
+                    .unwrap_or_else(|e| panic!("{file}: {e}"));
+                assert!(!applied.effect);
+                checked += 1;
+            }
+            for import in &view.imports {
+                let applied = open
+                    .core
+                    .edit_field(edit(
+                        FieldTarget::Row {
+                            id: import.row.id,
+                            path: Vec::new(),
+                            subject: None,
+                        },
+                        text(&import.iri),
+                        view.revision,
+                    ))
+                    .unwrap_or_else(|e| panic!("{file}: {e}"));
+                assert!(!applied.effect);
+                checked += 1;
+            }
+        }
+        assert!(checked > 50, "{target}: only {checked} fields");
+    }
+}
+
+/// The data of the data view benchmark (`just data-view-bench`): the view of its class has about 10 000 rows from
+/// both files, and the patch of 50 moved rows is small. Slow in debug builds, so `--run-ignored`.
+#[test]
+#[ignore = "builds and loads 1.4 MB of Turtle; run in release"]
+fn data_view_has_10000_rows() {
+    let dir = folder();
+    let (a, b) = testkit::data_view_bench::files(testkit::data_view_bench::Sizes::default());
+    fs::write(dir.path.join("a.ttl"), a).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(dir.path.join("b.ttl"), b).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        dir.path.join("catalog-v001.xml"),
+        testkit::data_view_bench::catalog(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let start = std::time::Instant::now();
+    let open = open(&dir.path.join("a.ttl"));
+    let loaded = start.elapsed();
+    let start = std::time::Instant::now();
+    let view = open
+        .core
+        .view_entity(testkit::data_view_bench::ENTITY)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let viewed = start.elapsed();
+    // Long groups come with their first rows only: the ids name all of them, the UI asks
+    // for the others with `view_rows`.
+    let all: Vec<AxiomIdDto> = view
+        .sections
+        .iter()
+        .flat_map(|s| &s.groups)
+        .flat_map(|g| g.ids.iter().copied())
+        .collect();
+    let start = std::time::Instant::now();
+    let fetched = open
+        .core
+        .view_rows(
+            &ViewRef::Entity {
+                iri: testkit::data_view_bench::ENTITY.into(),
+            },
+            &all,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    let rows: Vec<&Row> = fetched.rows.iter().collect();
+    let docs: std::collections::BTreeSet<_> = rows.iter().map(|r| r.provenance.doc).collect();
+    println!(
+        "loaded in {loaded:?}, view in {viewed:?}, all rows in {:?}, {} rows",
+        start.elapsed(),
+        rows.len()
+    );
+    for g in view.sections.iter().flat_map(|s| &s.groups) {
+        println!("{} {}/{}", g.id, g.rows.len(), g.ids.len());
+    }
+    assert_eq!(rows.len(), all.len(), "every id has its row");
+    assert!(rows.len() >= 9_900, "{} rows", rows.len());
+    assert_eq!(docs.len(), 2, "rows from both files");
+    assert!(rows.iter().all(|r| r.provenance.editable));
+    let ids: Vec<AxiomIdDto> = rows.iter().take(50).map(|r| r.id).collect();
+    let start = std::time::Instant::now();
+    let patch = open
+        .core
+        .view_entity_patch(testkit::data_view_bench::ENTITY, &ids)
+        .unwrap_or_else(|e| panic!("{e}"));
+    println!("patch in {:?}", start.elapsed());
+    assert_eq!(patch.rows.len(), 50);
+}
+
+#[test]
+fn confirming_an_unchanged_field_named_like_a_keyword_changes_nothing() {
+    let dir = folder();
+    fs::write(
+        dir.path.join("o.ttl"),
+        "@prefix : <http://example.org/main#> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n\
+         @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n\
+         <http://example.org/main> a owl:Ontology .\n\
+         :B a owl:Class ; rdfs:subClassOf :not , :and , :Some , :value , :12 .\n\
+         :not a owl:Class .\n:and a owl:Class .\n:Some a owl:Class .\n:value a owl:Class .\n:12 a owl:Class .\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let open = open(&dir.path);
+    let view = entity(&open, "B");
+    let supers = rows(&view, "class.subClassOf");
+    assert_eq!(supers.len(), 5, "{supers:#?}");
+    for row in supers {
+        let field = &row.fields[0];
+        let applied = open
+            .core
+            .edit_field(edit(
+                row_target(row.id, "B"),
+                text(&field.text),
+                view.revision,
+            ))
+            .unwrap_or_else(|e| panic!("{}: {e}", field.text));
+        assert!(!applied.effect, "{}", field.text);
+    }
+}
+
+#[test]
+fn toggling_a_characteristic_adds_and_undo_removes_it() {
+    let open = project();
+    let group = "objectProperty.transitive";
+    let view = entity(&open, "hasPart");
+    assert!(
+        view.sections
+            .iter()
+            .flat_map(|s| &s.groups)
+            .any(|g| g.id == group),
+        "no group {group}"
+    );
+    assert!(rows(&view, group).is_empty());
+    let toggle = |on: bool, revision: RevisionDto| {
+        open.core.edit_field(edit(
+            FieldTarget::AddToEntity {
+                iri: format!("{MAIN}hasPart"),
+                group: group.to_owned(),
+            },
+            FieldValueDto::Toggle { on },
+            revision,
+        ))
+    };
+    let applied = toggle(true, view.revision).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(applied.created.len(), 1);
+    let view = entity(&open, "hasPart");
+    assert_eq!(rows(&view, group).len(), 1);
+    // On again: nothing to do.
+    let again = toggle(true, view.revision).unwrap_or_else(|e| panic!("{e}"));
+    assert!(again.created.is_empty());
+    assert_eq!(rows(&entity(&open, "hasPart"), group).len(), 1);
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(rows(&entity(&open, "hasPart"), group).is_empty());
+    open.core.redo().unwrap_or_else(|e| panic!("{e}"));
+    let view = entity(&open, "hasPart");
+    assert_eq!(rows(&view, group).len(), 1);
+    toggle(false, view.revision).unwrap_or_else(|e| panic!("{e}"));
+    assert!(rows(&entity(&open, "hasPart"), group).is_empty());
+}
+
+#[test]
+fn setting_ontology_and_version_iri_round_trips() {
+    use api::edit::HeaderField;
+    let open = project();
+    let main = doc(&open, "main.ttl");
+    let header = |open: &Open| {
+        let view = open
+            .core
+            .view_ontology(main)
+            .unwrap_or_else(|e| panic!("{e}"));
+        (
+            view.header.ontology_iri.clone(),
+            view.header.version_iri.clone(),
+            view.revision,
+        )
+    };
+    let set = |field: HeaderField, value: &str, revision: RevisionDto| {
+        open.core
+            .edit_field(edit(
+                FieldTarget::Header {
+                    doc: main.into(),
+                    field,
+                },
+                text(value),
+                revision,
+            ))
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    let (iri, version, revision) = header(&open);
+    assert_eq!(iri.as_deref(), Some("http://example.org/main"));
+    assert_eq!(version, None);
+    set(
+        HeaderField::VersionIri,
+        "http://example.org/main/1.0",
+        revision,
+    );
+    let (_, version, revision) = header(&open);
+    assert_eq!(version.as_deref(), Some("http://example.org/main/1.0"));
+    set(
+        HeaderField::OntologyIri,
+        "http://example.org/renamed",
+        revision,
+    );
+    let (iri, version, _) = header(&open);
+    assert_eq!(iri.as_deref(), Some("http://example.org/renamed"));
+    assert_eq!(version.as_deref(), Some("http://example.org/main/1.0"));
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    let (iri, version, _) = header(&open);
+    assert_eq!(iri.as_deref(), Some("http://example.org/main"));
+    assert_eq!(version, None);
+}

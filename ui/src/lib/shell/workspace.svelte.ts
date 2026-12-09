@@ -1,0 +1,2107 @@
+// The state of the window: the open project, the tabs with their mode and folding, and the
+// documents for tags. Views live in their tabs; this only routes events and opens tabs. No ontology logic.
+
+import type { TreeSnapshot } from "../tools/tree.svelte";
+import { projectRoot } from "../row/root.svelte";
+import {
+  commands,
+  events,
+  type DocRef,
+  type DocumentInfo,
+  type EntriesFollowed,
+  type ExternallyChanged,
+  type Diagnostic,
+  type CoreEventKind,
+  type DiagnosticsChanged,
+  type Location,
+  type ModelChanged,
+  type ProjectInfo,
+  type TaskStatusDto,
+  type UndoStateDto,
+} from "../api/bindings";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { SvelteMap, SvelteSet } from "svelte/reactivity";
+import { call, CoreError, newer } from "../api/core";
+import { EventStream } from "../api/stream";
+import { copyFolding, folding, type Folding } from "../view/flatten";
+import type { AxiomIdDto, EntityKindDto, TabTransfer, WideTables } from "../api/bindings";
+import type { EditorGroups, Side } from "./groups.svelte";
+import { Notifications, type Notification, type NotificationAction } from "./notifications.svelte";
+import type { DialogRequest } from "./dialogs.svelte";
+import { openLocation } from "../problems/navigate";
+import { plain } from "../problems/quickfix";
+import type { Reveal } from "../problems/navigate";
+import type { Saving, SourceLeaveAction } from "./saving.svelte";
+import type { MissingDeclarations } from "./declarations.svelte";
+import { fileName, type TextBuffers } from "../text/textbuffers.svelte";
+import { ProjectSession, type SourceInput } from "./session.svelte";
+
+/** Where „New Entity“ was asked for: a kind to choose, a fixed kind, or a fixed kind
+ *  below a parent. */
+export type NewEntityContext =
+  | { type: "any"; kind: EntityKindDto }
+  | { type: "kind"; kind: EntityKindDto }
+  | { type: "below"; kind: EntityKindDto; parent: string; name: string };
+import { transferOf } from "./transfer";
+import type { MenuEntry } from "./menu";
+import { applyTabDrop, type TabDrop } from "./tabdrop";
+import { pointer, scopeMenu, type ScopeSetting } from "./scope";
+
+/** The label of the change the core makes when files changed on disk. */
+export const EXTERNAL_CHANGE = "External Change";
+
+/** How opening a project in this window ended. */
+export type OpenOutcome =
+  | { type: "opened" }
+  /** Another window shows the project and came to the front. */
+  | { type: "elsewhere" }
+  /** The core refused to replace the project of this window; it stays. */
+  | { type: "kept"; message: string }
+  /** The user kept the project of this window: „Cancel“ in the question about unsaved changes. */
+  | { type: "stayed" }
+  | { type: "cancelled" }
+  | { type: "failed"; message: string };
+
+/** A message in the status bar; `action` runs on a click. */
+interface Notice {
+  kind: "info" | "warning";
+  text: string;
+  /** Its quick fix („Show Details“ unless `label` says otherwise). */
+  action?: () => void;
+  label?: string;
+}
+
+/** What a tab shows: an ontology, an entity, or a file as text, its path relative
+ *  to the project folder with `/` or absolute outside it. */
+export type TabTarget = { type: "ontology"; doc: number } | { type: "entity"; iri: string } | { type: "file"; path: string };
+
+/** The kind of a tab, for its badge. */
+export type TabKind = EntityKindDto | "Ontology" | "File";
+
+export interface Tab {
+  /** Its own id: the same target can show in several groups. */
+  id: string;
+  /** What it shows, as a key (`targetKey`). */
+  key: string;
+  target: TabTarget;
+  /** The preview tab: it shows what was selected last in a tool window. */
+  preview: boolean;
+  /** Editor or source text, kept per tab. */
+  mode: "editor" | "source";
+  title: string;
+  kind: TabKind;
+  readOnly: boolean;
+  dirty: boolean;
+  /** Its source editor holds text the core did not take: the editor stays (hidden in the editor mode) so that the
+   *  text is not lost by switching modes. */
+  untaken?: boolean;
+  /** Local input is pending, in flight or refused. */
+  sourceBusy?: boolean;
+  /** Rebuild a surviving source pane after its local queue is discarded. */
+  sourceMount?: object;
+  folding: Folding;
+  scrollTop: number;
+  /** The key of the focused item, kept across patches. */
+  focus: string | null;
+}
+
+/** The id of the preview tab. */
+export const PREVIEW = "preview";
+
+/** The id of the tab the focus mode shows. */
+export const FOCUS = "focus";
+
+/** A closed tab, to open again where it was. An ontology tab keeps its document's id, not
+ *  its name, so that renaming or moving the file does not matter. */
+export interface ClosedTab {
+  target: TabTarget;
+  title: string;
+  kind: TabKind;
+  mode: "editor" | "source";
+  group: string;
+  index: number;
+  pinned: boolean;
+}
+
+/** How many closed tabs a window keeps. */
+const CLOSED_MAX = 30;
+
+/** What the window around the editors offers the tab bar, where it has tool windows (the project window). */
+interface EditorShell {
+  /** Whether „Maximize Editor“ hid all tool windows. */
+  maximized(): boolean;
+  /** Maximize Editor / Restore Layout (Ctrl+Shift+F12, double click on a tab). */
+  toggleMaximized(): void;
+  /** Shows the Project tool window with the file of `doc` selected. */
+  selectInProject(doc: number): void;
+  /** Shows the Project tool window with the file `path` (absolute) selected. */
+  selectFileInProject(path: string): void;
+  /** Shows the Entities tool window with the entity `iri` selected. */
+  selectInEntities(iri: string): void;
+}
+
+/** How a window keeps its UI state: read before a project opens (`path`; `null` after it opened
+ *  in place of another), built again once it is open; `false` if there was nothing to build. */
+interface SavedState {
+  before(path: string | null): Promise<void>;
+  after(): Promise<boolean>;
+}
+
+/** What a tab shows, as a key: tabs with the same key show the same. */
+function targetKey(target: TabTarget): string {
+  if (target.type === "ontology") return `doc:${target.doc}`;
+  return target.type === "file" ? `file:${target.path}` : `iri:${target.iri}`;
+}
+
+/** The languages of the system, for the labels of names when the project sets none. */
+function systemLanguages(): string[] {
+  return typeof navigator === "undefined" ? [] : [...(navigator.languages ?? [])];
+}
+
+/** What was selected last in a tool window, for the preview tab. */
+export interface Selection {
+  target: TabTarget;
+  title?: string;
+  kind?: TabKind;
+}
+
+type Listener = (event: ModelChanged) => void;
+
+/** How many steps back the focus mode remembers. */
+const FOCUS_HISTORY = 50;
+
+/**
+ * What a measurement learns about a patch: when the event came, when its data was in JS, when it was arranged,
+ * when painted; how long flattening and the height index took in between (ms).
+ */
+export interface PatchTiming {
+  tab: string;
+  received: number;
+  data: number;
+  /** The view is patched (`patchEntity`, `patchOntology`). */
+  arranged: number;
+  /** Time in `flatten` (ms). */
+  flatten: number;
+  /** Time for the height index of the list (ms). */
+  index: number;
+  /** The DOM shows the patch (Svelte updated it); layout and paint follow. */
+  updated: number;
+  painted: number;
+  axioms: number;
+}
+
+/** What an editor tab offers a measurement. */
+export interface ViewHandle {
+  list():
+    | {
+        scrollTo(y: number): void;
+        scrollToIndex(i: number, align?: "start" | "nearest"): void;
+        totalHeight(): number;
+        element(): HTMLDivElement | undefined;
+      }
+    | undefined;
+  items(): { key: string }[];
+  view(): import("../view/model").Arranged | null;
+  foldAll(open: boolean): void;
+}
+
+export class Workspace {
+  /** Everything of the project the window shows; a new one when the project closes or another one opens. */
+  session: ProjectSession = $state(new ProjectSession(this));
+
+  /** The open project; its folder is also the one paths in popups are shown relative to. */
+  get project(): ProjectInfo | null {
+    return this.session.project;
+  }
+  set project(info: ProjectInfo | null) {
+    this.session.project = info;
+    projectRoot.root = info?.root ?? null;
+  }
+  get tabs(): Tab[] {
+    return this.session.tabs;
+  }
+  set tabs(tabs: Tab[]) {
+    this.session.tabs = tabs;
+  }
+  /** The editor groups and their tabs in order; `tabs` holds the tabs themselves. */
+  get editors(): EditorGroups {
+    return this.session.editors;
+  }
+  /** The latest revision the UI knows; it stays across projects, so that answers older than a close are dropped. */
+  revision = $state(0);
+  get current(): number | null {
+    return this.session.current;
+  }
+  set current(doc: number | null) {
+    this.session.current = doc;
+  }
+  /** Documents by id, from views (names for tags and tabs). */
+  get documents(): Map<number, DocRef> {
+    return this.session.documents;
+  }
+  set documents(documents: Map<number, DocRef>) {
+    this.session.documents = documents;
+  }
+  tasks: TaskStatusDto[] = $state([]);
+  get undoState(): UndoStateDto | null {
+    return this.session.undoState;
+  }
+  set undoState(state: UndoStateDto | null) {
+    this.session.undoState = state;
+  }
+  /** Every message of the window, as popups and for the Notifications tool window. */
+  readonly notifications = new Notifications();
+  opening = $state(false);
+  /** The project being opened, while it opens: the window shows its name. */
+  openingPath: string | null = $state(null);
+  /** The project of this window is being replaced („This Window“): the old one goes from the window as soon as
+   *  the core closed it. */
+  private replacing = false;
+  get dialog() {
+    return this.session.dialogs;
+  }
+  /** The documents whose undo steps the last change on disk took; the status bar shows it. */
+  get undoForgotten(): number[] {
+    return this.session.undoForgotten;
+  }
+  set undoForgotten(docs: number[]) {
+    this.session.undoForgotten = docs;
+  }
+  /** The tabs closed in this window, the last one last. */
+  get closed(): ClosedTab[] {
+    return this.session.closed;
+  }
+  set closed(closed: ClosedTab[]) {
+    this.session.closed = closed;
+  }
+  /** The rows of axioms each view tab would move, by tab id. */
+  get movable(): SvelteMap<string, () => AxiomIdDto[]> {
+    return this.session.movable;
+  }
+  /** The diagnostics of the last rejected command: their places are marked until the model changes or Esc. */
+  get rejected(): Diagnostic[] {
+    return this.session.rejected;
+  }
+  set rejected(rejected: Diagnostic[]) {
+    this.session.rejected = rejected;
+  }
+  /** A place of a problem to show in its tab once the tab has its view: scroll to it, pin the popup. */
+  get pendingReveal(): Reveal | null {
+    return this.session.pendingReveal;
+  }
+  set pendingReveal(reveal: Reveal | null) {
+    this.session.pendingReveal = reveal;
+  }
+  /** The kind of the entity the user chose last by hand, in a tree or by its tab: what „+“ of the Entities tool
+   *  window makes. */
+  lastKind: EntityKindDto = $state("Class");
+  /** What was selected last in Entities or Project. */
+  get selection(): Selection | null {
+    return this.session.selection;
+  }
+  set selection(selection: Selection | null) {
+    this.session.selection = selection;
+  }
+  /** The focus mode of this window: no tab bars, one surface with what was chosen last. The groups and
+   *  their tabs stay as they are meanwhile. */
+  focusMode = $state(false);
+  /** What the focus mode shows: a tab outside the groups, whose target follows each choice; `null` with nothing. */
+  get focusTab(): Tab | null {
+    return this.session.focusTab;
+  }
+  set focusTab(tab: Tab | null) {
+    this.session.focusTab = tab;
+  }
+  /** What the focus mode showed before, the latest last, and what it showed after going back (Go Back / Go Forward). */
+  get focusBack(): Selection[] {
+    return this.session.focusBack;
+  }
+  set focusBack(back: Selection[]) {
+    this.session.focusBack = back;
+  }
+  get focusForward(): Selection[] {
+    return this.session.focusForward;
+  }
+  set focusForward(forward: Selection[]) {
+    this.session.focusForward = forward;
+  }
+  /** The tabs whose button is scrolled out of sight in their bar: their view shows badge and title above its content.
+   */
+  readonly offBar = new SvelteSet<string>();
+  /** Whether the IRI line of a view stays at the top while it is scrolled out of sight. */
+  pinIri = $state(true);
+  /** How tables wider than the view show (View ▸ Wide Tables). */
+  wideTables: WideTables = $state("Scroll");
+  compactEmpty = $state(true);
+  /** The Problems tool window: the groups the user closed and the severities shown, empty: all. */
+  problemsUi = $state<{ collapsed: string[]; severities: import("../api/bindings").Severity[]; foreground: boolean }>({
+    collapsed: [],
+    severities: [],
+    foreground: false,
+  });
+  /** Whether the taxonomies mark where an entity is declared: bold here, italic outside the closure. */
+  markOrigin = $state(true);
+  /** The filter of every taxonomy and of every editor's axioms (View ▸ Filter); chosen ones name documents. */
+  get taxonomyScope(): ScopeSetting {
+    return this.session.filters.taxonomyScope;
+  }
+  set taxonomyScope(scope: ScopeSetting) {
+    this.session.filters.taxonomyScope = scope;
+  }
+  get axiomScope(): ScopeSetting {
+    return this.session.filters.axiomScope;
+  }
+  set axiomScope(scope: ScopeSetting) {
+    this.session.filters.axiomScope = scope;
+  }
+  /** The filters single tool windows (by id) and editor tabs (by tab id) set for themselves. */
+  get toolScopes(): Record<string, ScopeSetting> {
+    return this.session.filters.toolScopes;
+  }
+  set toolScopes(scopes: Record<string, ScopeSetting>) {
+    this.session.filters.toolScopes = scopes;
+  }
+  get tabScopes(): Record<string, ScopeSetting> {
+    return this.session.filters.tabScopes;
+  }
+  set tabScopes(scopes: Record<string, ScopeSetting>) {
+    this.session.filters.tabScopes = scopes;
+  }
+  /** The widths of table columns the user dragged, by table kind and column. */
+  get columns(): Record<string, number> {
+    return this.session.columns;
+  }
+  set columns(columns: Record<string, number>) {
+    this.session.columns = columns;
+  }
+  /** The saved UI state of this window, set by the window; `null` keeps nothing. */
+  saved: SavedState | null = null;
+  /** The tabs of the saved state while the project opens: their titles show at once. */
+  restoring: { title: string; kind: string; active?: boolean }[] = $state([]);
+  /** The kept state was saved in the focus mode: the first picture has no tab bar. */
+  restoringFocus = $state(false);
+  /** The trees of the tool windows, kept while one is rebuilt (another mode) and for the saved state. */
+  get trees(): Record<string, TreeSnapshot> {
+    return this.session.trees;
+  }
+  set trees(trees: Record<string, TreeSnapshot>) {
+    this.session.trees = trees;
+  }
+  /** The trees of the tool windows that show, by tool window id: their state now. */
+  readonly treeModels = new Map<string, { snapshot(): TreeSnapshot }>();
+  /** How far each tab bar is scrolled, by group id (not reactive). */
+  get tabScroll(): Record<string, number> {
+    return this.session.tabScroll;
+  }
+  set tabScroll(scroll: Record<string, number>) {
+    this.session.tabScroll = scroll;
+  }
+  /** The tab bars' ways to scroll a tab into sight; each says whether the tab is in its bar (not reactive). */
+  readonly tabRevealers = new Set<(id: string) => boolean>();
+
+  /** Scrolls the tab `id` into sight in its bar. */
+  revealTab(id: string) {
+    for (const reveal of this.tabRevealers) if (reveal(id)) return;
+  }
+  /** In a tool window in its own window: selections go to the project window instead. */
+  redirectSelect: ((selection: Selection) => void) | null = null;
+  /** The editor area of this window, as a target for rows dragged out of the tool windows; `null` without one. */
+  editorDrop: {
+    find(point: import("../drag/drag.svelte").Point): import("../drag/drag.svelte").DropTarget<TabDrop> | null;
+    /** Opens `rows` at `value`: the first there, the others after it. */
+    drop(value: TabDrop, rows: Selection[]): void;
+  } | null = null;
+  /** The folder of the Project tool window that files dragged from the Explorer would be copied into (`""`: the
+   *  project folder), while they are over it. */
+  dropFolder: string | null = $state(null);
+  /** Opens the folders of the Project tool window down to `path` (relative with `/`) and selects it; set by it. */
+  reveal: ((path: string) => void) | null = null;
+  /** The window around the editors, if it has tool windows; `null` in an editor window. */
+  shell: EditorShell | null = null;
+  /** Documents with unsaved changes whose files changed on disk; the core kept them, `saving` asks. */
+  get externallyChanged(): number[] {
+    return this.session.externallyChanged;
+  }
+  set externallyChanged(docs: number[]) {
+    this.session.externallyChanged = docs;
+  }
+  /** Saving and its questions. */
+  get saving(): Saving {
+    return this.session.saving;
+  }
+  /** The question whether to add declarations a change needs. */
+  get declarations(): MissingDeclarations {
+    return this.session.declarations;
+  }
+  /** The texts of the text tabs. */
+  get texts(): TextBuffers {
+    return this.session.texts;
+  }
+  /** The files with unsaved text the app was told last, one per line. */
+  private textUnsaved: { session: ProjectSession; key: string; sent: Promise<void> } | null = null;
+  private textUnsavedUpdate = Promise.resolve();
+  /** The editor tabs, by tab id (not reactive). */
+  get views(): Map<string, ViewHandle> {
+    return this.session.views;
+  }
+  /** The input of the source editors not yet sent; saving sends it first (not reactive). */
+  get inputs(): Set<SourceInput> {
+    return this.session.inputs;
+  }
+  /** The input of each source editor, by tab id (not reactive). */
+  get sourceInputs(): Map<string, SourceInput> {
+    return this.session.sourceInputs;
+  }
+  /** The source editors, by tab id (not reactive). */
+  get sources(): Map<string, import("@codemirror/view").EditorView> {
+    return this.session.sources;
+  }
+  /** In a tool window in its own window: tabs open in the project window instead. */
+  redirect: ((target: TabTarget, title?: string, kind?: TabKind) => void) | null = null;
+  /** Set by a measurement to learn when patches are painted. */
+  onPatched: ((timing: PatchTiming) => void) | null = null;
+  private listeners = new Set<Listener>();
+  private fileListeners = new Set<(folders: string[]) => void>();
+  private indexListeners = new Set<(revision: number) => void>();
+  private diagnosticListeners = new Set<(event: DiagnosticsChanged) => void>();
+  private languageListeners = new Set<(doc: number) => void>();
+  private colorListeners = new Set<(doc: number) => void>();
+
+  /** Counts the times the window took the state of the core again after it missed an event: its views show anew. */
+  resyncs = $state(0);
+  private stream: EventStream | null = null;
+  private unlisten: (() => void)[] = [];
+
+  /** Starts listening to the events of this window's core (each window has its own) and takes the state they start
+   *  from; resolves when both are there, so that what the window asks next is not older than its events. A tool
+   *  window in its own window (`focusSave` false) leaves auto-save to its project window. */
+  async listen({ focusSave = true }: { focusSave?: boolean } = {}): Promise<void> {
+    // The window lost the focus to another application: auto-save.
+    const blur = () => {
+      if (!focusSave) return;
+      this.saving.focusLost();
+      this.texts.focusLost();
+    };
+    globalThis.addEventListener("blur", blur);
+    this.unlisten.push(() => globalThis.removeEventListener("blur", blur));
+    const closing = events.closeRequestedEvent(getCurrentWebviewWindow()).listen(({ payload }) => this.saving.closeRequested(payload));
+    this.unlisten.push(() => void closing.then((stop) => stop()));
+    const stream = new EventStream({
+      event: (event) => this.coreEvent(event),
+      state: (state, resync) => {
+        if (state) this.tasks = state.tasks.tasks;
+        if (resync) this.resync();
+      },
+    });
+    this.stream = stream;
+    await stream.start();
+  }
+
+  /** Stops listening. */
+  stop() {
+    this.stream?.stop();
+    this.stream = null;
+    for (const stop of this.unlisten) stop();
+    this.unlisten = [];
+  }
+
+  private coreEvent(event: CoreEventKind) {
+    switch (event.type) {
+      case "ModelChanged":
+        return this.changed(event.payload);
+      case "ExternallyChanged":
+        return this.externally(event.payload);
+      case "AutoSaveFailed":
+        return this.saving.autoSaveFailed(event.payload);
+      case "FilesChanged":
+        return this.filesChanged(event.payload.folders);
+      case "ProjectRenamed":
+        return this.renamed(event.payload.name);
+      case "EntriesFollowed":
+        return this.followed(event.payload);
+      case "EntityIndexReady":
+        for (const listener of this.indexListeners) listener(event.payload.revision);
+        return;
+      case "DiagnosticsChanged":
+        for (const listener of this.diagnosticListeners) listener(event.payload);
+        return;
+      case "LanguageChanged":
+        for (const listener of this.languageListeners) listener(event.payload.doc);
+        return;
+      case "ProvisionalColors":
+        for (const listener of this.colorListeners) listener(event.payload.doc);
+        return;
+      case "TaskProgress": {
+        const progress = event.payload;
+        if (progress.type === "Finished") {
+          this.tasks = this.tasks.filter((t) => t.id !== progress.id);
+        } else if (progress.type === "Queued" || progress.type === "Changed") {
+          const status = progress.status;
+          this.tasks = this.tasks.some((t) => t.id === status.id) ? this.tasks.map((t) => (t.id === status.id ? status : t)) : [...this.tasks, status];
+        }
+        return;
+      }
+    }
+  }
+
+  /** The window missed an event: what it shows of the project comes from the core again. */
+  private resync() {
+    if (this.project === null) return;
+    void this.loadProject();
+    void this.loadUndo();
+    void this.loadCurrent();
+    this.resyncs++;
+  }
+
+  /** Calls `listener` with the folders of the project whose entries changed; returns the unsubscribe
+   *  function. */
+  onFiles(listener: (folders: string[]) => void): () => void {
+    this.fileListeners.add(listener);
+    return () => this.fileListeners.delete(listener);
+  }
+
+  /** Files came, went or changed below the project folder. */
+  filesChanged(folders: string[]) {
+    for (const listener of this.fileListeners) listener(folders);
+    void this.texts.filesChanged(folders);
+  }
+
+  /** Calls `listener` when the entity index is built; returns the unsubscribe function. */
+  onIndexReady(listener: (revision: number) => void): () => void {
+    this.indexListeners.add(listener);
+    return () => this.indexListeners.delete(listener);
+  }
+
+  /** Calls `listener` when diagnostics changed; returns the unsubscribe function. */
+  onDiagnostics(listener: (event: DiagnosticsChanged) => void): () => void {
+    this.diagnosticListeners.add(listener);
+    return () => this.diagnosticListeners.delete(listener);
+  }
+
+  /** Calls `listener` with the document whose expressivity and profiles were computed; returns the
+   *  unsubscribe function. */
+  onLanguage(listener: (doc: number) => void): () => void {
+    this.languageListeners.add(listener);
+    return () => this.languageListeners.delete(listener);
+  }
+
+  /** Calls `listener` with the document being mapped whose provisional colors can be had now; returns the
+   *  unsubscribe function. */
+  onProvisionalColors(listener: (doc: number) => void): () => void {
+    this.colorListeners.add(listener);
+    return () => this.colorListeners.delete(listener);
+  }
+
+  /** Calls `listener` with every model change; returns the unsubscribe function. */
+  subscribe(listener: Listener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private changed(event: ModelChanged) {
+    if (this.rejected.length > 0) this.rejected = [];
+    if (event.revision > this.revision) this.revision = event.revision;
+    // The core closed the project this window replaces: everything of it goes now, the new one's layout and
+    // skeletons show while it opens, as in a new window.
+    if (this.replacing && this.project !== null && event.documents_removed.length > 0) {
+      const gone = new Set(event.documents_removed);
+      if (this.project.documents.every((d) => gone.has(d.id))) {
+        this.replacing = false;
+        this.reset(event.revision);
+        void this.saved?.before(null).catch(() => {});
+        return;
+      }
+    }
+    if (event.documents_removed.length > 0) this.forget(event.documents_removed);
+    if (event.label === EXTERNAL_CHANGE) this.external(event);
+    // Written to their files: the dirty marks go.
+    for (const doc of event.saved) void this.loadDocument(doc);
+    for (const listener of this.listeners) listener(event);
+    // Set here or in another window of the project: every window shows the new one.
+    if (event.current_ontology) {
+      this.current = event.current;
+      void this.loadCurrent();
+    }
+    void this.loadUndo();
+  }
+
+  /** Files changed on disk: what came, went or moved, and whose undo steps went. */
+  private external(event: ModelChanged) {
+    this.undoForgotten = event.undo_forgotten;
+    const reloaded = new Set([...event.changed_docs, ...event.documents_removed]);
+    if (this.externallyChanged.some((doc) => reloaded.has(doc))) {
+      this.externallyChanged = this.externallyChanged.filter((doc) => !reloaded.has(doc));
+    }
+    // Added and moved files are named once the project knows them; each file once, also if it came and changed.
+    const known = event.documents_added.length > 0 || event.documents_moved.length > 0 ? this.loadProject() : Promise.resolve();
+    for (const doc of event.documents_moved) void this.loadDocument(doc);
+    const docs = [...new Set([...event.changed_docs, ...event.documents_added, ...event.documents_moved])];
+    if (docs.length === 0 && event.undo_forgotten.length === 0) return;
+    const session = this.session;
+    void known.then(() => {
+      if (!session.alive) return;
+      // Taken over silently (no unsaved changes) and the undo steps that went: said in the status bar.
+      const files = docs.map((doc) => this.fileName(doc));
+      const shown = files.length > 3 ? `${files.slice(0, 3).join(", ")} +${files.length - 3}` : files.join(", ");
+      const applied = files.length > 0 ? `External Changes Applied: ${shown}` : "External Changes Applied";
+      this.notify({ kind: "info", text: event.undo_forgotten.length > 0 ? `${applied}; Undo History Cleared` : applied });
+    });
+  }
+
+  /** Documents with unsaved changes whose files changed on disk: the user decides. */
+  private externally(event: ExternallyChanged) {
+    const next = new Set([...this.externallyChanged, ...event.docs]);
+    this.externallyChanged = [...next];
+    this.saving.externally(event);
+  }
+
+  /** The project as the core has it now: its documents after files came, went or moved. */
+  private async loadProject() {
+    const session = this.session;
+    try {
+      const project = await call(commands.projectInfo());
+      if (session.alive && this.project !== null && project.root === this.project.root && project.revision >= this.project.revision) {
+        this.project = project;
+      }
+    } catch (err) {
+      this.report(err);
+    }
+  }
+
+  /** Names and paths of `doc` anew, for its tab (after a rename on disk). */
+  private async loadDocument(doc: number) {
+    const session = this.session;
+    try {
+      const view = await call(commands.viewDocument(doc));
+      if (session.alive) this.know([view.doc]);
+    } catch {
+      // Gone meanwhile: its tab closes with the event that removes it.
+    }
+  }
+
+  /** Shows `notice` as a popup. */
+  notify(notice: Notice) {
+    this.notifications.add(notice.kind, notice.text, notice.action ? [{ label: notice.label ?? "Show Details", run: notice.action }] : []);
+  }
+
+  /** The newest info or warning shown as a popup. */
+  get notice(): Notice | null {
+    const shown = this.notifications.balloons.find((n) => n.kind !== "error");
+    if (!shown || shown.kind === "error") return null;
+    return { kind: shown.kind, text: shown.text, action: shown.actions[0]?.run, label: shown.actions[0]?.label };
+  }
+
+  /** Closes the newest info or warning. */
+  dismissNotice() {
+    const shown = this.notifications.balloons.find((n) => n.kind !== "error");
+    if (shown) this.notifications.dismiss(shown.id);
+  }
+
+  /** The text of the newest error shown as a popup; empty without one. */
+  get error(): string {
+    return this.notifications.balloons.find((n) => n.kind === "error")?.text ?? "";
+  }
+
+  report(err: unknown) {
+    // While the project of this window closes for another one, answers about the old one find none: that
+    // is no error to show.
+    if (err instanceof CoreError && err.error.code === "NoProject" && (this.opening || this.project === null)) return;
+    if (err instanceof CoreError && this.declarations.ask(err.error)) return;
+    const diagnostics = err instanceof CoreError ? (err.error.diagnostics ?? []) : [];
+    const first = diagnostics[0];
+    const message = first ? plain(first.message) : err instanceof CoreError ? err.error.message : err instanceof Error ? err.message : String(err);
+    const shown = this.rejectedWith(diagnostics, message);
+    const path = err instanceof CoreError ? (err.error.path ?? null) : null;
+    if (path !== null) void this.fileFixes(shown, path);
+  }
+
+  /**
+   * Says that something was refused, for `message`: the jumps of the first of `diagnostics` (their Navigate fixes and
+   * `show`, else its first location) as actions, their places marked until the next change, and Copy. A refused
+   * command and refused source input both say it so.
+   */
+  rejectedWith(diagnostics: Diagnostic[], message: string, show: NotificationAction | null = null): Notification {
+    const first = diagnostics[0];
+    this.rejected = diagnostics;
+    const navigate: NotificationAction[] = first
+      ? first.fixes.flatMap((fix) =>
+          fix.kind.type === "Navigate" ? [{ label: plain(fix.title), run: () => openLocation(this, (fix.kind as { location: Location }).location, [first.id]) }] : [],
+        )
+      : [];
+    const place: NotificationAction[] = show
+      ? [show]
+      : first?.locations[0]
+        ? [{ label: "Show", run: () => openLocation(this, first.locations[0], [first.id]) }]
+        : [];
+    const copy: NotificationAction = { label: "Copy", secondary: true, run: () => void navigator.clipboard?.writeText(message).catch(() => {}) };
+    return this.notifications.add("error", message, show ? [...place, ...navigate, copy] : [...navigate, ...place, copy]);
+  }
+
+  /** The quick fixes of an error about the file `path`, once the core said what it is: open its document, show it in
+   *  the project; before Copy. */
+  private async fileFixes(shown: Notification, path: string) {
+    const session = this.session;
+    const root = this.project?.root ?? null;
+    const shell = this.shell;
+    try {
+      const [target, below] = await Promise.all([
+        call(commands.fileTarget(path)),
+        root === null || !shell ? Promise.resolve([false]) : call(commands.pathsBelow([path], [root])),
+      ]);
+      if (!session.alive) return;
+      const actions: NotificationAction[] = [];
+      if (target.type === "Document") actions.push({ label: "Open", run: () => this.openTab({ type: "ontology", doc: target.doc }) });
+      if (shell && below[0]) actions.push({ label: "Show in Project", run: () => shell.selectFileInProject(path) });
+      // The same message again is the same notification: its actions are there already.
+      const fresh = actions.filter((a) => !shown.actions.some((b) => b.label === a.label));
+      const at = shown.actions.findIndex((a) => a.secondary);
+      const end = at < 0 ? shown.actions.length : at;
+      shown.actions = [...shown.actions.slice(0, end), ...fresh, ...shown.actions.slice(end)];
+    } catch {
+      // Without them the message still says what happened.
+    }
+  }
+
+  /** What the Language tool window explains: the ontology, its own axioms or its
+   *  imports closure, the group to show first, and whether only the axioms of the foreground tabs count. */
+  languageUi = $state<{ doc: number | null; side: "Ontology" | "Closure"; tab: string; focus: string | null; foreground: boolean }>({
+    doc: null,
+    side: "Ontology",
+    tab: "name",
+    focus: null,
+    foreground: false,
+  });
+  /** Shows and focuses the Language tool window; set by the window around the editors. */
+  languageTool: (() => void) | null = null;
+  /** Explains the language of `doc` (`side`) in the Language window: a profile (`EL`)
+   *  in its tab, a construct (`C`) or `null` in the tab of the name. */
+  explainLanguage(doc: number, side: "Ontology" | "Closure", focus: string | null) {
+    const profile = focus !== null && ["DL", "EL", "QL", "RL"].includes(focus);
+    this.languageUi = { ...this.languageUi, doc, side, tab: profile ? focus : "name", focus: profile ? null : focus };
+    this.languageTool?.();
+  }
+
+  /** Shows the Problems tool window; set by the window around the editors. */
+  problemsTool: (() => void) | null = null;
+  showProblems() {
+    this.problemsTool?.();
+  }
+
+  /** Walks to the next (or previous) problem of the active editor tab, a view or a source text. */
+  steppers = new Map<string, (forward: boolean) => void>();
+  stepProblem(forward: boolean): boolean {
+    const step = this.active === null ? undefined : this.steppers.get(this.active);
+    step?.(forward);
+    return step !== undefined;
+  }
+
+  /** Opens the tab of `reveal.view` and has it show the place. */
+  revealProblem(reveal: Reveal) {
+    this.pendingReveal = reveal;
+    this.openTab(reveal.view.type === "Entity" ? { type: "entity", iri: reveal.view.iri } : { type: "ontology", doc: reveal.view.doc });
+  }
+
+  /** The display name of the project: from its settings, else the folder's. */
+  projectName(): string {
+    return this.project?.name || "Project";
+  }
+
+  /** Names the project; empty gives the folder's name back. The new name comes as an event too. */
+  async rename(name: string) {
+    const session = this.session;
+    try {
+      const renamed = await call(commands.renameProject(name.trim() === "" ? null : name.trim()));
+      if (session.alive) this.renamed(renamed);
+      return session.alive;
+    } catch (err) {
+      if (session.alive) this.report(err);
+      return false;
+    }
+  }
+
+  /** Ontologies moved on disk: the settings entries that name them followed, with „Undo“, or could not. */
+  followed(event: EntriesFollowed) {
+    const shown = event.moves.slice(0, 3).map((m) => `${m.from} → ${m.to}`);
+    if (event.moves.length > 3) shown.push(`${event.moves.length - 3} More`);
+    const moves = shown.join(", ");
+    const files = event.moves.length === 1 ? "File" : "Files";
+    const token = event.token;
+    if (token === null) {
+      this.notifications.add("warning", `Settings Could Not Follow Moved ${files}: ${moves}${event.error ? ` (${event.error})` : ""}`);
+      return;
+    }
+    this.notifications.add("info", `Settings Follow Moved ${files}: ${moves}`, [
+      {
+        label: "Undo",
+        run: () => {
+          call(commands.undoFollowed(token)).catch((err) => this.report(err));
+        },
+      },
+    ]);
+  }
+
+  /** The project's display name changed: here, in another window of the project or on disk. */
+  private renamed(name: string) {
+    if (this.project !== null && this.project.name !== name) this.project = { ...this.project, name };
+  }
+
+  /** Opens a chooser beside its menu, while the session and the filter it edits are still present. */
+  chooseOntologies(title: string, get: () => ScopeSetting, set: (next: ScopeSetting) => void, valid: () => boolean = () => true) {
+    if (!valid()) return;
+    const owner = this.dialog;
+    const initial = get();
+    const menu = document.elementFromPoint?.(pointer.x, pointer.y)?.closest(".menu-pop")?.getBoundingClientRect();
+    const request: DialogRequest = {
+      type: "chooseOntologies",
+      value: {
+        title, x: pointer.x, y: pointer.y, menu: menu ? { left: menu.left, right: menu.right } : null,
+        get: () => owner.current === request && valid() ? get() : initial,
+        set: (next) => {
+          if (owner.current === request && valid()) set(next);
+        },
+      },
+    };
+    owner.replace(request);
+  }
+
+  /** What the taxonomy of tool window `tool` lists. */
+  treeScope(tool: string): ScopeSetting {
+    return this.session.filters.tree(tool);
+  }
+
+  /** Which axioms the editor tab `tab` shows. */
+  axiomsScope(tab: string): ScopeSetting {
+    return this.session.filters.axioms(tab);
+  }
+
+  setToolScope(tool: string, setting: ScopeSetting) {
+    this.session.filters.setTool(tool, setting);
+  }
+
+  setTabScope(tab: string, setting: ScopeSetting) {
+    this.session.filters.setTab(tab, setting);
+  }
+
+  /** The entries that set the axiom filter of editor tab `tab`: in its menu and from the chip. */
+  axiomFilterMenu(tab: string): MenuEntry[] {
+    const session = this.session;
+    const owner = this.tab(tab);
+    const target = owner?.target;
+    const valid = () => session.alive && this.session === session && owner !== undefined &&
+      this.tab(tab) === owner && owner.target === target;
+    const set = (next: ScopeSetting) => {
+      if (valid()) session.filters.setTab(tab, next);
+    };
+    return scopeMenu(
+      "Show Axioms by Ontology",
+      this.axiomsScope(tab),
+      set,
+      () => this.chooseOntologies("Show Axioms Held By", () => session.filters.axioms(tab), set, valid),
+      this.infos().length === 0,
+    );
+  }
+
+  /** The main menu sets both filters for every window and editor: their own settings go. */
+  setAllScopes(setting: ScopeSetting) {
+    this.session.filters.setAll(setting);
+  }
+
+  /** The short name of `doc` as its tags show it, told apart from every other document of the project: `bfo (bfo-core)` beside `bfo (bfo-2020)`. */
+  ontologyName(doc: number): string {
+    return this.documents.get(doc)?.name ?? uniqueNames(this.nameEntries(this.documents)).get(doc) ?? this.fileName(doc).replace(/\.[^.]+$/, "");
+  }
+
+  /** The names of all documents of the project and of `docs`: the name views gave last, else the project's. */
+  private nameEntries(docs: Map<number, DocRef>): Map<number, { name: string; path: string }> {
+    const entries = new Map<number, { name: string; path: string }>();
+    for (const info of this.infos()) entries.set(info.id, { name: this.session.rawNames.get(info.id) ?? (info.name || stemOf(info.path)), path: info.path });
+    for (const [id, doc] of docs) entries.set(id, { name: this.session.rawNames.get(id) ?? doc.name, path: doc.path });
+    return entries;
+  }
+
+  /** The file name of `doc`, for dialogs. */
+  fileName(doc: number): string {
+    const path = this.infos().find((d) => d.id === doc)?.path ?? this.documents.get(doc)?.path;
+    return path?.split(/[\\/]/).pop() ?? this.documents.get(doc)?.name ?? `Document ${doc}`;
+  }
+
+  /** Whether the project of this window may close: every window of it agreed (saved, or its changes may go). The app
+   *  asks them, this window among them, as before closing the window. */
+  private async mayClose(): Promise<boolean> {
+    try {
+      return await call(commands.requestClose());
+    } catch (err) {
+      this.report(err);
+      return false;
+    }
+  }
+
+  /**
+   * Opens the project in `path` in this window. With a project open, only with `replace` („This Window“): its windows
+   * are asked about unsaved changes first, then the core closes it. `ended` hears how it ended; a failure goes to
+   * `ended` instead of the error banner when there is an `ended`.
+   */
+  async open(path: string, replace = false, ended?: (outcome: OpenOutcome) => void): Promise<OpenOutcome> {
+    if (replace && this.project !== null && !(await this.mayClose())) {
+      const outcome: OpenOutcome = { type: "stayed" };
+      ended?.(outcome);
+      return outcome;
+    }
+    this.notifications.dismissAll("error");
+    this.opening = true;
+    this.openingPath = path;
+    this.replacing = replace && this.project !== null;
+    let outcome: OpenOutcome;
+    try {
+      // The saved layout stands before the project is there.
+      if (this.project === null) await this.saved?.before(path).catch(() => {});
+      // The windows agreed: what is unsaved may go.
+      const project = await call(commands.openProject(path, replace, true, systemLanguages()));
+      if (project === null) {
+        outcome = { type: "elsewhere" };
+      } else {
+        const replaced = this.project !== null;
+        if (replaced) this.reset(project.revision);
+        this.adopt(project);
+        if (replaced) await this.saved?.before(null).catch(() => {});
+        const restored = (await this.saved?.after().catch(() => false)) ?? false;
+        this.restoring = [];
+        this.restoringFocus = false;
+        const first = project.current ?? project.documents[0]?.id ?? null;
+        if (!restored && first !== null) this.openTab({ type: "ontology", doc: first });
+        await this.loadUndo();
+        await this.loadAutoSave();
+        outcome = { type: "opened" };
+      }
+    } catch (err) {
+      // Replacing closed the project before, unless the core refused to close it.
+      const kept = err instanceof CoreError && (err.error.code === "AlreadyOpen" || err.error.code === "UnsavedChanges");
+      if (replace && !kept) this.reset(this.revision);
+      const message = err instanceof Error ? err.message : String(err);
+      const cancelled = err instanceof CoreError && err.error.code === "Cancelled";
+      outcome = cancelled ? { type: "cancelled" } : kept ? { type: "kept", message } : { type: "failed", message };
+      if (!ended || outcome.type === "kept") this.report(err);
+    } finally {
+      this.opening = false;
+      this.openingPath = null;
+      this.replacing = false;
+      this.restoring = [];
+      this.restoringFocus = false;
+    }
+    ended?.(outcome);
+    return outcome;
+  }
+
+  /**
+   * Closes the project of this window once its windows agreed (each asks about its unsaved changes); `false` if not
+   * or if the core refused. `closed` runs once it is closed.
+   */
+  async close(closed?: () => Promise<void>): Promise<boolean> {
+    if (!(await this.mayClose())) return false;
+    try {
+      this.reset(await call(commands.closeProject(true)));
+    } catch (err) {
+      this.report(err);
+      return false;
+    }
+    await closed?.();
+    return true;
+  }
+
+  /**
+   * Forgets the project after it closed at `revision`: its session ends and a new, empty one takes its place; the
+   * revision stays, so revisioned undo answers older than this boundary are dropped.
+   */
+  private reset(revision: number) {
+    this.revision = Math.max(this.revision, revision);
+    const ended = this.session;
+    this.session = new ProjectSession(this);
+    this.session.undoState = { revision: this.revision, undo: null, redo: null, undo_len: 0, redo_len: 0 };
+    projectRoot.root = null;
+    ended.end();
+    this.notifications.dismissAll("info");
+    this.notifications.dismissAll("warning");
+  }
+
+  /** Shows `project`, which the core has open: its documents, revision and current ontology. Opening takes it this
+   *  way, and so do the editor and tool windows of the project, which show it without opening it. */
+  adopt(project: ProjectInfo) {
+    this.project = project;
+    this.revision = Math.max(this.revision, project.revision);
+    this.current = project.current;
+  }
+
+  /** Forgets documents the core removed: their tabs close, and they leave the project. */
+  private forget(docs: number[]) {
+    const gone = new Set(docs);
+    this.session.sourceNavigation.drop();
+    for (const tab of [...this.tabs]) {
+      if (tab.target.type !== "ontology" || !gone.has(tab.target.doc)) continue;
+      this.discardSource(tab);
+      this.removeUnavailableTab(tab, true);
+    }
+    if (this.current !== null && gone.has(this.current)) this.current = null;
+    if ([...this.documents.keys()].some((doc) => gone.has(doc))) {
+      this.documents = new Map([...this.documents].filter(([doc]) => !gone.has(doc)));
+    }
+    // The focus mode goes back to what it showed before.
+    this.forgetShown((target) => target.type === "ontology" && gone.has(target.doc));
+    if (this.project?.documents.some((d) => gone.has(d.id))) {
+      this.project = { ...this.project, documents: this.project.documents.filter((d) => !gone.has(d.id)) };
+    }
+  }
+
+  /** The loaded documents with their origin. */
+  infos(): DocumentInfo[] {
+    return this.project?.documents ?? [];
+  }
+
+  async loadCurrent() {
+    const session = this.session;
+    try {
+      const view = this.current === null ? null : await call(commands.viewDocument(this.current));
+      if (view && session.alive) this.know([view.doc]);
+    } catch {
+      // The status bar keeps what it had.
+    }
+  }
+
+  async loadUndo() {
+    const session = this.session;
+    if (session.project === null) return;
+    try {
+      const state = await call(commands.undoState());
+      if (session.alive && newer(this.undoState, state)) this.undoState = state;
+    } catch (err) {
+      if (session.alive) this.report(err);
+    }
+  }
+
+  /** Remembers documents a view named. Documents of different files that the core names alike (two versions of one
+   *  ontology share its IRI) show their file in the name, so their tags differ. */
+  know(docs: DocRef[]) {
+    let changed = false;
+    const next = new Map(this.documents);
+    for (const doc of docs) {
+      const old = next.get(doc.id);
+      if (
+        !old ||
+        this.session.rawNames.get(doc.id) !== doc.name ||
+        old.path !== doc.path ||
+        old.dirty !== doc.dirty ||
+        old.editable !== doc.editable
+      ) {
+        this.session.rawNames.set(doc.id, doc.name);
+        next.set(doc.id, doc);
+        changed = true;
+      }
+    }
+    if (changed) {
+      // Told apart from every document of the project, not only those named so far.
+      const names = uniqueNames(this.nameEntries(next));
+      for (const [id, doc] of next) {
+        const name = names.get(id);
+        if (name !== undefined && name !== doc.name) next.set(id, { ...doc, name });
+      }
+      this.documents = next;
+    }
+    for (const tab of this.focusTab ? [...this.tabs, this.focusTab] : this.tabs) {
+      if (tab.target.type === "ontology") {
+        const doc = next.get(tab.target.doc);
+        if (doc) {
+          tab.title = doc.name;
+          tab.readOnly = !doc.editable;
+          tab.dirty = doc.dirty;
+        }
+      }
+    }
+  }
+
+  /** The color class of a document's tag: stable per document. */
+  tagClass(doc: number): string {
+    return `o-${(doc % 5) + 1}`;
+  }
+
+  openTab(target: TabTarget, title?: string, kind?: TabKind) {
+    if (this.redirect) {
+      this.redirect(target, title, kind);
+      return;
+    }
+    if (this.focusMode) {
+      this.session.selecting.drop();
+      this.showFocused({ target, title, kind });
+      return;
+    }
+    this.addTab(target, title, kind);
+  }
+
+  /** In a tool window in its own window: the one tab the project window shows, for marking its row. */
+  mirrorActive(target: TabTarget | null) {
+    this.tabs = [];
+    this.editors.reset();
+    if (target) this.addTab(target);
+  }
+
+  /** Opens `target`: a tab that shows it in the focused group, else in another group, becomes active; else a new tab
+   *  opens in the focused group. Shown only by the preview tab, that one stays open as a tab of its own. */
+  private addTab(target: TabTarget, title?: string, kind?: TabKind) {
+    const key = targetKey(target);
+    const focused = this.editors.group(this.editors.focused)?.tabs ?? [];
+    const shows = (id: string) => this.tab(id)?.key === key;
+    const existing =
+      focused.find((id) => shows(id) && !this.tab(id)?.preview) ??
+      this.tabs.find((t) => t.key === key && !t.preview && this.editors.groupOf(t.id))?.id ??
+      focused.find(shows) ??
+      this.tabs.find((t) => t.key === key && this.editors.groupOf(t.id))?.id;
+    if (existing !== undefined) {
+      const tab = this.tab(existing);
+      if (tab?.preview) this.keepOpen(existing);
+      this.editors.activate(existing);
+      return;
+    }
+    const tab = this.newTab(target, title, kind);
+    this.tabs = [...this.tabs, tab];
+    this.editors.add(tab.id);
+  }
+
+  /** A free tab id for `key`: the key itself, or the key with a number for a second tab of it. */
+  private freeId(key: string): string {
+    const taken = (id: string) => this.tabs.some((t) => t.id === id);
+    if (!taken(key)) return key;
+    let n = 2;
+    while (taken(`${key} (${n})`)) n += 1;
+    return `${key} (${n})`;
+  }
+
+  /** A new tab of `target`, not yet in a group. */
+  newTab(target: TabTarget, title?: string, kind?: TabKind): Tab {
+    const doc = target.type === "ontology" ? this.documents.get(target.doc) : undefined;
+    const info = target.type === "ontology" ? this.infos().find((d) => d.id === target.doc) : undefined;
+    const key = targetKey(target);
+    return {
+      id: this.freeId(key),
+      key,
+      target,
+      preview: false,
+      mode: "editor",
+      title:
+        title ??
+        doc?.name ??
+        (target.type === "ontology"
+          ? (info?.path.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") ?? "Ontology")
+          : target.type === "file"
+            ? fileName(target.path)
+            : target.iri.split(/[#/]/).pop() || target.iri),
+      kind: target.type === "file" ? "File" : (kind ?? (target.type === "ontology" ? "Ontology" : "Class")),
+      readOnly: doc ? !doc.editable : false,
+      dirty: doc?.dirty ?? (target.type === "file" ? (this.texts.get(target.path)?.dirty ?? false) : false),
+      folding: folding(),
+      scrollTop: 0,
+      focus: null,
+    };
+  }
+
+  /** The active tab of the focused editor group; in the focus mode the tab it shows. */
+  get active(): string | null {
+    return this.focusMode ? (this.focusTab?.id ?? null) : this.editors.active;
+  }
+
+  /** Activates a tab, in whichever group it is. */
+  set active(id: string | null) {
+    if (id !== null) this.editors.activate(id);
+  }
+
+  /** Activates a tab the user chose by hand: its entity kind is what „+“ of the Entities tool window makes next
+   *. */
+  pickTab(id: string) {
+    this.active = id;
+    const kind = this.tab(id)?.kind;
+    if (kind !== undefined && kind !== "Ontology" && kind !== "File") this.lastKind = kind;
+  }
+
+  /** Closes a tab after checking its local text. Remembered tabs can be reopened. */
+  closeTab(id: string, remember = true) {
+    const tab = this.tab(id);
+    if (!tab || this.focusTab === tab) return;
+    this.closeTabNow(id, remember);
+  }
+
+  /** Waits for pending input and offers one decision for all affected editors. The caller
+   *  commits the permit immediately before changing ownership, possibly after a transfer. */
+  private leaveSource(
+    tabs: Tab[],
+    action: SourceLeaveAction,
+    proceed: (commit: () => boolean) => void,
+    valid: () => boolean = () => true,
+    cancel: () => void = () => {},
+  ) {
+    const session = this.session;
+    const sources = tabs.map((tab) => {
+      const queue = session.sourceInputs.get(tab.id);
+      return { tab, target: tab.target, queue, mark: queue?.inputMark };
+    });
+    const current = () =>
+      session.alive && this.session === session && valid() &&
+      sources.every(({ tab, target, queue, mark }) => {
+        const mounted = session.sourceInputs.get(tab.id);
+        return this.tab(tab.id) === tab && tab.target === target && queue?.inputMark === mark &&
+          (mounted === queue || (mounted === undefined && queue?.drained()));
+      });
+    const ready = () => {
+      if (!current()) {
+        cancel();
+        return;
+      }
+      const held = sources.filter(({ queue }) => queue?.holdsUntaken());
+      let used = false;
+      const readyToLeave = () => current() && !sources.some(({ queue }) => queue?.hasPending());
+      const allow = () => {
+        if (!readyToLeave()) {
+          cancel();
+          return;
+        }
+        proceed(() => {
+          if (used || !readyToLeave()) return false;
+          used = true;
+          for (const { tab, queue } of held) {
+            if (queue?.holdsUntaken()) this.discardSource(tab);
+          }
+          return true;
+        });
+      };
+      if (held.length === 0) allow();
+      else session.saving.show({
+        type: "closeUntaken",
+        action,
+        docs: [...new Set(held.flatMap(({ queue }) => queue ? [queue.doc] : []))],
+        proceed: allow,
+        cancel,
+      });
+    };
+    const pending = sources.flatMap(({ queue }) => queue?.hasPending() ? [queue] : []);
+    if (pending.length === 0) {
+      ready();
+      return;
+    }
+    const settled = Promise.all(pending.map((queue) => queue.settle(false).catch(() => {})));
+    void Promise.race([settled.then(() => true), session.ended.then(() => false)])
+      .then((completed) => completed ? ready() : cancel());
+  }
+
+  private holdsUntaken(id: string): boolean {
+    return this.sourceInputs.get(id)?.holdsUntaken() ?? false;
+  }
+
+  private discardSource(tab: Tab) {
+    const queue = this.sourceInputs.get(tab.id);
+    if (!queue) return;
+    const discarded = queue.hasPending() || queue.holdsUntaken();
+    queue.end();
+    this.inputs.delete(queue);
+    this.sourceInputs.delete(tab.id);
+    tab.sourceBusy = false;
+    tab.untaken = false;
+    tab.sourceMount = {};
+    if (discarded) this.notify({ kind: "warning", text: `Input Not Taken Discarded: ${this.fileName(queue.doc)}` });
+    this.textsChanged();
+  }
+
+  /** Handles the text file's save decision before removing a tab. */
+  private closeTabNow(id: string, remember: boolean) {
+    // The tab of the focus mode closes with it.
+    if (this.focusTab?.id === id) return;
+    const tab = this.tab(id);
+    if (!tab) return;
+    const close = (valid?: () => boolean) => this.guardTabRemoval([tab], "Close", (commit) => {
+      if (commit()) this.removeTab(id, remember);
+    }, undefined, valid);
+    if (tab.target.type !== "file") {
+      close();
+      return;
+    }
+    const session = this.session;
+    const path = tab.target.path;
+    const buffer = session.texts.get(path);
+    const text = buffer?.text;
+    const unchanged = () => session.alive && this.tab(id) === tab && session.texts.get(path)?.text === text;
+    if (remember && !this.showsFile(path, id) && buffer?.dirty) {
+      session.saving.show({
+        type: "closeText",
+        path,
+        proceed: async (save) => {
+          if (!unchanged()) return;
+          if (save && !(await session.texts.save(path))) return;
+          close(unchanged);
+        },
+      });
+    } else {
+      close(unchanged);
+    }
+  }
+
+  private guardTabRemoval(
+    tabs: Tab[],
+    action: SourceLeaveAction,
+    proceed: (commit: () => boolean) => void,
+    cancel?: () => void,
+    valid: () => boolean = () => true,
+  ) {
+    const ids = new Set(tabs.map((tab) => tab.id));
+    const remounted = this.editors.remountedWhenRemoving(ids);
+    const affected = this.tabs.filter((tab) => ids.has(tab.id) || remounted.some((group) => group.tabs.includes(tab.id)));
+    const root = this.editors.root;
+    const members = remounted.map((group) => group.tabs);
+    const placement = tabs.map((tab) => this.editors.groupOf(tab.id)?.tabs);
+    this.leaveSource(affected, action, proceed, () => valid() && this.editors.root === root &&
+      remounted.every((group, i) => group.tabs === members[i]) &&
+      tabs.every((tab, i) => this.tab(tab.id) === tab && this.editors.groupOf(tab.id)?.tabs === placement[i]), cancel);
+  }
+
+  /**
+   * Whether `err` says that the entity tab `id` showed is mentioned by no loaded document any more (its creation was
+   * undone, a file changed): then the tab closes, and Reopen Closed Tab brings it back.
+   */
+  entityGone(id: string, err: unknown): boolean {
+    if (!(err instanceof CoreError) || err.error.code !== "UnknownEntity") return false;
+    this.closeTab(id);
+    return true;
+  }
+
+  /** Whether a tab other than `except` (or the focus mode) shows the file `path`. */
+  showsFile(path: string, except: string | null = null): boolean {
+    const key = targetKey({ type: "file", path });
+    return this.tabs.some((t) => t.id !== except && t.key === key) || (this.focusTab?.key === key && this.focusTab.id !== except);
+  }
+
+  private removeTab(id: string, remember: boolean, collapse = true) {
+    const tab = this.tab(id);
+    if (!tab) return;
+    const at = this.editors.position(id);
+    if (remember && at && !tab.preview) {
+      const closed: ClosedTab = {
+        target: tab.target,
+        title: tab.title,
+        kind: tab.kind,
+        mode: tab.mode,
+        group: at.group,
+        index: at.index,
+        pinned: this.editors.isPinned(id),
+      };
+      this.closed = [...this.closed, closed].slice(-CLOSED_MAX);
+    }
+    if (tab.target.type === "file" && !this.showsFile(tab.target.path, id)) this.texts.release(tab.target.path);
+    delete this.tabScopes[id];
+    this.tabs = this.tabs.filter((t) => t.id !== id);
+    this.editors.remove(id, collapse);
+  }
+
+  /** Removes a tab whose target is unavailable, keeping any split needed by a sibling's draft. */
+  private removeUnavailableTab(tab: Tab, remember: boolean) {
+    const remounted = this.editors.remountedWhenRemoving(new Set([tab.id]));
+    const collapse = remounted.every((group) => group.tabs.every((id) => {
+      const queue = this.sourceInputs.get(id);
+      return !queue?.hasPending() && !queue?.holdsUntaken();
+    }));
+    this.removeTab(tab.id, remember, collapse);
+  }
+
+  /** Closes `ids` from the right to the left of their bars, so that „Reopen“ brings them back from the left, each
+   *  to its place. */
+  closeTabs(ids: string[]) {
+    const placed = ids.map((id) => ({ id, index: this.editors.position(id)?.index ?? -1 })).sort((a, b) => b.index - a.index);
+    const held: Tab[] = [];
+    for (const { id } of placed) {
+      const tab = this.tab(id);
+      const queue = this.sourceInputs.get(id);
+      if (!tab || this.focusTab === tab) continue;
+      if (queue?.hasPending() || queue?.holdsUntaken()) held.push(tab);
+      else this.closeTab(id);
+    }
+    if (held.length > 0) this.guardTabRemoval(held, "Close", (commit) => {
+      if (commit()) for (const tab of held) this.removeTab(tab.id, true);
+    });
+  }
+
+  /** Whether `closed` can open again: it is not open, and its document is still in the project. */
+  private canReopen(closed: ClosedTab): boolean {
+    const target = closed.target;
+    if (this.tabs.some((t) => t.key === targetKey(target))) return false;
+    return target.type !== "ontology" || this.infos().some((d) => d.id === target.doc);
+  }
+
+  /** Whether „Reopen Closed Tab“ would open a tab. */
+  get reopenable(): boolean {
+    return this.closed.some((c) => this.canReopen(c));
+  }
+
+  /** Reopen Closed Tab (Ctrl+Shift+T): the last closed tab that can open again, in its mode, in its group at its
+   *  place, or in the focused group if its group is gone; pinned if it was. Returns its id. A file that is gone (or
+   *  no longer opens as text) is skipped: its tab goes again, and the one closed before comes. */
+  reopenClosed(): string | null {
+    // Tab commands do nothing in the focus mode.
+    if (this.focusMode) return null;
+    const stack = [...this.closed];
+    let found = stack.pop();
+    while (found !== undefined && !this.canReopen(found)) found = stack.pop();
+    this.closed = stack;
+    if (!found) return null;
+    const tab = this.newTab(found.target, found.title, found.kind);
+    tab.mode = found.mode;
+    this.tabs = [...this.tabs, tab];
+    this.editors.insert(tab.id, found.group, found.index, found.pinned);
+    const target = found.target;
+    if (target.type === "file") {
+      const session = this.session;
+      const opened = this.tab(tab.id);
+      if (!opened) return tab.id;
+      void session.texts.open(target.path, true).then((ok) => {
+        if (ok || !session.alive || this.tab(tab.id) !== opened || session.texts.get(target.path)) return;
+        this.removeUnavailableTab(opened, false);
+        this.reopenClosed();
+      });
+    }
+    return tab.id;
+  }
+
+  /** „Open to the Right“: `target` in the group right of the focused one, or in a new group
+   *  there. In the focus mode, or without groups to split, as `openTab`. */
+  openToTheRight(target: TabTarget, title?: string, kind?: TabKind) {
+    if (this.redirect || this.focusMode) return this.openTab(target, title, kind);
+    const focused = this.editors.focused;
+    const right = this.editors.rightOf(focused);
+    if (right !== null) {
+      this.openAt(target, { group: right, index: this.editors.group(right)?.tabs.length ?? 0 }, title, kind);
+    } else {
+      this.changeEditorLayout([focused], "Split", () => this.openAt(target, { group: focused, side: "right" }, title, kind));
+    }
+  }
+
+  /** Split Right / Split Down: a copy of tab `id` (target, mode, folding) in a new group
+   *  beside its group; the tab stays. Returns the copy's id. */
+  duplicateSplit(id: string, side: "right" | "bottom"): string | null {
+    if (this.focusMode) return null;
+    const tab = this.tab(id);
+    const group = this.editors.groupOf(id);
+    if (!tab || !group) return null;
+    let idOfCopy: string | null = null;
+    this.changeEditorLayout([group.id], "Split", () => {
+      const copy: Tab = {
+        ...this.newTab(tab.target, tab.title, tab.kind),
+        mode: tab.mode,
+        readOnly: tab.readOnly,
+        dirty: tab.dirty,
+        folding: copyFolding(tab.folding),
+        scrollTop: tab.scrollTop,
+      };
+      this.tabs = [...this.tabs, copy];
+      this.editors.split(copy.id, group.id, side);
+      idOfCopy = copy.id;
+    });
+    return idOfCopy;
+  }
+
+  /** Protects the sources in the group branches a layout operation remounts. */
+  changeEditorLayout(groups: string[], action: SourceLeaveAction, change: () => void, cancel?: () => void) {
+    const root = this.editors.root;
+    const members = groups.map((id) => this.editors.group(id)?.tabs);
+    const tabs = this.tabs.filter((tab) => members.some((ids) => ids?.includes(tab.id)));
+    this.leaveSource(tabs, action, (commit) => {
+      if (commit()) change();
+      else cancel?.();
+    }, () => !this.focusMode && this.editors.root === root &&
+      groups.every((id, i) => this.editors.group(id)?.tabs === members[i]), cancel);
+  }
+
+  /** After tab `id` came into a group (dragged, moved, dropped): if the group shows its target already, it goes up
+   *  in that tab, which becomes active. */
+  settle(id: string) {
+    const tab = this.tab(id);
+    const group = this.editors.groupOf(id);
+    if (!tab || !group || tab.preview) return;
+    const other = group.tabs.find((t) => t !== id && this.tab(t)?.key === tab.key && !this.tab(t)?.preview);
+    if (other === undefined) return;
+    this.guardTabRemoval([tab], "Move", (commit) => {
+      if (!commit()) return;
+      this.removeTab(id, false);
+      this.editors.activate(other);
+    });
+  }
+
+  /** Moves or splits a tab after checking each affected editor. */
+  dropTabHere(id: string, drop: Extract<TabDrop, { type: "move" | "split" }>, moved: () => void = () => {}, cancel?: () => void) {
+    const tab = this.tab(id);
+    const from = this.editors.groupOf(id);
+    if (!tab || !from || (drop.type === "split" && !this.editors.canSplit(id, drop.group))) {
+      cancel?.();
+      return;
+    }
+    if (drop.type === "move" && from.id === drop.group) {
+      applyTabDrop(this.editors, id, drop);
+      moved();
+      return;
+    }
+    const groups = this.editors.remountedWhenRemoving(new Set([id])).map((group) => group.id);
+    if (drop.type === "split") groups.push(drop.group);
+    const source = this.editors.groupOf(id)?.tabs;
+    const target = this.editors.group(drop.group)?.tabs;
+    if (!target) {
+      cancel?.();
+      return;
+    }
+    const root = this.editors.root;
+    const members = groups.map((group) => this.editors.group(group)?.tabs);
+    const affected = this.tabs.filter((candidate) => candidate === tab || members.some((ids) => ids?.includes(candidate.id)));
+    this.leaveSource(affected, drop.type === "split" ? "Split" : "Move", (commit) => {
+      if (!commit()) {
+        cancel?.();
+        return;
+      }
+      applyTabDrop(this.editors, id, drop);
+      this.settle(id);
+      moved();
+    }, () => !this.focusMode && this.editors.root === root && this.editors.groupOf(id)?.tabs === source &&
+      this.editors.group(drop.group)?.tabs === target &&
+      groups.every((group, i) => this.editors.group(group)?.tabs === members[i]), cancel);
+  }
+
+  /** Opens `target` where a drop placed it: before `index` in `group` (a tab there that shows it becomes active), or
+   *  in a new group at `side` of `group`. Returns the tab's id. */
+  openAt(
+    target: TabTarget,
+    place: { group: string; index: number } | { group: string; side: Side },
+    title?: string,
+    kind?: TabKind,
+    mode: "editor" | "source" = "editor",
+  ): string | null {
+    const key = targetKey(target);
+    if ("index" in place) {
+      const there = this.editors.group(place.group)?.tabs.find((id) => this.tab(id)?.key === key && !this.tab(id)?.preview);
+      if (there !== undefined) {
+        this.editors.activate(there);
+        return there;
+      }
+    }
+    const tab = { ...this.newTab(target, title, kind), mode };
+    this.tabs = [...this.tabs, tab];
+    if ("index" in place) this.editors.insert(tab.id, place.group, place.index);
+    else if (this.editors.split(tab.id, place.group, place.side) === null) this.editors.add(tab.id);
+    return tab.id;
+  }
+
+  /**
+   * Opens `target` where a drop placed it (`place`: in a group or beside it), else after the active tab of the
+   * focused group, also if it is open in another group. Returns where the next of the same drop goes: right after it,
+   * in its group, so that what is dropped together stays together.
+   */
+  openPlaced(target: TabTarget, place: TabDrop | null): Promise<TabDrop | null> {
+    return new Promise((resolve) => this.placeDrop(place, () => resolve(this.openPlacedNow({ target }, place)), () => resolve(null)));
+  }
+
+  /** One drop may open several rows. Once permitted, all rows go into the same group together. */
+  openDroppedRows(rows: Selection[], place: TabDrop) {
+    this.placeDrop(place, () => {
+      let next: TabDrop | null = place;
+      for (const row of rows) next = this.openPlacedNow(row, next);
+    });
+  }
+
+  private placeDrop(place: TabDrop | null, open: () => void, cancel?: () => void) {
+    if (place?.type === "split") this.changeEditorLayout([place.group], "Split", open, cancel);
+    else open();
+  }
+
+  private openPlacedNow({ target, title, kind }: Selection, place: TabDrop | null): TabDrop | null {
+    let id: string | null;
+    if (place?.type === "move" || place?.type === "split") {
+      id = this.openAt(target, place, title, kind);
+    } else {
+      const group = this.editors.group(this.editors.focused) ?? this.editors.groups[0];
+      const index = group.active === null ? group.tabs.length : group.tabs.indexOf(group.active) + 1;
+      id = this.openAt(target, { group: group.id, index }, title, kind);
+    }
+    const at = id === null ? null : this.editors.position(id);
+    return at ? { type: "move", group: at.group, index: at.index + 1 } : null;
+  }
+
+  /** An incoming transfer has already been accepted by the native window. When splitting
+   *  would unmount a source with local input, insert the incoming tab into the existing group. */
+  incomingPlace(place: Extract<TabDrop, { type: "move" | "split" }>): { group: string; index: number } | { group: string; side: Side } {
+    if (place.type === "move") return place;
+    const group = this.editors.group(place.group);
+    if (group?.tabs.some((id) => {
+      const queue = this.sourceInputs.get(id);
+      return queue?.hasPending() || queue?.holdsUntaken();
+    })) return { group: group.id, index: group.tabs.length };
+    return place;
+  }
+
+  /** A single click on a row of Entities or Project: remembered, and the preview tab
+   *  shows it. */
+  select(target: TabTarget, title?: string, kind?: TabKind) {
+    this.session.selecting.drop();
+    if (this.redirectSelect) {
+      this.redirectSelect({ target, title, kind });
+      return;
+    }
+    const shown = { target, title, kind };
+    const tab = this.focusMode ? this.focusTab : this.previewTab;
+    const ticket = this.session.sourceNavigation.next();
+    const mode = this.focusMode;
+    const current = () => ticket.current && this.focusMode === mode && (mode ? this.focusTab : this.previewTab) === tab;
+    if (tab && tab.key !== targetKey(target)) {
+      this.leaveSource([tab], "Switch", (commit) => {
+        if (!commit()) return;
+        this.selection = shown;
+        if (mode) this.showFocusedNow(shown, "new");
+        else this.retarget(tab, shown);
+      }, current);
+    } else {
+      this.selection = shown;
+      if (mode) this.showFocusedNow(shown, "new");
+    }
+  }
+
+  /** The preview tab, if one is open. */
+  get previewTab(): Tab | undefined {
+    return this.tabs.find((t) => t.preview && this.editors.groupOf(t.id));
+  }
+
+  /** Open Preview Tab: shows the last selection (or what the active tab shows) in the focused group; an open one
+   *  becomes active. Returns its id. */
+  openPreview(): string | null {
+    const open = this.previewTab;
+    if (open) {
+      this.editors.activate(open.id);
+      return open.id;
+    }
+    const active = this.tab(this.active);
+    const shown = this.selection ?? (active ? { target: active.target, title: active.title, kind: active.kind } : null);
+    if (!shown) return null;
+    const tab = { ...this.newTab(shown.target, shown.title, shown.kind), preview: true };
+    // One id for whatever it shows, so that its button and view stay; a kept preview tab
+    // keeps the id it had.
+    tab.id = this.freeId(PREVIEW);
+    this.tabs = [...this.tabs, tab];
+    this.editors.add(tab.id);
+    return tab.id;
+  }
+
+  /** The preview tab (or the tab of the focus mode) shows `shown` now, in its mode: the same tab with another target; its view loads anew, and
+   *  folding, scroll position and focus start anew. */
+  private retarget(preview: Tab, shown: Selection) {
+    const before = preview.target;
+    const next = this.newTab(shown.target, shown.title, shown.kind);
+    preview.target = next.target;
+    preview.key = next.key;
+    preview.title = next.title;
+    preview.kind = next.kind;
+    preview.readOnly = next.readOnly;
+    preview.dirty = next.dirty;
+    preview.folding = next.folding;
+    preview.scrollTop = 0;
+    preview.focus = null;
+    // A text no tab shows any more goes, unless it has unsaved changes: those stay for Save All and the question
+    // before closing.
+    if (before.type === "file" && !this.showsFile(before.path) && !this.texts.get(before.path)?.dirty) this.texts.release(before.path);
+  }
+
+  /** Enter Focus Mode: the tab bars and splits go; one surface shows what the active tab shows, in its mode,
+   *  and from then on whatever is chosen last. */
+  enterFocus() {
+    if (this.focusMode) return;
+    const ticket = this.session.sourceNavigation.next();
+    const tabs = this.tabs;
+    const active = this.editors.active;
+    this.leaveSource(tabs, "Switch", (commit) => {
+      if (commit()) this.enterFocusNow();
+    }, () => ticket.current && !this.focusMode && this.tabs === tabs && this.editors.active === active);
+  }
+
+  private enterFocusNow() {
+    this.focusBack = [];
+    this.focusForward = [];
+    const active = this.tab(this.editors.active);
+    if (active) {
+      this.focusTab = {
+        ...this.newTab(active.target, active.title, active.kind),
+        id: FOCUS,
+        mode: active.mode,
+        folding: copyFolding(active.folding),
+        scrollTop: active.scrollTop,
+      };
+    } else {
+      this.focusTab = null;
+    }
+    this.focusMode = true;
+  }
+
+  /** Exit Focus Mode: what it showed last opens as a tab in the focused group, in its mode, unless that group has
+   *  a tab of it already, which becomes active. */
+  exitFocus(): Promise<boolean> {
+    if (!this.focusMode) return Promise.resolve(true);
+    const shown = this.focusTab;
+    const ticket = this.session.sourceNavigation.next();
+    return new Promise((resolve) => {
+      this.leaveSource(shown ? [shown] : [], "Switch", (commit) => {
+        if (!commit()) return resolve(false);
+        this.exitFocusNow();
+        resolve(true);
+      }, () => ticket.current && this.focusMode && this.focusTab === shown, () => resolve(false));
+    });
+  }
+
+  private exitFocusNow() {
+    const shown = this.focusTab;
+    this.focusMode = false;
+    this.focusTab = null;
+    if (!shown) return;
+    const group = this.editors.group(this.editors.focused) ?? this.editors.groups[0];
+    const at = group.active === null ? group.tabs.length : group.tabs.indexOf(group.active) + 1;
+    this.openAt(shown.target, { group: group.id, index: at }, shown.title, shown.kind, shown.mode);
+  }
+
+  /** Enter or Exit Focus Mode (View ▸ Focus Mode). */
+  toggleFocus() {
+    if (this.focusMode) void this.exitFocus();
+    else this.enterFocus();
+  }
+
+  /** In the focus mode: its surface shows `shown` now, in the mode it has. */
+  private showFocused(shown: Selection, step: "new" | "back" | "forward" = "new") {
+    const before = this.focusTab;
+    const ticket = this.session.sourceNavigation.next();
+    if (before?.key === targetKey(shown.target)) return;
+    this.leaveSource(before ? [before] : [], "Switch", (commit) => {
+      if (!commit()) return;
+      if (step === "back") this.focusBack = this.focusBack.slice(0, -1);
+      if (step === "forward") this.focusForward = this.focusForward.slice(0, -1);
+      this.showFocusedNow(shown, step);
+    }, () => ticket.current && this.focusMode && this.focusTab === before &&
+      (step === "new" || (step === "back" ? this.focusBack : this.focusForward).at(-1) === shown));
+  }
+
+  private showFocusedNow(shown: Selection, step: "new" | "back" | "forward") {
+    const before = this.focusTab;
+    if (before?.key === targetKey(shown.target)) return;
+    if (before !== null) {
+      const was: Selection = { target: before.target, title: before.title, kind: before.kind };
+      if (step === "back") this.focusForward = [...this.focusForward, was];
+      else this.focusBack = [...this.focusBack.slice(-(FOCUS_HISTORY - 1)), was];
+    }
+    if (step === "new") this.focusForward = [];
+    if (before === null) {
+      this.focusTab = { ...this.newTab(shown.target, shown.title, shown.kind), id: FOCUS };
+    } else {
+      this.retarget(before, shown);
+    }
+  }
+
+  /** What `gone` matches was deleted: it leaves the history of the focus mode,
+   *  and if the focus mode shows it, it goes back to what it showed before (without a Go Forward to it). */
+  forgetShown(gone: (target: TabTarget) => boolean) {
+    this.focusBack = this.focusBack.filter((s) => !gone(s.target));
+    this.focusForward = this.focusForward.filter((s) => !gone(s.target));
+    const now = this.focusTab;
+    if (now === null || !gone(now.target)) return;
+    this.session.sourceNavigation.drop();
+    this.discardSource(now);
+    const previous = this.focusBack.at(-1);
+    if (previous === undefined) {
+      this.focusTab = null;
+      return;
+    }
+    this.focusBack = this.focusBack.slice(0, -1);
+    this.retarget(now, previous);
+  }
+
+  /** Go Back in the focus mode: what it showed before. */
+  focusGoBack() {
+    const previous = this.focusBack.at(-1);
+    if (!this.focusMode || previous === undefined) return;
+    this.showFocused(previous, "back");
+  }
+
+  /** Go Forward in the focus mode: what it showed before going back. */
+  focusGoForward() {
+    const next = this.focusForward.at(-1);
+    if (!this.focusMode || next === undefined) return;
+    this.showFocused(next, "forward");
+  }
+
+  /** Keep Tab Open: the preview tab becomes a tab of its own with what it shows; if its group shows that already,
+   *  that tab becomes active and the preview tab goes. */
+  keepOpen(id: string) {
+    const tab = this.tab(id);
+    const group = this.editors.groupOf(id);
+    if (!tab?.preview || !group) return;
+    const other = group.tabs.find((t) => t !== id && this.tab(t)?.key === tab.key);
+    if (other !== undefined) {
+      this.guardTabRemoval([tab], "Close", (commit) => {
+        if (!commit()) return;
+        this.removeTab(id, false);
+        this.editors.activate(other);
+      });
+      return;
+    }
+    tab.preview = false;
+  }
+
+  /** Ctrl+Tab and Ctrl+Shift+Tab: the next or previous tab of the focused group. */
+  cycleTab(step: 1 | -1) {
+    if (this.focusMode) return;
+    const tabs = this.editors.group(this.editors.focused)?.tabs ?? [];
+    if (tabs.length === 0) return;
+    const at = tabs.indexOf(this.active ?? "");
+    this.active = tabs[(at + step + tabs.length) % tabs.length];
+  }
+
+  /** Copy IRI: an entity's IRI, an ontology's IRI; without one the status bar says so. */
+  async copyIri(id: string) {
+    const target = this.tab(id)?.target;
+    if (!target || target.type === "file") return;
+    try {
+      const iri = target.type === "entity" ? target.iri : (await call(commands.viewDocument(target.doc))).ontology_iri;
+      if (iri === null) this.notify({ kind: "info", text: "No Ontology IRI" });
+      else await navigator.clipboard.writeText(iri);
+    } catch (err) {
+      this.report(err);
+    }
+  }
+
+  /** Copy Path: the file of an ontology tab or a text tab, absolute. */
+  async copyPath(id: string) {
+    const target = this.tab(id)?.target;
+    if (target?.type !== "ontology" && target?.type !== "file") return;
+    const path = target.type === "file" ? this.absolute(target.path) : (this.infos().find((d) => d.id === target.doc)?.path ?? this.documents.get(target.doc)?.path);
+    try {
+      if (path) await navigator.clipboard.writeText(path);
+    } catch (err) {
+      this.report(err);
+    }
+  }
+
+  /** The absolute path of `path` (relative to the project folder, or absolute), with the separator of the folder. */
+  absolute(path: string): string {
+    const root = this.project?.root;
+    if (!root || /^([a-zA-Z]:)?[\\/]/.test(path)) return path;
+    const sep = root.includes("\\") ? "\\" : "/";
+    return `${root.replace(/[\\/]$/, "")}${sep}${path.split("/").join(sep)}`;
+  }
+
+  /** Opens the file `path` as a text tab; not if it does not open as text, which the status bar says. */
+  async openFile(path: string) {
+    const session = this.session;
+    if ((await session.texts.open(path)) && session.alive) this.openTab({ type: "file", path });
+    else if (!this.showsFile(path)) session.texts.release(path);
+  }
+
+  /** A click on a file in the Project tool window: the preview tab or the focus mode shows it as text. */
+  async selectFile(path: string) {
+    const session = this.session;
+    session.sourceNavigation.drop();
+    const ticket = session.selecting.next();
+    const opened = await session.texts.open(path);
+    // A later selection or another project came meanwhile: this one does not select.
+    if (opened && ticket.current) this.select({ type: "file", path });
+    else if (opened && !this.showsFile(path)) session.texts.release(path);
+  }
+
+  /** Sends a tab after checking its local text. The origin closes only if the checked state still
+   *  matches when the destination accepts it. Returns whether the tab stays at the origin. */
+  transfer(tab: Tab, send: (sent: TabTransfer) => Promise<unknown>): Promise<boolean> {
+    const session = this.session;
+    const stays = () => session.alive && this.tab(tab.id) === tab;
+    if (!stays() || this.focusTab === tab) return Promise.resolve(stays());
+    return new Promise((resolve) => {
+      this.guardTabRemoval([tab], "Move", async (commit) => {
+        const path = tab.target.type === "file" ? tab.target.path : null;
+        const text = path === null ? null : (session.texts.get(path)?.text ?? null);
+        try {
+          await send(transferOf(tab, path === null ? null : session.texts.unsavedOf(path)));
+          if (!stays()) return resolve(false);
+          if ((path !== null && (session.texts.get(path)?.text ?? null) !== text) || !commit()) {
+            this.notify({ kind: "warning", text: `${tab.title} Stays Here: Its Text Changed While It Moved` });
+            return resolve(true);
+          }
+          this.removeTab(tab.id, false);
+          resolve(false);
+        } catch (error) {
+          if (session.alive) this.report(error);
+          resolve(stays());
+        }
+      }, () => resolve(stays()));
+    });
+  }
+
+  /** Whether a transferred tab's local text can come here without replacing a different draft of this window. */
+  canReceive(opened: { target: TabTarget; unsaved: import("../api/bindings").UnsavedText | null }): boolean {
+    return opened.target.type !== "file" || !opened.unsaved || this.texts.accepts(opened.target.path, opened.unsaved);
+  }
+
+  /** Adopts a transferred file's local text while preserving any draft already held in this window. */
+  received(opened: { target: TabTarget; unsaved: import("../api/bindings").UnsavedText | null }): boolean {
+    return opened.target.type !== "file" || !opened.unsaved || this.texts.receive(opened.target.path, opened.unsaved);
+  }
+
+  /** The tab `id` that came from another window takes over how its view stood there. */
+  receivedView(id: string, view: import("../api/bindings").TabView | null | undefined) {
+    const tab = this.tab(id);
+    if (!tab || !view) return;
+    tab.folding = { ...folding(), collapsed: new Set(view.collapsed ?? []), expanded: new Set(view.expanded ?? []) };
+    tab.scrollTop = view.scroll_top ?? 0;
+    tab.focus = view.focus ?? null;
+  }
+
+  /** The unsaved state of the texts changed: the tabs show their dot, the app knows whether closing asks. Called by
+   *  the texts and the source editors' input of a session, also of one that just ended: then the new session's
+   *  count. */
+  textsChanged() {
+    for (const tab of this.focusTab ? [...this.tabs, this.focusTab] : this.tabs) {
+      if (tab.target.type === "file") tab.dirty = this.texts.get(tab.target.path)?.dirty ?? false;
+      else if ((tab.untaken ?? false) !== this.holdsUntaken(tab.id)) tab.untaken = this.holdsUntaken(tab.id);
+    }
+    const unsaved = [...this.texts.unsaved(), ...this.untakenPaths()];
+    const key = unsaved.join("\n");
+    const session = this.session;
+    if (this.textUnsaved?.session === session && this.textUnsaved.key === key) return this.textUnsaved.sent;
+    const sent = this.textUnsavedUpdate.catch(() => {}).then(() => {
+      if (session.alive && this.session === session) return commands.setUnsavedText(unsaved);
+    });
+    this.textUnsavedUpdate = sent;
+    this.textUnsaved = { session, key, sent };
+    void sent.catch(() => {
+      if (this.textUnsaved?.sent === sent) this.textUnsaved = null;
+    });
+    return sent;
+  }
+
+  /** The paths of the documents whose source editors hold text the core did not take: it is in no model and no file,
+   *  so closing the window or the project asks as for unsaved text. */
+  untakenPaths(): string[] {
+    const docs = new Set([...this.inputs].filter((input) => input.holdsUntaken()).map((input) => input.doc));
+    return this.infos()
+      .filter((d) => docs.has(d.id))
+      .map((d) => d.path);
+  }
+
+  /** When the core saves by itself: the text tabs follow it. */
+  async loadAutoSave() {
+    const session = this.session;
+    try {
+      session.texts.autoSave = await call(commands.autoSave());
+    } catch {
+      // The default stays.
+    }
+  }
+
+  tab(id: string | null): Tab | undefined {
+    if (id !== null && this.focusTab?.id === id) return this.focusTab;
+    return this.tabs.find((t) => t.id === id);
+  }
+
+  /** Switches editor and source view of the active tab (Ctrl+Alt+E). */
+  toggleMode() {
+    const tab = this.tab(this.active);
+    // A text tab has one view only.
+    if (tab && tab.target.type !== "file") tab.mode = tab.mode === "editor" ? "source" : "editor";
+  }
+
+  /** Opens „Move Axioms“ for `ids`. */
+  requestMove(ids: AxiomIdDto[], to: number | null = null) {
+    if (ids.length > 0) this.dialog.replace({ type: "moveAxioms", value: { ids, to } });
+  }
+
+  /** Text tabs and the focus mode let go of the files at or below `paths` (relative with `/`), which were deleted.
+   *  Which of their files lie there, the core says by its rule of places. */
+  async forgetFiles(paths: string[]) {
+    const session = this.session;
+    const shown = (s: { target: TabTarget }) => (s.target.type === "file" ? [s.target.path] : []);
+    const files = [
+      ...new Set([...this.tabs, ...this.focusBack, ...this.focusForward, ...(this.focusTab ? [this.focusTab] : [])].flatMap(shown)),
+    ];
+    if (files.length === 0 || paths.length === 0) return;
+    let below: boolean[];
+    try {
+      below = await call(commands.pathsBelow(files, paths));
+    } catch (err) {
+      if (session.alive) this.report(err);
+      return;
+    }
+    if (!session.alive) return;
+    const gone = new Set(files.filter((_, i) => below[i]));
+    for (const tab of [...this.tabs]) if (tab.target.type === "file" && gone.has(tab.target.path)) this.closeTab(tab.id);
+    this.forgetShown((target) => target.type === "file" && gone.has(target.path));
+  }
+
+  /** Opens „Delete Entities“ for `iris`, named `names`. */
+  requestDelete(iris: string[], names: string[]) {
+    if (this.project !== null && iris.length > 0) this.dialog.replace({ type: "deleteEntities", value: { iris, names } });
+  }
+
+  /** Opens „New Entity“ with `context`. */
+  requestNewEntity(context: NewEntityContext) {
+    if (this.project !== null) this.dialog.replace({ type: "newEntity", value: context });
+  }
+
+  async setCurrent(doc: number) {
+    try {
+      await call(
+        commands.execute({
+          label: "Set Current Ontology",
+          commands: [{ type: "SetCurrentOntology", doc }],
+          expected: this.revision,
+        }),
+      );
+      // `current` follows the event of the change, as in every other window: an answer that comes late cannot undo a
+      // newer choice.
+    } catch (err) {
+      this.report(err);
+    }
+  }
+
+  async step(which: "undo" | "redo") {
+    try {
+      await call(which === "undo" ? commands.undo() : commands.redo());
+    } catch (err) {
+      this.report(err);
+    }
+  }
+}
+
+/** The file name of `path` without its extension. */
+function stemOf(path: string): string {
+  return path.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") ?? path;
+}
+
+/** `entries` named so that no two are alike: a name shared by several gets the file name
+ *  after it (`bfo (bfo-core)`); file names alike too get as many of their folders as tell them apart
+ *  (`time (cache-1/content)`, `content (a/common/content)`), at most the whole path. */
+export function uniqueNames(entries: Map<number, { name: string; path: string }>): Map<number, string> {
+  const out = new Map<number, string>();
+  const byName = new Map<string, number[]>();
+  for (const [id, e] of entries) byName.set(e.name, [...(byName.get(e.name) ?? []), id]);
+  for (const [name, ids] of byName) {
+    if (ids.length < 2) {
+      out.set(ids[0], name);
+      continue;
+    }
+    // The folders and the file's stem, the stem last.
+    const segments = ids.map((id) => {
+      const path = entries.get(id)?.path ?? "";
+      return [...path.split(/[\\/]/).filter(Boolean).slice(0, -1), stemOf(path)];
+    });
+    ids.forEach((id, i) => {
+      const own = segments[i];
+      const tail = (parts: string[], n: number) => parts.slice(-n).join("/");
+      let detail = own.join("/");
+      for (let n = 1; n <= own.length; n++) {
+        if (segments.every((other, j) => j === i || tail(other, n) !== tail(own, n))) {
+          detail = tail(own, n);
+          break;
+        }
+      }
+      out.set(id, detail === name ? name : `${name} (${detail})`);
+    });
+  }
+  return out;
+}

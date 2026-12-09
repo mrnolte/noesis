@@ -1,0 +1,425 @@
+//! Resolver inputs and writer plans for reloading changed files.
+//! [`Core::reload`](crate::Core::reload) coordinates resolution, retries and source mapping.
+
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
+
+use camino::Utf8PathBuf;
+use commands::{AddedDocument, ExternalChange, MovedDocument, Reloaded, Unsaved};
+use model::{Comp, ComponentKind, DocId, Kinded, ParsedOntology, Snapshot, Unmapped};
+use syntax::PendingSource;
+use tasks::{Task, TaskCtx, TaskError, TaskGroup, TaskKind};
+
+use crate::dto::RevisionDto;
+use crate::error::ApiError;
+use crate::project::{DocumentInfo, Origin, Pending, ProjectState};
+
+/// The label of the change a reload makes.
+pub(crate) const LABEL: &str = "External Change";
+
+/// How to reload.
+#[derive(Clone, Debug, Default)]
+pub struct ReloadOptions {
+    /// Reload documents with unsaved changes too, discarding them („take the external changes and discard
+    /// mine“); else they are kept and reported ([`ReloadReport::externally_changed`]).
+    pub discard_unsaved: bool,
+}
+
+/// What a reload did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReloadReport {
+    /// The revision after it.
+    pub revision: RevisionDto,
+    /// Documents with unsaved changes whose files changed; they were not reloaded.
+    pub externally_changed: Vec<DocId>,
+}
+
+/// What the resolver needs of the open project: its documents with their ontology ids, imports and declarations.
+pub(crate) fn previous(
+    state: &ProjectState,
+    snapshot: &Snapshot,
+    reread: BTreeSet<Utf8PathBuf>,
+    keep: BTreeSet<Utf8PathBuf>,
+) -> resolver::Previous {
+    let known = state
+        .documents
+        .iter()
+        .filter_map(|info| {
+            let document = snapshot.document(info.id)?;
+            let components = document
+                .store()
+                .iter()
+                .filter(|(_, comp)| is_header(comp))
+                .map(|(_, comp)| Arc::new(comp.clone()))
+                .collect();
+            Some(resolver::Known {
+                path: info.path.clone(),
+                origin: resolver_origin(&info.origin),
+                parsed: Arc::new(ParsedOntology {
+                    format: document.format(),
+                    components,
+                    prefixes: None,
+                    unmapped: Unmapped::default(),
+                    file: document.file().clone(),
+                }),
+            })
+        })
+        .collect();
+    resolver::Previous {
+        root: state.root.clone(),
+        single_file: state.single_file,
+        known,
+        imports: state.imports.iter().cloned().collect(),
+        catalogs: state.catalogs.keys().cloned().collect(),
+        failed: state
+            .problems
+            .iter()
+            .filter(|p| matches!(p.kind, resolver::ProblemKind::LoadFailed { .. }))
+            .map(|p| p.file.clone())
+            .collect(),
+        reread,
+        keep,
+    }
+}
+
+/// Whether `comp` is what resolving imports and reading the importing files need: the ontology id, an import or a
+/// declaration.
+fn is_header(comp: &Comp) -> bool {
+    matches!(
+        comp.kind(),
+        ComponentKind::OntologyID | ComponentKind::Import
+    ) || model::declared(&comp.component).is_some()
+}
+
+/// The resolver's origin of a document; a web document counts as taken from the cache, which it is when reloading.
+fn resolver_origin(origin: &Origin) -> resolver::Origin {
+    match origin {
+        Origin::Project => resolver::Origin::Project,
+        Origin::External => resolver::Origin::External,
+        Origin::Web { iri, fetched } => resolver::Origin::Web(resolver::WebSource {
+            iri: iri.clone(),
+            fetched: *fetched,
+            how: resolver::Obtained::Cached { stale: false },
+        }),
+    }
+}
+
+/// The API's origin of a loaded document.
+pub(crate) fn origin(origin: &resolver::Origin) -> Origin {
+    match origin {
+        resolver::Origin::Project => Origin::Project,
+        resolver::Origin::External => Origin::External,
+        resolver::Origin::Web(source) => Origin::Web {
+            iri: source.iri.clone(),
+            fetched: source.fetched,
+        },
+    }
+}
+
+/// A document read again, as the resolver found it.
+struct Read {
+    doc: DocId,
+    path: Utf8PathBuf,
+    /// The components, for RDF formats with the prefixes of the syntax tree.
+    parsed: ParsedOntology,
+    source: Option<PendingSource>,
+    editable: model::Editable,
+}
+
+/// A new document, as the resolver found it.
+struct New {
+    path: Utf8PathBuf,
+    origin: resolver::Origin,
+    editable: model::Editable,
+    parsed: ParsedOntology,
+    source: Option<PendingSource>,
+}
+
+/// What a reload changes, by document id: kept until the writer took it, since a stale attempt is computed again.
+pub(crate) struct Plan {
+    read: Vec<Read>,
+    added: Vec<New>,
+    removed: Vec<DocId>,
+    /// Renamed documents, with the origin of their new place.
+    moved: Vec<(MovedDocument, Origin)>,
+    /// What the resolver found besides the documents, for the new project state.
+    pub(crate) imports: Vec<resolver::Import>,
+    pub(crate) problems: Vec<resolver::Problem>,
+    pub(crate) catalogs: Vec<resolver::CatalogFile>,
+}
+
+/// One attempt to apply a [`Plan`]: the documents it reads again, with the versions they are diffed against.
+pub(crate) struct Attempt {
+    /// The documents read again: id, components and whether a source text follows.
+    read: Vec<(DocId, ParsedOntology, bool)>,
+    added: Vec<AddedDocument>,
+    removed: BTreeSet<DocId>,
+    moved: Vec<MovedDocument>,
+    unsaved: Unsaved,
+}
+
+impl Plan {
+    /// Builds a plan from the resolver result and the latest snapshot. A document whose file now
+    /// holds another format is removed and added anew.
+    pub(crate) fn new(state: &ProjectState, found: resolver::Reload, snapshot: &Snapshot) -> Plan {
+        let id = |path: &Utf8PathBuf| {
+            state
+                .documents
+                .iter()
+                .find(|info| &info.path == path)
+                .map(|info| info.id)
+        };
+        let with_prefixes = |mut parsed: ParsedOntology, source: &Option<PendingSource>| {
+            if parsed.prefixes.is_none()
+                && let Some(source) = source
+            {
+                parsed.prefixes = Some(source.prefixes());
+            }
+            parsed
+        };
+        let mut plan = Plan {
+            read: Vec::new(),
+            added: Vec::new(),
+            removed: found.removed.iter().filter_map(id).collect(),
+            moved: found
+                .moved
+                .iter()
+                .filter_map(|moved| {
+                    let doc = MovedDocument {
+                        doc: id(&moved.from)?,
+                        path: moved.to.clone(),
+                        editable: moved.editable,
+                    };
+                    Some((doc, origin(&moved.origin)))
+                })
+                .collect(),
+            imports: found.imports,
+            problems: found.problems,
+            catalogs: found.catalogs,
+        };
+        for loaded in found.changed {
+            let parsed = with_prefixes(loaded.parsed, &loaded.source);
+            match id(&loaded.path) {
+                Some(doc)
+                    if snapshot
+                        .document(doc)
+                        .is_some_and(|d| d.format() == parsed.format) =>
+                {
+                    plan.read.push(Read {
+                        doc,
+                        path: loaded.path,
+                        parsed,
+                        source: loaded.source,
+                        editable: loaded.editable,
+                    });
+                }
+                other => {
+                    plan.removed.extend(other);
+                    plan.added.push(New {
+                        path: loaded.path,
+                        origin: loaded.origin,
+                        editable: loaded.editable,
+                        parsed,
+                        source: loaded.source,
+                    });
+                }
+            }
+        }
+        for loaded in found.added {
+            let parsed = with_prefixes(loaded.parsed, &loaded.source);
+            plan.added.push(New {
+                path: loaded.path,
+                origin: loaded.origin,
+                editable: loaded.editable,
+                parsed,
+                source: loaded.source,
+            });
+        }
+        plan
+    }
+
+    /// The next attempt to apply the plan; `unsaved` says what happens to documents with unsaved changes.
+    pub(crate) fn attempt(&self, unsaved: Unsaved) -> Attempt {
+        Attempt {
+            read: self
+                .read
+                .iter()
+                .map(|r| (r.doc, r.parsed.clone(), r.source.is_some()))
+                .collect(),
+            added: self
+                .added
+                .iter()
+                .map(|new| AddedDocument {
+                    path: new.path.clone(),
+                    editable: new.editable,
+                    parsed: new.parsed.clone(),
+                    pending: new.source.is_some(),
+                })
+                .collect(),
+            removed: self.removed.iter().copied().collect(),
+            moved: self.moved.iter().map(|(moved, _)| moved.clone()).collect(),
+            unsaved,
+        }
+    }
+
+    /// The origin of the renamed document `doc` at its new place.
+    pub(crate) fn moved_origin(&self, doc: DocId) -> Option<&Origin> {
+        self.moved
+            .iter()
+            .find(|(moved, _)| moved.doc == doc)
+            .map(|(_, origin)| origin)
+    }
+
+    /// The infos of the added documents, which got the ids `ids` in order.
+    pub(crate) fn added_infos(&self, ids: &[DocId]) -> Vec<DocumentInfo> {
+        self.added
+            .iter()
+            .zip(ids)
+            .map(|(new, id)| DocumentInfo::new(*id, new.path.clone(), origin(&new.origin)))
+            .collect()
+    }
+
+    /// The source texts to map after the writer took the plan: of the documents read again that it made pending
+    /// (`texts`), and of the added ones (`ids`). The documents read again without a text are returned apart; those
+    /// the writer `kept` as they were are in neither.
+    pub(crate) fn take_sources(
+        &mut self,
+        texts: &BTreeSet<DocId>,
+        kept: &BTreeSet<DocId>,
+        ids: &[DocId],
+    ) -> (Vec<Pending>, Vec<DocId>) {
+        let mut pending = Vec::new();
+        let mut without = Vec::new();
+        let name = |path: &Utf8PathBuf| crate::names::path_label(path).to_owned();
+        for read in self
+            .read
+            .iter_mut()
+            .filter(|read| !kept.contains(&read.doc))
+        {
+            match read.source.take() {
+                Some(source) if texts.contains(&read.doc) => pending.push(Pending {
+                    doc: read.doc,
+                    name: name(&read.path),
+                    source,
+                    components: read.parsed.components.clone(),
+                    editable: read.editable.is_editable(),
+                }),
+                Some(_) => {}
+                None => without.push(read.doc),
+            }
+        }
+        for (new, id) in self.added.iter_mut().zip(ids) {
+            if let Some(source) = new.source.take() {
+                pending.push(Pending {
+                    doc: *id,
+                    name: name(&new.path),
+                    source,
+                    components: new.parsed.components.clone(),
+                    editable: new.editable.is_editable(),
+                });
+            }
+        }
+        (pending, without)
+    }
+}
+
+impl Attempt {
+    /// The external change of the attempt on `snapshot`: diffs computed here, on the writer thread (the last
+    /// attempt, so that commands wait and it cannot be stale).
+    pub(crate) fn on(mut self, snapshot: &Snapshot) -> ExternalChange {
+        let reloaded = std::mem::take(&mut self.read)
+            .into_iter()
+            .filter_map(|(doc, parsed, pending)| {
+                let version = snapshot.document(doc)?.clone();
+                Some(Reloaded::new(version, parsed, pending))
+            })
+            .collect();
+        self.change(reloaded)
+    }
+
+    /// The external change of the attempt on `snapshot`, its diffs computed as children of `group`.
+    pub(crate) fn diffed(
+        self,
+        snapshot: &Snapshot,
+        group: &TaskGroup,
+    ) -> Result<ExternalChange, ApiError> {
+        let handles: Vec<_> = self
+            .read
+            .iter()
+            .filter_map(|(doc, parsed, pending)| {
+                let version = snapshot.document(*doc)?.clone();
+                let name = crate::names::file_label(&version);
+                let weight = u64::try_from(parsed.components.len())
+                    .unwrap_or(u64::MAX)
+                    .max(1);
+                let (parsed, pending) = (parsed.clone(), *pending);
+                Some(group.submit(
+                    Work {
+                        title: format!("Compare {name}"),
+                        kind: TaskKind::Load,
+                        work: Box::new(move || Reloaded::new(version, parsed, pending)),
+                    },
+                    weight,
+                ))
+            })
+            .collect();
+        let mut reloaded = Vec::with_capacity(handles.len());
+        for handle in handles {
+            reloaded.push(crate::task::taken(&handle).map_err(|err| match err {
+                ApiError::TaskFailed(message) => ApiError::Reload(message),
+                err => err,
+            })?);
+        }
+        Ok(self.change(reloaded))
+    }
+
+    fn change(self, reloaded: Vec<Reloaded>) -> ExternalChange {
+        ExternalChange {
+            reloaded,
+            added: self.added,
+            removed: self.removed,
+            moved: self.moved,
+            unsaved: self.unsaved,
+        }
+    }
+
+    /// Leaves out the documents `docs`: they have unsaved changes.
+    pub(crate) fn without(mut self, docs: &BTreeSet<DocId>) -> Attempt {
+        self.read.retain(|(doc, ..)| !docs.contains(doc));
+        self.removed.retain(|doc| !docs.contains(doc));
+        self
+    }
+
+    /// The documents the attempt reads again or removes.
+    pub(crate) fn touched(&self) -> impl Iterator<Item = DocId> + '_ {
+        self.read
+            .iter()
+            .map(|(doc, ..)| *doc)
+            .chain(self.removed.iter().copied())
+    }
+}
+
+/// Work done as a task of a group: comparing a file read again, saving a document.
+pub(crate) struct Work<T> {
+    pub(crate) title: String,
+    pub(crate) kind: TaskKind,
+    pub(crate) work: Box<dyn FnOnce() -> T + Send>,
+}
+
+impl<T: Send + 'static> Task for Work<T> {
+    type Output = Mutex<Option<T>>;
+
+    fn title(&self) -> String {
+        self.title.clone()
+    }
+
+    fn kind(&self) -> TaskKind {
+        self.kind
+    }
+
+    fn run(self: Box<Self>, ctx: &TaskCtx<Self::Output>) -> Result<Self::Output, TaskError> {
+        ctx.checkpoint()?;
+        ctx.indeterminate();
+        Ok(Mutex::new(Some((self.work)())))
+    }
+}

@@ -1,0 +1,157 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "grammars/*", "app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/mrnolte/noesis"
+publish = false
+
+[workspace.dependencies]
+# Internal crates. The allowed dependency edges are checked by
+# `crates/api/tests/architecture.rs`.
+model = { path = "crates/model" }
+syntax = { path = "crates/syntax" }
+commands = { path = "crates/commands" }
+tasks = { path = "crates/tasks" }
+resolver = { path = "crates/resolver" }
+analysis = { path = "crates/analysis" }
+settings = { path = "crates/settings" }
+# Atomic file replacement with an explicit policy; a base crate without internal dependencies.
+atomic-file = { path = "crates/atomic-file" }
+api = { path = "crates/api" }
+# The native open dialog, the only crate outside the grammars allowed to use `unsafe` (FFI); only `app` uses it.
+file-dialog = { path = "crates/file-dialog" }
+# Test helpers; dev-dependency only (checked by `crates/api/tests/architecture.rs`).
+testkit = { path = "crates/testkit" }
+# Vendored tree-sitter grammars (`grammars/*/UPSTREAM.md`); only `syntax` uses them. Never add the crates.io
+# release of the same grammar as well: both would export the same C symbol and the linker keeps one silently.
+tree-sitter-owl-fn = { path = "grammars/owl-fn" }
+tree-sitter-owl-ms = { path = "grammars/owl-ms" }
+tree-sitter-turtle = { path = "grammars/turtle" }
+
+# External crates.
+# Byte hashes for file changes and cache entries.
+blake3 = "1"
+camino = { version = "1", features = ["serde1"] }
+cargo_metadata = "0.23"
+# Horned-OWL fork with fixes not yet released upstream, pinned with its companion crates. Only `model` imports
+# its types.
+horned-owl = { git = "https://github.com/mrnolte/horned-owl", rev = "24afd6be83a46369b44a1ca3fafc5c0a746bc5c3", default-features = false }
+# `model::rdf` collects writer triples through `RdfFormatter`.
+horned-pretty-rdf = { git = "https://github.com/mrnolte/horned-owl", rev = "24afd6be83a46369b44a1ca3fafc5c0a746bc5c3" }
+# Expressivity and OWL 2 profiles (`model::language`).
+horned-profile = { git = "https://github.com/mrnolte/horned-owl", rev = "24afd6be83a46369b44a1ca3fafc5c0a746bc5c3" }
+# `RdfFormat` appears in Horned-OWL's API but is not re-exported; same major version as Horned-OWL uses.
+oxrdfio = "0.2"
+# Root-element namespaces (`syntax`); matches Horned-OWL's version.
+quick-xml = "=0.41.0"
+# Atomic save via temporary file and rename.
+tempfile = "3"
+# File identity (device and file index): whether two paths name the same place.
+same-file = "1"
+thiserror = "2"
+# Edit versioned project settings without losing comments or unrelated keys; matches Tauri's version.
+toml_edit = "0.25"
+# Web imports use rustls with `ring` and the system certificate store. Avoid aws-lc-rs's OpenSSL-licensed code
+# and bundled webpki-roots.
+ureq = { version = "3.4", default-features = false, features = ["rustls-no-provider", "platform-verifier", "gzip"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+# Native file watching with resolver-managed debouncing.
+notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
+# Per-user cache directory.
+dirs = "6"
+# Deleted files go to the system's trash and come back with undo (`api`): Windows and Linux; macOS through
+# `file-dialog`, as `trash` cannot restore there.
+trash = "5"
+# Command-line parsing for `noesis`.
+clap = { version = "4.6", features = ["derive"] }
+# Relative IRI resolution (`syntax`); matches oxrdf's version.
+oxiri = "0.2"
+# BCP 47 syntax validation, shared with the RDF readers.
+oxilangtag = "0.1"
+# Reference Turtle parser and its RDF terms for the tests of the span mapping (`syntax`, dev only).
+oxrdf = "0.3"
+# Reference RDF/XML parser for syntax tests; already used by Horned-OWL.
+oxrdfxml = "0.2"
+oxttl = "0.2"
+tracing = "0.1"
+# Daily app logs filtered through `NOESIS_LOG`; disable ANSI colour codes in files.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "std", "smallvec", "tracing-log"] }
+tracing-appender = "0.2"
+# Benchmarks without plots, HTML reports or rayon; retain `cargo bench` support.
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+insta = "1"
+proptest = "1"
+# Syntax trees; only `syntax` uses `tree-sitter`. The grammars need ABI 15 (tree-sitter >= 0.25).
+tree-sitter = "0.27"
+tree-sitter-language = "0.1"
+# Compiles the generated C parsers of the grammars.
+cc = "1.2"
+# Persistent maps and sets for snapshots; the maintained fork of `im`.
+imbl = "7"
+# Rope source storage: edits, undo, the dirty check and saving touch the changed part, not the whole text. Disable
+# default features so only LF ends a line, matching `syntax::Position`.
+ropey = { version = "1.6", default-features = false, features = ["simd"] }
+# Rust/TypeScript DTOs: the UI types are generated from the Rust ones. Pin specta release candidates exactly;
+# update them together.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+specta = { version = "=2.0.0-rc.25", features = ["derive", "camino"] }
+specta-typescript = "=0.0.12"
+tauri-specta = { version = "=2.0.0-rc.25", features = ["derive", "typescript"] }
+# Desktop shell; stay on Tauri 2.
+tauri = { version = "=2.12.4", features = ["specta"] }
+tauri-build = { version = "=2.7.3", features = [] }
+# Global allocator of the binaries (`app`, `cli`): the system allocator on Windows slows down parallel loading
+# by about a quarter. Libraries stay allocator-neutral.
+mimalloc = "0.1"
+# Live and peak heap bytes in the memory balance tests, around the allocator of the binaries.
+cap = { version = "0.1", features = ["stats"] }
+# Working set of the process in the memory balance tests: tree-sitter allocates with `malloc`,
+# past the counted allocator.
+memory-stats = "1"
+# Native dialogs (`file-dialog`): reuse Tauri's COM, AppKit and GTK 3 dependency versions.
+windows = "0.62"
+# The `implement` macro of `windows` names this crate directly.
+windows-core = "0.62"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std"] }
+gtk = "0.18"
+# Parse annotation Markdown in the core to share entity-reference segments.
+# Disable HTML output and the CLI binary.
+pulldown-cmark = { version = "0.13.6", default-features = false }
+# Line diffs of the file changes a quick fix previews. The features of `insta`, which uses it too, so that builds
+# with and without tests share one copy.
+similar = { version = "2.7", features = ["inline"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+ignore_without_reason = "deny"
+
+# Our oxrdfxml (RDF/XML parser, also used by Horned-OWL through oxrdfio) with fixes not yet released upstream.
+# oxrdf comes from the same commit, unchanged, so that there is one copy of its types.
+[patch.crates-io]
+oxrdfxml = { git = "https://github.com/mrnolte/oxigraph", rev = "b80a6f3fcaf6774125a27abce006c7803def208c" }
+oxrdf = { git = "https://github.com/mrnolte/oxigraph", rev = "b80a6f3fcaf6774125a27abce006c7803def208c" }
+
+# Backtraces keep line tables; dependencies have no debug info, to limit build size. Everything is optimised a little.
+# Unoptimised dependencies (Horned-OWL, tree-sitter) made the test suite about twice as slow (157-194 s against
+# 85-87 s), our own parsers and span mapping another 1.6 times (137 s against 83 s, the slowest test 46 s instead of
+# 30 s). A fresh build of the dependencies takes about 1.8 times as long, once; rebuilding after a change in `syntax`
+# is not slower.
+[profile.dev]
+debug = "line-tables-only"
+opt-level = 1
+
+[profile.dev.package."*"]
+debug = false

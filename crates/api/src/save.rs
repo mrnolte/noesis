@@ -1,0 +1,309 @@
+//! Save and merge reports, own-write tracking and automatic-save policy.
+//! [`Core::save`](crate::Core::save) coordinates preparation, disk writes and writer acknowledgement.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use camino::{Utf8Path, Utf8PathBuf};
+use commands::save::SaveError;
+use model::{ContentHash, DocId};
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use crate::dto::{DocIdDto, RevisionDto};
+use crate::error::ApiError;
+
+/// Confirmations for saving, as the UI gives them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveRequest {
+    /// The user agreed that documents without format-preserving output are rewritten; the core remembers
+    /// it for each of them for the session.
+    pub allow_rewrite: bool,
+}
+
+/// What saving did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct SaveReport {
+    /// The revision after it.
+    pub revision: RevisionDto,
+    /// The documents written to their files.
+    pub saved: Vec<DocIdDto>,
+    /// The documents that were not saved, each with the reason.
+    pub failed: Vec<SaveErrorDto>,
+}
+
+/// Why a document was not saved, as the UI gets it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct SaveErrorDto {
+    /// The document.
+    pub doc: DocIdDto,
+    /// Its file.
+    pub path: String,
+    /// What kind of error.
+    pub code: SaveErrorCode,
+    /// What went wrong, in one sentence.
+    pub message: String,
+}
+
+/// The kind of a [`SaveErrorDto`]: what the UI does about it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+pub enum SaveErrorCode {
+    /// The file changed since it was read or written: the user is asked.
+    ExternallyChanged,
+    /// The file vanished since it was read or written: the user is asked.
+    ExternallyDeleted,
+    /// Saving rewrites the file in a new layout: the UI asks once.
+    RewriteNeedsConfirmation,
+    /// The file is not UTF-8.
+    UnsupportedEncoding,
+    /// The document is read-only.
+    ReadOnly,
+    /// Horned-OWL cannot write the document.
+    Serialize,
+    /// A malformed component that the format cannot keep; the message names it.
+    NotWritable,
+    /// Reading or writing the file failed, or the document could not be prepared.
+    Io,
+}
+
+impl SaveErrorDto {
+    pub(crate) fn new(doc: DocId, path: &Utf8Path, error: &SaveError) -> SaveErrorDto {
+        let code = match error {
+            SaveError::ExternallyChanged { .. } => SaveErrorCode::ExternallyChanged,
+            SaveError::ExternallyDeleted { .. } => SaveErrorCode::ExternallyDeleted,
+            SaveError::RewriteNeedsConfirmation { .. } => SaveErrorCode::RewriteNeedsConfirmation,
+            SaveError::UnsupportedEncoding { .. } => SaveErrorCode::UnsupportedEncoding,
+            SaveError::ReadOnly(_) => SaveErrorCode::ReadOnly,
+            SaveError::Serialize(model::SerializeError::NotWritable { .. })
+            | SaveError::NotWritable(_)
+            | SaveError::MissingDeclarations(_) => SaveErrorCode::NotWritable,
+            SaveError::Serialize(_) => SaveErrorCode::Serialize,
+            SaveError::UnknownDocument(_) | SaveError::Io { .. } => SaveErrorCode::Io,
+        };
+        SaveErrorDto {
+            doc: doc.into(),
+            path: path.to_string(),
+            code,
+            message: error.to_string(),
+        }
+    }
+
+    /// A document that could not be saved for a reason outside [`SaveError`], e.g. its source text failed.
+    pub(crate) fn other(doc: DocId, path: &Utf8Path, error: &ApiError) -> SaveErrorDto {
+        SaveErrorDto {
+            doc: doc.into(),
+            path: path.to_string(),
+            code: SaveErrorCode::Io,
+            message: error.to_string(),
+        }
+    }
+}
+
+/// What merging files changed on disk did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct MergeReport {
+    /// The revision after it.
+    pub revision: RevisionDto,
+    /// The documents merged, each with the number of changes where it was kept against its file.
+    pub merged: Vec<MergedDocument>,
+}
+
+/// One merged document.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct MergedDocument {
+    /// The document.
+    pub doc: DocIdDto,
+    /// The changes of the file that the document's own changes overrode.
+    pub conflicts: u32,
+}
+
+/// When the core saves by itself; the default is [`AutoSave::OnFocusLoss`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "mode")]
+pub enum AutoSave {
+    /// Never.
+    Off,
+    /// When the window loses the focus ([`Core::focus_lost`](crate::Core::focus_lost)).
+    #[default]
+    OnFocusLoss,
+    /// When the model has not changed for this many seconds.
+    AfterIdle {
+        /// The quiet time.
+        seconds: u32,
+    },
+}
+
+impl AutoSave {
+    /// The quiet time after which it saves, for [`AutoSave::AfterIdle`].
+    pub(crate) fn idle(self) -> Option<Duration> {
+        match self {
+            AutoSave::AfterIdle { seconds } => Some(Duration::from_secs(u64::from(seconds))),
+            AutoSave::Off | AutoSave::OnFocusLoss => None,
+        }
+    }
+}
+
+/// The writes of the core in progress, by file: from before the bytes are written until the writer knows
+/// the new file state. A reload that reads such bytes in between is the core's own write, not a change by someone
+/// else.
+#[derive(Default)]
+pub(crate) struct OwnWrites(Mutex<HashMap<Utf8PathBuf, Vec<ContentHash>>>);
+
+impl OwnWrites {
+    fn lock(&self) -> MutexGuard<'_, HashMap<Utf8PathBuf, Vec<ContentHash>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn insert(&self, path: &Utf8Path, hash: ContentHash) {
+        self.lock().entry(path.to_owned()).or_default().push(hash);
+    }
+
+    pub(crate) fn remove(&self, path: &Utf8Path, hash: ContentHash) {
+        let mut writes = self.lock();
+        if let Some(hashes) = writes.get_mut(path) {
+            if let Some(i) = hashes.iter().position(|h| *h == hash) {
+                hashes.swap_remove(i);
+            }
+            if hashes.is_empty() {
+                writes.remove(path);
+            }
+        }
+    }
+
+    /// Whether the core is writing `bytes` to `path`.
+    pub(crate) fn contains(&self, path: &Utf8Path, bytes: &[u8]) -> bool {
+        let writes = self.lock();
+        writes
+            .get(path)
+            .is_some_and(|hashes| hashes.contains(&ContentHash::of(bytes)))
+    }
+
+    pub(crate) fn paths(&self) -> BTreeSet<Utf8PathBuf> {
+        self.lock().keys().cloned().collect()
+    }
+}
+
+/// What the user decided about documents, for the session.
+#[derive(Default)]
+pub(crate) struct Choices {
+    /// Documents that may be rewritten in a new layout.
+    pub(crate) rewrite: BTreeSet<DocId>,
+    /// Documents whose files the next save overwrites although they changed on disk („Keep Mine“), with
+    /// the hash of the file the user saw (`None`: it was gone). A file that changed again is not overwritten.
+    pub(crate) overwrite: BTreeMap<DocId, Option<ContentHash>>,
+}
+
+/// Keeps saving from recording its writes while it lives: for tests of what happens in between.
+#[cfg(any(test, feature = "test-hooks"))]
+pub struct SaveHold(std::sync::Arc<Hold>);
+
+#[cfg(any(test, feature = "test-hooks"))]
+impl Drop for SaveHold {
+    fn drop(&mut self) {
+        let mut holds = self.0.count.lock().unwrap_or_else(PoisonError::into_inner);
+        *holds -= 1;
+        self.0.changed.notify_all();
+    }
+}
+
+/// The holds on saving.
+#[derive(Default)]
+pub(crate) struct Hold {
+    count: Mutex<usize>,
+    changed: Condvar,
+}
+
+impl Hold {
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub(crate) fn hold(self: &std::sync::Arc<Self>) -> SaveHold {
+        *self.count.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        SaveHold(std::sync::Arc::clone(self))
+    }
+
+    /// Waits until no hold is left.
+    pub(crate) fn pass(&self) {
+        let mut count = self.count.lock().unwrap_or_else(PoisonError::into_inner);
+        while *count > 0 {
+            count = self
+                .changed
+                .wait(count)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use model::{Encoding, Format};
+
+    use super::*;
+
+    #[test]
+    fn save_error_dto_codes() {
+        // The message of `NotWritable` names the component (checked below with every other case).
+        let not_writable = "EquivalentClasses(:A) cannot be saved as Functional Syntax";
+        let doc = DocId::from_raw(1);
+        let path = Utf8PathBuf::from("o.ttl");
+        let cases = [
+            (
+                SaveError::ExternallyChanged { path: path.clone() },
+                SaveErrorCode::ExternallyChanged,
+            ),
+            (
+                SaveError::ExternallyDeleted { path: path.clone() },
+                SaveErrorCode::ExternallyDeleted,
+            ),
+            (
+                SaveError::RewriteNeedsConfirmation {
+                    doc,
+                    format: Format::Functional,
+                },
+                SaveErrorCode::RewriteNeedsConfirmation,
+            ),
+            (
+                SaveError::UnsupportedEncoding {
+                    doc,
+                    encoding: Encoding::Utf16Le,
+                },
+                SaveErrorCode::UnsupportedEncoding,
+            ),
+            (
+                SaveError::Io {
+                    path: path.clone(),
+                    source: io::Error::other("disk full"),
+                },
+                SaveErrorCode::Io,
+            ),
+            (
+                SaveError::Serialize(model::SerializeError::NotWritable {
+                    format: Format::Functional,
+                    component: "EquivalentClasses(:A)".to_owned(),
+                    reason: model::wellformed::Malformed::TooFewOperands {
+                        construct: "EquivalentClasses",
+                        min: 2,
+                        found: 1,
+                    },
+                }),
+                SaveErrorCode::NotWritable,
+            ),
+            (
+                SaveError::Serialize(model::SerializeError::NoWriter(Format::Turtle)),
+                SaveErrorCode::Serialize,
+            ),
+        ];
+        for (error, code) in cases {
+            let dto = SaveErrorDto::new(doc, &path, &error);
+            assert_eq!(dto.code, code, "{error}");
+            assert_eq!(dto.doc, doc.into());
+            assert_eq!(dto.path, "o.ttl");
+            assert_eq!(dto.message, error.to_string());
+            if code == SaveErrorCode::NotWritable {
+                assert!(dto.message.starts_with(not_writable), "{}", dto.message);
+            }
+        }
+    }
+}

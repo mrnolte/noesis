@@ -1,0 +1,9 @@
+---
+source: crates/syntax/tests/spans.rs
+expression: "describe(&tree, &comps)"
+---
+ComponentKind::OntologyAnnotation: block 1 [16:9-16:104]
+ComponentKind::OntologyID: block 1 [14:6-14:18]
+ComponentKind::DeclareClass: block 2 [29:6-29:15]
+ComponentKind::SubClassOf: block 2 [30:9-30:48]
+ComponentKind::DeclareClass: block 3 [35:6-35:15]

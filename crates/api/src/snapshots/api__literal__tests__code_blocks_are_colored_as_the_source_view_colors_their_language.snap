@@ -1,0 +1,63 @@
+---
+source: crates/api/src/literal.rs
+expression: colored(value)
+---
+```omn
+  keyword Class:
+  variable Pizza
+  keyword SubClassOf:
+  variable hasTopping
+  operator some
+  variable Cheese
+```ttl
+  constant :Pizza
+  namespace :
+  constant Pizza
+  keyword a
+  type owl:Class
+  namespace owl:
+  constant Class
+  punctuation.delimiter .
+```owl
+  variable hasTopping
+  operator some
+  variable Käse
+```owl
+  constant :Pizza
+  namespace :
+  constant Pizza
+  variable.other.member rdfs:subClassOf
+  namespace rdfs:
+  constant subClassOf
+  namespace :
+  constant Food
+  punctuation.delimiter .
+```ofn
+  keyword SubClassOf
+  punctuation.bracket (
+  variable :Pizza
+  operator ObjectSomeValuesFrom
+  punctuation.bracket (
+  variable :hasTopping
+  variable :Cheese
+  punctuation.bracket )
+  punctuation.bracket )
+```owx
+  punctuation.bracket <
+  tag SubClassOf
+  punctuation.bracket >
+  punctuation.bracket <
+  tag Class
+  attribute IRI
+  punctuation.delimiter =
+  string.special.url "#Pizza"
+  punctuation.bracket />
+  punctuation.bracket <
+  tag Class
+  attribute IRI
+  punctuation.delimiter =
+  string.special.url "#Food"
+  punctuation.bracket />
+  punctuation.bracket </
+  tag SubClassOf
+  punctuation.bracket >

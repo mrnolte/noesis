@@ -1,0 +1,70 @@
+//! The log file of the app: after opening acme-mfg and one transaction, the spans of the
+//! core are in the file. The subscriber is set for this thread only (`with_default`), not for the process.
+
+use std::fs;
+use std::path::Path;
+
+use api::dto::{CommandDto, RevisionDto, TransactionDto};
+use api::{Core, OpenOptions, Origin};
+use camino::Utf8PathBuf;
+
+/// The text of all log files in `dir`.
+fn logged(dir: &Path) -> String {
+    let mut text = String::new();
+    for entry in fs::read_dir(dir).unwrap_or_else(|e| panic!("{e}")) {
+        let path = entry.unwrap_or_else(|e| panic!("{e}")).path();
+        text.push_str(&fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}")));
+    }
+    text
+}
+
+#[test]
+fn log_file_has_core_spans() {
+    let logs = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let cache = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap_or_else(|| panic!("no workspace"));
+    let project = Utf8PathBuf::from_path_buf(root.join("corpus").join("acme-mfg"))
+        .unwrap_or_else(|p| panic!("not UTF-8: {}", p.display()));
+    let cache = Utf8PathBuf::from_path_buf(cache.path().join("cache"))
+        .unwrap_or_else(|p| panic!("not UTF-8: {}", p.display()));
+    let (filter, _) = app::log::filter(None);
+    let subscriber =
+        app::log::subscriber(logs.path(), filter, false).unwrap_or_else(|e| panic!("{e}"));
+    tracing::subscriber::with_default(subscriber, || {
+        let core = Core::new().unwrap_or_else(|e| panic!("core: {e}"));
+        let info = core
+            .open_project(
+                &project,
+                &OpenOptions {
+                    offline: true,
+                    cache: Some(cache),
+                    ..OpenOptions::default()
+                },
+            )
+            .unwrap_or_else(|e| panic!("{project}: {e}"));
+        let doc = info
+            .documents
+            .iter()
+            .find(|d| matches!(d.origin, Origin::Project) && d.path.extension() == Some("ttl"))
+            .unwrap_or_else(|| panic!("no Turtle file in the project: {:?}", info.documents));
+        let revision: RevisionDto = core.snapshots().latest().revision().into();
+        let applied = core
+            .execute(TransactionDto {
+                label: "marker prefix".to_owned(),
+                expected: revision,
+                commands: vec![CommandDto::SetPrefix {
+                    doc: doc.id.into(),
+                    prefix: "marker".to_owned(),
+                    namespace: "http://example.org/marker#".to_owned(),
+                }],
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(applied.effect);
+    });
+    let text = logged(logs.path());
+    assert!(text.contains("execute{label=marker prefix}"), "{text}");
+    assert!(text.contains(":writer:"), "{text}");
+    assert!(text.contains("time.busy="), "{text}");
+}

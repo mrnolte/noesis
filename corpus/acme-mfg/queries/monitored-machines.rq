@@ -1,0 +1,15 @@
+# Machines that carry at least one temperature sensor, with their hall.
+PREFIX : <https://w3id.org/acme/mfg#>
+PREFIX bfo: <http://purl.obolibrary.org/obo/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+
+SELECT ?machine ?label ?hall
+WHERE {
+    ?machine a/rdfs:subClassOf* :Machine ;
+             :hasComponent|bfo:BFO_0000178 ?sensor ;
+             rdfs:label ?label .
+    ?sensor a :Sensor .
+    OPTIONAL { ?machine :locatedIn ?hall }
+    FILTER (lang(?label) = "en")
+}
+ORDER BY ?label

@@ -1,0 +1,26 @@
+[package]
+name = "analysis"
+description = "Query engine, indexes, usages, diagnostics, quick fixes, profile and spelling checks."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+model.workspace = true
+
+[dev-dependencies]
+camino.workspace = true
+proptest.workspace = true
+criterion.workspace = true
+testkit.workspace = true
+mimalloc.workspace = true
+
+[[bench]]
+name = "incremental"
+harness = false

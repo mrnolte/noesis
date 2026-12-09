@@ -1,0 +1,445 @@
+//! Architecture rules of the workspace (layering of the crates, owners of Horned-OWL and tree-sitter, `unsafe`),
+//! checked against the real dependency graph reported by `cargo metadata`.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use cargo_metadata::{DependencyKind, Metadata, MetadataCommand};
+
+/// Allowed direct dependencies between workspace crates (normal and build dependencies).
+const ALLOWED: &[(&str, &[&str])] = &[
+    ("model", &[]),
+    // Atomic file replacement; a base crate.
+    ("atomic-file", &[]),
+    (
+        "syntax",
+        &[
+            "model",
+            "tree-sitter-owl-fn",
+            "tree-sitter-owl-ms",
+            "tree-sitter-turtle",
+        ],
+    ),
+    ("commands", &["atomic-file", "model", "syntax"]),
+    ("tasks", &[]),
+    ("resolver", &["atomic-file", "model", "syntax", "tasks"]),
+    ("analysis", &["model", "tasks"]),
+    ("reasoner", &["model", "tasks"]),
+    ("search", &["analysis"]),
+    ("vcs", &["model"]),
+    ("settings", &["atomic-file"]),
+    (
+        "plugin-host",
+        &[
+            "atomic-file",
+            "model",
+            "syntax",
+            "commands",
+            "tasks",
+            "resolver",
+            "analysis",
+            "reasoner",
+            "search",
+            "vcs",
+            "settings",
+        ],
+    ),
+    (
+        "api",
+        &[
+            "atomic-file",
+            "model",
+            "syntax",
+            "commands",
+            "tasks",
+            "resolver",
+            "analysis",
+            "reasoner",
+            "search",
+            "vcs",
+            "settings",
+            "plugin-host",
+        ],
+    ),
+    ("cli", &["api"]),
+    ("app", &["api", "file-dialog"]),
+    // The native open dialog with approved FFI.
+    ("file-dialog", &[]),
+    ("testkit", &[]),
+    // Vendored tree-sitter grammars (`grammars/`).
+    ("tree-sitter-owl-fn", &[]),
+    ("tree-sitter-owl-ms", &[]),
+    ("tree-sitter-turtle", &[]),
+];
+
+/// The only crate that may depend on Horned-OWL directly.
+const HORNED_OWL_OWNER: &str = "model";
+
+/// The only crate that may depend on tree-sitter and the grammars directly.
+const TREE_SITTER_OWNER: &str = "syntax";
+
+/// The vendored grammars; they bind the C parser through `tree-sitter-language` and are exempt.
+const GRAMMARS: &[&str] = &[
+    "tree-sitter-owl-fn",
+    "tree-sitter-owl-ms",
+    "tree-sitter-turtle",
+];
+
+/// The crates that may leave out the workspace lints, which forbid `unsafe`: approved FFI only.
+const UNSAFE_APPROVED: &[&str] = &[
+    "tree-sitter-owl-fn",
+    "tree-sitter-owl-ms",
+    "tree-sitter-turtle",
+    "file-dialog",
+];
+
+/// Test helpers; any crate may use them, but only as a dev-dependency.
+const DEV_ONLY: &str = "testkit";
+
+fn metadata() -> Result<Metadata, cargo_metadata::Error> {
+    MetadataCommand::new()
+        .manifest_path(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml"))
+        .no_deps()
+        .exec()
+}
+
+/// Direct normal and build dependencies of each workspace crate, by package name.
+fn direct_dependencies(metadata: &Metadata) -> BTreeMap<String, BTreeSet<String>> {
+    metadata
+        .workspace_packages()
+        .into_iter()
+        .map(|package| {
+            let deps = package
+                .dependencies
+                .iter()
+                .filter(|dep| dep.kind != DependencyKind::Development)
+                .map(|dep| dep.name.clone())
+                .collect();
+            (package.name.to_string(), deps)
+        })
+        .collect()
+}
+
+/// Crates the layering provides for that do not exist yet; each is created with the package that fills it, and its
+/// rule applies from then on.
+const PLANNED: &[&str] = &["reasoner", "search", "vcs", "plugin-host"];
+
+/// What does not match between the rules and the crates of the workspace: crates without a rule, rules for crates
+/// that neither exist nor are planned, planned crates without a rule, and planned crates that exist already.
+fn rule_mismatches(rules: &[&str], crates: &BTreeSet<&str>, planned: &[&str]) -> Vec<String> {
+    let mut mismatches = Vec::new();
+    for name in crates {
+        if !rules.contains(name) {
+            mismatches.push(format!("crate without dependency rule: {name}"));
+        }
+        if planned.contains(name) {
+            mismatches.push(format!(
+                "planned crate exists, drop it from the plan: {name}"
+            ));
+        }
+    }
+    for name in rules {
+        if !crates.contains(name) && !planned.contains(name) {
+            mismatches.push(format!(
+                "rule for a crate that neither exists nor is planned: {name}"
+            ));
+        }
+    }
+    for name in planned {
+        if !rules.contains(name) {
+            mismatches.push(format!("planned crate without dependency rule: {name}"));
+        }
+    }
+    mismatches
+}
+
+#[test]
+fn arch_every_crate_has_a_dependency_rule() {
+    let rules: Vec<&str> = ALLOWED.iter().map(|(name, _)| *name).collect();
+    let actual = direct_dependencies(&metadata().expect("cargo metadata runs"));
+    let crates: BTreeSet<&str> = actual.keys().map(String::as_str).collect();
+    let mismatches = rule_mismatches(&rules, &crates, PLANNED);
+    assert!(mismatches.is_empty(), "{mismatches:#?}");
+}
+
+#[test]
+fn arch_planned_crates_have_rules_but_no_crate() {
+    let crates = BTreeSet::from(["model", "api"]);
+    assert!(rule_mismatches(&["model", "api", "vcs"], &crates, &["vcs"]).is_empty());
+    assert_eq!(
+        rule_mismatches(&["model", "api", "vcs"], &crates, &[]),
+        ["rule for a crate that neither exists nor is planned: vcs"]
+    );
+    assert_eq!(
+        rule_mismatches(&["model", "api"], &crates, &["vcs"]),
+        ["planned crate without dependency rule: vcs"]
+    );
+    assert_eq!(
+        rule_mismatches(&["model", "api"], &crates, &["api"]),
+        ["planned crate exists, drop it from the plan: api"]
+    );
+    assert_eq!(
+        rule_mismatches(&["model"], &crates, &[]),
+        ["crate without dependency rule: api"]
+    );
+}
+
+#[test]
+fn arch_crate_dependencies_follow_layering() {
+    let actual = direct_dependencies(&metadata().expect("cargo metadata runs"));
+    let workspace: BTreeSet<&str> = actual.keys().map(String::as_str).collect();
+    let mut violations = Vec::new();
+    for (name, allowed) in ALLOWED {
+        let Some(deps) = actual.get(*name) else {
+            continue;
+        };
+        for dep in deps {
+            if workspace.contains(dep.as_str()) && !allowed.contains(&dep.as_str()) {
+                violations.push(format!("{name} -> {dep}"));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "forbidden dependencies: {violations:?}"
+    );
+}
+
+#[test]
+fn arch_only_model_depends_on_horned_owl() {
+    let actual = direct_dependencies(&metadata().expect("cargo metadata runs"));
+    let offenders: Vec<&String> = actual
+        .iter()
+        .filter(|(name, deps)| {
+            name.as_str() != HORNED_OWL_OWNER && deps.iter().any(|dep| dep.starts_with("horned-"))
+        })
+        .map(|(name, _)| name)
+        .collect();
+    assert!(
+        offenders.is_empty(),
+        "only `{HORNED_OWL_OWNER}` may depend on horned-owl and its helper crates: {offenders:?}"
+    );
+}
+
+#[test]
+fn arch_only_syntax_depends_on_tree_sitter() {
+    let actual = direct_dependencies(&metadata().expect("cargo metadata runs"));
+    let offenders: Vec<String> = actual
+        .iter()
+        .filter(|(name, _)| {
+            name.as_str() != TREE_SITTER_OWNER && !GRAMMARS.contains(&name.as_str())
+        })
+        .flat_map(|(name, deps)| {
+            deps.iter()
+                .filter(|dep| dep.as_str() == "tree-sitter" || dep.starts_with("tree-sitter-"))
+                .map(move |dep| format!("{name} -> {dep}"))
+        })
+        .collect();
+    assert!(
+        offenders.is_empty(),
+        "only `{TREE_SITTER_OWNER}` may depend on tree-sitter and the grammars: {offenders:?}"
+    );
+}
+
+#[test]
+fn arch_testkit_is_dev_dependency_only() {
+    let actual = direct_dependencies(&metadata().expect("cargo metadata runs"));
+    let offenders: Vec<&String> = actual
+        .iter()
+        .filter(|(_, deps)| deps.contains(DEV_ONLY))
+        .map(|(name, _)| name)
+        .collect();
+    assert!(
+        offenders.is_empty(),
+        "`{DEV_ONLY}` may only be a dev-dependency: {offenders:?}"
+    );
+}
+
+/// The line of a crate root that rebuilds it when another checkout built into the same `target/`.
+const CRATE_MARKER: &str = "const _: &str = env!(\"NOESIS_CHECKOUT\");";
+
+/// The line of a build script that reruns it when another checkout built into the same `target/`.
+const SCRIPT_MARKER: &str = "println!(\"cargo:rerun-if-env-changed=NOESIS_CHECKOUT\");";
+
+/// Every crate except the vendored grammars reads the checkout marker in its library, or in each binary if it has
+/// no library (binaries and tests rebuild with the library they link), and in its build script, whose output is
+/// not rebuilt with the crate. The grammars stay as upstream wrote them; a worktree that changes them is not caught.
+#[test]
+fn arch_every_crate_reads_the_checkout_marker() {
+    let metadata = metadata().expect("cargo metadata runs");
+    let mut offenders = Vec::new();
+    for package in metadata.workspace_packages() {
+        if GRAMMARS.contains(&package.name.as_str()) {
+            continue;
+        }
+        let libs: Vec<_> = package.targets.iter().filter(|t| t.is_lib()).collect();
+        let roots = if libs.is_empty() {
+            package.targets.iter().filter(|t| t.is_bin()).collect()
+        } else {
+            libs
+        };
+        let scripts = package.targets.iter().filter(|t| t.is_custom_build());
+        let checks = roots
+            .into_iter()
+            .map(|t| (t, CRATE_MARKER))
+            .chain(scripts.map(|t| (t, SCRIPT_MARKER)));
+        for (target, marker) in checks {
+            let source = std::fs::read_to_string(&target.src_path).expect("source reads");
+            if !source.lines().any(|line| line.trim() == marker) {
+                offenders.push(format!("{} lacks `{marker}`", target.src_path));
+            }
+        }
+    }
+    assert!(offenders.is_empty(), "{offenders:#?}");
+}
+
+/// Whether a manifest inherits the workspace lints: the key `lints.workspace` is `true`, however the TOML writes it.
+/// A manifest that does not parse inherits nothing.
+fn inherits_workspace_lints(manifest: &str) -> bool {
+    manifest
+        .parse::<toml_edit::DocumentMut>()
+        .ok()
+        .and_then(|doc| doc.get("lints")?.get("workspace")?.as_bool())
+        .unwrap_or(false)
+}
+
+const PACKAGE: &str = "[package]\nname = \"victim\"\nversion = \"0.0.0\"\nedition = \"2024\"\n";
+
+#[test]
+fn lint_inheritance_with_a_comment_after_the_table_counts() {
+    let manifest = format!("{PACKAGE}[lints] # valid TOML comment\nworkspace = true\n");
+    assert!(inherits_workspace_lints(&manifest));
+}
+
+#[test]
+fn lint_inheritance_written_inside_a_string_does_not_count() {
+    let manifest = format!("{PACKAGE}description = \"\"\"\n[lints]\nworkspace = true\n\"\"\"\n");
+    assert!(!inherits_workspace_lints(&manifest));
+}
+
+#[test]
+fn lint_inheritance_set_to_false_does_not_count() {
+    let manifest = format!("{PACKAGE}[lints]\nworkspace = false\n");
+    assert!(!inherits_workspace_lints(&manifest));
+}
+
+#[test]
+fn lint_inheritance_as_dotted_key_counts() {
+    let manifest = format!("lints.workspace = true\n{PACKAGE}");
+    assert!(inherits_workspace_lints(&manifest));
+}
+
+#[test]
+fn arch_unsafe_only_in_approved_crates() {
+    let metadata = metadata().expect("cargo metadata runs");
+    let offenders: Vec<String> = metadata
+        .workspace_packages()
+        .into_iter()
+        .filter(|package| !UNSAFE_APPROVED.contains(&package.name.as_str()))
+        .filter(|package| {
+            let manifest = std::fs::read_to_string(&package.manifest_path).expect("manifest reads");
+            !inherits_workspace_lints(&manifest)
+        })
+        .map(|package| package.name.to_string())
+        .collect();
+    assert!(
+        offenders.is_empty(),
+        "crates without the workspace lints (which forbid `unsafe`): {offenders:?}"
+    );
+}
+
+/// The namespaces of the RDF, RDFS, OWL and XSD vocabularies.
+const VOCABULARY_NAMESPACES: [&str; 4] = [
+    "http://www.w3.org/2002/07/owl#",
+    "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+    "http://www.w3.org/2000/01/rdf-schema#",
+    "http://www.w3.org/2001/XMLSchema#",
+];
+
+/// The one source file that spells the vocabulary namespaces out.
+const VOCABULARY: &str = "crates/model/src/vocab.rs";
+
+/// The lines (from 1) of `source` that spell a vocabulary namespace out in code: comments do not count, nor does
+/// the test module of a file (`#[cfg(test)]` before an inline `mod … {`, with any visibility) up to its end.
+fn spelled_namespaces(source: &str) -> Vec<usize> {
+    let lines: Vec<&str> = source.lines().collect();
+    let inline_module = |line: &str| {
+        let line = line.trim();
+        let line = match line.strip_prefix("pub") {
+            Some(rest) if rest.starts_with('(') => rest
+                .split_once(')')
+                .map_or(line, |(_, after)| after.trim_start()),
+            Some(rest) if rest.starts_with(' ') => rest.trim_start(),
+            _ => line,
+        };
+        line.starts_with("mod ") && line.contains('{')
+    };
+    let tests = lines
+        .windows(2)
+        .position(|pair| pair[0].trim() == "#[cfg(test)]" && inline_module(pair[1]))
+        .unwrap_or(lines.len());
+    lines[..tests]
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| !line.trim_start().starts_with("//"))
+        .filter(|(_, line)| VOCABULARY_NAMESPACES.iter().any(|ns| line.contains(ns)))
+        .map(|(i, _)| i + 1)
+        .collect()
+}
+
+/// The `.rs` files below `dir`, recursively.
+fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            rust_files(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+#[test]
+fn namespace_spelling_counts_code_outside_the_test_module_only() {
+    let owl = VOCABULARY_NAMESPACES[0];
+    let source = format!(
+        "// see {owl}Thing\nconst A: &str = \"{owl}Thing\";\n/// {owl}\n#[cfg(test)]\nfn f() {{}}\nconst C: &str = \"{owl}\";\n#[cfg(test)]\nmod helpers;\nconst D: &str = \"{owl}\";\n#[cfg(test)]\npub(crate) mod tests {{\n    const B: &str = \"{owl}\";\n}}\n"
+    );
+    assert_eq!(spelled_namespaces(&source), [2, 6, 9]);
+}
+
+/// The vocabulary namespaces are spelled out only in `model::vocab`; everything else (other than tests and the test
+/// helpers) names the vocabulary through it.
+#[test]
+fn namespace_iris_are_spelled_only_in_vocab() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = Vec::new();
+    rust_files(&root.join("app/src"), &mut files);
+    for entry in std::fs::read_dir(root.join("crates"))
+        .expect("crates folder reads")
+        .flatten()
+    {
+        if entry.file_name() != "testkit" {
+            rust_files(&entry.path().join("src"), &mut files);
+        }
+    }
+    let mut offenders = Vec::new();
+    for file in files {
+        let shown = file
+            .strip_prefix(&root)
+            .unwrap_or(&file)
+            .to_string_lossy()
+            .replace('\\', "/");
+        // Test modules in files of their own: `core/tests.rs`, `foo_tests.rs`.
+        if shown == VOCABULARY || shown.ends_with("_tests.rs") || shown.ends_with("/tests.rs") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&file).expect("source reads");
+        for line in spelled_namespaces(&source) {
+            offenders.push(format!("{shown}:{line}"));
+        }
+    }
+    assert!(offenders.is_empty(), "{offenders:#?}");
+}

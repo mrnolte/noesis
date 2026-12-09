@@ -1,0 +1,15 @@
+# Expressivity and OWL 2 profiles of acme-mfg as Noesis opens it offline: time, PROV-O and acme-qa stay
+# unresolved, so each closure is mfg.ttl (and mfg-de.ttl) with BFO 2020 from imports/.
+# Reference: the OWL API through ../horned-owl (fork) dev/profile-reference, the name from 4.2.8 (classic names, as in
+# Protégé), the profiles from 5.5.1; documents alone (Scope: document) or the closure with each import mapped to the
+# file above (Scope: closure, `--closure`). The profiles of a document alone are not compared: Noesis counts the
+# declarations of its imports, the OWL API does not.
+# Where Noesis names differently on purpose, the expected value is Noesis' and the OWL API's
+# follows in the last column: disjointness of named classes is atomic negation, not C.
+# file	scope	expressivity	profiles	OWL API, if different
+ontologies/mfg.ttl	document	ALEROIF(D)		OWL API: ALCROIF(D)
+ontologies/mfg.ttl	closure	SROIF(D)	
+ontologies/mfg-de.ttl	document	AL
+ontologies/mfg-de.ttl	closure	SROIF(D)	
+imports/bfo-2020.owl	document	ALUHIF+		OWL API: SHIF
+imports/bfo-2020.owl	closure	ALUHIF+	DL	OWL API: SHIF

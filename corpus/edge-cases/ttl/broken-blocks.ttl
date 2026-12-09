@@ -1,0 +1,34 @@
+# Edge case (expect: parse-error): three broken subject blocks between intact ones. A tolerant parser
+# must confine each error to its block and keep :Intact1 to :Intact4.
+@prefix : <http://example.org/noesis/edge-cases/ttl/broken-blocks#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<http://example.org/noesis/edge-cases/ttl/broken-blocks> rdf:type owl:Ontology .
+
+:Intact1 rdf:type owl:Class ;
+    rdfs:label "intact 1" .
+
+# Broken: the final dot is missing.
+:MissingDot rdf:type owl:Class ;
+    rdfs:label "missing dot"
+
+:Intact2 rdf:type owl:Class ;
+    rdfs:label "intact 2" .
+
+# Broken: a stray token between predicate and object.
+:StrayToken rdf:type owl:Class ;
+    rdfs:subClassOf ) :Intact1 .
+
+:Intact3 rdf:type owl:Class ;
+    rdfs:label "intact 3" .
+
+# Broken: the blank node is never closed.
+:UnclosedBracket rdf:type owl:Class ;
+    rdfs:subClassOf [ rdf:type owl:Restriction ;
+                      owl:onProperty :p ;
+                      owl:someValuesFrom :Intact1 .
+
+:Intact4 rdf:type owl:Class ;
+    rdfs:label "intact 4" .

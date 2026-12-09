@@ -1,0 +1,624 @@
+//! Rule examples, import boundaries, and prioritized builds.
+
+mod common;
+
+use analysis::{FindingKind, Target, ids};
+use common::{fixture, of};
+
+fn single(text: &str) -> analysis::Analysis {
+    fixture(&[(true, text)]).analysis()
+}
+
+#[test]
+fn meta_version_mismatch_and_no_language_on_identifiers() {
+    let analysis = single(
+        "Prefix(vann:=<http://purl.org/vocab/vann/>)\n\
+         Ontology(<http://e/o> <http://e/o/2.3.0>\n\
+         Annotation(owl:versionInfo \"2.2.1\")\n\
+         Annotation(vann:preferredNamespacePrefix \"mfg\")\n\
+         Annotation(rdfs:comment \"No language\")\n\
+         Annotation(rdfs:label \"With language\"@en)\n\
+         Annotation(dcterms:license <https://creativecommons.org/licenses/by/4.0/>))",
+    );
+    let mismatch = of(&analysis, ids::META_VERSION_MISMATCH);
+    assert_eq!(mismatch.len(), 1);
+    assert!(matches!(
+        &mismatch[0].kind,
+        FindingKind::VersionMismatch { version, info, .. } if version == "2.3.0" && info == "2.2.1"
+    ));
+    let no_language = of(&analysis, ids::LITERAL_NO_LANGUAGE);
+    assert_eq!(no_language.len(), 1, "{no_language:#?}");
+    assert!(
+        matches!(&no_language[0].targets[0], Target::Literal { text, .. } if &**text == "No language")
+    );
+    assert!(of(&analysis, ids::META_NO_LICENSE).is_empty());
+
+    let fine =
+        single("Ontology(<http://e/o> <http://e/o/2.3.0>\nAnnotation(owl:versionInfo \"2.3.0\"))");
+    assert!(of(&fine, ids::META_VERSION_MISMATCH).is_empty());
+    assert_eq!(of(&fine, ids::META_NO_LICENSE).len(), 1);
+}
+
+#[test]
+fn literal_no_language_follows_sub_properties() {
+    let analysis = single(
+        "Ontology(<http://e/o>\nDeclaration(AnnotationProperty(:myComment))\n\
+         SubAnnotationPropertyOf(:myComment rdfs:comment)\n\
+         Declaration(Class(:A))\nAnnotationAssertion(:myComment :A \"text\"))",
+    );
+    assert_eq!(of(&analysis, ids::LITERAL_NO_LANGUAGE).len(), 1);
+}
+
+#[test]
+fn import_unused_and_used() {
+    let f = fixture(&[
+        (
+            true,
+            "Ontology(<http://e/o>\nImport(<http://e/lib>)\nImport(<http://e/other>)\n\
+             Declaration(Class(:A))\nSubClassOf(:A <http://e/lib#B>))",
+        ),
+        (
+            false,
+            "Ontology(<http://e/lib>\nDeclaration(Class(<http://e/lib#B>)))",
+        ),
+        (
+            false,
+            "Ontology(<http://e/other>\nDeclaration(Class(<http://e/other#C>)))",
+        ),
+    ]);
+    let analysis = f.analysis();
+    let unused = of(&analysis, ids::IMPORT_UNUSED);
+    assert_eq!(unused.len(), 1, "{unused:#?}");
+    assert!(
+        matches!(&unused[0].kind, FindingKind::UnusedImport { import, .. } if import == "http://e/other")
+    );
+}
+
+#[test]
+fn prefixes_unused_duplicate_and_unresolved() {
+    let analysis = single(
+        "Prefix(prov:=<http://www.w3.org/ns/prov#>)\nPrefix(schema:=<https://schema.org/>)\n\
+         Prefix(sdo:=<https://schema.org/>)\nPrefix(qa:=<https://w3id.org/acme/qa#>)\n\
+         Ontology(<http://e/o>\nImport(<https://w3id.org/acme/qa/1.4.0>)\n\
+         Declaration(Class(:A))\nDeclaration(Class(qa:Q))\n\
+         Declaration(AnnotationProperty(schema:manufacturer))\n\
+         AnnotationAssertion(schema:manufacturer :A \"x\"@en))",
+    );
+    let unused: Vec<String> = of(&analysis, ids::PREFIX_UNUSED)
+        .iter()
+        .map(|f| match &f.kind {
+            FindingKind::UnusedPrefix { name, .. } => name.clone(),
+            _ => String::new(),
+        })
+        .collect();
+    assert!(unused.contains(&"prov".to_owned()), "{unused:?}");
+    assert!(!unused.contains(&"schema".to_owned()));
+    assert!(
+        !unused.contains(&"rdfs".to_owned()),
+        "built-in prefixes are used by the syntax"
+    );
+    let duplicate = of(&analysis, ids::PREFIX_DUPLICATE_NAMESPACE);
+    assert_eq!(duplicate.len(), 1);
+    assert!(
+        matches!(&duplicate[0].kind, FindingKind::DuplicateNamespace { name, other, .. } if name == "sdo" && other == "schema")
+    );
+    let unresolved = of(&analysis, ids::PREFIX_FROM_UNRESOLVED_IMPORT);
+    assert_eq!(unresolved.len(), 1);
+    assert!(
+        matches!(&unresolved[0].kind, FindingKind::PrefixOfUnresolvedImport { name, .. } if name == "qa")
+    );
+}
+
+#[test]
+fn owl_undeclared_entity_with_similar_name() {
+    let analysis = single(
+        "Ontology(<http://e/o>\nDeclaration(Class(:Machine))\nDeclaration(Class(:ToolCondition))\n\
+         Declaration(ObjectProperty(:hasCondition))\n\
+         SubClassOf(ObjectIntersectionOf(:Machine ObjectSomeValuesFrom(:hasCondition :ToolWear)) :Machine))",
+    );
+    let undeclared = of(&analysis, ids::OWL_UNDECLARED_ENTITY);
+    assert_eq!(undeclared.len(), 1, "{undeclared:#?}");
+    match &undeclared[0].kind {
+        FindingKind::Undeclared { iri, similar, .. } => {
+            assert_eq!(&**iri, "http://e/ToolWear");
+            assert_eq!(
+                similar.first().map(|i| &**i),
+                Some("http://e/ToolCondition")
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(
+        matches!(&undeclared[0].targets[0], Target::Component { iri: Some(i), .. } if &**i == "http://e/ToolWear")
+    );
+    // Declared in an import: no finding.
+    let f = fixture(&[
+        (
+            true,
+            "Ontology(<http://e/o>\nImport(<http://e/lib>)\nSubClassOf(:A :B)\nDeclaration(Class(:A)))",
+        ),
+        (false, "Ontology(<http://e/lib>\nDeclaration(Class(:B)))"),
+    ]);
+    assert!(of(&f.analysis(), ids::OWL_UNDECLARED_ENTITY).is_empty());
+}
+
+#[test]
+fn owl_deprecated_usage_with_replacement() {
+    let analysis = single(
+        "Ontology(<http://e/o>\nDeclaration(Class(:Old))\nDeclaration(Class(:New))\nDeclaration(Class(:C))\n\
+         AnnotationAssertion(owl:deprecated :Old \"true\"^^xsd:boolean)\n\
+         AnnotationAssertion(dcterms:isReplacedBy :Old :New)\n\
+         SubClassOf(:Old :C)\nSubClassOf(:C ObjectSomeValuesFrom(:p :Old))\nDeclaration(ObjectProperty(:p)))",
+    );
+    let deprecated = of(&analysis, ids::OWL_DEPRECATED_USAGE);
+    assert_eq!(deprecated.len(), 1);
+    assert_eq!(
+        deprecated[0].targets.len(),
+        1,
+        "only the axiom that uses it, not the one that describes it"
+    );
+    assert!(
+        matches!(&deprecated[0].kind, FindingKind::Deprecated { replacement: Some(r), .. } if &**r == "http://e/New")
+    );
+}
+
+#[test]
+fn owl_punning() {
+    let analysis = single(
+        "Ontology(<http://e/o>\nDeclaration(Class(:A))\nDeclaration(NamedIndividual(:A))\nDeclaration(Class(:B)))",
+    );
+    assert_eq!(of(&analysis, ids::OWL_PUNNING).len(), 1);
+}
+
+#[test]
+fn project_missing_ontology_iri() {
+    assert_eq!(
+        of(
+            &single("Ontology(\nDeclaration(Class(:A)))"),
+            ids::PROJECT_MISSING_ONTOLOGY_IRI
+        )
+        .len(),
+        1
+    );
+    assert!(
+        of(
+            &single("Ontology(<http://e/o>)"),
+            ids::PROJECT_MISSING_ONTOLOGY_IRI
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn project_duplicate_and_functional_annotation() {
+    let f = fixture(&[
+        (
+            true,
+            "Ontology(<http://e/o>\nImport(<http://e/de>)\nDeclaration(Class(:A))\n\
+             AnnotationAssertion(rdfs:label :A \"Machine\"@en)\nAnnotationAssertion(rdfs:label :A \"Engine\"@en)\n\
+             AnnotationAssertion(rdfs:comment :A \"same\"@en))",
+        ),
+        (
+            true,
+            "Ontology(<http://e/de>\nAnnotationAssertion(rdfs:comment :A \"same\"@en))",
+        ),
+    ]);
+    let analysis = f.analysis();
+    assert_eq!(of(&analysis, ids::PROJECT_FUNCTIONAL_ANNOTATION).len(), 1);
+    let duplicate = of(&analysis, ids::PROJECT_DUPLICATE_ANNOTATION);
+    assert_eq!(duplicate.len(), 1, "{duplicate:#?}");
+    assert_eq!(duplicate[0].targets.len(), 2, "shown at both places");
+}
+
+#[test]
+fn modeling_entity_pitfalls() {
+    let analysis = single(
+        "Ontology(<http://e/o>\n\
+         Declaration(Class(:A))\nDeclaration(Class(:B))\nDeclaration(Class(:OtherThings))\n\
+         Declaration(Class(:ProcessAndProduct))\nDeclaration(Class(:Lonely))\n\
+         Declaration(ObjectProperty(:is))\nDeclaration(ObjectProperty(:p))\nDeclaration(ObjectProperty(:q))\n\
+         Declaration(ObjectProperty(:sym))\nDeclaration(ObjectProperty(:self))\n\
+         SubClassOf(:A :B)\nSubClassOf(:OtherThings :B)\nSubClassOf(:ProcessAndProduct :B)\n\
+         ObjectPropertyDomain(:p :A)\nObjectPropertyDomain(:p :B)\nObjectPropertyRange(:p :B)\n\
+         InverseObjectProperties(:p :q)\nObjectPropertyDomain(:q :A)\nObjectPropertyRange(:q :A)\n\
+         SymmetricObjectProperty(:sym)\nObjectPropertyDomain(:sym :A)\nObjectPropertyRange(:sym :B)\n\
+         InverseObjectProperties(:sym :q)\n\
+         InverseObjectProperties(:self :self)\nObjectPropertyDomain(:is :A)\nObjectPropertyRange(:is :B)\n\
+         SubClassOf(:A ObjectSomeValuesFrom(:self :A)))",
+    );
+    let entities = |rule: &str| -> Vec<String> {
+        of(&analysis, rule)
+            .iter()
+            .flat_map(|f| match &f.kind {
+                FindingKind::Entity { iri, .. } | FindingKind::MissingAnnotation { iri, .. } => {
+                    vec![analysis::names::local_name(iri).to_owned()]
+                }
+                FindingKind::Entities { iris, .. } => iris
+                    .iter()
+                    .take(1)
+                    .map(|i| analysis::names::local_name(i).to_owned())
+                    .collect(),
+                FindingKind::MultipleDomains { property, .. } => {
+                    vec![analysis::names::local_name(property).to_owned()]
+                }
+                _ => Vec::new(),
+            })
+            .collect()
+    };
+    assert_eq!(entities(ids::MODELING_IS_RELATIONSHIP), vec!["is"]);
+    assert_eq!(entities(ids::MODELING_UNCONNECTED), vec!["Lonely"]);
+    assert_eq!(
+        entities(ids::MODELING_MERGED_CONCEPTS),
+        vec!["ProcessAndProduct"]
+    );
+    assert_eq!(
+        entities(ids::MODELING_MISCELLANEOUS_CLASS),
+        vec!["OtherThings"]
+    );
+    assert_eq!(entities(ids::MODELING_MULTIPLE_DOMAINS), vec!["p"]);
+    assert!(entities(ids::MODELING_MISSING_DOMAIN_RANGE).contains(&"self".to_owned()));
+    assert!(!entities(ids::MODELING_MISSING_DOMAIN_RANGE).contains(&"p".to_owned()));
+    assert!(entities(ids::MODELING_MISSING_INVERSE).contains(&"is".to_owned()));
+    assert!(!entities(ids::MODELING_MISSING_INVERSE).contains(&"p".to_owned()));
+    assert!(!entities(ids::MODELING_MISSING_INVERSE).contains(&"sym".to_owned()));
+    assert!(entities(ids::MODELING_WRONG_INVERSE).contains(&"p".to_owned()));
+    assert_eq!(entities(ids::MODELING_INVERSE_OF_SYMMETRIC), vec!["sym"]);
+    assert_eq!(entities(ids::MODELING_WRONG_SYMMETRIC), vec!["sym"]);
+    assert_eq!(entities(ids::MODELING_SELF_INVERSE), vec!["self"]);
+    assert!(entities(ids::ANNOTATION_MISSING_LABEL).contains(&"A".to_owned()));
+    assert_eq!(of(&analysis, ids::MODELING_MISSING_DISJOINTNESS).len(), 1);
+}
+
+#[test]
+fn modeling_cycle_recursion_synonyms_labels() {
+    let analysis = single(
+        "Ontology(<http://e/o>\n\
+         Declaration(Class(:A))\nDeclaration(Class(:B))\nDeclaration(Class(:C))\nDeclaration(Class(:Car))\n\
+         Declaration(Class(:Automobile))\nDeclaration(ObjectProperty(:p))\n\
+         SubClassOf(:A :B)\nSubClassOf(:B :C)\nSubClassOf(:C :A)\n\
+         EquivalentClasses(:Car :Automobile)\n\
+         EquivalentClasses(:A ObjectSomeValuesFrom(:p :A))\n\
+         AnnotationAssertion(rdfs:label :B \"thing\"@en)\nAnnotationAssertion(rdfs:label :C \"Thing\"@en)\n\
+         DisjointClasses(:Car :A))",
+    );
+    let cycles = of(&analysis, ids::MODELING_CLASS_CYCLE);
+    assert_eq!(cycles.len(), 1, "{cycles:#?}");
+    assert_eq!(cycles[0].targets.len(), 3, "every edge is a place");
+    assert_eq!(of(&analysis, ids::MODELING_RECURSIVE_DEFINITION).len(), 1);
+    assert_eq!(of(&analysis, ids::MODELING_SYNONYM_CLASSES).len(), 1);
+    let same = of(&analysis, ids::MODELING_SAME_LABEL);
+    assert_eq!(same.len(), 1);
+    assert_eq!(same[0].targets.len(), 2, "shown at both classes");
+    assert!(of(&analysis, ids::MODELING_MISSING_DISJOINTNESS).is_empty());
+}
+
+#[test]
+fn modeling_naming_convention_hijacking_file_extension() {
+    let f = fixture(&[
+        (
+            true,
+            "Ontology(<http://e/o.owl>\nImport(<http://lib/o>)\n\
+             Declaration(Class(:MachineTool))\nDeclaration(Class(:SensorUnit))\nDeclaration(Class(:Test_Rig))\n\
+             SubClassOf(:MachineTool <http://lib/o#Undefined>))",
+        ),
+        (
+            false,
+            "Ontology(<http://lib/o>\nDeclaration(Class(<http://lib/o#Defined>)))",
+        ),
+    ]);
+    let analysis = f.analysis();
+    let naming = of(&analysis, ids::MODELING_NAMING_CONVENTION);
+    assert_eq!(naming.len(), 1);
+    assert!(
+        matches!(&naming[0].kind, FindingKind::NamingConvention { majority: "CamelCase", iris } if iris.len() == 1)
+    );
+    assert_eq!(of(&analysis, ids::MODELING_NAMESPACE_HIJACKING).len(), 1);
+    assert_eq!(of(&analysis, ids::MODELING_IRI_FILE_EXTENSION).len(), 1);
+}
+
+#[test]
+fn imports_outside_the_project_are_not_checked() {
+    let f = fixture(&[
+        (
+            true,
+            "Ontology(<http://e/o>\nImport(<http://e/lib>)\nDeclaration(Class(:A))\nSubClassOf(:A :B))",
+        ),
+        (
+            false,
+            "Ontology(<http://e/lib>\nDeclaration(Class(:B))\nSubClassOf(:B :Undeclared))",
+        ),
+    ]);
+    let analysis = f.analysis();
+    assert!(of(&analysis, ids::OWL_UNDECLARED_ENTITY).is_empty());
+    assert!(
+        analysis
+            .findings()
+            .all(|f| f.targets.iter().all(|t| t.doc() == f_doc(&f.targets))),
+        "targets stay in one document"
+    );
+}
+
+fn f_doc(targets: &[Target]) -> model::DocId {
+    targets[0].doc()
+}
+
+#[test]
+fn import_cycle_and_self_import() {
+    let f = fixture(&[
+        (
+            true,
+            "Ontology(<http://e/a>\nImport(<http://e/b>)\nImport(<http://e/a>))",
+        ),
+        (true, "Ontology(<http://e/b>\nImport(<http://e/a>))"),
+        (true, "Ontology(<http://e/c>\nImport(<http://e/a>))"),
+    ]);
+    let analysis = f.analysis();
+    let cycles = of(&analysis, ids::PROJECT_IMPORT_CYCLE);
+    // a → b → a (both edges) and a → a; c imports a but is not in a cycle.
+    assert_eq!(cycles.len(), 3, "{cycles:#?}");
+}
+
+#[test]
+fn duplicate_ontology_and_version_iri() {
+    let f = fixture(&[
+        (true, "Ontology(<http://e/a> <http://e/a/1.0>)"),
+        (true, "Ontology(<http://e/a> <http://e/a/1.0>)"),
+        (true, "Ontology(<http://e/b> <http://e/b/1.0>)"),
+    ]);
+    let analysis = f.analysis();
+    assert_eq!(
+        of(&analysis, ids::PROJECT_DUPLICATE_ONTOLOGY_IRI).len(),
+        2,
+        "one per file"
+    );
+    assert_eq!(of(&analysis, ids::PROJECT_DUPLICATE_VERSION_IRI).len(), 2);
+}
+
+#[test]
+fn misused_annotation_is_independent_of_component_order() {
+    for labels in [["A", "A much longer label"], ["A much longer label", "A"]] {
+        let mut f = fixture(&[(true, "Ontology(<http://e/o> Declaration(Class(:A)))")]);
+        let mut change = f.ws.change();
+        let store = change
+            .document_mut(f.docs[0])
+            .expect("document")
+            .store_mut();
+        for (property, value) in labels
+            .into_iter()
+            .map(|s| ("http://www.w3.org/2000/01/rdf-schema#label", s))
+            .chain([("http://www.w3.org/2000/01/rdf-schema#comment", "Note")])
+        {
+            let annotation = model::annotation::build(
+                property,
+                value,
+                &model::annotation::ValueType::Language("en".into()),
+            );
+            let comp = model::annotation::assertion(&model::iri("http://e/A"), annotation);
+            store
+                .insert(std::sync::Arc::new(model::annotation::annotated(
+                    comp,
+                    model::Annotations::new(),
+                )))
+                .expect("insert");
+        }
+        change.commit();
+        assert_eq!(of(&f.analysis(), ids::MODELING_MISUSED_ANNOTATION).len(), 1);
+    }
+}
+
+#[test]
+fn functional_labels_cover_untagged_values_and_ontology_headers() {
+    for text in [
+        "Ontology(<http://e/o> Declaration(Class(:A)) AnnotationAssertion(rdfs:label :A \"One\") AnnotationAssertion(rdfs:label :A \"Two\"))",
+        "Ontology(<http://e/o> Annotation(rdfs:label \"One\"@en) Annotation(rdfs:label \"Two\"@en))",
+    ] {
+        assert_eq!(
+            of(&single(text), ids::PROJECT_FUNCTIONAL_ANNOTATION).len(),
+            1
+        );
+    }
+    assert!(of(&single("Ontology(<http://e/o> Annotation(rdfs:label \"One\"@en) Annotation(rdfs:label \"Two\"@de))"), ids::PROJECT_FUNCTIONAL_ANNOTATION).is_empty());
+}
+
+#[test]
+fn wanted_scopes_are_checked_first_and_announced_once() {
+    use analysis::{Analysis, Hooks, Wanted};
+    let f = fixture(&[(
+        true,
+        "Ontology(<http://e/o>\nDeclaration(Class(:A))\nDeclaration(Class(:B))\n\
+         SubClassOf(:A <http://e/o#Missing1>)\nSubClassOf(:B <http://e/o#Missing2>))",
+    )]);
+    let snapshot = f.snapshot();
+    let all_findings = Analysis::new(f.context(), &snapshot).findings().count();
+    assert!(all_findings >= 2, "{all_findings}");
+    let mut wanted = Wanted::default();
+    wanted.iris.insert(model::iri("http://e/o#Missing1"));
+    let mut told = Vec::new();
+    let mut first = Some(wanted);
+    let mut hooks = Hooks {
+        progress: &mut |_, _, _| {},
+        wanted: &mut || first.take(),
+        early: &mut |found: &Analysis| {
+            told.push(found.findings().count());
+            std::time::Duration::MAX
+        },
+        stop: &mut || false,
+    };
+    let built = Analysis::with_progress(f.context(), &snapshot, &mut hooks);
+    // Once, with the findings of what was wanted, before the rest were checked.
+    assert_eq!(told.len(), 1);
+    assert!(
+        told[0] >= 1 && told[0] < built.findings().count(),
+        "{told:?}"
+    );
+}
+
+#[test]
+fn a_tab_opened_during_the_check_goes_first() {
+    use analysis::{Analysis, Hooks, Wanted};
+    let mut text = String::from(
+        "Ontology(<http://e/o>
+",
+    );
+    for n in 0..40 {
+        text.push_str(&format!(
+            "Declaration(Class(:C{n}))
+SubClassOf(:C{n} <http://e/o#Missing{n}>)
+"
+        ));
+    }
+    text.push(')');
+    let f = fixture(&[(true, &text)]);
+    let snapshot = f.snapshot();
+    // Nothing is wanted at the start; after a few scopes a tab with the last class opens.
+    let mut calls = 0;
+    let mut told: Vec<(usize, bool)> = Vec::new();
+    let mut hooks = Hooks {
+        progress: &mut |_, _, _| {},
+        wanted: &mut || {
+            calls += 1;
+            match calls {
+                1 => Some(Wanted::default()),
+                4 => {
+                    let mut wanted = Wanted::default();
+                    wanted.iris.insert(model::iri("http://e/o#Missing39"));
+                    Some(wanted)
+                }
+                _ => None,
+            }
+        },
+        early: &mut |found: &Analysis| {
+            let has = found.findings().any(|f| f.key.contains("Missing39"));
+            told.push((found.findings().count(), has));
+            std::time::Duration::MAX
+        },
+        stop: &mut || false,
+    };
+    let built = Analysis::with_progress(f.context(), &snapshot, &mut hooks);
+    // Told right after the newly wanted scope, with its finding, long before the rest.
+    let (count, has) = told
+        .iter()
+        .copied()
+        .find(|(_, has)| *has)
+        .unwrap_or_else(|| panic!("never told with the wanted finding: {told:?}"));
+    assert!(has);
+    assert!(count < built.findings().count() / 2, "{told:?}");
+}
+
+#[test]
+fn a_build_stops_when_told() {
+    use analysis::{Analysis, Hooks, Phase};
+    let mut text = String::from(
+        "Ontology(<http://e/o>
+",
+    );
+    for n in 0..400 {
+        text.push_str(&format!(
+            "Declaration(Class(:C{n}))
+SubClassOf(:C{n} <http://e/o#Missing{n}>)
+"
+        ));
+    }
+    text.push(')');
+    let f = fixture(&[(true, &text)]);
+    let snapshot = f.snapshot();
+    // The project is closed during the index: the build ends there, nothing is checked.
+    let mut asked = 0;
+    let mut checked = false;
+    let mut hooks = Hooks {
+        progress: &mut |phase, _, _| checked |= phase == Phase::Check,
+        wanted: &mut || None,
+        early: &mut |_| std::time::Duration::MAX,
+        stop: &mut || {
+            asked += 1;
+            asked > 3
+        },
+    };
+    let built = Analysis::with_progress(f.context(), &snapshot, &mut hooks);
+    assert!(!checked);
+    assert_eq!(asked, 4);
+    assert_eq!(built.findings().count(), 0);
+}
+
+#[test]
+fn same_domain_in_two_documents_is_not_several_domains() {
+    let same = "Ontology(<http://e/%N>\nDeclaration(ObjectProperty(:p))\nDeclaration(Class(:A))\n\
+                ObjectPropertyDomain(:p :A)\nObjectPropertyRange(:p :A))";
+    let f = fixture(&[
+        (true, &same.replace("%N", "one")),
+        (true, &same.replace("%N", "two")),
+    ]);
+    assert!(of(&f.analysis(), ids::MODELING_MULTIPLE_DOMAINS).is_empty());
+    let other = "Ontology(<http://e/three>
+Declaration(ObjectProperty(:p))
+Declaration(Class(:B))
+                 ObjectPropertyDomain(:p :B))";
+    // Documents that do not import each other are no conflict.
+    let apart = fixture(&[(true, &same.replace("%N", "one")), (true, other)]);
+    assert!(of(&apart.analysis(), ids::MODELING_MULTIPLE_DOMAINS).is_empty());
+    // One that imports the other sees both: several domains.
+    let importing = same.replace("%N", "one").replace(
+        "Ontology(<http://e/one>",
+        "Ontology(<http://e/one>
+Import(<http://e/three>)",
+    );
+    let together = fixture(&[(true, &importing), (true, other)]);
+    assert!(!of(&together.analysis(), ids::MODELING_MULTIPLE_DOMAINS).is_empty());
+}
+
+#[test]
+fn every_oops_rule_says_why_it_is_a_problem() {
+    for rule in analysis::RULES {
+        if rule.pitfall.is_some() {
+            let why = rule
+                .why
+                .unwrap_or_else(|| panic!("{} has no reason", rule.id));
+            assert!(why.len() > 40 && why.ends_with('.'), "{}: {why}", rule.id);
+        }
+    }
+}
+
+#[test]
+fn external_copy_of_a_cycle_keeps_the_project_finding() {
+    let cycle = "Declaration(Class(:A)) Declaration(Class(:B)) SubClassOf(:A :B) SubClassOf(:B :A)";
+    let library = format!("Ontology(<http://e/lib> {cycle})");
+    let project = format!("Ontology(<http://e/p> Import(<http://e/lib>) {cycle})");
+    for documents in [
+        [(false, library.as_str()), (true, project.as_str())],
+        [(true, project.as_str()), (false, library.as_str())],
+    ] {
+        let fixture = fixture(&documents);
+        let analysis = fixture.analysis();
+        let cycles = of(&analysis, ids::MODELING_CLASS_CYCLE);
+        assert_eq!(cycles.len(), 1, "{documents:?}");
+        let FindingKind::Cycle { axioms, .. } = &cycles[0].kind else {
+            panic!("{:?}", cycles[0].kind)
+        };
+        // Shown where the project has it.
+        assert!(
+            axioms.iter().all(|id| fixture.project.contains(&id.doc)),
+            "{axioms:?}"
+        );
+    }
+}
+
+#[test]
+fn external_namesake_keeps_the_project_class_in_equivalent_classes_missing() {
+    let project = "Ontology(<http://e/p> Import(<http://e/lib>) Declaration(Class(<http://a/#Z>)) AnnotationAssertion(rdfs:label <http://a/#Z> \"Shared\"@en))";
+    for external in [
+        "Ontology(<http://e/lib> Declaration(Class(<http://b/#B>)) AnnotationAssertion(rdfs:label <http://b/#B> \"Shared\"@en))",
+        "Ontology(<http://e/lib> Declaration(Class(<http://a/#A>)) AnnotationAssertion(rdfs:label <http://a/#A> \"Shared\"@en) Declaration(Class(<http://b/#B>)) AnnotationAssertion(rdfs:label <http://b/#B> \"Shared\"@en))",
+    ] {
+        let analysis = fixture(&[(true, project), (false, external)]).analysis();
+        let found = of(&analysis, ids::MODELING_EQUIVALENT_CLASSES_MISSING);
+        assert_eq!(found.len(), 1, "{external}");
+        assert!(
+            found[0]
+                .targets
+                .iter()
+                .any(|t| matches!(t, Target::Entity { iri, .. } if iri.as_ref() == "http://a/#Z")),
+            "{:?}",
+            found[0].targets
+        );
+    }
+}

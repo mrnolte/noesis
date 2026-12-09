@@ -1,0 +1,668 @@
+<!--
+  CodeMirror source view: core-provided text, viewport decorations and debounced UTF-16 input.
+  Ontology input uses workspace undo; virtual entity frames and unsupported formats are read-only.
+  Retargeting keeps the old text until the new source arrives.
+-->
+<script lang="ts">
+  import { onMount, untrack } from "svelte";
+  import { Annotation, Compartment, EditorState, RangeSetBuilder, type Extension } from "@codemirror/state";
+  import {
+    Decoration,
+    EditorView,
+    GutterMarker,
+    WidgetType,
+    drawSelection,
+    gutter,
+    highlightActiveLine,
+    keymap,
+    lineNumbers,
+  } from "@codemirror/view";
+  import { defaultKeymap } from "@codemirror/commands";
+  import { codeFolding, foldGutter, foldKeymap } from "@codemirror/language";
+  import { commands, type Diagnostic, type EntitySourceView, type InputResult, type ModelChanged } from "../api/bindings";
+  import { call } from "../api/core";
+  import { Requests, type Ticket } from "../async/requests";
+  import { icons } from "../icons";
+  import type { Tab, Workspace } from "../shell/workspace.svelte";
+  import { brokenTooltips, decorationField, folds, requestRange, setPart } from "./decorations";
+  import { external, InputQueue, type Untaken } from "./input";
+  import { editorTheme, setStripe } from "./theme";
+  import { setUntaken, untaken, untakenRanges } from "./untaken";
+  import "./highlight.css";
+  import { popupContext } from "../popup/side.svelte";
+  import { plain, problemMenu, runFix } from "../problems/quickfix";
+  import ContextMenu, { menuAt, type OpenMenu } from "../shell/ContextMenu.svelte";
+  import Skeleton from "../view/Skeleton.svelte";
+
+  let { ws, tab: current }: { ws: Workspace; tab: Tab } = $props();
+
+  let host: HTMLDivElement | undefined = $state();
+  let reason: string | null = $state(null);
+  let error = $state("");
+  let language: string | null = $state(null);
+  let view: EditorView | null = null;
+  let queue: InputQueue | null = null;
+  /** The tab `queue` is registered for in `ws.sourceInputs`. */
+  let queueTab: string | null = null;
+  let textRevision = 0;
+  let stale = false;
+  /** The text shows as it was read, its mapping still runs: read-only, loaded anew once it is mapped. */
+  let partial = false;
+  const fromCore = Annotation.define<boolean>();
+  const editable = new Compartment();
+  let decorationTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The text shows once it has its first colors, not white before; at the latest after
+   *  `UNCOLORED_MS`. */
+  let colored = $state(false);
+  const UNCOLORED_MS = 300;
+  let uncolored: ReturnType<typeof setTimeout> | null = null;
+  /** The target key the editor shows, and the one being loaded. */
+  let shown: string | null = null;
+  let loading: string | null = null;
+  /** One ticket per load of a target: what is asked about the text shown (its colors, marks, a new text, the next
+   *  problem) counts only while no other load came and the editor is there. */
+  const loads = new Requests();
+  let shownTicket: Ticket | null = null;
+  /** A text was mounted: until then the skeleton shows. */
+  let mounted = $state(false);
+
+  const target = $derived(current.target);
+  const popups = popupContext();
+
+  /** The marks of problems along the scroll bar, one per part of the file. */
+  async function stripe() {
+    const ticket = shownTicket;
+    if (!view || !ticket || target.type !== "ontology" || language === null) return;
+    try {
+      const marks = await call(commands.sourceProblemMarks(target.doc));
+      if (!ticket.current) return;
+      view?.dispatch({
+        effects: setStripe.of({
+          marks: marks.map((m) => ({ at: m.at ?? 0, severity: m.severity, key: String(m.line) })),
+          onmark: (key) => {
+            if (!view) return;
+            const line = view.state.doc.line(Math.min(view.state.doc.lines, Math.max(1, Number(key))));
+            view.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: "start" }) });
+            view.focus();
+          },
+        }),
+      });
+    } catch {
+      // Without marks the bar stays plain.
+    }
+  }
+
+  /** The marked ranges with problems at the caret. */
+  function markedAtCaret(): HTMLElement[] {
+    if (!view) return [];
+    const head = view.state.selection.main.head;
+    return [...view.dom.querySelectorAll<HTMLElement>("[data-problems]")].filter((m) => {
+      if (!view) return false;
+      const from = view.posAtDOM(m, 0);
+      return from <= head && head <= from + (m.textContent?.length ?? 0);
+    });
+  }
+
+  /** Alt+Enter at the caret: the popup of its problems with their fixes, pinned; Alt+Shift+Enter: the first fix of the
+   *  first problem; without one a note (as in the view). */
+  function problemsHere(first: boolean): boolean {
+    const marked = markedAtCaret();
+    const ids = [...new Set(marked.flatMap((m) => m.dataset.problems?.split(" ") ?? []))];
+    if (ids.length === 0) {
+      ws.notify({ kind: "info", text: "No Problems Here" });
+      return true;
+    }
+    if (!first) {
+      popups.pin(marked[0], ids, null);
+      return true;
+    }
+    void call(commands.diagnosticsById([ids[0]])).then((found) => {
+      if (found[0]) void runFix(ws, found[0], 0);
+    });
+    return true;
+  }
+
+  /** The context menu on a marked range: the fixes and the rest of the problems' menu. */
+  let menu: OpenMenu | null = $state(null);
+  function onContextMenu(event: MouseEvent): boolean {
+    const marked = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-problems]");
+    const ids = [...new Set(marked?.dataset.problems?.split(" ") ?? [])];
+    if (!marked || ids.length === 0) return false;
+    event.preventDefault();
+    const point = { x: event.clientX, y: event.clientY };
+    void call(commands.diagnosticsById(ids)).then((found) => {
+      if (found.length > 0) menu = { entries: problemMenu(ws, found), ...menuAt(point, marked), label: "Problems" };
+    });
+    return true;
+  }
+
+  /** F2 / Shift+F2 in the source: the next or previous range with a problem, with its popup pinned. */
+  async function step(forward: boolean) {
+    const ticket = shownTicket;
+    if (!view || !ticket || target.type !== "ontology") return;
+    try {
+      const mark = await call(commands.sourceNextProblem(target.doc, view.state.selection.main.head, forward));
+      if (!mark || !view || !ticket.current) return;
+      view.dispatch({ selection: { anchor: mark.from, head: mark.to }, effects: EditorView.scrollIntoView(mark.from, { y: "center" }) });
+      view.focus();
+      setTimeout(() => {
+        const marked = [...(view?.dom.querySelectorAll<HTMLElement>("[data-problems]") ?? [])];
+        const at = marked.find((m) => m.dataset.problems?.split(" ").includes(mark.ids[0])) ?? marked[0];
+        if (at) popups.pin(at, null, null);
+      }, 80);
+    } catch {
+      // The project closed.
+    }
+  }
+
+  function editorExtensions(readOnly: boolean, extra: Extension[] = []): Extension[] {
+    return [
+      lineNumbers(),
+      codeFolding(),
+      foldGutter({ openText: "▾", closedText: "▸" }),
+      drawSelection(),
+      highlightActiveLine(),
+      decorationField,
+      EditorView.domEventHandlers({ contextmenu: (event) => onContextMenu(event) }),
+      folds(),
+      brokenTooltips(),
+      untaken(),
+      keymap.of([
+        { key: "Mod-z", run: () => (void ws.step("undo"), true) },
+        { key: "Mod-y", run: () => (void ws.step("redo"), true) },
+        { key: "Mod-Shift-z", run: () => (void ws.step("redo"), true) },
+        { key: "Alt-Enter", run: () => problemsHere(false) },
+        { key: "Alt-Shift-Enter", run: () => problemsHere(true) },
+        ...foldKeymap,
+        ...defaultKeymap,
+      ]),
+      editable.of([EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)]),
+      editorTheme,
+      EditorView.lineWrapping,
+      EditorView.updateListener.of((update) => {
+        if (update.docChanged && queue) {
+          for (const tr of update.transactions) {
+            if (tr.docChanged && !tr.annotation(fromCore)) queue.push(tr.changes);
+          }
+        }
+        if (update.viewportChanged || update.docChanged) requestDecorations();
+      }),
+      ...extra,
+    ];
+  }
+
+  function mount(text: string, extensions: Extension[], ticket: Ticket) {
+    shownTicket = ticket;
+    // Another target: its text shows with its first colors, like the first one.
+    if (shown !== null && shown !== loading) {
+      colored = false;
+      if (uncolored) clearTimeout(uncolored);
+      uncolored = setTimeout(() => (colored = true), UNCOLORED_MS);
+    }
+    shown = loading;
+    view?.destroy();
+    if (!host) return;
+    view = new EditorView({ parent: host, state: EditorState.create({ doc: text, extensions }) });
+    mounted = true;
+    ws.sources.set(current.id, view);
+  }
+
+  function requestDecorations() {
+    if (target.type !== "ontology" || language === null) {
+      colored = true;
+      return;
+    }
+    if (decorationTimer) clearTimeout(decorationTimer);
+    decorationTimer = setTimeout(() => void decorate(), 40);
+  }
+
+  async function decorate() {
+    const ticket = shownTicket;
+    if (!view || !ticket || target.type !== "ontology" || (queue && queue.busy())) return;
+    const { from, to } = requestRange(view.viewport, view.state.doc.length);
+    try {
+      const part = await call(commands.sourceDecorations(target.doc, from, to));
+      // Only an answer for the text the editor has: of its target, no input open, the revision of the editor's text.
+      if (!ticket.current) return;
+      if (view && part.revision === (queue?.base ?? textRevision) && !(queue && queue.busy())) {
+        view.dispatch({ effects: setPart.of({ ...part, from, to }) });
+      }
+    } catch {
+      // Keep the old decorations.
+    }
+    colored = true;
+    void stripe();
+  }
+
+  /** The input queue of the editor is `next` now. The one before is the session's until the core answered what it
+   *  still holds; it no longer acts on this editor, and what the core did not take of it is gone, which it says. */
+  function replaceQueue(next: InputQueue | null) {
+    const old = queue;
+    const session = ws.session;
+    if (old) {
+      old.release((all) => {
+        if (!session.inputs.delete(old)) return;
+        if (!session.alive) return;
+        if (!all) ws.notify({ kind: "warning", text: `Input Not Taken Discarded: ${ws.fileName(old.doc)}` });
+        ws.textsChanged();
+      });
+    }
+    if (old && queueTab !== null && session.sourceInputs.get(queueTab) === old) {
+      const tab = ws.tab(queueTab);
+      if (tab) tab.sourceBusy = false;
+    }
+    queue = next;
+    // Under the tab it was registered for; another editor of that tab may have mounted meanwhile: only this entry goes.
+    if (old && queueTab !== null && ws.sourceInputs.get(queueTab) === old) ws.sourceInputs.delete(queueTab);
+    queueTab = next ? current.id : null;
+    if (next) {
+      ws.inputs.add(next);
+      ws.sourceInputs.set(current.id, next);
+    }
+  }
+
+  /** The input of `doc`, from the text at `revision`. What the core does not take stays in the editor, marked, and is
+   *  said as a refused command is; it goes out again with the next change. */
+  function inputOf(doc: number, revision: number, text: string): InputQueue {
+    const session = ws.session;
+    const tab = current;
+    const made: InputQueue = new InputQueue(
+      doc,
+      revision,
+      text,
+      (input) => call(commands.inputText(input)),
+      (text, revision) => take(text, revision),
+      {
+        busyChanged: (busy) => {
+          if (session.alive && queue === made) tab.sourceBusy = busy;
+        },
+        refused: (result, ranges) => notTaken(made, reasonOf(result), result.diagnostics, ranges),
+        failed: (err, ranges) => notTaken(made, err instanceof Error ? err.message : String(err), [], ranges),
+        taken: () => {
+          if (made === queue) view?.dispatch({ effects: setUntaken.of(null) });
+          if (session.alive) ws.textsChanged();
+        },
+        reset: (message) => {
+          if (made === queue) view?.dispatch({ effects: setUntaken.of(null) });
+          if (!session.alive) return;
+          ws.rejectedWith([], `Input Not Taken: ${message}`);
+          ws.textsChanged();
+        },
+      },
+    );
+    return made;
+
+    function notTaken(of: InputQueue, reason: string, diagnostics: Diagnostic[], ranges: Untaken[]) {
+      const shows = of === queue && view !== null;
+      if (shows) view?.dispatch({ effects: setUntaken.of({ ranges, reason }) });
+      if (!session.alive) return;
+      ws.rejectedWith(diagnostics, `Input Not Taken: ${reason}`, shows ? { label: "Show", run: () => showUntaken(of) } : null);
+      ws.textsChanged();
+    }
+  }
+
+  /** Why the core did not take an input: its first diagnostic, else its message. */
+  function reasonOf(result: InputResult): string {
+    const first = result.diagnostics[0];
+    return first ? plain(first.message) : (result.message ?? "Refused");
+  }
+
+  /** Selects what the core did not take of `of`, while this editor still shows it. */
+  function showUntaken(of: InputQueue) {
+    if (of !== queue || !view) return;
+    ws.active = current.id;
+    // Kept hidden while the tab shows the editor: the source comes to the front.
+    current.mode = "source";
+    const ranges = untakenRanges(view.state);
+    if (ranges.length === 0) return;
+    const from = ranges[0].from;
+    view.dispatch({ selection: { anchor: from, head: ranges[ranges.length - 1].to }, effects: EditorView.scrollIntoView(from, { y: "center" }) });
+    view.focus();
+  }
+
+  async function loadDocument(doc: number, ticket: Ticket) {
+    const key = loading;
+    try {
+      const source = await call(commands.viewSource(doc));
+      if (!ticket.current) return;
+      reason = source.reason;
+      language = source.language;
+      textRevision = source.revision;
+      partial = source.partial;
+      // Loaded anew for the same target (its text was mapped): the editor stays where it was.
+      const scroll = shown === key ? (view?.scrollDOM.scrollTop ?? 0) : 0;
+      replaceQueue(source.editable ? inputOf(doc, source.revision, source.text) : null);
+      mount(source.text, editorExtensions(!source.editable), ticket);
+      if (view && scroll > 0) view.scrollDOM.scrollTop = scroll;
+      requestDecorations();
+    } catch (err) {
+      if (ticket.current) error = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  /** Takes the core's text as the smallest change: cursor and scroll position map through it. */
+  function take(text: string, revision: number) {
+    textRevision = revision;
+    queue?.rebase(revision, text.length);
+    if (!view) return;
+    const spec = external(view.state, text);
+    if (spec) view.dispatch({ ...spec, annotations: fromCore.of(true) });
+    requestDecorations();
+  }
+
+  async function refresh(doc: number) {
+    const ticket = shownTicket;
+    if (!ticket) return;
+    if (queue?.busy()) {
+      stale = true;
+      return;
+    }
+    stale = false;
+    try {
+      const source = await call(commands.viewSource(doc));
+      if (!ticket.current) return;
+      if (source.revision >= textRevision && !queue?.busy()) take(source.text, source.revision);
+      else if (queue?.busy()) stale = true;
+    } catch {
+      // The next event tries again.
+    }
+  }
+
+  class Lock extends GutterMarker {
+    toDOM() {
+      const span = document.createElement("span");
+      span.className = "cm-lock";
+      span.title = "Read-Only";
+      span.innerHTML = icons.lock;
+      return span;
+    }
+  }
+  const lock = new Lock();
+
+  class OntologyTag extends WidgetType {
+    name: string;
+    cls: string;
+    doc: number;
+    constructor(name: string, cls: string, doc: number) {
+      super();
+      this.name = name;
+      this.cls = cls;
+      this.doc = doc;
+    }
+    eq(other: OntologyTag) {
+      return other.name === this.name && other.doc === this.doc;
+    }
+    toDOM() {
+      const span = document.createElement("span");
+      span.className = `ont ${this.cls} ref cm-tag`;
+      span.dataset.doc = String(this.doc);
+      span.innerHTML = `<span class="od"></span>`;
+      span.append(this.name);
+      return span;
+    }
+  }
+
+  function entityExtensions(source: EntitySourceView): Extension[] {
+    const names = new Map(source.documents.map((d) => [d.id, d.name]));
+    const roLines = new Set<number>();
+    const lines = new RangeSetBuilder<Decoration>();
+    const state = EditorState.create({ doc: source.text });
+    let previous: number | null = null;
+    source.lines.forEach((origin, i) => {
+      const line = state.doc.line(i + 1);
+      if (origin.doc !== null && !origin.editable) {
+        roLines.add(i + 1);
+        lines.add(line.from, line.from, Decoration.line({ class: "cm-ro-line" }));
+      }
+      if (origin.doc !== null && origin.doc !== ws.current && origin.doc !== previous) {
+        lines.add(
+          line.to,
+          line.to,
+          Decoration.widget({
+            widget: new OntologyTag(names.get(origin.doc) ?? "…", ws.tagClass(origin.doc), origin.doc),
+            side: 1,
+          }),
+        );
+      }
+      previous = origin.doc;
+    });
+    const decorations = lines.finish();
+    return [
+      gutter({
+        class: "cm-lock-gutter",
+        lineMarker: (view, block) => (roLines.has(view.state.doc.lineAt(block.from).number) ? lock : null),
+      }),
+      EditorView.decorations.of(decorations),
+    ];
+  }
+
+  async function loadEntity(iri: string, ticket: Ticket) {
+    const key = loading;
+    try {
+      const source = await call(commands.viewEntitySource(iri));
+      if (!ticket.current) return;
+      reason = "The source of an entity is read-only in this version; edit it in the structured editor";
+      language = "manchester";
+      textRevision = source.revision;
+      replaceQueue(null);
+      const scroll = shown === key ? (view?.scrollDOM.scrollTop ?? 0) : 0;
+      mount(source.text, editorExtensions(true, entityExtensions(source)), ticket);
+      view?.dispatch({
+        effects: setPart.of({ revision: source.revision, highlights: source.highlights, folds: source.folds, broken: [] }),
+      });
+      if (view) view.scrollDOM.scrollTop = scroll;
+      colored = true;
+      ws.know(source.documents);
+    } catch (err) {
+      // The entity it showed is gone: the tab closes.
+      if (ticket.current && !(shown === key && ws.entityGone(current.id, err))) {
+        error = err instanceof Error ? err.message : String(err);
+      }
+    }
+  }
+
+  /** Loads what the tab shows now; input not yet sent for the text before goes first. */
+  async function load() {
+    const key = current.key;
+    const of = target;
+    loading = key;
+    error = "";
+    if (uncolored) clearTimeout(uncolored);
+    uncolored = setTimeout(() => (colored = true), UNCOLORED_MS);
+    const ticket = loads.next();
+    if (queue && shown !== key) await queue.settle().catch(() => {});
+    if (!ticket.current) return;
+    if (of.type === "ontology") await loadDocument(of.doc, ticket);
+    else if (of.type === "entity") await loadEntity(of.iri, ticket);
+  }
+
+  function changed(event: ModelChanged) {
+    // The text of the target before; the load under way brings the new one.
+    if (shown !== current.key || loading !== current.key || target.type === "file") return;
+    if (target.type === "entity") {
+      // The same target anew: its ticket stays, so that a failed reload leaves the text shown working.
+      if (event.changed_docs.length > 0 || event.rerender) void loadEntity(target.iri, shownTicket ?? loads.next());
+      return;
+    }
+    const doc = target.doc;
+    if (!event.texts.includes(doc) && !event.documents_added.includes(doc)) return;
+    // Its text was mapped: editable now, with its colors.
+    if (partial && !queue?.busy()) {
+      void loadDocument(doc, shownTicket ?? loads.next());
+      return;
+    }
+    if (event.input !== null && queue && event.input <= queue.last()) {
+      // Our own input: its answer moved the base already; the decorations follow.
+      textRevision = Math.max(textRevision, event.revision);
+      if (!queue.busy() && stale) void refresh(doc);
+      else requestDecorations();
+      return;
+    }
+    void refresh(doc);
+  }
+
+  // A new target after the first: load it.
+  $effect(() => {
+    const key = current.key;
+    untrack(() => {
+      if (loading !== null && loading !== key) void load();
+    });
+  });
+
+  onMount(() => {
+    void load();
+    const stop = ws.subscribe(changed);
+    // The problems changed: their marks follow.
+    const stopProblems = ws.onDiagnostics(() => requestDecorations());
+    // The text being mapped can be colored now: the request that found it not yet asks again.
+    const stopColors = ws.onProvisionalColors((doc) => {
+      if (target.type === "ontology" && target.doc === doc) requestDecorations();
+    });
+    ws.steppers.set(current.id, (forward) => void step(forward));
+    return () => {
+      stop();
+      stopProblems();
+      stopColors();
+      ws.steppers.delete(current.id);
+      // No answer acts on this editor any more, nor makes a queue; what was typed still goes out.
+      loads.end();
+      replaceQueue(null);
+      if (decorationTimer) clearTimeout(decorationTimer);
+      if (uncolored) clearTimeout(uncolored);
+      view?.destroy();
+      view = null;
+      ws.sources.delete(current.id);
+    };
+  });
+</script>
+
+<div class="src">
+  {#if reason}
+    <div class="src-bar" role="note"><span class="note">{@html icons.lock}</span>{reason}</div>
+  {/if}
+  {#if error}
+    <p class="error" role="alert">{error}</p>
+  {/if}
+  <div class="body">
+    <div class="host lang-{language ?? 'none'}" class:uncolored={!colored} bind:this={host}></div>
+    {#if !error && (!mounted || !colored)}<div class="wait"><Skeleton shape="text" /></div>{/if}
+  </div>
+</div>
+{#if menu}<ContextMenu {menu} onclose={() => (menu = null)} />{/if}
+
+<style>
+  .src {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    background: var(--bg-editor);
+  }
+  .src-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 18px 6px 16px;
+    font-size: var(--size-list);
+    color: var(--text-faint);
+    border-bottom: 1px solid var(--border);
+  }
+  .note {
+    display: inline-flex;
+  }
+  .note :global(svg) {
+    width: 12px;
+    height: 12px;
+  }
+  .host.uncolored {
+    visibility: hidden;
+  }
+  .body {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+  }
+  .host {
+    height: 100%;
+  }
+  .wait {
+    position: absolute;
+    inset: 0;
+  }
+  .host :global(.cm-editor) {
+    height: 100%;
+  }
+  .error {
+    color: var(--error-text);
+    padding: 8px 18px;
+    margin: 0;
+  }
+  .host :global(.sq-error),
+  .host :global(.sq-warning),
+  .host :global(.sq-weak) {
+    text-decoration-line: underline;
+    text-underline-offset: 4px;
+    text-decoration-thickness: 1px;
+    text-decoration-skip-ink: none;
+  }
+  .host :global(.sq-error) {
+    text-decoration-style: wavy;
+    text-decoration-color: var(--squiggle-error);
+  }
+  .host :global(.sq-warning) {
+    text-decoration-style: wavy;
+    text-decoration-color: var(--squiggle-warning);
+  }
+  .host :global(.sq-weak) {
+    text-decoration-style: dashed;
+    text-decoration-color: var(--squiggle-weak);
+  }
+  .host :global(.cm-broken) {
+    text-decoration: underline wavy var(--squiggle-error);
+    text-underline-offset: 4px;
+    text-decoration-thickness: 1px;
+    text-decoration-skip-ink: none;
+  }
+  /* Typed, not taken: a tint behind the text, so that its own squiggles still show. */
+  .host :global(.cm-not-taken) {
+    background: var(--bg-error);
+    border-bottom: 1px dashed var(--squiggle-error);
+  }
+  .host :global(.cm-not-taken-gap) {
+    border-left: 2px solid var(--squiggle-error);
+    margin-left: -1px;
+  }
+  .host :global(.cm-ro-line) {
+    background: var(--bg-child);
+    opacity: 0.85;
+  }
+  .host :global(.cm-lock) {
+    display: inline-flex;
+    color: var(--text-faint);
+    padding: 0 4px;
+  }
+  .host :global(.cm-lock svg) {
+    width: 11px;
+    height: 11px;
+  }
+  .host :global(.cm-tag) {
+    margin-left: 16px;
+    vertical-align: middle;
+    height: 16px;
+    font-size: var(--size-badge);
+  }
+  /* As the app's tooltips: the popups' color, round corners, no frame. */
+  .host :global(.cm-tooltip) {
+    background: var(--bg-popup);
+    border: 0;
+    border-radius: var(--radius-control);
+    box-shadow: var(--shadow-menu);
+    color: var(--text);
+  }
+  .host :global(.cm-problem) {
+    padding: 6px 10px;
+    font-family: var(--font-ui);
+    font-size: var(--size-mono);
+    color: var(--error-text);
+  }
+</style>

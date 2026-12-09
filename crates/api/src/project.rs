@@ -1,0 +1,577 @@
+//! An open project: its documents in the writer, import closure, settings and diagnostics.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime};
+
+use camino::{Utf8Path, Utf8PathBuf};
+use commands::{Snapshots, Writer};
+use model::{Comp, DocId, Document, Snapshot};
+use resolver::{OpenError, ProjectOptions, WebOptions};
+use syntax::{PendingSource, SourceText};
+use tasks::{Priority, TaskGroup, TaskHandle, TaskKind, TaskManager};
+
+use serde::Serialize;
+use specta::Type;
+
+use crate::diagnostic::Diagnostic;
+use crate::dto::DocIdDto;
+use crate::error::ApiError;
+use crate::mapping::{self, Deliver, MapSource, Mapping};
+use crate::task_docs::TaskDocs;
+use crate::view::{Languages, Names, Rendering};
+
+/// How to open a project.
+#[derive(Clone, Debug)]
+pub struct OpenOptions {
+    /// No network access; web imports come from the cache only.
+    pub offline: bool,
+    /// The cache folder; `None` takes the per-user one.
+    pub cache: Option<Utf8PathBuf>,
+    /// Timeout of one web request.
+    pub timeout: Duration,
+    /// The ontology that was current when the project was last open.
+    pub current: Option<crate::CurrentOntology>,
+    /// Whether a project open in the core is closed first; without it, opening
+    /// fails with [`ApiError::AlreadyOpen`].
+    pub replace: bool,
+    /// With `replace`: close even if documents have unsaved changes.
+    pub discard_unsaved: bool,
+    /// The languages of the system, as the UI reports them (`navigator.languages`, e.g. `de-DE`): the content
+    /// languages when the project's settings give none.
+    pub system_languages: Vec<String>,
+    /// Whether the project's files are watched and reloaded when they change. The app turns
+    /// it on; the CLI and tests mostly leave it off.
+    pub watch: bool,
+}
+
+impl Default for OpenOptions {
+    fn default() -> Self {
+        OpenOptions {
+            offline: false,
+            cache: None,
+            timeout: resolver::DEFAULT_TIMEOUT,
+            current: None,
+            replace: false,
+            discard_unsaved: false,
+            system_languages: Vec::new(),
+            watch: false,
+        }
+    }
+}
+
+/// How to close a project.
+#[derive(Clone, Debug, Default)]
+pub struct CloseOptions {
+    /// Close even if documents have unsaved changes; else closing fails with [`ApiError::UnsavedChanges`].
+    pub discard_unsaved: bool,
+}
+
+/// Where a document comes from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "type")]
+pub enum Origin {
+    /// A file of the project.
+    Project,
+    /// A file outside the project folder, reached through a catalog.
+    External,
+    /// The web, through the cache.
+    Web {
+        /// The IRI after redirects.
+        iri: String,
+        /// When it was fetched; in milliseconds since the Unix epoch for the UI.
+        #[serde(serialize_with = "crate::dto::millis")]
+        #[specta(type = u64)]
+        fetched: SystemTime,
+    },
+}
+
+/// A loaded document.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct DocumentInfo {
+    /// Its id.
+    #[serde(serialize_with = "crate::dto::doc_id")]
+    #[specta(type = DocIdDto)]
+    pub id: DocId,
+    /// The absolute path (for a web import the file in the cache).
+    pub path: Utf8PathBuf,
+    /// The name under which saved state records its file: its [`FileKey`](settings::FileKey) in the project folder,
+    /// as of the answer it came with; empty until then. The UI compares files by it, never by `path`.
+    pub key: String,
+    /// Where it comes from.
+    pub origin: Origin,
+    /// Its short name as views name it (`vann:preferredNamespacePrefix`, else the end of its ontology IRI, else the
+    /// file name), as of the answer it came with; empty until then.
+    pub name: String,
+    /// The name of the format its file was read in (`Turtle`, `OWL/XML`); empty until an answer brings it. A file read
+    /// again in another format is another document.
+    pub format: String,
+}
+
+impl DocumentInfo {
+    /// The info of the document `id` at `path`; its name and format come with each answer, from the document as it
+    /// is then.
+    pub(crate) fn new(id: DocId, path: Utf8PathBuf, origin: Origin) -> DocumentInfo {
+        DocumentInfo {
+            id,
+            path,
+            key: String::new(),
+            origin,
+            name: String::new(),
+            format: String::new(),
+        }
+    }
+}
+
+/// An open project.
+pub struct Project {
+    pub(crate) state: ProjectState,
+    pub(crate) writer: Writer,
+    // Owns the threads the project was loaded with.
+    _tasks: TaskManager,
+}
+
+/// What loading found besides the documents: shared by [`Project`] (CLI) and [`Core`](crate::Core) (app).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ProjectState {
+    pub(crate) web: Arc<crate::diagnostic::web::Probes>,
+    pub(crate) root: Utf8PathBuf,
+    pub(crate) documents: Vec<DocumentInfo>,
+    pub(crate) problems: Vec<resolver::Problem>,
+    /// The texts of the catalogs, for the columns of their problems.
+    pub(crate) catalogs: HashMap<Utf8PathBuf, String>,
+    /// Every import of every loaded document and how it resolved.
+    pub(crate) imports: crate::imports::Resolutions,
+    /// How the project was opened; reloading resolves with the same options.
+    pub(crate) options: OpenOptions,
+    /// Whether the project is a single file: new files in its folder do not join it.
+    pub(crate) single_file: bool,
+    /// The name without one in the settings: the folder's, or the file's for a single file.
+    pub(crate) default_name: String,
+    /// How entities are named: the rendering of the settings with the content
+    /// languages of the project and the system's. Read when opening.
+    pub(crate) names: Arc<Names>,
+    /// The content languages, first in the value type popover. Read when opening.
+    pub(crate) languages: Arc<[String]>,
+    /// The content languages the project's settings give, without the system's: the language of the label of a new
+    /// entity. Read when opening.
+    pub(crate) project_languages: Arc<[String]>,
+    /// How new entities are named (IRI and label). Read when opening.
+    pub(crate) new_entities: crate::refactor::NewEntityRules,
+    /// Set when the project is closed; shared by the states of one opening (reloads). Its tasks stop at their next
+    /// check, so they hold nothing the next project waits for.
+    pub(crate) closed: Arc<std::sync::atomic::AtomicBool>,
+    /// The language findings; shared by the states of one opening, like `web`.
+    pub(crate) language_findings: Arc<crate::diagnostic::language::LanguageFindings>,
+    /// What else ends with this opening; shared by its states.
+    pub(crate) session: Arc<crate::core::Session>,
+}
+
+/// What `read` finds in the settings of the project folder `root`; `None` for a single file (no settings of its own)
+/// and for settings that do not read (with a warning).
+fn setting<T>(
+    root: Option<&Utf8Path>,
+    read: impl FnOnce(&Utf8Path) -> Result<Option<T>, settings::SettingsError>,
+) -> Option<T> {
+    read(root?).unwrap_or_else(|err| {
+        tracing::warn!(%err, "cannot read the project settings");
+        None
+    })
+}
+
+/// The name in the settings of the project folder `root`; errors are logged.
+pub(crate) fn settings_name(root: &Utf8Path) -> Option<String> {
+    settings::project_name(root).unwrap_or_else(|err| {
+        tracing::warn!(%err, "cannot read the project settings");
+        None
+    })
+}
+
+/// Loads the project in `target` with its import closure through the file tasks in `group`.
+/// Call it outside the I/O pool: it waits for the file tasks there. A cancelled group gives
+/// [`ApiError::Cancelled`].
+pub(crate) fn load(
+    target: &Utf8Path,
+    options: &OpenOptions,
+    group: &TaskGroup,
+) -> Result<resolver::Project, ApiError> {
+    let settings = target.is_dir().then_some(target);
+    resolver::open(target, &resolver_options(options, settings), group).map_err(open_error)
+}
+
+/// The options of the resolver for opening and reloading with `options`; the excluded files from the settings in
+/// `settings_root` ([`ProjectState::settings_root`]).
+pub(crate) fn resolver_options(
+    options: &OpenOptions,
+    settings_root: Option<&Utf8Path>,
+) -> ProjectOptions {
+    ProjectOptions {
+        excluded: settings_root
+            .map(|root| {
+                settings::project_excluded_files(root)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|file| file.path(root))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        web: WebOptions {
+            offline: options.offline,
+            timeout: options.timeout,
+            ..WebOptions::default()
+        },
+        cache: options.cache.clone(),
+    }
+}
+
+/// The API error of `err`.
+pub(crate) fn open_error(err: OpenError) -> ApiError {
+    match err {
+        OpenError::Cancelled => ApiError::Cancelled,
+        err => ApiError::Open(err),
+    }
+}
+
+/// A document whose source text is still to be mapped.
+pub(crate) struct Pending {
+    pub(crate) doc: DocId,
+    /// The file name, for the title of the task.
+    pub(crate) name: String,
+    pub(crate) source: PendingSource,
+    /// The components as loaded, which the store of the document holds.
+    pub(crate) components: Vec<Arc<Comp>>,
+    /// Whether the document can be edited.
+    pub(crate) editable: bool,
+}
+
+/// Adds the loaded documents to `writer`, those with a source text as pending; returns them in
+/// the same order with their ids, and the source texts to map.
+pub(crate) fn add_documents(
+    writer: &mut Writer,
+    documents: Vec<resolver::LoadedDocument>,
+) -> (Vec<DocumentInfo>, Vec<Pending>) {
+    let mut out = Vec::with_capacity(documents.len());
+    let mut pending = Vec::new();
+    for doc in documents {
+        let path = doc.path.clone();
+        let id = match doc.source {
+            Some(source) => {
+                let components = doc.parsed.components.clone();
+                let editable = doc.editable.is_editable();
+                let id =
+                    writer.add_document_pending(path.clone(), doc.editable, doc.parsed, &source);
+                pending.push(Pending {
+                    doc: id,
+                    name: path.file_name().unwrap_or(path.as_str()).to_owned(),
+                    source,
+                    components,
+                    editable,
+                });
+                id
+            }
+            None => writer.add_document(path.clone(), doc.editable, doc.parsed),
+        };
+        let origin = match doc.origin {
+            resolver::Origin::Project => Origin::Project,
+            resolver::Origin::External => Origin::External,
+            resolver::Origin::Web(source) => Origin::Web {
+                iri: source.iri,
+                fetched: source.fetched,
+            },
+        };
+        out.push(DocumentInfo::new(id, path, origin));
+    }
+    (out, pending)
+}
+
+/// Maps the source texts of `pending` on their documents in `snapshot`, as children of the group „Map Source
+/// Texts“: not cancellable, medium priority, each weighted by its text. With `read_only_on_demand`, the mapping of a
+/// read-only document is put off until it is raised ([`Mapping::defer`]). `deliver` gives what hands a text to the
+/// writer. The group and each task name their documents in `docs`.
+pub(crate) fn map_sources(
+    tasks: &TaskManager,
+    docs: &TaskDocs,
+    snapshot: &Snapshot,
+    mapping: &Arc<Mapping>,
+    pending: Vec<Pending>,
+    read_only_on_demand: bool,
+    deliver: impl Fn() -> Deliver,
+) -> Vec<TaskHandle<()>> {
+    let mut now = Vec::with_capacity(pending.len());
+    for p in pending {
+        let Some(version) = snapshot.document(p.doc).cloned() else {
+            continue;
+        };
+        let doc = p.doc;
+        let generation = mapping.register(doc, (p.source.text().clone(), p.source.language()));
+        let task = MapSource {
+            title: format!("Map {}", p.name),
+            doc,
+            source: p.source,
+            components: p.components,
+            version,
+            mapping: Arc::downgrade(mapping),
+            generation,
+            deliver: deliver(),
+        };
+        if read_only_on_demand && !p.editable {
+            mapping.defer(task);
+        } else {
+            now.push(task);
+        }
+    }
+    if now.is_empty() {
+        return Vec::new();
+    }
+    let group = tasks.group(mapping::GROUP_TITLE, TaskKind::Load, false);
+    docs.set(group.id(), now.iter().map(|t| t.doc).collect());
+    group.set_priority(Priority::Medium);
+    let mut handles = Vec::with_capacity(now.len());
+    for task in now {
+        let (doc, generation) = (task.doc, task.generation);
+        let weight = u64::try_from(task.source.text().len())
+            .unwrap_or(u64::MAX)
+            .max(1);
+        let handle = group.submit_with(
+            task,
+            weight,
+            // Before the task can run: its end, which forgets its documents, cannot come first.
+            |id| docs.set(id, vec![doc]),
+        );
+        tasks::pause::point("map_sources.submitted");
+        mapping.set_task(doc, generation, handle.clone());
+        handles.push(handle);
+    }
+    group.finish();
+    handles
+}
+
+impl ProjectState {
+    /// Whether the project was closed (its tasks stop).
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// The state of `loaded` without its documents, which go to the writer; opened from `target` with `options`.
+    pub(crate) fn new(
+        loaded: &mut resolver::Project,
+        target: &Utf8Path,
+        options: &OpenOptions,
+    ) -> ProjectState {
+        let target = resolver::absolute(target).unwrap_or_else(|_| target.to_owned());
+        let single_file = target.is_file();
+        let root = (!single_file).then_some(loaded.root.as_path());
+        let languages = Languages::new(
+            setting(root, settings::project_languages),
+            &options.system_languages,
+        );
+        let rendering = Rendering::from_settings(setting(root, settings::project_rendering));
+        ProjectState {
+            web: Arc::default(),
+            closed: Arc::default(),
+            language_findings: Arc::default(),
+            session: Arc::default(),
+            options: options.clone(),
+            single_file,
+            names: Arc::new(Names::new(&rendering, &languages)),
+            languages: languages.content().into(),
+            project_languages: languages.project().into(),
+            new_entities: crate::refactor::NewEntityRules::from_settings(setting(
+                root,
+                settings::project_new_entities,
+            )),
+            default_name: crate::names::default_project_name(&target),
+            root: loaded.root.clone(),
+            documents: Vec::new(),
+            problems: std::mem::take(&mut loaded.problems),
+            catalogs: std::mem::take(&mut loaded.catalogs)
+                .into_iter()
+                .map(|c| (c.path, c.text))
+                .collect(),
+            imports: crate::imports::Resolutions::new(std::mem::take(&mut loaded.imports)),
+        }
+    }
+}
+
+impl Project {
+    /// Opens the project in folder `target`, or the file `target` as a project of its own, with its import
+    /// closure. Problems while loading do not fail; [`Project::check`] reports them.
+    pub fn open(target: &Utf8Path, options: &OpenOptions) -> Result<Project, ApiError> {
+        let tasks = TaskManager::new().map_err(ApiError::Tasks)?;
+        let group = tasks.group(crate::names::open_task_title(target), TaskKind::Load, true);
+        let mut loaded = load(target, options, &group)?;
+        group.finish();
+        let mut state = ProjectState::new(&mut loaded, target, options);
+        let mut writer = Writer::new();
+        let (documents, pending) = add_documents(&mut writer, loaded.documents);
+        state.documents = documents;
+        // The CLI waits for every source text.
+        type Mapped = Vec<(DocId, Arc<Document>, SourceText)>;
+        let mapped: Arc<Mutex<Mapped>> = Arc::default();
+        let mapping = Arc::new(Mapping::default());
+        let handles = map_sources(
+            &tasks,
+            &TaskDocs::default(),
+            &writer.snapshot(),
+            &mapping,
+            pending,
+            false,
+            || {
+                let mapped = Arc::clone(&mapped);
+                Box::new(move |doc, _generation, version, text| {
+                    mapped
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push((doc, version, text));
+                    true
+                })
+            },
+        );
+        for handle in handles {
+            handle.wait();
+        }
+        let mapped = std::mem::take(&mut *mapped.lock().unwrap_or_else(PoisonError::into_inner));
+        for (doc, version, text) in mapped {
+            writer.attach_source(doc, &version, text);
+        }
+        Ok(Project {
+            state,
+            writer,
+            _tasks: tasks,
+        })
+    }
+
+    /// The project folder.
+    pub fn root(&self) -> &Utf8Path {
+        &self.state.root
+    }
+
+    /// The loaded documents: the project's files first, then the rest of the closure.
+    pub fn documents(&self) -> &[DocumentInfo] {
+        &self.state.documents
+    }
+
+    /// The document loaded from `path` (absolute or relative to the current folder).
+    pub fn document(&self, path: &Utf8Path) -> Option<&DocumentInfo> {
+        self.state.document(path)
+    }
+
+    /// Snapshots of the project for readers.
+    pub fn snapshots(&self) -> Snapshots {
+        self.writer.snapshots()
+    }
+
+    /// Resolver, syntax, analysis and language diagnostics, with project settings and suppressions applied;
+    /// sorted by file, line and column. Shared by the CLI and the UI.
+    pub fn check(&self) -> Vec<Diagnostic> {
+        let (snapshot, sources) = self.writer.snapshots().latest_with_sources();
+        self._tasks
+            .submit(crate::diagnostic::web::Checking {
+                state: Arc::new(self.state.clone()),
+                snapshot,
+                sources,
+                probes: true,
+                residual: true,
+            })
+            .wait();
+        // The language findings, on the same task as in the app, with languages of its own.
+        let state = Arc::new(self.state.clone());
+        let snapshots = self.writer.snapshots();
+        let closure = {
+            let (state, snapshots) = (Arc::clone(&state), snapshots.clone());
+            move |doc: model::DocId| {
+                let snapshot = snapshots.latest();
+                snapshot.document(doc)?;
+                let sources = syntax::Sources::new();
+                Some(crate::view::Imports::new(&state, &snapshot, &sources).closure_documents(doc))
+            }
+        };
+        let closure = Arc::new(closure);
+        self._tasks
+            .submit(crate::diagnostic::language::Checking {
+                state: Arc::clone(&state),
+                snapshot: {
+                    let snapshots = snapshots.clone();
+                    Box::new(move || snapshots.latest())
+                },
+                closure: {
+                    let closure = Arc::clone(&closure);
+                    Box::new(move |doc| closure(doc))
+                },
+                language: Box::new(move |doc, scope, f| {
+                    use crate::language::Computed;
+                    let Some(docs) = closure(doc) else {
+                        return Computed::Gone;
+                    };
+                    let computed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let mut language = model::language::Language::build(scope, docs);
+                        f(&mut language)
+                    }));
+                    match computed {
+                        Ok(violations) => Computed::Done(violations),
+                        Err(_) => {
+                            tracing::error!(%doc, "the language panicked");
+                            Computed::Failed
+                        }
+                    }
+                }),
+                announce: Box::new(|| {}),
+            })
+            .wait();
+        self.state.check(&snapshots)
+    }
+}
+
+impl ProjectState {
+    /// The folder whose `.noesis/` holds the project's settings: the project folder. `None` for a project opened as a
+    /// single file: the folder around it belongs to no project, so no settings are read from or written to it.
+    pub(crate) fn settings_root(&self) -> Option<&Utf8Path> {
+        (!self.single_file).then_some(self.root.as_path())
+    }
+
+    /// The settings file `name` (`settings::PROJECT_SETTINGS`, `settings::SUPPRESSIONS`) of the project, if it has
+    /// settings.
+    pub(crate) fn settings_file(&self, name: &str) -> Option<Utf8PathBuf> {
+        self.settings_root().map(|root| root.join(name))
+    }
+
+    /// [`settings_root`](Self::settings_root) for a change; a single file has none ([`ApiError::NoProjectSettings`]).
+    pub(crate) fn settings_to_change(&self) -> Result<&Utf8Path, ApiError> {
+        self.settings_root().ok_or(ApiError::NoProjectSettings)
+    }
+
+    /// The document loaded from `path` (absolute or relative to the current folder).
+    pub(crate) fn document(&self, path: &Utf8Path) -> Option<&DocumentInfo> {
+        let path = resolver::absolute(path).ok()?;
+        self.documents.iter().find(|d| d.path == path)
+    }
+
+    /// See [`Project::check`].
+    pub(crate) fn check(&self, snapshots: &Snapshots) -> Vec<Diagnostic> {
+        let (snapshot, sources) = snapshots.latest_with_sources();
+        let analysis = analysis::Analysis::new(
+            crate::diagnostic::context::context(self, &snapshot),
+            &snapshot,
+        );
+        let mut out = self.check_with(&snapshot, &sources, &analysis);
+        crate::diagnostic::fixes::Fixer::new(
+            self,
+            &snapshot,
+            &sources,
+            crate::diagnostic::fixes::Imports::Known(analysis.context()),
+        )
+        .fill(&mut out);
+        out
+    }
+
+    /// The settings of the diagnostics; none for a single file.
+    pub(crate) fn diagnostic_settings(&self) -> settings::DiagnosticSettings {
+        let Some(root) = self.settings_root() else {
+            return settings::DiagnosticSettings::default();
+        };
+        settings::project_diagnostics(root).unwrap_or_else(|err| {
+            tracing::warn!(%err, "cannot read the diagnostics settings");
+            settings::DiagnosticSettings::default()
+        })
+    }
+}

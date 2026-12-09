@@ -1,0 +1,443 @@
+//! The files of the project and the undoable steps on files.
+
+use super::*;
+
+impl Core {
+    /// The entries of `folder` of the project (relative with `/`, `""` for the project folder).
+    pub fn project_files(&self, folder: &str) -> Result<FileList, ApiError> {
+        let state = self.project()?;
+        files::list(&state, &self.inner.snapshots.latest(), folder)
+    }
+
+    /// Where the file `path` (relative to the project folder, or absolute) is in the file tree, with the place of
+    /// each folder on the way; `None` if it is not in the project or the tree does not list it.
+    pub fn project_file_path(&self, path: &str) -> Result<Option<files::FilePath>, ApiError> {
+        let state = self.project()?;
+        files::locate(&state, &self.inner.snapshots.latest(), path)
+    }
+
+    /// What opening the file `path` (relative to the project folder, or absolute) shows: the loaded document at that
+    /// place, else the path its text tab goes by. Whether two paths are one place is the core's to say.
+    pub fn file_target(&self, path: &str) -> Result<files::FileTarget, ApiError> {
+        let state = self.project()?;
+        Ok(files::target(
+            &state.root,
+            &state.documents,
+            Utf8Path::new(path),
+        ))
+    }
+
+    /// For each of `paths` (relative to the project folder, or absolute) whether it lies in one of `roots` (likewise)
+    /// or is one of them: what goes when these files or folders go.
+    pub fn paths_below(&self, paths: &[String], roots: &[String]) -> Result<Vec<bool>, ApiError> {
+        let state = self.project()?;
+        let roots: Vec<Utf8PathBuf> = roots.iter().map(|r| state.root.join(r)).collect();
+        Ok(paths
+            .iter()
+            .map(|p| {
+                let path = state.root.join(p);
+                roots
+                    .iter()
+                    .any(|root| crate::paths::below(root, &path).is_some())
+            })
+            .collect())
+    }
+
+    /// The loaded files outside the project folder, on disk and from the web.
+    pub fn project_external(&self) -> Result<files::ExternalFiles, ApiError> {
+        let state = self.project()?;
+        Ok(files::external(&state, &self.inner.snapshots.latest()))
+    }
+
+    /// The files of the project whose names contain `text`: at most `limit`, and how many in all.
+    pub fn project_files_filter(&self, text: &str, limit: u32) -> Result<FileMatches, ApiError> {
+        let state = self.project()?;
+        Ok(files::filter(
+            &state,
+            &self.inner.snapshots.latest(),
+            text,
+            limit,
+        ))
+    }
+
+    /// What the dropped `paths` are: folder, ontology, catalog or other file, inside the
+    /// project folder or not, with the loaded document of an ontology file.
+    pub fn inspect_paths(&self, paths: &[String]) -> Result<InspectedPaths, ApiError> {
+        let state = self.project()?;
+        Ok(files::inspect(
+            &state,
+            &self.inner.snapshots.latest(),
+            paths,
+        ))
+    }
+
+    /// The text of the file `path` for the text tab: relative to the project folder, or absolute. Refused
+    /// if it is not there, binary, not UTF-8 or larger than [`files::TEXT_LIMIT`].
+    pub fn read_file(&self, path: &str) -> Result<FileText, ApiError> {
+        let state = self.project()?;
+        files::read(&files::resolve(&state.root, path)?, path)
+    }
+
+    /// Writes the text tab's `text` to the file `path` atomically and returns its new hash. With
+    /// `expected`, a file whose hash differs (changed on disk) or that is gone is not written:
+    /// [`ApiError::Conflict`]. Without it the file is written or created as it is. A loaded ontology file is
+    /// reloaded by the watcher as a change on disk.
+    pub fn write_file(
+        &self,
+        path: &str,
+        text: &str,
+        expected: Option<&str>,
+    ) -> Result<String, ApiError> {
+        let state = self.project()?;
+        files::write(&files::resolve(&state.root, path)?, text, expected)
+    }
+
+    /// The names of `sources` that `folder` of the project (relative with `/`) has already, for the question
+    /// before [`add_files`](Core::add_files).
+    pub fn add_conflicts(&self, sources: &[String], folder: &str) -> Result<Vec<String>, ApiError> {
+        let state = self.project()?;
+        files::conflicts(&state.root, sources, folder)
+    }
+
+    /// Copies `sources` (files and folders with their content) into `folder` of the project, on a task „Copy n
+    /// Files“ with progress that can be cancelled (files copied until then stay). A name that is taken goes by
+    /// the source's [`CopyPolicy`](files::CopyPolicy); a replaced ontology file reloads like a change on disk.
+    /// Call it outside the task pools.
+    pub fn add_files(
+        &self,
+        sources: &[AddSource],
+        folder: &str,
+    ) -> Result<Vec<AddedFile>, ApiError> {
+        let state = self.project()?;
+        let plan = AddPlan::new(&state.root, sources, folder)?;
+        if plan.files.is_empty() && plan.folders.is_empty() {
+            return Ok(plan.added);
+        }
+        let handle = self.inner.tasks.submit(Copying {
+            plan,
+            hold: Arc::clone(&self.inner.copy_hold),
+        });
+        crate::task::done(handle.wait()).map(|added| added.as_ref().clone())
+    }
+
+    /// Fetches the web import `iri` anew into the cache („Refresh“), on a task
+    /// „Refresh <iri>“, and reloads the document it resolves to if its file changed. Call it outside the
+    /// task pools.
+    pub fn refresh_import(&self, iri: &str) -> Result<ReloadReport, ApiError> {
+        let state = self.project()?;
+        let file = state
+            .imports
+            .web_file_of(iri)
+            .map(Utf8Path::to_owned)
+            .ok_or_else(|| ApiError::TaskFailed(format!("{iri} is no web import")))?;
+        let options = project::resolver_options(&state.options, state.settings_root());
+        let cache = options
+            .cache
+            .clone()
+            .or_else(resolver::Cache::default_dir)
+            .ok_or_else(|| ApiError::TaskFailed("no cache folder".to_owned()))?;
+        let handle = self.inner.tasks.submit(Refreshing {
+            iri: iri.to_owned(),
+            web: resolver::Web::new(resolver::Cache::new(cache), &options.web),
+        });
+        let path = crate::task::done(handle.wait())?.as_ref().clone();
+        // A redirect may lead to another file of the cache: both are read again.
+        let mut paths = vec![file];
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+        self.reload(&paths, &ReloadOptions::default())
+    }
+
+    /// Keeps copying files into the project waiting after its first file while the hold lives: for tests.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn hold_copying(&self) -> crate::save::SaveHold {
+        self.inner.copy_hold.hold()
+    }
+
+    /// Undoes (`undo`) or redoes the step on files `token`; returns the paths to reload.
+    pub(super) fn file_step(&self, token: u64, undo: bool) -> Result<Vec<Utf8PathBuf>, ApiError> {
+        let session = Arc::clone(&self.project()?.session);
+        let mut steps = session
+            .file_steps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let step = steps
+            .1
+            .get_mut(&token)
+            .ok_or_else(|| ApiError::Invalid("The step on files is gone".to_owned()))?;
+        let trash = self.trash();
+        step.apply(undo, trash.as_deref())
+    }
+
+    /// Reloads `paths` after a step on files and tells the file tree.
+    pub(super) fn after_files(&self, paths: &[Utf8PathBuf]) -> Result<(), ApiError> {
+        let state = self.project()?;
+        // The suppressions change what is shown, not what is loaded.
+        let suppressions = state.settings_file(settings::SUPPRESSIONS);
+        if paths.iter().all(|p| suppressions.as_ref() == Some(p)) {
+            self.diagnostics_reset();
+            self.files_changed(&paths.iter().cloned().collect());
+            return Ok(());
+        }
+        let mut reload_paths = paths.to_vec();
+        let project_settings = state.settings_file(settings::PROJECT_SETTINGS);
+        let settings_changed = paths.iter().any(|p| project_settings.as_ref() == Some(p));
+        if settings_changed {
+            reload_paths.push(state.root.clone());
+        }
+        self.reload(
+            &reload_paths,
+            &ReloadOptions {
+                discard_unsaved: !settings_changed,
+            },
+        )?;
+        self.files_changed(&paths.iter().cloned().collect());
+        Ok(())
+    }
+
+    /// Carries out `step` forwards, reloads and records it on the undo stack.
+    pub(super) fn run_file_step(
+        &self,
+        mut step: crate::fileops::FileStep,
+    ) -> Result<String, ApiError> {
+        let session = Arc::clone(&self.project()?.session);
+        let trash = self.trash();
+        let paths = step.apply(false, trash.as_deref())?;
+        let label = step.label.clone();
+        let token = {
+            let mut steps = session
+                .file_steps
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let token = steps.0;
+            steps.0 += 1;
+            steps.1.insert(token, step);
+            token
+        };
+        self.request(|reply| Request::RecordExternal {
+            label: label.clone(),
+            token,
+            reply,
+        })?;
+        self.after_files(&paths)?;
+        Ok(label)
+    }
+
+    /// What a new file `request` would be.
+    pub fn preview_new_file(
+        &self,
+        request: &crate::fileops::NewFileDto,
+    ) -> Result<crate::fileops::NewFilePreview, ApiError> {
+        let state = self.project()?;
+        Ok(crate::fileops::preview_new_file(
+            &state,
+            &self.inner.snapshots.latest(),
+            request,
+        ))
+    }
+
+    /// Makes the file `request` as one undo step and loads a new ontology; with `set_current` it becomes
+    /// the current ontology.
+    pub fn new_file(
+        &self,
+        request: &crate::fileops::NewFileDto,
+    ) -> Result<crate::fileops::NewFileApplied, ApiError> {
+        self.inner.tasks.user_input();
+        let state = self.project()?;
+        let (step, rel) =
+            crate::fileops::plan_new_file(&state, &self.inner.snapshots.latest(), request)?;
+        let path = step.changes.first().map(|c| c.path.clone());
+        drop(state);
+        let label = self.run_file_step(step)?;
+        let doc = self
+            .project()?
+            .documents
+            .iter()
+            .find_map(|info| (Some(&info.path) == path.as_ref()).then_some(info.id));
+        if let (Some(doc), true) = (doc, request.set_current) {
+            self.execute(TransactionDto {
+                label: "Set Current Ontology".to_owned(),
+                commands: vec![crate::dto::CommandDto::SetCurrentOntology {
+                    doc: Some(doc.into()),
+                }],
+                expected: self.inner.snapshots.latest().revision().into(),
+            })?;
+        }
+        Ok(crate::fileops::NewFileApplied {
+            path: rel,
+            doc: doc.map(Into::into),
+            label,
+        })
+    }
+
+    /// What deleting `paths` (relative to the project folder with `/`) would mean.
+    pub fn preview_delete_files(
+        &self,
+        paths: &[String],
+    ) -> Result<crate::fileops::DeleteFilesPreview, ApiError> {
+        let state = self.project()?;
+        Ok(crate::fileops::preview_delete_files(
+            &state,
+            &self.inner.snapshots.latest(),
+            paths,
+            self.trash().is_some(),
+        ))
+    }
+
+    /// Deletes `paths` as one undo step: they go to the trash, their documents leave the
+    /// project, unsaved changes of them are lost; undo takes them back and loads them again.
+    pub fn delete_files(&self, paths: &[String]) -> Result<String, ApiError> {
+        self.inner.tasks.user_input();
+        let state = self.project()?;
+        let step = crate::fileops::plan_delete_files(
+            &state,
+            &self.inner.snapshots.latest(),
+            paths,
+            self.trash().is_some(),
+        )?;
+        drop(state);
+        self.run_file_step(step)
+    }
+
+    /// Copies the ontology of the web document `doc` into the project's `imports` folder and maps its IRI to the copy
+    /// in the project's catalog, so that it loads from the project and can be edited: the quick fix of the lock. One
+    /// undoable step on files.
+    pub fn make_local_copy(&self, doc: DocId) -> Result<AppliedDto, ApiError> {
+        self.inner.tasks.user_input();
+        let state = self.project()?;
+        let snapshot = self.inner.snapshots.latest();
+        let document = snapshot
+            .document(doc)
+            .ok_or(ApiError::UnknownDocument(doc))?;
+        let (iri, source) = state
+            .imports
+            .web_leading_to(document.path())
+            .map(|import| (import.iri.clone(), document.path().to_owned()))
+            .ok_or_else(|| {
+                ApiError::Invalid("Only an ontology from the web can be copied".to_owned())
+            })?;
+        let target = crate::diagnostic::external::local_copy_path(&state.root, &iri, &source);
+        let operation = crate::diagnostic::external::Operation::LocalCopy {
+            iri,
+            source,
+            target,
+            catalog: state.root.join("catalog-v001.xml"),
+        };
+        let title = format!("Copy {} to Project", crate::view::document_name(document));
+        let step = crate::diagnostic::external::plan(&state, &operation, None, title)?;
+        let label = self.run_file_step(step)?;
+        self.diagnostics_reset();
+        Ok(AppliedDto {
+            revision: self.inner.snapshots.latest().revision().into(),
+            label,
+            effect: true,
+            changed_docs: Vec::new(),
+            created: Vec::new(),
+        })
+    }
+}
+
+/// Fetching a web import anew into the cache: the file of its cache entry.
+struct Refreshing {
+    iri: String,
+    web: resolver::Web,
+}
+
+impl Task for Refreshing {
+    type Output = Utf8PathBuf;
+
+    fn title(&self) -> String {
+        format!("Refresh {}", self.iri)
+    }
+
+    fn kind(&self) -> TaskKind {
+        TaskKind::Load
+    }
+
+    fn run(self: Box<Self>, ctx: &TaskCtx<Self::Output>) -> Result<Self::Output, TaskError> {
+        ctx.indeterminate();
+        self.web
+            .refresh(&self.iri)
+            .map(|(entry, _)| entry.content)
+            .map_err(|attempt| {
+                TaskError::Failed(match attempt {
+                    resolver::Attempt::Offline => "Offline; the cached copy stays".to_owned(),
+                    other => crate::view::attempt(&other),
+                })
+            })
+    }
+}
+
+/// Copying files and folders into the project.
+struct Copying {
+    plan: AddPlan,
+    hold: Arc<Hold>,
+}
+
+impl Task for Copying {
+    type Output = Vec<AddedFile>;
+
+    fn title(&self) -> String {
+        match self.plan.files.len() {
+            1 => "Copy 1 File".to_owned(),
+            n => format!("Copy {n} Files"),
+        }
+    }
+
+    fn kind(&self) -> TaskKind {
+        TaskKind::Save
+    }
+
+    fn cancellable(&self) -> bool {
+        true
+    }
+
+    fn run(self: Box<Self>, ctx: &TaskCtx<Self::Output>) -> Result<Self::Output, TaskError> {
+        let plan = self.plan;
+        let failed = |path: &Utf8Path, err: &dyn std::fmt::Display| {
+            TaskError::Failed(format!("{path}: {err}"))
+        };
+        for folder in &plan.folders {
+            ctx.checkpoint()?;
+            std::fs::create_dir_all(folder).map_err(|err| failed(folder, &err))?;
+        }
+        let total = plan.bytes.max(1) as f32;
+        let mut done = 0u64;
+        let mut added = plan.added;
+        for (i, file) in plan.files.iter().enumerate() {
+            ctx.checkpoint()?;
+            ctx.step(file.from.file_name().unwrap_or_default());
+            let size = if file.replace {
+                // Through a temporary file and a rename, as saving does: the watcher sees one change.
+                let bytes = std::fs::read(&file.from).map_err(|err| failed(&file.from, &err))?;
+                commands::save::write_bytes(&file.to, &bytes, None)
+                    .map_err(|err| failed(&file.to, &err))?;
+                bytes.len() as u64
+            } else {
+                match crate::files::copy_new(&file.from, &file.to) {
+                    Ok(size) => size,
+                    // Someone made the file meanwhile: theirs stays.
+                    Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                        if file.whole {
+                            added[file.source].path = None;
+                        }
+                        added[file.source].skipped.push(crate::files::SkippedEntry {
+                            path: file.from.to_string(),
+                            reason: crate::files::SkipReason::TargetExists,
+                            detail: Some(file.to.to_string()),
+                        });
+                        0
+                    }
+                    Err(err) => return Err(failed(&file.to, &err)),
+                }
+            };
+            done += size;
+            ctx.progress(done as f32 / total);
+            if i == 0 {
+                self.hold.pass();
+            }
+        }
+        Ok(added)
+    }
+}

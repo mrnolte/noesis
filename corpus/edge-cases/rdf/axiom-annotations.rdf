@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Edge case: reified axiom annotations in RDF/XML (owl:Axiom, owl:Annotation), referenced by
+     rdf:nodeID, including an annotated general class axiom. -->
+<rdf:RDF xmlns="http://example.org/noesis/edge-cases/rdf/axiom-annotations#"
+     xml:base="http://example.org/noesis/edge-cases/rdf/axiom-annotations"
+     xmlns:owl="http://www.w3.org/2002/07/owl#"
+     xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+     xmlns:xsd="http://www.w3.org/2001/XMLSchema#"
+     xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
+     xmlns:dcterms="http://purl.org/dc/terms/">
+    <owl:Ontology rdf:about="http://example.org/noesis/edge-cases/rdf/axiom-annotations"/>
+
+    <owl:AnnotationProperty rdf:about="http://purl.org/dc/terms/created"/>
+    <owl:ObjectProperty rdf:about="#hasPart"/>
+    <owl:Class rdf:about="#Asset"/>
+    <owl:Class rdf:about="#Sensor"/>
+    <owl:Class rdf:about="#MonitoredAsset"/>
+
+    <owl:Class rdf:about="#Machine">
+        <rdfs:subClassOf rdf:resource="#Asset"/>
+        <rdfs:label xml:lang="en">machine</rdfs:label>
+    </owl:Class>
+
+    <owl:Axiom rdf:nodeID="subClassAxiom">
+        <owl:annotatedSource rdf:resource="#Machine"/>
+        <owl:annotatedProperty rdf:resource="http://www.w3.org/2000/01/rdf-schema#subClassOf"/>
+        <owl:annotatedTarget rdf:resource="#Asset"/>
+        <rdfs:comment xml:lang="en">Every machine is an asset.</rdfs:comment>
+    </owl:Axiom>
+
+    <owl:Annotation>
+        <owl:annotatedSource rdf:nodeID="subClassAxiom"/>
+        <owl:annotatedProperty rdf:resource="http://www.w3.org/2000/01/rdf-schema#comment"/>
+        <owl:annotatedTarget xml:lang="en">Every machine is an asset.</owl:annotatedTarget>
+        <dcterms:created rdf:datatype="http://www.w3.org/2001/XMLSchema#date">2025-06-12</dcterms:created>
+    </owl:Annotation>
+
+    <owl:Class rdf:nodeID="gca">
+        <owl:intersectionOf rdf:parseType="Collection">
+            <rdf:Description rdf:about="#Asset"/>
+            <owl:Restriction>
+                <owl:onProperty rdf:resource="#hasPart"/>
+                <owl:someValuesFrom rdf:resource="#Sensor"/>
+            </owl:Restriction>
+        </owl:intersectionOf>
+        <rdfs:subClassOf rdf:resource="#MonitoredAsset"/>
+    </owl:Class>
+
+    <owl:Axiom>
+        <owl:annotatedSource rdf:nodeID="gca"/>
+        <owl:annotatedProperty rdf:resource="http://www.w3.org/2000/01/rdf-schema#subClassOf"/>
+        <owl:annotatedTarget rdf:resource="#MonitoredAsset"/>
+        <rdfs:comment xml:lang="en">General class axiom with an annotation.</rdfs:comment>
+    </owl:Axiom>
+</rdf:RDF>

@@ -1,0 +1,998 @@
+//! The problems of the project: the index, its pages and the settings of the rules.
+
+use super::*;
+
+/// The problems the views show, with the indexes they ask by.
+pub(super) struct Shown {
+    /// What they were built for.
+    pub(super) key: IndexKey,
+    pub(super) index: Arc<DiagnosticIndex>,
+    /// Whether they are the whole result of the check for `key`, else what the open tabs show, found first.
+    whole: bool,
+}
+
+impl Shown {
+    /// The whole problems built for `key`.
+    fn whole_for(&self, key: &IndexKey) -> Option<&Arc<DiagnosticIndex>> {
+        (self.whole && self.key == *key).then_some(&self.index)
+    }
+}
+
+/// What the diagnostic index was built for: the model (so that mapping the source texts, which moves the revision and
+/// not the model, keeps it), the project state (by address) and the generation of resets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct IndexKey {
+    pub(super) model: crate::language::key::ModelKey,
+    pub(super) state: usize,
+    generation: u64,
+}
+
+impl IndexKey {
+    fn of(state: &Arc<ProjectState>, snapshot: &model::Snapshot, generation: u64) -> IndexKey {
+        IndexKey {
+            model: crate::language::key::ModelKey::of(snapshot),
+            state: Arc::as_ptr(state) as usize,
+            generation,
+        }
+    }
+}
+
+impl Core {
+    /// The groups of the Problems window under `filter`: the project, then the files.
+    pub fn problem_summary(&self, filter: &ProblemFilter) -> Result<ProblemSummary, ApiError> {
+        let (revision, partial, index) = self.diagnostic_index_soon()?;
+        let docs = self.problem_docs(filter)?;
+        let state = self.project()?;
+        let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
+        let key = self.index_key(&state, &snapshot);
+        let failed = state
+            .session
+            .index_failed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .filter(|(at, _)| *at == key)
+            .map(|(_, why)| why.clone());
+        Ok(ProblemSummary {
+            revision,
+            partial,
+            groups: index.groups(filter, docs.as_ref()),
+            mapping: self.partial(&sources, state.documents.iter().map(|d| d.id)),
+            positioned: index.positioned(),
+            failed,
+        })
+    }
+
+    /// The group of the Problems window of the file `path` (relative to the project folder, or absolute), as the
+    /// latest problems have it; `None` if the file has no problems. The UI finds a text tab's group so instead
+    /// of comparing paths.
+    pub fn problem_group_of(
+        &self,
+        path: &str,
+    ) -> Result<Option<crate::diagnostic::view::ProblemGroupKey>, ApiError> {
+        let state = self.project()?;
+        let (_, _, index) = self.diagnostic_index_soon()?;
+        Ok(index.group_of_file(&state.root.join(path)))
+    }
+
+    /// The documents whose problems the filter lets through, by ontology; `None`: all.
+    pub(super) fn problem_docs(
+        &self,
+        filter: &ProblemFilter,
+    ) -> Result<Option<std::collections::HashSet<DocId>>, ApiError> {
+        let Some(scope) = &filter.scope else {
+            return Ok(None);
+        };
+        let state = self.project()?;
+        let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
+        let current = scope.current.map(DocId::from);
+        let closure = current.map_or_else(Vec::new, |doc| {
+            Imports::new(&state, &snapshot, &sources).closure(doc)
+        });
+        Ok(match scope.mode {
+            ScopeMode::All => None,
+            ScopeMode::Closure if current.is_none() => None,
+            ScopeMode::Closure => Some(closure.into_iter().collect()),
+            ScopeMode::Current => Some(current.into_iter().collect()),
+            ScopeMode::Chosen => Some(scope.chosen.iter().copied().map(DocId::from).collect()),
+        })
+    }
+
+    /// `limit` problems of the group `key` from `offset` under `filter`, by severity, then line and column.
+    pub fn problem_page(
+        &self,
+        key: &ProblemGroupKey,
+        filter: &ProblemFilter,
+        offset: usize,
+        limit: usize,
+    ) -> Result<ProblemPage, ApiError> {
+        let (revision, _, index) = self.diagnostic_index_soon()?;
+        let docs = self.problem_docs(filter)?;
+        let (total, items) = index.page(key, filter, docs.as_ref(), offset, limit);
+        Ok(ProblemPage {
+            revision,
+            total,
+            items: self.with_fixes(items)?,
+        })
+    }
+
+    /// The problems of the project, from the same checker as `noesis check` ([`Project::check`](crate::Project)):
+    /// the findings are followed from the changes and built on a task when they are stale.
+    pub fn check(&self) -> Result<Diagnostics, ApiError> {
+        self.diagnostics_where(|_| true)
+    }
+
+    /// Tells which views are open in tabs, so the check looks at what they show first and says what it found there
+    /// before the rest.
+    pub fn set_open_views(&self, views: Vec<ViewRef>) {
+        let mut open = self
+            .inner
+            .open_views
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if *open != views {
+            *open = views;
+            self.inner
+                .open_views_generation
+                .fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// The key of the diagnostic index of `snapshot` now.
+    pub(super) fn index_key(
+        &self,
+        state: &Arc<ProjectState>,
+        snapshot: &model::Snapshot,
+    ) -> IndexKey {
+        IndexKey::of(
+            state,
+            snapshot,
+            self.inner.diagnostic_generation.load(Ordering::SeqCst),
+        )
+    }
+
+    /// The diagnostic index built for `key`, if there is one.
+    fn cached_index(state: &ProjectState, key: &IndexKey) -> Option<Arc<DiagnosticIndex>> {
+        state
+            .session
+            .shown
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .and_then(|shown| shown.whole_for(key))
+            .cloned()
+    }
+
+    /// Stores the index with the latest language findings. Shares the lock with [`Core::language_announce`]
+    /// so findings published during a build are retained.
+    pub(super) fn store_index(
+        &self,
+        state: &Arc<ProjectState>,
+        key: IndexKey,
+        index: &Arc<DiagnosticIndex>,
+    ) -> Arc<DiagnosticIndex> {
+        let mut shown = state
+            .session
+            .shown
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
+        let index = Arc::new(index.replacing(
+            &crate::diagnostic::language::RULES,
+            state.language_diagnostics(&snapshot, &sources),
+            &state.root,
+        ));
+        *shown = Some(Shown {
+            key,
+            index: Arc::clone(&index),
+            whole: true,
+        });
+        index
+    }
+
+    /// Shows the problems found so far by the check for `key`, unless whole ones of the same project state are
+    /// shown: an older whole result stands until the new one replaces it.
+    pub(super) fn show_early(&self, state: &ProjectState, key: IndexKey, index: DiagnosticIndex) {
+        let mut shown = state
+            .session
+            .shown
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if shown
+            .as_ref()
+            .is_some_and(|shown| shown.whole && shown.key.state == key.state)
+        {
+            return;
+        }
+        *shown = Some(Shown {
+            key,
+            index: Arc::new(index),
+            whole: false,
+        });
+    }
+
+    /// Probes the ontology IRIs on the web beside the check (OOPS! pitfall P37); a new problem found
+    /// builds the problems again.
+    fn probe_web(&self, state: &Arc<ProjectState>, snapshot: &model::Snapshot) {
+        let weak = Arc::downgrade(&self.inner);
+        self.inner.tasks.submit(crate::diagnostic::web::Probing {
+            state: Arc::clone(state),
+            snapshot: snapshot.clone(),
+            done: Box::new(move |changed| {
+                if changed && let Some(inner) = weak.upgrade() {
+                    Core { inner }.diagnostics_reset();
+                }
+            }),
+        });
+    }
+
+    /// What the open tabs show, as the analysis wants it: the entities with the components that mention them, the
+    /// documents with their header (imports, annotations).
+    pub(super) fn wanted(&self, snapshot: &model::Snapshot) -> analysis::Wanted {
+        let views = self
+            .inner
+            .open_views
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let mut wanted = analysis::Wanted::default();
+        for view in views {
+            match view {
+                ViewRef::Entity { iri } => {
+                    let iri = model::iri(&iri);
+                    for document in snapshot.documents() {
+                        for key in document.store().by_iri(&iri) {
+                            wanted.comps.insert(AxiomId {
+                                doc: document.id(),
+                                key,
+                            });
+                        }
+                    }
+                    wanted.iris.insert(iri);
+                }
+                ViewRef::Ontology { doc } => {
+                    let doc = DocId::from(doc);
+                    if let Some(document) = snapshot.document(doc) {
+                        let store = document.store();
+                        for kind in [
+                            model::ComponentKind::Import,
+                            model::ComponentKind::OntologyAnnotation,
+                        ] {
+                            for key in store.by_kind(kind) {
+                                wanted.comps.insert(AxiomId { doc, key });
+                            }
+                        }
+                    }
+                    wanted.docs.insert(doc);
+                }
+            }
+        }
+        wanted
+    }
+
+    /// The diagnostics of the latest model with their indexes, built once per model; with
+    /// the revision and whether source texts are still being mapped.
+    pub(super) fn diagnostic_index(
+        &self,
+    ) -> Result<(RevisionDto, bool, Arc<DiagnosticIndex>), ApiError> {
+        self.resolve_diagnostic_imports()?;
+        let state = self.project()?;
+        let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
+        self.check_language(&state, &snapshot);
+        // The rules read the model, not the source texts: they run while the texts are still being mapped. The places
+        // in the texts (line, column, range) and the syntax errors follow once the texts are there; until then the
+        // problems have their place in the model (axiom, entity, prefix, header) and no line.
+        let mapping = self.partial(&sources, state.documents.iter().map(|d| d.id));
+        let key = self.index_key(&state, &snapshot);
+        let texts = crate::diagnostic::view::texts_key(&sources);
+        let cached = Self::cached_index(&state, &key);
+        if let Some(index) = &cached
+            && (mapping || index.fits_texts(&texts))
+        {
+            return Ok((snapshot.revision().into(), false, Arc::clone(index)));
+        }
+        // Stage 1, without the source texts: the rules read the model. The problems have their place in the model
+        // (axiom, entity, prefix, header); the check is whole with this, the window stops waiting. The check task
+        // makes them at its end (one progress); if the findings fitted already, they are made here.
+        let first = match cached {
+            Some(index) => index,
+            None => {
+                self.probe_web(&state, &snapshot);
+                self.with_analysis(&state, &snapshot, Some(key.clone()), |_| ())?;
+                match Self::cached_index(&state, &key) {
+                    Some(index) => index,
+                    None => {
+                        let all = self.with_analysis(&state, &snapshot, None, |analysis| {
+                            state.check_with(&snapshot, &syntax::Sources::default(), analysis)
+                        })?;
+                        let index = Arc::new(DiagnosticIndex::new(all, &state.root));
+                        self.store_index(&state, key.clone(), &index)
+                    }
+                }
+            }
+        };
+        if mapping {
+            return Ok((snapshot.revision().into(), false, first));
+        }
+        // Stage 2, with the texts: the places in the texts, the syntax errors, the RDF statements without an axiom.
+        // They take their time and come after, on a quiet task; the views are told that the first stage is there.
+        self.diagnostics_announce();
+        self.prepare_diagnostics(&state, &snapshot, &sources, false, true)?;
+        let all = self.with_analysis(&state, &snapshot, None, |analysis| {
+            state.check_with(&snapshot, &sources, analysis)
+        })?;
+        let index = Arc::new(DiagnosticIndex::new(all, &state.root).with_texts(texts));
+        let index = self.store_index(&state, key, &index);
+        Ok((snapshot.revision().into(), false, index))
+    }
+
+    /// Like [`Core::diagnostic_index`], but never waits for a build: while the findings are being built (on a task,
+    /// in the background), the answer is the index of an older revision, or for the first one only the problems
+    /// that need no rules (resolver, syntax), with `partial` true. The build ends with `DiagnosticsChanged { all }`.
+    pub(super) fn diagnostic_index_soon(
+        &self,
+    ) -> Result<(RevisionDto, bool, Arc<DiagnosticIndex>), ApiError> {
+        let state = self.project()?;
+        let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
+        self.check_language(&state, &snapshot);
+        let mapping = self.partial(&sources, state.documents.iter().map(|d| d.id));
+        let key = self.index_key(&state, &snapshot);
+        let texts = crate::diagnostic::view::texts_key(&sources);
+        let mut places_missing = false;
+        // Of this project, of whatever model, never the findings of another one: the whole findings of an older
+        // revision stand for the time being (the check of the new one shows as a task); what the open tabs show is
+        // found first and counts while nothing whole is there.
+        let shown = {
+            let shown = state
+                .session
+                .shown
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            match shown.as_ref() {
+                Some(shown) if shown.whole && shown.key == key => {
+                    // Whole, but without the places in the texts: they are added once the texts are mapped.
+                    if mapping || shown.index.fits_texts(&texts) {
+                        return Ok((snapshot.revision().into(), false, Arc::clone(&shown.index)));
+                    }
+                    places_missing = true;
+                    Some((true, Arc::clone(&shown.index)))
+                }
+                Some(shown) if shown.key.state == key.state => {
+                    Some((shown.whole, Arc::clone(&shown.index)))
+                }
+                Some(_) | None => None,
+            }
+        };
+        let failed = state
+            .session
+            .index_failed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|(at, _)| *at == key);
+        if !failed && !state.session.index_building.swap(true, Ordering::SeqCst) {
+            let core = self.clone();
+            let key = key.clone();
+            let session = Arc::clone(&state.session);
+            thread::spawn(move || {
+                // Whatever happens below, the flag ends and the views are told: a build that fails or panics must
+                // not leave the window „checking“ for good.
+                struct Done {
+                    core: Core,
+                    session: Arc<Session>,
+                }
+                impl Drop for Done {
+                    fn drop(&mut self) {
+                        self.session.index_building.store(false, Ordering::SeqCst);
+                        self.core.diagnostics_announce();
+                    }
+                }
+                let done = Done {
+                    core: core.clone(),
+                    session,
+                };
+                let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    core.diagnostic_index().map(|_| ())
+                }));
+                let failure = match built {
+                    Ok(Ok(())) => None,
+                    Ok(Err(err)) => {
+                        tracing::warn!(%err, "the diagnostics were not built");
+                        Some(err.to_string())
+                    }
+                    Err(payload) => {
+                        let why = payload
+                            .downcast_ref::<&str>()
+                            .map(|s| (*s).to_owned())
+                            .or_else(|| payload.downcast_ref::<String>().cloned())
+                            .unwrap_or_else(|| "unknown".to_owned());
+                        tracing::error!(%why, "building the diagnostics panicked");
+                        Some(format!("The check stopped unexpectedly: {why}"))
+                    }
+                };
+                *done
+                    .session
+                    .index_failed
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = failure.map(|why| (key, why));
+            });
+        }
+        // The places only missing: the problems are all there.
+        if places_missing && let Some((_, index)) = shown {
+            return Ok((snapshot.revision().into(), false, index));
+        }
+        let whole = shown.as_ref().is_some_and(|(whole, _)| *whole);
+        let index = shown.map(|(_, index)| index).unwrap_or_else(|| {
+            Arc::new(DiagnosticIndex::new(
+                state.check_with(
+                    &snapshot,
+                    &syntax::Sources::default(),
+                    &analysis::Analysis::default(),
+                ),
+                &state.root,
+            ))
+        });
+        Ok((snapshot.revision().into(), !whole, index))
+    }
+
+    /// Tries the check again after it failed: forgets the failure and builds anew.
+    pub fn retry_check(&self) {
+        if let Ok(state) = self.project() {
+            *state
+                .session
+                .index_failed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = None;
+        }
+        self.diagnostics_reset();
+    }
+
+    /// The diagnostics with `ids`, in that order; ids that name none are left out: for the
+    /// popup and the lists of the pills.
+    pub fn diagnostics_by_id(&self, ids: &[String]) -> Result<Vec<Diagnostic>, ApiError> {
+        let items = self.diagnostic_index_soon()?.2.by_ids(ids);
+        self.with_fixes(items)
+    }
+
+    /// `items` with their quick fixes, planned on the latest revision as applying one is.
+    fn with_fixes(&self, mut items: Vec<Diagnostic>) -> Result<Vec<Diagnostic>, ApiError> {
+        if items.is_empty() {
+            return Ok(items);
+        }
+        let state = self.project()?;
+        let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
+        let imports = crate::diagnostic::fixes::Imports::later(&state);
+        crate::diagnostic::fixes::Fixer::new(&state, &snapshot, &sources, imports).fill(&mut items);
+        Ok(items)
+    }
+
+    /// The problems that have a place in `view`, in the order the view shows them: for the
+    /// marks, the pills and F2.
+    pub fn view_problems(&self, view: &ViewRef) -> Result<ViewProblems, ApiError> {
+        let (revision, partial, index) = self.diagnostic_index_soon()?;
+        Ok(ViewProblems {
+            revision,
+            partial,
+            problems: self.problems_in_view(&index, view)?,
+        })
+    }
+
+    /// The group of the Problems window of a tab showing `view`: the problems the view counts (as its pills do) that
+    /// `filter` lets through, searched as the groups of the window are. The window does not search itself.
+    pub fn view_problem_group(
+        &self,
+        view: &ViewRef,
+        filter: &ProblemFilter,
+    ) -> Result<crate::diagnostic::view::ViewProblemGroup, ApiError> {
+        let (revision, partial, index) = self.diagnostic_index_soon()?;
+        let problems = self.problems_in_view(&index, view)?;
+        let (counts, items) = index.listed(&problems, filter);
+        Ok(crate::diagnostic::view::ViewProblemGroup {
+            revision,
+            partial,
+            counts,
+            items: self.with_fixes(items)?,
+        })
+    }
+
+    /// The problems of `index` that have a place in `view`, in the order the view shows them.
+    fn problems_in_view(
+        &self,
+        index: &DiagnosticIndex,
+        view: &ViewRef,
+    ) -> Result<Vec<crate::diagnostic::view::ViewProblem>, ApiError> {
+        let state = self.project()?;
+        let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
+        let problems = match view {
+            ViewRef::Ontology { doc } => {
+                let doc = DocId::from(*doc);
+                let derived = Self::derived(&state, &snapshot, &sources, doc)?;
+                let view = view_ontology(&state, &snapshot, &sources, doc, &derived)?;
+                let ids = |rows: &[AxiomIdDto]| -> Vec<AxiomId> {
+                    rows.iter().map(|id| (*id).into()).collect()
+                };
+                let annotations: Vec<AxiomIdDto> =
+                    view.header.annotations.iter().map(|r| r.id).collect();
+                let imports: Vec<AxiomIdDto> = view.imports.iter().map(|i| i.row.id).collect();
+                let prefixes: Vec<String> = view.prefixes.iter().map(|p| p.name.clone()).collect();
+                index.of_ontology(
+                    doc,
+                    &ids(&annotations),
+                    &ids(&imports),
+                    &prefixes,
+                    &ids(&view.general_class_axiom_ids),
+                )
+            }
+            ViewRef::Entity { iri } => {
+                let view = view_entity_rows(
+                    &state,
+                    &snapshot,
+                    &sources,
+                    iri,
+                    Some(&BTreeSet::new()),
+                    Some(&state.session.places),
+                )?;
+                let rows: Vec<(AxiomId, bool)> = view
+                    .sections
+                    .iter()
+                    .flat_map(|s| {
+                        let counted = s.id != "usages";
+                        s.groups
+                            .iter()
+                            .flat_map(|g| g.ids.iter())
+                            .map(move |id| (AxiomId::from(*id), counted))
+                    })
+                    .collect();
+                index.of_entity(iri, &rows)
+            }
+        };
+        Ok(problems)
+    }
+
+    fn diagnostics_where(
+        &self,
+        keep: impl Fn(&Diagnostic) -> bool,
+    ) -> Result<Diagnostics, ApiError> {
+        self.resolve_diagnostic_imports()?;
+        let state = self.project()?;
+        let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
+        self.prepare_diagnostics(&state, &snapshot, &sources, true, true)?;
+        // The whole check waits for the language findings, as for the web probes; the views never do.
+        self.check_language(&state, &snapshot);
+        while state.language_findings.is_running() && !state.is_closed() {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let diagnostics = self.with_analysis(&state, &snapshot, None, |analysis| {
+            let mut all = state.check_with(&snapshot, &sources, analysis);
+            all.retain(|d| keep(d));
+            crate::diagnostic::fixes::Fixer::new(
+                &state,
+                &snapshot,
+                &sources,
+                crate::diagnostic::fixes::Imports::Known(analysis.context()),
+            )
+            .fill(&mut all);
+            all
+        })?;
+        Ok(Diagnostics {
+            revision: snapshot.revision().into(),
+            partial: self.partial(&sources, state.documents.iter().map(|d| d.id)),
+            diagnostics,
+        })
+    }
+
+    pub(super) fn prepare_diagnostics(
+        &self,
+        state: &Arc<ProjectState>,
+        snapshot: &model::Snapshot,
+        sources: &Sources,
+        probes: bool,
+        residual: bool,
+    ) -> Result<(), ApiError> {
+        crate::task::done(
+            self.inner
+                .tasks
+                .submit(crate::diagnostic::web::Checking {
+                    state: Arc::clone(state),
+                    snapshot: snapshot.clone(),
+                    sources: sources.clone(),
+                    probes,
+                    residual,
+                })
+                .wait(),
+        )
+        .map(drop)
+    }
+
+    /// Runs `f` on the findings of `snapshot`; builds them on a task first if they do not fit it. With `collect`, the
+    /// task also makes the problems of the whole findings at its end and keeps them as the index of that key.
+    pub(super) fn with_analysis<R>(
+        &self,
+        state: &Arc<ProjectState>,
+        snapshot: &model::Snapshot,
+        collect: Option<IndexKey>,
+        f: impl FnOnce(&analysis::Analysis) -> R,
+    ) -> Result<R, ApiError> {
+        let cache = &state.session.analysis;
+        let mut cached = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let context = crate::diagnostic::context::context(state, snapshot);
+        // A newer revision with the same documents (source texts mapped, nothing else) fits: no second pass.
+        let same_model = |a: &model::Snapshot, b: &model::Snapshot| {
+            a.documents().count() == b.documents().count()
+                && a.documents()
+                    .all(|d| b.document(d.id()).is_some_and(|e| Arc::ptr_eq(d, e)))
+        };
+        if let Some(c) = cached.as_mut()
+            && c.revision != snapshot.revision()
+            && c.analysis.context() == &context
+            && same_model(&c.snapshot, snapshot)
+        {
+            c.revision = snapshot.revision();
+            c.snapshot = snapshot.clone();
+        }
+        let fits = cached
+            .as_ref()
+            .is_some_and(|c| c.revision == snapshot.revision() && c.analysis.context() == &context);
+        if !fits {
+            let _span = tracing::info_span!("analysis").entered();
+            let previous = cached.take();
+            // What the open tabs show, asked again whenever they changed (a tab opened during the check).
+            let wanted = {
+                let weak = Arc::downgrade(&self.inner);
+                let snapshot = snapshot.clone();
+                let mut seen = None;
+                Box::new(move || {
+                    let inner = weak.upgrade()?;
+                    let now = inner.open_views_generation.load(Ordering::SeqCst);
+                    if seen == Some(now) {
+                        return None;
+                    }
+                    seen = Some(now);
+                    Some(Core { inner }.wanted(&snapshot))
+                })
+            };
+            // The findings so far, while the model is the one checked: the source texts being mapped move the
+            // revision, not the model.
+            let early = {
+                let weak = Arc::downgrade(&self.inner);
+                let (state, snapshot) = (Arc::clone(state), snapshot.clone());
+                Box::new(move |found: &analysis::Analysis| {
+                    let Some(inner) = weak.upgrade() else {
+                        return std::time::Duration::from_secs(1);
+                    };
+                    let core = Core { inner };
+                    let key = core.index_key(&state, &snapshot);
+                    if key != core.index_key(&state, &core.inner.snapshots.latest()) {
+                        return std::time::Duration::from_secs(1);
+                    }
+                    let began = std::time::Instant::now();
+                    let all = state.check_with(&snapshot, &syntax::Sources::default(), found);
+                    core.show_early(&state, key, DiagnosticIndex::new(all, &state.root));
+                    core.diagnostics_announce();
+                    // The next time after a few times what this took: the check is not slowed down much by showing.
+                    (began.elapsed() * 4).max(std::time::Duration::from_secs(1))
+                })
+            };
+            let collect = collect.map(|key| {
+                let weak = Arc::downgrade(&self.inner);
+                let (state, snapshot) = (Arc::clone(state), snapshot.clone());
+                Box::new(move |found: &analysis::Analysis| {
+                    let Some(inner) = weak.upgrade() else {
+                        return;
+                    };
+                    let all = state.check_with(&snapshot, &syntax::Sources::default(), found);
+                    let index = Arc::new(DiagnosticIndex::new(all, &state.root));
+                    Core { inner }.store_index(&state, key, &index);
+                }) as crate::diagnostic::cache::CollectFn
+            });
+            let task = crate::diagnostic::cache::Checking {
+                project: Arc::clone(state),
+                previous,
+                snapshot: snapshot.clone(),
+                context,
+                wanted,
+                early,
+                collect,
+            };
+            let handle = self.inner.tasks.submit(task);
+            // The user waits for it, and the source texts are mapped meanwhile: it must not queue behind them.
+            handle.set_priority(tasks::Priority::High);
+            let analysis = crate::task::taken(&handle)?;
+            *cached = Some(crate::diagnostic::cache::Cached {
+                snapshot: snapshot.clone(),
+                revision: snapshot.revision(),
+                analysis,
+            });
+        }
+        match cached.as_ref() {
+            Some(c) => Ok(f(&c.analysis)),
+            None => Err(ApiError::TaskFailed("no findings".to_owned())),
+        }
+    }
+
+    /// Calls `part` with each part of the findings of the latest revision and a function that clones it (see
+    /// [`analysis::Analysis::parts`]), building them first if needed; to measure their memory.
+    #[doc(hidden)]
+    pub fn analysis_parts(&self, part: &mut analysis::PartProbe<'_>) -> Result<(), ApiError> {
+        let state = self.project()?;
+        let snapshot = self.inner.snapshots.latest();
+        self.with_analysis(&state, &snapshot, None, |analysis| analysis.parts(part))
+    }
+
+    /// Every rule of the diagnostics with what the project settings say.
+    pub fn diagnostic_rules(&self) -> Result<Vec<crate::diagnostic::settings::RuleDto>, ApiError> {
+        let state = self.project()?;
+        Ok(crate::diagnostic::settings::rules(
+            &state.diagnostic_settings(),
+        ))
+    }
+
+    /// Switches rule `rule` on or off and sets its severity in the project settings; `enabled: true` without a
+    /// severity restores the default. One undoable step on `.noesis/settings.toml`; none if the settings say so
+    /// already (the answer has no effect). Sends [`Event::DiagnosticsChanged`] with `all`.
+    pub fn set_diagnostic_rule(
+        &self,
+        rule: &str,
+        enabled: bool,
+        severity: Option<crate::Severity>,
+    ) -> Result<AppliedDto, ApiError> {
+        self.inner.tasks.user_input();
+        let state = self.project()?;
+        let info = analysis::rule_info(rule)
+            .ok_or_else(|| ApiError::Invalid(format!("no rule {rule}")))?;
+        let setting = match (enabled, severity) {
+            (false, _) => Some(settings::RuleSetting::Enabled(false)),
+            (true, Some(s)) if s != crate::Severity::from(info.severity) => {
+                Some(settings::RuleSetting::Severity(s.name().to_owned()))
+            }
+            (true, _) => None,
+        };
+        let root = state.settings_to_change()?;
+        let after = settings::with_project_rule(root, rule, setting.as_ref())?;
+        let label = if enabled {
+            format!("Enable Rule {rule}")
+        } else {
+            format!("Disable Rule {rule}")
+        };
+        // Undo, redo and the step itself reload the settings, which resets the diagnostics.
+        self.settings_step(&root.join(settings::PROJECT_SETTINGS), label, after)
+    }
+
+    /// Switches the group `group` of rules on or off in the project settings; one undoable step as
+    /// [`Core::set_diagnostic_rule`].
+    pub fn set_diagnostic_group(&self, group: &str, enabled: bool) -> Result<AppliedDto, ApiError> {
+        self.inner.tasks.user_input();
+        let state = self.project()?;
+        if !crate::diagnostic::settings::is_group(group) {
+            return Err(ApiError::Invalid(format!("no group {group}")));
+        }
+        let root = state.settings_to_change()?;
+        let after = settings::with_project_group(root, group, (!enabled).then_some(false))?;
+        let label = if enabled {
+            format!("Enable Group {group}")
+        } else {
+            format!("Disable Group {group}")
+        };
+        self.settings_step(&root.join(settings::PROJECT_SETTINGS), label, after)
+    }
+
+    /// Hides the problem `id`, or every problem of its rule in its file, in `.noesis/suppressions.toml`: one
+    /// undoable step on files.
+    pub fn suppress_diagnostic(
+        &self,
+        id: &str,
+        scope: crate::SuppressScope,
+    ) -> Result<AppliedDto, ApiError> {
+        self.inner.tasks.user_input();
+        let state = self.project()?;
+        let (_, _, index) = self.diagnostic_index()?;
+        let diagnostic = index
+            .by_ids(&[id.to_owned()])
+            .into_iter()
+            .next()
+            .ok_or_else(|| ApiError::Invalid(format!("no diagnostic {id}")))?;
+        let snapshot = self.inner.snapshots.latest();
+        let entry = crate::diagnostic::suppress::entry_for(&state, &snapshot, &diagnostic, scope)?;
+        let after = settings::with_suppression(state.settings_to_change()?, &entry)?;
+        self.suppressions_step(&state, format!("Suppress {}", diagnostic.rule), after)
+    }
+
+    /// The entries of `.noesis/suppressions.toml`, for the settings page of the rules.
+    pub fn suppressions(&self) -> Result<Vec<crate::SuppressionDto>, ApiError> {
+        let state = self.project()?;
+        let Some(root) = state.settings_root() else {
+            return Ok(Vec::new());
+        };
+        Ok(settings::read_suppressions(root)?
+            .into_iter()
+            .enumerate()
+            .map(|(index, s)| crate::SuppressionDto {
+                index,
+                rule: s.rule,
+                file: s.file.to_string(),
+                at: s.at,
+            })
+            .collect())
+    }
+
+    /// Removes the entry `index` of `.noesis/suppressions.toml`; one undoable step on files.
+    pub fn unsuppress(&self, index: usize) -> Result<AppliedDto, ApiError> {
+        self.inner.tasks.user_input();
+        let state = self.project()?;
+        let root = state.settings_to_change()?;
+        let rule = settings::read_suppressions(root)?
+            .into_iter()
+            .nth(index)
+            .map(|s| s.rule)
+            .ok_or_else(|| ApiError::Invalid(format!("no suppression {index}")))?;
+        let after = settings::without_suppression(root, index)?;
+        self.suppressions_step(&state, format!("Unsuppress {rule}"), after)
+    }
+
+    /// Sets the targets of the ontology `doc` (`side` Ontology) or of its imports closure: profiles (`EL`) and at most
+    /// one description logic name (`ALC`); empty removes them. One undoable step on `.noesis/settings.toml`; `None` if
+    /// the targets are those set already (nothing changes, nothing runs). A text that is no target fails with
+    /// [`ApiError::Invalid`].
+    pub fn set_language_targets(
+        &self,
+        doc: DocId,
+        side: crate::language::TargetSide,
+        targets: &[String],
+    ) -> Result<Option<AppliedDto>, ApiError> {
+        self.inner.tasks.user_input();
+        let state = self.project()?;
+        let root = state.settings_to_change()?;
+        let parsed = targets
+            .iter()
+            .map(|t| t.trim())
+            .filter(|t| !t.is_empty())
+            .map(|t| {
+                t.parse::<model::language::Target>().map_err(|e| {
+                    ApiError::Invalid(format!(
+                        "„{t}“ is no profile or description logic name: {e}"
+                    ))
+                })
+            })
+            .collect::<Result<Vec<_>, ApiError>>()?;
+        let target: Vec<String> = crate::diagnostic::language::order(parsed)
+            .map_err(|why| ApiError::Invalid(format!("Targets with {why}")))?
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        let file = self.target_file(&state, doc)?;
+        let mut entry = settings::read_language_targets(root)?
+            .into_iter()
+            .find(|t| t.file == file)
+            .unwrap_or_else(|| settings::LanguageTarget {
+                file,
+                ontology: Vec::new(),
+                closure: Vec::new(),
+            });
+        let now = match side {
+            crate::language::TargetSide::Ontology => &mut entry.ontology,
+            crate::language::TargetSide::Closure => &mut entry.closure,
+        };
+        // The same targets as written (in any order or spelling): nothing to do.
+        let written: Vec<String> = crate::diagnostic::language::order(
+            now.iter()
+                .filter_map(|t| t.parse::<model::language::Target>().ok())
+                .collect(),
+        )
+        .unwrap_or_default()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+        if written == target && now.len() == target.len() {
+            return Ok(None);
+        }
+        now.clone_from(&target);
+        let after = settings::with_language_target(root, &entry)?;
+        let label = if target.is_empty() {
+            "Remove Targets".to_owned()
+        } else {
+            format!("Set Targets {}", target.join(", "))
+        };
+        let applied = self.settings_step(&root.join(settings::PROJECT_SETTINGS), label, after)?;
+        self.check_language(&state, &self.inner.snapshots.latest());
+        self.inner
+            .events
+            .send(&Event::LanguageChanged(LanguageChanged { doc: doc.into() }));
+        Ok(Some(applied))
+    }
+
+    /// `text` read as a target: as Noesis writes it (`EL`, `SHIQ(D)`), or [`ApiError::Invalid`] with why
+    /// not; for the field that sets it, while it is typed.
+    pub fn read_language_target(text: &str) -> Result<String, ApiError> {
+        text.parse::<model::language::Target>()
+            .map(|t| t.to_string())
+            .map_err(|e| ApiError::Invalid(format!("No profile or description logic name: {e}")))
+    }
+
+    /// The file of the project document `doc` as the targets name it; a file outside the project folder has none.
+    fn target_file(&self, state: &ProjectState, doc: DocId) -> Result<settings::FileKey, ApiError> {
+        let snapshot = self.inner.snapshots.latest();
+        let document = snapshot
+            .document(doc)
+            .ok_or(ApiError::UnknownDocument(doc))?;
+        let key = settings::FileKey::of(&state.root, document.path());
+        if key.is_inside() {
+            Ok(key)
+        } else {
+            Err(ApiError::Invalid(format!(
+                "{} is not in the project folder",
+                document.path()
+            )))
+        }
+    }
+
+    /// Writes `after` as the new `.noesis/suppressions.toml` in one step on files.
+    fn suppressions_step(
+        &self,
+        state: &ProjectState,
+        label: String,
+        after: Vec<u8>,
+    ) -> Result<AppliedDto, ApiError> {
+        self.settings_step(
+            &state.settings_to_change()?.join(settings::SUPPRESSIONS),
+            label,
+            after,
+        )
+    }
+
+    /// Writes `after` as the new file `path` of the settings in one step on files. If the file holds that already
+    /// (or `after` is empty and there is no file), nothing is written and no step made: the answer has no effect.
+    fn settings_step(
+        &self,
+        path: &Utf8Path,
+        label: String,
+        after: Vec<u8>,
+    ) -> Result<AppliedDto, ApiError> {
+        let path = path.to_owned();
+        let before = crate::fileops::capture(&path)?;
+        let same = match &before {
+            Some(crate::fileops::Node::File(bytes)) => *bytes == after,
+            None => after.is_empty(),
+            Some(_) => false,
+        };
+        if same {
+            return Ok(AppliedDto::none(self.inner.snapshots.latest().revision()));
+        }
+        let step = crate::fileops::FileStep {
+            label,
+            changes: vec![crate::fileops::Change {
+                before,
+                after: Some(crate::fileops::Node::File(after)),
+                path,
+            }],
+        };
+        let label = self.run_file_step(step)?;
+        Ok(AppliedDto {
+            revision: self.inner.snapshots.latest().revision().into(),
+            label,
+            effect: true,
+            changed_docs: Vec::new(),
+            created: Vec::new(),
+        })
+    }
+
+    /// Tells the views that every diagnostic may have changed.
+    pub(super) fn diagnostics_reset(&self) {
+        self.inner
+            .diagnostic_generation
+            .fetch_add(1, Ordering::SeqCst);
+        self.diagnostics_announce();
+    }
+
+    /// Tells the views that every diagnostic may have changed, without making the index stale.
+    pub(super) fn diagnostics_announce(&self) {
+        self.inner
+            .events
+            .send(&Event::DiagnosticsChanged(DiagnosticsChanged {
+                revision: self.inner.snapshots.latest().revision().into(),
+                added: Vec::new(),
+                removed: Vec::new(),
+                changed: Vec::new(),
+                all: true,
+            }));
+    }
+}

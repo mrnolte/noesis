@@ -1,0 +1,130 @@
+// Window-local notifications remain in history after their popup closes.
+// Info popups expire unless held; the first action is displayed as the quick fix unless it is secondary.
+
+type NotificationKind = "error" | "warning" | "info";
+
+export interface NotificationAction {
+  label: string;
+  run: () => void;
+  /** Not a fix (Copy): never shown as the quick fix. */
+  secondary?: boolean;
+}
+
+export interface Notification {
+  id: number;
+  kind: NotificationKind;
+  text: string;
+  /** When it came last, in milliseconds since 1970. */
+  time: number;
+  /** The quick fix first. */
+  actions: NotificationAction[];
+  /** How often it came in a row. */
+  count: number;
+  /** Whether it shows as a popup. */
+  shown: boolean;
+  /** Whether it was seen in the Notifications tool window. */
+  read: boolean;
+}
+
+/** How long an info shows as a popup while the pointer is not on it. */
+export const INFO_SHOWS_MS = 10_000;
+
+/** The most popups shown at once; the others are counted below them. */
+export const MAX_BALLOONS = 3;
+
+/** The most notifications kept. */
+const KEEP = 200;
+
+export class Notifications {
+  /** Newest first. */
+  list: Notification[] = $state([]);
+  private next = 1;
+  private timers = new Map<number, ReturnType<typeof setTimeout>>();
+  private held = new Set<number>();
+
+  /** The popups, newest first. */
+  get balloons(): Notification[] {
+    return this.list.filter((n) => n.shown);
+  }
+
+  /** How many were not seen in the tool window yet. */
+  get unread(): number {
+    return this.list.filter((n) => !n.read).length;
+  }
+
+  /** Adds a notification; the same text and kind as the newest shown one counts up instead. */
+  add(kind: NotificationKind, text: string, actions: NotificationAction[] = []): Notification {
+    const newest = this.list[0];
+    if (newest && newest.shown && newest.kind === kind && newest.text === text) {
+      newest.count++;
+      newest.time = Date.now();
+      newest.actions = actions;
+      newest.read = false;
+      this.expire(newest);
+      return newest;
+    }
+    const made: Notification = { id: this.next++, kind, text, time: Date.now(), actions, count: 1, shown: true, read: false };
+    this.list = [made, ...this.list].slice(0, KEEP);
+    // The proxied one, so that changes show.
+    const added = this.list[0];
+    this.expire(added);
+    return added;
+  }
+
+  /** Closes the popup of `id`; it stays in the tool window. */
+  dismiss(id: number) {
+    const found = this.list.find((n) => n.id === id);
+    if (found) found.shown = false;
+    this.stopTimer(id);
+  }
+
+  /** Closes every popup of `kind` (all without one). */
+  dismissAll(kind?: NotificationKind) {
+    for (const n of this.list) if (n.shown && (kind === undefined || n.kind === kind)) this.dismiss(n.id);
+  }
+
+  /** Runs `action` of `id` and closes its popup. */
+  run(id: number, action: NotificationAction) {
+    this.dismiss(id);
+    action.run();
+  }
+
+  /** The pointer is on the popup of `id` (`on`) or left it: an info waits meanwhile. */
+  hold(id: number, on: boolean) {
+    if (on) {
+      this.held.add(id);
+      this.stopTimer(id);
+    } else {
+      this.held.delete(id);
+      const found = this.list.find((n) => n.id === id);
+      if (found) this.expire(found);
+    }
+  }
+
+  /** The tool window showed them. */
+  markRead() {
+    for (const n of this.list) if (!n.read) n.read = true;
+  }
+
+  /** „Clear All“: forgets every notification. */
+  clear() {
+    for (const id of [...this.timers.keys()]) this.stopTimer(id);
+    this.list = [];
+  }
+
+  /** An info closes after a while; errors and warnings stay. */
+  private expire(n: Notification) {
+    this.stopTimer(n.id);
+    if (n.kind !== "info" || !n.shown || this.held.has(n.id)) return;
+    this.timers.set(
+      n.id,
+      setTimeout(() => this.dismiss(n.id), INFO_SHOWS_MS),
+    );
+  }
+
+  private stopTimer(id: number) {
+    const timer = this.timers.get(id);
+    if (timer !== undefined) clearTimeout(timer);
+    this.timers.delete(id);
+  }
+}

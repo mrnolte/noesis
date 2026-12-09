@@ -1,0 +1,5 @@
+# Install scripts of dependencies (pnpm `allowBuilds`). The WebDriver packages of WebdriverIO would download browser
+# drivers; the flows use the system's driver from `ci/webdriver.sh` instead.
+allowBuilds:
+  edgedriver: false
+  geckodriver: false

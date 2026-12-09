@@ -1,0 +1,470 @@
+//! Interleavings of running work with the core, made certain by pause points.
+
+use std::fs;
+use std::sync::mpsc::Receiver;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use camino::Utf8PathBuf;
+
+use super::*;
+use crate::dto::TaskEventDto;
+
+/// Upper bound for every wait; reached only if a test hangs.
+const GUARD: Duration = Duration::from_secs(20);
+
+const A_TTL: &str = "@prefix : <http://example.org/a#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+<http://example.org/a> a owl:Ontology .
+
+:A a owl:Class .
+";
+
+fn folder(files: &[(&str, &str)]) -> (tempfile::TempDir, Utf8PathBuf) {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let path =
+        Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap_or_else(|_| panic!("UTF-8"));
+    for (name, text) in files {
+        fs::write(path.join(name), text).unwrap_or_else(|e| panic!("{e}"));
+    }
+    (dir, path)
+}
+
+fn options(folder: &Utf8Path) -> OpenOptions {
+    OpenOptions {
+        offline: true,
+        cache: Some(folder.join(".cache")),
+        ..OpenOptions::default()
+    }
+}
+
+/// The first task event that `wanted` picks, waiting up to [`GUARD`].
+fn task_event<T>(events: &Receiver<Event>, wanted: impl Fn(&TaskEventDto) -> Option<T>) -> T {
+    let until = Instant::now() + GUARD;
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        match events.recv_timeout(left) {
+            Ok(Event::TaskProgress(event)) => {
+                if let Some(found) = wanted(&event) {
+                    return found;
+                }
+            }
+            Ok(_) => {}
+            Err(err) => panic!("no such task event: {err}"),
+        }
+    }
+}
+
+#[test]
+fn fast_finished_task_leaves_no_documents() {
+    let (_dir, root) = folder(&[("a.ttl", A_TTL)]);
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    let events = core.subscribe();
+    let hold = tasks::pause::hold("map_sources.submitted");
+    let opener = {
+        let core = core.clone();
+        let root = root.clone();
+        thread::spawn(move || core.open_project(&root, &options(&root)))
+    };
+    let child = task_event(&events, |event| match event {
+        TaskEventDto::Queued { status }
+            if status.parent.is_some() && status.title.starts_with("Map ") =>
+        {
+            Some(status.id)
+        }
+        _ => None,
+    });
+    assert!(hold.reached(GUARD));
+    // The mapping ends while its submitter still stands between submitting and naming its documents.
+    task_event(&events, |event| match event {
+        TaskEventDto::Finished { id, .. } if *id == child => Some(()),
+        _ => None,
+    });
+    hold.release();
+    let opened = opener.join().unwrap_or_else(|_| panic!("joins"));
+    assert!(opened.is_ok(), "{opened:?}");
+    let until = Instant::now() + GUARD;
+    while !core.inner.tasks.tasks().is_empty() && Instant::now() < until {
+        thread::yield_now();
+    }
+    // The group's end passes the event thread after the tasks are gone.
+    task_event(&events, |event| match event {
+        TaskEventDto::Finished { .. } if core.inner.tasks.tasks().is_empty() => Some(()),
+        _ => None,
+    });
+    assert!(core.inner.task_docs.is_empty());
+}
+
+/// Runs `f` on a thread and waits up to [`GUARD`] for it; `None` if it hangs.
+fn within_guard<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (sent, received) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let _ = sent.send(f());
+    });
+    received.recv_timeout(GUARD).ok()
+}
+
+#[test]
+fn entity_index_after_close_during_build_does_not_hang() {
+    let (_dir, root) = folder(&[("a.ttl", A_TTL)]);
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    core.open_project(&root, &options(&root))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let hold = tasks::pause::hold("entity_index.reserved");
+    let building = {
+        let core = core.clone();
+        thread::spawn(move || core.entity_index().map(|_| ()))
+    };
+    assert!(hold.reached(GUARD));
+    core.close_project(&CloseOptions {
+        discard_unsaved: true,
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    hold.release();
+    let _ = building.join().unwrap_or_else(|_| panic!("joins"));
+    core.open_project(&root, &options(&root))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let again = {
+        let core = core.clone();
+        within_guard(move || core.entity_index().map(|_| ()))
+    };
+    assert!(matches!(again, Some(Ok(()))), "{again:?}");
+}
+
+fn named(name: &str) -> String {
+    format!("[project]\nname = \"{name}\"\n")
+}
+
+#[test]
+fn late_open_does_not_rename_the_next_project() {
+    let (_a, alpha) = folder(&[("a.ttl", A_TTL)]);
+    let (_b, beta) = folder(&[("a.ttl", A_TTL)]);
+    for (root, name) in [(&alpha, "Alpha"), (&beta, "Beta")] {
+        fs::create_dir_all(root.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(root.join(settings::PROJECT_SETTINGS), named(name))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    let hold = tasks::pause::hold("load.published");
+    let opening = {
+        let core = core.clone();
+        let alpha = alpha.clone();
+        thread::spawn(move || core.open_project(&alpha, &options(&alpha)))
+    };
+    assert!(hold.reached(GUARD));
+    // Alpha is open; before its opening answers, it is closed and Beta opens.
+    core.close_project(&CloseOptions {
+        discard_unsaved: true,
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    let beta_info = core
+        .open_project(&beta, &options(&beta))
+        .unwrap_or_else(|e| panic!("{e}"));
+    hold.release();
+    let alpha_info = opening
+        .join()
+        .unwrap_or_else(|_| panic!("joins"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(alpha_info.name, "Alpha");
+    let own: Vec<DocIdDto> = alpha_info.documents.iter().map(|d| d.id.into()).collect();
+    assert!(
+        alpha_info
+            .current
+            .is_none_or(|current| own.contains(&current))
+    );
+    assert_eq!(beta_info.name, "Beta");
+    let now = core.project_info().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(now.name, "Beta");
+}
+
+#[test]
+fn closing_drops_the_axiom_keys() {
+    let (_dir, root) = folder(&[("a.ttl", A_TTL)]);
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    core.open_project(&root, &options(&root))
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    // Finding a key keys the components of its document.
+    let found = core
+        .find_axioms(&["a.ttl#0000".to_owned()])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(found, vec![None]);
+    let session = Arc::downgrade(&core.session());
+    assert!(session.upgrade().is_some_and(|s| !s.keys.is_empty()));
+    core.close_project(&CloseOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(session.upgrade().is_none());
+}
+
+#[test]
+fn a_file_opens_as_the_document_at_its_place_else_as_text() {
+    let note = "\u{fc}\u{1F600}.txt";
+    let (_dir, root) = folder(&[("a.ttl", A_TTL), (note, "x")]);
+    let (_other, other) = folder(&[("b.txt", "y")]);
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    let info = core
+        .open_project(&root, &options(&root))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let doc = info.documents[0].id;
+    let target = |path: &str| core.file_target(path).unwrap_or_else(|e| panic!("{e}"));
+    let document = files::FileTarget::Document { doc: doc.into() };
+    assert_eq!(target("a.ttl"), document);
+    assert_eq!(target(root.join("a.ttl").as_str()), document);
+    assert_eq!(target("x/../a.ttl"), document);
+    assert_eq!(
+        target(note),
+        files::FileTarget::Text {
+            path: note.to_owned()
+        }
+    );
+    assert_eq!(
+        target(root.join(note).as_str()),
+        files::FileTarget::Text {
+            path: note.to_owned()
+        }
+    );
+    // Outside the project: by its absolute path.
+    let outside = other.join("b.txt");
+    assert_eq!(
+        target(outside.as_str()),
+        files::FileTarget::Text {
+            path: crate::paths::shown(&root, &outside)
+        }
+    );
+    // Another spelling of the same file is the document where the file system says so: the default volumes of
+    // Windows and macOS ignore case, those of Linux do not.
+    let upper = target("A.TTL");
+    if cfg!(any(windows, target_os = "macos")) {
+        assert_eq!(upper, document);
+    } else {
+        assert_eq!(
+            upper,
+            files::FileTarget::Text {
+                path: "A.TTL".to_owned()
+            }
+        );
+    }
+}
+
+#[test]
+fn paths_below_roots_follow_the_rule_of_places() {
+    let (_dir, root) = folder(&[("a.ttl", A_TTL)]);
+    fs::create_dir_all(root.join("sub/deep")).unwrap_or_else(|e| panic!("{e}"));
+    let (_other, other) = folder(&[]);
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    core.open_project(&root, &options(&root))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let below = |paths: &[&str], roots: &[&str]| {
+        let paths: Vec<String> = paths.iter().map(|p| (*p).to_owned()).collect();
+        let roots: Vec<String> = roots.iter().map(|r| (*r).to_owned()).collect();
+        core.paths_below(&paths, &roots)
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    let deep = root.join("sub/deep/gone.ttl");
+    let outside = other.join("sub/x.ttl");
+    assert_eq!(
+        below(
+            &[
+                "sub/x.ttl",
+                "sub",
+                "subway/y.ttl",
+                "a.ttl",
+                deep.as_str(),
+                outside.as_str(),
+                "sub/\u{1F600}.ttl"
+            ],
+            &["sub"]
+        ),
+        vec![true, true, false, false, true, false, true]
+    );
+    // A file root: the file itself, nothing beside it.
+    assert_eq!(
+        below(&["a.ttl", "a.ttl.bak"], &["a.ttl"]),
+        vec![true, false]
+    );
+    // No roots, no paths.
+    assert_eq!(below(&["a.ttl"], &[]), vec![false]);
+    assert_eq!(below(&[], &["sub"]), Vec::<bool>::new());
+    // Another spelling of the folder: one place where the volume ignores case (by default Windows and macOS).
+    assert_eq!(
+        below(&["SUB/x.ttl"], &["sub"]),
+        vec![cfg!(any(windows, target_os = "macos"))]
+    );
+}
+
+#[test]
+fn the_open_project_is_found_by_place() {
+    let (_dir, root) = folder(&[("a.ttl", A_TTL)]);
+    let (_other, other) = folder(&[]);
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    assert!(!core.shows_project(&root));
+    core.open_project(&root, &options(&root))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(core.shows_project(&root));
+    assert!(core.shows_project(&root.join("a.ttl")));
+    assert!(core.shows_project(&root.join("x/..")));
+    assert!(!core.shows_project(&other));
+}
+
+/// `a.ttl` opened, its source text mapped and the whole problems built, as the Problems window has them.
+fn checked() -> (tempfile::TempDir, Core, Arc<DiagnosticIndex>) {
+    let (dir, root) = folder(&[("a.ttl", A_TTL)]);
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    core.open_project(&root, &options(&root))
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    let (_, partial, index) = core.diagnostic_index().unwrap_or_else(|e| panic!("{e}"));
+    assert!(!partial);
+    (dir, core, index)
+}
+
+/// Shows an empty early result for the latest model of the open project, or for another model with `other`.
+fn show_nothing_early(core: &Core, other: bool) {
+    let state = core.project().unwrap_or_else(|e| panic!("{e}"));
+    let mut key = core.index_key(&state, &core.inner.snapshots.latest());
+    if other {
+        key.model = crate::language::key::ModelKey::default();
+    }
+    core.show_early(&state, key, DiagnosticIndex::new(Vec::new(), &state.root));
+}
+
+#[test]
+fn the_whole_problems_take_the_place_of_the_early_ones() {
+    let (dir, root) = folder(&[("a.ttl", A_TTL)]);
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    core.open_project(&root, &options(&root))
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    show_nothing_early(&core, false);
+    let (_, partial, _) = core
+        .diagnostic_index_soon()
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(partial);
+    let (_, _, whole) = core.diagnostic_index().unwrap_or_else(|e| panic!("{e}"));
+    let (_, partial, shown) = core
+        .diagnostic_index_soon()
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!partial);
+    assert!(Arc::ptr_eq(&shown, &whole));
+    drop(dir);
+}
+
+#[test]
+fn an_early_result_after_the_whole_one_is_not_kept() {
+    // Neither for the model checked nor for another one: the whole result stands until a whole one replaces it.
+    for other in [false, true] {
+        let (_dir, core, whole) = checked();
+        show_nothing_early(&core, other);
+        let (_, partial, shown) = core
+            .diagnostic_index_soon()
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(!partial);
+        assert!(Arc::ptr_eq(&shown, &whole));
+    }
+}
+
+#[test]
+fn early_problems_offer_their_fixes() {
+    let (_dir, root) = folder(&[("a.ttl", A_TTL)]);
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    core.open_project(&root, &options(&root))
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    let state = core.project().unwrap_or_else(|e| panic!("{e}"));
+    let snapshot = core.inner.snapshots.latest();
+    let analysis = analysis::Analysis::new(
+        crate::diagnostic::context::context(&state, &snapshot),
+        &snapshot,
+    );
+    let early = state.check_with(&snapshot, &syntax::Sources::default(), &analysis);
+    // The list held for the Problems window carries no fixes; they are planned when handed out.
+    assert!(early.iter().all(|d| d.fixes.is_empty()));
+    let ids: Vec<String> = early.iter().map(|d| d.id.clone()).collect();
+    let key = core.index_key(&state, &snapshot);
+    core.show_early(&state, key, DiagnosticIndex::new(early, &state.root));
+    let shown = core
+        .diagnostics_by_id(&ids)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let whole = core.check().unwrap_or_else(|e| panic!("{e}")).diagnostics;
+    assert!(shown.iter().any(|d| !d.fixes.is_empty()), "{shown:#?}");
+    for d in &shown {
+        let Some(same) = whole.iter().find(|w| w.id == d.id) else {
+            continue;
+        };
+        assert_eq!(
+            d.fixes.iter().map(|f| &f.title).collect::<Vec<_>>(),
+            same.fixes.iter().map(|f| &f.title).collect::<Vec<_>>(),
+            "{}",
+            d.rule
+        );
+    }
+}
+
+#[test]
+fn fixes_shown_and_applied_come_from_one_place() {
+    let b = "@prefix : <http://example.org/b#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix unused: <http://example.org/unused#> .
+@prefix spare: <http://example.org/spare#> .
+
+<http://example.org/b> a owl:Ontology ;
+    owl:imports <http://example.org/nowhere> .
+
+:B a owl:Class ;
+    rdfs:comment \"No language\" ;
+    rdfs:subClassOf :Undeclared .
+";
+    let (_dir, root) = folder(&[("a.ttl", A_TTL), ("b.ttl", b)]);
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    core.open_project(&root, &options(&root))
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    let all = core.check().unwrap_or_else(|e| panic!("{e}")).diagnostics;
+    let mut planned = 0;
+    for d in &all {
+        for (index, fix) in d.fixes.iter().enumerate() {
+            let input = match &fix.kind {
+                crate::diagnostic::QuickFixKind::Input {
+                    input: crate::diagnostic::InputKind::FilePath,
+                    ..
+                } => root.join("a.ttl").to_string(),
+                _ => "http://example.org/x".to_owned(),
+            };
+            let applied = core.plan_quick_fix(&d.id, index, Some(&input));
+            match &fix.kind {
+                crate::diagnostic::QuickFixKind::Navigate { .. } => {
+                    assert!(applied.is_err(), "{}: {index}", d.rule);
+                }
+                _ => {
+                    let (title, ..) =
+                        applied.unwrap_or_else(|e| panic!("{}: {index}: {e}", d.rule));
+                    assert_eq!(title, fix.title.plain(|p| p.to_string()), "{}", d.rule);
+                    planned += 1;
+                }
+            }
+        }
+        // One past the last shown fix is none.
+        assert!(
+            core.plan_quick_fix(&d.id, d.fixes.len(), None).is_err(),
+            "{}",
+            d.rule
+        );
+    }
+    assert!(planned > 3, "{all:#?}");
+}
+
+#[test]
+fn handed_out_fixes_hold_no_spare_room() {
+    let (_dir, root) = folder(&[("a.ttl", A_TTL)]);
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    core.open_project(&root, &options(&root))
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    let all = core.check().unwrap_or_else(|e| panic!("{e}")).diagnostics;
+    assert!(all.iter().any(|d| !d.fixes.is_empty()));
+    for d in &all {
+        assert_eq!(d.fixes.capacity(), d.fixes.len(), "{}", d.rule);
+    }
+}

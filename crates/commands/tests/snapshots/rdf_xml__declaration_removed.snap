@@ -1,0 +1,11 @@
+---
+source: crates/commands/tests/rdf_xml.rs
+expression: changed
+---
+@@ line 26
++     <rdf:Description rdf:about="http://example.org/o#A">
+-     <owl:Class rdf:about="http://example.org/o#A">
+          <rdfs:subClassOf rdf:resource="http://example.org/o#C"/>
+          <rdfs:label xml:lang="en">a</rdfs:label>
++     </rdf:Description>
+-     </owl:Class>

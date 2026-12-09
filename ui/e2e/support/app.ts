@@ -1,0 +1,288 @@
+// Starts the built app for a flow: a temporary folder with a copy of a corpus project and
+// a profile (`--profile`), `tauri-driver` in front of the WebDriver of the system, and a WebdriverIO session. The
+// repository never changes; the folder goes away with `close`.
+
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer, Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { remote } from "webdriverio";
+import { idle, switchTo } from "./ui";
+import { elevated, POLICY_SWITCH, webviewDelivery, writePolicy } from "./webview";
+
+/** The root of the repository. */
+export const ROOT = resolve(import.meta.dirname, "../../..");
+
+/** The corpus projects a flow may start with. */
+type Corpus = "acme-mfg" | "pizza";
+
+interface StartOptions {
+  /** The corpus project to copy and open; `null` starts without a project (welcome window). */
+  project: Corpus | null;
+  /** The inner size of the project windows. */
+  size?: { width: number; height: number };
+  /** More arguments for the WebView (WebView2 only), e.g. for the scenes. */
+  browserArgs?: string[];
+  /** A corpus project copied like `project` and listed as a recent project of the profile (the welcome window). */
+  recent?: Corpus;
+  /** The color theme kept in the profile (`user.json`); without it the app follows the system. */
+  theme?: "Dark" | "Light";
+  /** The user settings of the profile (`settings.toml`, TOML); without them the defaults apply. */
+  settings?: string;
+  /** A fixed folder in place of a fresh temporary one, emptied first: the scenes, whose pictures show paths. */
+  dir?: string;
+}
+
+/** A running app. */
+export interface App {
+  browser: WebdriverIO.Browser;
+  /** The temporary folder: `project/` (the copy) and `profile/`. */
+  dir: string;
+  /** The copied project folder, if any. */
+  project: string | null;
+  /** The copied recent project (`recent`), if any. */
+  recent: string | null;
+  close(): Promise<void>;
+}
+
+const windows = process.platform === "win32";
+
+/** The app binary of `just build`. */
+function appBinary(): string {
+  const path = join(ROOT, "target", "debug", windows ? "app.exe" : "app");
+  if (!existsSync(path)) throw new Error(`no app at ${path}; run \`just ui-flows\` (builds UI and binaries)`);
+  return path;
+}
+
+/** The WebDriver of the system (`ci/webdriver.sh`), loaded on first use. With `NOESIS_DRIVER_LOG` (a file) on Windows,
+ *  a script in front of it that has `msedgedriver` write everything it does there: `tauri-driver` starts the driver
+ *  without a log of its own. */
+function nativeDriver(): string {
+  const bash = windows ? gitBash() : "bash";
+  const driver = execFileSync(bash, [join(ROOT, "ci", "webdriver.sh")], { encoding: "utf8" }).trim();
+  const log = process.env.NOESIS_DRIVER_LOG;
+  if (!windows || !log) return driver;
+  const script = join(ROOT, "target", "webdriver", "msedgedriver-logged.cmd");
+  mkdirSync(dirname(resolve(log)), { recursive: true });
+  const text = `@echo off\r\n"${driver}" %* --verbose --append-log --log-path="${resolve(log)}"\r\n`;
+  // Written only when it changes: `cmd` reads a script again while it runs it.
+  if (!existsSync(script) || readFileSync(script, "utf8") !== text) writeFileSync(script, text);
+  return script;
+}
+
+/** Git's bash on Windows (the `bash` on the PATH is often WSL's). */
+function gitBash(): string {
+  // `git` is `<git>/cmd/git.exe` or `<git>/mingw64/bin/git.exe`.
+  let dir = execFileSync("where", ["git"], { encoding: "utf8" }).split(/\r?\n/)[0].trim();
+  for (let up = 0; up < 4; up++) {
+    dir = join(dir, "..");
+    const bash = join(dir, "bin", "bash.exe");
+    if (existsSync(bash)) return bash;
+  }
+  throw new Error("no Git bash found next to git");
+}
+
+/** `tauri-driver`: on the PATH (CI installs it into a cached folder there), else from `cargo install` (Justfile,
+ *  `webdriver`). */
+function tauriDriver(): string {
+  try {
+    const found = execFileSync(windows ? "where" : "which", ["tauri-driver"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+      .split(/\r?\n/)[0]
+      .trim();
+    if (found) return found;
+  } catch {
+    // Not on the PATH.
+  }
+  const home = process.env.CARGO_HOME ?? join(process.env.USERPROFILE ?? process.env.HOME ?? "", ".cargo");
+  const path = join(home, "bin", windows ? "tauri-driver.exe" : "tauri-driver");
+  if (!existsSync(path)) throw new Error(`no tauri-driver at ${path}; run \`just webdriver\``);
+  return path;
+}
+
+async function freePort(): Promise<number> {
+  return new Promise((done, fail) => {
+    const server = createServer();
+    server.once("error", fail);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      server.close(() => (typeof address === "object" && address ? done(address.port) : fail(new Error("no port"))));
+    });
+  });
+}
+
+async function waitForPort(port: number, ms: number): Promise<void> {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    const open = await new Promise<boolean>((done) => {
+      const socket = new Socket();
+      socket.once("connect", () => (socket.destroy(), done(true)));
+      socket.once("error", () => (socket.destroy(), done(false)));
+      socket.connect(port, "127.0.0.1");
+    });
+    if (open) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`tauri-driver did not listen on ${port}`);
+}
+
+/** The last `lines` lines of the app's newest log file in the profile below `dir`, for a failure's message. */
+export function appLog(dir: string, lines = 60): string {
+  const logs = join(dir, "profile", "log");
+  try {
+    const newest = readdirSync(logs)
+      .map((name) => join(logs, name))
+      .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+    if (!newest) return "app log: empty";
+    return `app log (${newest}), last ${lines} lines:\n${readFileSync(newest, "utf8").split("\n").slice(-lines).join("\n")}`;
+  } catch (err) {
+    return `app log: none (${String(err).split("\n")[0]})`;
+  }
+}
+
+/** The app started last and not closed yet: a failed test takes a picture of it (`failures.ts`). */
+export let current: App | null = null;
+
+/** Starts the app as `options` say. */
+export async function startApp(options: StartOptions): Promise<App> {
+  let dir: string;
+  if (options.dir) {
+    dir = options.dir;
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    mkdirSync(dir, { recursive: true });
+  } else {
+    dir = mkdtempSync(join(tmpdir(), "noesis-ui-"));
+  }
+  const project = options.project ? join(dir, "project") : null;
+  if (options.project && project) {
+    // Without the UI state a local run of the app left in the corpus (`.noesis/workspace.json`, ignored by git):
+    // every flow starts from the default layout.
+    cpSync(join(ROOT, "corpus", options.project), project, {
+      recursive: true,
+      filter: (source) => !/[\\/]\.noesis[\\/]workspace\.json$/.test(source),
+    });
+  }
+  if (options.recent) {
+    cpSync(join(ROOT, "corpus", options.recent), join(dir, "recent"), {
+      recursive: true,
+      filter: (source) => !/[\\/]\.noesis[\\/]workspace\.json$/.test(source),
+    });
+  }
+  if (options.recent || options.theme) {
+    // `user.json` of the app's data folder (`app/src/state.rs`): the project opened before, the theme.
+    const user: Record<string, unknown> = {};
+    if (options.recent) user.projects = [{ path: join(dir, "recent"), folder: true, opened_ms: Date.now() }];
+    if (options.theme) user.theme = options.theme;
+    mkdirSync(join(dir, "profile", "data"), { recursive: true });
+    writeFileSync(join(dir, "profile", "data", "user.json"), JSON.stringify(user));
+  }
+  if (options.settings !== undefined) {
+    mkdirSync(join(dir, "profile"), { recursive: true });
+    writeFileSync(join(dir, "profile", "settings.toml"), options.settings);
+  }
+  const size = options.size ?? { width: 1280, height: 800 };
+  // Values after `=`: msedgedriver puts `--` before every argument without one.
+  const args = [`--profile=${join(dir, "profile")}`, `--window-size=${size.width}x${size.height}`];
+  if (project) args.push(`--project=${project}`);
+
+  const port = await freePort();
+  const nativePort = await freePort();
+  const driver: ChildProcess = spawn(
+    tauriDriver(),
+    ["--port", String(port), "--native-port", String(nativePort), "--native-driver", nativeDriver()],
+    // A process group of its own (not on Windows): closing ends the driver, WebKitWebDriver and the app together;
+    // killing `tauri-driver` alone left the app running on Linux, beside the next one.
+    { stdio: ["ignore", "ignore", "pipe"], env: driverEnv(options), detached: !windows },
+  );
+  let stderr = "";
+  driver.stderr?.on("data", (chunk) => (stderr += String(chunk)));
+  const close = async (browser?: WebdriverIO.Browser) => {
+    try {
+      await browser?.deleteSession();
+    } catch {
+      // The app may be gone already.
+    }
+    if (current?.browser === browser) current = null;
+    if (!windows && driver.pid !== undefined) {
+      try {
+        process.kill(-driver.pid, "SIGKILL");
+      } catch {
+        // Gone already.
+      }
+    } else if (windows && driver.pid !== undefined) {
+      // The whole tree: the driver, `msedgedriver` (and a script in front of it) and the app.
+      try {
+        execFileSync("taskkill", ["/PID", String(driver.pid), "/T", "/F"], { stdio: "ignore" });
+      } catch {
+        // Gone already.
+      }
+    } else {
+      driver.kill();
+    }
+    await new Promise((r) => setTimeout(r, 300));
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  };
+  try {
+    await waitForPort(port, 15_000);
+    // The session starts within a bound of its own: with its retries a hanging start would outlast the hook's time
+    // limit, and the failure would come without the driver's output and the app's log.
+    let bound: ReturnType<typeof setTimeout> | undefined;
+    const browser = await Promise.race([
+      remote({
+        hostname: "127.0.0.1",
+        port,
+        logLevel: "silent",
+        // `$` takes the first match, as `querySelector` does; the helpers narrow selectors where it matters.
+        strictSelectors: false,
+        connectionRetryTimeout: 120_000,
+        capabilities: { "tauri:options": { application: appBinary(), args } } as WebdriverIO.Capabilities,
+      }),
+      new Promise<never>((_, fail) => {
+        bound = setTimeout(() => fail(new Error("no WebDriver session within 150 s")), 150_000);
+      }),
+    ]).finally(() => clearTimeout(bound));
+    const app: App = { browser, dir, project, recent: options.recent ? join(dir, "recent") : null, close: () => close(browser) };
+    current = app;
+    await ready(browser, project !== null);
+    return app;
+  } catch (err) {
+    // The app's log goes with the folder: its last lines first (what the checks were waiting for).
+    const log = appLog(dir);
+    await close();
+    throw new Error(`cannot start the app: ${String(err)}\n${stderr}\n${log}`);
+  }
+}
+
+/** Waits until the first window is up: the project window with its tool windows and no task running any more (the
+ *  first checks), else the welcome window. */
+async function ready(browser: WebdriverIO.Browser, withProject: boolean) {
+  await switchTo(browser, withProject ? "main" : "welcome", { ms: 60_000 });
+  const marker = withProject ? '[role="tree"]' : '[role="dialog"][aria-label="Welcome"]';
+  await browser.$(marker).waitForDisplayed({ timeout: 60_000, timeoutMsg: `the first window shows no ${marker}` });
+  if (withProject) await idle(browser);
+}
+
+/** The environment of the driver, which the app inherits (on Windows elevated, the WebView's arguments go into the
+ *  machine policy instead, `webview.ts`): fixed scale, no throttling of hidden windows, and German as the language of
+ *  the system. The app shows labels in the system's languages (`navigator.languages`); the flows and
+ *  scenes expect the German labels of acme-mfg („Maschine“) on every machine, also on an English CI runner. */
+function driverEnv(options: StartOptions): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  if (windows) {
+    const args = ["--lang=de-DE", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", ...(options.browserArgs ?? [])];
+    const delivery = webviewDelivery(args, {
+      elevated: elevated(),
+      policyAllowed: env[POLICY_SWITCH] === "1",
+      inherited: env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS,
+    });
+    if ("env" in delivery) env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = delivery.env;
+    else writePolicy(basename(appBinary()), delivery.policy);
+  } else {
+    env.GDK_SCALE = "1";
+    // WebKitGTK takes `navigator.languages` from these.
+    env.LANGUAGE = "de_DE:de";
+    env.LANG = "de_DE.UTF-8";
+    delete env.LC_ALL;
+  }
+  return env;
+}

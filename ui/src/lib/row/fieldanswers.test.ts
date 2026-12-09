@@ -1,0 +1,134 @@
+// Answers that come back to a row field act only on what asked: a commit on the editing session it was made in, a
+// list of value types on the opening of the popup that asked for it.
+
+import { flushSync, tick } from "svelte";
+import { afterEach, describe, expect, it } from "vitest";
+import type { FieldError, ValueTypes } from "../api/bindings";
+import FieldBox from "./FieldBox.svelte";
+import ValueTypeTag from "./ValueTypeTag.svelte";
+import { cleanUp, mountTest, unmountTest } from "../../test/helpers";
+
+afterEach(() => cleanUp());
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((yes) => (resolve = yes));
+  return { resolve, promise };
+}
+
+async function settle() {
+  await tick();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await tick();
+}
+
+function key(node: Element, name: string) {
+  node.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
+}
+
+const editor = () => document.querySelector<HTMLElement>("[contenteditable]");
+
+describe("answers to row fields", () => {
+  it("a_commit_answered_after_cancel_leaves_the_editing_begun_since_open", async () => {
+    const pending = deferred<FieldError | null>();
+    const drafts: string[] = [];
+    mountTest(FieldBox, {
+      target: document.body,
+      props: { editing: true, text: "old", editable: true, label: "Value", oncommit: (text: string) => (drafts.push(text), pending.promise) },
+    });
+    await settle();
+    editor()!.textContent = "first";
+    key(editor()!, "Enter");
+    await settle();
+    key(editor()!, "Escape");
+    await settle();
+    document.querySelector<HTMLElement>(".fb")!.click();
+    await settle();
+    editor()!.textContent = "second";
+    pending.resolve(null);
+    await settle();
+    expect(drafts).toEqual(["first"]);
+    expect(editor()?.textContent).toBe("second");
+  });
+
+  it("a_commit_failing_after_cancel_shows_no_error_in_the_new_editing", async () => {
+    const pending = deferred<FieldError | null>();
+    const drafts: string[] = [];
+    mountTest(FieldBox, {
+      target: document.body,
+      props: { editing: true, text: "old", editable: true, label: "Value", oncommit: (text: string) => (drafts.push(text), pending.promise) },
+    });
+    await settle();
+    editor()!.textContent = "first";
+    key(editor()!, "Enter");
+    await settle();
+    key(editor()!, "Escape");
+    await settle();
+    document.querySelector<HTMLElement>(".fb")!.click();
+    await settle();
+    pending.resolve({ message: "Not a value", range: null, part: "Text" });
+    await settle();
+    expect(editor()?.getAttribute("aria-invalid")).toBe("false");
+    // The new session commits on its own, not held up by the commit of the old one.
+    editor()!.textContent = "second";
+    key(editor()!, "Enter");
+    await settle();
+    expect(drafts).toEqual(["first", "second"]);
+  });
+
+  it("a_commit_answered_after_unmount_does_nothing", async () => {
+    const pending = deferred<FieldError | null>();
+    let editing = true;
+    const field = mountTest(FieldBox, {
+      target: document.body,
+      props: {
+        get editing() {
+          return editing;
+        },
+        set editing(on: boolean) {
+          editing = on;
+        },
+        text: "old",
+        editable: true,
+        label: "Value",
+        oncommit: () => pending.promise,
+      },
+    });
+    await settle();
+    editor()!.textContent = "first";
+    key(editor()!, "Enter");
+    await settle();
+    await unmountTest(field);
+    pending.resolve(null);
+    await settle();
+    expect(editing).toBe(true);
+  });
+
+  it("value_types_of_an_earlier_opening_do_not_replace_those_of_the_open_popup", async () => {
+    const old = deferred<ValueTypes | null>();
+    let count = 0;
+    mountTest(ValueTypeTag, {
+      target: document.body,
+      props: {
+        value: { type: "Language", tag: "en" },
+        label: "@en",
+        editable: true,
+        load: () => (++count === 1 ? old.promise : Promise.resolve({ revision: 4, languages: ["de"], datatypes: [] })),
+        onchange: () => {},
+      },
+    });
+    const button = document.querySelector<HTMLButtonElement>(".tag")!;
+    button.click();
+    await settle();
+    document.querySelector<HTMLElement>(".anchored .back")!.click();
+    await settle();
+    button.click();
+    await settle();
+    expect(document.querySelector(".topt")?.textContent).toContain("de");
+    old.resolve({ revision: 4, languages: ["fr"], datatypes: [] });
+    await settle();
+    flushSync();
+    expect(document.querySelector(".topt")?.textContent).toContain("de");
+    expect(document.querySelector(".topt")?.textContent).not.toContain("fr");
+  });
+});

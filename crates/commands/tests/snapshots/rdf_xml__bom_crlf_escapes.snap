@@ -1,0 +1,10 @@
+---
+source: crates/commands/tests/rdf_xml.rs
+expression: changed
+---
+@@ line 9
++     <owl:Class rdf:about="#Asset">
++         <rdfs:comment>a &amp; &lt;b&gt;&#13;
++ c</rdfs:comment>
++     </owl:Class>
+-     <owl:Class rdf:about="#Asset"/>

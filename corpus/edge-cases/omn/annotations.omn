@@ -1,0 +1,63 @@
+# Edge case: annotated axioms in Manchester frames, nested annotations, and annotations on
+# characteristics, misc frames and individual facts.
+Prefix: : <http://example.org/noesis/edge-cases/omn/annotations#>
+Prefix: dcterms: <http://purl.org/dc/terms/>
+Prefix: owl: <http://www.w3.org/2002/07/owl#>
+Prefix: rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+Prefix: xsd: <http://www.w3.org/2001/XMLSchema#>
+
+Ontology: <http://example.org/noesis/edge-cases/omn/annotations>
+
+Annotations:
+    Annotations: dcterms:created "2026-10-15"^^xsd:date
+    rdfs:comment "Ontology annotation with its own annotation."@en
+
+AnnotationProperty: dcterms:created
+
+AnnotationProperty: dcterms:creator
+
+AnnotationProperty: dcterms:source
+
+ObjectProperty: :hasComponent
+    Annotations:
+        rdfs:label "has component"@en
+    Characteristics:
+        Annotations: rdfs:comment "Nothing is its own component."@en
+        Asymmetric
+    Domain:
+        Annotations: rdfs:comment "Only assets have components."@en
+        :Asset
+
+Class: :Asset
+
+Class: :Sensor
+
+Class: :Machine
+    Annotations:
+        Annotations: dcterms:source <https://example.org/docs/glossary#machine>
+        rdfs:label "machine"@en,
+        rdfs:label "Maschine"@de
+    SubClassOf:
+        Annotations:
+            Annotations: dcterms:created "2025-06-12"^^xsd:date
+            rdfs:comment "Every machine is an asset."@en,
+            dcterms:creator <https://example.org/people/a>
+        :Asset,
+        Annotations: rdfs:comment "Machines carry at least one sensor."@en
+        :hasComponent some :Sensor
+
+Individual: :mill_03
+    Types:
+        Annotations: rdfs:comment "Asserted at commissioning."@en
+        :Machine
+    Facts:
+        Annotations: rdfs:comment "Main temperature sensor."@en
+        :hasComponent :sensor_44
+
+Individual: :sensor_44
+    Types:
+        :Sensor
+
+DisjointClasses:
+    Annotations: rdfs:comment "Machines are not sensors."@en
+    :Machine, :Sensor

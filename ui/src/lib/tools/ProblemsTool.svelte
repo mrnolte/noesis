@@ -1,0 +1,754 @@
+<!--
+  Project and file diagnostics are paged near the viewport; view diagnostics for foreground tabs are fetched together
+  in pill order. Text tabs reuse their file group. Additional locations appear beneath each diagnostic. Collapsed
+  groups and severities belong to the workspace UI state.
+-->
+<script lang="ts">
+  import { onMount, untrack } from "svelte";
+  import {
+    commands,
+    type Diagnostic,
+    type Location,
+    type ProblemGroupKey,
+    type Severity,
+    type SeverityCounts,
+    type ViewRef,
+  } from "../api/bindings";
+  import { call, newer } from "../api/core";
+  import { Requests } from "../async/requests";
+  import { entityScope, everything, filters, scopeLabel, scopeMenu } from "../shell/scope";
+  import { icons } from "../icons";
+  import VirtualList from "../list/VirtualList.svelte";
+  import Message from "../problems/Message.svelte";
+  import { openLocation } from "../problems/navigate";
+  import { alsoAt, placeOf } from "../problems/place";
+  import { plain, problemMenu, runFix } from "../problems/quickfix";
+  import ContextMenu, { menuAt, type OpenMenu } from "../shell/ContextMenu.svelte";
+  import type { MenuEntry } from "../shell/menu";
+  import type { Tab, Workspace } from "../shell/workspace.svelte";
+  import { holdFocus } from "./focus";
+  import type { ToolLayout } from "./layout.svelte";
+  import ToolWindow from "./ToolWindow.svelte";
+  import ProgressBar from "../shell/ProgressBar.svelte";
+  import { TREE_ROW } from "../view/skeleton";
+  import { treeKey } from "./treekeys";
+
+  let { ws, layout }: { ws: Workspace; layout: ToolLayout } = $props();
+
+  /** How many problems one page holds. */
+  const PAGE = 200;
+  const SEVERITIES: { severity: Severity; label: string }[] = [
+    { severity: "Error", label: "Errors" },
+    { severity: "Warning", label: "Warnings" },
+    { severity: "WeakWarning", label: "Weak Warnings" },
+    { severity: "Info", label: "Information" },
+  ];
+
+  /** A group of the tree: of the project or a file (paged by the core), or of a tab in the foreground (all there). */
+  type Group = {
+    key: ProblemGroupKey | { type: "Tab"; tab: string };
+    title: string;
+    counts: SeverityCounts;
+    /** The problems of a tab's view, all at once; `undefined` for a paged group. */
+    items?: Diagnostic[];
+  };
+  type Row =
+    | { type: "group"; key: string; group: Group; open: boolean; total: number }
+    | { type: "problem"; key: string; d: Diagnostic; group: Group; index: number; stale: boolean }
+    | { type: "also"; key: string; d: Diagnostic; at: Location }
+    | { type: "pending"; key: string; group: Group; index: number };
+
+  /** The groups and counts the core gave, and the question (`query`) they answer. */
+  let summary = $state.raw<{ revision: number; partial: boolean; positioned: boolean; failed: string | null; groups: Group[]; query: string } | null>(null);
+  /** Why asking the core failed, while no answer is there. */
+  let loadError = $state<string | null>(null);
+  /** The pages loaded, by group and page number, with what they answer: the question and the state of the summary.
+   *  A page of another question is no answer to this one and does not show; one of an older state shows until the
+   *  new one comes. */
+  let pages = $state.raw(new Map<string, { query: string; state: string; items: Diagnostic[] }>());
+  let selected = $state<string | null>(null);
+  let list: VirtualList<Row> | undefined = $state();
+  let menu: OpenMenu | null = $state(null);
+  /** What was last asked for each page (question and state): each page is asked once per state, and only the answer
+   *  to the last question for it counts. */
+  const asked = new Map<string, string>();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Which ontologies' files the window lists: its own filter or the global one (as the trees). */
+  const setting = $derived(ws.treeScope("problems"));
+  /** The text of the search line (Ctrl+F), as last given to the core. */
+  let search = $state("");
+  let searchTimer: ReturnType<typeof setTimeout> | null = null;
+  function onsearch(text: string) {
+    if (searchTimer !== null) clearTimeout(searchTimer);
+    // Typing goes on: the core is asked once it pauses; cleared at once.
+    searchTimer = setTimeout(
+      () => {
+        searchTimer = null;
+        search = text.trim();
+      },
+      text.trim() === "" ? 0 : 150,
+    );
+  }
+  const filter = $derived({ severities: ws.problemsUi.severities, scope: entityScope(setting, ws.current), text: search === "" ? null : search });
+  /** The question the window asks the core now. */
+  const query = $derived(JSON.stringify(filter));
+  const scopeEntries = $derived(
+    scopeMenu(
+      "Show Problems of Files of",
+      setting,
+      (next) => ws.setToolScope("problems", next),
+      () => ws.chooseOntologies("Show Problems of Files of", () => ws.treeScope("problems"), (next) => ws.setToolScope("problems", next)),
+      ws.infos().length === 0,
+    ),
+  );
+  /** The filters in force, a chip each: the foreground tabs, the ontologies. */
+  const filtered = $derived([
+    ...(ws.problemsUi.foreground
+      ? [{ label: "Foreground Tabs", title: "Only the Problems of the Tabs in the Foreground", entries: [], onclear: () => (ws.problemsUi.foreground = false) }]
+      : []),
+    ...(filters(setting)
+      ? [
+          {
+            label: scopeLabel(setting, (doc) => ws.ontologyName(doc)),
+            title: `Only Problems of Files of ${scopeLabel(setting, (doc) => ws.ontologyName(doc))}`,
+            onclear: () => ws.setToolScope("problems", everything()),
+          },
+        ]
+      : []),
+  ]);
+  const keyOf = (key: Group["key"]): string => (key.type === "Project" ? "project" : key.type === "Tab" ? `tab:${key.tab}` : key.path);
+  const total = (g: Group) => g.counts.error + g.counts.warning + g.counts.weak_warning + g.counts.info;
+
+  /** The tabs in the foreground: the active tab of each editor group, or what the focus mode shows. */
+  const foreground = $derived.by((): Tab[] => {
+    if (ws.focusMode) return ws.focusTab ? [ws.focusTab] : [];
+    return ws.editors.groups.flatMap((g) => {
+      const tab = g.active === null ? undefined : ws.tab(g.active);
+      return tab ? [tab] : [];
+    });
+  });
+  /** The view a tab shows, whose problems it counts; `null` for a text (its file's problems). */
+  function viewOf(tab: Tab): ViewRef | null {
+    if (tab.target.type === "entity") return { type: "Entity", iri: tab.target.iri };
+    if (tab.target.type === "ontology" && tab.mode === "editor") return { type: "Ontology", doc: tab.target.doc };
+    return null;
+  }
+  /** The group of the file a text tab shows: by document, else the one the core finds for its path. */
+  async function fileGroup(tab: Tab): Promise<Group | undefined> {
+    const target = tab.target;
+    if (target.type === "ontology") return summary?.groups.find((g) => g.key.type === "File" && g.key.doc === target.doc);
+    if (target.type !== "file") return undefined;
+    const key = await call(commands.problemGroupOf(target.path));
+    return key === null ? undefined : summary?.groups.find((g) => keyOf(g.key) === keyOf(key));
+  }
+  /** The groups of the tabs in the foreground, as last asked. */
+  let tabGroups = $state.raw<Group[]>([]);
+  const tabLoads = new Requests();
+  async function loadTabs() {
+    const ticket = tabLoads.next();
+    const out: Group[] = [];
+    for (const tab of foreground) {
+      const view = viewOf(tab);
+      if (view === null) {
+        // A text: the group of its file, paged like the others, named after the tab.
+        const file = await fileGroup(tab).catch(() => undefined);
+        if (file && !out.some((g) => keyOf(g.key) === keyOf(file.key))) out.push({ ...file, title: tab.title });
+        continue;
+      }
+      try {
+        // What the pills count, once per problem, in the order of the view; the core filters and searches it as it
+        // does the groups of the files.
+        const group = await call(commands.viewProblemGroup(view, untrack(() => filter)));
+        out.push({ key: { type: "Tab", tab: tab.id }, title: tab.title, counts: group.counts, items: group.items });
+      } catch {
+        // The view is gone or not there yet: its group comes with the next answer.
+      }
+    }
+    if (ticket.current) tabGroups = out;
+  }
+  const groups = $derived<Group[]>(ws.problemsUi.foreground ? tabGroups : (summary?.groups ?? []));
+  const count = $derived(groups.reduce((n, g) => n + total(g), 0));
+  /** The check of the project while it runs: its fraction, `null` if it cannot tell yet. */
+  const checking = $derived(ws.tasks.find((t) => t.title === "Check Ontologies for Problems") ?? null);
+  const busy = $derived(summary === null || summary.partial || checking !== null);
+
+  /** Only the answer to the last question counts (a slow older answer, „still checking“, must not replace the final one
+   *  that came first). */
+  const loads = new Requests();
+
+  async function load() {
+    const ticket = loads.next();
+    const asks = untrack(() => query);
+    try {
+      const next = await call(commands.problemSummary(JSON.parse(asks)));
+      // No answer at all (a window without a core behind it) changes nothing.
+      if (!ticket.current || next === null || !newer<{ revision: number }>(summary, next)) return;
+      // The views of the tabs may have changed with any answer: they are asked again.
+      if (ws.problemsUi.foreground) queueMicrotask(() => void loadTabs());
+      // Nothing new: the rows stay as they are, no redraw.
+      if (
+        summary !== null &&
+        summary.query === asks &&
+        summary.partial === next.partial &&
+        summary.positioned === next.positioned &&
+        summary.failed === next.failed &&
+        JSON.stringify(summary.groups) === JSON.stringify(next.groups)
+      ) {
+        summary = { ...summary, revision: next.revision };
+        return;
+      }
+      // New findings: the pages in sight are asked for again; what shows stays until the new page is there.
+      summary = { ...next, query: asks };
+      queueMicrotask(() => refill());
+      loadError = null;
+    } catch (err) {
+      if (!ticket.current) return;
+      // The project is not there yet (a window opening another one): ask again until it answers; what it says shows.
+      loadError = err instanceof Error ? err.message : String(err);
+      if (summary === null) later(1000);
+    }
+  }
+
+  function later(delay = 150) {
+    if (timer !== null) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      void load();
+    }, delay);
+  }
+
+  onMount(() => {
+    void load();
+    const stop = ws.onDiagnostics(() => later());
+    // Source texts mapped after opening end with a model event; the problems of their syntax come with it.
+    const stopModel = ws.subscribe(() => later());
+    return () => {
+      stop();
+      stopModel();
+      if (timer !== null) clearTimeout(timer);
+      loads.end();
+      tabLoads.end();
+      menus.end();
+    };
+  });
+
+  // The filter changed: the groups and their counts come anew.
+  $effect(() => {
+    void JSON.stringify(filter);
+    void load();
+  });
+
+  // Another tab came to the foreground, or the filter was switched on: its problems come.
+  $effect(() => {
+    if (!ws.problemsUi.foreground) return;
+    void foreground.map((t) => `${t.id} ${t.key} ${t.mode}`).join("|");
+    void JSON.stringify(filter);
+    untrack(() => void loadTabs());
+  });
+
+  // The keys of the rows. A problem can be in more than one group (two views in the foreground show it): every key
+  // names its group.
+  const rowKey = {
+    group: (group: string) => `g:${group}`,
+    pending: (group: string, index: number) => `x:${group}:${index}`,
+    problem: (group: string, d: Diagnostic) => `p:${group}:${d.id}`,
+    also: (group: string, d: Diagnostic, place: number) => `a:${group}:${d.id}:${place}`,
+  };
+
+  const rows = $derived.by(() => {
+    const out: Row[] = [];
+    for (const group of groups) {
+      const id = keyOf(group.key);
+      const open = !ws.problemsUi.collapsed.includes(id);
+      out.push({ type: "group", key: rowKey.group(id), group, open, total: total(group) });
+      if (!open) continue;
+      for (let i = 0; i < total(group); i++) {
+        const page = group.items ? undefined : pages.get(`${id}:${Math.floor(i / PAGE)}`);
+        const answers = page !== undefined && page.query === query ? page : undefined;
+        const d = group.items ? group.items[i] : answers?.items[i % PAGE];
+        const stale = answers !== undefined && summary !== null && answers.state !== stateOf(summary);
+        if (!d) {
+          out.push({ type: "pending", key: rowKey.pending(id, i), group, index: i });
+          continue;
+        }
+        out.push({ type: "problem", key: rowKey.problem(id, d), d, group, index: i, stale });
+        for (const [j, at] of d.locations.slice(1).entries()) out.push({ type: "also", key: rowKey.also(id, d, j), d, at });
+      }
+    }
+    return out;
+  });
+
+  /** The items in the DOM, as the list last said. */
+  let sight = { start: 0, end: 30 };
+  function refill() {
+    fill(sight.start, sight.end, true);
+  }
+
+  /** The state of the summary a page answers: a page of another state is asked for again. */
+  function stateOf(now: { revision: number; partial: boolean; positioned: boolean; failed: string | null }): string {
+    return `${now.revision}|${now.partial}|${now.positioned}|${now.failed}`;
+  }
+
+  // Another question: what showed answers another one; placeholders at once, until its pages come.
+  $effect(() => {
+    void query;
+    untrack(() => {
+      pages = new Map();
+      asked.clear();
+    });
+  });
+
+  /** The pages of the rows in sight come from the core: those not there, those of an older state, and with `again`
+   *  also those there, which stay on show until the new ones arrive. */
+  function fill(start: number, end: number, again = false) {
+    sight = { start, end };
+    const now = summary;
+    if (now === null || now.query !== query) return;
+    const state = stateOf(now);
+    const at = `${now.query}#${state}`;
+    for (let i = Math.max(0, start - 20); i < Math.min(rows.length, end + 20); i++) {
+      const row = rows[i];
+      if (row.type !== "pending" && !(row.type === "problem" && (row.stale || again))) continue;
+      const { group, index } = row;
+      if (group.key.type === "Tab") continue;
+      const key = group.key;
+      const page = Math.floor(index / PAGE);
+      const id = `${keyOf(group.key)}:${page}`;
+      if (asked.get(id) === at) continue;
+      asked.set(id, at);
+      void call(commands.problemPage(key, JSON.parse(now.query), page * PAGE, PAGE))
+        .then((answer) => {
+          if (asked.get(id) !== at) return;
+          const next = new Map(pages);
+          next.set(id, { query: now.query, state, items: answer.items });
+          pages = next;
+        })
+        .catch(() => {
+          if (asked.get(id) === at) asked.delete(id);
+        });
+    }
+  }
+
+  /** The problem of `row` as it is now: the row's own if its page is current (a tab's group comes whole with each
+   *  answer, never stale), else the core's (the same id), or `null` with a message if it is gone. */
+  async function current(row: Extract<Row, { type: "problem" }>): Promise<Diagnostic | null> {
+    if (!row.stale) return row.d;
+    try {
+      const [now] = await call(commands.diagnosticsById([row.d.id]));
+      if (now) return now;
+      ws.notify({ kind: "info", text: "Problem No Longer Exists" });
+    } catch (err) {
+      ws.report(err);
+    }
+    return null;
+  }
+
+  function toggle(group: Group) {
+    const id = keyOf(group.key);
+    const collapsed = ws.problemsUi.collapsed;
+    ws.problemsUi.collapsed = collapsed.includes(id) ? collapsed.filter((c) => c !== id) : [...collapsed, id];
+  }
+
+  function expandAll(open: boolean) {
+    ws.problemsUi.collapsed = open ? [] : groups.map((g) => keyOf(g.key));
+  }
+
+  function setSeverity(severity: Severity, on: boolean) {
+    const all = SEVERITIES.map((s) => s.severity);
+    const current = ws.problemsUi.severities.length === 0 ? all : ws.problemsUi.severities;
+    const next = on ? [...new Set([...current, severity])] : current.filter((s) => s !== severity);
+    // The empty filter means all severities; removing the final severity restores all.
+    ws.problemsUi.severities = next.length === all.length || next.length === 0 ? [] : next;
+  }
+
+  const filterEntries = $derived(
+    SEVERITIES.map(({ severity, label }): MenuEntry => ({
+      kind: "item",
+      label: `Show ${label}`,
+      checked: ws.problemsUi.severities.length === 0 || ws.problemsUi.severities.includes(severity) ? "✓" : "",
+      run: () => setSeverity(severity, !(ws.problemsUi.severities.length === 0 || ws.problemsUi.severities.includes(severity))),
+    })),
+  );
+
+  // The rows were built anew (a group folded, new problems): the pages of the rows in sight come again, as the list
+  // does not tell its range when only the items changed.
+  $effect(() => {
+    void rows;
+    untrack(() => queueMicrotask(() => fill(sight.start, sight.end)));
+  });
+
+  const problemRows = $derived(rows.filter((r): r is Extract<Row, { type: "problem" }> => r.type === "problem"));
+  /** The rows the keys move through: groups, problems and those still loading, not the further places of a problem. */
+  const keyRows = $derived(
+    rows
+      .filter((r): r is Exclude<Row, { type: "also" }> => r.type !== "also")
+      .map((r) => ({
+        row: r,
+        key: r.key,
+        parent: r.type === "group" ? null : rowKey.group(keyOf(r.group.key)),
+        open: r.type === "group" && r.open,
+        expandable: r.type === "group" && r.total > 0,
+      })),
+  );
+
+  function open(d: Diagnostic) {
+    openLocation(ws, d.locations[0], [d.id]);
+  }
+
+  /** The context menus asked for: one that comes late opens only if it is still the last. */
+  const menus = new Requests();
+
+  /** The menu of the problem of `row`, at `point` (the pointer) or below `anchor` (the keys). */
+  async function menuFor(row: Extract<Row, { type: "problem" }>, point: { x: number; y: number } | null, anchor: HTMLElement) {
+    selected = row.key;
+    const ticket = menus.next();
+    const d = await current(row);
+    if (d && ticket.current) menu = { entries: problemMenu(ws, [d]), ...menuAt(point, anchor), label: "Problem" };
+  }
+
+  /** Opens the problem of `row`, as it is now. */
+  async function openRow(row: Extract<Row, { type: "problem" }>) {
+    if (!row.stale) {
+      open(row.d);
+      return;
+    }
+    const d = await current(row);
+    if (d) open(d);
+  }
+
+  function onkeydown(event: KeyboardEvent) {
+    const row = problemRows.find((r) => r.key === selected);
+    const rowElement = (key: string) => (event.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`);
+    if (event.key === "Enter" && event.altKey && row) {
+      event.preventDefault();
+      const element = rowElement(row.key);
+      menu = {
+        entries: row.d.fixes.map((fix, i): MenuEntry => ({ kind: "item", label: plain(fix.title), run: () => void runFix(ws, row.d, i) })),
+        ...menuAt({ x: element?.getBoundingClientRect().left ?? 0, y: element?.getBoundingClientRect().bottom ?? 0 }, element ?? (event.currentTarget as HTMLElement)),
+        label: "Fixes",
+      };
+      return;
+    }
+    const intent = treeKey(event, keyRows, keyRows.findIndex((r) => r.key === selected));
+    if (!intent) return;
+    event.preventDefault();
+    const target = keyRows[intent.index].row;
+    if (intent.type === "select") {
+      selected = target.key;
+      list?.scrollToIndex(rows.indexOf(target));
+    } else if ((intent.type === "expand" || intent.type === "collapse" || intent.type === "activate") && target.type === "group") toggle(target.group);
+    else if (intent.type === "activate" && target.type === "problem") void openRow(target);
+    else if (intent.type === "menu" && target.type === "problem") void menuFor(target, null, rowElement(target.key) ?? (event.currentTarget as HTMLElement));
+  }
+
+  const SEVERITY_ICON: Record<Severity, string> = { Error: icons.xCircle, Warning: icons.warning, WeakWarning: icons.info, Info: icons.info };
+
+  /** The list, which takes the focus of the window. */
+  let listRoot: HTMLElement | undefined = $state();
+</script>
+
+<ToolWindow
+  id="problems"
+  title="Problems"
+  {layout}
+  filterable
+  focus={() => listRoot}
+  found={search === "" ? "" : `${count} found`}
+  onfilter={onsearch}
+  count={count > 0 ? count : null} menuTop={[...scopeEntries, { kind: "separator" }, { kind: "heading", label: "Severities" }, ...filterEntries]} {filtered}>
+  {#snippet tools()}
+    {#each SEVERITIES as { severity, label } (severity)}
+      {@const on = ws.problemsUi.severities.length === 0 || ws.problemsUi.severities.includes(severity)}
+      <button
+        type="button"
+        class="ib sm sevb s-{severity}"
+        class:off={!on}
+        aria-pressed={on}
+        title="{on ? 'Hide' : 'Show'} {label}"
+        aria-label="{on ? 'Hide' : 'Show'} {label}"
+        onclick={() => setSeverity(severity, !on)}>{@html SEVERITY_ICON[severity]}</button
+      >
+    {/each}
+    <button
+      type="button"
+      class="ib sm sevb"
+      class:on={ws.problemsUi.foreground}
+      aria-pressed={ws.problemsUi.foreground}
+      title="Automatically Filter by the Foreground Tabs"
+      aria-label="Automatically Filter by the Foreground Tabs"
+      onclick={() => (ws.problemsUi.foreground = !ws.problemsUi.foreground)}>{@html icons.browsers}</button
+    >
+    <button type="button" class="ib sm" title="Expand All" aria-label="Expand All" onclick={() => expandAll(true)}>{@html icons.expandAll}</button>
+    <button type="button" class="ib sm" title="Collapse All" aria-label="Collapse All" onclick={() => expandAll(false)}>{@html icons.collapseAll}</button>
+  {/snippet}
+  <!-- The check runs: what is found shows, a bar beneath the head says it goes on, with the percent when the task knows it. -->
+  {#if busy}
+    <div class="chk"><ProgressBar value={checking?.progress ?? null} label="Checking the Project" track={false} /></div>
+  {/if}
+  {#if summary?.failed}
+    <!-- The check stopped: what it says, and a way to try again. -->
+    <div class="empty failed" role="alert">
+      <div>The check stopped: {summary.failed}</div>
+      <button type="button" class="btn" onclick={() => void call(commands.retryCheck()).then(() => load())}>Retry</button>
+    </div>
+  {:else if summary === null}
+    <div class="empty" aria-busy="true">
+      {loadError ? `Waiting for the project: ${loadError}` : "Checking…"}<span class="bone"></span><span class="bone short"></span><span class="bone"></span>
+    </div>
+  {:else if groups.length === 0}
+    <div class="empty">
+      {#if ws.problemsUi.foreground && foreground.length === 0}No Tabs in the Foreground{:else if busy}Checking the rules…{:else if search !== ""}No Problems Found{:else if ws.problemsUi.foreground}No Problems in the Foreground Tabs{:else}No Problems{/if}
+    </div>
+  {:else}
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
+    <div bind:this={listRoot} class="tree" role="tree" tabindex="0" aria-label="Problems" use:holdFocus {onkeydown}>
+      <VirtualList
+        bind:this={list}
+        items={rows}
+        key={(r) => r.key}
+        estimate={() => TREE_ROW}
+        label="Problems"
+        role="tree"
+        onrange={(a, b) => fill(a, b)}
+      >
+        {#snippet item(r)}
+          {#if r.type === "group"}
+            <button
+              type="button"
+              class="grp"
+              class:sel={selected === r.key}
+              data-key={r.key}
+              aria-expanded={r.open}
+              onclick={() => {
+                selected = r.key;
+                toggle(r.group);
+              }}
+            >
+              <span class="car" class:rot={r.open}>{@html icons.caretRight}</span>
+              <span class="gt">{r.group.title}</span>
+              <span class="cnts">
+                {#if r.group.counts.error > 0}<span class="c e">{r.group.counts.error}</span>{/if}
+                {#if r.group.counts.warning > 0}<span class="c w">{r.group.counts.warning}</span>{/if}
+                {#if r.group.counts.weak_warning > 0}<span class="c i">{r.group.counts.weak_warning}</span>{/if}
+                {#if r.group.counts.info > 0}<span class="c n">{r.group.counts.info}</span>{/if}
+              </span>
+            </button>
+          {:else if r.type === "problem"}
+            <!-- svelte-ignore a11y_click_events_have_key_events, a11y_interactive_supports_focus -->
+            <div
+              class="pr"
+              class:sel={selected === r.key}
+              role="treeitem"
+              aria-selected={selected === r.key}
+              data-key={r.key}
+              onclick={() => (selected = r.key)}
+              ondblclick={() => void openRow(r)}
+              oncontextmenu={(e) => {
+                e.preventDefault();
+                void menuFor(r, { x: e.clientX, y: e.clientY }, e.currentTarget);
+              }}
+            >
+              <span class="sev s-{r.d.severity}" aria-hidden="true">{@html SEVERITY_ICON[r.d.severity]}</span>
+              <span class="msg"><Message text={r.d.message} /></span>
+              <!-- Where it is in the model, as the views show it; the line only for places without one. -->
+              <span class="where"
+                >{#if r.d.locations[0]?.anchor}<Message text={placeOf(r.d.locations[0])} />{:else}{r.d.locations[0]?.line ?? ""}{r.d.locations[0]?.column
+                    ? `:${r.d.locations[0].column}`
+                    : ""}{/if}</span
+              >
+              <span class="rule">{r.d.rule}</span>
+            </div>
+          {:else if r.type === "also"}
+            <div class="also"><Message text={alsoAt(r.at, r.d.locations[0])} /></div>
+          {:else}
+            <div class="pr" aria-busy="true"><span class="bone"></span></div>
+          {/if}
+        {/snippet}
+      </VirtualList>
+    </div>
+  {/if}
+</ToolWindow>
+{#if menu}<ContextMenu {menu} onclose={() => (menu = null)} />{/if}
+
+<style>
+  .empty {
+    padding: 16px;
+    color: var(--text-faint);
+    text-align: center;
+  }
+  .failed {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-muted);
+  }
+  .bone {
+    display: block;
+    height: 10px;
+    margin: 8px 12px 0;
+    border-radius: var(--radius-control);
+    background: var(--border);
+  }
+  /* A row whose page is on its way: a visible bar, not an empty line. */
+  .pr .bone {
+    flex: 1;
+    margin: 6px 0;
+    max-width: 55%;
+  }
+  .bone.short {
+    width: 40%;
+  }
+  /* The tool window's body is not a flex box: the tree fills it, so the list inside has a height and scrolls. */
+  .tree {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    outline: none;
+  }
+  .tree :global(.viewport) {
+    flex: 1;
+    min-height: 0;
+  }
+  .chk {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 4;
+    height: 2px;
+    overflow: hidden;
+    background: var(--bg-hover);
+  }
+  /* A toggle: pressed (shown) has the field of a pressed button, off is flat; the icon keeps its color. */
+  .sevb {
+    border-radius: var(--radius-control);
+    box-shadow: inset 0 0 0 1px transparent;
+  }
+  .sevb[aria-pressed="true"] {
+    background: var(--bg-select);
+    box-shadow: inset 0 0 0 1px var(--border-pill);
+  }
+  .sevb[aria-pressed="false"]:hover {
+    background: var(--bg-hover);
+  }
+  .grp {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    height: var(--tree-row);
+    padding: 0 8px;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+  }
+  .grp:hover {
+    background: var(--bg-hover);
+  }
+  .car {
+    display: inline-flex;
+    transition: transform 0.12s ease;
+  }
+  .car.rot {
+    transform: rotate(90deg);
+  }
+  .car :global(svg) {
+    width: 11px;
+    height: 11px;
+  }
+  .cnts {
+    display: inline-flex;
+    gap: 4px;
+    margin-left: auto;
+  }
+  .c {
+    padding: 0 6px;
+    border-radius: var(--radius-popup);
+    background: var(--bg-hover);
+    font-size: var(--size-badge);
+    font-weight: 400;
+  }
+  .c.e {
+    color: var(--squiggle-error);
+  }
+  .c.w {
+    color: var(--squiggle-warning);
+  }
+  .c.i {
+    color: var(--squiggle-weak);
+  }
+  /* The underline of a reference under Ctrl/Cmd must not be cut off by the one-line field. */
+  .msg {
+    padding-bottom: 4px;
+    margin-bottom: -4px;
+  }
+  .pr {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-height: var(--tree-row);
+    padding: 2px 8px 2px 24px;
+    cursor: default;
+  }
+  .pr:hover {
+    background: var(--bg-hover);
+  }
+  .pr.sel,
+  .grp.sel {
+    background: var(--bg-select);
+  }
+  .sev {
+    display: inline-flex;
+    flex: none;
+    align-self: center;
+  }
+  .sev :global(svg) {
+    width: 13px;
+    height: 13px;
+  }
+  .s-Error {
+    color: var(--squiggle-error);
+  }
+  .s-Warning {
+    color: var(--squiggle-warning);
+  }
+  .s-WeakWarning {
+    color: var(--squiggle-weak);
+  }
+  .s-Info {
+    color: var(--text-muted);
+  }
+  .msg {
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .where {
+    flex: none;
+    max-width: 30%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-muted);
+    font-size: var(--size-small);
+  }
+  .rule {
+    flex: none;
+    color: var(--text-faint);
+    font-size: var(--size-small);
+  }
+  .also {
+    padding: 0 8px 2px 46px;
+    color: var(--text-faint);
+    font-size: var(--size-small);
+  }
+</style>

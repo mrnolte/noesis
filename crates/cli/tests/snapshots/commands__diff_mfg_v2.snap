@@ -1,0 +1,19 @@
+---
+source: crates/cli/tests/commands.rs
+expression: stdout
+---
+--- acme-mfg/ontologies/mfg.ttl
++++ diff/mfg-v2.ttl
+- Annotation(dcterms:modified "2026-10-02"^^xsd:date)
+- AnnotationAssertion(rdfs:comment :HighTemperatureMachine "Machine operating above 120 °C."@en)
+- AnnotationAssertion(rdfs:label :CNCMachine "CNC machine"@en)
++ Annotation(dcterms:modified "2026-10-16"^^xsd:date)
++ AnnotationAssertion(rdfs:label :CNCMachine "CNC machine tool"@en)
++ AnnotationAssertion(rdfs:label :Robot "robot"@en)
++ Declaration(Class(:Robot))
++ SubClassOf(:Robot :Machine)
+~ AnnotationAssertion(Annotation(dcterms:modified "2025-08-14"^^xsd:date) rdfs:comment :cnc_mill_03 "Hall B, line 2. Commissioned March 2023; main spindle replaced in **August 2025** after bearing failure."@en)
+  → AnnotationAssertion(Annotation(dcterms:modified "2026-10-16"^^xsd:date) rdfs:comment :cnc_mill_03 "Hall B, line 2. Commissioned March 2023; main spindle replaced in **August 2025** after bearing failure."@en) (logical)
+~ SubClassOf(:Asset bfo:BFO_0000030)
+  → SubClassOf(Annotation(rdfs:comment "Assets are material entities (BFO)."@en) :Asset bfo:BFO_0000030) (logical)
+241 unchanged, 3 removed, 5 added, 2 changed

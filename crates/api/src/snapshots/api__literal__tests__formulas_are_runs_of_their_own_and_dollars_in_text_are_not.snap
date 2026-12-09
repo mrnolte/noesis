@@ -1,0 +1,9 @@
+---
+source: crates/api/src/literal.rs
+assertion_line: 859
+expression: outline(&tree)
+---
+p +0 Area ⟦math \pi r^2⟧ of a circle.
+p +1 ⟦display \sum_{i=1}^n i⟧
+p +1 It costs $5 and $6, not more.
+p +1 Prices: US$5 and US$6, or 5$ and 6$.

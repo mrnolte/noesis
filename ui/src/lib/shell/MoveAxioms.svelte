@@ -1,0 +1,247 @@
+<!--
+  Chooses an editable destination and previews moves, duplicate removals and optional imports.
+  Apply sends the preview revision; the core owns validation and the undo transaction.
+-->
+<script lang="ts">
+  import { commands, type AxiomIdDto } from "../api/bindings";
+  import { call } from "../api/core";
+  import Tokens from "../row/Tokens.svelte";
+  import { checkedInput } from "./checked.svelte";
+  import { DialogAction } from "./dialogs.svelte";
+  import Dialog from "./Dialog.svelte";
+  import type { Workspace } from "./workspace.svelte";
+
+  let { ws, ids, to: first = null, onclose }: { ws: Workspace; ids: AxiomIdDto[]; to?: number | null; onclose: () => void } = $props();
+
+  const sources = $derived(new Set(ids.map((id) => id.doc)));
+  /** The editable documents the axioms can go to: all but a single source. */
+  const targets = $derived(
+    ws
+      .infos()
+      .filter((info) => ws.documents.get(info.id)?.editable ?? info.origin.type === "Project")
+      .filter((info) => !(sources.size === 1 && sources.has(info.id))),
+  );
+  const name = (doc: number) => ws.documents.get(doc)?.name ?? ws.infos().find((d) => d.id === doc)?.path.split(/[\\/]/).pop() ?? "…";
+
+  // svelte-ignore state_referenced_locally
+  let to = $state<number | null>(first ?? (ws.current !== null && !sources.has(ws.current) ? ws.current : null));
+  let addImports = $state(true);
+  let error = $state("");
+  const action = new DialogAction();
+  let details = $state(false);
+
+  $effect(() => {
+    if (to === null && targets.length > 0) to = targets[0].id;
+  });
+
+  const request = $derived(to === null ? null : { ids, to });
+  // The preview of the target chosen now only: one asked for before, also for the same target, does not count.
+  const checked = checkedInput(
+    () => request,
+    (asked) => (asked === null ? Promise.resolve(null) : call(commands.previewMove(asked.ids, asked.to))),
+    (err) => (error = String(err)),
+    0,
+  );
+  const preview = $derived(checked.current);
+
+  const blocked = $derived(preview === null || preview.checks.some((c) => c.blocker));
+  const count = $derived(preview ? preview.moved.length + preview.removed.length : ids.length);
+
+  /** „3 Axioms Moved · 1 Already There, Removed · 1 Import Added“. */
+  const summary = $derived.by(() => {
+    if (!preview) return "";
+    const parts: string[] = [];
+    const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
+    if (preview.moved.length > 0) parts.push(`${n(preview.moved.length, "Axiom", "Axioms")} Moved`);
+    if (preview.removed.length > 0) parts.push(`${preview.removed.length} Already There, Removed`);
+    if (preview.imports.length > 0 && addImports) parts.push(`${n(preview.imports.length, "Import", "Imports")} Added`);
+    return parts.join(" · ");
+  });
+
+  async function run() {
+    const destination = to;
+    if (blocked || destination === null) return;
+    const session = ws.session;
+    await action.run(async () => {
+      await call(commands.moveAxioms(ids, destination, addImports && (preview?.imports.length ?? 0) > 0, preview?.revision ?? ws.revision));
+      if (session.alive) onclose();
+    }, (err) => {
+      if (session.alive) ws.report(err);
+    });
+  }
+
+</script>
+
+<Dialog onsubmit={run} busy={action.busy} submitReady={!blocked && to !== null} title={`Move ${count === 1 ? "Axiom" : `${count} Axioms`}`} {onclose}>
+  <div class="mv">
+    <div class="lab">To Ontology</div>
+    <div class="targets" role="listbox" aria-label="Target Ontology">
+      {#each targets as info (info.id)}
+        <button
+          type="button"
+          class="target"
+          role="option"
+          aria-selected={to === info.id}
+          class:on={to === info.id}
+          onclick={() => (to = info.id)}
+          ondblclick={() => void run()}
+          onkeydown={(e) => {
+            if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+            e.preventDefault();
+            const at = targets.findIndex((t) => t.id === to) + (e.key === "ArrowDown" ? 1 : -1);
+            const next = targets[Math.max(0, Math.min(targets.length - 1, at))];
+            to = next.id;
+            (e.currentTarget.parentElement?.children[targets.indexOf(next)] as HTMLElement | undefined)?.focus();
+          }}
+          ><span class="od {ws.tagClass(info.id)}"></span><span class="ont strong">{name(info.id)}</span>{#if info.id === ws.current}<span class="cur"
+              >Current Ontology</span
+            >{/if}<span class="path">{info.path.split(/[\\/]/).pop()}</span></button
+        >
+      {:else}
+        <div class="chk block">No Other Editable Ontology</div>
+      {/each}
+    </div>
+    {#if preview && preview.imports.length > 0 && to !== null}
+      <label class="row check">
+        <input type="checkbox" bind:checked={addImports} />
+        <span
+          >Add Import{preview.imports.length > 1 ? "s" : ""}
+          {#each preview.imports as imp, i (imp.iri)}{i > 0 ? ", " : ""}<span class="ont strong">{imp.name}</span>{/each}
+          to <span class="ont strong">{name(to)}</span></span
+        >
+      </label>
+      <p class="note">Without, the entities the axioms use stay undeclared in {name(to)}.</p>
+    {/if}
+    {#if preview}
+      <div class="sum">{summary}</div>
+      {#each preview.checks as check, i (i)}
+        <div class="chk" class:block={check.blocker}>{check.message}</div>
+      {/each}
+      {#if preview.axioms.length > 0}
+        <button type="button" class="more" aria-expanded={details} onclick={() => (details = !details)}>{details ? "Hide Axioms" : "Show Axioms"}</button>
+        {#if details}
+          <ul class="axioms">
+            {#each preview.axioms as tokens, i (i)}
+              <li class:gone={i >= preview.moved.length}><Tokens {tokens} /></li>
+            {/each}
+          </ul>
+        {/if}
+      {/if}
+    {:else if error}
+      <div class="chk block">{error}</div>
+    {:else}
+      <div class="sum muted">…</div>
+    {/if}
+  </div>
+  {#snippet footer()}
+    <button type="button" class="btn" onclick={onclose}>Cancel</button>
+    <button type="button" class="btn pri" disabled={blocked || action.busy} onclick={() => void run()}>Move</button>
+  {/snippet}
+</Dialog>
+
+<style>
+  .mv {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 380px;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .lab {
+    font-size: var(--size-small);
+    color: var(--text-muted);
+    margin-bottom: -6px;
+  }
+  .targets {
+    display: flex;
+    flex-direction: column;
+    max-height: 180px;
+    overflow: auto;
+    overscroll-behavior: none;
+    border: 1px solid var(--border-field);
+    border-radius: var(--radius-control);
+    padding: 2px;
+  }
+  .target {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 26px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: none;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .target:hover {
+    background: var(--hover-tint);
+  }
+  .target.on {
+    background: var(--bg-select);
+  }
+  .target .cur {
+    font-size: var(--size-small);
+    color: var(--text-muted);
+  }
+  .target .path {
+    margin-left: auto;
+    font-size: var(--size-small);
+    color: var(--text-faint);
+  }
+
+  .check {
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .check input {
+    margin-top: 3px;
+  }
+  .note {
+    margin: -6px 0 0 22px;
+    font-size: var(--size-small);
+    color: var(--text-faint);
+  }
+  .sum {
+    color: var(--text-strong);
+  }
+  .sum.muted {
+    color: var(--text-faint);
+  }
+  .chk {
+    font-size: var(--size-small);
+    color: var(--warning-text);
+  }
+  .chk.block {
+    color: var(--error-text);
+  }
+  .more {
+    align-self: flex-start;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--link);
+    font: inherit;
+    font-size: var(--size-small);
+    cursor: pointer;
+  }
+  .axioms {
+    margin: 0;
+    padding: 0 0 0 16px;
+    font-family: var(--font-mono);
+    font-size: var(--size-list);
+    max-height: 200px;
+    overflow: auto;
+    overscroll-behavior: none;
+  }
+  .axioms li.gone {
+    text-decoration: line-through;
+    color: var(--text-faint);
+  }
+</style>

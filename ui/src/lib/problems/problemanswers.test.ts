@@ -1,0 +1,263 @@
+// The problems of a tab, its pills and the problem area of a pinned popup take an answer only for what is shown now,
+// take the focus only where the user still is, and leave Enter on a button to that button.
+
+import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { flushSync, tick } from "svelte";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Diagnostic, QuickFixPreview, ViewProblem } from "../api/bindings";
+import { Workspace } from "../shell/workspace.svelte";
+import ProblemArea from "./ProblemArea.svelte";
+import ProblemPills from "./ProblemPills.svelte";
+import { TabProblems } from "./problems.svelte";
+import { cleanUp, mountTest } from "../../test/helpers";
+
+let ws: Workspace | null = null;
+afterEach(() =>
+  cleanUp({
+    afterUnmount: () => {
+      ws?.stop();
+      ws = null;
+      vi.restoreAllMocks();
+    },
+  }),
+);
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((yes) => (resolve = yes));
+  return { promise, resolve };
+}
+
+async function settle() {
+  await tick();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await tick();
+}
+
+function setup(handler: (cmd: string, args: unknown) => unknown): Workspace {
+  mockIPC((cmd, args) => handler(cmd, args) ?? null, { shouldMockEvents: true });
+  mockWindows("main");
+  ws = new Workspace();
+  return ws;
+}
+
+const preview = (): QuickFixPreview => ({ files: [], revision: 4, label: "Fix", added: [], removed: [], other: [], confirm: false });
+
+function diagnostic(id: string, severity: Diagnostic["severity"] = "Warning"): Diagnostic {
+  return {
+    id,
+    rule: "r",
+    severity,
+    locations: [],
+    message: [{ type: "Text", value: id }],
+    detail: [],
+    related: [],
+    suppressible: true,
+    fixes: [{ title: [{ type: "Text", value: "Fix" }], kind: { type: "Change", components: 1 } }],
+  };
+}
+
+const problem = (id: string, severity: ViewProblem["severity"] = "Warning"): ViewProblem => ({
+  id,
+  rule: "r",
+  severity,
+  counted: true,
+  anchor: { type: "Entity", iri: "http://e/A", doc: 1 },
+});
+
+/** The problems of a tab as the core answers them; `set` makes the tab take a newer answer. */
+async function tabProblems(counted: ViewProblem[]) {
+  const tab = new TabProblems();
+  let answer = { revision: 4, partial: false, problems: counted };
+  const set = async (next: ViewProblem[], revision: number) => {
+    answer = { revision, partial: false, problems: next };
+    await tab.load(() => ({ type: "Entity", iri: "http://e/A" }));
+  };
+  return { tab, set, answer: () => answer };
+}
+
+describe("problem pills", () => {
+  /** Pills of a tab whose problems the core answers with `problems.answer()`, lists with `lists`. */
+  async function pills(counted: ViewProblem[], lists: (ids: string[]) => unknown) {
+    let problems: Awaited<ReturnType<typeof tabProblems>> | null = null;
+    setup((cmd, args) => {
+      if (cmd === "view_problems") return problems?.answer();
+      if (cmd === "diagnostics_by_id") return lists((args as { ids: string[] }).ids);
+      return null;
+    });
+    problems = await tabProblems(counted);
+    await problems.set(counted, 4);
+    mountTest(ProblemPills, { target: document.body, props: { problems: problems.tab, onjump: () => {}, onstep: () => {}, onmore: () => {} } });
+    flushSync();
+    await settle();
+    return problems;
+  }
+
+  it("an_older_list_of_a_pill_does_not_replace_the_newer_one", async () => {
+    const first = deferred<Diagnostic[]>();
+    const second = deferred<Diagnostic[]>();
+    let asked = 0;
+    const problems = await pills([problem("d1")], () => (++asked === 1 ? first.promise : second.promise));
+    document.querySelector(".wrap")!.dispatchEvent(new Event("pointerenter", { bubbles: true }));
+    await settle();
+    // A new revision while the list is open asks again.
+    await problems.set([problem("d1"), problem("d2")], 5);
+    await settle();
+    expect(asked).toBe(2);
+    second.resolve([diagnostic("new")]);
+    await settle();
+    expect(document.querySelector(".pop")?.textContent).toContain("new");
+    first.resolve([diagnostic("old")]);
+    await settle();
+    expect(document.querySelector(".pop")?.textContent).toContain("new");
+    expect(document.querySelector(".pop")?.textContent).not.toContain("old");
+  });
+
+  it("the_list_of_one_pill_never_shows_under_another", async () => {
+    const warnings = deferred<Diagnostic[]>();
+    await pills([problem("e", "Error"), problem("w")], (ids) => (ids[0] === "w" ? warnings.promise : [diagnostic("e", "Error")]));
+    const [errors, warningsPill] = [...document.querySelectorAll(".wrap")];
+    errors.dispatchEvent(new Event("pointerenter", { bubbles: true }));
+    await settle();
+    expect(document.querySelector(".pop")?.textContent).toContain("e");
+    errors.dispatchEvent(new Event("pointerleave", { bubbles: true }));
+    warningsPill.dispatchEvent(new Event("pointerenter", { bubbles: true }));
+    await settle();
+    // The warnings are still on their way: nothing shows, not the errors' list.
+    expect(document.querySelector(".pop")).toBeNull();
+    warnings.resolve([diagnostic("w")]);
+    await settle();
+    expect(document.querySelector(".pop")?.textContent).toContain("w");
+  });
+
+  it("a_failed_older_list_does_not_empty_the_newer_one", async () => {
+    let asked = 0;
+    const first = deferred<Diagnostic[]>();
+    const problems = await pills([problem("d1")], () =>
+      ++asked === 1 ? first.promise.then(() => Promise.reject(new Error("gone"))) : [diagnostic("new")],
+    );
+    document.querySelector(".wrap")!.dispatchEvent(new Event("pointerenter", { bubbles: true }));
+    await settle();
+    await problems.set([problem("d1"), problem("d2")], 5);
+    await settle();
+    expect(document.querySelector(".pop")?.textContent).toContain("new");
+    first.resolve([]);
+    await settle();
+    expect(document.querySelector(".pop")?.textContent).toContain("new");
+  });
+
+  it("a_list_that_failed_is_asked_again_when_the_pill_opens_again", async () => {
+    let asked = 0;
+    await pills([problem("d1")], () => (++asked === 1 ? Promise.reject(new Error("gone")) : [diagnostic("d1")]));
+    const wrap = document.querySelector(".wrap")!;
+    wrap.dispatchEvent(new Event("pointerenter", { bubbles: true }));
+    await settle();
+    expect(document.querySelector(".pop")).toBeNull();
+    wrap.dispatchEvent(new Event("pointerleave", { bubbles: true }));
+    wrap.dispatchEvent(new Event("pointerenter", { bubbles: true }));
+    await settle();
+    expect(asked).toBe(2);
+    expect(document.querySelector(".pop")?.textContent).toContain("d1");
+  });
+});
+
+describe("problem area of a pinned popup", () => {
+  it("takes_the_focus_when_its_diagnostics_come_after_it_opened", async () => {
+    const found = deferred<Diagnostic[]>();
+    const space = setup((cmd) => (cmd === "diagnostics_by_id" ? found.promise : null));
+    mountTest(ProblemArea, { target: document.body, props: { ws: space, ids: ["d1"], revision: 4, pinned: true } });
+    flushSync();
+    await settle();
+    found.resolve([diagnostic("d1")]);
+    await settle();
+    const box = document.querySelector(".pa");
+    expect(box).not.toBeNull();
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("leaves_the_focus_where_the_user_went_while_its_diagnostics_came", async () => {
+    const found = deferred<Diagnostic[]>();
+    const space = setup((cmd) => (cmd === "diagnostics_by_id" ? found.promise : null));
+    const elsewhere = document.createElement("input");
+    document.body.append(elsewhere);
+    mountTest(ProblemArea, { target: document.body, props: { ws: space, ids: ["d1"], revision: 4, pinned: true } });
+    flushSync();
+    await settle();
+    elsewhere.focus();
+    found.resolve([diagnostic("d1")]);
+    await settle();
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it("leaves_the_focus_alone_when_the_user_went_elsewhere_and_came_back", async () => {
+    const found = deferred<Diagnostic[]>();
+    const space = setup((cmd) => (cmd === "diagnostics_by_id" ? found.promise : null));
+    const editor = document.createElement("input");
+    const elsewhere = document.createElement("input");
+    document.body.append(editor, elsewhere);
+    editor.focus();
+    mountTest(ProblemArea, { target: document.body, props: { ws: space, ids: ["d1"], revision: 4, pinned: true } });
+    flushSync();
+    await settle();
+    elsewhere.focus();
+    editor.focus();
+    found.resolve([diagnostic("d1")]);
+    await settle();
+    expect(document.activeElement).toBe(editor);
+  });
+
+  it("enter_on_a_button_inside_is_the_buttons_not_a_quick_fix", async () => {
+    const calls: string[] = [];
+    const space = setup((cmd) => {
+      calls.push(cmd);
+      if (cmd === "diagnostics_by_id") return [diagnostic("d1")];
+      if (cmd === "preview_quick_fix") return preview();
+      return null;
+    });
+    space.project = { root: "/p", name: "p", has_settings: true, revision: 4, current: 1, documents: [] };
+    mountTest(ProblemArea, { target: document.body, props: { ws: space, ids: ["d1"], revision: 4, pinned: true } });
+    flushSync();
+    await settle();
+    const button = document.querySelector<HTMLButtonElement>(".sbtn");
+    if (!button) throw new Error("no suppress button");
+    button.focus();
+    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    button.dispatchEvent(enter);
+    await settle();
+    expect(calls).not.toContain("preview_quick_fix_apply");
+    expect(calls).not.toContain("apply_quick_fix");
+    expect(enter.defaultPrevented).toBe(false);
+  });
+
+  it("enter_on_the_area_applies_the_chosen_fix", async () => {
+    const calls: string[] = [];
+    const space = setup((cmd) => {
+      calls.push(cmd);
+      if (cmd === "diagnostics_by_id") return [diagnostic("d1")];
+      if (cmd === "preview_quick_fix") return preview();
+      return null;
+    });
+    vi.spyOn(space, "loadUndo").mockResolvedValue(undefined);
+    mountTest(ProblemArea, { target: document.body, props: { ws: space, ids: ["d1"], revision: 4, pinned: true } });
+    flushSync();
+    await settle();
+    const box = document.querySelector<HTMLElement>(".pa");
+    if (!box) throw new Error("no area");
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await settle();
+    expect(calls).toContain("apply_quick_fix");
+  });
+});
+
+describe("problems of a tab", () => {
+  it("an_answer_after_dispose_marks_nothing", async () => {
+    const answer = deferred<{ revision: number; partial: boolean; problems: ViewProblem[] }>();
+    setup((cmd) => (cmd === "view_problems" ? answer.promise : null));
+    const tab = new TabProblems();
+    const pending = tab.load(() => ({ type: "Entity", iri: "http://e/A" }));
+    tab.dispose();
+    answer.resolve({ revision: 4, partial: false, problems: [problem("late")] });
+    await pending;
+    expect(tab.all).toEqual([]);
+  });
+});

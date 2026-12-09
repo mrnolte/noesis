@@ -1,0 +1,11 @@
+# Normalize source files to LF in the repository.
+* text=auto eol=lf
+
+# Corpus files are test input for byte-exact round trips: never touch line endings or encoding.
+/corpus/** -text
+
+# Binary assets.
+*.png binary
+*.ttf binary
+*.ico binary
+*.icns binary

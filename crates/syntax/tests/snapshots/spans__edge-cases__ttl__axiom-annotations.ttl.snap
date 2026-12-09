@@ -1,0 +1,19 @@
+---
+source: crates/syntax/tests/spans.rs
+expression: "describe(&tree, &comps)"
+---
+ComponentKind::OntologyID: block 6 [11:62-11:70, 11:71-11:83]
+ComponentKind::OntologyAnnotation: block 6 [12:5-12:17, 12:18-12:75]; block 7 [15:3-15:11, 15:12-15:26, 16:3-16:22, 16:23-16:83, 17:3-17:24, 17:25-17:37, 18:3-18:22, 18:23-18:80, 19:3-19:18, 19:19-19:41]
+ComponentKind::DeclareAnnotationProperty: block 8 [22:17-22:25, 22:26-22:48]
+ComponentKind::DeclareAnnotationProperty: block 9 [23:17-23:25, 23:26-23:48]
+ComponentKind::DeclareAnnotationProperty: block 10 [24:16-24:24, 24:25-24:47]
+ComponentKind::DeclareObjectProperty: block 11 [26:10-26:18, 26:19-26:37]
+ComponentKind::DeclareClass: block 12 [28:10-28:18, 28:19-28:28]
+ComponentKind::AnnotationAssertion: block 12 [29:5-29:15, 29:16-29:28]; block 14 [43:14-43:22, 43:23-43:32, 44:5-44:24, 44:25-44:33, 45:5-45:26, 45:27-45:37, 46:5-46:24, 46:25-46:37, 47:5-47:17, 47:18-47:60]; block 15 [49:3-49:11, 49:12-49:26, 50:3-50:22, 50:23-50:35, 51:3-51:24, 51:25-51:37, 52:3-52:22, 52:23-52:65, 53:3-53:18, 53:19-53:41]
+ComponentKind::SubClassOf: block 12 [30:5-30:20, 30:21-30:27]; block 13 [33:3-33:11, 33:12-33:21, 34:3-34:22, 34:23-34:31, 35:3-35:24, 35:25-35:40, 36:3-36:22, 36:23-36:29, 37:3-37:15, 37:16-37:47, 38:3-38:18, 38:19-38:49, 39:3-39:17, 39:18-39:61]
+ComponentKind::SubClassOf: block 16 [57:3-57:11, 57:12-57:21, 58:3-58:22, 58:23-58:29, 59:3-59:24, 59:25-59:40, 60:3-60:22, 60:23-60:29, 61:3-61:15, 61:16-61:62]; block 17 [65:5-65:20, 65:21-65:27]
+ComponentKind::DeclareClass: block 17 [64:8-64:16, 64:17-64:26]
+ComponentKind::DeclareClass: block 18 [67:8-67:16, 67:17-67:26]
+ComponentKind::DeclareClass: block 19 [68:9-68:17, 68:18-68:27]
+ComponentKind::DeclareClass: block 20 [69:17-69:25, 69:26-69:35]
+ComponentKind::SubClassOf: block 21 [72:10-72:18, 72:19-72:28, 73:5-73:23, 73:24-78:25, 79:5-79:20, 79:21-79:36]; block 22 [81:3-81:11, 81:12-81:21, 82:3-82:22, 82:23-82:31, 83:3-83:24, 83:25-83:40, 84:3-84:22, 84:23-84:38, 85:3-85:15, 85:16-85:60]

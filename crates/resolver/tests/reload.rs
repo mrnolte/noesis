@@ -1,0 +1,490 @@
+//! Reloading a project after its files changed: only
+//! changed files are read again, imports are resolved anew, ontologies nothing imports any more go.
+
+mod common;
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::time::Duration;
+
+use camino::{Utf8Path, Utf8PathBuf};
+use common::{Folder, ontology};
+use resolver::{
+    Known, Origin, Previous, ProblemKind, Project, ProjectOptions, Reload, WebOptions, open, reload,
+};
+use tasks::TaskManager;
+
+fn options(cache: &Utf8Path) -> ProjectOptions {
+    ProjectOptions {
+        excluded: Default::default(),
+        web: WebOptions {
+            offline: true,
+            timeout: Duration::from_secs(5),
+            ..WebOptions::default()
+        },
+        cache: Some(cache.to_owned()),
+    }
+}
+
+/// A project folder, a folder outside it and a cache.
+struct Setup {
+    project: Folder,
+    outside: Folder,
+    cache: Folder,
+    tasks: TaskManager,
+}
+
+impl Setup {
+    fn new() -> Setup {
+        Setup {
+            project: Folder::new(),
+            outside: Folder::new(),
+            cache: Folder::new(),
+            tasks: TaskManager::new().unwrap_or_else(|e| panic!("task manager: {e}")),
+        }
+    }
+
+    fn open(&self) -> Project {
+        let group = self.tasks.group("Open", tasks::TaskKind::Load, true);
+        open(&self.project.path, &options(&self.cache.path), &group)
+            .unwrap_or_else(|e| panic!("open: {e}"))
+    }
+
+    /// Reloads after `changed`, from what `project` loaded.
+    fn reload(&self, project: &Project, changed: &[&Utf8Path]) -> Reload {
+        let changed: BTreeSet<Utf8PathBuf> = changed.iter().map(|p| (*p).to_owned()).collect();
+        let group = self.tasks.group("Reload", tasks::TaskKind::Load, true);
+        reload(
+            previous(project),
+            &changed,
+            &options(&self.cache.path),
+            &group,
+        )
+        .unwrap_or_else(|e| panic!("reload: {e}"))
+    }
+}
+
+/// What `project` loaded, as reloading needs it.
+fn previous(project: &Project) -> Previous {
+    Previous {
+        root: project.root.clone(),
+        single_file: false,
+        known: project
+            .documents
+            .iter()
+            .map(|doc| Known {
+                path: doc.path.clone(),
+                origin: doc.origin.clone(),
+                parsed: Arc::new(doc.parsed.clone()),
+            })
+            .collect(),
+        imports: project.imports.clone(),
+        catalogs: project.catalogs.iter().map(|c| c.path.clone()).collect(),
+        failed: project
+            .problems
+            .iter()
+            .filter(|p| matches!(p.kind, ProblemKind::LoadFailed { .. }))
+            .map(|p| p.file.clone())
+            .collect(),
+        reread: BTreeSet::new(),
+        keep: BTreeSet::new(),
+    }
+}
+
+fn paths(docs: &[resolver::LoadedDocument]) -> Vec<&Utf8Path> {
+    docs.iter().map(|d| d.path.as_path()).collect()
+}
+
+fn classes(doc: &resolver::LoadedDocument) -> usize {
+    doc.parsed
+        .components
+        .iter()
+        .filter(|c| matches!(c.component, model::Component::DeclareClass(_)))
+        .count()
+}
+
+/// `ontology(iri, imports)` with a second class.
+fn two_classes(iri: &str, imports: &[&str]) -> String {
+    format!("{}<{iri}#D> a owl:Class .\n", ontology(iri, imports))
+}
+
+#[test]
+fn reload_reads_only_changed_files() {
+    let s = Setup::new();
+    let a = s
+        .project
+        .write("a.ttl", &ontology("http://e/a", &["http://e/b"]));
+    s.project.write("b.ttl", &ontology("http://e/b", &[]));
+    let project = s.open();
+    s.project
+        .write("a.ttl", &two_classes("http://e/a", &["http://e/b"]));
+    let reload = s.reload(&project, &[&a]);
+    assert_eq!(paths(&reload.changed), vec![a.as_path()]);
+    assert_eq!(classes(&reload.changed[0]), 2);
+    assert!(
+        reload.changed[0].source.is_some(),
+        "Turtle comes with its text"
+    );
+    assert!(reload.added.is_empty() && reload.removed.is_empty() && reload.moved.is_empty());
+    assert_eq!(reload.imports, project.imports);
+}
+
+#[test]
+fn unchanged_bytes_are_not_read_again() {
+    let s = Setup::new();
+    let a = s.project.write("a.ttl", &ontology("http://e/a", &[]));
+    let project = s.open();
+    // Written again with the same bytes: an own write or a touch.
+    s.project.write("a.ttl", &ontology("http://e/a", &[]));
+    let reload = s.reload(&project, &[&a]);
+    assert!(reload.changed.is_empty());
+}
+
+#[test]
+fn reread_reads_unchanged_bytes() {
+    let s = Setup::new();
+    let a = s.project.write("a.ttl", &ontology("http://e/a", &[]));
+    let project = s.open();
+    let mut previous = previous(&project);
+    previous.reread.insert(a.clone());
+    let group = s.tasks.group("Reload", tasks::TaskKind::Load, true);
+    let reload = reload(previous, &BTreeSet::new(), &options(&s.cache.path), &group)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(paths(&reload.changed), vec![a.as_path()]);
+}
+
+#[test]
+fn kept_file_is_not_read_again() {
+    let s = Setup::new();
+    let ext = s.outside.write("ext.ttl", &ontology("http://e/ext", &[]));
+    let iri = resolver::file_iri(&ext);
+    let a = s.project.write("a.ttl", &ontology("http://e/a", &[&iri]));
+    let project = s.open();
+    s.project.write("a.ttl", &ontology("http://e/a", &[]));
+    let mut previous = previous(&project);
+    previous.keep.insert(a.clone());
+    let group = s.tasks.group("Reload", tasks::TaskKind::Load, true);
+    let changed = BTreeSet::from([a]);
+    let reload = reload(previous, &changed, &options(&s.cache.path), &group)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(reload.changed.is_empty());
+    assert!(reload.removed.is_empty(), "its imports resolve as before");
+}
+
+#[test]
+fn import_added_loads_new_ontology() {
+    let s = Setup::new();
+    let a = s.project.write("a.ttl", &ontology("http://e/a", &[]));
+    let ext = s.outside.write("ext.ttl", &ontology("http://e/ext", &[]));
+    let project = s.open();
+    let iri = resolver::file_iri(&ext);
+    s.project.write("a.ttl", &ontology("http://e/a", &[&iri]));
+    let reload = s.reload(&project, &[&a]);
+    assert_eq!(paths(&reload.changed), vec![a.as_path()]);
+    assert_eq!(paths(&reload.added), vec![ext.as_path()]);
+    assert_eq!(reload.added[0].origin, Origin::External);
+    assert!(reload.removed.is_empty());
+}
+
+#[test]
+fn import_removed_unloads_unused_ontology() {
+    let s = Setup::new();
+    let ext = s.outside.write("ext.ttl", &ontology("http://e/ext", &[]));
+    let iri = resolver::file_iri(&ext);
+    let a = s.project.write("a.ttl", &ontology("http://e/a", &[&iri]));
+    let project = s.open();
+    s.project.write("a.ttl", &ontology("http://e/a", &[]));
+    let reload = s.reload(&project, &[&a]);
+    assert_eq!(reload.removed, vec![ext]);
+    assert!(reload.imports.is_empty());
+}
+
+#[test]
+fn shared_import_stays_while_used() {
+    let s = Setup::new();
+    let ext = s.outside.write("ext.ttl", &ontology("http://e/ext", &[]));
+    let iri = resolver::file_iri(&ext);
+    let a = s.project.write("a.ttl", &ontology("http://e/a", &[&iri]));
+    s.project.write("b.ttl", &ontology("http://e/b", &[&iri]));
+    let project = s.open();
+    s.project.write("a.ttl", &ontology("http://e/a", &[]));
+    let reload = s.reload(&project, &[&a]);
+    assert!(reload.removed.is_empty(), "b still imports it");
+    assert_eq!(reload.imports.len(), 1);
+}
+
+fn catalog(target: &Utf8Path) -> String {
+    format!(
+        "<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\n  <uri name=\"http://e/x\" uri=\"{}\"/>\n</catalog>\n",
+        resolver::file_iri(target)
+    )
+}
+
+#[test]
+fn catalog_change_reresolves_only_changed_imports() {
+    let s = Setup::new();
+    let one = s.outside.write("one.ttl", &ontology("http://e/x", &[]));
+    let two = s.outside.write("two.ttl", &ontology("http://e/x", &[]));
+    let cat = s.project.write(resolver::CATALOG_FILE, &catalog(&one));
+    s.project
+        .write("a.ttl", &ontology("http://e/a", &["http://e/x"]));
+    let project = s.open();
+    s.project.write(resolver::CATALOG_FILE, &catalog(&two));
+    let reload = s.reload(&project, &[&cat]);
+    assert!(reload.changed.is_empty(), "a is not read again");
+    assert_eq!(paths(&reload.added), vec![two.as_path()]);
+    assert_eq!(reload.removed, vec![one]);
+    assert_eq!(reload.catalogs.len(), 1);
+    assert!(
+        reload.catalogs[0].text.contains("two.ttl"),
+        "the catalog is read again"
+    );
+}
+
+#[test]
+fn new_and_deleted_project_files() {
+    let s = Setup::new();
+    s.project.write("a.ttl", &ontology("http://e/a", &[]));
+    let b = s.project.write("b.ttl", &ontology("http://e/b", &[]));
+    let project = s.open();
+    std::fs::remove_file(&b).unwrap_or_else(|e| panic!("{e}"));
+    let c = s.project.write("sub/c.ttl", &ontology("http://e/c", &[]));
+    let ignored = s.project.write("notes.txt", "not an ontology");
+    let reload = s.reload(&project, &[&b, &c, &ignored]);
+    assert_eq!(paths(&reload.added), vec![c.as_path()]);
+    assert_eq!(reload.added[0].origin, Origin::Project);
+    assert_eq!(reload.removed, vec![b]);
+}
+
+#[test]
+fn new_folder_brings_its_files() {
+    let s = Setup::new();
+    s.project.write("a.ttl", &ontology("http://e/a", &[]));
+    let project = s.open();
+    let c = s.project.write("sub/c.ttl", &ontology("http://e/c", &[]));
+    let reload = s.reload(&project, &[&s.project.path.join("sub")]);
+    assert_eq!(paths(&reload.added), vec![c.as_path()]);
+}
+
+#[test]
+fn rename_with_same_hash_is_a_move() {
+    let s = Setup::new();
+    let a = s.project.write("a.ttl", &ontology("http://e/a", &[]));
+    let project = s.open();
+    let renamed = s.project.path.join("renamed.ttl");
+    std::fs::rename(&a, &renamed).unwrap_or_else(|e| panic!("{e}"));
+    let reload = s.reload(&project, &[&a, &renamed]);
+    assert_eq!(
+        reload.moved,
+        vec![resolver::Moved {
+            from: a,
+            to: renamed,
+            origin: Origin::Project,
+            editable: model::Editable::default(),
+        }]
+    );
+    assert!(reload.added.is_empty() && reload.removed.is_empty() && reload.changed.is_empty());
+}
+
+#[test]
+fn file_that_no_longer_loads_keeps_its_document() {
+    let s = Setup::new();
+    let a = s.project.write("a.owl", "<?xml version=\"1.0\"?>\n<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"/>\n");
+    let project = s.open();
+    s.project
+        .write("a.owl", "<?xml version=\"1.0\"?>\n<rdf:RDF");
+    let reload = s.reload(&project, &[&a]);
+    assert!(reload.changed.is_empty() && reload.removed.is_empty());
+    assert!(
+        reload
+            .problems
+            .iter()
+            .any(|p| p.file == a && matches!(p.kind, ProblemKind::LoadFailed { .. })),
+        "{:?}",
+        reload.problems
+    );
+}
+
+#[test]
+fn file_that_failed_loads_once_fixed() {
+    let s = Setup::new();
+    let a = s
+        .project
+        .write("a.owl", "<?xml version=\"1.0\"?>\n<rdf:RDF");
+    let project = s.open();
+    assert!(project.documents.is_empty());
+    s.project.write("a.owl", "<?xml version=\"1.0\"?>\n<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"/>\n");
+    let reload = s.reload(&project, &[&a]);
+    assert_eq!(paths(&reload.added), vec![a.as_path()]);
+    assert!(reload.problems.is_empty(), "{:?}", reload.problems);
+}
+
+#[test]
+fn reload_skips_files_in_a_reported_skipped_folder() {
+    let s = Setup::new();
+    s.project.write("a.ttl", &ontology("http://e/a", &[]));
+    let project = s.open();
+    for folder in [".noesis", ".git", "target", "sub/target"] {
+        s.project.write(
+            &format!("{folder}/hidden.ttl"),
+            &ontology(&format!("http://e/{folder}"), &[]),
+        );
+        let reload = s.reload(&project, &[&s.project.path.join(folder)]);
+        assert!(
+            reload.added.is_empty(),
+            "{folder}: {:?}",
+            paths(&reload.added)
+        );
+    }
+    let shown = s
+        .project
+        .write("sub/shown.ttl", &ontology("http://e/shown", &[]));
+    let reload = s.reload(&project, &[&s.project.path.join("sub")]);
+    assert_eq!(paths(&reload.added), vec![shown.as_path()]);
+}
+
+#[test]
+fn moving_an_external_file_into_the_project_makes_it_a_project_file() {
+    let s = Setup::new();
+    let ext = s.outside.write("ext.ttl", &ontology("http://e/ext", &[]));
+    let iri = resolver::file_iri(&ext);
+    s.project.write("a.ttl", &ontology("http://e/a", &[&iri]));
+    let project = s.open();
+    assert!(
+        project
+            .documents
+            .iter()
+            .any(|d| d.path == ext && d.origin == Origin::External)
+    );
+    let moved = s.project.path.join("moved.ttl");
+    std::fs::rename(&ext, &moved).unwrap_or_else(|e| panic!("{e}"));
+    let reload = s.reload(&project, &[&ext, &moved]);
+    assert_eq!(
+        reload.moved,
+        vec![resolver::Moved {
+            from: ext,
+            to: moved,
+            origin: Origin::Project,
+            editable: model::Editable::default(),
+        }]
+    );
+    assert!(reload.removed.is_empty(), "{:?}", reload.removed);
+    assert!(reload.added.is_empty(), "{:?}", paths(&reload.added));
+}
+
+#[test]
+fn excluding_an_imported_project_file_makes_it_external_in_place() {
+    let s = Setup::new();
+    let b = s.project.write("b.ttl", &ontology("http://e/b", &[]));
+    // By its file: an excluded file is no project file an ontology IRI resolves to.
+    let iri = resolver::file_iri(&b);
+    s.project.write("a.ttl", &ontology("http://e/a", &[&iri]));
+    let project = s.open();
+    let mut excluding = options(&s.cache.path);
+    excluding.excluded.insert(b.clone());
+    let group = s.tasks.group("Reload", tasks::TaskKind::Load, true);
+    let changed = BTreeSet::from([s.project.path.clone()]);
+    let reload = reload(previous(&project), &changed, &excluding, &group)
+        .unwrap_or_else(|e| panic!("reload: {e}"));
+    let mut outside = model::Editable::default();
+    outside.insert(model::ReadOnlyReason::OutsideProject);
+    assert_eq!(
+        reload.moved,
+        vec![resolver::Moved {
+            from: b.clone(),
+            to: b,
+            origin: Origin::External,
+            editable: outside,
+        }]
+    );
+    assert!(reload.removed.is_empty(), "{:?}", reload.removed);
+}
+
+#[test]
+fn a_single_file_that_failed_loads_once_fixed() {
+    let s = Setup::new();
+    // A name the folder rule would not take; it failed to load before and is fine now.
+    let file = s
+        .project
+        .write("ontology.txt", &ontology("http://e/a", &[]));
+    let before = Previous {
+        root: s.project.path.clone(),
+        single_file: true,
+        known: Vec::new(),
+        imports: Vec::new(),
+        catalogs: Vec::new(),
+        failed: vec![file.clone()],
+        reread: BTreeSet::new(),
+        keep: BTreeSet::new(),
+    };
+    let group = s.tasks.group("Reload", tasks::TaskKind::Load, true);
+    let reload = reload(
+        before,
+        &BTreeSet::from([file.clone()]),
+        &options(&s.cache.path),
+        &group,
+    )
+    .unwrap_or_else(|e| panic!("reload: {e}"));
+    assert_eq!(
+        paths(&reload.added),
+        vec![file.as_path()],
+        "{:?}",
+        reload.problems
+    );
+}
+
+#[test]
+fn reload_does_not_fetch_a_catalog_redirected_import_again() {
+    let s = Setup::new();
+    // The catalog sends `http://e/x` to the server, which redirects once: the address fetched, the address the
+    // content came from and the imported IRI all differ.
+    let server = common::Server::start(|request| match request.path.as_str() {
+        "/old" => common::Reply::status(301).header("Location", "/new"),
+        _ => common::Reply::ok("text/turtle", &ontology("http://e/x", &[])),
+    });
+    let cat = format!(
+        "<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\n  <uri name=\"http://e/x\" uri=\"{}\"/>\n</catalog>\n",
+        server.url("/old")
+    );
+    s.project.write(resolver::CATALOG_FILE, &cat);
+    let a = s
+        .project
+        .write("a.ttl", &ontology("http://e/a", &["http://e/x"]));
+    // Every cache entry is stale: fetching the import again would ask the server.
+    let online = ProjectOptions {
+        web: WebOptions {
+            offline: false,
+            max_age: Duration::ZERO,
+            ..options(&s.cache.path).web
+        },
+        ..options(&s.cache.path)
+    };
+    let group = s.tasks.group("Open", tasks::TaskKind::Load, true);
+    let project = open(&s.project.path, &online, &group).unwrap_or_else(|e| panic!("open: {e}"));
+    let asked = server.requests().len();
+    assert!(asked > 0, "the import was fetched");
+    // Also an import of the address the redirect ends at, which nothing imported before.
+    let target = server.url("/new");
+    s.project.write(
+        "a.ttl",
+        &two_classes("http://e/a", &["http://e/x", &target]),
+    );
+    let changed: BTreeSet<Utf8PathBuf> = [a].into_iter().collect();
+    let group = s.tasks.group("Reload", tasks::TaskKind::Load, true);
+    let reloaded =
+        reload(previous(&project), &changed, &online, &group).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(server.requests().len(), asked, "{:?}", server.requests());
+    assert!(reloaded.removed.is_empty(), "the web import stays");
+    let fetched = |iri: &str| {
+        reloaded
+            .imports
+            .iter()
+            .find(|i| i.iri == iri)
+            .and_then(|i| match &i.resolution {
+                resolver::Resolution::Web { fetch, .. } => Some(fetch.clone()),
+                _ => None,
+            })
+    };
+    assert_eq!(fetched("http://e/x"), Some(server.url("/old")));
+    assert!(fetched(&target).is_some(), "{:?}", reloaded.imports);
+}

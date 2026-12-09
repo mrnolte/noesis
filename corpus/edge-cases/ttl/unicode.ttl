@@ -1,0 +1,37 @@
+# Edge case: Unicode in literals, IRIs and prefixed names; escape sequences; language tags with subtags.
+# Contains a raw LINE SEPARATOR (U+2028) and a NO-BREAK SPACE (U+00A0) inside literals.
+@prefix : <http://example.org/noesis/edge-cases/ttl/unicode#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix größe: <http://example.org/noesis/edge-cases/ttl/unicode/größe#> .
+
+<http://example.org/noesis/edge-cases/ttl/unicode> rdf:type owl:Ontology .
+
+:Straße rdf:type owl:Class ;
+    rdfs:label "Straße"@de ,
+               "street"@en ,
+               "Strasse"@de-CH-1996 ,
+               "улица"@ru ,
+               "通り"@ja ,
+               "街道"@zh-Hans ,
+               "شارع"@ar ,
+               "רחוב"@he ,
+               "ulica"@sr-Latn .
+
+<http://example.org/noesis/edge-cases/ttl/unicode#Größe> rdf:type owl:Class ;
+    rdfs:label "Größe"@de ;
+    rdfs:comment "Escapes: \u00E9 \U0001F600 \t tab \" quote \\ backslash"@en ;
+    rdfs:subClassOf größe:Maß .
+
+größe:Maß rdf:type owl:Class ;
+    rdfs:label "Maß"@de .
+
+:Café rdf:type owl:Class ;
+    rdfs:label "Café"@fr ;
+    rdfs:comment "Combining accent: Café vs. Café; emoji: ☕ 🏭 👩‍🔧 (zero-width joiner)"@en ;
+    rdfs:comment "No-break space between 120 °C; line separator between A B"@en .
+
+:Ωmega rdf:type owl:Class ;
+    rdfs:label "Ω"@el ;
+    rdfs:subClassOf :Straße .

@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 869633398594cce691a3ef5057ceaa636b48a455ab77cf833e84bc78dc5886cc # shrinks to (language, path) = (Manchester, "edge-cases/omn/annotations.omn"), breaks = [(4415760864817967, "("), (11795329159580797357, "\nClass:")], pieces = 3, skipped = 4154339553807399091

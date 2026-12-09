@@ -1,0 +1,405 @@
+// Tool visibility, slot order and geometry. Components render this state; persistence stores it.
+
+import type { EntityKindDto } from "../api/bindings";
+
+/** Tool IDs shared by layout, persistence, stripes and native tool windows. */
+export type ToolId =
+  | "entities"
+  | "project"
+  | "notifications"
+  | "problems"
+  | "language"
+  | "classes"
+  | "objectProperties"
+  | "dataProperties"
+  | "annotationProperties"
+  | "individuals"
+  | "datatypes";
+
+/** Left top/bottom, right top/bottom, bottom left/right. */
+export type Slot = "lt" | "lb" | "rt" | "rb" | "bl" | "br";
+
+/** Docked pinned, docked unpinned, undocked, float, own window. */
+export type Mode = "pinned" | "unpinned" | "undock" | "float" | "window";
+
+interface ToolState {
+  slot: Slot;
+  mode: Mode;
+  visible: boolean;
+}
+
+/** A floating tool window inside the project window: position and size in px. */
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+interface ToolInfo {
+  id: ToolId;
+  title: string;
+  /** Alt+1, Alt+2; `null` for those without. */
+  shortcut: string | null;
+  /** For the tool windows of one entity kind: the kind. */
+  kind?: EntityKindDto;
+}
+
+export const TOOLS: ToolInfo[] = [
+  { id: "entities", title: "Entities", shortcut: "Alt+1" },
+  { id: "classes", title: "Classes", shortcut: null, kind: "Class" },
+  { id: "objectProperties", title: "Object Properties", shortcut: null, kind: "ObjectProperty" },
+  { id: "dataProperties", title: "Data Properties", shortcut: null, kind: "DataProperty" },
+  { id: "annotationProperties", title: "Annotation Properties", shortcut: null, kind: "AnnotationProperty" },
+  { id: "individuals", title: "Individuals", shortcut: null, kind: "NamedIndividual" },
+  { id: "datatypes", title: "Datatypes", shortcut: null, kind: "Datatype" },
+  { id: "project", title: "Project", shortcut: "Alt+2" },
+  { id: "notifications", title: "Notifications", shortcut: null },
+  { id: "problems", title: "Problems", shortcut: "Alt+6" },
+  { id: "language", title: "Language", shortcut: null },
+];
+
+/** The title of a tool window with its shortcut, for tooltips. */
+function toolTitle(tool: ToolInfo): string {
+  return tool.shortcut ? `${tool.title} (${tool.shortcut})` : tool.title;
+}
+
+export const SLOTS: [Slot, string][] = [
+  ["lt", "Left Top"],
+  ["lb", "Left Bottom"],
+  ["rt", "Right Top"],
+  ["rb", "Right Bottom"],
+  ["bl", "Bottom Left"],
+  ["br", "Bottom Right"],
+];
+
+export const MODES: [Mode, string][] = [
+  ["pinned", "Dock Pinned"],
+  ["unpinned", "Dock Unpinned"],
+  ["undock", "Undock"],
+  ["float", "Float"],
+  ["window", "Window"],
+];
+
+/** The sizes of the docked areas (260 px left, 280 px right, 190 px bottom) and the share of the top part. */
+export interface Sizes {
+  left: number;
+  right: number;
+  bottom: number;
+  /** The share of the top slot of each side and of the left slot at the bottom, 0..1. */
+  leftSplit: number;
+  rightSplit: number;
+  bottomSplit: number;
+}
+
+export const DEFAULT_SIZES: Sizes = { left: 260, right: 280, bottom: 190, leftSplit: 0.5, rightSplit: 0.5, bottomSplit: 0.5 };
+
+/** The smallest sizes a docked area takes by dragging. */
+export const MIN_SIDE = 160;
+const MIN_BOTTOM = 100;
+const MIN_SPLIT = 0.15;
+
+/** The sizes a divider sets `which` to: px for an area, a share for a split. */
+function limits(which: keyof Sizes): { min: number; max: number } {
+  if (which.endsWith("Split")) return { min: MIN_SPLIT, max: 1 - MIN_SPLIT };
+  return { min: which === "bottom" ? MIN_BOTTOM : MIN_SIDE, max: Number.POSITIVE_INFINITY };
+}
+
+/** Whether `box` has a place and a size: a floating tool window shows there. */
+function placed(box: { x?: number; y?: number; w?: number; h?: number }): box is Box {
+  const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
+  return finite(box.x) && finite(box.y) && finite(box.w) && finite(box.h) && box.w > 0 && box.h > 0;
+}
+
+/** Default slots, modes and visibility. Kind-specific tools start hidden. */
+function defaultTools(): Record<ToolId, ToolState> {
+  const hidden = (): ToolState => ({ slot: "lt", mode: "pinned", visible: false });
+  return {
+    entities: { slot: "lt", mode: "pinned", visible: true },
+    classes: hidden(),
+    objectProperties: hidden(),
+    dataProperties: hidden(),
+    annotationProperties: hidden(),
+    individuals: hidden(),
+    datatypes: hidden(),
+    project: { slot: "lb", mode: "pinned", visible: true },
+    notifications: { slot: "rb", mode: "pinned", visible: false },
+    // Problems bottom left, shown at the first start.
+    problems: { slot: "bl", mode: "pinned", visible: true },
+    // Language bottom right, hidden: the metrics of an ontology open it.
+    language: { slot: "br", mode: "pinned", visible: false },
+  };
+}
+
+/** The order of the buttons on the stripes by default. */
+function defaultOrder(): ToolId[] {
+  return TOOLS.map((t) => t.id);
+}
+
+/** An entry of a stripe: a tool window button, the line between the top and bottom group, the space before Bottom. */
+export type StripeEntry = { kind: "button"; id: ToolId; slot: Slot; title: string; on: boolean } | { kind: "separator" } | { kind: "space" };
+
+/** Takes part in the docked layout: shown in a slot, taking room. */
+function takesRoom(state: ToolState): boolean {
+  return state.visible && (state.mode === "pinned" || state.mode === "unpinned");
+}
+
+/** Shows in its slot's place: docked or undocked over the editor. */
+function inSlot(state: ToolState): boolean {
+  return state.visible && (state.mode === "pinned" || state.mode === "unpinned" || state.mode === "undock");
+}
+
+export class ToolLayout {
+  tools: Record<ToolId, ToolState> = $state(defaultTools());
+  sizes: Sizes = $state({ ...DEFAULT_SIZES });
+  floats: Partial<Record<ToolId, Box>> = $state({});
+  /** Where a tool window dragged out of the project window gets its own window, on the screen. */
+  windowAt: Partial<Record<ToolId, { x: number; y: number }>> = $state({});
+  /** The tool windows „Maximize Editor“ hid, to show again; `null` if it did not. */
+  restoring: ToolId[] | null = $state(null);
+  /** What takes the focus in each tool window that shows (its tree, its list), as the window names it. */
+  readonly focusTargets = new Map<ToolId, () => HTMLElement | null | undefined>();
+  /** The order of the buttons on the stripes: within a slot they follow it. */
+  order: ToolId[] = $state(defaultOrder());
+
+  /** The tool window in `slot` that takes room there, if any. */
+  docked(slot: Slot): ToolId | null {
+    return this.ids().find((id) => this.tools[id].slot === slot && takesRoom(this.tools[id])) ?? null;
+  }
+
+  /** The tool window undocked over the editor at `slot`, if any. */
+  undocked(slot: Slot): ToolId | null {
+    return this.ids().find((id) => this.tools[id].slot === slot && this.tools[id].visible && this.tools[id].mode === "undock") ?? null;
+  }
+
+  /** The floating tool windows that show. */
+  floating(): ToolId[] {
+    return this.ids().filter((id) => this.tools[id].visible && this.tools[id].mode === "float");
+  }
+
+  /** The tool windows that show in windows of their own. */
+  windowed(): ToolId[] {
+    return this.ids().filter((id) => this.tools[id].visible && this.tools[id].mode === "window");
+  }
+
+  /** Shows `id`; another one in its slot goes (one per slot). */
+  show(id: ToolId) {
+    const state = this.tools[id];
+    const next = { ...this.tools, [id]: { ...state, visible: true } };
+    if (inSlot(next[id])) {
+      for (const other of this.ids()) {
+        if (other !== id && next[other].slot === state.slot && inSlot(next[other])) next[other] = { ...next[other], visible: false };
+      }
+    }
+    this.tools = next;
+  }
+
+  hide(id: ToolId) {
+    this.tools = { ...this.tools, [id]: { ...this.tools[id], visible: false } };
+  }
+
+  /** The stripe button and Alt+n: shows a hidden tool window, hides a shown one. */
+  toggle(id: ToolId) {
+    if (this.tools[id].visible) this.hide(id);
+    else this.show(id);
+  }
+
+  /** Puts the button of `id` right before the one of `before` on its stripe, or at the end of its slot (`null`). */
+  place(id: ToolId, before: ToolId | null) {
+    if (before === id) return;
+    const rest = this.order.filter((t) => t !== id);
+    const at = before === null ? -1 : rest.indexOf(before);
+    if (at >= 0) {
+      rest.splice(at, 0, id);
+    } else {
+      // At the end of its slot: after the last one there, else at the end.
+      const slot = this.tools[id].slot;
+      let last = -1;
+      rest.forEach((t, i) => {
+        if (this.tools[t].slot === slot) last = i;
+      });
+      rest.splice(last + 1, 0, id);
+    }
+    this.order = rest;
+  }
+
+  /** The tool windows in `slot`, in the order of the stripe. */
+  inSlot(slot: Slot): ToolId[] {
+    return this.order.filter((id) => this.tools[id].slot === slot);
+  }
+
+  /** „Move To“: into `slot`, docked pinned if it floated, undocked or had a window of its own; shown. */
+  moveTo(id: ToolId, slot: Slot) {
+    const state = this.tools[id];
+    const mode: Mode = state.mode === "unpinned" ? "unpinned" : "pinned";
+    this.tools = { ...this.tools, [id]: { slot, mode, visible: state.visible } };
+    this.show(id);
+  }
+
+  /** „View Mode“: shown in `mode`. */
+  setMode(id: ToolId, mode: Mode) {
+    const state = this.tools[id];
+    this.tools = { ...this.tools, [id]: { ...state, mode } };
+    if (mode === "float" && !this.floats[id]) this.floats = { ...this.floats, [id]: { x: 60, y: 40, w: 340, h: 440 } };
+    this.show(id);
+  }
+
+  /** The focus left `id`: unpinned and undocked tool windows go (IntelliJ). */
+  focusLeft(id: ToolId) {
+    const mode = this.tools[id].mode;
+    if (this.tools[id].visible && (mode === "unpinned" || mode === "undock")) this.hide(id);
+  }
+
+  /** Whether „Maximize Editor“ hid all tool windows and none shows since. */
+  get maximized(): boolean {
+    return this.restoring !== null && this.ids().every((id) => !this.tools[id].visible);
+  }
+
+  /** Maximize Editor (Ctrl+Shift+F12, double click on a tab): hides all tool windows and remembers which showed;
+   *  again, with none shown, they show again (Restore Layout). */
+  toggleMaximized() {
+    const shown = this.ids().filter((id) => this.tools[id].visible);
+    if (shown.length > 0) {
+      this.restoring = shown;
+      this.hideAll();
+    } else if (this.restoring !== null) {
+      for (const id of this.restoring) this.show(id);
+      this.restoring = null;
+    }
+  }
+
+  /** Window ▸ Hide All Tool Windows. */
+  hideAll() {
+    const next = { ...this.tools };
+    for (const id of this.ids()) next[id] = { ...next[id], visible: false };
+    this.tools = next;
+  }
+
+  /** The tool window's own window opens at `at` on the screen (dragged out of the project window). */
+  placeWindow(id: ToolId, at: { x: number; y: number }) {
+    this.windowAt = { ...this.windowAt, [id]: at };
+  }
+
+  setFloat(id: ToolId, box: Box) {
+    this.floats = { ...this.floats, [id]: box };
+  }
+
+  /** Sets a size by dragging a divider, kept above the minimum. */
+  resize(which: keyof Sizes, value: number) {
+    const { min, max } = limits(which);
+    this.sizes = { ...this.sizes, [which]: Math.min(max, Math.max(min, value)) };
+  }
+
+  /** View ▸ Restore Default Layout: the tool windows back in their slots, modes, sizes and visibility of
+   *  the default; floating ones and own windows dock. */
+  restoreDefault() {
+    this.tools = defaultTools();
+    this.order = defaultOrder();
+    this.sizes = { ...DEFAULT_SIZES };
+    this.floats = {};
+    this.windowAt = {};
+    this.restoring = null;
+  }
+
+  /** The layout as it is, to keep. */
+  snapshot(): {
+    tools: Record<string, ToolState>;
+    sizes: Record<string, number>;
+    floats: Record<string, Box>;
+    windowAt: Record<string, { x: number; y: number }>;
+    restoring: ToolId[] | null;
+    order: ToolId[];
+  } {
+    return {
+      tools: { ...this.tools },
+      sizes: { ...this.sizes },
+      floats: { ...this.floats },
+      windowAt: { ...this.windowAt },
+      restoring: this.restoring ? [...this.restoring] : null,
+      order: [...this.order],
+    };
+  }
+
+  /** Takes over a kept layout: what does not fit (an unknown tool window, slot or mode, a size a divider could not
+   *  set, a floating box without a size) stays as by default. */
+  restore(kept: {
+    tools?: Record<string, { slot: string; mode: string; visible?: boolean }>;
+    sizes?: Record<string, number>;
+    floats?: Record<string, { x?: number; y?: number; w?: number; h?: number }>;
+    windowAt?: Record<string, { x?: number; y?: number }>;
+    restoring?: string[] | null;
+    order?: string[];
+  }) {
+    const tools = defaultTools();
+    for (const id of this.ids()) {
+      const saved = kept.tools?.[id];
+      if (!saved) continue;
+      const slot = SLOTS.find(([s]) => s === saved.slot)?.[0];
+      const mode = MODES.find(([m]) => m === saved.mode)?.[0];
+      if (slot && mode) tools[id] = { slot, mode, visible: saved.visible ?? false };
+    }
+    // One tool window per slot shows.
+    for (const id of this.ids()) {
+      const state = tools[id];
+      if (!inSlot(state)) continue;
+      for (const other of this.ids()) {
+        if (other !== id && tools[other].slot === state.slot && inSlot(tools[other])) tools[other] = { ...tools[other], visible: false };
+      }
+    }
+    this.tools = tools;
+    const sizes = { ...DEFAULT_SIZES };
+    for (const key of Object.keys(DEFAULT_SIZES) as (keyof Sizes)[]) {
+      const value = kept.sizes?.[key];
+      const { min, max } = limits(key);
+      if (typeof value === "number" && Number.isFinite(value) && value >= min && value <= max) sizes[key] = value;
+    }
+    this.sizes = sizes;
+    const floats: Partial<Record<ToolId, Box>> = {};
+    const windowAt: Partial<Record<ToolId, { x: number; y: number }>> = {};
+    for (const id of this.ids()) {
+      const box = kept.floats?.[id];
+      if (box && placed(box)) floats[id] = { x: box.x, y: box.y, w: box.w, h: box.h };
+      const at = kept.windowAt?.[id];
+      if (at && typeof at.x === "number" && typeof at.y === "number") windowAt[id] = { x: at.x, y: at.y };
+    }
+    this.floats = floats;
+    this.windowAt = windowAt;
+    this.restoring = kept.restoring ? kept.restoring.filter((id): id is ToolId => this.ids().includes(id as ToolId)) : null;
+    // Known ones in the kept order, new ones where the default has them.
+    const known = (kept.order ?? []).filter((id, i, all): id is ToolId => this.ids().includes(id as ToolId) && all.indexOf(id) === i);
+    const order = [...known];
+    for (const id of defaultOrder()) {
+      if (order.includes(id)) continue;
+      const before = defaultOrder()
+        .slice(defaultOrder().indexOf(id) + 1)
+        .find((next) => order.includes(next));
+      order.splice(before === undefined ? order.length : order.indexOf(before), 0, id);
+    }
+    this.order = order;
+  }
+
+  /** Double click on a divider: back to the default size. */
+  resetSize(which: keyof Sizes) {
+    this.sizes = { ...this.sizes, [which]: DEFAULT_SIZES[which] };
+  }
+
+  /** The entries of the left or the right stripe: top group | bottom group … Bottom group. */
+  stripe(side: "left" | "right"): StripeEntry[] {
+    const [top, bottom, low]: Slot[] = side === "left" ? ["lt", "lb", "bl"] : ["rt", "rb", "br"];
+    const group = (slot: Slot): StripeEntry[] =>
+      this.inSlot(slot).map((id) => {
+        const tool = TOOLS.find((t) => t.id === id) as ToolInfo;
+        return { kind: "button", id, slot, title: toolTitle(tool), on: this.tools[id].visible };
+      });
+    const upper = group(top);
+    const lower = group(bottom);
+    const out: StripeEntry[] = [...upper];
+    if (upper.length > 0 && lower.length > 0) out.push({ kind: "separator" });
+    out.push(...lower, { kind: "space" }, ...group(low));
+    return out;
+  }
+
+  private ids(): ToolId[] {
+    return TOOLS.map((t) => t.id);
+  }
+}

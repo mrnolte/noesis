@@ -1,0 +1,42 @@
+[package]
+name = "syntax"
+description = "Syntax layer: tree-sitter syntax trees, source positions, text edits and format-preserving writing."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+imbl.workspace = true
+model.workspace = true
+oxiri.workspace = true
+quick-xml.workspace = true
+ropey.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tree-sitter.workspace = true
+tree-sitter-owl-fn.workspace = true
+tree-sitter-owl-ms.workspace = true
+tree-sitter-turtle.workspace = true
+
+[dev-dependencies]
+camino.workspace = true
+criterion.workspace = true
+insta.workspace = true
+# Benchmarks measure as the binaries run, with their allocator.
+mimalloc.workspace = true
+oxrdf.workspace = true
+oxrdfxml.workspace = true
+oxttl.workspace = true
+quick-xml.workspace = true
+proptest.workspace = true
+testkit.workspace = true
+
+[[bench]]
+name = "reparse"
+harness = false

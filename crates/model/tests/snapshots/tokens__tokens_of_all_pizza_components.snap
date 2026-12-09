@@ -1,0 +1,838 @@
+---
+source: crates/model/tests/tokens.rs
+expression: "lines.join(\"\\n\")"
+---
+Annotations: dc:description "An ontology about pizzas and their toppings.
+
+This is an example ontology that contains all constructs required for the various versions of the Pizza Tutorial run by Manchester University (see http://owl.cs.manchester.ac.uk/publications/talks-and-tutorials/protg-owl-tutorial)."@en
+Annotations: dc:title "pizza"@en
+Annotations: owl:versionInfo "2.0"
+Annotations: rdfs:label "pizza"
+Annotations: terms:contributor "Alan Rector"
+Annotations: terms:contributor "Chris Wroe"
+Annotations: terms:contributor "Matthew Horridge"
+Annotations: terms:contributor "Nick Drummond"
+Annotations: terms:contributor "Robert Stevens"
+Annotations: terms:license "Creative Commons Attribution 3.0 (CC BY 3.0)"
+Annotations: terms:provenance "v2.0 Added new annotations to the ontology using standard/well-know annotation properties
+
+v1.5. Removed protege.owl import and references. Made ontology URI date-independent
+
+v1.4. Added Food class (used in domain/range of hasIngredient), Added several hasCountryOfOrigin restrictions on pizzas, Made hasTopping invers functional"@en
+Declaration(AnnotationProperty(dc:description))
+Declaration(AnnotationProperty(dc:title))
+Declaration(AnnotationProperty(owl:versionInfo))
+Declaration(AnnotationProperty(rdfs:comment))
+Declaration(AnnotationProperty(rdfs:label))
+Declaration(AnnotationProperty(rdfs:seeAlso))
+Declaration(AnnotationProperty(skos:altLabel))
+Declaration(AnnotationProperty(skos:definition))
+Declaration(AnnotationProperty(skos:prefLabel))
+Declaration(AnnotationProperty(terms:contributor))
+Declaration(AnnotationProperty(terms:license))
+Declaration(AnnotationProperty(terms:provenance))
+Declaration(Class(owl:Thing))
+Declaration(Class(pizza:American))
+Declaration(Class(pizza:AmericanHot))
+Declaration(Class(pizza:AnchoviesTopping))
+Declaration(Class(pizza:ArtichokeTopping))
+Declaration(Class(pizza:AsparagusTopping))
+Declaration(Class(pizza:Cajun))
+Declaration(Class(pizza:CajunSpiceTopping))
+Declaration(Class(pizza:CaperTopping))
+Declaration(Class(pizza:Capricciosa))
+Declaration(Class(pizza:Caprina))
+Declaration(Class(pizza:CheeseTopping))
+Declaration(Class(pizza:CheeseyPizza))
+Declaration(Class(pizza:CheeseyVegetableTopping))
+Declaration(Class(pizza:ChickenTopping))
+Declaration(Class(pizza:Country))
+Declaration(Class(pizza:DeepPanBase))
+Declaration(Class(pizza:DomainConcept))
+Declaration(Class(pizza:Fiorentina))
+Declaration(Class(pizza:FishTopping))
+Declaration(Class(pizza:Food))
+Declaration(Class(pizza:FourCheesesTopping))
+Declaration(Class(pizza:FourSeasons))
+Declaration(Class(pizza:FruitTopping))
+Declaration(Class(pizza:FruttiDiMare))
+Declaration(Class(pizza:GarlicTopping))
+Declaration(Class(pizza:Giardiniera))
+Declaration(Class(pizza:GoatsCheeseTopping))
+Declaration(Class(pizza:GorgonzolaTopping))
+Declaration(Class(pizza:GreenPepperTopping))
+Declaration(Class(pizza:HamTopping))
+Declaration(Class(pizza:HerbSpiceTopping))
+Declaration(Class(pizza:Hot))
+Declaration(Class(pizza:HotGreenPepperTopping))
+Declaration(Class(pizza:HotSpicedBeefTopping))
+Declaration(Class(pizza:IceCream))
+Declaration(Class(pizza:InterestingPizza))
+Declaration(Class(pizza:JalapenoPepperTopping))
+Declaration(Class(pizza:LaReine))
+Declaration(Class(pizza:LeekTopping))
+Declaration(Class(pizza:Margherita))
+Declaration(Class(pizza:MeatTopping))
+Declaration(Class(pizza:MeatyPizza))
+Declaration(Class(pizza:Medium))
+Declaration(Class(pizza:Mild))
+Declaration(Class(pizza:MixedSeafoodTopping))
+Declaration(Class(pizza:MozzarellaTopping))
+Declaration(Class(pizza:Mushroom))
+Declaration(Class(pizza:MushroomTopping))
+Declaration(Class(pizza:NamedPizza))
+Declaration(Class(pizza:Napoletana))
+Declaration(Class(pizza:NonVegetarianPizza))
+Declaration(Class(pizza:NutTopping))
+Declaration(Class(pizza:OliveTopping))
+Declaration(Class(pizza:OnionTopping))
+Declaration(Class(pizza:ParmaHamTopping))
+Declaration(Class(pizza:Parmense))
+Declaration(Class(pizza:ParmesanTopping))
+Declaration(Class(pizza:PeperonataTopping))
+Declaration(Class(pizza:PeperoniSausageTopping))
+Declaration(Class(pizza:PepperTopping))
+Declaration(Class(pizza:PetitPoisTopping))
+Declaration(Class(pizza:PineKernels))
+Declaration(Class(pizza:Pizza))
+Declaration(Class(pizza:PizzaBase))
+Declaration(Class(pizza:PizzaTopping))
+Declaration(Class(pizza:PolloAdAstra))
+Declaration(Class(pizza:PrawnsTopping))
+Declaration(Class(pizza:PrinceCarlo))
+Declaration(Class(pizza:QuattroFormaggi))
+Declaration(Class(pizza:RealItalianPizza))
+Declaration(Class(pizza:RedOnionTopping))
+Declaration(Class(pizza:RocketTopping))
+Declaration(Class(pizza:Rosa))
+Declaration(Class(pizza:RosemaryTopping))
+Declaration(Class(pizza:SauceTopping))
+Declaration(Class(pizza:Siciliana))
+Declaration(Class(pizza:SlicedTomatoTopping))
+Declaration(Class(pizza:SloppyGiuseppe))
+Declaration(Class(pizza:Soho))
+Declaration(Class(pizza:Spiciness))
+Declaration(Class(pizza:SpicyPizza))
+Declaration(Class(pizza:SpicyPizzaEquivalent))
+Declaration(Class(pizza:SpicyTopping))
+Declaration(Class(pizza:SpinachTopping))
+Declaration(Class(pizza:SultanaTopping))
+Declaration(Class(pizza:SundriedTomatoTopping))
+Declaration(Class(pizza:SweetPepperTopping))
+Declaration(Class(pizza:ThinAndCrispyBase))
+Declaration(Class(pizza:ThinAndCrispyPizza))
+Declaration(Class(pizza:TobascoPepperSauce))
+Declaration(Class(pizza:TomatoTopping))
+Declaration(Class(pizza:UnclosedPizza))
+Declaration(Class(pizza:ValuePartition))
+Declaration(Class(pizza:VegetableTopping))
+Declaration(Class(pizza:VegetarianPizza))
+Declaration(Class(pizza:VegetarianPizzaEquivalent1))
+Declaration(Class(pizza:VegetarianPizzaEquivalent2))
+Declaration(Class(pizza:VegetarianTopping))
+Declaration(Class(pizza:Veneziana))
+Declaration(Datatype(rdf:PlainLiteral))
+Declaration(Datatype(xsd:string))
+Declaration(NamedIndividual(pizza:America))
+Declaration(NamedIndividual(pizza:England))
+Declaration(NamedIndividual(pizza:France))
+Declaration(NamedIndividual(pizza:Germany))
+Declaration(NamedIndividual(pizza:Italy))
+Declaration(ObjectProperty(pizza:hasBase))
+Declaration(ObjectProperty(pizza:hasCountryOfOrigin))
+Declaration(ObjectProperty(pizza:hasIngredient))
+Declaration(ObjectProperty(pizza:hasSpiciness))
+Declaration(ObjectProperty(pizza:hasTopping))
+Declaration(ObjectProperty(pizza:isBaseOf))
+Declaration(ObjectProperty(pizza:isIngredientOf))
+Declaration(ObjectProperty(pizza:isToppingOf))
+DifferentIndividuals: pizza:America, pizza:England, pizza:France, pizza:Germany, pizza:Italy
+DisjointClasses: pizza:American, pizza:AmericanHot, pizza:Cajun, pizza:Capricciosa, pizza:Caprina, pizza:Fiorentina, pizza:FourSeasons, pizza:FruttiDiMare, pizza:Giardiniera, pizza:LaReine, pizza:Margherita, pizza:Mushroom, pizza:Napoletana, pizza:Parmense, pizza:PolloAdAstra, pizza:PrinceCarlo, pizza:QuattroFormaggi, pizza:Rosa, pizza:Siciliana, pizza:SloppyGiuseppe, pizza:Soho, pizza:UnclosedPizza, pizza:Veneziana
+DisjointClasses: pizza:AnchoviesTopping, pizza:MixedSeafoodTopping, pizza:PrawnsTopping
+DisjointClasses: pizza:ArtichokeTopping, pizza:AsparagusTopping, pizza:CaperTopping, pizza:GarlicTopping, pizza:LeekTopping, pizza:MushroomTopping, pizza:OliveTopping, pizza:OnionTopping, pizza:PepperTopping, pizza:PetitPoisTopping, pizza:RocketTopping, pizza:SpinachTopping, pizza:TomatoTopping
+DisjointClasses: pizza:CheeseTopping, pizza:FishTopping, pizza:FruitTopping, pizza:HerbSpiceTopping, pizza:MeatTopping, pizza:NutTopping, pizza:SauceTopping, pizza:VegetableTopping
+DisjointClasses: pizza:ChickenTopping, pizza:HamTopping, pizza:HotSpicedBeefTopping, pizza:PeperoniSausageTopping
+DisjointClasses: pizza:FourCheesesTopping, pizza:GoatsCheeseTopping, pizza:GorgonzolaTopping, pizza:MozzarellaTopping, pizza:ParmesanTopping
+DisjointClasses: pizza:GreenPepperTopping, pizza:JalapenoPepperTopping, pizza:PeperonataTopping, pizza:SweetPepperTopping
+DisjointClasses: pizza:Hot, pizza:Medium, pizza:Mild
+DisjointClasses: pizza:IceCream, pizza:Pizza, pizza:PizzaBase, pizza:PizzaTopping
+Functional: pizza:hasBase
+Functional: pizza:hasSpiciness
+Functional: pizza:isBaseOf
+Functional: pizza:isToppingOf
+InverseFunctional: pizza:hasBase
+InverseFunctional: pizza:hasTopping
+InverseFunctional: pizza:isBaseOf
+Ontology: <http://www.co-ode.org/ontologies/pizza> <http://www.co-ode.org/ontologies/pizza/2.0.0>
+Transitive: pizza:hasIngredient
+Transitive: pizza:isIngredientOf
+pizza:America Type owl:Thing
+pizza:America Type pizza:Country
+pizza:American SubClassOf pizza:NamedPizza
+pizza:American SubClassOf pizza:hasCountryOfOrigin value pizza:America
+pizza:American SubClassOf pizza:hasTopping only (pizza:MozzarellaTopping or pizza:PeperoniSausageTopping or pizza:TomatoTopping)
+pizza:American SubClassOf pizza:hasTopping some pizza:MozzarellaTopping
+pizza:American SubClassOf pizza:hasTopping some pizza:PeperoniSausageTopping
+pizza:American SubClassOf pizza:hasTopping some pizza:TomatoTopping
+pizza:American rdfs:label "American"@en
+pizza:American rdfs:label "Americana"@pt
+pizza:American skos:altLabel "American Pizza"@en
+pizza:American skos:altLabel "American"@en
+pizza:American skos:prefLabel "American"@en
+pizza:AmericanHot SubClassOf pizza:NamedPizza
+pizza:AmericanHot SubClassOf pizza:hasCountryOfOrigin value pizza:America
+pizza:AmericanHot SubClassOf pizza:hasTopping only (pizza:HotGreenPepperTopping or pizza:JalapenoPepperTopping or pizza:MozzarellaTopping or pizza:PeperoniSausageTopping or pizza:TomatoTopping)
+pizza:AmericanHot SubClassOf pizza:hasTopping some pizza:HotGreenPepperTopping
+pizza:AmericanHot SubClassOf pizza:hasTopping some pizza:JalapenoPepperTopping
+pizza:AmericanHot SubClassOf pizza:hasTopping some pizza:MozzarellaTopping
+pizza:AmericanHot SubClassOf pizza:hasTopping some pizza:PeperoniSausageTopping
+pizza:AmericanHot SubClassOf pizza:hasTopping some pizza:TomatoTopping
+pizza:AmericanHot rdfs:label "AmericanHot"@en
+pizza:AmericanHot rdfs:label "AmericanaPicante"@pt
+pizza:AmericanHot skos:altLabel "American Hot Pizza"@en
+pizza:AmericanHot skos:altLabel "American Hot"@en
+pizza:AmericanHot skos:prefLabel "American Hot"@en
+pizza:AnchoviesTopping SubClassOf pizza:FishTopping
+pizza:AnchoviesTopping rdfs:label "AnchoviesTopping"@en
+pizza:AnchoviesTopping rdfs:label "CoberturaDeAnchovies"@pt
+pizza:AnchoviesTopping skos:prefLabel "Anchovies"@en
+pizza:ArtichokeTopping SubClassOf pizza:VegetableTopping
+pizza:ArtichokeTopping SubClassOf pizza:hasSpiciness some pizza:Mild
+pizza:ArtichokeTopping rdfs:label "ArtichokeTopping"@en
+pizza:ArtichokeTopping rdfs:label "CoberturaDeArtichoke"@pt
+pizza:ArtichokeTopping skos:prefLabel "Artichoke"@en
+pizza:AsparagusTopping SubClassOf pizza:VegetableTopping
+pizza:AsparagusTopping SubClassOf pizza:hasSpiciness some pizza:Mild
+pizza:AsparagusTopping rdfs:label "AsparagusTopping"@en
+pizza:AsparagusTopping rdfs:label "CoberturaDeAspargos"@pt
+pizza:AsparagusTopping skos:prefLabel "Asparagus"@en
+pizza:Cajun SubClassOf pizza:NamedPizza
+pizza:Cajun SubClassOf pizza:hasTopping only (pizza:MozzarellaTopping or pizza:OnionTopping or pizza:PeperonataTopping or pizza:PrawnsTopping or pizza:TobascoPepperSauce or pizza:TomatoTopping)
+pizza:Cajun SubClassOf pizza:hasTopping some pizza:MozzarellaTopping
+pizza:Cajun SubClassOf pizza:hasTopping some pizza:OnionTopping
+pizza:Cajun SubClassOf pizza:hasTopping some pizza:PeperonataTopping
+pizza:Cajun SubClassOf pizza:hasTopping some pizza:PrawnsTopping
+pizza:Cajun SubClassOf pizza:hasTopping some pizza:TobascoPepperSauce
+pizza:Cajun SubClassOf pizza:hasTopping some pizza:TomatoTopping
+pizza:Cajun rdfs:label "Cajun"@en
+pizza:Cajun rdfs:label "Cajun"@pt
+pizza:Cajun skos:altLabel "Cajun Pizza"@en
+pizza:Cajun skos:altLabel "Cajun"@en
+pizza:Cajun skos:prefLabel "Cajun"@en
+pizza:CajunSpiceTopping DisjointWith pizza:RosemaryTopping
+pizza:CajunSpiceTopping SubClassOf pizza:HerbSpiceTopping
+pizza:CajunSpiceTopping SubClassOf pizza:hasSpiciness some pizza:Hot
+pizza:CajunSpiceTopping rdfs:label "CajunSpiceTopping"@en
+pizza:CajunSpiceTopping rdfs:label "CoberturaDeCajun"@pt
+pizza:CajunSpiceTopping skos:prefLabel "Cajun Spice"@en
+pizza:CaperTopping SubClassOf pizza:VegetableTopping
+pizza:CaperTopping SubClassOf pizza:hasSpiciness some pizza:Mild
+pizza:CaperTopping rdfs:label "CaperTopping"@en
+pizza:CaperTopping rdfs:label "CoberturaDeCaper"@pt
+pizza:CaperTopping skos:prefLabel "Caper"@en
+pizza:Capricciosa SubClassOf pizza:NamedPizza
+pizza:Capricciosa SubClassOf pizza:hasTopping only (pizza:AnchoviesTopping or pizza:CaperTopping or pizza:HamTopping or pizza:MozzarellaTopping or pizza:OliveTopping or pizza:PeperonataTopping or pizza:TomatoTopping)
+pizza:Capricciosa SubClassOf pizza:hasTopping some pizza:AnchoviesTopping
+pizza:Capricciosa SubClassOf pizza:hasTopping some pizza:CaperTopping
+pizza:Capricciosa SubClassOf pizza:hasTopping some pizza:HamTopping
+pizza:Capricciosa SubClassOf pizza:hasTopping some pizza:MozzarellaTopping
+pizza:Capricciosa SubClassOf pizza:hasTopping some pizza:OliveTopping
+pizza:Capricciosa SubClassOf pizza:hasTopping some pizza:PeperonataTopping
+pizza:Capricciosa SubClassOf pizza:hasTopping some pizza:TomatoTopping
+pizza:Capricciosa rdfs:label "Capricciosa"@en
+pizza:Capricciosa rdfs:label "Capricciosa"@pt
+pizza:Capricciosa skos:altLabel "Capricciosa Pizza"@en
+pizza:Capricciosa skos:altLabel "Capricciosa"@en
+pizza:Capricciosa skos:prefLabel "Capricciosa"@en
+pizza:Caprina SubClassOf pizza:NamedPizza
+pizza:Caprina SubClassOf pizza:hasTopping only (pizza:GoatsCheeseTopping or pizza:MozzarellaTopping or pizza:SundriedTomatoTopping or pizza:TomatoTopping)
+pizza:Caprina SubClassOf pizza:hasTopping some pizza:GoatsCheeseTopping
+pizza:Caprina SubClassOf pizza:hasTopping some pizza:MozzarellaTopping
+pizza:Caprina SubClassOf pizza:hasTopping some pizza:SundriedTomatoTopping
+pizza:Caprina SubClassOf pizza:hasTopping some pizza:TomatoTopping
+pizza:Caprina rdfs:label "Caprina"@en
+pizza:Caprina rdfs:label "Caprina"@pt
+pizza:Caprina skos:altLabel "Caprina Pizza"@en
+pizza:Caprina skos:altLabel "Caprina"@en
+pizza:Caprina skos:prefLabel "Caprina"@en
+pizza:CheeseTopping SubClassOf pizza:PizzaTopping
+pizza:CheeseTopping rdfs:label "CheeseTopping"@en
+pizza:CheeseTopping rdfs:label "CoberturaDeQueijo"@pt
+pizza:CheeseTopping skos:prefLabel "Cheese"@en
+pizza:CheeseyPizza EquivalentTo pizza:Pizza and (pizza:hasTopping some pizza:CheeseTopping)
+pizza:CheeseyPizza rdfs:label "CheesyPizza"@en
+pizza:CheeseyPizza rdfs:label "PizzaComQueijo"@pt
+pizza:CheeseyPizza skos:definition "Any pizza that has at least 1 cheese topping."@en
+pizza:CheeseyPizza skos:prefLabel "Cheesy Pizza"@en
+pizza:CheeseyVegetableTopping SubClassOf pizza:CheeseTopping
+pizza:CheeseyVegetableTopping SubClassOf pizza:VegetableTopping
+pizza:CheeseyVegetableTopping rdfs:comment "This class will be unsatisfiable. This is because we have given it 2 disjoint parents, which means it could never have any instances (as nothing can be both a CheeseTopping and a VegetableTopping). NB Called ProbeInconsistentTopping in the ProtegeOWL Tutorial."@en
+pizza:CheeseyVegetableTopping rdfs:label "CheesyVegetableTopping"@en
+pizza:CheeseyVegetableTopping rdfs:label "CoberturaDeQueijoComVegetais"@pt
+pizza:ChickenTopping SubClassOf pizza:MeatTopping
+pizza:ChickenTopping SubClassOf pizza:hasSpiciness some pizza:Mild
+pizza:ChickenTopping rdfs:label "ChickenTopping"@en
+pizza:ChickenTopping rdfs:label "CoberturaDeFrango"@pt
+pizza:ChickenTopping skos:prefLabel "Chicken"@en
+pizza:Country EquivalentTo pizza:DomainConcept and {pizza:America, pizza:England, pizza:France, pizza:Germany, pizza:Italy}
+pizza:Country rdfs:comment "A class that is equivalent to the set of individuals that are described in the enumeration - ie Countries can only be either America, England, France, Germany or Italy and nothing else. Note that these individuals have been asserted to be allDifferent from each other."@en
+pizza:Country rdfs:label "Country"@en
+pizza:Country rdfs:label "Pais"@pt
+pizza:Country skos:prefLabel "Country"@en
+pizza:DeepPanBase DisjointWith pizza:ThinAndCrispyBase
+pizza:DeepPanBase SubClassOf pizza:PizzaBase
+pizza:DeepPanBase rdfs:label "BaseEspessa"@pt
+pizza:DeepPanBase rdfs:label "DeepPanBase"@en
+pizza:DeepPanBase skos:prefLabel "Deep Pan Base"@en
+pizza:DomainConcept DisjointWith pizza:ValuePartition
+pizza:DomainConcept rdfs:label "DomainThing"@en
+pizza:DomainConcept skos:prefLabel "Domain Thing"@en
+pizza:England Type owl:Thing
+pizza:England Type pizza:Country
+pizza:Fiorentina SubClassOf pizza:NamedPizza
+pizza:Fiorentina SubClassOf pizza:hasTopping only (pizza:GarlicTopping or pizza:MozzarellaTopping or pizza:OliveTopping or pizza:ParmesanTopping or pizza:SpinachTopping or pizza:TomatoTopping)
+pizza:Fiorentina SubClassOf pizza:hasTopping some pizza:GarlicTopping
+pizza:Fiorentina SubClassOf pizza:hasTopping some pizza:MozzarellaTopping
+pizza:Fiorentina SubClassOf pizza:hasTopping some pizza:OliveTopping
+pizza:Fiorentina SubClassOf pizza:hasTopping some pizza:ParmesanTopping
+pizza:Fiorentina SubClassOf pizza:hasTopping some pizza:SpinachTopping
+pizza:Fiorentina SubClassOf pizza:hasTopping some pizza:TomatoTopping
+pizza:Fiorentina rdfs:label "Fiorentina"@en
+pizza:Fiorentina rdfs:label "Fiorentina"@pt
+pizza:Fiorentina skos:altLabel "Fiorentina Pizza"@en
+pizza:Fiorentina skos:altLabel "Fiorentina"@en
+pizza:Fiorentina skos:prefLabel "Fiorentina"@en
+pizza:FishTopping SubClassOf pizza:PizzaTopping
+pizza:FishTopping SubClassOf pizza:hasSpiciness some pizza:Mild
+pizza:FishTopping rdfs:label "CoberturaDePeixe"@pt
+pizza:FishTopping rdfs:label "SeafoodTopping"@en
+pizza:FishTopping skos:prefLabel "Seafood"@en
+pizza:Food SubClassOf pizza:DomainConcept
+pizza:Food rdfs:label "Food"@en
+pizza:Food skos:prefLabel "Food"@en
+pizza:FourCheesesTopping SubClassOf pizza:CheeseTopping
+pizza:FourCheesesTopping SubClassOf pizza:hasSpiciness some pizza:Mild
+pizza:FourCheesesTopping rdfs:label "CoberturaQuatroQueijos"@pt
+pizza:FourCheesesTopping rdfs:label "FourCheesesTopping"@en
+pizza:FourCheesesTopping skos:prefLabel "Four Cheeses"@en
+pizza:FourSeasons SubClassOf pizza:NamedPizza
+pizza:FourSeasons SubClassOf pizza:hasTopping only (pizza:AnchoviesTopping or pizza:CaperTopping or pizza:MozzarellaTopping or pizza:MushroomTopping or pizza:OliveTopping or pizza:PeperoniSausageTopping or pizza:TomatoTopping)
+pizza:FourSeasons SubClassOf pizza:hasTopping some pizza:AnchoviesTopping
+pizza:FourSeasons SubClassOf pizza:hasTopping some pizza:CaperTopping
+pizza:FourSeasons SubClassOf pizza:hasTopping some pizza:MozzarellaTopping
+pizza:FourSeasons SubClassOf pizza:hasTopping some pizza:MushroomTopping
+pizza:FourSeasons SubClassOf pizza:hasTopping some pizza:OliveTopping
+pizza:FourSeasons SubClassOf pizza:hasTopping some pizza:PeperoniSausageTopping
+pizza:FourSeasons SubClassOf pizza:hasTopping some pizza:TomatoTopping
+pizza:FourSeasons rdfs:label "FourSeasons"@en
+pizza:FourSeasons rdfs:label "QuatroQueijos"@pt
+pizza:FourSeasons skos:altLabel "Four Seasons Pizza"@en
+pizza:FourSeasons skos:altLabel "Four Seasons"@en
+pizza:FourSeasons skos:prefLabel "Four Seasons"@en
+pizza:France Type owl:Thing
+pizza:France Type pizza:Country
+pizza:FruitTopping SubClassOf pizza:PizzaTopping
+pizza:FruitTopping rdfs:label "CoberturaDeFrutas"@pt
+pizza:FruitTopping rdfs:label "FruitTopping"@en
+pizza:FruitTopping skos:prefLabel "Fruit"@en
+pizza:FruttiDiMare SubClassOf pizza:NamedPizza
+pizza:FruttiDiMare SubClassOf pizza:hasTopping only (pizza:GarlicTopping or pizza:MixedSeafoodTopping or pizza:TomatoTopping)
+pizza:FruttiDiMare SubClassOf pizza:hasTopping some pizza:GarlicTopping
+pizza:FruttiDiMare SubClassOf pizza:hasTopping some pizza:MixedSeafoodTopping
+pizza:FruttiDiMare SubClassOf pizza:hasTopping some pizza:TomatoTopping
+pizza:FruttiDiMare rdfs:label "FrutosDoMar"@pt
+pizza:FruttiDiMare rdfs:label "FruttiDiMare"@en
+pizza:FruttiDiMare skos:altLabel "Frutti Di Mare Pizza"@en
+pizza:FruttiDiMare skos:altLabel "Frutti Di Mare"@en
+pizza:FruttiDiMare skos:prefLabel "Frutti Di Mare"@en
+pizza:GarlicTopping SubClassOf pizza:VegetableTopping
+pizza:GarlicTopping SubClassOf pizza:hasSpiciness some pizza:Medium
+pizza:GarlicTopping rdfs:label "CoberturaDeAlho"@pt
+pizza:GarlicTopping rdfs:label "GarlicTopping"@en
+pizza:GarlicTopping skos:prefLabel "Garlic"@en
+pizza:Germany Type owl:Thing
+pizza:Germany Type pizza:Country
+pizza:Giardiniera SubClassOf pizza:NamedPizza
+pizza:Giardiniera SubClassOf pizza:hasTopping only (pizza:LeekTopping or pizza:MozzarellaTopping or pizza:MushroomTopping or pizza:OliveTopping or pizza:PeperonataTopping or pizza:PetitPoisTopping or pizza:SlicedTomatoTopping or pizza:TomatoTopping)
+pizza:Giardiniera SubClassOf pizza:hasTopping some pizza:LeekTopping
+pizza:Giardiniera SubClassOf pizza:hasTopping some pizza:MozzarellaTopping
+pizza:Giardiniera SubClassOf pizza:hasTopping some pizza:MushroomTopping
+pizza:Giardiniera SubClassOf pizza:hasTopping some pizza:OliveTopping
+pizza:Giardiniera SubClassOf pizza:hasTopping some pizza:PeperonataTopping
+pizza:Giardiniera SubClassOf pizza:hasTopping some pizza:PetitPoisTopping
+pizza:Giardiniera SubClassOf pizza:hasTopping some pizza:SlicedTomatoTopping
+pizza:Giardiniera SubClassOf pizza:hasTopping some pizza:TomatoTopping
+pizza:Giardiniera rdfs:label "Giardiniera"@en
+pizza:Giardiniera rdfs:label "Giardiniera"@pt
+pizza:Giardiniera skos:altLabel "Giardiniera Pizza"@en
+pizza:Giardiniera skos:altLabel "Giardiniera"@en
+pizza:Giardiniera skos:prefLabel "Giardiniera"@en
+pizza:GoatsCheeseTopping SubClassOf pizza:CheeseTopping
+pizza:GoatsCheeseTopping SubClassOf pizza:hasSpiciness some pizza:Mild
+pizza:GoatsCheeseTopping rdfs:label "CoberturaDeQueijoDeCabra"@pt
+pizza:GoatsCheeseTopping rdfs:label "GoatsCheeseTopping"@en
+pizza:GoatsCheeseTopping skos:prefLabel "Goats Cheese"@en
+pizza:GorgonzolaTopping SubClassOf pizza:CheeseTopping
+pizza:GorgonzolaTopping SubClassOf pizza:hasSpiciness some pizza:Mild
+pizza:GorgonzolaTopping rdfs:label "CoberturaDeGorgonzola"@pt
+pizza:GorgonzolaTopping rdfs:label "GorgonzolaTopping"@en
+pizza:GorgonzolaTopping skos:prefLabel "Gorgonzola"@en
+pizza:GreenPepperTopping SubClassOf pizza:PepperTopping
+pizza:GreenPepperTopping rdfs:label "CoberturaDePimentaoVerde"@pt
+pizza:GreenPepperTopping rdfs:label "GreenPepperTopping"@en
+pizza:GreenPepperTopping skos:prefLabel "Green Pepper"@en
+pizza:HamTopping SubClassOf pizza:MeatTopping
+pizza:HamTopping rdfs:label "CoberturaDePresunto"@pt
+pizza:HamTopping rdfs:label "HamTopping"@en
+pizza:HamTopping skos:prefLabel "Ham"@en
+pizza:HerbSpiceTopping SubClassOf pizza:PizzaTopping
+pizza:HerbSpiceTopping rdfs:label "CoberturaDeErvas"@pt
+pizza:HerbSpiceTopping rdfs:label "HerbSpiceTopping"@en
+pizza:HerbSpiceTopping skos:prefLabel "Herb Spice"@en
+pizza:Hot SubClassOf pizza:Spiciness
+pizza:Hot rdfs:label "Hot"@en
+pizza:Hot rdfs:label "Picante"@pt
+pizza:Hot skos:prefLabel "Hot"@en
+pizza:HotGreenPepperTopping SubClassOf pizza:GreenPepperTopping
+pizza:HotGreenPepperTopping SubClassOf pizza:hasSpiciness some pizza:Hot
+pizza:HotGreenPepperTopping rdfs:label "CoberturaDePimentaoVerdePicante"@pt
+pizza:HotGreenPepperTopping rdfs:label "HotGreenPepperTopping"@en
+pizza:HotGreenPepperTopping skos:prefLabel "Hot Green Pepper"@en
+pizza:HotSpicedBeefTopping SubClassOf pizza:MeatTopping
+pizza:HotSpicedBeefTopping SubClassOf pizza:hasSpiciness some pizza:Hot
+pizza:HotSpicedBeefTopping rdfs:label "CoberturaDeBifePicante"@pt
+pizza:HotSpicedBeefTopping rdfs:label "HotSpicedBeefTopping"@en
+pizza:HotSpicedBeefTopping skos:prefLabel "Hot Spiced Beef"@en
+pizza:IceCream SubClassOf pizza:Food
+pizza:IceCream SubClassOf pizza:hasTopping some pizza:FruitTopping
+pizza:IceCream rdfs:comment "A class to demonstrate mistakes made with setting a property domain. The property hasTopping has a domain of Pizza. This means that the reasoner can infer that all individuals using the hasTopping property must be of type Pizza. Because of the restriction on this class, all members of IceCream must use the hasTopping property, and therefore must also be members of Pizza. However, Pizza and IceCream are disjoint, so this causes an inconsistency. If they were not disjoint, IceCream would be inferred to be a subclass of Pizza."@en
+pizza:IceCream rdfs:label "IceCream"@en
+pizza:IceCream rdfs:label "Sorvete"@pt
+pizza:IceCream skos:prefLabel "Ice Cream"@en
+pizza:InterestingPizza EquivalentTo pizza:Pizza and (pizza:hasTopping min 3 owl:Thing)
+pizza:InterestingPizza rdfs:label "InterestingPizza"@en
+pizza:InterestingPizza rdfs:label "PizzaInteressante"@pt
+pizza:InterestingPizza skos:definition "Any pizza that has at least 3 toppings. Note that this is a cardinality constraint on the hasTopping property and NOT a qualified cardinality constraint (QCR). A QCR would specify from which class the members in this relationship must be. eg has at least 3 toppings from PizzaTopping. This is currently not supported in OWL."@en
+pizza:InterestingPizza skos:prefLabel "Interesting Pizza"@en
+pizza:Italy Type owl:Thing
+pizza:Italy Type pizza:Country
+pizza:JalapenoPepperTopping SubClassOf pizza:PepperTopping
+pizza:JalapenoPepperTopping SubClassOf pizza:hasSpiciness some pizza:Hot
+pizza:JalapenoPepperTopping rdfs:label "CoberturaDeJalapeno"@pt
+pizza:JalapenoPepperTopping rdfs:label "JalapenoPepperTopping"@en
+pizza:JalapenoPepperTopping skos:prefLabel "Jalapeno Pepper"@en
+pizza:LaReine SubClassOf pizza:NamedPizza
+pizza:LaReine SubClassOf pizza:hasTopping only (pizza:HamTopping or pizza:MozzarellaTopping or pizza:MushroomTopping or pizza:OliveTopping or pizza:TomatoTopping)
+pizza:LaReine SubClassOf pizza:hasTopping some pizza:HamTopping
+pizza:LaReine SubClassOf pizza:hasTopping some pizza:MozzarellaTopping
+pizza:LaReine SubClassOf pizza:hasTopping some pizza:MushroomTopping
+pizza:LaReine SubClassOf pizza:hasTopping some pizza:OliveTopping
+pizza:LaReine SubClassOf pizza:hasTopping some pizza:TomatoTopping
+pizza:LaReine rdfs:label "LaReine"@en
+pizza:LaReine rdfs:label "LaReine"@pt
+pizza:LaReine skos:altLabel "La Reine Pizza"@en
+pizza:LaReine skos:altLabel "La Reine"@en
+pizza:LaReine skos:prefLabel "La Reine"@en
+pizza:LeekTopping SubClassOf pizza:VegetableTopping
+pizza:LeekTopping SubClassOf pizza:hasSpiciness some pizza:Mild
+pizza:LeekTopping rdfs:label "CoberturaDeLeek"@pt
+pizza:LeekTopping rdfs:label "LeekTopping"@en
+pizza:LeekTopping skos:prefLabel "Leek"@en
+pizza:Margherita SubClassOf pizza:NamedPizza
+pizza:Margherita SubClassOf pizza:hasTopping only (pizza:MozzarellaTopping or pizza:TomatoTopping)
+pizza:Margherita SubClassOf pizza:hasTopping some pizza:MozzarellaTopping
+pizza:Margherita SubClassOf pizza:hasTopping some pizza:TomatoTopping
+pizza:Margherita rdfs:label "Margherita"@en
+pizza:Margherita rdfs:label "Margherita"@pt
+pizza:Margherita skos:altLabel "Margherita Pizza"@en
+pizza:Margherita skos:altLabel "Margherita"@en
+pizza:Margherita skos:prefLabel "Margherita"@en
+pizza:MeatTopping SubClassOf pizza:PizzaTopping
+pizza:MeatTopping rdfs:label "CoberturaDeCarne"@pt
+pizza:MeatTopping rdfs:label "MeatTopping"@en
+pizza:MeatTopping skos:prefLabel "Meat"@en
+pizza:MeatyPizza EquivalentTo pizza:Pizza and (pizza:hasTopping some pizza:MeatTopping)
+pizza:MeatyPizza rdfs:label "MeatyPizza"@en
+pizza:MeatyPizza rdfs:label "PizzaDeCarne"@pt
+pizza:MeatyPizza skos:definition "Any pizza that has at least one meat topping"@en
+pizza:MeatyPizza skos:prefLabel "Meaty Pizza"@en
+pizza:Medium SubClassOf pizza:Spiciness
+pizza:Medium rdfs:label "Media"@pt
+pizza:Medium rdfs:label "Medium"@en
+pizza:Medium skos:prefLabel "Medium"@en
+pizza:Mild SubClassOf pizza:Spiciness
+pizza:Mild rdfs:label "Mild"@en
+pizza:Mild rdfs:label "NaoPicante"@pt
+pizza:Mild skos:prefLabel "Mild"@en
+pizza:MixedSeafoodTopping SubClassOf pizza:FishTopping
+pizza:MixedSeafoodTopping rdfs:label "CoberturaDeFrutosDoMarMistos"@pt
+pizza:MixedSeafoodTopping rdfs:label "MixedSeafoodTopping"@en
+pizza:MixedSeafoodTopping skos:prefLabel "Mixed Seafood"@en
+pizza:MozzarellaTopping SubClassOf pizza:CheeseTopping
+pizza:MozzarellaTopping SubClassOf pizza:hasCountryOfOrigin value pizza:Italy
+pizza:MozzarellaTopping SubClassOf pizza:hasSpiciness some pizza:Mild
+pizza:MozzarellaTopping rdfs:label "CoberturaDeMozzarella"@pt
+pizza:MozzarellaTopping rdfs:label "MozzarellaTopping"@en
+pizza:MozzarellaTopping skos:prefLabel "Mozzarella"@en
+pizza:Mushroom SubClassOf pizza:NamedPizza
+pizza:Mushroom SubClassOf pizza:hasTopping only (pizza:MozzarellaTopping or pizza:MushroomTopping or pizza:TomatoTopping)
+pizza:Mushroom SubClassOf pizza:hasTopping some pizza:MozzarellaTopping
+pizza:Mushroom SubClassOf pizza:hasTopping some pizza:MushroomTopping
+pizza:Mushroom SubClassOf pizza:hasTopping some pizza:TomatoTopping
+pizza:Mushroom rdfs:label "Cogumelo"@pt
+pizza:Mushroom rdfs:label "Mushroom"@en
+pizza:Mushroom skos:altLabel "Mushroom Pizza"@en
+pizza:Mushroom skos:altLabel "Mushroom"@en
+pizza:Mushroom skos:prefLabel "Mushroom"@en
+pizza:MushroomTopping SubClassOf pizza:VegetableTopping
+pizza:MushroomTopping SubClassOf pizza:hasSpiciness some pizza:Mild
+pizza:MushroomTopping rdfs:label "CoberturaDeCogumelo"@pt
+pizza:MushroomTopping rdfs:label "MushroomTopping"@en
+pizza:MushroomTopping skos:prefLabel "Mushroom"@en
+pizza:NamedPizza SubClassOf pizza:Pizza
+pizza:NamedPizza rdfs:comment "A pizza that can be found on a pizza menu"@en
+pizza:NamedPizza rdfs:label "PizzaComUmNome"@pt
+pizza:Napoletana SubClassOf pizza:NamedPizza
+pizza:Napoletana SubClassOf pizza:hasCountryOfOrigin value pizza:Italy
+pizza:Napoletana SubClassOf pizza:hasTopping only (pizza:AnchoviesTopping or pizza:CaperTopping or pizza:MozzarellaTopping or pizza:OliveTopping or pizza:TomatoTopping)
+pizza:Napoletana SubClassOf pizza:hasTopping some pizza:AnchoviesTopping
+pizza:Napoletana SubClassOf pizza:hasTopping some pizza:CaperTopping
+pizza:Napoletana SubClassOf pizza:hasTopping some pizza:MozzarellaTopping
+pizza:Napoletana SubClassOf pizza:hasTopping some pizza:OliveTopping
+pizza:Napoletana SubClassOf pizza:hasTopping some pizza:TomatoTopping
+pizza:Napoletana rdfs:label "Napoletana"@en
+pizza:Napoletana rdfs:label "Napoletana"@pt
+pizza:Napoletana skos:altLabel "Napoletana Pizza"@en
+pizza:Napoletana skos:altLabel "Napoletana"@en
+pizza:Napoletana skos:prefLabel "Napoletana"@en
+pizza:NonVegetarianPizza DisjointWith pizza:VegetarianPizza
+pizza:NonVegetarianPizza EquivalentTo pizza:Pizza and (not pizza:VegetarianPizza)
+pizza:NonVegetarianPizza rdfs:label "NonVegetarianPizza"@en
+pizza:NonVegetarianPizza rdfs:label "PizzaNaoVegetariana"@pt
+pizza:NonVegetarianPizza skos:definition "Any Pizza that is not a VegetarianPizza"@en
+pizza:NonVegetarianPizza skos:prefLabel "Non Vegetarian Pizza"@en
+pizza:NutTopping SubClassOf pizza:PizzaTopping
+pizza:NutTopping SubClassOf pizza:hasSpiciness some pizza:Mild
+pizza:NutTopping rdfs:label "CoberturaDeCastanha"@pt
+pizza:NutTopping rdfs:label "NutTopping"@en
+pizza:NutTopping skos:prefLabel "Nut"@en
+pizza:OliveTopping SubClassOf pizza:VegetableTopping
+pizza:OliveTopping SubClassOf pizza:hasSpiciness some pizza:Mild
+pizza:OliveTopping rdfs:label "CoberturaDeAzeitona"@pt
+pizza:OliveTopping rdfs:label "OliveTopping"@en
+pizza:OliveTopping skos:prefLabel "Olive"@en
+pizza:OnionTopping SubClassOf pizza:VegetableTopping
+pizza:OnionTopping SubClassOf pizza:hasSpiciness some pizza:Medium
+pizza:OnionTopping rdfs:label "CoberturaDeCebola"@pt
+pizza:OnionTopping rdfs:label "OnionTopping"@en
+pizza:OnionTopping skos:prefLabel "Onion"@en
+pizza:ParmaHamTopping SubClassOf pizza:HamTopping
+pizza:ParmaHamTopping SubClassOf pizza:hasSpiciness some pizza:Mild
+pizza:ParmaHamTopping rdfs:label "CoberturaDePrezuntoParma"@pt
+pizza:ParmaHamTopping rdfs:label "ParmaHamTopping"@en
+pizza:ParmaHamTopping skos:prefLabel "Parma Ham"@en
+pizza:Parmense SubClassOf pizza:NamedPizza
+pizza:Parmense SubClassOf pizza:hasTopping only (pizza:AsparagusTopping or pizza:HamTopping or pizza:MozzarellaTopping or pizza:ParmesanTopping or pizza:TomatoTopping)
+pizza:Parmense SubClassOf pizza:hasTopping some pizza:AsparagusTopping
+pizza:Parmense SubClassOf pizza:hasTopping some pizza:HamTopping
+pizza:Parmense SubClassOf pizza:hasTopping some pizza:MozzarellaTopping
+pizza:Parmense SubClassOf pizza:hasTopping some pizza:ParmesanTopping
+pizza:Parmense SubClassOf pizza:hasTopping some pizza:TomatoTopping
+pizza:Parmense rdfs:label "Parmense"@en
+pizza:Parmense rdfs:label "Parmense"@pt
+pizza:Parmense skos:altLabel "Parmese Pizza"@en
+pizza:Parmense skos:altLabel "Parmese"@en
+pizza:Parmense skos:prefLabel "Parmense"@en
+pizza:ParmesanTopping SubClassOf pizza:CheeseTopping
+pizza:ParmesanTopping SubClassOf pizza:hasSpiciness some pizza:Mild
+pizza:ParmesanTopping rdfs:label "CoberturaDeParmesao"@pt
+pizza:ParmesanTopping rdfs:label "ParmezanTopping"@en
+pizza:ParmesanTopping skos:prefLabel "Parmezan"@en
+pizza:PeperonataTopping SubClassOf pizza:PepperTopping
+pizza:PeperonataTopping SubClassOf pizza:hasSpiciness some pizza:Medium
+pizza:PeperonataTopping rdfs:label "CoberturaPeperonata"@pt
+pizza:PeperonataTopping rdfs:label "PeperonataTopping"@en
+pizza:PeperonataTopping skos:prefLabel "Peperonata"@en
+pizza:PeperoniSausageTopping SubClassOf pizza:MeatTopping
+pizza:PeperoniSausageTopping SubClassOf pizza:hasSpiciness some pizza:Medium
+pizza:PeperoniSausageTopping rdfs:label "CoberturaDeCalabreza"@pt
+pizza:PeperoniSausageTopping rdfs:label "PeperoniSausageTopping"@en
+pizza:PeperoniSausageTopping skos:prefLabel "Peperoni Sausage"@en
+pizza:PepperTopping SubClassOf pizza:VegetableTopping
+pizza:PepperTopping rdfs:label "CoberturaDePimentao"@pt
+pizza:PepperTopping rdfs:label "PepperTopping"@en
+pizza:PepperTopping skos:prefLabel "Pepper"@en
+pizza:PetitPoisTopping SubClassOf pizza:VegetableTopping
+pizza:PetitPoisTopping SubClassOf pizza:hasSpiciness some pizza:Mild
+pizza:PetitPoisTopping rdfs:label "CoberturaPetitPois"@pt
+pizza:PetitPoisTopping rdfs:label "PetitPoisTopping"@en
+pizza:PetitPoisTopping skos:prefLabel "Petit Pois"@en
+pizza:PineKernels SubClassOf pizza:NutTopping
+pizza:PineKernels rdfs:label "CoberturaPineKernels"@pt
+pizza:PineKernels rdfs:label "PineKernelTopping"@en
+pizza:PineKernels skos:prefLabel "Pine Kernel"@en
+pizza:Pizza SubClassOf pizza:Food
+pizza:Pizza SubClassOf pizza:hasBase some pizza:PizzaBase
+pizza:Pizza rdfs:label "Pizza"@en
+pizza:Pizza rdfs:seeAlso <https://en.wikipedia.org/wiki/Pizza>
+pizza:Pizza skos:prefLabel "Pizza"@en
+pizza:PizzaBase SubClassOf pizza:Food
+pizza:PizzaBase rdfs:label "BaseDaPizza"@pt
+pizza:PizzaBase rdfs:label "PizzaBase"@en
+pizza:PizzaBase skos:prefLabel "Pizza Base"@en
+pizza:PizzaTopping SubClassOf pizza:Food
+pizza:PizzaTopping rdfs:label "CoberturaDaPizza"@pt
+pizza:PizzaTopping rdfs:label "PizzaTopping"@en
+pizza:PizzaTopping skos:prefLabel "Pizza Topping"@en
+pizza:PolloAdAstra SubClassOf pizza:NamedPizza
+pizza:PolloAdAstra SubClassOf pizza:hasTopping only (pizza:CajunSpiceTopping or pizza:ChickenTopping or pizza:GarlicTopping or pizza:MozzarellaTopping or pizza:RedOnionTopping or pizza:SweetPepperTopping or pizza:TomatoTopping)
+pizza:PolloAdAstra SubClassOf pizza:hasTopping some pizza:CajunSpiceTopping
+pizza:PolloAdAstra SubClassOf pizza:hasTopping some pizza:ChickenTopping
+pizza:PolloAdAstra SubClassOf pizza:hasTopping some pizza:GarlicTopping
+pizza:PolloAdAstra SubClassOf pizza:hasTopping some pizza:MozzarellaTopping
+pizza:PolloAdAstra SubClassOf pizza:hasTopping some pizza:RedOnionTopping
+pizza:PolloAdAstra SubClassOf pizza:hasTopping some pizza:SweetPepperTopping
+pizza:PolloAdAstra SubClassOf pizza:hasTopping some pizza:TomatoTopping
+pizza:PolloAdAstra rdfs:label "PolloAdAstra"@en
+pizza:PolloAdAstra rdfs:label "PolloAdAstra"@pt
+pizza:PolloAdAstra skos:altLabel "Pollo Ad Astra Pizza"@en
+pizza:PolloAdAstra skos:altLabel "Pollo Ad Astra"@en
+pizza:PolloAdAstra skos:prefLabel "Pollo Ad Astra"@en
+pizza:PrawnsTopping SubClassOf pizza:FishTopping
+pizza:PrawnsTopping rdfs:label "CoberturaDeCamarao"@pt
+pizza:PrawnsTopping rdfs:label "PrawnsTopping"@en
+pizza:PrawnsTopping skos:prefLabel "Prawns"@en
+pizza:PrinceCarlo SubClassOf pizza:NamedPizza
+pizza:PrinceCarlo SubClassOf pizza:hasTopping only (pizza:LeekTopping or pizza:MozzarellaTopping or pizza:ParmesanTopping or pizza:RosemaryTopping or pizza:TomatoTopping)
+pizza:PrinceCarlo SubClassOf pizza:hasTopping some pizza:LeekTopping
+pizza:PrinceCarlo SubClassOf pizza:hasTopping some pizza:MozzarellaTopping
+pizza:PrinceCarlo SubClassOf pizza:hasTopping some pizza:ParmesanTopping
+pizza:PrinceCarlo SubClassOf pizza:hasTopping some pizza:RosemaryTopping
+pizza:PrinceCarlo SubClassOf pizza:hasTopping some pizza:TomatoTopping
+pizza:PrinceCarlo rdfs:label "CoberturaPrinceCarlo"@pt
+pizza:PrinceCarlo rdfs:label "PrinceCarlo"@en
+pizza:PrinceCarlo skos:altLabel "Prince Carlo Pizza"@en
+pizza:PrinceCarlo skos:altLabel "Prince Carlo"@en
+pizza:PrinceCarlo skos:prefLabel "Prince Carlo"@en
+pizza:QuattroFormaggi SubClassOf pizza:NamedPizza
+pizza:QuattroFormaggi SubClassOf pizza:hasTopping only (pizza:FourCheesesTopping or pizza:TomatoTopping)
+pizza:QuattroFormaggi SubClassOf pizza:hasTopping some pizza:FourCheesesTopping
+pizza:QuattroFormaggi SubClassOf pizza:hasTopping some pizza:TomatoTopping
+pizza:QuattroFormaggi rdfs:label "QuatroQueijos"@pt
+pizza:QuattroFormaggi rdfs:label "QuattroFormaggi"@en
+pizza:QuattroFormaggi skos:altLabel "Quattro Formaggi Pizza"@en
+pizza:QuattroFormaggi skos:altLabel "Quattro Formaggi"@en
+pizza:QuattroFormaggi skos:prefLabel "Quattro Formaggi"@en
+pizza:RealItalianPizza EquivalentTo pizza:Pizza and (pizza:hasCountryOfOrigin value pizza:Italy)
+pizza:RealItalianPizza SubClassOf pizza:hasBase only pizza:ThinAndCrispyBase
+pizza:RealItalianPizza rdfs:label "PizzaItalianaReal"@pt
+pizza:RealItalianPizza rdfs:label "RealItalianPizza"@en
+pizza:RealItalianPizza skos:definition "Any Pizza that has the country of origin, Italy.  RealItalianPizzas must also only have ThinAndCrispy bases."@en
+pizza:RealItalianPizza skos:prefLabel "Real Italian Pizza"@en
+pizza:RedOnionTopping SubClassOf pizza:OnionTopping
+pizza:RedOnionTopping rdfs:label "CoberturaDeCebolaVermelha"@pt
+pizza:RedOnionTopping rdfs:label "RedOnionTopping"@en
+pizza:RedOnionTopping skos:prefLabel "Red Onion"@en
+pizza:RocketTopping SubClassOf pizza:VegetableTopping
+pizza:RocketTopping SubClassOf pizza:hasSpiciness some pizza:Medium
+pizza:RocketTopping rdfs:label "CoberturaRocket"@pt
+pizza:RocketTopping rdfs:label "RocketTopping"@en
+pizza:RocketTopping skos:prefLabel "Rocket"@en
+pizza:Rosa SubClassOf pizza:NamedPizza
+pizza:Rosa SubClassOf pizza:hasTopping only (pizza:GorgonzolaTopping or pizza:MozzarellaTopping or pizza:TomatoTopping)
+pizza:Rosa SubClassOf pizza:hasTopping some pizza:GorgonzolaTopping
+pizza:Rosa SubClassOf pizza:hasTopping some pizza:MozzarellaTopping
+pizza:Rosa SubClassOf pizza:hasTopping some pizza:TomatoTopping
+pizza:Rosa rdfs:label "Rosa"@en
+pizza:Rosa rdfs:label "Rosa"@pt
+pizza:Rosa skos:altLabel "Rosa Pizza"@en
+pizza:Rosa skos:altLabel "Rosa"@en
+pizza:Rosa skos:prefLabel "Rosa"@en
+pizza:RosemaryTopping DisjointWith pizza:CajunSpiceTopping
+pizza:RosemaryTopping SubClassOf pizza:HerbSpiceTopping
+pizza:RosemaryTopping SubClassOf pizza:hasSpiciness some pizza:Mild
+pizza:RosemaryTopping rdfs:label "CoberturaRosemary"@pt
+pizza:RosemaryTopping rdfs:label "RosemaryTopping"@en
+pizza:RosemaryTopping skos:prefLabel "Rosemary"@en
+pizza:SauceTopping SubClassOf pizza:PizzaTopping
+pizza:SauceTopping rdfs:label "CoberturaEmMolho"@pt
+pizza:SauceTopping rdfs:label "SauceTopping"@en
+pizza:SauceTopping skos:prefLabel "Sauce"@en
+pizza:Siciliana SubClassOf pizza:NamedPizza
+pizza:Siciliana SubClassOf pizza:hasTopping only (pizza:AnchoviesTopping or pizza:ArtichokeTopping or pizza:GarlicTopping or pizza:HamTopping or pizza:MozzarellaTopping or pizza:OliveTopping or pizza:TomatoTopping)
+pizza:Siciliana SubClassOf pizza:hasTopping some pizza:AnchoviesTopping
+pizza:Siciliana SubClassOf pizza:hasTopping some pizza:ArtichokeTopping
+pizza:Siciliana SubClassOf pizza:hasTopping some pizza:GarlicTopping
+pizza:Siciliana SubClassOf pizza:hasTopping some pizza:HamTopping
+pizza:Siciliana SubClassOf pizza:hasTopping some pizza:MozzarellaTopping
+pizza:Siciliana SubClassOf pizza:hasTopping some pizza:OliveTopping
+pizza:Siciliana SubClassOf pizza:hasTopping some pizza:TomatoTopping
+pizza:Siciliana rdfs:label "Siciliana"@en
+pizza:Siciliana rdfs:label "Siciliana"@pt
+pizza:Siciliana skos:altLabel "Siciliana Pizza"@en
+pizza:Siciliana skos:altLabel "Siciliana"@en
+pizza:Siciliana skos:prefLabel "Siciliana"@en
+pizza:SlicedTomatoTopping DisjointWith pizza:SundriedTomatoTopping
+pizza:SlicedTomatoTopping SubClassOf pizza:TomatoTopping
+pizza:SlicedTomatoTopping SubClassOf pizza:hasSpiciness some pizza:Mild
+pizza:SlicedTomatoTopping rdfs:label "CoberturaDeTomateFatiado"@pt
+pizza:SlicedTomatoTopping rdfs:label "SlicedTomatoTopping"@en
+pizza:SlicedTomatoTopping skos:prefLabel "Sliced Tomato"@en
+pizza:SloppyGiuseppe SubClassOf pizza:NamedPizza
+pizza:SloppyGiuseppe SubClassOf pizza:hasTopping only (pizza:GreenPepperTopping or pizza:HotSpicedBeefTopping or pizza:MozzarellaTopping or pizza:OnionTopping or pizza:TomatoTopping)
+pizza:SloppyGiuseppe SubClassOf pizza:hasTopping some pizza:GreenPepperTopping
+pizza:SloppyGiuseppe SubClassOf pizza:hasTopping some pizza:HotSpicedBeefTopping
+pizza:SloppyGiuseppe SubClassOf pizza:hasTopping some pizza:MozzarellaTopping
+pizza:SloppyGiuseppe SubClassOf pizza:hasTopping some pizza:OnionTopping
+pizza:SloppyGiuseppe SubClassOf pizza:hasTopping some pizza:TomatoTopping
+pizza:SloppyGiuseppe rdfs:label "SloppyGiuseppe"@en
+pizza:SloppyGiuseppe rdfs:label "SloppyGiuseppe"@pt
+pizza:SloppyGiuseppe skos:altLabel "Sloppy Giuseppe Pizza"@en
+pizza:SloppyGiuseppe skos:altLabel "Sloppy Giuseppe"@en
+pizza:SloppyGiuseppe skos:prefLabel "Sloppy Giuseppe"@en
+pizza:Soho SubClassOf pizza:NamedPizza
+pizza:Soho SubClassOf pizza:hasTopping only (pizza:GarlicTopping or pizza:MozzarellaTopping or pizza:OliveTopping or pizza:ParmesanTopping or pizza:RocketTopping or pizza:TomatoTopping)
+pizza:Soho SubClassOf pizza:hasTopping some pizza:GarlicTopping
+pizza:Soho SubClassOf pizza:hasTopping some pizza:MozzarellaTopping
+pizza:Soho SubClassOf pizza:hasTopping some pizza:OliveTopping
+pizza:Soho SubClassOf pizza:hasTopping some pizza:ParmesanTopping
+pizza:Soho SubClassOf pizza:hasTopping some pizza:RocketTopping
+pizza:Soho SubClassOf pizza:hasTopping some pizza:TomatoTopping
+pizza:Soho rdfs:label "Soho"@en
+pizza:Soho rdfs:label "Soho"@pt
+pizza:Soho skos:altLabel "Soho Pizza"@en
+pizza:Soho skos:altLabel "Soho"@en
+pizza:Soho skos:prefLabel "Soho"@en
+pizza:Spiciness EquivalentTo pizza:Hot or pizza:Medium or pizza:Mild
+pizza:Spiciness SubClassOf pizza:ValuePartition
+pizza:Spiciness rdfs:comment "A ValuePartition that describes only values from Hot, Medium or Mild. NB Subclasses can themselves be divided up into further partitions."@en
+pizza:Spiciness rdfs:label "Spiciness"@en
+pizza:Spiciness rdfs:label "Tempero"@pt
+pizza:Spiciness skos:prefLabel "Spiciness"@en
+pizza:SpicyPizza EquivalentTo pizza:Pizza and (pizza:hasTopping some pizza:SpicyTopping)
+pizza:SpicyPizza rdfs:label "PizzaTemperada"@pt
+pizza:SpicyPizza rdfs:label "SpicyPizza"@en
+pizza:SpicyPizza skos:definition "Any pizza that has a spicy topping is a SpicyPizza"@en
+pizza:SpicyPizza skos:prefLabel "Spicy Pizza"@en
+pizza:SpicyPizzaEquivalent EquivalentTo pizza:Pizza and (pizza:hasTopping some (pizza:PizzaTopping and (pizza:hasSpiciness some pizza:Hot)))
+pizza:SpicyPizzaEquivalent rdfs:comment "An alternative definition for the SpicyPizza which does away with needing a definition of SpicyTopping and uses a slightly more complicated restriction: Pizzas that have at least one topping that is both a PizzaTopping and has spiciness hot are members of this class."@en
+pizza:SpicyPizzaEquivalent rdfs:label "PizzaTemperadaEquivalente"@pt
+pizza:SpicyPizzaEquivalent rdfs:label "SpicyPizzaEquivalent"@en
+pizza:SpicyPizzaEquivalent skos:prefLabel "Spicy Pizza Equivalent"@en
+pizza:SpicyTopping EquivalentTo pizza:PizzaTopping and (pizza:hasSpiciness some pizza:Hot)
+pizza:SpicyTopping rdfs:label "CoberturaTemperada"@pt
+pizza:SpicyTopping rdfs:label "SpicyTopping"@en
+pizza:SpicyTopping skos:definition "Any pizza topping that has spiciness Hot"@en
+pizza:SpicyTopping skos:prefLabel "Spicy"@en
+pizza:SpinachTopping SubClassOf pizza:VegetableTopping
+pizza:SpinachTopping SubClassOf pizza:hasSpiciness some pizza:Mild
+pizza:SpinachTopping rdfs:label "CoberturaDeEspinafre"@pt
+pizza:SpinachTopping rdfs:label "SpinachTopping"@en
+pizza:SpinachTopping skos:prefLabel "Spinach"@en
+pizza:SultanaTopping SubClassOf pizza:FruitTopping
+pizza:SultanaTopping SubClassOf pizza:hasSpiciness some pizza:Medium
+pizza:SultanaTopping rdfs:label "CoberturaSultana"@pt
+pizza:SultanaTopping rdfs:label "SultanaTopping"@en
+pizza:SultanaTopping skos:prefLabel "Sultana"@en
+pizza:SundriedTomatoTopping DisjointWith pizza:SlicedTomatoTopping
+pizza:SundriedTomatoTopping SubClassOf pizza:TomatoTopping
+pizza:SundriedTomatoTopping SubClassOf pizza:hasSpiciness some pizza:Mild
+pizza:SundriedTomatoTopping rdfs:label "CoberturaDeTomateRessecadoAoSol"@pt
+pizza:SundriedTomatoTopping rdfs:label "SundriedTomatoTopping"@en
+pizza:SundriedTomatoTopping skos:prefLabel "Sundried Tomato"@en
+pizza:SweetPepperTopping SubClassOf pizza:PepperTopping
+pizza:SweetPepperTopping SubClassOf pizza:hasSpiciness some pizza:Mild
+pizza:SweetPepperTopping rdfs:label "CoberturaDePimentaoDoce"@pt
+pizza:SweetPepperTopping rdfs:label "SweetPepperTopping"@en
+pizza:SweetPepperTopping skos:prefLabel "Sweet Pepper"@en
+pizza:ThinAndCrispyBase DisjointWith pizza:DeepPanBase
+pizza:ThinAndCrispyBase SubClassOf pizza:PizzaBase
+pizza:ThinAndCrispyBase rdfs:label "BaseFinaEQuebradica"@pt
+pizza:ThinAndCrispyBase rdfs:label "ThinAndCrispyBase"@en
+pizza:ThinAndCrispyBase skos:prefLabel "Thin And Crispy Base"@en
+pizza:ThinAndCrispyPizza EquivalentTo pizza:Pizza and (pizza:hasBase only pizza:ThinAndCrispyBase)
+pizza:ThinAndCrispyPizza rdfs:label "ThinAndCrispyPizza"@en
+pizza:ThinAndCrispyPizza skos:prefLabel "Thin And Crispy Pizza"@en
+pizza:TobascoPepperSauce SubClassOf pizza:SauceTopping
+pizza:TobascoPepperSauce SubClassOf pizza:hasSpiciness some pizza:Hot
+pizza:TobascoPepperSauce rdfs:label "MolhoTobascoPepper"@pt
+pizza:TobascoPepperSauce rdfs:label "TobascoPepperSauceTopping"@en
+pizza:TobascoPepperSauce skos:prefLabel "Tobasco Pepper Sauce"@en
+pizza:TomatoTopping SubClassOf pizza:VegetableTopping
+pizza:TomatoTopping SubClassOf pizza:hasSpiciness some pizza:Mild
+pizza:TomatoTopping rdfs:label "CoberturaDeTomate"@pt
+pizza:TomatoTopping rdfs:label "TomatoTopping"@en
+pizza:TomatoTopping skos:prefLabel "Tomato"@en
+pizza:UnclosedPizza SubClassOf pizza:Pizza
+pizza:UnclosedPizza SubClassOf pizza:hasTopping some pizza:MozzarellaTopping
+pizza:UnclosedPizza rdfs:comment "An unclosed Pizza cannot be inferred to be either a VegetarianPizza or a NonVegetarianPizza, because it might have other toppings."
+pizza:UnclosedPizza rdfs:label "PizzaAberta"@pt
+pizza:UnclosedPizza rdfs:label "UnclosedPizza"@en
+pizza:UnclosedPizza skos:prefLabel "Unclosed Pizza"@en
+pizza:ValuePartition DisjointWith pizza:DomainConcept
+pizza:ValuePartition rdfs:comment "A ValuePartition is a pattern that describes a restricted set of classes from which a property can be associated. The parent class is used in restrictions, and the covering axiom means that only members of the subclasses may be used as values. The possible subclasses cannot be extended without updating the ValuePartition class."
+pizza:ValuePartition rdfs:label "ValorDaParticao"@pt
+pizza:ValuePartition rdfs:label "ValuePartition"@en
+pizza:ValuePartition skos:prefLabel "Value Partition"@en
+pizza:VegetableTopping SubClassOf pizza:PizzaTopping
+pizza:VegetableTopping rdfs:label "CoberturaDeVegetais"@pt
+pizza:VegetableTopping rdfs:label "VegetableTopping"@en
+pizza:VegetableTopping skos:prefLabel "Vegetable Topping"@en
+pizza:VegetarianPizza DisjointWith pizza:NonVegetarianPizza
+pizza:VegetarianPizza EquivalentTo pizza:Pizza and (not (pizza:hasTopping some pizza:FishTopping)) and (not (pizza:hasTopping some pizza:MeatTopping))
+pizza:VegetarianPizza rdfs:label "PizzaVegetariana"@pt
+pizza:VegetarianPizza rdfs:label "VegetarianPizza"@en
+pizza:VegetarianPizza skos:definition "Any pizza that does not have fish topping and does not have meat topping is a VegetarianPizza. Note that instances of this class do not need to have any toppings at all."@en
+pizza:VegetarianPizza skos:prefLabel "Vegetarian Pizza"@en
+pizza:VegetarianPizzaEquivalent1 EquivalentTo pizza:Pizza and (pizza:hasTopping only pizza:VegetarianTopping)
+pizza:VegetarianPizzaEquivalent1 rdfs:comment "Any pizza that only has vegetarian toppings or no toppings is a VegetarianPizzaEquiv1. Should be inferred to be equivalent to VegetarianPizzaEquiv2.  Not equivalent to VegetarianPizza because PizzaTopping is not covering"@en
+pizza:VegetarianPizzaEquivalent1 rdfs:label "PizzaVegetarianaEquivalente1"@pt
+pizza:VegetarianPizzaEquivalent1 rdfs:label "VegetarianPizza1"@en
+pizza:VegetarianPizzaEquivalent1 skos:prefLabel "Vegetarian Pizza1"@en
+pizza:VegetarianPizzaEquivalent2 EquivalentTo pizza:Pizza and (pizza:hasTopping only (pizza:CheeseTopping or pizza:FruitTopping or pizza:HerbSpiceTopping or pizza:NutTopping or pizza:SauceTopping or pizza:VegetableTopping))
+pizza:VegetarianPizzaEquivalent2 rdfs:comment "An alternative to VegetarianPizzaEquiv1 that does not require a definition of VegetarianTopping. Perhaps more difficult to maintain. Not equivalent to VegetarianPizza"@en
+pizza:VegetarianPizzaEquivalent2 rdfs:label "PizzaVegetarianaEquivalente2"@pt
+pizza:VegetarianPizzaEquivalent2 rdfs:label "VegetarianPizza2"@en
+pizza:VegetarianPizzaEquivalent2 skos:prefLabel "Vegetarian Pizza2"@en
+pizza:VegetarianTopping EquivalentTo pizza:PizzaTopping and (pizza:CheeseTopping or pizza:FruitTopping or pizza:HerbSpiceTopping or pizza:NutTopping or pizza:SauceTopping or pizza:VegetableTopping)
+pizza:VegetarianTopping rdfs:comment "An example of a covering axiom. VegetarianTopping is equivalent to the union of all toppings in the given axiom. VegetarianToppings can only be Cheese or Vegetable or....etc."@en
+pizza:VegetarianTopping rdfs:label "CoberturaVegetariana"@pt
+pizza:VegetarianTopping rdfs:label "VegetarianTopping"@en
+pizza:VegetarianTopping skos:prefLabel "Vegetarian Topping"@en
+pizza:Veneziana SubClassOf pizza:NamedPizza
+pizza:Veneziana SubClassOf pizza:hasCountryOfOrigin value pizza:Italy
+pizza:Veneziana SubClassOf pizza:hasTopping only (pizza:CaperTopping or pizza:MozzarellaTopping or pizza:OliveTopping or pizza:OnionTopping or pizza:PineKernels or pizza:SultanaTopping or pizza:TomatoTopping)
+pizza:Veneziana SubClassOf pizza:hasTopping some pizza:CaperTopping
+pizza:Veneziana SubClassOf pizza:hasTopping some pizza:MozzarellaTopping
+pizza:Veneziana SubClassOf pizza:hasTopping some pizza:OliveTopping
+pizza:Veneziana SubClassOf pizza:hasTopping some pizza:OnionTopping
+pizza:Veneziana SubClassOf pizza:hasTopping some pizza:PineKernels
+pizza:Veneziana SubClassOf pizza:hasTopping some pizza:SultanaTopping
+pizza:Veneziana SubClassOf pizza:hasTopping some pizza:TomatoTopping
+pizza:Veneziana rdfs:label "Veneziana"@en
+pizza:Veneziana rdfs:label "Veneziana"@pt
+pizza:Veneziana skos:altLabel "Veneziana Pizza"@en
+pizza:Veneziana skos:altLabel "Veneziana"@en
+pizza:Veneziana skos:prefLabel "Veneziana"@en
+pizza:hasBase Domain pizza:Pizza
+pizza:hasBase InverseOf pizza:isBaseOf
+pizza:hasBase Range pizza:PizzaBase
+pizza:hasBase SubPropertyOf pizza:hasIngredient
+pizza:hasIngredient Domain pizza:Food
+pizza:hasIngredient InverseOf pizza:isIngredientOf
+pizza:hasIngredient Range pizza:Food
+pizza:hasIngredient rdfs:comment "NB Transitive - the ingredients of ingredients are ingredients of the whole"@en
+pizza:hasSpiciness Range pizza:Spiciness
+pizza:hasSpiciness rdfs:comment "A property created to be used with the ValuePartition - Spiciness."@en
+pizza:hasTopping Domain pizza:Pizza
+pizza:hasTopping InverseOf pizza:isToppingOf
+pizza:hasTopping Range pizza:PizzaTopping
+pizza:hasTopping SubPropertyOf pizza:hasIngredient
+pizza:hasTopping rdfs:comment "Note that hasTopping is inverse functional because isToppingOf is functional"@en
+pizza:isBaseOf InverseOf pizza:hasBase
+pizza:isBaseOf SubPropertyOf pizza:isIngredientOf
+pizza:isIngredientOf InverseOf pizza:hasIngredient
+pizza:isIngredientOf rdfs:comment "The inverse property tree to hasIngredient - all subproperties and attributes of the properties should reflect those under hasIngredient."@en
+pizza:isToppingOf InverseOf pizza:hasTopping
+pizza:isToppingOf SubPropertyOf pizza:isIngredientOf
+pizza:isToppingOf rdfs:comment "Any given instance of topping should only be added to a single pizza (no cheap half-measures on our pizzas)"@en

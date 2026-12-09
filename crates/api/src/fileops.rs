@@ -1,0 +1,1021 @@
+//! Files made and deleted in the Project tool window: what a
+//! new file would be and what deleting files would mean, and the steps that do it. Each step keeps what each path
+//! held before and after, so that undo and redo can put it back; the core reloads the paths after each.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io;
+
+use camino::{Utf8Path, Utf8PathBuf};
+use model::hierarchy::declared_entities;
+use model::{DocId, Snapshot, tokens};
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use crate::dto::{DocIdDto, RevisionDto};
+use crate::error::ApiError;
+use crate::files::{self, FileEntryKind};
+use crate::project::ProjectState;
+use crate::refactor::{Check, CheckCode};
+use crate::trash::{RestoreError, Trash, TrashedItem};
+
+/// The most a delete keeps in memory for undo, in bytes, without a trash.
+pub const KEEP_LIMIT: u64 = 64 * 1024 * 1024;
+
+/// What a new file is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum NewFileKind {
+    /// An ontology file with one empty ontology.
+    Ontology,
+    /// A folder.
+    Folder,
+    /// An empty text file.
+    Text,
+    /// An empty OASIS catalog.
+    Catalog,
+}
+
+/// The format of a new ontology file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum NewFileFormat {
+    /// Turtle, the default.
+    #[default]
+    Turtle,
+    /// RDF/XML.
+    RdfXml,
+    /// OWL Functional Syntax.
+    Functional,
+    /// Manchester Syntax.
+    Manchester,
+    /// OWL/XML.
+    OwlXml,
+}
+
+/// A format a new ontology can have, with its name for views.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct NamedNewFileFormat {
+    /// The format.
+    pub format: NewFileFormat,
+    /// Its name (`Manchester Syntax`).
+    pub name: String,
+}
+
+impl NewFileFormat {
+    /// Every format a new ontology can have, the default first, in the order dialogs offer them.
+    pub const ALL: [NewFileFormat; 5] = [
+        NewFileFormat::Turtle,
+        NewFileFormat::RdfXml,
+        NewFileFormat::Functional,
+        NewFileFormat::Manchester,
+        NewFileFormat::OwlXml,
+    ];
+
+    /// [`ALL`](NewFileFormat::ALL) with their names.
+    pub fn named() -> Vec<NamedNewFileFormat> {
+        NewFileFormat::ALL
+            .into_iter()
+            .map(|format| NamedNewFileFormat {
+                format,
+                name: format.format().name().to_owned(),
+            })
+            .collect()
+    }
+
+    fn format(self) -> model::Format {
+        match self {
+            NewFileFormat::Turtle => model::Format::Turtle,
+            NewFileFormat::RdfXml => model::Format::RdfXml,
+            NewFileFormat::Functional => model::Format::Functional,
+            NewFileFormat::Manchester => model::Format::Manchester,
+            NewFileFormat::OwlXml => model::Format::OwlXml,
+        }
+    }
+
+    fn extension(self) -> &'static str {
+        self.format().extension()
+    }
+}
+
+/// What „New …“ in the Project tool window asks for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct NewFileDto {
+    /// What to make.
+    pub kind: NewFileKind,
+    /// The folder it goes to, relative to the project folder with `/` (`""`: the project folder).
+    pub folder: String,
+    /// Its name; an ontology without extension gets the one of its format, a catalog without one `.xml`.
+    pub name: String,
+    /// The format of an ontology.
+    pub format: Option<NewFileFormat>,
+    /// The ontology IRI of an ontology; `None` takes the suggested one.
+    pub ontology_iri: Option<String>,
+    /// Whether a new ontology becomes the current one.
+    pub set_current: bool,
+}
+
+/// What a new file would be.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct NewFilePreview {
+    /// Its path, relative to the project folder with `/`.
+    pub path: String,
+    /// The ontology IRI suggested for an ontology: the folder of the current ontology's IRI with the name.
+    pub suggested_iri: Option<String>,
+    /// What blocks it.
+    pub checks: Vec<Check>,
+}
+
+/// A new file that was made.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct NewFileApplied {
+    /// Its path, relative to the project folder with `/`.
+    pub path: String,
+    /// The document of a new ontology, once loaded.
+    pub doc: Option<DocIdDto>,
+    /// The label of the undo step.
+    pub label: String,
+}
+
+/// What deleting one file or folder would mean.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct FileConsequences {
+    /// Its path, relative to the project folder with `/`.
+    pub path: String,
+    /// What it is.
+    pub kind: FileEntryKind,
+    /// What follows from deleting it, from its role in the project, one sentence each.
+    pub notes: Vec<String>,
+}
+
+/// What deleting files would mean.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct DeleteFilesPreview {
+    /// The revision it was planned on.
+    pub revision: RevisionDto,
+    /// Per file or folder asked for.
+    pub files: Vec<FileConsequences>,
+    /// What blocks it.
+    pub checks: Vec<Check>,
+    /// Whether the files go to the trash; else they are kept in memory for undo.
+    pub trash: bool,
+}
+
+/// What a path holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Node {
+    File(Vec<u8>),
+    Folder(Vec<(String, Node)>),
+    /// In the trash.
+    Trashed(TrashedItem),
+}
+
+impl Node {
+    fn size(&self) -> u64 {
+        match self {
+            Node::File(bytes) => bytes.len() as u64,
+            Node::Folder(entries) => entries.iter().map(|(_, n)| n.size()).sum(),
+            Node::Trashed(_) => 0,
+        }
+    }
+}
+
+/// One path of a step: what it held before and after.
+#[derive(Clone, Debug)]
+pub(crate) struct Change {
+    pub(crate) path: Utf8PathBuf,
+    pub(crate) before: Option<Node>,
+    pub(crate) after: Option<Node>,
+}
+
+/// A step on files.
+#[derive(Clone, Debug)]
+pub(crate) struct FileStep {
+    pub(crate) label: String,
+    pub(crate) changes: Vec<Change>,
+}
+
+fn io_error(path: &Utf8Path) -> impl FnOnce(io::Error) -> ApiError + '_ {
+    move |source| ApiError::Io {
+        path: path.to_owned(),
+        source,
+    }
+}
+
+/// What `path` holds now; `None` if nothing.
+pub(crate) fn capture(path: &Utf8Path) -> Result<Option<Node>, ApiError> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(io_error(path)(err)),
+    };
+    if meta.is_dir() {
+        let mut entries = Vec::new();
+        for entry in fs::read_dir(path).map_err(io_error(path))? {
+            let entry = entry.map_err(io_error(path))?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if let Some(node) = capture(&path.join(&name))? {
+                entries.push((name, node));
+            }
+        }
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(Some(Node::Folder(entries)))
+    } else {
+        Ok(Some(Node::File(fs::read(path).map_err(io_error(path))?)))
+    }
+}
+
+/// Puts `node` at `path`, whose folder exists, as a whole or not at all: a file through an atomic write, a folder
+/// built under a temporary name next to it and renamed into place.
+fn write_node(path: &Utf8Path, node: &Node) -> Result<(), ApiError> {
+    match node {
+        Node::File(bytes) => write_file(path, bytes),
+        Node::Folder(entries) => {
+            let dir = path.parent().unwrap_or(Utf8Path::new("."));
+            let name = path.file_name().unwrap_or_default();
+            let built = temporary_folder(dir, name).map_err(io_error(path))?;
+            let done = write_children(&built, entries)
+                .and_then(|()| fs::rename(&built, path).map_err(io_error(path)));
+            if done.is_err()
+                && let Err(err) = fs::remove_dir_all(&built)
+            {
+                tracing::warn!(%err, %built, "cannot remove a folder built for a step");
+            }
+            done
+        }
+        Node::Trashed(_) => Err(ApiError::Invalid(format!(
+            "{path} is in the trash; it comes back as a whole"
+        ))),
+    }
+}
+
+/// A new empty folder in `dir` under a name hidden from the user, `.<name>.noesis-<n>`. Made like any folder, so it
+/// gets the permissions a folder made in `dir` gets.
+fn temporary_folder(dir: &Utf8Path, name: &str) -> io::Result<Utf8PathBuf> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    loop {
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let candidate = dir.join(format!(".{name}.noesis-{}-{n}", std::process::id()));
+        match fs::create_dir(&candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+fn write_file(path: &Utf8Path, bytes: &[u8]) -> Result<(), ApiError> {
+    atomic_file::write(path, bytes, &atomic_file::Policy::PROJECT_FILE)
+        .map(|_| ())
+        .map_err(io_error(path))
+}
+
+/// Writes `entries` into the folder `dir`, which only this step sees yet.
+fn write_children(dir: &Utf8Path, entries: &[(String, Node)]) -> Result<(), ApiError> {
+    for (name, child) in entries {
+        let path = dir.join(name);
+        match child {
+            Node::File(bytes) => write_file(&path, bytes)?,
+            Node::Folder(inner) => {
+                fs::create_dir(&path).map_err(io_error(&path))?;
+                write_children(&path, inner)?;
+            }
+            Node::Trashed(_) => {
+                return Err(ApiError::Invalid(format!(
+                    "{path} is in the trash; it comes back as a whole"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Creates the missing folders above `path` and returns them, outermost first.
+fn create_parents(path: &Utf8Path) -> Result<Vec<Utf8PathBuf>, ApiError> {
+    let mut missing = Vec::new();
+    let mut parent = path.parent();
+    while let Some(dir) = parent {
+        if dir.as_str().is_empty() || fs::symlink_metadata(dir).is_ok() {
+            break;
+        }
+        missing.push(dir.to_owned());
+        parent = dir.parent();
+    }
+    missing.reverse();
+    for (made, dir) in missing.iter().enumerate() {
+        if let Err(err) = fs::create_dir(dir) {
+            let _ = remove_parents(&missing[..made]);
+            return Err(io_error(dir)(err));
+        }
+    }
+    Ok(missing)
+}
+
+/// Removes the folders `created` (outermost first) again; returns those that stay.
+fn remove_parents(created: &[Utf8PathBuf]) -> Vec<Utf8PathBuf> {
+    created
+        .iter()
+        .rev()
+        .filter(|dir| {
+            fs::remove_dir(dir)
+                .inspect_err(
+                    |err| tracing::warn!(%err, %dir, "cannot remove a folder made for a step"),
+                )
+                .is_err()
+        })
+        .cloned()
+        .collect()
+}
+
+fn remove(path: &Utf8Path) -> Result<(), ApiError> {
+    let meta = fs::symlink_metadata(path).map_err(io_error(path))?;
+    if meta.is_dir() {
+        fs::remove_dir_all(path).map_err(io_error(path))
+    } else {
+        fs::remove_file(path).map_err(io_error(path))
+    }
+}
+
+impl FileStep {
+    /// Puts every path into its state before (`undo`) or after: a path to be empty is emptied, and what it held is
+    /// kept as the other side (in `trash` if there is one); a path to hold something must be empty, else
+    /// nothing changes ([`ApiError::Conflict`]). All paths or none: a path that fails leaves nothing behind, the
+    /// paths before it are put back, with the folders made for them; what cannot be put back is reported
+    /// ([`ApiError::RollbackFailed`]). Returns the paths to reload.
+    pub(crate) fn apply(
+        &mut self,
+        undo: bool,
+        trash: Option<&dyn Trash>,
+    ) -> Result<Vec<Utf8PathBuf>, ApiError> {
+        for change in &self.changes {
+            let want = if undo { &change.before } else { &change.after };
+            if matches!(
+                (&change.before, &change.after),
+                (Some(Node::File(_)), Some(Node::File(_)))
+            ) {
+                let expected = if undo { &change.after } else { &change.before };
+                if &capture(&change.path)? != expected {
+                    return Err(ApiError::Conflict(change.path.clone()));
+                }
+                continue;
+            }
+            if want.is_some() && fs::symlink_metadata(&change.path).is_ok() {
+                return Err(ApiError::Conflict(change.path.clone()));
+            }
+        }
+        let mut made: Vec<Vec<Utf8PathBuf>> = Vec::with_capacity(self.changes.len());
+        for at in 0..self.changes.len() {
+            match put(&mut self.changes[at], undo, trash) {
+                Ok(parents) => made.push(parents),
+                Err(err) => {
+                    let mut left = Vec::new();
+                    for back in (0..at).rev() {
+                        let change = &mut self.changes[back];
+                        let made_here = if undo { &change.before } else { &change.after };
+                        // What this step made goes for good, not into the trash: the step keeps its own content.
+                        let back_out = if made_here.is_some() {
+                            remove(&change.path).map(|()| Vec::new())
+                        } else {
+                            put(change, !undo, trash)
+                        };
+                        match back_out {
+                            Ok(_) => left.extend(remove_parents(&made[back])),
+                            Err(again) => {
+                                tracing::warn!(%again, path = %change.path, "cannot put back");
+                                left.push(change.path.clone());
+                            }
+                        }
+                    }
+                    return Err(if left.is_empty() {
+                        err
+                    } else {
+                        ApiError::RollbackFailed {
+                            cause: Box::new(err),
+                            left,
+                        }
+                    });
+                }
+            }
+        }
+        Ok(self.changes.iter().map(|c| c.path.clone()).collect())
+    }
+}
+
+/// Puts the path of `change` into its state before (`undo`) or after; returns the folders made above it. On failure
+/// the path and its folders are as they were.
+fn put(
+    change: &mut Change,
+    undo: bool,
+    trash: Option<&dyn Trash>,
+) -> Result<Vec<Utf8PathBuf>, ApiError> {
+    let Change {
+        path,
+        before,
+        after,
+    } = change;
+    let (want, other) = if undo {
+        (before, after)
+    } else {
+        (after, before)
+    };
+    match want {
+        Some(node) => {
+            let parents = create_parents(path)?;
+            let written = match node {
+                Node::Trashed(item) => {
+                    let trash = trash.ok_or_else(|| {
+                        ApiError::Invalid(format!("{path} is in the trash, which is not at hand"))
+                    })?;
+                    trash.restore(item, path).map_err(|err| match err {
+                        RestoreError::Gone => {
+                            ApiError::Invalid(format!("{path} is no longer in the trash"))
+                        }
+                        RestoreError::Failed(why) => ApiError::Invalid(format!(
+                            "Cannot take {path} back from the trash: {why}"
+                        )),
+                    })
+                }
+                node => write_node(path, node),
+            };
+            match written {
+                Ok(()) => Ok(parents),
+                Err(err) => {
+                    remove_parents(&parents);
+                    Err(err)
+                }
+            }
+        }
+        None => {
+            if let Some(now) = take(path, trash)? {
+                *other = Some(now);
+            }
+            Ok(Vec::new())
+        }
+    }
+}
+
+/// Empties `path` and returns what it held: in `trash` unless it is an empty file or folder or the trash refuses,
+/// else in memory up to [`KEEP_LIMIT`]. `None` if nothing was there.
+fn take(path: &Utf8Path, trash: Option<&dyn Trash>) -> Result<Option<Node>, ApiError> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(io_error(path)(err)),
+    };
+    let empty = if meta.is_dir() {
+        fs::read_dir(path).is_ok_and(|mut read| read.next().is_none())
+    } else {
+        meta.len() == 0
+    };
+    if !empty && let Some(trash) = trash {
+        match trash.trash(path) {
+            Ok(item) => return Ok(Some(Node::Trashed(item))),
+            Err(err) => tracing::warn!(%path, %err, "the trash refused; kept in memory"),
+        }
+    }
+    let now = capture(path)?;
+    if now.as_ref().map_or(0, Node::size) > KEEP_LIMIT {
+        return Err(ApiError::Invalid(format!(
+            "{path}: the trash refused, and it is too large to keep for undo"
+        )));
+    }
+    remove(path)?;
+    Ok(now)
+}
+
+/// The path of `request` and what blocks it.
+fn target(state: &ProjectState, request: &NewFileDto) -> (Option<Utf8PathBuf>, String, Vec<Check>) {
+    let mut checks = Vec::new();
+    let name = request.name.trim();
+    let mut file = name.to_owned();
+    if name.is_empty() {
+        checks.push(Check::blocker(CheckCode::NameMissing, "Enter a name"));
+    } else if name.contains(['/', '\\']) || name == "." || name == ".." {
+        checks.push(Check::blocker(
+            CheckCode::NameInvalid,
+            "A name has no / or \\",
+        ));
+    } else if !name.contains('.') {
+        match request.kind {
+            NewFileKind::Ontology => {
+                file = format!("{name}.{}", request.format.unwrap_or_default().extension());
+            }
+            NewFileKind::Catalog => file = format!("{name}.xml"),
+            NewFileKind::Folder | NewFileKind::Text => {}
+        }
+    }
+    let folder = match files::inside(&state.root, &request.folder) {
+        Ok(folder) => folder,
+        Err(_) => {
+            checks.push(Check::blocker(
+                CheckCode::OutsideProject,
+                "The folder is not in the project",
+            ));
+            return (None, file, checks);
+        }
+    };
+    let path = folder.join(&file);
+    let rel = if request.folder.is_empty() {
+        file.clone()
+    } else {
+        format!("{}/{file}", request.folder)
+    };
+    if !checks.iter().any(|c| c.blocker) && fs::symlink_metadata(&path).is_ok() {
+        checks.push(Check::blocker(
+            CheckCode::Exists,
+            format!("{rel} exists already"),
+        ));
+    }
+    (Some(path), rel, checks)
+}
+
+/// The ontology IRI suggested for a new ontology file named `name`: the current ontology's IRI up to its last `/`
+/// with the name without extension, else `http://example.org/<name>`.
+fn suggested_iri(snapshot: &Snapshot, name: &str) -> String {
+    let stem = name.trim();
+    let stem = stem.rsplit_once('.').map_or(stem, |(stem, _)| stem);
+    let base = snapshot
+        .current_ontology()
+        .and_then(|doc| snapshot.document(doc))
+        .and_then(|d| {
+            d.store()
+                .ontology_ids()
+                .find_map(|(_, id)| id.iri.as_ref().map(ToString::to_string))
+        })
+        .and_then(|iri| iri.rsplit_once('/').map(|(base, _)| format!("{base}/")))
+        .filter(|base| base.contains("://") && !base.ends_with("://"))
+        .unwrap_or_else(|| "http://example.org/".to_owned());
+    format!("{base}{stem}")
+}
+
+/// What `request` would make.
+pub(crate) fn preview_new_file(
+    state: &ProjectState,
+    snapshot: &Snapshot,
+    request: &NewFileDto,
+) -> NewFilePreview {
+    let (_, path, mut checks) = target(state, request);
+    let suggested =
+        (request.kind == NewFileKind::Ontology).then(|| suggested_iri(snapshot, &request.name));
+    if request.kind == NewFileKind::Ontology
+        && let Some(iri) = request.ontology_iri.as_deref().map(str::trim)
+        && !model::wellformed::is_absolute_iri(iri)
+    {
+        checks.push(Check::blocker(
+            CheckCode::IriInvalid,
+            "The ontology IRI is not an absolute IRI",
+        ));
+    }
+    NewFilePreview {
+        path,
+        suggested_iri: suggested,
+        checks,
+    }
+}
+
+/// The namespace of the default prefix of a new ontology with IRI `iri`.
+fn default_namespace(iri: &str) -> String {
+    if iri.ends_with('#') || iri.ends_with('/') {
+        iri.to_owned()
+    } else {
+        format!("{iri}#")
+    }
+}
+
+/// The bytes of a new ontology file in `format` with the ontology `iri` and its default prefix (neither if `iri` is
+/// empty) and the prefixes of the OWL vocabulary, written by the format's writer.
+pub(crate) fn ontology_bytes(format: NewFileFormat, iri: &str) -> Result<Vec<u8>, ApiError> {
+    let ns = (!iri.is_empty()).then(|| default_namespace(iri));
+    let default = ns.as_deref().map(|ns| ("", ns));
+    let vocabulary = model::vocab::STANDARD_PREFIXES;
+    let header = model::Component::OntologyID(model::OntologyId {
+        iri: (!iri.is_empty()).then(|| model::iri(iri)),
+        viri: None,
+    });
+    let format = format.format();
+    let document = model::Document::from_parsed(
+        DocId::from_raw(0),
+        Utf8PathBuf::new(),
+        model::Editable::default(),
+        model::ParsedOntology {
+            format,
+            components: vec![std::sync::Arc::new(header.into())],
+            prefixes: Some(
+                default
+                    .into_iter()
+                    .chain(vocabulary)
+                    .map(|(name, namespace)| (name.to_owned(), namespace.to_owned()))
+                    .collect(),
+            ),
+            unmapped: model::Unmapped::default(),
+            file: model::FileState::of(b""),
+        },
+    );
+    syntax::write_whole(
+        &document,
+        format,
+        false,
+        model::LineEnd::Lf,
+        &[],
+        model::MissingDeclarations::Reject,
+        // A new file is a few lines: checked always, whatever `write.read_back` says.
+        model::ReadBack::Check,
+    )
+    .map(model::Written::into_bytes)
+    .map_err(|err| ApiError::Invalid(format!("Cannot write the new {format} file: {err}")))
+}
+
+/// An empty OASIS catalog.
+pub(crate) const CATALOG_TEXT: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n\
+<catalog prefer=\"public\" xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\n</catalog>\n";
+
+/// The step that makes `request`, with its relative path; an error if a check blocks it.
+pub(crate) fn plan_new_file(
+    state: &ProjectState,
+    snapshot: &Snapshot,
+    request: &NewFileDto,
+) -> Result<(FileStep, String), ApiError> {
+    let preview = preview_new_file(state, snapshot, request);
+    if let Some(blocker) = preview.checks.iter().find(|c| c.blocker) {
+        return Err(ApiError::Invalid(blocker.message.clone()));
+    }
+    let (Some(path), rel, _) = target(state, request) else {
+        return Err(ApiError::Invalid(
+            "The folder is not in the project".to_owned(),
+        ));
+    };
+    let node = match request.kind {
+        NewFileKind::Folder => Node::Folder(Vec::new()),
+        NewFileKind::Text => Node::File(Vec::new()),
+        NewFileKind::Catalog => Node::File(CATALOG_TEXT.as_bytes().to_vec()),
+        NewFileKind::Ontology => {
+            let iri = request
+                .ontology_iri
+                .as_deref()
+                .map(str::trim)
+                .filter(|iri| !iri.is_empty())
+                .map(str::to_owned)
+                .or(preview.suggested_iri)
+                .unwrap_or_default();
+            Node::File(ontology_bytes(request.format.unwrap_or_default(), &iri)?)
+        }
+    };
+    let what = match request.kind {
+        NewFileKind::Ontology => "Ontology",
+        NewFileKind::Folder => "Folder",
+        NewFileKind::Text => "File",
+        NewFileKind::Catalog => "Catalog",
+    };
+    let name = path.file_name().unwrap_or_default().to_owned();
+    Ok((
+        FileStep {
+            label: format!("New {what} {name}"),
+            changes: vec![Change {
+                path,
+                before: None,
+                after: Some(node),
+            }],
+        },
+        rel,
+    ))
+}
+
+/// The paths asked for, absolute, and what blocks them.
+fn delete_targets(
+    state: &ProjectState,
+    paths: &[String],
+) -> (Vec<(String, Utf8PathBuf)>, Vec<Check>) {
+    let mut checks = Vec::new();
+    let mut out = Vec::new();
+    for rel in paths {
+        match files::inside(&state.root, rel) {
+            Ok(path) if !rel.is_empty() => {
+                if fs::symlink_metadata(&path).is_err() {
+                    checks.push(Check::blocker(CheckCode::Gone, format!("{rel} is gone")));
+                } else if !out
+                    .iter()
+                    .any(|(_, p): &(String, Utf8PathBuf)| path.starts_with(p))
+                {
+                    out.retain(|(_, p): &(String, Utf8PathBuf)| !p.starts_with(&path));
+                    out.push((rel.clone(), path));
+                }
+            }
+            _ => checks.push(Check::blocker(
+                CheckCode::OutsideProject,
+                format!("{rel} is not in the project"),
+            )),
+        }
+    }
+    if out.is_empty() && checks.is_empty() {
+        checks.push(Check::blocker(CheckCode::NothingToDo, "Nothing to delete"));
+    }
+    (out, checks)
+}
+
+/// Short names of up to five of `iris`, „and n more“.
+fn some(iris: &[String], snapshot: &Snapshot) -> String {
+    let prefixes = snapshot
+        .documents()
+        .next()
+        .map(|d| d.prefixes().clone())
+        .unwrap_or_default();
+    let mut names: Vec<String> = iris
+        .iter()
+        .take(5)
+        .map(|i| tokens::short_name(i, &prefixes))
+        .collect();
+    if iris.len() > 5 {
+        names.push(format!("and {} more", iris.len() - 5));
+    }
+    names.join(", ")
+}
+
+/// The files below `path` (itself if a file), absolute.
+fn files_below(path: &Utf8Path) -> Vec<Utf8PathBuf> {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return Vec::new();
+    };
+    if !meta.is_dir() {
+        return vec![path.to_owned()];
+    }
+    let mut out = Vec::new();
+    if let Ok(entries) = fs::read_dir(path) {
+        for entry in entries.flatten() {
+            if let Ok(child) = Utf8PathBuf::from_path_buf(entry.path()) {
+                out.extend(files_below(&child));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// What deleting the one file `file` would mean, given the files `gone` that go with it.
+fn notes_of(
+    state: &ProjectState,
+    snapshot: &Snapshot,
+    file: &Utf8Path,
+    gone: &BTreeSet<Utf8PathBuf>,
+) -> Vec<String> {
+    let mut notes = Vec::new();
+    let rel = |p: &Utf8Path| crate::paths::shown(&state.root, p);
+    let importers =
+        |matches: &dyn Fn(&resolver::Resolution) -> bool| -> BTreeMap<String, Vec<String>> {
+            let mut by_iri: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            for import in state.imports.iter() {
+                if matches(&import.resolution) && !gone.contains(&import.from) {
+                    by_iri
+                        .entry(import.iri.clone())
+                        .or_default()
+                        .push(rel(&import.from));
+                }
+            }
+            by_iri
+        };
+    if let Some(info) = state.documents.iter().find(|d| d.path == file)
+        && let Some(document) = snapshot.document(info.id)
+    {
+        let doc: DocId = info.id;
+        if document.dirty() {
+            notes.push("Its unsaved changes are lost.".to_owned());
+        }
+        if snapshot.current_ontology() == Some(doc) {
+            notes.push("It is the current ontology; there will be none.".to_owned());
+        }
+        let others: Vec<_> = snapshot
+            .documents()
+            .filter(|d| d.id() != doc && !gone.contains(d.path()))
+            .collect();
+        let declared: BTreeSet<String> = declared_entities(document.store())
+            .map(|(_, iri)| iri.to_string())
+            .collect();
+        let orphans: Vec<String> = declared
+            .iter()
+            .filter(|iri| {
+                let iri = model::iri(iri);
+                !others
+                    .iter()
+                    .any(|d| d.store().declarations(&iri).next().is_some())
+                    && others.iter().any(|d| d.store().mentions(&iri))
+            })
+            .cloned()
+            .collect();
+        if !declared.is_empty() {
+            notes.push(format!(
+                "It declares {} {}.",
+                declared.len(),
+                if declared.len() == 1 {
+                    "entity"
+                } else {
+                    "entities"
+                }
+            ));
+        }
+        if !orphans.is_empty() {
+            notes.push(format!(
+                "{} declared only here {} still used in other files and become undeclared: {}.",
+                orphans.len(),
+                if orphans.len() == 1 { "is" } else { "are" },
+                some(&orphans, snapshot)
+            ));
+        }
+        let to_it = importers(&|r| match r {
+            resolver::Resolution::Catalog { file: f, .. }
+            | resolver::Resolution::ProjectFile { file: f }
+            | resolver::Resolution::File { file: f } => f == file,
+            resolver::Resolution::Web { .. } | resolver::Resolution::Unresolved { .. } => false,
+        });
+        for (iri, from) in to_it {
+            notes.push(format!(
+                "{} {} it ({iri}); the import will be resolved anew, from the web or not at all.",
+                from.join(", "),
+                if from.len() == 1 { "imports" } else { "import" }
+            ));
+        }
+    } else if state.catalogs.contains_key(file) {
+        let through = importers(
+            &|r| matches!(r, resolver::Resolution::Catalog { catalog, .. } if catalog == file),
+        );
+        if through.is_empty() {
+            notes.push("No import of the project resolves through it now.".to_owned());
+        }
+        for (iri, from) in through {
+            notes.push(format!(
+                "The import of {iri} in {} resolves through it; it will be resolved anew, from another catalog, the \
+                 web or not at all.",
+                from.join(", ")
+            ));
+        }
+    } else if state.settings_file(settings::PROJECT_SETTINGS).as_deref() == Some(file) {
+        notes.push(
+            "These are the project settings: name, content languages, rendering and the rules for new entities go \
+             back to their defaults."
+                .to_owned(),
+        );
+    }
+    notes
+}
+
+/// What deleting `paths` (relative with `/`) would mean.
+pub(crate) fn preview_delete_files(
+    state: &ProjectState,
+    snapshot: &Snapshot,
+    paths: &[String],
+    trash: bool,
+) -> DeleteFilesPreview {
+    let (targets, mut checks) = delete_targets(state, paths);
+    let gone: BTreeSet<Utf8PathBuf> = targets.iter().flat_map(|(_, p)| files_below(p)).collect();
+    let mut size = 0;
+    let mut files_out = Vec::new();
+    for (rel, path) in &targets {
+        let folder = path.is_dir();
+        let mut notes = Vec::new();
+        if folder {
+            let below = files_below(path);
+            notes.push(format!(
+                "It holds {} {}.",
+                below.len(),
+                if below.len() == 1 { "file" } else { "files" }
+            ));
+            for file in &below {
+                for note in notes_of(state, snapshot, file, &gone) {
+                    let name = file
+                        .strip_prefix(path)
+                        .map_or_else(|_| file.to_string(), ToString::to_string);
+                    notes.push(format!("{name}: {note}"));
+                }
+            }
+        } else {
+            notes = notes_of(state, snapshot, path, &gone);
+        }
+        if notes.is_empty() {
+            notes.push("No other file depends on it.".to_owned());
+        }
+        size += files_below(path)
+            .iter()
+            .filter_map(|f| fs::metadata(f).ok())
+            .map(|m| m.len())
+            .sum::<u64>();
+        let kind = if folder {
+            FileEntryKind::Folder
+        } else if state.documents.iter().any(|d| &d.path == path) {
+            FileEntryKind::Ontology
+        } else if state.catalogs.contains_key(path) {
+            FileEntryKind::Catalog
+        } else {
+            FileEntryKind::Other
+        };
+        files_out.push(FileConsequences {
+            path: rel.clone(),
+            kind,
+            notes,
+        });
+    }
+    if !trash && size > KEEP_LIMIT {
+        checks.push(Check::blocker(
+            CheckCode::TooLarge,
+            "More than 64 MB: too large to keep for undo; delete it outside Noesis",
+        ));
+    }
+    DeleteFilesPreview {
+        revision: snapshot.revision().into(),
+        files: files_out,
+        checks,
+        trash,
+    }
+}
+
+/// The step that deletes `paths`; an error if a check blocks it.
+pub(crate) fn plan_delete_files(
+    state: &ProjectState,
+    snapshot: &Snapshot,
+    paths: &[String],
+    trash: bool,
+) -> Result<FileStep, ApiError> {
+    let preview = preview_delete_files(state, snapshot, paths, trash);
+    if let Some(blocker) = preview.checks.iter().find(|c| c.blocker) {
+        return Err(ApiError::Invalid(blocker.message.clone()));
+    }
+    let (targets, _) = delete_targets(state, paths);
+    // What each path holds is taken when the step runs (to the trash, or into memory).
+    let changes = targets
+        .iter()
+        .map(|(_, path)| Change {
+            path: path.clone(),
+            before: None,
+            after: None,
+        })
+        .collect();
+    let label = match targets.as_slice() {
+        [(rel, _)] => format!("Delete {}", rel.rsplit('/').next().unwrap_or(rel)),
+        many => format!("Delete {} Files", many.len()),
+    };
+    Ok(FileStep { label, changes })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_file_formats_are_named_from_the_format_table() {
+        let named = NewFileFormat::named();
+        for format in NewFileFormat::ALL {
+            // A new format fails to compile here until it is listed.
+            match format {
+                NewFileFormat::Turtle
+                | NewFileFormat::RdfXml
+                | NewFileFormat::Functional
+                | NewFileFormat::Manchester
+                | NewFileFormat::OwlXml => {}
+            }
+            let row = named.iter().find(|n| n.format == format);
+            assert_eq!(row.map(|n| n.name.as_str()), Some(format.format().name()));
+        }
+        assert_eq!(named.len(), NewFileFormat::ALL.len());
+        assert_eq!(named[0].format, NewFileFormat::default());
+    }
+
+    fn folder() -> (tempfile::TempDir, Utf8PathBuf) {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let root = Utf8PathBuf::from_path_buf(dir.path().to_path_buf())
+            .unwrap_or_else(|_| panic!("UTF-8"));
+        (dir, root)
+    }
+
+    fn entries(root: &Utf8Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(root)
+            .map(|read| {
+                read.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn failed_folder_step_leaves_nothing_behind() {
+        let (_dir, root) = folder();
+        let mut step = FileStep {
+            label: "Make".to_owned(),
+            changes: vec![
+                Change {
+                    path: root.join("new/deep/x.txt"),
+                    before: None,
+                    after: Some(Node::File(b"x".to_vec())),
+                },
+                Change {
+                    path: root.join("f"),
+                    before: None,
+                    // The second child cannot be written: a NUL in its name.
+                    after: Some(Node::Folder(vec![
+                        ("a".to_owned(), Node::File(b"a".to_vec())),
+                        ("b\0c".to_owned(), Node::File(b"b".to_vec())),
+                    ])),
+                },
+            ],
+        };
+        assert!(step.apply(false, None).is_err());
+        assert_eq!(entries(&root), Vec::<String>::new());
+    }
+}

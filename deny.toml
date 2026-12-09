@@ -1,0 +1,141 @@
+# cargo-deny configuration: licenses, sources and advisories of the Rust dependencies.
+
+[graph]
+all-features = true
+# The platforms Noesis ships for. Other targets pull in crates that are never built, e.g. webpki-root-certs
+# (CDLA-Permissive-2.0) through rustls-platform-verifier on wasm32 only.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+]
+
+[advisories]
+yanked = "deny"
+# Transitive dependencies count too; the default scope differs between cargo-deny versions.
+unmaintained = "all"
+ignore = [
+    # Unmaintained compile-time proc macros without reported vulnerabilities, required by pinned specta and Tauri's
+    # gtk-rs. Recheck on every specta or Tauri update.
+    { id = "RUSTSEC-2024-0436", reason = "paste via specta 2.0.0-rc.25 (function feature, needed by tauri-specta); no alternative in specta 2" },
+    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error via gtk-rs 0.18 (glib-macros), which Tauri 2 uses on Linux; no alternative in Tauri 2" },
+    # Unmaintained, no reported vulnerability; recheck on every trash update.
+    { id = "RUSTSEC-2026-0543", reason = "chrono via the chrono feature of trash 5, on Linux only: it writes and reads the deletion date of the freedesktop trash, which picks the item just trashed" },
+]
+
+[licenses]
+# Permissive licenses compatible with GPL-3.0-or-later, the license of Noesis, are allowed for every crate;
+# copyleft licenses only for the crates listed under `exceptions`, after a
+# review and with an entry in NOTICE (checked by crates/api/tests/licenses.rs).
+allow = [
+    # Noesis itself.
+    "GPL-3.0-or-later",
+    # Most crates.
+    "MIT",
+    "Apache-2.0",
+    # target-lexicon (build of Tauri); rustix, linux-raw-sys, blake3 offer it besides MIT/Apache-2.0.
+    "Apache-2.0 WITH LLVM-exception",
+    # Inflector (specta), zerocopy.
+    "BSD-2-Clause",
+    # subtle (rustls), brotli and alloc-no-stdlib (Tauri).
+    "BSD-3-Clause",
+    # ring, rustls-webpki, untrusted (TLS for web imports, ureq).
+    "ISC",
+    # foldhash (hashbrown), objc2 crates, miniz_oxide.
+    "Zlib",
+    # ICU crates (idna, url).
+    "Unicode-3.0",
+    # notify: public domain dedication, GPL-compatible (FSF).
+    "CC0-1.0",
+]
+confidence-threshold = 0.93
+unused-allowed-license = "warn"
+
+# Horned-OWL: weak copyleft, statically linked into app and cli; compatible because the combined work is under
+# GPL-3.0.
+[[licenses.exceptions]]
+crate = "horned-owl"
+allow = ["LGPL-3.0-only"]
+
+[[licenses.exceptions]]
+crate = "horned-catalog"
+allow = ["LGPL-3.0-only"]
+
+[[licenses.exceptions]]
+crate = "horned-pretty-rdf"
+allow = ["LGPL-3.0-only"]
+
+[[licenses.exceptions]]
+crate = "horned-profile"
+allow = ["LGPL-3.0-only"]
+
+# MPL-2.0 (file-level copyleft), used unchanged; compatible through its secondary-license clause.
+# Persistent maps of the snapshots (model).
+[[licenses.exceptions]]
+crate = "imbl"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "imbl-sized-chunks"
+allow = ["MPL-2.0"]
+
+# dirs-sys (cache folder of the resolver).
+[[licenses.exceptions]]
+crate = "option-ext"
+allow = ["MPL-2.0"]
+
+# HTML handling of tauri-utils (dom_query).
+[[licenses.exceptions]]
+crate = "cssparser"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "cssparser-macros"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "selectors"
+allow = ["MPL-2.0"]
+
+[[licenses.exceptions]]
+crate = "dtoa-short"
+allow = ["MPL-2.0"]
+
+# Horned-OWL and its helper crates state the deprecated SPDX id `LGPL-3.0` and ship the GPL 3 and LGPL 3 texts
+# without an "or later" notice; SPDX reads the old id as `LGPL-3.0-only`.
+[[licenses.clarify]]
+crate = "horned-owl"
+expression = "LGPL-3.0-only"
+license-files = []
+
+[[licenses.clarify]]
+crate = "horned-catalog"
+expression = "LGPL-3.0-only"
+license-files = []
+
+[[licenses.clarify]]
+crate = "horned-pretty-rdf"
+expression = "LGPL-3.0-only"
+license-files = []
+
+[[licenses.clarify]]
+crate = "horned-profile"
+expression = "LGPL-3.0-only"
+license-files = []
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Internal path dependencies have no version; they are never published.
+allow-wildcard-paths = true
+
+# Allowed registries and explicitly approved git sources.
+[sources]
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+unknown-registry = "deny"
+unknown-git = "deny"
+# Our variants of Horned-OWL and of the RDF/XML parser oxrdfxml until upstream releases the fixes.
+allow-git = ["https://github.com/mrnolte/horned-owl", "https://github.com/mrnolte/oxigraph"]

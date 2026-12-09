@@ -1,0 +1,23 @@
+# Vendored from janekx21/owl-ms-language-server (see UPSTREAM.md). Upstream inherits the edition from the
+# language server's workspace; it is explicit here. Not part of the workspace lints: the FFI declaration needs
+# `unsafe extern "C"`.
+[package]
+name = "tree-sitter-turtle"
+description = "Turtle grammar for the tree-sitter parsing library"
+version = "0.0.1"
+edition = "2024"
+rust-version.workspace = true
+license = "MIT"
+repository = "https://github.com/janekx21/owl-ms-language-server"
+publish = false
+build = "build.rs"
+include = ["build.rs", "src/*", "queries/*", "grammar.js", "tree-sitter.json", "LICENSE"]
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+tree-sitter-language.workspace = true
+
+[build-dependencies]
+cc.workspace = true

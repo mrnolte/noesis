@@ -1,0 +1,6 @@
+---
+source: crates/syntax/tests/manchester_fixes.rs
+assertion_line: 9
+expression: tree.to_sexp()
+---
+(source_file prefix: (prefix_declaration (keyword_prefix) (prefix_name) (full_iri)) ontology: (ontology (keyword_ontology) iri: (ontology_iri (full_iri)) frame: (class_frame (keyword_class) iri: (class_iri (abbreviated_iri)))))

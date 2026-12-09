@@ -1,0 +1,31 @@
+---
+source: crates/commands/tests/rdf_xml.rs
+expression: "diff(&text, &new)"
+---
+@@ line 8
++      xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
++      xmlns:x="http://example.org/x#">
+-      xmlns:ex="http://example.org/x#"
+-      xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#">
+      <owl:Ontology rdf:about="http://example.org/o"/>
+  
+  
+  
+      <!--
+      ///////////////////////////////////////////////////////////////////////////////////////
+      //
+      // Classes
+      //
+      ///////////////////////////////////////////////////////////////////////////////////////
+       -->
+  
+  
+  
+  
+      <!-- http://example.org/o#A -->
+  
+      <owl:Class rdf:about="http://example.org/o#A">
+          <rdfs:subClassOf rdf:resource="http://example.org/o#C"/>
+          <rdfs:label xml:lang="en">a</rdfs:label>
++         <x:note>n</x:note>
+-         <ex:note>n</ex:note>

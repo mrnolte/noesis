@@ -1,0 +1,25 @@
+# Edge case: comments in functional-style syntax - before the prefixes, between and inside axioms,
+# and a # inside literals and IRIs.
+Prefix(:=<http://example.org/noesis/edge-cases/ofn/comments#>) # after a prefix
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)
+
+# between the prefixes and the ontology
+Ontology(<http://example.org/noesis/edge-cases/ofn/comments>
+Annotation(rdfs:comment "A # inside a literal is not a comment."@en)
+Annotation(rdfs:seeAlso <http://example.org/docs#comments>)
+
+# Declarations
+Declaration(Class(:A))
+Declaration(Class(:B)) # after an axiom
+Declaration(ObjectProperty(:relatedTo))
+
+SubClassOf(
+    # inside an axiom
+    :A
+    ObjectSomeValuesFrom(:relatedTo # between arguments
+        :B)
+)
+AnnotationAssertion(rdfs:label :A "A")
+)
+# after the closing parenthesis of the ontology

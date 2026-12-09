@@ -1,0 +1,255 @@
+<!-- Ontology and closure figures retain the previous value while the core computes. LanguageChanged requests fresh figures; names and profiles open explanations, target pills open TargetPopup. -->
+<script lang="ts">
+  import { onDestroy, onMount } from "svelte";
+  import type { LanguageDto, LanguageFigures, TargetDto } from "../api/bindings";
+  import { commands } from "../api/bindings";
+  import { call } from "../api/core";
+  import { Requests } from "../async/requests";
+  import { tab } from "../view/context";
+  import { motion } from "../shell/tabbar";
+  import Warning from "./icons/Warning.svelte";
+  import DlName from "./DlName.svelte";
+  import TagPill from "./TagPill.svelte";
+  import TargetPopup from "./TargetPopup.svelte";
+  import { PROFILE_TITLES, targetsText } from "./targets";
+
+  const ctx = tab();
+  const doc = $derived(ctx.doc);
+  let language = $state<LanguageDto | null>(null);
+  const loads = new Requests();
+  onDestroy(() => loads.end());
+
+  async function load() {
+    if (doc === null) return;
+    const ticket = loads.next();
+    try {
+      const got = await call(commands.ontologyLanguage(doc));
+      if (ticket.current) language = got;
+    } catch (err) {
+      // A document that is gone or a project that closed: nothing to show, the view goes too.
+      if (ticket.current) language = null;
+      console.debug("expressivity", err);
+    }
+  }
+
+  // Again for each revision the view shows; the core answers at once, with the older value while it computes.
+  $effect(() => {
+    void ctx.revision();
+    void doc;
+    void load();
+  });
+
+  onMount(() =>
+    ctx.ws.onLanguage((changed) => {
+      if (changed === doc) void load();
+    }),
+  );
+
+  type Column = {
+    label: string;
+    side: "Ontology" | "Closure";
+    figures: LanguageFigures | null;
+    incomplete: boolean;
+    targets: TargetDto[];
+  };
+  const columns = $derived<Column[]>([
+    { label: "Ontology", side: "Ontology", figures: language?.document ?? null, incomplete: false, targets: language?.document_targets ?? [] },
+    {
+      label: "Imports Closure",
+      side: "Closure",
+      figures: language?.closure ?? null,
+      incomplete: language?.incomplete ?? false,
+      targets: language?.closure_targets ?? [],
+    },
+  ]);
+
+  /** The column whose target popup is open, with the pill it hangs on. */
+  let editing = $state<{ column: Column; anchor: HTMLElement } | null>(null);
+  let refused = $state<string | null>(null);
+
+  function explain(side: "Ontology" | "Closure", focus: string | null) {
+    if (doc !== null) ctx.ws.explainLanguage(doc, side, focus);
+  }
+
+  async function setTargets(side: "Ontology" | "Closure", targets: string[]) {
+    if (doc === null) return;
+    try {
+      await call(commands.setLanguageTargets(doc, side, targets));
+      refused = null;
+      void load();
+    } catch (err) {
+      refused = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  /** A description logic name among the targets is exceeded: the name shows in the warning color. */
+  const nameExceeded = (column: Column) => column.targets.some((t) => !(t.text in PROFILE_TITLES) && t.exceeded === true);
+  const exceeded = (column: Column) => column.targets.filter((t) => t.exceeded === true).map((t) => t.text);
+
+  function copyPlain(event: ClipboardEvent, plain: string) {
+    if (!event.clipboardData) return;
+    event.clipboardData.setData("text/plain", plain);
+    event.preventDefault();
+  }
+</script>
+
+<div class="lang" role="table" aria-label="Expressivity and OWL 2 Profiles" class:pending={language?.pending}>
+  <span role="columnheader"></span>
+  {#each columns as column (column.label)}
+    <span class="h" role="columnheader">{column.label}</span>
+  {/each}
+
+  <span class="k" role="rowheader">DL Expressivity</span>
+  {#each columns as column (column.label)}
+    <span class="v" role="cell">
+      {#if column.figures}
+        {@const plain = column.figures.expressivity}
+        <button
+          type="button"
+          class="lk dl"
+          class:exceeded={nameExceeded(column)}
+          title="Description Logic: {plain} — Explain in Language Window"
+          aria-label={plain}
+          oncopy={(e) => copyPlain(e, plain)}
+          onclick={() => explain(column.side, null)}><DlName name={plain} /></button
+        >
+        {#if column.incomplete}
+          <span class="bad" role="img" aria-label="Incomplete" title="Imports Unresolved: The Closure Is Incomplete"><Warning /></span>
+        {/if}
+      {:else}
+        <span class="bone" class:still={motion() === 0} aria-busy="true" aria-label="Computing"></span>
+      {/if}
+    </span>
+  {/each}
+
+  <span class="k" role="rowheader">OWL 2 Profiles</span>
+  {#each columns as column (column.label)}
+    <span class="v" role="cell">
+      {#if column.figures}
+        {#each column.figures.profiles as profile (profile)}
+          <button type="button" class="lk chip" title="{PROFILE_TITLES[profile]} Met — Explain in Language Window" onclick={() => explain(column.side, profile)}
+            >{profile}</button
+          >
+        {:else}
+          <button
+            type="button"
+            class="lk none"
+            title="Not in OWL 2 DL, Nor in Any of Its Profiles — Explain in Language Window"
+            onclick={() => explain(column.side, "DL")}>None</button
+          >
+        {/each}
+      {:else}
+        <span class="bone" class:still={motion() === 0} aria-busy="true" aria-label="Computing"></span>
+      {/if}
+    </span>
+  {/each}
+
+  <span class="k" role="rowheader">Targets</span>
+  {#each columns as column (column.label)}
+    {@const beyond = exceeded(column)}
+    {@const text = targetsText(column.targets)}
+    <span class="v" role="cell">
+      {#if beyond.length > 0}
+        <span class="bad" role="img" aria-label="Beyond {beyond.join(', ')}" title="Beyond {beyond.join(', ')}: See the Warnings in the Problems Window"
+          ><Warning /></span
+        >
+      {/if}
+      <TagPill
+        text={text ?? "none"}
+        none={text === null}
+        open={editing?.column.side === column.side}
+        title="Profiles and a Description Logic Name the {column.label} Should Stay Within — Click to Change"
+        label="Targets of the {column.label}: {text ?? 'None'}"
+        onclick={(e) => (editing = { column, anchor: e.currentTarget as HTMLElement })}
+      />
+    </span>
+  {/each}
+  {#if refused}<span class="refused" role="alert">{refused}</span>{/if}
+</div>
+{#if editing}
+  {@const column = editing.column}
+  <TargetPopup
+    heading="Targets of the {column.label}"
+    current={column.targets.map((t) => t.text)}
+    anchor={editing.anchor}
+    onapply={(t) => void setTargets(column.side, t)}
+    onclose={() => (editing = null)}
+  />
+{/if}
+
+<style>
+  .lang {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
+    gap: 4px 12px;
+    align-items: center;
+    margin-top: 6px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+  }
+  .h {
+    color: var(--text-muted);
+    font-size: var(--size-badge);
+    text-align: right;
+  }
+  .k {
+    color: var(--text-muted);
+  }
+  .v {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    min-height: 18px;
+  }
+  .pending .v {
+    opacity: 0.7;
+    transition: opacity 0.2s;
+  }
+  button.lk {
+    border: 0;
+    background: none;
+    padding: 0;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  /* Links as everywhere: underlined and in the link color on hover. */
+  .lk:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    color: var(--link-hover);
+  }
+  .dl.exceeded {
+    color: var(--warning-text);
+  }
+  .refused {
+    grid-column: 1 / -1;
+    color: var(--error-text);
+    font-size: var(--size-small);
+  }
+  .bad {
+    display: inline-flex;
+    width: 13px;
+    height: 13px;
+    color: var(--warning);
+  }
+  button.chip {
+    padding: 0 6px;
+    border-radius: var(--radius-popup);
+    background: var(--bg-control);
+    font-family: var(--font-mono);
+    font-size: var(--size-badge);
+    line-height: 16px;
+  }
+  .none {
+    color: var(--text-faint);
+    font-size: var(--size-list);
+  }
+  .bone {
+    width: 64px;
+    height: 12px;
+  }
+</style>

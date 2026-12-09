@@ -1,0 +1,158 @@
+//! Writing a document anew or in another format (`noesis format`).
+
+mod common;
+
+use std::fs;
+
+use api::{Format, FormatOutcome, FormatRequest, OpenOptions, Project};
+use camino::Utf8PathBuf;
+
+const BOM: &str = "\u{feff}";
+
+/// `text` written to `name` in a new folder, opened as a project; the folder lives as long as it is kept.
+fn project_with(name: &str, text: &str) -> (common::Folder, Project, Utf8PathBuf) {
+    let folder = common::folder();
+    let file = folder.path.join(name);
+    fs::write(&file, text).unwrap_or_else(|e| panic!("{e}"));
+    let project =
+        Project::open(&folder.path, &OpenOptions::default()).unwrap_or_else(|e| panic!("{e}"));
+    (folder, project, file)
+}
+
+/// The text `format` writes for `file`, into the format `to`.
+fn formatted(project: &Project, file: &Utf8PathBuf, to: Option<Format>) -> String {
+    let request = FormatRequest {
+        to,
+        ..FormatRequest::default()
+    };
+    match project.format(file, &request) {
+        Ok(FormatOutcome::Written(path) | FormatOutcome::Unchanged(path)) => {
+            fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"))
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Every line break of `text` is `\r\n`.
+fn assert_crlf(text: &str) {
+    assert!(text.contains("\r\n"), "{text:?}");
+    assert_eq!(
+        text.matches('\n').count(),
+        text.matches("\r\n").count(),
+        "{text:?}"
+    );
+}
+
+/// A Turtle file with byte order mark and `\r\n`; the comment of `:A` is `comment`.
+fn turtle(comment: &str) -> String {
+    format!(
+        "{BOM}@prefix : <http://example.org/o#> .\r\n\
+         @prefix owl: <http://www.w3.org/2002/07/owl#> .\r\n\
+         @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\r\n\
+         \r\n\
+         <http://example.org/o> a owl:Ontology .\r\n\
+         \r\n\
+         :A a owl:Class ;\r\n    rdfs:comment \"\"\"{comment}\"\"\" .\r\n"
+    )
+}
+
+#[test]
+fn format_keeps_crlf_for_turtle_and_manchester() {
+    // In place; the line break inside the literal is part of its value, not a line end of the file.
+    let (_folder, project, file) = project_with("o.ttl", &turtle("one\ntwo"));
+    let text = formatted(&project, &file, None);
+    assert!(text.starts_with(BOM));
+    assert!(text.contains("one\\ntwo"), "{text:?}");
+    assert_crlf(&text);
+    // Into other formats; the literal keeps its line break as written there (raw, as the file's line end, escaped or
+    // as a reference).
+    for to in [
+        Format::Manchester,
+        Format::Turtle,
+        Format::NTriples,
+        Format::RdfXml,
+        Format::Functional,
+        Format::OwlXml,
+    ] {
+        let (_folder, project, file) = project_with("o.ttl", &turtle("one\ntwo"));
+        let text = formatted(&project, &file, Some(to));
+        assert!(text.starts_with(BOM), "{to:?}");
+        let forms = ["one\ntwo", "one\r\ntwo", "one\\ntwo", "one&#10;two"];
+        assert!(forms.iter().any(|f| text.contains(f)), "{to:?}: {text:?}");
+        let outside = forms.iter().fold(text.clone(), |t, f| t.replace(f, "one"));
+        assert_crlf(&outside);
+    }
+}
+
+#[test]
+fn n_triples_is_a_project_file_and_converts_both_ways() {
+    let (folder, project, file) = project_with("o.ttl", &turtle("one"));
+    let nt = formatted(&project, &file, Some(Format::NTriples));
+    assert!(
+        !nt.contains("@prefix")
+            && nt
+                .trim_start_matches(BOM)
+                .lines()
+                .all(|l| l.starts_with('<') || l.starts_with("_:")),
+        "{nt}"
+    );
+    // The written file is a document of the project, read as N-Triples, and converts back to Turtle.
+    let project =
+        Project::open(&folder.path, &OpenOptions::default()).unwrap_or_else(|e| panic!("{e}"));
+    let path = folder.path.join("o.nt");
+    let info = project
+        .document(&path)
+        .unwrap_or_else(|| panic!("o.nt is not in the project"));
+    let snapshot = project.snapshots().latest();
+    let document = snapshot
+        .document(info.id)
+        .unwrap_or_else(|| panic!("no document"));
+    assert_eq!(document.format(), Format::NTriples);
+    let back = formatted(&project, &path, Some(Format::Turtle));
+    // Turtle abbreviates where N-Triples cannot: `a` and statements of several triples.
+    assert!(back.contains(" a ") && back.contains(" ;"), "{back}");
+    // Formatting it in place keeps N-Triples.
+    assert_eq!(formatted(&project, &path, None), nt);
+}
+
+/// `write.read_back` comes from the project settings before the user's; a settings file that does not read counts as
+/// unset, and the text is read back.
+#[test]
+fn read_back_follows_the_project_setting() {
+    let (folder, project, _) = project_with("o.ttl", &turtle("c"));
+    assert_eq!(project.read_back_setting(), api::ReadBack::Check);
+    let settings = folder.path.join(".noesis/settings.toml");
+    fs::create_dir_all(folder.path.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(&settings, "[write]\nread_back = false\n").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(project.read_back_setting(), api::ReadBack::Skip);
+    fs::write(&settings, "[write\nread_back = false\n").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(project.read_back_setting(), api::ReadBack::Check);
+}
+
+#[test]
+fn format_errors_are_reported() {
+    use api::ApiError;
+    let (folder, project, file) = project_with(
+        "o.ofn",
+        "Prefix(:=<http://example.org/o#>)\nOntology(<http://example.org/o>\nSubObjectPropertyOf(:p :q)\n)\n",
+    );
+    let before = fs::read(&file).unwrap_or_else(|e| panic!("{e}"));
+    // A file the project did not load.
+    let other = folder.path.join("other.ttl");
+    assert!(matches!(
+        project.format(&other, &FormatRequest::default()),
+        Err(ApiError::NotLoaded(path)) if path == other
+    ));
+    // Into a format that needs the declarations the file lacks.
+    let request = FormatRequest {
+        to: Some(Format::Turtle),
+        ..FormatRequest::default()
+    };
+    let missing = project.format(&file, &request);
+    assert!(
+        matches!(&missing, Err(ApiError::MissingDeclarations { iris, .. }) if !iris.is_empty()),
+        "{missing:?}"
+    );
+    // Nothing was written.
+    assert_eq!(fs::read(&file).unwrap_or_else(|e| panic!("{e}")), before);
+}

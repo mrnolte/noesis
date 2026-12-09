@@ -1,0 +1,54 @@
+---
+source: crates/commands/tests/rdf_xml.rs
+expression: "diff(OWLAPI, &new)"
+---
+@@ line 8
++      xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
++      xmlns:terms="http://purl.org/dc/terms/">
+-      xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#">
+      <owl:Ontology rdf:about="http://example.org/o"/>
+  
+  
+  
++     <!-- 
++     ///////////////////////////////////////////////////////////////////////////////////////
++     //
++     // Annotation properties
++     //
++     ///////////////////////////////////////////////////////////////////////////////////////
++      -->
++ 
++ 
++ 
++     <!-- http://purl.org/dc/terms/creator -->
++ 
++     <owl:AnnotationProperty rdf:about="http://purl.org/dc/terms/creator"/>
++ 
++ 
++ 
+      <!--
+      ///////////////////////////////////////////////////////////////////////////////////////
+      //
+      // Classes
+      //
+      ///////////////////////////////////////////////////////////////////////////////////////
+       -->
+  
+  
+  
+  
+      <!-- http://example.org/o#A -->
+  
+      <owl:Class rdf:about="http://example.org/o#A">
+          <rdfs:subClassOf rdf:resource="http://example.org/o#C"/>
+          <rdfs:label xml:lang="en">a</rdfs:label>
+      </owl:Class>
+  
+  
+  
+      <!-- http://example.org/o#C -->
+  
++     <owl:Class rdf:about="http://example.org/o#C">
++         <terms:creator>R. N.</terms:creator>
++     </owl:Class>
+-     <owl:Class rdf:about="http://example.org/o#C"/>

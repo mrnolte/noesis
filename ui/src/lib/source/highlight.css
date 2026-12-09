@@ -1,0 +1,26 @@
+/* The colors of highlighted source text (`captureClass`): the source view and code blocks in literals. */
+.cm-kw {
+  color: var(--source-keyword);
+}
+.cm-str {
+  color: var(--kind-literal);
+}
+.cm-com {
+  color: var(--source-comment);
+  font-style: italic;
+}
+.cm-num {
+  color: var(--kind-literal);
+}
+.cm-punct {
+  color: var(--kind-punct);
+}
+.cm-iri {
+  color: var(--kind-iri);
+}
+.cm-ns {
+  color: var(--text-faint);
+}
+.cm-name {
+  color: var(--kind-class);
+}

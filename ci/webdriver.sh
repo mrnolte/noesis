@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# The WebDriver of the system for the UI flows and scenes, below `target/webdriver/`.
+# Windows: `msedgedriver` of exactly the installed WebView2 version, from Microsoft (a tool only: never checked in or
+# shipped); loaded again after an update of WebView2. Linux: `WebKitWebDriver` comes from apt (`webkitgtk-webdriver`,
+# before Ubuntu 24.04 `webkit2gtk-driver`); this script only checks for it. macOS has no WebDriver for WKWebView.
+# Prints the path of the driver.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+dir="$root/target/webdriver"
+
+case "$(uname -s)" in
+MINGW* | MSYS* | CYGWIN*)
+  # The version of the WebView2 runtime (per machine, else per user).
+  key='{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+  version=""
+  for hive in 'HKLM\SOFTWARE\WOW6432Node' 'HKLM\SOFTWARE' 'HKCU\SOFTWARE'; do
+    version="$(reg query "$hive\\Microsoft\\EdgeUpdate\\Clients\\$key" //v pv 2>/dev/null |
+      awk '/pv/ { print $3 }' | tr -d '\r')" || true
+    [ -n "$version" ] && [ "$version" != "0.0.0.0" ] && break
+  done
+  if [ -z "$version" ]; then
+    echo "webdriver: no WebView2 runtime found" >&2
+    exit 1
+  fi
+  driver="$dir/$version/msedgedriver.exe"
+  if [ ! -x "$driver" ]; then
+    mkdir -p "$dir/$version"
+    zip="$dir/$version/edgedriver.zip"
+    curl -fsSL -o "$zip" "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip"
+    unzip -q -o "$zip" msedgedriver.exe -d "$dir/$version"
+    rm -f "$zip"
+  fi
+  cygpath -w "$driver"
+  ;;
+Linux)
+  if ! driver="$(command -v WebKitWebDriver)"; then
+    echo "webdriver: WebKitWebDriver missing; install webkitgtk-webdriver or webkit2gtk-driver (apt)" >&2
+    exit 1
+  fi
+  echo "$driver"
+  ;;
+*)
+  echo "webdriver: no WebDriver for this system (macOS uses the screenshot sequence)" >&2
+  exit 1
+  ;;
+esac

@@ -1,0 +1,326 @@
+//! Editor windows: tabs of a project window in a window `editor-<owner>-<n>` of their own
+//! with the page `editor.html`, on the core of the project window. A tab dragged out of a window opens one there; a
+//! tab dragged over another window of the same project shows its drop preview there and moves there when released.
+//! Closing an editor window closes its tabs; closing the project window closes its editor windows.
+
+use std::time::Instant;
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri_specta::Event;
+
+use crate::bridge::{focus, internal};
+use crate::profile::WindowSize;
+use crate::tools::{ScreenPoint, ToolTarget};
+use crate::windows::Windows;
+use crate::workspace::{Geometry, WindowPart};
+use api::dto::ErrorDto;
+
+/// The smallest size of an editor window.
+const MIN_SIZE: WindowSize = WindowSize {
+    width: 360.0,
+    height: 240.0,
+};
+
+/// A tab that goes to another window: what it shows and in which mode (`editor` or `source`), and how its view
+/// stood.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+pub struct TabTransfer {
+    /// What the tab shows.
+    pub target: ToolTarget,
+    /// Editor or source text.
+    pub mode: String,
+    /// The unsaved text of a text tab, which goes with it: the text lives in the window's UI.
+    pub unsaved: Option<UnsavedText>,
+    /// Folding, scroll position and focused row of its view, which go with it.
+    #[serde(default)]
+    pub view: Option<TabView>,
+}
+
+/// How the view of a tab stood: in another window of the same project, with the keys of this session.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[serde(default)]
+pub struct TabView {
+    /// Collapsed sections and groups.
+    pub collapsed: Vec<String>,
+    /// Expanded rows and nested annotations.
+    pub expanded: Vec<String>,
+    /// The scroll position.
+    pub scroll_top: f64,
+    /// The focused row.
+    pub focus: Option<String>,
+}
+
+/// The unsaved text of a text tab and the hash of the file it was read from (`None`: the file was gone).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct UnsavedText {
+    /// The text in the tab.
+    pub text: String,
+    /// The text of the file as last read or written.
+    pub saved: String,
+    /// The hash of the file as last read or written.
+    pub hash: Option<String>,
+}
+
+/// How an editor window starts: its project window and the tabs to open, or what it showed last time.
+#[derive(Clone, Debug, Serialize, Type)]
+pub struct EditorStartup {
+    /// The label of the project window.
+    pub owner: String,
+    /// The tabs, the first one active.
+    pub tabs: Vec<TabTransfer>,
+    /// What it showed last time: groups and tabs.
+    pub part: Option<WindowPart>,
+}
+
+/// A tab dragged over a window from another one: what it is and where the pointer is on the screen (logical px).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct DragOver {
+    /// The title of the tab, for the picture at the pointer.
+    pub title: String,
+    /// Its kind (`Class`, `Ontology` …), for the badge.
+    pub kind: String,
+    /// The pointer on the screen.
+    pub at: ScreenPoint,
+}
+
+/// To a window: a tab of another window of the project is dragged over it (`None`: no longer).
+#[derive(Clone, Debug, Serialize, Type, Event)]
+#[serde(transparent)]
+pub struct TabDragEvent(pub Option<DragOver>);
+
+/// To a window: a tab of another window of the project was released over it at `at` on the screen.
+#[derive(Clone, Debug, Serialize, Type, Event)]
+pub struct TabDropEvent {
+    /// The transfer that the destination must claim and answer.
+    pub id: u64,
+    /// The tab.
+    pub tab: TabTransfer,
+    /// Where it was released.
+    pub at: ScreenPoint,
+}
+
+/// Whether the destination was able to adopt the tab.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Type)]
+pub enum TabDropAnswer {
+    /// The destination opened the tab and retained its local text.
+    Accepted,
+    /// The destination has different unsaved text for the same file.
+    ConflictingText,
+    /// The project or the destination view is no longer available.
+    Unavailable,
+}
+
+/// The project window of this window and its editor windows: the windows tabs move between.
+fn group(windows: &Windows, label: &str) -> Vec<String> {
+    let owner = windows.owner(label);
+    let mut labels = windows.editors_of(&owner);
+    labels.insert(0, owner);
+    labels
+}
+
+/// Opens `tabs` of this window's project in a new editor window, at `at` on the screen if given (logical px). Async:
+/// a window made in a synchronous command blocks under Windows.
+#[tauri::command]
+#[specta::specta]
+pub async fn open_editor_window(
+    app: AppHandle,
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    tabs: Vec<TabTransfer>,
+    at: Option<ScreenPoint>,
+) -> Result<(), ErrorDto> {
+    let owner = windows.owner(window.label());
+    open(&app, &windows, &owner, tabs, None, None, at)
+}
+
+/// Opens an editor window of the project window `owner` with `tabs`, or with what it showed last time (`part`,
+/// where it was: `geometry`), at `at` on the screen if given.
+pub(crate) fn open(
+    app: &AppHandle,
+    windows: &Windows,
+    owner: &str,
+    tabs: Vec<TabTransfer>,
+    part: Option<WindowPart>,
+    geometry: Option<Geometry>,
+    at: Option<ScreenPoint>,
+) -> Result<(), ErrorDto> {
+    if windows.core(owner).is_none() {
+        return Err(internal(format!("{owner} has no project")));
+    }
+    let title = app
+        .get_webview_window(owner)
+        .and_then(|w| w.title().ok())
+        .unwrap_or_else(|| "Noesis".to_owned());
+    let label = windows.add_editor(owner, tabs, part);
+    let mut builder = crate::shell::window_builder(app, &label, "editor.html")
+        .title(&title)
+        .inner_size(900.0, 680.0);
+    if geometry.is_none()
+        && let Some(at) = at
+    {
+        builder = builder.position(f64::from(at.x), f64::from(at.y));
+    }
+    builder = crate::workspace::place(app, builder, geometry, MIN_SIZE);
+    if let Err(err) = builder.build() {
+        windows.remove_editor(&label);
+        return Err(internal(err.to_string()));
+    }
+    Ok(())
+}
+
+/// Which editor window this is and the tabs it starts with; `None` in any other window.
+#[tauri::command]
+#[specta::specta]
+pub fn editor_startup(window: WebviewWindow, windows: State<'_, Windows>) -> Option<EditorStartup> {
+    windows
+        .take_editor(window.label())
+        .map(|editor| EditorStartup {
+            owner: editor.owner,
+            tabs: editor.tabs,
+            part: editor.part,
+        })
+}
+
+/// The other window of this window's project under the point `at` on the screen (logical px), if any: where a
+/// dragged tab would go. Overlapping windows: the first found.
+#[tauri::command]
+#[specta::specta]
+pub fn window_at(
+    app: AppHandle,
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    at: ScreenPoint,
+) -> Option<String> {
+    group(&windows, window.label())
+        .into_iter()
+        .filter(|label| label != window.label())
+        .find(|label| {
+            let Some(other) = app.get_webview_window(label) else {
+                return false;
+            };
+            if !other.is_visible().unwrap_or(false) || other.is_minimized().unwrap_or(true) {
+                return false;
+            }
+            let (Ok(position), Ok(size), Ok(scale)) = (
+                other.outer_position(),
+                other.outer_size(),
+                other.scale_factor(),
+            ) else {
+                return false;
+            };
+            let (x, y) = (f64::from(at.x) * scale, f64::from(at.y) * scale);
+            x >= f64::from(position.x)
+                && y >= f64::from(position.y)
+                && x < f64::from(position.x) + f64::from(size.width)
+                && y < f64::from(position.y) + f64::from(size.height)
+        })
+}
+
+/// A tab of this window is dragged over the window `label` of the same project (`None`: it left): `label` shows
+/// the preview.
+#[tauri::command]
+#[specta::specta]
+pub fn drag_over(
+    app: AppHandle,
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    label: String,
+    over: Option<DragOver>,
+) -> Result<(), ErrorDto> {
+    if !group(&windows, window.label()).contains(&label) {
+        return Err(internal(format!("{label} shows another project")));
+    }
+    TabDragEvent(over)
+        .emit_to(&app, label.as_str())
+        .map_err(|err| internal(err.to_string()))
+}
+
+/// Delivers a tab to another window and waits for its decision. Only an accepted drop allows the caller to close
+/// its tab.
+#[tauri::command]
+#[specta::specta]
+pub async fn drop_tab(
+    app: AppHandle,
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    label: String,
+    tab: TabTransfer,
+    at: ScreenPoint,
+) -> Result<(), ErrorDto> {
+    let draft = match (&tab.target, &tab.unsaved) {
+        (ToolTarget::File { path }, Some(_)) => Some(path.clone()),
+        _ => None,
+    };
+    let (pending, reply) = windows
+        .begin_tab_drop(window.label(), &label, draft)
+        .ok_or_else(|| internal("The Destination Window Is Unavailable".to_owned()))?;
+    TabDropEvent {
+        id: pending.id,
+        tab,
+        at,
+    }
+    .emit_to(&app, label.as_str())
+    .map_err(|err| internal(err.to_string()))?;
+    let expires = pending.expires;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        reply.recv_timeout(expires.saturating_duration_since(Instant::now()))
+    })
+    .await
+    .map_err(|err| internal(err.to_string()))?;
+    match result {
+        Ok(TabDropAnswer::Accepted) => {
+            focus(&app, &label);
+            Ok(())
+        }
+        Ok(TabDropAnswer::ConflictingText) => Err(internal(
+            "The Destination Window Has a Different Unsaved Draft of This File".to_owned(),
+        )),
+        Ok(TabDropAnswer::Unavailable) | Err(_) => Err(internal(
+            "The Destination Window Did Not Accept the Tab".to_owned(),
+        )),
+    }
+}
+
+/// Claims a drop that is still waiting for this window and returns its remaining milliseconds.
+#[tauri::command]
+#[specta::specta]
+pub fn claim_tab_drop(window: WebviewWindow, windows: State<'_, Windows>, id: u64) -> Option<u64> {
+    windows.claim_tab_drop(window.label(), id)
+}
+
+/// Tells the origin whether this window adopted the tab; `false` if the origin no longer waited for the answer.
+#[tauri::command]
+#[specta::specta]
+pub fn answer_tab_drop(
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    id: u64,
+    answer: TabDropAnswer,
+) -> bool {
+    windows.answer_tab_drop(window.label(), id, answer)
+}
+
+/// The window `label` was closed: an editor window is forgotten; a project window takes its editor windows with it,
+/// which agreed to close with it.
+pub(crate) fn closed(app: &AppHandle, label: &str) {
+    let windows = app.state::<Windows>();
+    if windows.remove_editor(label).is_some() {
+        return;
+    }
+    close_all(app, &windows.editors_of(label));
+}
+
+/// Closes the editor windows `labels` without asking: they agreed to close with their project.
+pub(crate) fn close_all(app: &AppHandle, labels: &[String]) {
+    let windows = app.state::<Windows>();
+    for editor in labels {
+        windows.remove_editor(editor);
+        if let Some(window) = app.get_webview_window(editor)
+            && let Err(err) = window.destroy()
+        {
+            tracing::warn!(%err, label = editor, "cannot close the editor window");
+        }
+    }
+}

@@ -1,0 +1,994 @@
+//! The Project tool window: the files of the project folder one level at a time,
+//! each sorted into folders, ontologies, catalogs and other files, ontologies with their loaded document.
+//!
+//! Files opened and added: what dropped paths are ([`inspect`]), the text of a file for
+//! the text tab and writing it back ([`read`], [`write`]), and copying files and folders into the project
+//! ([`AddPlan`], carried out by a task of the core).
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io;
+
+use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
+use model::{ContentHash, Snapshot};
+use resolver::{FileKind, SKIPPED_FOLDERS, file_kind};
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use crate::dto::{DocIdDto, RevisionDto};
+use crate::error::ApiError;
+use crate::project::{Origin, ProjectState};
+
+/// What an entry of the file tree is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Type)]
+pub enum FileEntryKind {
+    /// A folder.
+    Folder,
+    /// An ontology file by its extension (`Format::extensions`).
+    Ontology,
+    /// A catalog.
+    Catalog,
+    /// Any other file.
+    Other,
+}
+
+/// One file or folder.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct FileEntry {
+    /// The file name.
+    pub name: String,
+    /// The path relative to the project folder, with `/`.
+    pub path: String,
+    /// Where a new item beside this file or inside this folder belongs.
+    pub new_file_folder: String,
+    /// What it is.
+    pub kind: FileEntryKind,
+    /// The loaded document of an ontology file; `None` if it is not loaded (e.g. it could not be read, or the
+    /// project is one file).
+    pub doc: Option<DocIdDto>,
+    /// Whether its document may be changed; `false` without one.
+    pub editable: bool,
+    /// Whether its document is the current ontology.
+    pub current: bool,
+    /// Whether a folder has an entry the tree shows; it opens only then.
+    pub has_children: bool,
+}
+
+/// One level of the file tree.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct FileList {
+    /// The revision the documents are of.
+    pub revision: RevisionDto,
+    /// The folder, relative to the project folder with `/`; `""` for the project folder.
+    pub folder: String,
+    /// Its entries: folders first, then files, each by name ignoring case. Empty if the folder is gone.
+    pub entries: Vec<FileEntry>,
+}
+
+/// What opening a file shows: a loaded ontology in its view, any other file as text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "type")]
+pub enum FileTarget {
+    /// The file is the loaded document `doc`.
+    Document {
+        /// The document.
+        doc: crate::dto::DocIdDto,
+    },
+    /// Any other file: its text tab, by the path text tabs go by (relative to the project folder with `/` if it lies
+    /// in it, else absolute).
+    Text {
+        /// The path.
+        path: String,
+    },
+}
+
+/// The document of `documents` at the place `path`, else the path of the text tab of `path`.
+pub(crate) fn target(
+    root: &Utf8Path,
+    documents: &[crate::project::DocumentInfo],
+    path: &Utf8Path,
+) -> FileTarget {
+    let path = root.join(path);
+    match documents
+        .iter()
+        .find(|d| crate::paths::same_location(&d.path, &path))
+    {
+        Some(d) => FileTarget::Document { doc: d.id.into() },
+        None => FileTarget::Text {
+            path: crate::paths::shown(root, &path),
+        },
+    }
+}
+
+/// Where a file of the project is in the file tree.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct FilePath {
+    /// The paths of the folders from the top down to the file, which is the last; each relative to the project
+    /// folder with `/`, as [`FileEntry::path`].
+    pub path: Vec<String>,
+    /// The place of each among the entries of the folder before (the first among those of the project folder), for
+    /// loading the page that holds it.
+    pub places: Vec<u32>,
+}
+
+/// The files whose names contain a text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct FileMatches {
+    /// The revision the documents are of.
+    pub revision: RevisionDto,
+    /// How many files match in all.
+    pub total: u32,
+    /// The first matches, by path.
+    pub entries: Vec<FileEntry>,
+}
+
+/// The largest file the text tab opens.
+pub const TEXT_LIMIT: u64 = 20 * 1024 * 1024;
+
+/// A path dropped on the window, as the core sees it; the UI decides nothing by
+/// extensions.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct PathInfo {
+    /// The path as given.
+    pub path: String,
+    /// The file or folder name.
+    pub name: String,
+    /// What it is; a path that does not exist counts as another file.
+    pub kind: FileEntryKind,
+    /// Its path relative to the project folder with `/`, if it is inside it; never for a project of one file,
+    /// which new files do not join.
+    pub relative: Option<String>,
+    /// Its loaded document, for an ontology file of the project.
+    pub doc: Option<DocIdDto>,
+}
+
+/// What [`Core::inspect_paths`](crate::Core::inspect_paths) found.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct InspectedPaths {
+    /// Whether files can be added to the project („Copy into Project“): not to a project of one file.
+    pub addable: bool,
+    /// The paths in the order given.
+    pub paths: Vec<PathInfo>,
+}
+
+/// The text of a file for the text tab.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct FileText {
+    /// The path as given.
+    pub path: String,
+    /// The text.
+    pub text: String,
+    /// The hash of the bytes read, for [`Core::write_file`](crate::Core::write_file).
+    pub hash: String,
+}
+
+/// What to do when a copied file or folder has the name of one in the target folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum CopyPolicy {
+    /// Replace the file; a folder is copied into the one there, replacing files of the same name.
+    Replace,
+    /// Copy under a free name: `name (2).ttl`.
+    KeepBoth,
+    /// Leave it out.
+    Skip,
+}
+
+/// A file or folder to copy into the project and what to do on a conflict.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct AddSource {
+    /// The absolute path of the file or folder.
+    pub path: String,
+    /// What to do if its name is taken in the target folder.
+    pub policy: CopyPolicy,
+}
+
+/// A file or folder copied into the project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct AddedFile {
+    /// The source as given.
+    pub source: String,
+    /// Where it went, relative to the project folder with `/`; `None` if it was skipped.
+    pub path: Option<String>,
+    /// What inside it was not copied, and why.
+    pub skipped: Vec<SkippedEntry>,
+}
+
+/// An entry of a copied folder that was not copied.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct SkippedEntry {
+    /// Its path as found in the source.
+    pub path: String,
+    /// Why.
+    pub reason: SkipReason,
+    /// What the file system said, if it said something.
+    pub detail: Option<String>,
+}
+
+/// Why an entry was not copied.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+pub enum SkipReason {
+    /// A link to a folder: folders behind links are not entered, as the file search does not either.
+    FolderLink,
+    /// It could not be read.
+    Unreadable,
+    /// Its target appeared while copying; it was not overwritten.
+    TargetExists,
+}
+
+/// The documents of the project's own files by path.
+struct Docs<'a> {
+    snapshot: &'a Snapshot,
+    by_path: HashMap<&'a Utf8Path, model::DocId>,
+}
+
+impl<'a> Docs<'a> {
+    fn new(state: &'a ProjectState, snapshot: &'a Snapshot) -> Docs<'a> {
+        let by_path = state
+            .documents
+            .iter()
+            .filter(|info| info.origin == Origin::Project)
+            .map(|info| (info.path.as_path(), info.id))
+            .collect();
+        Docs { snapshot, by_path }
+    }
+
+    fn entry(&self, root: &Utf8Path, path: &Utf8Path, folder: bool) -> FileEntry {
+        let kind = if folder {
+            FileEntryKind::Folder
+        } else {
+            match file_kind(path) {
+                FileKind::Ontology => FileEntryKind::Ontology,
+                FileKind::Catalog => FileEntryKind::Catalog,
+                FileKind::Other => FileEntryKind::Other,
+            }
+        };
+        let doc = (kind == FileEntryKind::Ontology)
+            .then(|| self.by_path.get(path).copied())
+            .flatten()
+            .filter(|doc| self.snapshot.document(*doc).is_some());
+        FileEntry {
+            name: path.file_name().unwrap_or_default().to_owned(),
+            path: relative(root, path),
+            new_file_folder: relative(
+                root,
+                if folder {
+                    path
+                } else {
+                    path.parent().unwrap_or(root)
+                },
+            ),
+            kind,
+            doc: doc.map(DocIdDto::from),
+            editable: doc
+                .and_then(|doc| self.snapshot.document(doc))
+                .is_some_and(|document| document.editable().is_editable()),
+            current: doc.is_some() && doc == self.snapshot.current_ontology(),
+            has_children: folder && has_children(path),
+        }
+    }
+}
+
+/// A loaded file outside the project folder: read-only, under „External
+/// Files“ or „Online Resources“ in the Project tool window.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct ExternalEntry {
+    /// The file name; for a web import the IRI it was imported with.
+    pub name: String,
+    /// The absolute path (for a web import the file in the cache).
+    pub path: String,
+    /// Its document.
+    pub doc: DocIdDto,
+    /// The ontology IRI; for a web import the IRI after redirects.
+    pub iri: Option<String>,
+    /// The catalog it was found through, relative to the project folder with `/` (absolute outside it).
+    pub via: Option<String>,
+    /// When a web import was fetched, in milliseconds since the Unix epoch.
+    pub fetched: Option<u64>,
+}
+
+/// The loaded files outside the project folder.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct ExternalFiles {
+    /// The revision the documents are of.
+    pub revision: RevisionDto,
+    /// Files on disk, reached through a catalog or a `file:` IRI; by name.
+    pub files: Vec<ExternalEntry>,
+    /// Imports from the web, through the cache; by name.
+    pub web: Vec<ExternalEntry>,
+}
+
+/// The loaded files outside the project folder.
+pub(crate) fn external(state: &ProjectState, snapshot: &Snapshot) -> ExternalFiles {
+    let mut files = Vec::new();
+    let mut web = Vec::new();
+    for info in &state.documents {
+        if info.origin == Origin::Project || snapshot.document(info.id).is_none() {
+            continue;
+        }
+        let ontology_iri = snapshot.document(info.id).and_then(|d| {
+            d.store()
+                .ontology_ids()
+                .find_map(|(_, id)| id.iri.as_ref().map(ToString::to_string))
+        });
+        let import = state.imports.leading_to(&info.path);
+        let millis = |time: &std::time::SystemTime| {
+            time.duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        };
+        match &info.origin {
+            Origin::Web { iri, fetched } => web.push(ExternalEntry {
+                name: import.map_or_else(|| iri.clone(), |i| i.iri.clone()),
+                path: info.path.to_string(),
+                doc: info.id.into(),
+                iri: Some(iri.clone()),
+                via: None,
+                fetched: crate::view::cached_at(import.map(|i| &i.resolution))
+                    .or_else(|| Some(millis(fetched))),
+            }),
+            _ => files.push(ExternalEntry {
+                name: info.path.file_name().unwrap_or_default().to_owned(),
+                path: info.path.to_string(),
+                doc: info.id.into(),
+                iri: ontology_iri,
+                via: import.and_then(|i| match &i.resolution {
+                    resolver::Resolution::Catalog { catalog, .. } => {
+                        Some(relative(&state.root, catalog))
+                    }
+                    _ => None,
+                }),
+                fetched: None,
+            }),
+        }
+    }
+    let by_name = |a: &ExternalEntry, b: &ExternalEntry| {
+        (a.name.to_lowercase(), &a.path).cmp(&(b.name.to_lowercase(), &b.path))
+    };
+    files.sort_by(by_name);
+    web.sort_by(by_name);
+    ExternalFiles {
+        revision: snapshot.revision().into(),
+        files,
+        web,
+    }
+}
+
+/// Whether the folder `dir` has an entry the tree shows: a file, or a folder that is not skipped.
+fn has_children(dir: &Utf8Path) -> bool {
+    dir.read_dir_utf8().is_ok_and(|mut read| {
+        read.any(|entry| {
+            entry.is_ok_and(|entry| {
+                let is_dir = entry.file_type().is_ok_and(|kind| {
+                    kind.is_dir() || (kind.is_symlink() && entry.path().is_dir())
+                });
+                !(is_dir && SKIPPED_FOLDERS.contains(&entry.file_name()))
+            })
+        })
+    })
+}
+
+/// The entries of `folder` (relative, with `/`) of the project.
+pub(crate) fn list(
+    state: &ProjectState,
+    snapshot: &Snapshot,
+    folder: &str,
+) -> Result<FileList, ApiError> {
+    let dir = inside(&state.root, folder)?;
+    let docs = Docs::new(state, snapshot);
+    let mut entries = Vec::new();
+    match dir.read_dir_utf8() {
+        Ok(read) => {
+            for entry in read.flatten() {
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                // A link to a folder counts as a folder.
+                let is_dir = kind.is_dir() || (kind.is_symlink() && entry.path().is_dir());
+                if is_dir && SKIPPED_FOLDERS.contains(&entry.file_name()) {
+                    continue;
+                }
+                entries.push(docs.entry(&state.root, entry.path(), is_dir));
+            }
+        }
+        // A folder that is gone or not a folder has no entries; the tree drops it on the next event.
+        Err(err)
+            if matches!(
+                err.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) => {}
+        Err(err) => tracing::warn!(%dir, %err, "cannot list the folder"),
+    }
+    entries.sort_by(|a, b| {
+        let key = |e: &FileEntry| (e.kind != FileEntryKind::Folder, e.name.to_lowercase());
+        key(a).cmp(&key(b)).then_with(|| a.name.cmp(&b.name))
+    });
+    Ok(FileList {
+        revision: snapshot.revision().into(),
+        folder: relative(&state.root, &dir),
+        entries,
+    })
+}
+
+/// Where the file `path` (relative to the project folder, or absolute) is in the file tree: `None` outside the
+/// project folder, for the folder itself, or if the tree does not list it. Each folder on the way is listed as the
+/// tree lists it; an entry is the one spelt alike, else the one that is the same place (case rules of the volume).
+pub(crate) fn locate(
+    state: &ProjectState,
+    snapshot: &Snapshot,
+    path: &str,
+) -> Result<Option<FilePath>, ApiError> {
+    if path.is_empty() {
+        return Ok(None);
+    }
+    let given = Utf8Path::new(path);
+    let wanted = if given.is_absolute() {
+        given.to_owned()
+    } else {
+        state.root.join(given)
+    };
+    let Some(inside) = crate::paths::below(&state.root, &wanted) else {
+        return Ok(None);
+    };
+    if inside.is_empty() {
+        return Ok(None);
+    }
+    let mut found = FilePath {
+        path: Vec::new(),
+        places: Vec::new(),
+    };
+    let mut folder = String::new();
+    let mut at_disk = state.root.clone();
+    for part in inside.split('/') {
+        at_disk.push(part);
+        let spelt = if folder.is_empty() {
+            part.to_owned()
+        } else {
+            format!("{folder}/{part}")
+        };
+        let entries = list(state, snapshot, &folder)?.entries;
+        // Spelt alike, else the same place among the names that differ only in case; the file system is asked
+        // only for those, not for every entry of a large folder.
+        let lower = part.to_lowercase();
+        let place = entries.iter().position(|e| e.path == spelt).or_else(|| {
+            entries.iter().position(|e| {
+                e.name.to_lowercase() == lower
+                    && crate::paths::same_location(&state.root.join(&e.path), &at_disk)
+            })
+        });
+        let Some(place) = place else {
+            return Ok(None);
+        };
+        let entry = &entries[place];
+        found.path.push(entry.path.clone());
+        found.places.push(u32::try_from(place).unwrap_or(u32::MAX));
+        folder.clone_from(&entry.path);
+    }
+    Ok(Some(found))
+}
+
+/// The files of the project whose names contain `text`, ignoring case: at most `limit`, and how many in all.
+pub(crate) fn filter(
+    state: &ProjectState,
+    snapshot: &Snapshot,
+    text: &str,
+    limit: u32,
+) -> FileMatches {
+    let needle = text.trim().to_lowercase();
+    let docs = Docs::new(state, snapshot);
+    let mut found = Vec::new();
+    walk(&state.root, &mut |path| {
+        if path
+            .file_name()
+            .is_some_and(|name| name.to_lowercase().contains(&needle))
+        {
+            found.push(path.to_owned());
+        }
+    });
+    found.sort();
+    FileMatches {
+        revision: snapshot.revision().into(),
+        total: u32::try_from(found.len()).unwrap_or(u32::MAX),
+        entries: found
+            .iter()
+            .take(limit as usize)
+            .map(|path| docs.entry(&state.root, path, false))
+            .collect(),
+    }
+}
+
+/// Calls `each` with every file below `folder`, skipped folders left out.
+fn walk(folder: &Utf8Path, each: &mut impl FnMut(&Utf8Path)) {
+    let Ok(read) = folder.read_dir_utf8() else {
+        return;
+    };
+    for entry in read.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            if !SKIPPED_FOLDERS.contains(&entry.file_name()) {
+                walk(entry.path(), each);
+            }
+        } else {
+            each(entry.path());
+        }
+    }
+}
+
+/// The folders whose entries `changed` paths (absolute) may have changed: their parents and the folders above
+/// those, relative with `/`. The root itself stands for every folder below it: after lost events any may have
+/// changed.
+pub(crate) fn changed_folders<'a>(
+    root: &Utf8Path,
+    changed: impl IntoIterator<Item = &'a Utf8PathBuf>,
+) -> Vec<String> {
+    // The parent's list also shows whether this folder has entries.
+    let mut folders: Vec<String> = Vec::new();
+    for path in changed {
+        if path == root {
+            folders.push(String::new());
+            walk(root, &mut |file| {
+                let above = file.ancestors().skip(1);
+                folders.extend(
+                    above
+                        .take_while(|folder| *folder != root && folder.starts_with(root))
+                        .map(|folder| relative(root, folder)),
+                );
+            });
+            continue;
+        }
+        let parent = path.parent();
+        folders.extend(
+            [parent, parent.and_then(Utf8Path::parent)]
+                .into_iter()
+                .flatten()
+                .filter(|parent| parent.starts_with(root))
+                .map(|parent| relative(root, parent)),
+        );
+    }
+    folders.sort();
+    folders.dedup();
+    folders
+}
+
+/// `folder` (relative, with `/`) below `root`; a path that leaves the project folder is refused.
+pub(crate) fn inside(root: &Utf8Path, folder: &str) -> Result<Utf8PathBuf, ApiError> {
+    let rel = Utf8Path::new(folder);
+    if rel
+        .components()
+        .any(|c| !matches!(c, Utf8Component::Normal(_)))
+    {
+        return Err(ApiError::OutsideProject(folder.to_owned()));
+    }
+    Ok(if folder.is_empty() {
+        root.to_owned()
+    } else {
+        root.join(rel)
+    })
+}
+
+/// What the dropped `paths` are (absolute; a relative path is taken in the project folder).
+pub(crate) fn inspect(
+    state: &ProjectState,
+    snapshot: &Snapshot,
+    paths: &[String],
+) -> InspectedPaths {
+    let docs = Docs::new(state, snapshot);
+    let paths = paths
+        .iter()
+        .map(|given| {
+            let path = resolver::absolute(&state.root.join(given))
+                .unwrap_or_else(|_| Utf8PathBuf::from(given));
+            let entry = docs.entry(&state.root, &path, path.is_dir());
+            let relative = if state.single_file {
+                None
+            } else {
+                crate::paths::below(&state.root, &path).filter(|rel| !rel.is_empty())
+            };
+            PathInfo {
+                path: given.clone(),
+                name: path.file_name().unwrap_or(path.as_str()).to_owned(),
+                kind: entry.kind,
+                relative,
+                doc: entry.doc,
+            }
+        })
+        .collect();
+    InspectedPaths {
+        addable: !state.single_file,
+        paths,
+    }
+}
+
+/// The file `path` names: relative to the project folder (it may not leave it), or absolute anywhere.
+pub(crate) fn resolve(root: &Utf8Path, path: &str) -> Result<Utf8PathBuf, ApiError> {
+    let given = Utf8Path::new(path);
+    if given.is_absolute() {
+        return resolver::absolute(given).map_err(|source| ApiError::Io {
+            path: given.to_owned(),
+            source,
+        });
+    }
+    if path.is_empty() {
+        return Err(ApiError::OutsideProject(path.to_owned()));
+    }
+    inside(root, path)
+}
+
+/// The text of `file` (`given` as asked): refused if it is not there, larger than [`TEXT_LIMIT`], binary
+/// (it has a NUL byte) or not UTF-8.
+pub(crate) fn read(file: &Utf8Path, given: &str) -> Result<FileText, ApiError> {
+    let io_error = |source: io::Error| {
+        if source.kind() == io::ErrorKind::NotFound {
+            ApiError::NotFound(file.to_owned())
+        } else {
+            ApiError::Io {
+                path: file.to_owned(),
+                source,
+            }
+        }
+    };
+    let size = fs::metadata(file).map_err(io_error)?.len();
+    if size > TEXT_LIMIT {
+        return Err(ApiError::TooLarge {
+            path: file.to_owned(),
+            size,
+        });
+    }
+    let bytes = fs::read(file).map_err(io_error)?;
+    if bytes.contains(&0) {
+        return Err(ApiError::Binary(file.to_owned()));
+    }
+    let hash = ContentHash::of(&bytes).to_string();
+    let text = String::from_utf8(bytes).map_err(|_| ApiError::NotUtf8(file.to_owned()))?;
+    Ok(FileText {
+        path: given.to_owned(),
+        text,
+        hash,
+    })
+}
+
+/// Writes `text` to `file` atomically, as saving a document does, and returns the new hash. With `expected`, the
+/// file must still have that hash, else [`ApiError::Conflict`]; a file gone meanwhile is a conflict too. Without
+/// it the file is written whatever it holds, or created.
+pub(crate) fn write(
+    file: &Utf8Path,
+    text: &str,
+    expected: Option<&str>,
+) -> Result<String, ApiError> {
+    let current = match expected {
+        None => None,
+        Some(expected) => match fs::read(file) {
+            Ok(bytes) => {
+                let hash = ContentHash::of(&bytes);
+                if hash.to_string() != expected {
+                    return Err(ApiError::Conflict(file.to_owned()));
+                }
+                Some(hash)
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                return Err(ApiError::Conflict(file.to_owned()));
+            }
+            Err(source) => {
+                return Err(ApiError::Io {
+                    path: file.to_owned(),
+                    source,
+                });
+            }
+        },
+    };
+    match commands::save::write_bytes(file, text.as_bytes(), current) {
+        Ok(state) => Ok(state.hash.to_string()),
+        Err(
+            commands::save::SaveError::ExternallyChanged { .. }
+            | commands::save::SaveError::ExternallyDeleted { .. },
+        ) => Err(ApiError::Conflict(file.to_owned())),
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// The names of `sources` (absolute) that `folder` of the project has already.
+pub(crate) fn conflicts(
+    root: &Utf8Path,
+    sources: &[String],
+    folder: &str,
+) -> Result<Vec<String>, ApiError> {
+    let dir = inside(root, folder)?;
+    Ok(sources
+        .iter()
+        .filter_map(|source| Utf8Path::new(source).file_name())
+        .filter(|name| dir.join(name).exists())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// What copying files into the project does, worked out before the copying task starts.
+#[derive(Debug, Default)]
+pub(crate) struct AddPlan {
+    /// The folders to create, parents first.
+    pub(crate) folders: Vec<Utf8PathBuf>,
+    /// The files to copy.
+    pub(crate) files: Vec<CopyFile>,
+    /// The bytes to copy, for the progress.
+    pub(crate) bytes: u64,
+    /// The answer, in the order of the sources.
+    pub(crate) added: Vec<AddedFile>,
+    /// Every target planned so far, by place: no two copies of one job get the same.
+    reserved: HashSet<String>,
+}
+
+/// One file to copy.
+#[derive(Debug)]
+pub(crate) struct CopyFile {
+    pub(crate) from: Utf8PathBuf,
+    pub(crate) to: Utf8PathBuf,
+    /// Whether a file there is replaced; else the copy is new and a file that appeared meanwhile stays.
+    pub(crate) replace: bool,
+    /// The source it belongs to, in [`AddPlan::added`].
+    pub(crate) source: usize,
+    /// Whether it is the source itself, not a file in a source folder.
+    pub(crate) whole: bool,
+}
+
+impl AddPlan {
+    /// The plan for copying `sources` into `folder` of the project in `root`. A source that is not there, or a
+    /// folder that would go into itself, is refused. Inside folders, links to folders and unreadable entries are
+    /// skipped and reported; a link to a file is copied as its content.
+    pub(crate) fn new(
+        root: &Utf8Path,
+        sources: &[AddSource],
+        folder: &str,
+    ) -> Result<AddPlan, ApiError> {
+        let dir = inside(root, folder)?;
+        let mut plan = AddPlan::default();
+        for source in sources {
+            let from =
+                resolver::absolute(Utf8Path::new(&source.path)).map_err(|err| ApiError::Io {
+                    path: Utf8PathBuf::from(&source.path),
+                    source: err,
+                })?;
+            let Some(name) = from.file_name() else {
+                return Err(ApiError::NotFound(from));
+            };
+            let meta = fs::metadata(&from).map_err(|err| {
+                if err.kind() == io::ErrorKind::NotFound {
+                    ApiError::NotFound(from.clone())
+                } else {
+                    ApiError::Io {
+                        path: from.clone(),
+                        source: err,
+                    }
+                }
+            })?;
+            let index = plan.added.len();
+            plan.added.push(AddedFile {
+                source: source.path.clone(),
+                path: None,
+                skipped: Vec::new(),
+            });
+            let mut to = dir.join(name);
+            let mut replace = false;
+            if plan.is_reserved(&to) {
+                // Another source of this job goes there: neither replaced nor given up.
+                match source.policy {
+                    CopyPolicy::Skip => continue,
+                    CopyPolicy::KeepBoth | CopyPolicy::Replace => {
+                        to = plan.free_name(&dir, name, meta.is_dir());
+                    }
+                }
+            } else if to.exists() {
+                match source.policy {
+                    CopyPolicy::Skip => continue,
+                    CopyPolicy::KeepBoth => to = plan.free_name(&dir, name, meta.is_dir()),
+                    CopyPolicy::Replace => replace = true,
+                }
+            }
+            if meta.is_dir() {
+                if dir.starts_with(&from) {
+                    return Err(ApiError::Io {
+                        path: from,
+                        source: io::Error::other("a folder cannot be copied into itself"),
+                    });
+                }
+                plan.reserve(&to);
+                plan.folder(&from, &to, replace, index);
+            } else {
+                plan.reserve(&to);
+                plan.bytes += meta.len();
+                plan.files.push(CopyFile {
+                    from,
+                    to: to.clone(),
+                    replace,
+                    source: index,
+                    whole: true,
+                });
+            }
+            plan.added[index].path = Some(relative(root, &to));
+        }
+        Ok(plan)
+    }
+
+    fn reserve(&mut self, path: &Utf8Path) {
+        self.reserved.insert(crate::paths::location_key(path));
+    }
+
+    fn is_reserved(&self, path: &Utf8Path) -> bool {
+        self.reserved.contains(&crate::paths::location_key(path))
+    }
+
+    /// `name` in `dir` with the first number free on disk and in this plan: `name (2).ttl`, a folder `name (2)`.
+    fn free_name(&self, dir: &Utf8Path, name: &str, folder: bool) -> Utf8PathBuf {
+        let path = Utf8Path::new(name);
+        let (stem, ext) = match (folder, path.file_stem(), path.extension()) {
+            (false, Some(stem), Some(ext)) => (stem, Some(ext)),
+            _ => (name, None),
+        };
+        (2..)
+            .map(|n| match ext {
+                Some(ext) => dir.join(format!("{stem} ({n}).{ext}")),
+                None => dir.join(format!("{stem} ({n})")),
+            })
+            .find(|candidate| !candidate.exists() && !self.is_reserved(candidate))
+            .unwrap_or_else(|| dir.join(name))
+    }
+
+    /// Reports `path` of the source `index` as not copied.
+    fn skip(&mut self, index: usize, path: &Utf8Path, reason: SkipReason, detail: Option<String>) {
+        tracing::debug!(%path, ?reason, "not copied");
+        self.added[index].skipped.push(SkippedEntry {
+            path: path.to_string(),
+            reason,
+            detail,
+        });
+    }
+
+    /// Adds the folder `from` with everything in it, copied to `to` for the source `index`; with `merge`, files
+    /// there of the same name are replaced. Links to folders are not entered: the same rule as the file search.
+    fn folder(&mut self, from: &Utf8Path, to: &Utf8Path, merge: bool, index: usize) {
+        self.folders.push(to.to_owned());
+        let read = match from.read_dir_utf8() {
+            Ok(read) => read,
+            Err(err) => {
+                self.skip(index, from, SkipReason::Unreadable, Some(err.to_string()));
+                return;
+            }
+        };
+        let mut entries = Vec::new();
+        for entry in read {
+            match entry {
+                Ok(entry) => entries.push(entry),
+                Err(err) => self.skip(index, from, SkipReason::Unreadable, Some(err.to_string())),
+            }
+        }
+        entries.sort_by(|a, b| a.file_name().cmp(b.file_name()));
+        for entry in entries {
+            let path = entry.path();
+            let link = match entry.file_type() {
+                Ok(kind) => kind.is_symlink(),
+                Err(err) => {
+                    self.skip(index, path, SkipReason::Unreadable, Some(err.to_string()));
+                    continue;
+                }
+            };
+            let meta = match fs::metadata(path) {
+                Ok(meta) => meta,
+                Err(err) => {
+                    self.skip(index, path, SkipReason::Unreadable, Some(err.to_string()));
+                    continue;
+                }
+            };
+            let mut target = to.join(entry.file_name());
+            if meta.is_dir() {
+                if link {
+                    self.skip(index, path, SkipReason::FolderLink, None);
+                    continue;
+                }
+                self.reserve(&target);
+                self.folder(path, &target, merge, index);
+            } else {
+                if self.is_reserved(&target) {
+                    target = self.free_name(to, entry.file_name(), false);
+                }
+                self.reserve(&target);
+                self.bytes += meta.len();
+                let replace = merge && target.exists();
+                self.files.push(CopyFile {
+                    from: path.to_owned(),
+                    to: target,
+                    replace,
+                    source: index,
+                    whole: false,
+                });
+            }
+        }
+    }
+}
+
+/// Copies `from` to `to`, which must not exist yet ([`io::ErrorKind::AlreadyExists`] otherwise); returns the bytes
+/// copied. A copy that fails halfway is removed.
+pub(crate) fn copy_new(from: &Utf8Path, to: &Utf8Path) -> io::Result<u64> {
+    let mut source = fs::File::open(from)?;
+    let mut target = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(to)?;
+    let copied = io::copy(&mut source, &mut target)
+        .and_then(|n| target.sync_all().map(|()| n))
+        .and_then(|n| {
+            let permissions = source.metadata()?.permissions();
+            fs::set_permissions(to, permissions).map(|()| n)
+        });
+    if copied.is_err() {
+        drop(target);
+        let _ = fs::remove_file(to);
+    }
+    copied
+}
+
+/// The address of `path` in the project tree of `root`, which the UI sends back: its [`FileKey`](settings::FileKey).
+pub(crate) fn relative(root: &Utf8Path, path: &Utf8Path) -> String {
+    settings::FileKey::of(root, path).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folder_outside_project_is_refused() {
+        let root = Utf8Path::new("/p");
+        assert!(inside(root, "../x").is_err());
+        assert!(inside(root, "/etc").is_err());
+        assert_eq!(inside(root, "a/b").ok(), Some(Utf8PathBuf::from("/p/a/b")));
+        assert_eq!(inside(root, "").ok(), Some(Utf8PathBuf::from("/p")));
+    }
+
+    #[test]
+    fn relative_paths_may_not_leave_the_project() {
+        let root = Utf8Path::new("/p");
+        assert!(resolve(root, "../x.txt").is_err());
+        assert!(resolve(root, "a/../../x.txt").is_err());
+        assert!(resolve(root, "").is_err());
+        assert_eq!(
+            resolve(root, "a/b.txt").ok(),
+            Some(Utf8PathBuf::from("/p/a/b.txt"))
+        );
+        assert_eq!(
+            crate::paths::below(root, Utf8Path::new("/p/a/b.txt")).as_deref(),
+            Some("a/b.txt")
+        );
+        assert_eq!(crate::paths::below(root, Utf8Path::new("/q/b.txt")), None);
+        assert_eq!(crate::paths::below(root, Utf8Path::new("/pq/b.txt")), None);
+    }
+
+    #[test]
+    fn changed_folders_are_parents_relative() {
+        let root = Utf8Path::new("/p");
+        let changed = [
+            Utf8PathBuf::from("/p/a.ttl"),
+            Utf8PathBuf::from("/p/docs/n.md"),
+            Utf8PathBuf::from("/p/docs/m.md"),
+            Utf8PathBuf::from("/elsewhere/x.ttl"),
+        ];
+        assert_eq!(changed_folders(root, &changed), vec!["", "docs"]);
+        let deeper = [Utf8PathBuf::from("/p/a/b/n.md")];
+        assert_eq!(changed_folders(root, &deeper), vec!["a", "a/b"]);
+    }
+
+    #[test]
+    fn a_changed_root_lists_every_folder() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let root = Utf8PathBuf::from_path_buf(dir.path().to_owned())
+            .unwrap_or_else(|p| panic!("{}", p.display()));
+        for file in ["a.ttl", "x/y/b.ttl", "z/c.md", ".git/d.ttl"] {
+            let path = root.join(file);
+            if let Some(folder) = path.parent() {
+                fs::create_dir_all(folder).unwrap_or_else(|e| panic!("{e}"));
+            }
+            fs::write(&path, "").unwrap_or_else(|e| panic!("{e}"));
+        }
+        assert_eq!(
+            changed_folders(&root, std::slice::from_ref(&root)),
+            vec!["", "x", "x/y", "z"]
+        );
+    }
+}

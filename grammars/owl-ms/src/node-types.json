@@ -1,0 +1,2464 @@
+[
+  {
+    "type": "iri",
+    "named": true,
+    "subtypes": [
+      {
+        "type": "abbreviated_iri",
+        "named": true
+      },
+      {
+        "type": "full_iri",
+        "named": true
+      },
+      {
+        "type": "simple_iri",
+        "named": true
+      }
+    ]
+  },
+  {
+    "type": "abbreviated_iri",
+    "named": true,
+    "fields": {}
+  },
+  {
+    "type": "annotation",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotation_property_iri",
+          "named": true
+        },
+        {
+          "type": "decimal_literal",
+          "named": true
+        },
+        {
+          "type": "floating_point_literal",
+          "named": true
+        },
+        {
+          "type": "integer_literal",
+          "named": true
+        },
+        {
+          "type": "iri",
+          "named": true
+        },
+        {
+          "type": "node_id",
+          "named": true
+        },
+        {
+          "type": "string_literal_no_language",
+          "named": true
+        },
+        {
+          "type": "string_literal_with_language",
+          "named": true
+        },
+        {
+          "type": "typed_literal",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "annotation_property_domin",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "iri",
+          "named": true
+        },
+        {
+          "type": "keyword_domain",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "annotation_property_frame",
+    "named": true,
+    "fields": {
+      "iri": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "annotation_property_iri",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotation_property_domin",
+          "named": true
+        },
+        {
+          "type": "annotation_property_range",
+          "named": true
+        },
+        {
+          "type": "annotation_property_sub_property_of",
+          "named": true
+        },
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "keyword_annotation_property",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "annotation_property_iri",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "iri",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "annotation_property_range",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "iri",
+          "named": true
+        },
+        {
+          "type": "keyword_range",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "annotation_property_sub_property_of",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotation_property_iri",
+          "named": true
+        },
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "keyword_sub_property_of",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "annotations",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotation",
+          "named": true
+        },
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "keyword_annotations",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "characteristics",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "keyword_asymmetric",
+          "named": true
+        },
+        {
+          "type": "keyword_characteristics",
+          "named": true
+        },
+        {
+          "type": "keyword_functional",
+          "named": true
+        },
+        {
+          "type": "keyword_inverse_functional",
+          "named": true
+        },
+        {
+          "type": "keyword_irreflexive",
+          "named": true
+        },
+        {
+          "type": "keyword_reflexive",
+          "named": true
+        },
+        {
+          "type": "keyword_symmetric",
+          "named": true
+        },
+        {
+          "type": "keyword_transitive",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "class_disjoint_with",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "description",
+          "named": true
+        },
+        {
+          "type": "keyword_disjoint_with",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "class_equivalent_to",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "description",
+          "named": true
+        },
+        {
+          "type": "keyword_equivalent_to",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "class_frame",
+    "named": true,
+    "fields": {
+      "iri": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "class_iri",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "class_disjoint_with",
+          "named": true
+        },
+        {
+          "type": "class_equivalent_to",
+          "named": true
+        },
+        {
+          "type": "disjoint_union_of",
+          "named": true
+        },
+        {
+          "type": "has_key",
+          "named": true
+        },
+        {
+          "type": "keyword_class",
+          "named": true
+        },
+        {
+          "type": "sub_class_of",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "class_iri",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "iri",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "conjunction",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "class_iri",
+          "named": true
+        },
+        {
+          "type": "data_property_iri",
+          "named": true
+        },
+        {
+          "type": "data_range",
+          "named": true
+        },
+        {
+          "type": "datatype_iri",
+          "named": true
+        },
+        {
+          "type": "datatype_restriction",
+          "named": true
+        },
+        {
+          "type": "decimal_literal",
+          "named": true
+        },
+        {
+          "type": "floating_point_literal",
+          "named": true
+        },
+        {
+          "type": "individual_iri",
+          "named": true
+        },
+        {
+          "type": "integer_literal",
+          "named": true
+        },
+        {
+          "type": "keyword_decimal",
+          "named": true
+        },
+        {
+          "type": "keyword_float",
+          "named": true
+        },
+        {
+          "type": "keyword_integer",
+          "named": true
+        },
+        {
+          "type": "keyword_inverse",
+          "named": true
+        },
+        {
+          "type": "keyword_only",
+          "named": true
+        },
+        {
+          "type": "keyword_self",
+          "named": true
+        },
+        {
+          "type": "keyword_some",
+          "named": true
+        },
+        {
+          "type": "keyword_string",
+          "named": true
+        },
+        {
+          "type": "keyword_value",
+          "named": true
+        },
+        {
+          "type": "node_id",
+          "named": true
+        },
+        {
+          "type": "non_negative_integer",
+          "named": true
+        },
+        {
+          "type": "object_property_iri",
+          "named": true
+        },
+        {
+          "type": "primary",
+          "named": true
+        },
+        {
+          "type": "string_literal_no_language",
+          "named": true
+        },
+        {
+          "type": "string_literal_with_language",
+          "named": true
+        },
+        {
+          "type": "typed_literal",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "data_property_characteristics",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "keyword_characteristics",
+          "named": true
+        },
+        {
+          "type": "keyword_functional",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "data_property_disjoint_with",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "data_property_iri",
+          "named": true
+        },
+        {
+          "type": "keyword_disjoint_with",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "data_property_domain",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "description",
+          "named": true
+        },
+        {
+          "type": "keyword_domain",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "data_property_equivalent_to",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "data_property_iri",
+          "named": true
+        },
+        {
+          "type": "keyword_equivalent_to",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "data_property_frame",
+    "named": true,
+    "fields": {
+      "iri": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "data_property_iri",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "data_property_characteristics",
+          "named": true
+        },
+        {
+          "type": "data_property_disjoint_with",
+          "named": true
+        },
+        {
+          "type": "data_property_domain",
+          "named": true
+        },
+        {
+          "type": "data_property_equivalent_to",
+          "named": true
+        },
+        {
+          "type": "data_property_range",
+          "named": true
+        },
+        {
+          "type": "data_property_sub_property_of",
+          "named": true
+        },
+        {
+          "type": "keyword_data_property",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "data_property_iri",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "iri",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "data_property_range",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "data_range",
+          "named": true
+        },
+        {
+          "type": "keyword_range",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "data_property_sub_property_of",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "data_property_iri",
+          "named": true
+        },
+        {
+          "type": "keyword_sub_property_of",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "data_range",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "data_range",
+          "named": true
+        },
+        {
+          "type": "datatype_iri",
+          "named": true
+        },
+        {
+          "type": "datatype_restriction",
+          "named": true
+        },
+        {
+          "type": "decimal_literal",
+          "named": true
+        },
+        {
+          "type": "floating_point_literal",
+          "named": true
+        },
+        {
+          "type": "integer_literal",
+          "named": true
+        },
+        {
+          "type": "keyword_decimal",
+          "named": true
+        },
+        {
+          "type": "keyword_float",
+          "named": true
+        },
+        {
+          "type": "keyword_integer",
+          "named": true
+        },
+        {
+          "type": "keyword_string",
+          "named": true
+        },
+        {
+          "type": "string_literal_no_language",
+          "named": true
+        },
+        {
+          "type": "string_literal_with_language",
+          "named": true
+        },
+        {
+          "type": "typed_literal",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "datatype_equavalent_to",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "data_range",
+          "named": true
+        },
+        {
+          "type": "keyword_equivalent_to",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "datatype_frame",
+    "named": true,
+    "fields": {
+      "iri": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "datatype_iri",
+            "named": true
+          },
+          {
+            "type": "keyword_decimal",
+            "named": true
+          },
+          {
+            "type": "keyword_float",
+            "named": true
+          },
+          {
+            "type": "keyword_integer",
+            "named": true
+          },
+          {
+            "type": "keyword_string",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "datatype_equavalent_to",
+          "named": true
+        },
+        {
+          "type": "keyword_datatype",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "datatype_iri",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "iri",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "datatype_restriction",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "datatype_iri",
+          "named": true
+        },
+        {
+          "type": "decimal_literal",
+          "named": true
+        },
+        {
+          "type": "floating_point_literal",
+          "named": true
+        },
+        {
+          "type": "integer_literal",
+          "named": true
+        },
+        {
+          "type": "keyword_decimal",
+          "named": true
+        },
+        {
+          "type": "keyword_float",
+          "named": true
+        },
+        {
+          "type": "keyword_integer",
+          "named": true
+        },
+        {
+          "type": "keyword_lang_range",
+          "named": true
+        },
+        {
+          "type": "keyword_length",
+          "named": true
+        },
+        {
+          "type": "keyword_max_length",
+          "named": true
+        },
+        {
+          "type": "keyword_min_length",
+          "named": true
+        },
+        {
+          "type": "keyword_pattern",
+          "named": true
+        },
+        {
+          "type": "keyword_string",
+          "named": true
+        },
+        {
+          "type": "string_literal_no_language",
+          "named": true
+        },
+        {
+          "type": "string_literal_with_language",
+          "named": true
+        },
+        {
+          "type": "typed_literal",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "description",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "conjunction",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "different_individuals",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "individual_iri",
+          "named": true
+        },
+        {
+          "type": "keyword_different_individuals",
+          "named": true
+        },
+        {
+          "type": "node_id",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "disjoint_classes",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "description",
+          "named": true
+        },
+        {
+          "type": "keyword_disjoint_classes",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "disjoint_data_properties",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "data_property_iri",
+          "named": true
+        },
+        {
+          "type": "keyword_disjoint_properties",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "disjoint_object_properties",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "keyword_disjoint_properties",
+          "named": true
+        },
+        {
+          "type": "keyword_inverse",
+          "named": true
+        },
+        {
+          "type": "object_property_iri",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "disjoint_union_of",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "description",
+          "named": true
+        },
+        {
+          "type": "keyword_disjoint_union_of",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "domain",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "description",
+          "named": true
+        },
+        {
+          "type": "keyword_domain",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "equivalent_classes",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "description",
+          "named": true
+        },
+        {
+          "type": "keyword_equivalent_classes",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "equivalent_data_properties",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "data_property_iri",
+          "named": true
+        },
+        {
+          "type": "keyword_equivalent_properties",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "equivalent_object_properties",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "keyword_equivalent_properties",
+          "named": true
+        },
+        {
+          "type": "keyword_inverse",
+          "named": true
+        },
+        {
+          "type": "object_property_iri",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "fact",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "data_property_iri",
+          "named": true
+        },
+        {
+          "type": "decimal_literal",
+          "named": true
+        },
+        {
+          "type": "floating_point_literal",
+          "named": true
+        },
+        {
+          "type": "individual_iri",
+          "named": true
+        },
+        {
+          "type": "integer_literal",
+          "named": true
+        },
+        {
+          "type": "node_id",
+          "named": true
+        },
+        {
+          "type": "object_property_iri",
+          "named": true
+        },
+        {
+          "type": "string_literal_no_language",
+          "named": true
+        },
+        {
+          "type": "string_literal_with_language",
+          "named": true
+        },
+        {
+          "type": "typed_literal",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "has_key",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "data_property_iri",
+          "named": true
+        },
+        {
+          "type": "keyword_has_key",
+          "named": true
+        },
+        {
+          "type": "keyword_inverse",
+          "named": true
+        },
+        {
+          "type": "object_property_iri",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "import",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "iri",
+          "named": true
+        },
+        {
+          "type": "keyword_import",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "individual_different_from",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "individual_iri",
+          "named": true
+        },
+        {
+          "type": "keyword_different_from",
+          "named": true
+        },
+        {
+          "type": "node_id",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "individual_facts",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "fact",
+          "named": true
+        },
+        {
+          "type": "keyword_facts",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "individual_frame",
+    "named": true,
+    "fields": {
+      "iri": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "individual_iri",
+            "named": true
+          },
+          {
+            "type": "node_id",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "individual_different_from",
+          "named": true
+        },
+        {
+          "type": "individual_facts",
+          "named": true
+        },
+        {
+          "type": "individual_same_as",
+          "named": true
+        },
+        {
+          "type": "individual_types",
+          "named": true
+        },
+        {
+          "type": "keyword_individual",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "individual_iri",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "iri",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "individual_same_as",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "individual_iri",
+          "named": true
+        },
+        {
+          "type": "keyword_same_as",
+          "named": true
+        },
+        {
+          "type": "node_id",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "individual_types",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "description",
+          "named": true
+        },
+        {
+          "type": "keyword_types",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "inverse_of",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "keyword_inverse",
+          "named": true
+        },
+        {
+          "type": "keyword_inverse_of",
+          "named": true
+        },
+        {
+          "type": "object_property_iri",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "nested_description",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "description",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "node_id",
+    "named": true,
+    "fields": {}
+  },
+  {
+    "type": "non_negative_integer",
+    "named": true,
+    "fields": {}
+  },
+  {
+    "type": "object_property_disjoint_with",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "keyword_disjoint_with",
+          "named": true
+        },
+        {
+          "type": "keyword_inverse",
+          "named": true
+        },
+        {
+          "type": "object_property_iri",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "object_property_equivalent_to",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "keyword_equivalent_to",
+          "named": true
+        },
+        {
+          "type": "keyword_inverse",
+          "named": true
+        },
+        {
+          "type": "object_property_iri",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "object_property_frame",
+    "named": true,
+    "fields": {
+      "iri": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "object_property_iri",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "characteristics",
+          "named": true
+        },
+        {
+          "type": "domain",
+          "named": true
+        },
+        {
+          "type": "inverse_of",
+          "named": true
+        },
+        {
+          "type": "keyword_object_property",
+          "named": true
+        },
+        {
+          "type": "object_property_disjoint_with",
+          "named": true
+        },
+        {
+          "type": "object_property_equivalent_to",
+          "named": true
+        },
+        {
+          "type": "range",
+          "named": true
+        },
+        {
+          "type": "sub_property_chain",
+          "named": true
+        },
+        {
+          "type": "sub_property_of",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "object_property_iri",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "iri",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "ontology",
+    "named": true,
+    "fields": {
+      "annotations": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "annotations",
+            "named": true
+          }
+        ]
+      },
+      "frame": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "annotation_property_frame",
+            "named": true
+          },
+          {
+            "type": "class_frame",
+            "named": true
+          },
+          {
+            "type": "data_property_frame",
+            "named": true
+          },
+          {
+            "type": "datatype_frame",
+            "named": true
+          },
+          {
+            "type": "different_individuals",
+            "named": true
+          },
+          {
+            "type": "disjoint_classes",
+            "named": true
+          },
+          {
+            "type": "disjoint_data_properties",
+            "named": true
+          },
+          {
+            "type": "disjoint_object_properties",
+            "named": true
+          },
+          {
+            "type": "equivalent_classes",
+            "named": true
+          },
+          {
+            "type": "equivalent_data_properties",
+            "named": true
+          },
+          {
+            "type": "equivalent_object_properties",
+            "named": true
+          },
+          {
+            "type": "individual_frame",
+            "named": true
+          },
+          {
+            "type": "object_property_frame",
+            "named": true
+          },
+          {
+            "type": "same_individual",
+            "named": true
+          }
+        ]
+      },
+      "import": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "import",
+            "named": true
+          }
+        ]
+      },
+      "iri": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "ontology_iri",
+            "named": true
+          }
+        ]
+      },
+      "version_iri": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "version_iri",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "keyword_ontology",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "ontology_iri",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "iri",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "prefix_declaration",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "full_iri",
+          "named": true
+        },
+        {
+          "type": "keyword_prefix",
+          "named": true
+        },
+        {
+          "type": "prefix_name",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "primary",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "class_iri",
+          "named": true
+        },
+        {
+          "type": "data_property_iri",
+          "named": true
+        },
+        {
+          "type": "data_range",
+          "named": true
+        },
+        {
+          "type": "datatype_iri",
+          "named": true
+        },
+        {
+          "type": "datatype_restriction",
+          "named": true
+        },
+        {
+          "type": "decimal_literal",
+          "named": true
+        },
+        {
+          "type": "floating_point_literal",
+          "named": true
+        },
+        {
+          "type": "individual_iri",
+          "named": true
+        },
+        {
+          "type": "integer_literal",
+          "named": true
+        },
+        {
+          "type": "keyword_decimal",
+          "named": true
+        },
+        {
+          "type": "keyword_float",
+          "named": true
+        },
+        {
+          "type": "keyword_integer",
+          "named": true
+        },
+        {
+          "type": "keyword_inverse",
+          "named": true
+        },
+        {
+          "type": "keyword_only",
+          "named": true
+        },
+        {
+          "type": "keyword_self",
+          "named": true
+        },
+        {
+          "type": "keyword_some",
+          "named": true
+        },
+        {
+          "type": "keyword_string",
+          "named": true
+        },
+        {
+          "type": "keyword_value",
+          "named": true
+        },
+        {
+          "type": "nested_description",
+          "named": true
+        },
+        {
+          "type": "node_id",
+          "named": true
+        },
+        {
+          "type": "non_negative_integer",
+          "named": true
+        },
+        {
+          "type": "object_property_iri",
+          "named": true
+        },
+        {
+          "type": "primary",
+          "named": true
+        },
+        {
+          "type": "string_literal_no_language",
+          "named": true
+        },
+        {
+          "type": "string_literal_with_language",
+          "named": true
+        },
+        {
+          "type": "typed_literal",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "range",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "description",
+          "named": true
+        },
+        {
+          "type": "keyword_range",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "same_individual",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "individual_iri",
+          "named": true
+        },
+        {
+          "type": "keyword_same_individual",
+          "named": true
+        },
+        {
+          "type": "node_id",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "simple_iri",
+    "named": true,
+    "fields": {}
+  },
+  {
+    "type": "source_file",
+    "named": true,
+    "root": true,
+    "fields": {
+      "ontology": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "ontology",
+            "named": true
+          }
+        ]
+      },
+      "prefix": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "prefix_declaration",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "string_literal_no_language",
+    "named": true,
+    "fields": {
+      "value": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "quoted_string",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "string_literal_with_language",
+    "named": true,
+    "fields": {
+      "language": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "language_tag",
+            "named": true
+          }
+        ]
+      },
+      "value": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "quoted_string",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "sub_class_of",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "description",
+          "named": true
+        },
+        {
+          "type": "keyword_sub_class_of",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "sub_property_chain",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "keyword_inverse",
+          "named": true
+        },
+        {
+          "type": "keyword_sub_property_chain",
+          "named": true
+        },
+        {
+          "type": "object_property_iri",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "sub_property_of",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "annotations",
+          "named": true
+        },
+        {
+          "type": "keyword_inverse",
+          "named": true
+        },
+        {
+          "type": "keyword_sub_property_of",
+          "named": true
+        },
+        {
+          "type": "object_property_iri",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "typed_literal",
+    "named": true,
+    "fields": {
+      "datatype": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "datatype_iri",
+            "named": true
+          },
+          {
+            "type": "keyword_decimal",
+            "named": true
+          },
+          {
+            "type": "keyword_float",
+            "named": true
+          },
+          {
+            "type": "keyword_integer",
+            "named": true
+          },
+          {
+            "type": "keyword_string",
+            "named": true
+          }
+        ]
+      },
+      "value": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "quoted_string",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "version_iri",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "iri",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "(",
+    "named": false
+  },
+  {
+    "type": ")",
+    "named": false
+  },
+  {
+    "type": ",",
+    "named": false
+  },
+  {
+    "type": "0",
+    "named": false
+  },
+  {
+    "type": "<",
+    "named": false
+  },
+  {
+    "type": "<=",
+    "named": false
+  },
+  {
+    "type": ">",
+    "named": false
+  },
+  {
+    "type": ">=",
+    "named": false
+  },
+  {
+    "type": "[",
+    "named": false
+  },
+  {
+    "type": "]",
+    "named": false
+  },
+  {
+    "type": "^^",
+    "named": false
+  },
+  {
+    "type": "_:",
+    "named": false
+  },
+  {
+    "type": "and",
+    "named": false
+  },
+  {
+    "type": "comment",
+    "named": true,
+    "extra": true
+  },
+  {
+    "type": "decimal_literal",
+    "named": true
+  },
+  {
+    "type": "exactly",
+    "named": false
+  },
+  {
+    "type": "floating_point_literal",
+    "named": true
+  },
+  {
+    "type": "full_iri",
+    "named": true
+  },
+  {
+    "type": "integer_literal",
+    "named": true
+  },
+  {
+    "type": "keyword_annotation_property",
+    "named": true
+  },
+  {
+    "type": "keyword_annotations",
+    "named": true
+  },
+  {
+    "type": "keyword_asymmetric",
+    "named": true
+  },
+  {
+    "type": "keyword_characteristics",
+    "named": true
+  },
+  {
+    "type": "keyword_class",
+    "named": true
+  },
+  {
+    "type": "keyword_data_property",
+    "named": true
+  },
+  {
+    "type": "keyword_datatype",
+    "named": true
+  },
+  {
+    "type": "keyword_decimal",
+    "named": true
+  },
+  {
+    "type": "keyword_different_from",
+    "named": true
+  },
+  {
+    "type": "keyword_different_individuals",
+    "named": true
+  },
+  {
+    "type": "keyword_disjoint_classes",
+    "named": true
+  },
+  {
+    "type": "keyword_disjoint_properties",
+    "named": true
+  },
+  {
+    "type": "keyword_disjoint_union_of",
+    "named": true
+  },
+  {
+    "type": "keyword_disjoint_with",
+    "named": true
+  },
+  {
+    "type": "keyword_domain",
+    "named": true
+  },
+  {
+    "type": "keyword_equivalent_classes",
+    "named": true
+  },
+  {
+    "type": "keyword_equivalent_properties",
+    "named": true
+  },
+  {
+    "type": "keyword_equivalent_to",
+    "named": true
+  },
+  {
+    "type": "keyword_facts",
+    "named": true
+  },
+  {
+    "type": "keyword_float",
+    "named": true
+  },
+  {
+    "type": "keyword_functional",
+    "named": true
+  },
+  {
+    "type": "keyword_has_key",
+    "named": true
+  },
+  {
+    "type": "keyword_import",
+    "named": true
+  },
+  {
+    "type": "keyword_individual",
+    "named": true
+  },
+  {
+    "type": "keyword_integer",
+    "named": true
+  },
+  {
+    "type": "keyword_inverse",
+    "named": true
+  },
+  {
+    "type": "keyword_inverse_functional",
+    "named": true
+  },
+  {
+    "type": "keyword_inverse_of",
+    "named": true
+  },
+  {
+    "type": "keyword_irreflexive",
+    "named": true
+  },
+  {
+    "type": "keyword_lang_range",
+    "named": true
+  },
+  {
+    "type": "keyword_length",
+    "named": true
+  },
+  {
+    "type": "keyword_max_length",
+    "named": true
+  },
+  {
+    "type": "keyword_min_length",
+    "named": true
+  },
+  {
+    "type": "keyword_object_property",
+    "named": true
+  },
+  {
+    "type": "keyword_only",
+    "named": true
+  },
+  {
+    "type": "keyword_ontology",
+    "named": true
+  },
+  {
+    "type": "keyword_pattern",
+    "named": true
+  },
+  {
+    "type": "keyword_prefix",
+    "named": true
+  },
+  {
+    "type": "keyword_range",
+    "named": true
+  },
+  {
+    "type": "keyword_reflexive",
+    "named": true
+  },
+  {
+    "type": "keyword_same_as",
+    "named": true
+  },
+  {
+    "type": "keyword_same_individual",
+    "named": true
+  },
+  {
+    "type": "keyword_self",
+    "named": true
+  },
+  {
+    "type": "keyword_some",
+    "named": true
+  },
+  {
+    "type": "keyword_string",
+    "named": true
+  },
+  {
+    "type": "keyword_sub_class_of",
+    "named": true
+  },
+  {
+    "type": "keyword_sub_property_chain",
+    "named": true
+  },
+  {
+    "type": "keyword_sub_property_of",
+    "named": true
+  },
+  {
+    "type": "keyword_symmetric",
+    "named": true
+  },
+  {
+    "type": "keyword_transitive",
+    "named": true
+  },
+  {
+    "type": "keyword_types",
+    "named": true
+  },
+  {
+    "type": "keyword_value",
+    "named": true
+  },
+  {
+    "type": "language_tag",
+    "named": true
+  },
+  {
+    "type": "max",
+    "named": false
+  },
+  {
+    "type": "min",
+    "named": false
+  },
+  {
+    "type": "not",
+    "named": false
+  },
+  {
+    "type": "o",
+    "named": false
+  },
+  {
+    "type": "or",
+    "named": false
+  },
+  {
+    "type": "prefix_name",
+    "named": true
+  },
+  {
+    "type": "quoted_string",
+    "named": true
+  },
+  {
+    "type": "that",
+    "named": false
+  },
+  {
+    "type": "{",
+    "named": false
+  },
+  {
+    "type": "}",
+    "named": false
+  }
+]

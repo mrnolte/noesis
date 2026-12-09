@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Edge case: Unicode in RDF/XML - raw UTF-8, character references, xml:lang inheritance and
+     non-ASCII IRIs. -->
+<rdf:RDF xmlns="http://example.org/noesis/edge-cases/rdf/unicode#"
+     xml:base="http://example.org/noesis/edge-cases/rdf/unicode"
+     xmlns:owl="http://www.w3.org/2002/07/owl#"
+     xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+     xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#">
+    <owl:Ontology rdf:about="http://example.org/noesis/edge-cases/rdf/unicode"/>
+
+    <owl:Class rdf:about="#Straße" xml:lang="de">
+        <rdfs:label>Straße</rdfs:label>
+        <rdfs:label xml:lang="ja">通り</rdfs:label>
+        <rdfs:label xml:lang="ar">شارع</rdfs:label>
+        <rdfs:comment xml:lang="en">References: &#233; &#x1F3ED; &amp; &lt;tag&gt;; emoji 👩‍🔧.</rdfs:comment>
+    </owl:Class>
+
+    <owl:Class rdf:about="http://example.org/noesis/edge-cases/rdf/unicode#Gr&#xF6;&#xDF;e">
+        <rdfs:subClassOf rdf:resource="#Straße"/>
+    </owl:Class>
+</rdf:RDF>

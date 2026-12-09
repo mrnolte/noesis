@@ -1,0 +1,10 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 5f3b1b1d4c78c309ddf4886ed8616d7b046fe7479244d7356d2dc8983f2a89ee # shrinks to (syntax, path) = (Manchester, "pizza/pizza.omn"), edits = [(14800678052146683807, 0, "")], min = 0, every = 3
+cc 9bb152081f04fe0bcc30082d299b1126d4d6fefda7e0bbfbad925258908e07a3 # shrinks to (syntax, path) = (RdfXml, "fetched/pizza/pizza.owl"), breaks = [], min = 0, every = 1
+cc 67fa6af8a24d57ad995460f156d5dba13c6f576c1d091d756ae5ab2bde1a176c # shrinks to (syntax, path) = (RdfXml, "acme-mfg/imports/bfo-core.owl"), edits = [(9294060330107076616, 0, "."), (840233901584568945, 0, ".")], min = 0, every = 1
+cc 00671a3fe63d165dbdc7978e51278fa3cd6e06626acff170e8fa07741a14b155 # shrinks to (syntax, path) = (Turtle, "acme-mfg/ontologies/mfg.ttl"), edits = [(0, 0, "")], min = 0, every = 1

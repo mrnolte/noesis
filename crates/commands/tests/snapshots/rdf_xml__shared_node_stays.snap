@@ -1,0 +1,7 @@
+---
+source: crates/commands/tests/rdf_xml.rs
+expression: "diff(&text, &new)"
+---
+@@ line 71
++         <rdfs:subClassOf rdf:resource="#Device"/>
+-         <rdfs:subClassOf rdf:nodeID="partOfVehicle"/>

@@ -1,0 +1,36 @@
+---
+source: crates/cli/tests/commands.rs
+expression: run.stdout
+---
+pizza.ttl (Turtle)
+  ontology        <http://www.co-ode.org/ontologies/pizza>
+  version         <http://www.co-ode.org/ontologies/pizza/2.0.0>
+  imports         0
+  prefixes        10
+  components      813
+  logical axioms  322
+  entities
+    Class                                 99
+    ObjectProperty                         8
+    AnnotationProperty                     8
+    NamedIndividual                        5
+  components by kind
+    OntologyID                             1
+    OntologyAnnotation                    11
+    DeclareClass                          99
+    DeclareObjectProperty                  8
+    DeclareAnnotationProperty              8
+    DeclareNamedIndividual                 5
+    SubClassOf                           259
+    EquivalentClasses                     15
+    DisjointClasses                       14
+    SubObjectPropertyOf                    4
+    InverseObjectProperties                3
+    ObjectPropertyDomain                   3
+    ObjectPropertyRange                    4
+    FunctionalObjectProperty               4
+    InverseFunctionalObjectProperty        3
+    TransitiveObjectProperty               2
+    DifferentIndividuals                   1
+    ClassAssertion                        10
+    AnnotationAssertion                  359

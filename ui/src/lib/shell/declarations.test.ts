@@ -1,0 +1,104 @@
+import { mockIPC } from "@tauri-apps/api/mocks";
+import { flushSync, tick } from "svelte";
+import { afterEach, describe, expect, it } from "vitest";
+import type { ErrorDto } from "../api/bindings";
+import { CoreError } from "../api/core";
+import MissingDeclarationsDialog from "./MissingDeclarations.svelte";
+import { Workspace } from "./workspace.svelte";
+import { cleanUp, mountTest, until } from "../../test/helpers";
+
+let ws: Workspace | null = null;
+
+afterEach(() =>
+  cleanUp({
+    afterUnmount: () => {
+      ws?.stop();
+      ws = null;
+    },
+  }),
+);
+
+function missing(iris: string[], token: number | null): CoreError {
+  const error: ErrorDto = {
+    diagnostics: [],
+    code: "MissingDeclarations",
+    message: "Turtle needs declarations",
+    rejection: null,
+    field: null,
+    unsaved: null,
+    path: null,
+    declarations: { iris, token },
+  };
+  return new CoreError(error);
+}
+
+function opened(): Workspace {
+  const w = new Workspace();
+  mountTest(MissingDeclarationsDialog, { target: document.body, props: { declarations: w.declarations } });
+  flushSync();
+  ws = w;
+  return w;
+}
+
+function button(label: string): HTMLButtonElement {
+  const found = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
+  if (!found) throw new Error(`no button ${label}: ${document.body.textContent}`);
+  return found;
+}
+
+function title(): string | null {
+  return document.querySelector('[role="dialog"]')?.getAttribute("aria-label") ?? null;
+}
+
+describe("missing declarations", () => {
+  it("asks with the IRIs and adds them, remembering the decision", async () => {
+    const calls: [string, unknown][] = [];
+    mockIPC((cmd, args) => {
+      calls.push([cmd, args]);
+      if (cmd === "add_declarations") return { revision: 6, changed: [], created: [] };
+      return null;
+    });
+    const w = opened();
+    w.report(missing(["http://e/p", "http://e/d"], 7));
+    flushSync();
+    expect(title()).toBe("Add 2 Missing Declarations?");
+    expect(document.body.textContent).toContain("http://e/p");
+    expect(document.body.textContent).toContain("http://e/d");
+    // It is a question, not an error notice.
+    expect(w.notifications.list.length).toBe(0);
+    const checkbox = document.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(checkbox?.parentElement?.textContent?.trim()).toBe("Remember My Decision");
+    checkbox?.click();
+    button("Add Declarations").click();
+    await until(() => calls.some(([cmd]) => cmd === "add_declarations"));
+    expect(calls.find(([cmd]) => cmd === "add_declarations")?.[1]).toEqual({ token: 7, remember: true });
+    await tick();
+    expect(title()).toBeNull();
+  });
+
+  it("cancel drops the change without asking the core", async () => {
+    const calls: string[] = [];
+    mockIPC((cmd) => {
+      calls.push(cmd);
+      return null;
+    });
+    const w = opened();
+    w.report(missing(["http://e/p"], 3));
+    flushSync();
+    expect(title()).toBe("Add Missing Declaration?");
+    button("Cancel").click();
+    await tick();
+    expect(title()).toBeNull();
+    expect(calls).not.toContain("add_declarations");
+    expect(calls).toContain("discard_declarations");
+  });
+
+  it("an error without a waiting change is a notice", () => {
+    mockIPC(() => null);
+    const w = opened();
+    w.report(missing(["http://e/p"], null));
+    flushSync();
+    expect(title()).toBeNull();
+    expect(w.notifications.list.length).toBe(1);
+  });
+});

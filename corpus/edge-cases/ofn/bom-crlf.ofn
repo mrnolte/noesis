@@ -1,0 +1,10 @@
+﻿# Edge case: UTF-8 byte order mark and CRLF line endings in functional-style syntax.
+Prefix(:=<http://example.org/noesis/edge-cases/ofn/bom-crlf#>)
+Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)
+
+Ontology(<http://example.org/noesis/edge-cases/ofn/bom-crlf>
+Declaration(Class(:Machine))
+Declaration(Class(:Asset))
+SubClassOf(:Machine :Asset)
+AnnotationAssertion(rdfs:label :Machine "Maschine"@de)
+)

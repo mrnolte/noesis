@@ -1,0 +1,1858 @@
+---
+source: crates/api/tests/core.rs
+expression: json(&view)
+---
+{
+  "documents": [
+    {
+      "dirty": false,
+      "editable": true,
+      "id": 2,
+      "name": "mfg-de",
+      "path": "<corpus>/acme-mfg/ontologies/mfg-de.ttl"
+    },
+    {
+      "dirty": false,
+      "editable": true,
+      "id": 3,
+      "name": "mfg",
+      "path": "<corpus>/acme-mfg/ontologies/mfg.ttl"
+    },
+    {
+      "dirty": false,
+      "editable": true,
+      "id": 0,
+      "name": "bfo",
+      "path": "<corpus>/acme-mfg/imports/bfo-2020.owl"
+    }
+  ],
+  "editable": true,
+  "imported_from": null,
+  "iri": "https://w3id.org/acme/mfg#Machine",
+  "kinds": [
+    "Class"
+  ],
+  "name": "Machine",
+  "partial": false,
+  "revision": 9,
+  "sections": [
+    {
+      "groups": [
+        {
+          "add": null,
+          "id": "declarations",
+          "ids": [
+            {
+              "doc": 2,
+              "key": "[key]"
+            },
+            {
+              "doc": 3,
+              "key": "[key]"
+            }
+          ],
+          "rows": [
+            {
+              "annotation": null,
+              "annotations": [],
+              "fields": [],
+              "id": {
+                "doc": 2,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 2,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "text": "Declaration",
+                  "type": "Keyword"
+                },
+                {
+                  "text": "(",
+                  "type": "Punct"
+                },
+                {
+                  "text": "Class",
+                  "type": "Keyword"
+                },
+                {
+                  "text": "(",
+                  "type": "Punct"
+                },
+                {
+                  "iri": "https://w3id.org/acme/mfg#Machine",
+                  "kind": "Class",
+                  "text": "Machine",
+                  "type": "Entity"
+                },
+                {
+                  "text": ")",
+                  "type": "Punct"
+                },
+                {
+                  "text": ")",
+                  "type": "Punct"
+                }
+              ]
+            },
+            {
+              "annotation": null,
+              "annotations": [],
+              "fields": [],
+              "id": {
+                "doc": 3,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 3,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "text": "Declaration",
+                  "type": "Keyword"
+                },
+                {
+                  "text": "(",
+                  "type": "Punct"
+                },
+                {
+                  "text": "Class",
+                  "type": "Keyword"
+                },
+                {
+                  "text": "(",
+                  "type": "Punct"
+                },
+                {
+                  "iri": "https://w3id.org/acme/mfg#Machine",
+                  "kind": "Class",
+                  "text": "Machine",
+                  "type": "Entity"
+                },
+                {
+                  "text": ")",
+                  "type": "Punct"
+                },
+                {
+                  "text": ")",
+                  "type": "Punct"
+                }
+              ]
+            }
+          ],
+          "title": "Declarations"
+        }
+      ],
+      "id": "declarations",
+      "title": "Declarations"
+    },
+    {
+      "groups": [
+        {
+          "add": "Annotation",
+          "id": "annotations",
+          "ids": [
+            {
+              "doc": 2,
+              "key": "[key]"
+            },
+            {
+              "doc": 3,
+              "key": "[key]"
+            },
+            {
+              "doc": 3,
+              "key": "[key]"
+            },
+            {
+              "doc": 2,
+              "key": "[key]"
+            },
+            {
+              "doc": 3,
+              "key": "[key]"
+            },
+            {
+              "doc": 3,
+              "key": "[key]"
+            }
+          ],
+          "rows": [
+            {
+              "annotation": {
+                "property": {
+                  "iri": "http://www.w3.org/2000/01/rdf-schema#label",
+                  "kind": "AnnotationProperty",
+                  "text": "rdfs:label",
+                  "type": "Entity"
+                },
+                "value": {
+                  "display": {
+                    "blocks": [
+                      {
+                        "gap": 0,
+                        "runs": [
+                          {
+                            "bold": false,
+                            "italic": false,
+                            "text": "Maschine",
+                            "type": "Text"
+                          }
+                        ],
+                        "type": "Paragraph"
+                      }
+                    ],
+                    "markdown": false
+                  },
+                  "text": "Maschine",
+                  "type_label": "@de",
+                  "value_type": {
+                    "tag": "de",
+                    "type": "Language"
+                  }
+                }
+              },
+              "annotations": [],
+              "fields": [
+                {
+                  "kind": "Annotation",
+                  "text": "Maschine"
+                }
+              ],
+              "id": {
+                "doc": 2,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 2,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "http://www.w3.org/2000/01/rdf-schema#label",
+                  "kind": "AnnotationProperty",
+                  "text": "rdfs:label",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "datatype": null,
+                  "lang": "de",
+                  "text": "\"Maschine\"@de",
+                  "type": "Literal",
+                  "value": "Maschine"
+                }
+              ]
+            },
+            {
+              "annotation": {
+                "property": {
+                  "iri": "http://www.w3.org/2000/01/rdf-schema#label",
+                  "kind": "AnnotationProperty",
+                  "text": "rdfs:label",
+                  "type": "Entity"
+                },
+                "value": {
+                  "display": {
+                    "blocks": [
+                      {
+                        "gap": 0,
+                        "runs": [
+                          {
+                            "bold": false,
+                            "italic": false,
+                            "text": "machine",
+                            "type": "Text"
+                          }
+                        ],
+                        "type": "Paragraph"
+                      }
+                    ],
+                    "markdown": false
+                  },
+                  "text": "machine",
+                  "type_label": "@en",
+                  "value_type": {
+                    "tag": "en",
+                    "type": "Language"
+                  }
+                }
+              },
+              "annotations": [],
+              "fields": [
+                {
+                  "kind": "Annotation",
+                  "text": "machine"
+                }
+              ],
+              "id": {
+                "doc": 3,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 3,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "http://www.w3.org/2000/01/rdf-schema#label",
+                  "kind": "AnnotationProperty",
+                  "text": "rdfs:label",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "datatype": null,
+                  "lang": "en",
+                  "text": "\"machine\"@en",
+                  "type": "Literal",
+                  "value": "machine"
+                }
+              ]
+            },
+            {
+              "annotation": {
+                "property": {
+                  "iri": "https://w3id.org/acme/mfg#safetyNote",
+                  "kind": "AnnotationProperty",
+                  "text": "safetyNote",
+                  "type": "Entity"
+                },
+                "value": {
+                  "display": {
+                    "blocks": [
+                      {
+                        "gap": 0,
+                        "runs": [
+                          {
+                            "bold": false,
+                            "italic": false,
+                            "text": "All machines must be registered in the ",
+                            "type": "Text"
+                          },
+                          {
+                            "bold": true,
+                            "italic": false,
+                            "text": "maintenance system",
+                            "type": "Text"
+                          },
+                          {
+                            "bold": false,
+                            "italic": false,
+                            "text": " before commissioning.",
+                            "type": "Text"
+                          }
+                        ],
+                        "type": "Paragraph"
+                      }
+                    ],
+                    "markdown": true
+                  },
+                  "text": "All machines must be registered in the **maintenance system** before commissioning.",
+                  "type_label": "@en",
+                  "value_type": {
+                    "tag": "en",
+                    "type": "Language"
+                  }
+                }
+              },
+              "annotations": [],
+              "fields": [
+                {
+                  "kind": "Annotation",
+                  "text": "All machines must be registered in the **maintenance system** before commissioning."
+                }
+              ],
+              "id": {
+                "doc": 3,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 3,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "https://w3id.org/acme/mfg#safetyNote",
+                  "kind": "AnnotationProperty",
+                  "text": "safetyNote",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "datatype": null,
+                  "lang": "en",
+                  "text": "\"All machines must be registered in the **maintenance system** before commissioning.\"@en",
+                  "type": "Literal",
+                  "value": "All machines must be registered in the **maintenance system** before commissioning."
+                }
+              ]
+            },
+            {
+              "annotation": {
+                "property": {
+                  "iri": "http://www.w3.org/2004/02/skos/core#altLabel",
+                  "kind": "AnnotationProperty",
+                  "text": "skos:altLabel",
+                  "type": "Entity"
+                },
+                "value": {
+                  "display": {
+                    "blocks": [
+                      {
+                        "gap": 0,
+                        "runs": [
+                          {
+                            "bold": false,
+                            "italic": false,
+                            "text": "Anlage",
+                            "type": "Text"
+                          }
+                        ],
+                        "type": "Paragraph"
+                      }
+                    ],
+                    "markdown": false
+                  },
+                  "text": "Anlage",
+                  "type_label": "@de",
+                  "value_type": {
+                    "tag": "de",
+                    "type": "Language"
+                  }
+                }
+              },
+              "annotations": [],
+              "fields": [
+                {
+                  "kind": "Annotation",
+                  "text": "Anlage"
+                }
+              ],
+              "id": {
+                "doc": 2,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 2,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "http://www.w3.org/2004/02/skos/core#altLabel",
+                  "kind": "AnnotationProperty",
+                  "text": "skos:altLabel",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "datatype": null,
+                  "lang": "de",
+                  "text": "\"Anlage\"@de",
+                  "type": "Literal",
+                  "value": "Anlage"
+                }
+              ]
+            },
+            {
+              "annotation": {
+                "property": {
+                  "iri": "http://www.w3.org/2004/02/skos/core#altLabel",
+                  "kind": "AnnotationProperty",
+                  "text": "skos:altLabel",
+                  "type": "Entity"
+                },
+                "value": {
+                  "display": {
+                    "blocks": [
+                      {
+                        "gap": 0,
+                        "runs": [
+                          {
+                            "bold": false,
+                            "italic": false,
+                            "text": "equipment",
+                            "type": "Text"
+                          }
+                        ],
+                        "type": "Paragraph"
+                      }
+                    ],
+                    "markdown": false
+                  },
+                  "text": "equipment",
+                  "type_label": "@en",
+                  "value_type": {
+                    "tag": "en",
+                    "type": "Language"
+                  }
+                }
+              },
+              "annotations": [],
+              "fields": [
+                {
+                  "kind": "Annotation",
+                  "text": "equipment"
+                }
+              ],
+              "id": {
+                "doc": 3,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 3,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "http://www.w3.org/2004/02/skos/core#altLabel",
+                  "kind": "AnnotationProperty",
+                  "text": "skos:altLabel",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "datatype": null,
+                  "lang": "en",
+                  "text": "\"equipment\"@en",
+                  "type": "Literal",
+                  "value": "equipment"
+                }
+              ]
+            },
+            {
+              "annotation": {
+                "property": {
+                  "iri": "http://www.w3.org/2004/02/skos/core#definition",
+                  "kind": "AnnotationProperty",
+                  "text": "skos:definition",
+                  "type": "Entity"
+                },
+                "value": {
+                  "display": {
+                    "blocks": [
+                      {
+                        "gap": 0,
+                        "runs": [
+                          {
+                            "bold": false,
+                            "italic": false,
+                            "text": "A ",
+                            "type": "Text"
+                          },
+                          {
+                            "bold": true,
+                            "italic": false,
+                            "text": "physical asset",
+                            "type": "Text"
+                          },
+                          {
+                            "bold": false,
+                            "italic": false,
+                            "text": " that applies mechanical, electrical or thermal power to perform a manufacturing operation on a workpiece.",
+                            "type": "Text"
+                          }
+                        ],
+                        "type": "Paragraph"
+                      }
+                    ],
+                    "markdown": true
+                  },
+                  "text": "A **physical asset** that applies mechanical, electrical or thermal power to perform a manufacturing operation on a workpiece.",
+                  "type_label": "@en",
+                  "value_type": {
+                    "tag": "en",
+                    "type": "Language"
+                  }
+                }
+              },
+              "annotations": [
+                {
+                  "annotations": [],
+                  "cell": {
+                    "property": {
+                      "iri": "http://purl.org/dc/terms/source",
+                      "kind": "AnnotationProperty",
+                      "text": "dcterms:source",
+                      "type": "Entity"
+                    },
+                    "value": {
+                      "display": {
+                        "blocks": [
+                          {
+                            "gap": 0,
+                            "runs": [
+                              {
+                                "href": "https://w3id.org/acme/docs/glossary#machine",
+                                "text": "<https://w3id.org/acme/docs/glossary#machine>",
+                                "type": "Link"
+                              }
+                            ],
+                            "type": "Paragraph"
+                          }
+                        ],
+                        "markdown": false
+                      },
+                      "text": "https://w3id.org/acme/docs/glossary#machine",
+                      "type_label": "IRI",
+                      "value_type": {
+                        "type": "Iri"
+                      }
+                    }
+                  },
+                  "fields": [
+                    {
+                      "kind": "Annotation",
+                      "text": "https://w3id.org/acme/docs/glossary#machine"
+                    }
+                  ],
+                  "path": [
+                    0
+                  ]
+                }
+              ],
+              "fields": [
+                {
+                  "kind": "Annotation",
+                  "text": "A **physical asset** that applies mechanical, electrical or thermal power to perform a manufacturing operation on a workpiece."
+                }
+              ],
+              "id": {
+                "doc": 3,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 3,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "http://www.w3.org/2004/02/skos/core#definition",
+                  "kind": "AnnotationProperty",
+                  "text": "skos:definition",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "datatype": null,
+                  "lang": "en",
+                  "text": "\"A **physical asset** that applies mechanical, electrical or thermal power to perform a manufacturing operation on a workpiece.\"@en",
+                  "type": "Literal",
+                  "value": "A **physical asset** that applies mechanical, electrical or thermal power to perform a manufacturing operation on a workpiece."
+                }
+              ]
+            }
+          ],
+          "title": "Annotations"
+        }
+      ],
+      "id": "annotations",
+      "title": "Annotations"
+    },
+    {
+      "groups": [
+        {
+          "add": "Expression",
+          "id": "class.equivalentTo",
+          "ids": [],
+          "rows": [],
+          "title": "Equivalent To"
+        },
+        {
+          "add": "Expression",
+          "id": "class.subClassOf",
+          "ids": [
+            {
+              "doc": 3,
+              "key": "[key]"
+            },
+            {
+              "doc": 3,
+              "key": "[key]"
+            },
+            {
+              "doc": 3,
+              "key": "[key]"
+            }
+          ],
+          "rows": [
+            {
+              "annotation": null,
+              "annotations": [],
+              "fields": [
+                {
+                  "kind": "Expression",
+                  "text": "Asset"
+                }
+              ],
+              "id": {
+                "doc": 3,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 3,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "https://w3id.org/acme/mfg#Asset",
+                  "kind": "Class",
+                  "text": "Asset",
+                  "type": "Entity"
+                }
+              ]
+            },
+            {
+              "annotation": null,
+              "annotations": [],
+              "fields": [
+                {
+                  "kind": "Expression",
+                  "text": "bfo:BFO_0000178 some Controller"
+                }
+              ],
+              "id": {
+                "doc": 3,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 3,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "http://purl.obolibrary.org/obo/BFO_0000178",
+                  "kind": "ObjectProperty",
+                  "text": "bfo:BFO_0000178",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "some",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "https://w3id.org/acme/mfg#Controller",
+                  "kind": "Class",
+                  "text": "Controller",
+                  "type": "Entity"
+                }
+              ]
+            },
+            {
+              "annotation": null,
+              "annotations": [],
+              "fields": [
+                {
+                  "kind": "Expression",
+                  "text": "operatingTemperature some xsd:decimal"
+                }
+              ],
+              "id": {
+                "doc": 3,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 3,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "https://w3id.org/acme/mfg#operatingTemperature",
+                  "kind": "DataProperty",
+                  "text": "operatingTemperature",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "some",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "http://www.w3.org/2001/XMLSchema#decimal",
+                  "kind": "Datatype",
+                  "text": "xsd:decimal",
+                  "type": "Entity"
+                }
+              ]
+            }
+          ],
+          "title": "SubClass Of"
+        },
+        {
+          "add": null,
+          "id": "class.generalClassAxioms",
+          "ids": [
+            {
+              "doc": 3,
+              "key": "[key]"
+            },
+            {
+              "doc": 3,
+              "key": "[key]"
+            },
+            {
+              "doc": 3,
+              "key": "[key]"
+            },
+            {
+              "doc": 3,
+              "key": "[key]"
+            }
+          ],
+          "rows": [
+            {
+              "annotation": null,
+              "annotations": [],
+              "fields": [],
+              "id": {
+                "doc": 3,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 3,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "https://w3id.org/acme/mfg#LegacyController",
+                  "kind": "Class",
+                  "text": "LegacyController",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "and",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "(",
+                  "type": "Punct"
+                },
+                {
+                  "iri": "https://w3id.org/acme/mfg#controls",
+                  "kind": "ObjectProperty",
+                  "text": "controls",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "some",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "https://w3id.org/acme/mfg#Machine",
+                  "kind": "Class",
+                  "text": "Machine",
+                  "type": "Entity"
+                },
+                {
+                  "text": ")",
+                  "type": "Punct"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "SubClassOf",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "https://w3id.org/acme/mfg#ObsoleteAsset",
+                  "kind": "Class",
+                  "text": "ObsoleteAsset",
+                  "type": "Entity"
+                }
+              ]
+            },
+            {
+              "annotation": null,
+              "annotations": [
+                {
+                  "annotations": [],
+                  "cell": {
+                    "property": {
+                      "iri": "http://www.w3.org/2000/01/rdf-schema#comment",
+                      "kind": "AnnotationProperty",
+                      "text": "rdfs:comment",
+                      "type": "Entity"
+                    },
+                    "value": {
+                      "display": {
+                        "blocks": [
+                          {
+                            "gap": 0,
+                            "runs": [
+                              {
+                                "bold": false,
+                                "italic": false,
+                                "text": "Plant convention: every spindle-driven machine is ",
+                                "type": "Text"
+                              },
+                              {
+                                "bold": true,
+                                "italic": false,
+                                "text": "CNC-controlled",
+                                "type": "Text"
+                              },
+                              {
+                                "bold": false,
+                                "italic": false,
+                                "text": ". Manual lathes are modeled under ",
+                                "type": "Text"
+                              },
+                              {
+                                "text": "ManualMachine",
+                                "type": "Code"
+                              },
+                              {
+                                "bold": false,
+                                "italic": false,
+                                "text": ".",
+                                "type": "Text"
+                              }
+                            ],
+                            "type": "Paragraph"
+                          }
+                        ],
+                        "markdown": true
+                      },
+                      "text": "Plant convention: every spindle-driven machine is **CNC-controlled**. Manual lathes are modeled under `ManualMachine`.",
+                      "type_label": "@en",
+                      "value_type": {
+                        "tag": "en",
+                        "type": "Language"
+                      }
+                    }
+                  },
+                  "fields": [
+                    {
+                      "kind": "Annotation",
+                      "text": "Plant convention: every spindle-driven machine is **CNC-controlled**. Manual lathes are modeled under `ManualMachine`."
+                    }
+                  ],
+                  "path": [
+                    0
+                  ]
+                }
+              ],
+              "fields": [],
+              "id": {
+                "doc": 3,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 3,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "https://w3id.org/acme/mfg#Machine",
+                  "kind": "Class",
+                  "text": "Machine",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "and",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "(",
+                  "type": "Punct"
+                },
+                {
+                  "iri": "https://w3id.org/acme/mfg#hasComponent",
+                  "kind": "ObjectProperty",
+                  "text": "hasComponent",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "some",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "https://w3id.org/acme/mfg#Spindle",
+                  "kind": "Class",
+                  "text": "Spindle",
+                  "type": "Entity"
+                },
+                {
+                  "text": ")",
+                  "type": "Punct"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "SubClassOf",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "https://w3id.org/acme/mfg#CNCMachine",
+                  "kind": "Class",
+                  "text": "CNCMachine",
+                  "type": "Entity"
+                }
+              ]
+            },
+            {
+              "annotation": null,
+              "annotations": [],
+              "fields": [],
+              "id": {
+                "doc": 3,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 3,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "https://w3id.org/acme/mfg#Machine",
+                  "kind": "Class",
+                  "text": "Machine",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "and",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "(",
+                  "type": "Punct"
+                },
+                {
+                  "iri": "https://w3id.org/acme/mfg#hasCondition",
+                  "kind": "ObjectProperty",
+                  "text": "hasCondition",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "some",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "https://w3id.org/acme/mfg#ToolWear",
+                  "kind": "Class",
+                  "text": "ToolWear",
+                  "type": "Entity"
+                },
+                {
+                  "text": ")",
+                  "type": "Punct"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "SubClassOf",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "https://w3id.org/acme/mfg#MaintenanceCandidate",
+                  "kind": "Class",
+                  "text": "MaintenanceCandidate",
+                  "type": "Entity"
+                }
+              ]
+            },
+            {
+              "annotation": null,
+              "annotations": [],
+              "fields": [],
+              "id": {
+                "doc": 3,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 3,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "https://w3id.org/acme/mfg#Machine",
+                  "kind": "Class",
+                  "text": "Machine",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "and",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "(",
+                  "type": "Punct"
+                },
+                {
+                  "iri": "https://w3id.org/acme/mfg#operatingTemperature",
+                  "kind": "DataProperty",
+                  "text": "operatingTemperature",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "some",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "http://www.w3.org/2001/XMLSchema#decimal",
+                  "kind": "Datatype",
+                  "text": "xsd:decimal",
+                  "type": "Entity"
+                },
+                {
+                  "text": "[",
+                  "type": "Punct"
+                },
+                {
+                  "text": ">",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "datatype": "http://www.w3.org/2001/XMLSchema#decimal",
+                  "lang": null,
+                  "text": "120.0",
+                  "type": "Literal",
+                  "value": "120.0"
+                },
+                {
+                  "text": "]",
+                  "type": "Punct"
+                },
+                {
+                  "text": ")",
+                  "type": "Punct"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "SubClassOf",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "https://w3id.org/acme/mfg#HighTemperatureMachine",
+                  "kind": "Class",
+                  "text": "HighTemperatureMachine",
+                  "type": "Entity"
+                }
+              ]
+            }
+          ],
+          "title": "General Class Axioms"
+        },
+        {
+          "add": "Expression",
+          "id": "class.hasKey",
+          "ids": [
+            {
+              "doc": 3,
+              "key": "[key]"
+            }
+          ],
+          "rows": [
+            {
+              "annotation": null,
+              "annotations": [],
+              "fields": [
+                {
+                  "kind": "Expression",
+                  "text": "serialNumber"
+                }
+              ],
+              "id": {
+                "doc": 3,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 3,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "https://w3id.org/acme/mfg#serialNumber",
+                  "kind": "DataProperty",
+                  "text": "serialNumber",
+                  "type": "Entity"
+                }
+              ]
+            }
+          ],
+          "title": "Has Key"
+        },
+        {
+          "add": "Expression",
+          "id": "class.disjointWith",
+          "ids": [
+            {
+              "doc": 3,
+              "key": "[key]"
+            }
+          ],
+          "rows": [
+            {
+              "annotation": null,
+              "annotations": [],
+              "fields": [
+                {
+                  "kind": "Expression",
+                  "text": "Sensor"
+                }
+              ],
+              "id": {
+                "doc": 3,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 3,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "https://w3id.org/acme/mfg#Sensor",
+                  "kind": "Class",
+                  "text": "Sensor",
+                  "type": "Entity"
+                }
+              ]
+            }
+          ],
+          "title": "Disjoint With"
+        }
+      ],
+      "id": "description",
+      "title": "Description"
+    },
+    {
+      "groups": [
+        {
+          "add": null,
+          "id": "usages",
+          "ids": [
+            {
+              "doc": 3,
+              "key": "[key]"
+            },
+            {
+              "doc": 3,
+              "key": "[key]"
+            },
+            {
+              "doc": 3,
+              "key": "[key]"
+            },
+            {
+              "doc": 3,
+              "key": "[key]"
+            },
+            {
+              "doc": 3,
+              "key": "[key]"
+            },
+            {
+              "doc": 3,
+              "key": "[key]"
+            },
+            {
+              "doc": 3,
+              "key": "[key]"
+            }
+          ],
+          "rows": [
+            {
+              "annotation": null,
+              "annotations": [],
+              "fields": [],
+              "id": {
+                "doc": 3,
+                "key": "[key]"
+              },
+              "owners": [
+                {
+                  "iri": "https://w3id.org/acme/mfg#CNCMachine",
+                  "kind": "Class",
+                  "text": "CNCMachine",
+                  "type": "Entity"
+                }
+              ],
+              "provenance": {
+                "doc": 3,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "https://w3id.org/acme/mfg#CNCMachine",
+                  "kind": "Class",
+                  "text": "CNCMachine",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "SubClassOf",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "https://w3id.org/acme/mfg#Machine",
+                  "kind": "Class",
+                  "text": "Machine",
+                  "type": "Entity"
+                }
+              ]
+            },
+            {
+              "annotation": null,
+              "annotations": [],
+              "fields": [],
+              "id": {
+                "doc": 3,
+                "key": "[key]"
+              },
+              "owners": [
+                {
+                  "iri": "https://w3id.org/acme/mfg#HighTemperatureMachine",
+                  "kind": "Class",
+                  "text": "HighTemperatureMachine",
+                  "type": "Entity"
+                }
+              ],
+              "provenance": {
+                "doc": 3,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "https://w3id.org/acme/mfg#HighTemperatureMachine",
+                  "kind": "Class",
+                  "text": "HighTemperatureMachine",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "SubClassOf",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "https://w3id.org/acme/mfg#Machine",
+                  "kind": "Class",
+                  "text": "Machine",
+                  "type": "Entity"
+                }
+              ]
+            },
+            {
+              "annotation": null,
+              "annotations": [],
+              "fields": [],
+              "id": {
+                "doc": 3,
+                "key": "[key]"
+              },
+              "owners": [
+                {
+                  "iri": "https://w3id.org/acme/mfg#MonitoredMachine",
+                  "kind": "Class",
+                  "text": "MonitoredMachine",
+                  "type": "Entity"
+                }
+              ],
+              "provenance": {
+                "doc": 3,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "https://w3id.org/acme/mfg#MonitoredMachine",
+                  "kind": "Class",
+                  "text": "MonitoredMachine",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "EquivalentTo",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "https://w3id.org/acme/mfg#Machine",
+                  "kind": "Class",
+                  "text": "Machine",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "and",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "(",
+                  "type": "Punct"
+                },
+                {
+                  "iri": "http://purl.obolibrary.org/obo/BFO_0000178",
+                  "kind": "ObjectProperty",
+                  "text": "bfo:BFO_0000178",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "some",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "https://w3id.org/acme/mfg#Sensor",
+                  "kind": "Class",
+                  "text": "Sensor",
+                  "type": "Entity"
+                },
+                {
+                  "text": ")",
+                  "type": "Punct"
+                }
+              ]
+            },
+            {
+              "annotation": null,
+              "annotations": [],
+              "fields": [],
+              "id": {
+                "doc": 3,
+                "key": "[key]"
+              },
+              "owners": [
+                {
+                  "iri": "https://w3id.org/acme/mfg#controls",
+                  "kind": "ObjectProperty",
+                  "text": "controls",
+                  "type": "Entity"
+                }
+              ],
+              "provenance": {
+                "doc": 3,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "https://w3id.org/acme/mfg#controls",
+                  "kind": "ObjectProperty",
+                  "text": "controls",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "Range",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "https://w3id.org/acme/mfg#Machine",
+                  "kind": "Class",
+                  "text": "Machine",
+                  "type": "Entity"
+                }
+              ]
+            },
+            {
+              "annotation": null,
+              "annotations": [],
+              "fields": [],
+              "id": {
+                "doc": 3,
+                "key": "[key]"
+              },
+              "owners": [
+                {
+                  "iri": "https://w3id.org/acme/mfg#hasCapacity",
+                  "kind": "DataProperty",
+                  "text": "hasCapacity",
+                  "type": "Entity"
+                }
+              ],
+              "provenance": {
+                "doc": 3,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "https://w3id.org/acme/mfg#hasCapacity",
+                  "kind": "DataProperty",
+                  "text": "hasCapacity",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "Domain",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "https://w3id.org/acme/mfg#Machine",
+                  "kind": "Class",
+                  "text": "Machine",
+                  "type": "Entity"
+                }
+              ]
+            },
+            {
+              "annotation": null,
+              "annotations": [],
+              "fields": [],
+              "id": {
+                "doc": 3,
+                "key": "[key]"
+              },
+              "owners": [
+                {
+                  "iri": "https://w3id.org/acme/mfg#lathe_07",
+                  "kind": "NamedIndividual",
+                  "text": "lathe_07",
+                  "type": "Entity"
+                }
+              ],
+              "provenance": {
+                "doc": 3,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "https://w3id.org/acme/mfg#lathe_07",
+                  "kind": "NamedIndividual",
+                  "text": "lathe_07",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "Type",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "https://w3id.org/acme/mfg#Machine",
+                  "kind": "Class",
+                  "text": "Machine",
+                  "type": "Entity"
+                }
+              ]
+            },
+            {
+              "annotation": null,
+              "annotations": [],
+              "fields": [],
+              "id": {
+                "doc": 3,
+                "key": "[key]"
+              },
+              "owners": [
+                {
+                  "iri": "https://w3id.org/acme/mfg#operatingTemperature",
+                  "kind": "DataProperty",
+                  "text": "operatingTemperature",
+                  "type": "Entity"
+                }
+              ],
+              "provenance": {
+                "doc": 3,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "https://w3id.org/acme/mfg#operatingTemperature",
+                  "kind": "DataProperty",
+                  "text": "operatingTemperature",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "Domain",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "https://w3id.org/acme/mfg#Machine",
+                  "kind": "Class",
+                  "text": "Machine",
+                  "type": "Entity"
+                }
+              ]
+            }
+          ],
+          "title": "Usages"
+        }
+      ],
+      "id": "usages",
+      "title": "Usages"
+    }
+  ],
+  "shown": {
+    "ambiguous": null,
+    "source": "From rdfs:label@en",
+    "text": "machine"
+  }
+}

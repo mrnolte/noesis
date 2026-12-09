@@ -1,0 +1,5 @@
+---
+source: crates/syntax/tests/functional_fixes.rs
+expression: tree.to_sexp()
+---
+(ontologyDocument (prefixDeclaration (prefixName) (fullIRI)) (Ontology (ontologyIRI (fullIRI)) (Axiom (Declaration (Entity (Class (IRI (abbreviatedIRI)))))) (Axiom (Assertion (ClassAssertion (ClassExpression (Class (IRI (abbreviatedIRI)))) (Individual (AnonymousIndividual (nodeID))))))))

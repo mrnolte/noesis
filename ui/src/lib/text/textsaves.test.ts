@@ -1,0 +1,167 @@
+// Saving a text file: one write per file at a time, the text confirmed is the one written, and saving everything
+// ends only when nothing is left unsaved.
+
+import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { TextBuffers } from "./textbuffers.svelte";
+import { cleanUp } from "../../test/helpers";
+
+afterEach(() => cleanUp());
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { resolve, reject, promise };
+}
+
+const host = () => ({ notify: vi.fn(), report: vi.fn(), askConflict: vi.fn(), changed: vi.fn() });
+
+/** Buffers over a disk whose writes answer when the test says; `written` holds what each write carried. */
+function buffers() {
+  const writes: { text: string; done: ReturnType<typeof deferred<string>> }[] = [];
+  mockWindows("main");
+  mockIPC((cmd, args) => {
+    const a = args as { path: string; text: string };
+    if (cmd === "read_file") return { path: a.path, text: "zero", hash: "h0" };
+    if (cmd === "write_file") {
+      const done = deferred<string>();
+      writes.push({ text: a.text, done });
+      return done.promise;
+    }
+    return null;
+  });
+  return { texts: new TextBuffers(host()), writes };
+}
+
+async function settle() {
+  for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+describe("saving text files", () => {
+  it("a_save_while_one_writes_waits_and_writes_the_text_of_its_turn", async () => {
+    const { texts, writes } = buffers();
+    await texts.open("a");
+    texts.edit("a", "one");
+    const first = texts.save("a");
+    texts.edit("a", "two");
+    const second = texts.save("a");
+    texts.edit("a", "three");
+    const third = texts.save("a");
+    await settle();
+    // One write at a time.
+    expect(writes.map((w) => w.text)).toEqual(["one"]);
+    writes[0].done.resolve("h1");
+    await settle();
+    // The saves asked meanwhile share one write, of the text as it is now.
+    expect(writes.map((w) => w.text)).toEqual(["one", "three"]);
+    writes[1].done.resolve("h3");
+    expect(await Promise.all([first, second, third])).toEqual([true, true, true]);
+    expect(texts.get("a")).toMatchObject({ text: "three", saved: "three", hash: "h3" });
+    expect(texts.unsaved()).toEqual([]);
+  });
+
+  it("the_text_confirmed_is_the_one_written_not_an_older_one", async () => {
+    const { texts, writes } = buffers();
+    await texts.open("a");
+    texts.edit("a", "one");
+    const first = texts.save("a");
+    texts.edit("a", "two");
+    await settle();
+    writes[0].done.resolve("h1");
+    await first;
+    expect(texts.get("a")).toMatchObject({ text: "two", saved: "one", hash: "h1" });
+    expect(texts.unsaved()).toEqual(["a"]);
+  });
+
+  it("save_all_saves_what_was_typed_while_it_saved", async () => {
+    const { texts, writes } = buffers();
+    await texts.open("a");
+    texts.edit("a", "one");
+    const all = texts.saveAll();
+    await settle();
+    texts.edit("a", "two");
+    writes[0].done.resolve("h1");
+    await settle();
+    expect(writes.map((w) => w.text)).toEqual(["one", "two"]);
+    writes[1].done.resolve("h2");
+    expect(await all).toBe(true);
+    expect(texts.unsaved()).toEqual([]);
+  });
+
+  it("save_all_ends_false_when_a_write_fails", async () => {
+    const { texts, writes } = buffers();
+    await texts.open("a");
+    await texts.open("b");
+    texts.edit("a", "one");
+    texts.edit("b", "uno");
+    const all = texts.saveAll();
+    await settle();
+    writes[0].done.resolve("h1");
+    writes[1].done.reject({ code: "Io", message: "disk full" });
+    expect(await all).toBe(false);
+    expect(texts.unsaved()).toEqual(["b"]);
+  });
+
+  it("save_all_with_nothing_unsaved_writes_nothing", async () => {
+    const { texts, writes } = buffers();
+    await texts.open("a");
+    expect(await texts.saveAll()).toBe(true);
+    expect(writes).toEqual([]);
+  });
+
+  it("a_save_waiting_for_a_text_closed_without_saving_writes_nothing", async () => {
+    const { texts, writes } = buffers();
+    await texts.open("a");
+    texts.edit("a", "one");
+    const first = texts.save("a");
+    texts.edit("a", "discarded");
+    const second = texts.save("a");
+    texts.release("a");
+    await settle();
+    writes[0].done.resolve("h1");
+    expect(await Promise.all([first, second])).toEqual([true, true]);
+    expect(writes.map((w) => w.text)).toEqual(["one"]);
+  });
+
+  it("a_save_waiting_behind_a_conflict_asks_once_unless_it_overwrites", async () => {
+    const { texts, writes } = buffers();
+    await texts.open("a");
+    texts.edit("a", "one");
+    const first = texts.save("a");
+    const second = texts.save("a");
+    await settle();
+    writes[0].done.reject({ code: "Conflict", message: "changed on disk" });
+    expect(await Promise.all([first, second])).toEqual([false, false]);
+    expect(writes).toHaveLength(1);
+    // „Overwrite“ asked while a plain write runs: it writes after that one, over the disk.
+    const plain = texts.save("a", true);
+    texts.edit("a", "two");
+    const over = texts.save("a", true);
+    await settle();
+    writes[1].done.resolve("h1");
+    await settle();
+    expect(writes.map((w) => w.text)).toEqual(["one", "one", "two"]);
+    writes[2].done.resolve("h2");
+    expect(await Promise.all([plain, over])).toEqual([true, true]);
+    expect(texts.get("a")).toMatchObject({ saved: "two", hash: "h2" });
+  });
+
+  it("a_failed_write_lets_the_next_save_write_again", async () => {
+    const { texts, writes } = buffers();
+    await texts.open("a");
+    texts.edit("a", "one");
+    const first = texts.save("a");
+    await settle();
+    writes[0].done.reject({ code: "Io", message: "disk full" });
+    expect(await first).toBe(false);
+    const again = texts.save("a");
+    await settle();
+    writes[1].done.resolve("h1");
+    expect(await again).toBe(true);
+    expect(texts.get("a")).toMatchObject({ saved: "one", hash: "h1" });
+  });
+});

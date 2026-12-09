@@ -1,0 +1,198 @@
+import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { flushSync } from "svelte";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import EditorArea from "../shell/EditorArea.svelte";
+import { Workspace } from "../shell/workspace.svelte";
+import { folderOf } from "./textbuffers.svelte";
+import { cleanUp, mountTest, until } from "../../test/helpers";
+
+
+// jsdom has no Web Animations; Svelte asks an element for its running ones when it goes.
+if (typeof Element.prototype.getAnimations !== "function") Element.prototype.getAnimations = () => [];
+
+afterEach(() => cleanUp());
+
+/** Files on a pretend disk, with a hash per version, and what the UI asked of the core. */
+class Disk {
+  files = new Map<string, string>();
+  writes: { path: string; text: string; expected: string | null }[] = [];
+  unsavedText: string[][] = [];
+
+  hash(path: string): string {
+    return `h:${this.files.get(path)}`;
+  }
+
+  mock() {
+    mockIPC(
+      (cmd, args) => {
+        const a = args as { path: string; text: string; expected: string | null; files: string[] };
+        switch (cmd) {
+          case "read_file": {
+            const text = this.files.get(a.path);
+            if (text === undefined) throw { code: "NotFound", message: "gone", rejection: null, field: null, unsaved: null };
+            return { path: a.path, text, hash: this.hash(a.path) };
+          }
+          case "write_file": {
+            if (a.expected !== null && (!this.files.has(a.path) || a.expected !== this.hash(a.path))) {
+              throw { code: "Conflict", message: "changed", rejection: null, field: null, unsaved: null };
+            }
+            this.writes.push({ path: a.path, text: a.text, expected: a.expected });
+            this.files.set(a.path, a.text);
+            return this.hash(a.path);
+          }
+          case "set_unsaved_text":
+            this.unsavedText.push(a.files);
+            return null;
+          case "save_all":
+            return { saved: [], failed: [] };
+          default:
+            return null;
+        }
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("main");
+  }
+}
+
+function workspace(disk: Disk): Workspace {
+  disk.mock();
+  const ws = new Workspace();
+  ws.project = { revision: 1, root: "/p", documents: [], current: null, name: "p", has_settings: true };
+  return ws;
+}
+
+/** The CodeMirror editors of the text tabs, as they show. */
+function editors(): HTMLElement[] {
+  return [...document.querySelectorAll<HTMLElement>(".cm-content")];
+}
+
+describe("text tab", () => {
+  it("text_tab_dirty_save_and_close_asks", async () => {
+    const disk = new Disk();
+    disk.files.set("docs/notes.md", "one");
+    const ws = workspace(disk);
+    await ws.openFile("docs/notes.md");
+    const id = ws.active ?? "";
+    expect(ws.tab(id)?.title).toBe("notes.md");
+    expect(ws.tab(id)?.dirty).toBe(false);
+    // Typed: the dot, and the app knows that closing must ask, and about which file.
+    ws.texts.edit("docs/notes.md", "two");
+    expect(ws.tab(id)?.dirty).toBe(true);
+    await vi.waitFor(() => expect(disk.unsavedText).toEqual([["docs/notes.md"]]));
+    expect(ws.saving.dialog).toBeNull();
+    // Closing its last tab asks; Cancel keeps it.
+    ws.closeTab(id);
+    expect(ws.saving.dialog).toMatchObject({ type: "closeText", path: "docs/notes.md" });
+    expect(ws.tab(id)).toBeDefined();
+    ws.saving.dismiss();
+    expect(ws.tab(id)).toBeDefined();
+    // Save All saves it with the hash it was read with; the dot goes.
+    expect(await ws.saving.saveAll()).toBe(true);
+    expect(disk.writes).toEqual([{ path: "docs/notes.md", text: "two", expected: "h:one" }]);
+    expect(ws.tab(id)?.dirty).toBe(false);
+    await vi.waitFor(() => expect(disk.unsavedText).toEqual([["docs/notes.md"], []]));
+    // Changed on disk meanwhile, and typed again: saving asks „Overwrite“ or „Reload“.
+    disk.files.set("docs/notes.md", "theirs");
+    ws.texts.edit("docs/notes.md", "three");
+    expect(await ws.texts.save("docs/notes.md")).toBe(false);
+    expect(ws.saving.dialog).toMatchObject({ type: "textConflict", path: "docs/notes.md" });
+    await ws.saving.overwrite("docs/notes.md");
+    expect(disk.files.get("docs/notes.md")).toBe("three");
+    expect(disk.writes.at(-1)?.expected).toBeNull();
+    // Closing with changes, „Don't Save“: it closes, the text goes; nothing is written.
+    ws.texts.edit("docs/notes.md", "four");
+    ws.closeTab(id);
+    await ws.saving.answerCloseText(false);
+    expect(ws.tab(id)).toBeUndefined();
+    expect(ws.texts.get("docs/notes.md")).toBeUndefined();
+    expect(disk.files.get("docs/notes.md")).toBe("three");
+    // The window's question before closing names the text files too.
+    await ws.openFile("docs/notes.md");
+    ws.texts.edit("docs/notes.md", "five");
+    ws.saving.closeRequested({ attempt: 1, unsaved: [], texts: ["other.md"], ask: true });
+    expect(ws.saving.dialog).toMatchObject({ type: "unsaved", attempt: 1, docs: [], files: ["docs/notes.md", "other.md"] });
+  });
+
+  it("text_tabs_of_same_file_share_buffer", async () => {
+    const disk = new Disk();
+    disk.files.set("a.txt", "hello");
+    const ws = workspace(disk);
+    mountTest(EditorArea, { target: document.body, props: { ws } });
+    await ws.openFile("a.txt");
+    const first = ws.active ?? "";
+    // A second tab of the file beside it: the same text.
+    const second = ws.duplicateSplit(first, "right") ?? "";
+    flushSync();
+    await until(() => editors().length === 2);
+    expect(editors().map((e) => e.textContent)).toEqual(["hello", "hello"]);
+    // Typed in the buffer (as one editor does): both editors show it, both tabs have the dot.
+    ws.texts.edit("a.txt", "hello world");
+    await until(() => editors().every((e) => e.textContent === "hello world"));
+    expect([ws.tab(first)?.dirty, ws.tab(second)?.dirty]).toEqual([true, true]);
+    // Closing one of them does not ask: the other still shows the text.
+    ws.closeTab(second);
+    expect(ws.saving.dialog).toBeNull();
+    expect(ws.texts.get("a.txt")?.text).toBe("hello world");
+    // A text tab has no switch to the source view.
+    expect(document.querySelector('[aria-label="Source Text"]')).toBeNull();
+    ws.toggleMode();
+    expect(ws.tab(first)?.mode).toBe("editor");
+    // Moved to another window, it takes its unsaved text along.
+    const tab = ws.tab(first);
+    if (!tab) throw new Error("no tab");
+    const send = vi.fn(async () => { throw new Error("Window unavailable"); });
+    await ws.transfer(tab, send);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      target: { type: "File", path: "a.txt" },
+      mode: "editor",
+      unsaved: { text: "hello world", saved: "hello", hash: "h:hello" },
+    }));
+  });
+
+  it("text_tab_reloads_when_unchanged_on_disk", async () => {
+    const disk = new Disk();
+    disk.files.set("docs/n.md", "one");
+    disk.files.set("docs/m.md", "mine");
+    disk.files.set("far.md", "far");
+    const ws = workspace(disk);
+    await ws.openFile("docs/n.md");
+    await ws.openFile("docs/m.md");
+    ws.texts.edit("docs/m.md", "mine, changed");
+    // Both change on disk: the one without changes of its own takes it silently; the other keeps its text and
+    // asks when saved.
+    disk.files.set("docs/n.md", "two");
+    disk.files.set("docs/m.md", "theirs");
+    ws.filesChanged(["docs"]);
+    await until(() => ws.texts.get("docs/n.md")?.text === "two");
+    expect(ws.texts.get("docs/n.md")?.dirty).toBe(false);
+    expect(ws.texts.get("docs/m.md")?.text).toBe("mine, changed");
+    expect(ws.texts.get("docs/m.md")?.external).toBe(true);
+    expect(ws.saving.dialog).toBeNull();
+    // „Reload“ takes the text on disk.
+    await ws.saving.reloadText("docs/m.md");
+    expect(ws.texts.get("docs/m.md")?.text).toBe("theirs");
+    expect(ws.texts.get("docs/m.md")?.dirty).toBe(false);
+    // Deleted: the tab stays; saving writes it anew without asking.
+    disk.files.delete("docs/n.md");
+    ws.filesChanged(["docs"]);
+    await until(() => ws.texts.get("docs/n.md")?.hash === null);
+    expect(ws.tabs.some((t) => t.key === "file:docs/n.md")).toBe(true);
+    ws.texts.edit("docs/n.md", "three");
+    expect(await ws.texts.save("docs/n.md")).toBe(true);
+    expect(disk.files.get("docs/n.md")).toBe("three");
+    // Other folders are not read again.
+    expect(folderOf("docs/n.md")).toBe("docs");
+    expect(folderOf("n.md")).toBe("");
+    expect(folderOf("C:/elsewhere/far.md")).toBeNull();
+    expect(folderOf("/elsewhere/far.md")).toBeNull();
+    // Reopen Closed Tab skips a file that is gone.
+    ws.closeTab(ws.tabs.find((t) => t.key === "file:docs/m.md")?.id ?? "");
+    await ws.openFile("far.md");
+    ws.closeTab(ws.active ?? "");
+    disk.files.delete("far.md");
+    ws.reopenClosed();
+    await until(() => ws.tabs.some((t) => t.key === "file:docs/m.md"));
+    expect(ws.tabs.some((t) => t.key === "file:far.md")).toBe(false);
+  });
+});

@@ -1,0 +1,220 @@
+# The UI tests of the app on Linux and Windows: the component scenes, the scenes of the app and the flows, over
+# WebDriver (`tauri-driver` with `webkit2gtk-driver` under Xvfb on Linux, with `msedgedriver` on Windows, whose runner
+# has a desktop of its own). The reference images are no part of the repository: a run with the input `accept` keeps
+# its current images as the artifact `ui-references-<system>` (linux, windows); every other run loads the newest of
+# these artifacts and compares against it. GitHub keeps an artifact for 90 days at most; after that the scenes ask for
+# a new accepting run. The pictures of every run are the artifact `ui-scenes-<system>` (the user looks at them before
+# accepting; `just ui-accept` starts an accepting run, which works once this file is on the default branch: GitHub
+# finds a workflow to dispatch there). As long as no run has ever accepted for a system (no artifact of the name, not
+# even an expired one), its first run accepts by itself and says so.
+# Started by hand only (a run takes long and uses Actions minutes, Windows minutes count twice; not on every push):
+# `gh workflow run ui-tests.yml --ref <branch>`, or `just ui-accept` with `accept`. Each kind of test has a hard time
+# limit and stops after its first failures, so that a broken run ends early.
+name: UI Tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      accept:
+        description: Keep the current images as the references (artifacts ui-references-linux and ui-references-windows)
+        type: boolean
+        default: false
+      system:
+        description: The systems to test
+        type: choice
+        options: [all, linux, windows]
+        default: all
+      window_manager:
+        description: Run a window manager (openbox) on the virtual display of Linux, to compare with a run without one
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  # To find and load the newest artifact `ui-references-<system>` of an earlier run.
+  actions: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Line tables only: full debug info of the workspace with Tauri filled the Ubuntu runner's disk (ci.yml).
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  # The linker of the toolchain links the many test binaries faster than the one of MSVC. ci.yml and ui-tests.yml
+  # set the same `CARGO_` variables: they are part of the key of the cache the two share.
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
+  # Every core event the app sends to a window is in its log (`core event`, with the window and its number); the UI
+  # logs the numbers it missed. A failure's note ends with the last lines of the log.
+  NOESIS_LOG: warn,app=debug,ui=info,api=info
+
+jobs:
+  ui-tests:
+    name: UI tests (${{ matrix.system }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # The systems the input asks for.
+        system: ${{ fromJSON(inputs.system == 'linux' && '["linux"]' || inputs.system == 'windows' && '["windows"]' || '["linux","windows"]') }}
+    runs-on: ${{ matrix.system == 'windows' && 'windows-latest' || 'ubuntu-latest' }}
+    env:
+      # Linux: a virtual display of its own, optionally with a window manager, and a session bus of its own inside it:
+      # without one, every start of the app waits 25 s for a D-Bus timeout; inside the display, the services the bus
+      # starts (the desktop portal) reach the display too. Windows: the runner's desktop.
+      DISPLAY_WRAP: ${{ matrix.system == 'linux' && 'xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session -- ci/with-window-manager.sh' || '' }}
+      # The runner runs the tests elevated, and WebView2 then takes its arguments from the machine policy only; the
+      # tests may write it there (`ui/e2e/support/webview.ts`): the runner is a machine of its own.
+      NOESIS_WEBVIEW2_POLICY: ${{ matrix.system == 'windows' && '1' || '' }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Free disk space
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      # The scenes take a window of fixed size; the screen of the runner starts smaller.
+      - name: Screen of the Windows runner
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      # The runner is thrown away after the job; its virus scanner would check every file the build writes and every
+      # test binary it starts.
+      - name: No virus scan on the runner
+        if: runner.os == 'Windows'
+        shell: pwsh
+        continue-on-error: true
+        run: Set-MpPreference -DisableRealtimeMonitoring $true
+      - uses: actions/checkout@v7
+      - run: rustup install
+      # The cache of the Rust job in ci.yml: the same debug binaries; read only.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev
+          save-if: false
+      - name: Linux packages for Tauri, the WebDriver of WebKitGTK and a virtual display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev xvfb
+          # `WebKitWebDriver`: `webkitgtk-webdriver` from Ubuntu 24.04 on, `webkit2gtk-driver` before.
+          sudo apt-get install -y webkitgtk-webdriver || sudo apt-get install -y webkit2gtk-driver
+          # The tests start the app in German (`ui/e2e/support/app.ts`): the labels of acme-mfg are German.
+          sudo locale-gen de_DE.UTF-8
+          if [ "${{ inputs.window_manager }}" = "true" ]; then sudo apt-get install -y openbox; fi
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: ui/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.22.0
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - name: Build UI
+        run: |
+          pnpm -C ui install --frozen-lockfile
+          pnpm -C ui build
+      # The binaries as `just build` builds them (the whole workspace, one selection).
+      - name: Build app
+        run: cargo build --workspace --bins
+      - uses: taiki-e/cache-cargo-install-action@v3
+        with:
+          tool: tauri-driver@2.1.0
+      # Third-party corpus files (acme-mfg imports BFO); the key changes whenever the manifest does.
+      - uses: actions/cache@v6
+        with:
+          path: corpus/fetched
+          key: corpus-${{ hashFiles('corpus/manifest.tsv') }}
+      - name: Fetch corpus
+        run: bash corpus/fetch.sh
+      # The browser download, by the lockfile that pins Playwright; saved only on master.
+      - uses: actions/cache/restore@v6
+        id: playwright
+        with:
+          path: ${{ runner.os == 'Windows' && '~/AppData/Local/ms-playwright' || runner.os == 'macOS' && '~/Library/Caches/ms-playwright' || '~/.cache/ms-playwright' }}
+          key: playwright-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
+      - name: Browser for the component scenes
+        run: pnpm -C ui exec playwright install --with-deps chromium
+      - uses: actions/cache/save@v6
+        if: ${{ github.ref == 'refs/heads/master' && steps.playwright.outputs.cache-hit != 'true' }}
+        with:
+          path: ${{ runner.os == 'Windows' && '~/AppData/Local/ms-playwright' || runner.os == 'macOS' && '~/Library/Caches/ms-playwright' || '~/.cache/ms-playwright' }}
+          key: playwright-${{ runner.os }}-${{ hashFiles('ui/pnpm-lock.yaml') }}
+      # Which WebView2 the app gets and which driver goes with it: they must be of the same version.
+      - name: WebView2 and its driver
+        if: runner.os == 'Windows'
+        run: |
+          ls "/c/Program Files (x86)/Microsoft/EdgeWebView/Application" || true
+          driver="$(bash ci/webdriver.sh)"
+          echo "driver: $driver"
+          "$driver" --version
+      # Accepting: by the input, or as the first run ever (no artifact of the name, not even an expired one).
+      - name: Load the accepted references
+        id: references
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACCEPT: ${{ inputs.accept && '1' || '' }}
+          NAME: ui-references-${{ matrix.system }}
+          DIR: ui/e2e/references/${{ matrix.system }}
+        run: |
+          all=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/artifacts" -f name="$NAME" -f per_page=100 --jq '.artifacts')
+          run=$(echo "$all" | jq -r '[.[] | select(.expired | not)] | sort_by(.created_at) | last | .workflow_run.id // empty')
+          if [ -n "$ACCEPT" ]; then
+            echo "accepting: this run's images become the references"
+          elif [ -n "$run" ]; then
+            gh run download "$run" --name "$NAME" --dir "$DIR"
+            echo "references of run $run: $(find "$DIR" -name '*.png' | wc -l) images"
+          elif [ "$(echo "$all" | jq length)" = 0 ]; then
+            echo "::warning::no run has accepted references yet; this first run accepts its own (look at the artifact ui-scenes-${{ matrix.system }})"
+            ACCEPT=1
+          else
+            echo "::warning::the accepted references expired (artifact $NAME); run this workflow with accept"
+          fi
+          echo "accept=$ACCEPT" >> "$GITHUB_OUTPUT"
+      - name: Component scenes
+        id: components
+        env:
+          UI_ACCEPT: ${{ steps.references.outputs.accept }}
+          WINDOW_MANAGER: ${{ inputs.window_manager && 'openbox' || '' }}
+        timeout-minutes: 5
+        run: eval "$DISPLAY_WRAP pnpm -C ui exec vitest run --project components"
+      # Each kind of test runs even if the kind before failed, but not if the setup did.
+      - name: Scenes of the app
+        id: scenes
+        if: ${{ !cancelled() && steps.components.outcome != 'skipped' }}
+        env:
+          UI_ACCEPT: ${{ steps.references.outputs.accept }}
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+          WINDOW_MANAGER: ${{ inputs.window_manager && 'openbox' || '' }}
+          NOESIS_DRIVER_LOG: ${{ matrix.system == 'windows' && format('{0}/target/ui-scenes/windows/msedgedriver.log', github.workspace) || '' }}
+        timeout-minutes: 12
+        run: eval "$DISPLAY_WRAP pnpm -C ui exec vitest run --project scenes --bail 3"
+      - name: Flows
+        if: ${{ !cancelled() && steps.scenes.outcome != 'skipped' }}
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+          WINDOW_MANAGER: ${{ inputs.window_manager && 'openbox' || '' }}
+        timeout-minutes: 15
+        run: eval "$DISPLAY_WRAP pnpm -C ui exec vitest run --project flows --bail 3"
+      # What `msedgedriver` did when a start failed (it goes with the pictures too).
+      - name: Log of the WebDriver
+        if: ${{ failure() && runner.os == 'Windows' }}
+        run: tail -n 80 target/ui-scenes/windows/msedgedriver.log || true
+      - name: Pictures of this run
+        uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ui-scenes-${{ matrix.system }}
+          path: target/ui-scenes/${{ matrix.system }}/
+          if-no-files-found: ignore
+      - name: Accepted references
+        uses: actions/upload-artifact@v7
+        if: ${{ steps.references.outputs.accept == '1' }}
+        with:
+          name: ui-references-${{ matrix.system }}
+          path: ui/e2e/references/${{ matrix.system }}/
+          retention-days: 90

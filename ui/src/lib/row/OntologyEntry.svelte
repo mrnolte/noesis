@@ -1,0 +1,571 @@
+<!-- Ontology headers, imports, metrics and prefixes. The core supplies editable fields; indirect imports and built-in prefixes stay read-only. -->
+<script lang="ts">
+  import { onMount } from "svelte";
+  import Lock from "./icons/Lock.svelte";
+  import LockMark from "./LockMark.svelte";
+  import Warning from "./icons/Warning.svelte";
+  import type { FieldError, ImportInfo, ImportSource } from "../api/bindings";
+  import OriginLine from "./OriginLine.svelte";
+  import { ago, sourceName } from "./resolution";
+  import { commands } from "../api/bindings";
+  import { call } from "../api/core";
+  import { openFile } from "../popup/links";
+  import { motion } from "../shell/tabbar";
+  import type { Entry } from "../view/model";
+  import { tab } from "../view/context";
+  import { externalCursor, icons } from "../icons";
+  import FieldBox from "./FieldBox.svelte";
+  import IriLine from "./IriLine.svelte";
+  import LanguageFigures from "./LanguageFigures.svelte";
+  import TableRow from "./TableRow.svelte";
+  import { classes, ids, marksForRow } from "../problems/anchors";
+
+  let { entry, adding = false }: { entry: Entry | null; adding?: boolean } = $props();
+  const ctx = tab();
+  const editable = $derived(ctx.doc !== null && (ctx.ws.documents.get(ctx.doc)?.editable ?? false));
+  const doc = $derived(ctx.doc ?? 0);
+
+  let editingPart: string | null = $state(null);
+  /** The draft of a new prefix: its name shows while the namespace is typed; an error of the name
+   *  from the core opens the name again. */
+  let newName = $state("");
+  let nameProblem: FieldError | null = $state(null);
+
+  function bind(part: string) {
+    return {
+      get: () => editingPart === part,
+      set: (on: boolean) => {
+        if (on) editingPart = part;
+        else if (editingPart === part) editingPart = null;
+      },
+    };
+  }
+
+  onMount(() => {
+    if (adding) editingPart = "name";
+  });
+  const nameEdit = bind("name");
+  const valueEdit = bind("value");
+  const versionEdit = bind("version");
+
+  /** Where the pill of „Source“ leads: the catalog that resolved the import or holds a wrong
+   *  entry for it, the address in the browser; `null` for none. */
+  function sourceLink(src: ImportSource, iri: string): { title: string; open: () => void } | null {
+    if (src.type === "Catalog") return { title: `Open ${src.catalog}`, open: () => openFile(ctx.ws, src.catalog) };
+    if (src.type === "Unresolved" && src.catalog !== null) {
+      const catalog = src.catalog;
+      return { title: `Open ${catalog}: Its Entry for the IRI Points to a Missing File`, open: () => openFile(ctx.ws, catalog) };
+    }
+    if (src.type === "Web") return { title: `Open ${iri} in the Browser`, open: () => void call(commands.openLink(iri)).catch((err) => ctx.ws.report(err)) };
+    return null;
+  }
+
+  /** Web imports being fetched anew: their button turns until the reload is done. */
+  let refreshing: string[] = $state([]);
+  async function refresh(iri: string) {
+    if (refreshing.includes(iri)) return;
+    refreshing = [...refreshing, iri];
+    try {
+      await call(commands.refreshImport(iri));
+      // The file in the cache is new even when its content is not: the view reads when it was written.
+      ctx.reload();
+    } catch (err) {
+      ctx.ws.report(err);
+    } finally {
+      refreshing = refreshing.filter((i) => i !== iri);
+    }
+  }
+
+  /** The tooltip of „Resolved From“: why it did not resolve, else the full path of the file (and when it was cached). */
+  function resolvedTitle(info: ImportInfo, src: ImportSource): string {
+    if (info.reason !== null) return info.reason;
+    const file = "file" in src ? src.file : info.path;
+    if (file === null) return "";
+    return info.cached_ms !== null ? `${file}
+Cached ${ago(info.cached_ms)}` : file;
+  }
+
+  /** The import IRI's last segment, as „Imported Via“ names the imports on the way. */
+  function short(iri: string): string {
+    const trimmed = iri.replace(/[#/]+$/, "");
+    return trimmed.slice(Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("#")) + 1) || iri;
+  }
+
+  function removeImport(imp: { iri: string; row: { id: { doc: number; key: number } } }) {
+    void ctx.run(`Delete Import <${imp.iri}>`, [{ type: "RemoveComponent", id: imp.row.id }]);
+  }
+
+  function deletePrefix(name: string) {
+    void ctx.edit({ type: "Prefix", doc, name }, { type: "Delete" });
+  }
+
+  /** Called by the list for Enter and Delete and by the context menu: `edit`
+   *  opens the main field (an import's IRI, a prefix's namespace, the ontology IRI), `name` a prefix's name, `version`
+   *  the version IRI; `refresh` fetches a cached web import anew. */
+  export function act(what: "edit" | "name" | "version" | "delete" | "refresh") {
+    if (entry?.type === "ids" && editable) {
+      if (what === "edit") editingPart = "value";
+      if (what === "version") editingPart = "version";
+    } else if (entry?.type === "import") {
+      if (what === "edit" && entry.imp.row.fields.length > 0) editingPart = "value";
+      if (what === "delete" && editable) removeImport(entry.imp);
+      if (what === "refresh") void refresh(entry.imp.iri);
+    } else if (entry?.type === "prefix" && editable && !entry.prefix.built_in) {
+      if (what === "edit") editingPart = "value";
+      if (what === "name") editingPart = "name";
+      if (what === "delete") deletePrefix(entry.prefix.name);
+    }
+  }
+
+  const count = (n: number | null) => (n === null ? "—" : n.toLocaleString("en-US"));
+</script>
+
+{#snippet source(src: ImportSource, iri: string)}
+  {@const link = sourceLink(src, iri)}
+  {#if link}
+    <button type="button" class="chip link" class:warn={src.type === "Unresolved"} style:cursor={externalCursor} title={link.title} onclick={link.open}
+      >{sourceName(src)}</button
+    >
+  {:else}
+    <span class="chip" class:warn={src.type === "Unresolved"}>{sourceName(src)}</span>
+  {/if}
+{/snippet}
+
+<!-- „Resolved From“: the file in monospace; when it was cached, or why it did not resolve, in the text font.
+     A cached web import can be fetched anew. -->
+{#snippet resolved(info: ImportInfo, src: ImportSource, iri: string)}
+  <!-- Why it did not resolve wraps instead of being cut off. -->
+  <span class="td from" class:flow={info.reason !== null} title={resolvedTitle(info, src)}>
+    {#if info.reason !== null}
+      <span class="why">{info.reason}</span>
+    {:else if info.cached_ms !== null}
+      <span class="cached">Cached {ago(info.cached_ms)}</span>
+      {#if src.type === "Web"}
+        <button
+          type="button"
+          class="ib sm refresh"
+          class:turning={refreshing.includes(iri)}
+          class:still={motion() === 0}
+          disabled={refreshing.includes(iri)}
+          title="Refresh: Fetch Again from the Web"
+          aria-label="Refresh {iri}"
+          onclick={() => void refresh(iri)}>{@html icons.refresh}</button
+        >
+      {/if}
+    {:else if info.path !== null}
+      <span class="mono">{info.path}</span>
+    {/if}
+  </span>
+{/snippet}
+
+{#snippet status(loaded: boolean, src: ImportSource)}
+  <span class="mk">
+    {#if loaded}
+      <span class="ok" role="img" aria-label="Loaded" title="Loaded">{@html icons.check}</span>
+    {:else if src.type === "Unresolved"}
+      <span class="bad" role="img" aria-label="Unresolved" title="Unresolved"><Warning /></span>
+    {:else}
+      <span class="off" role="img" aria-label="Not Loaded" title="Not Loaded"></span>
+    {/if}
+  </span>
+{/snippet}
+
+{#if adding}
+  <TableRow table="prefixes" cls="add" label="New Prefix">
+    <span class="mk"></span>
+    <span class="cellf">
+      <FieldBox
+        text={newName}
+        editable
+        mono
+        fresh
+        label="Prefix Name"
+        placeholder="name"
+        problem={nameProblem}
+        bind:editing={nameEdit.get, nameEdit.set}
+        oncommit={async (text) => {
+          const name = text.trim().replace(/:$/, "");
+          if (name === "") return { message: "Type a prefix name", range: null, part: "Name" };
+          newName = name;
+          nameProblem = null;
+          editingPart = "value";
+          return null;
+        }}
+        oncancel={() => ctx.adding("prefixes", false)}
+      />
+    </span>
+    <span class="cellf">
+      <FieldBox
+        text=""
+        editable
+        mono
+        label="Prefix Namespace"
+        placeholder="Namespace IRI"
+        bind:editing={valueEdit.get, valueEdit.set}
+        oncommit={async (text) => {
+          const error = await ctx.edit({ type: "Prefix", doc, name: null }, { type: "Prefix", name: newName, namespace: text });
+          if (error === null) {
+            newName = "";
+            ctx.adding("prefixes", false);
+          } else if (error.part === "Name") {
+            nameProblem = error;
+            editingPart = "name";
+            return null;
+          }
+          return error;
+        }}
+        oncancel={() => ctx.adding("prefixes", false)}
+      />
+    </span>
+    <span></span>
+    <span></span>
+    <span></span>
+  </TableRow>
+{:else if entry?.type === "ids"}
+  <div class="ids">
+    <div class="idg">
+    <div class="iris">
+      <IriLine
+        label="Ontology IRI"
+        value={entry.ontologyIri}
+        mark={ctx.problems.header(doc, "OntologyIri")}
+        {editable}
+        pinned={ctx.ws.pinIri}
+        onpin={(on) => (ctx.ws.pinIri = on)}
+        bind:editing={valueEdit.get, valueEdit.set}
+        oncommit={(text) => ctx.edit({ type: "Header", doc, field: "OntologyIri" }, { type: "Text", text })}
+      />
+      <IriLine
+        label="Version IRI"
+        value={entry.versionIri}
+        mark={ctx.problems.header(doc, "VersionIri")}
+        {editable}
+        bind:editing={versionEdit.get, versionEdit.set}
+        oncommit={(text) => ctx.edit({ type: "Header", doc, field: "VersionIri" }, { type: "Text", text })}
+      />
+    </div>
+    <!-- Where the ontology comes from, apart from what Noesis derives: beside
+         the IRIs if there is room, else beneath them. The file is this tab's own: no Ctrl+click. -->
+    <div class="obox" role="group" aria-label="Source"><OriginLine origin={entry.origin} fileLink={false} />
+      {#if entry.refreshIri}
+        {@const iri = entry.refreshIri}
+        <button type="button" class="ib sm refresh" class:turning={refreshing.includes(iri)} class:still={motion() === 0}
+          disabled={refreshing.includes(iri)} title="Refresh: Fetch Again from the Web" aria-label="Refresh {iri}"
+          onclick={() => void refresh(iri)}>{@html icons.refresh}</button>
+      {/if}
+    </div>
+    </div>
+  </div>
+{:else if entry?.type === "metrics"}
+  <div class="mets">
+    <div class="kv" role="table" aria-label="Metrics">
+      {#each entry.metrics as metric (metric.name)}
+        <span class="k">{metric.name}</span><span class="v">{metric.value}</span>
+      {/each}
+      <LanguageFigures />
+    </div>
+  </div>
+{:else if entry?.type === "import"}
+  {@const imp = entry.imp}
+  {@const imark = marksForRow(imp.row, ctx.problems.ofAxiom(imp.row.id)).whole}
+  <TableRow table="imports.direct" cls={editable ? "" : "ro"} label="Import {imp.iri}">
+    {@render status(imp.resolved !== null, imp.source)}
+    <span class="cellf">
+      <FieldBox
+        text={imp.row.fields[0]?.text ?? imp.iri}
+        editable={imp.row.fields.length > 0}
+        mono
+        label="Import"
+        bind:editing={valueEdit.get, valueEdit.set}
+        oncommit={(text) => ctx.edit({ type: "Row", id: imp.row.id, path: [], subject: null }, { type: "Text", text })}
+      >
+        {#snippet display()}<span
+            class="ref k-Iri {classes(imark)}"
+            data-problems={ids(imark)}
+            data-href={imp.iri}
+            data-doc={imp.resolved ?? undefined}
+            data-import={imp.resolved === null ? imp.iri : undefined}
+            data-import-doc={imp.resolved === null ? doc : undefined}>{imp.iri}</span
+          >{#if imp.info.title}<span class="ttl">{imp.info.title}</span>{/if}{/snippet}
+      </FieldBox>
+    </span>
+    <span class="td">{@render source(imp.source, imp.iri)}</span>
+    {@render resolved(imp.info, imp.source, imp.iri)}
+    <span class="td num" title="Entities the Imported Ontology Declares That This One Uses">{count(imp.info.referenced)}</span>
+    <span class="end">
+      {#if imp.resolved !== null && imp.resolved === ctx.doc}<span class="stl" title="The ontology imports itself; the import has no effect"
+          >Itself</span
+        >{/if}
+      {#if editable}
+        <button
+          type="button"
+          class="ib sm acts"
+          title="Delete (Del)"
+          aria-label="Delete Import"
+          onclick={() => removeImport(imp)}>{@html icons.trash}</button
+        >
+      {:else}
+        <LockMark {doc} />
+      {/if}
+    </span>
+  </TableRow>
+{:else if entry?.type === "indirect"}
+  {@const imp = entry.imp}
+  <TableRow table="imports.indirect" cls={imp.cycle ? "ro cycle" : "ro"} label="Indirect Import {imp.iri}">
+    {@render status(imp.resolved !== null, imp.source)}
+    <span class="td"
+      ><span class="ref k-Iri mono" data-href={imp.iri} data-doc={imp.resolved ?? undefined}>{imp.iri}</span
+      >{#if imp.info.title}<span class="ttl">{imp.info.title}</span>{/if}</span
+    >
+    <!-- The imports on the way are references to them; „+n“ shows every import path. -->
+    <span class="td via">
+      {#if imp.cycle}<span class="stl">Cycle</span>{/if}
+      via {#each imp.via.slice(0, -1) as step, j (j)}{#if j > 0}{" › "}{/if}<span class="ref" data-href={step}>{short(step)}</span
+        >{/each}{#if imp.paths.length > 1}<span class="more ref" data-import={imp.iri} data-import-doc={doc}>+{imp.paths.length - 1}</span>{/if}
+    </span>
+    {@render resolved(imp.info, imp.source, imp.iri)}
+    <span class="td num">{count(imp.info.referenced)}</span>
+    <span class="end"><LockMark {doc} /></span>
+  </TableRow>
+{:else if entry?.type === "prefix"}
+  {@const prefix = entry.prefix}
+  {@const can = editable && !prefix.built_in}
+  {@const pmark = ctx.problems.prefix(doc, prefix.name)}
+  <TableRow table="prefixes" cls={can ? "" : "ro"} label="Prefix {prefix.name}:">
+    <span class="mk"></span>
+    <span class="cellf">
+      <FieldBox
+        text={prefix.name === "" ? ":" : `${prefix.name}:`}
+        editable={can}
+        mono
+        label="Prefix Name"
+        bind:editing={nameEdit.get, nameEdit.set}
+        oncommit={(text) =>
+          ctx.edit({ type: "Prefix", doc, name: prefix.name }, { type: "Prefix", name: text.replace(/:$/, ""), namespace: prefix.namespace })}
+      >
+        {#snippet display()}<span class={classes(pmark)} data-problems={ids(pmark)}>{prefix.name === "" ? ":" : `${prefix.name}:`}</span>{/snippet}
+      </FieldBox>
+    </span>
+    <span class="cellf">
+      <FieldBox
+        text={prefix.namespace}
+        editable={can}
+        mono
+        label="Prefix Namespace"
+        bind:editing={valueEdit.get, valueEdit.set}
+        oncommit={(text) => ctx.edit({ type: "Prefix", doc, name: prefix.name }, { type: "Prefix", name: prefix.name, namespace: text })}
+      >
+        {#snippet display()}<span class="ref k-Iri" data-href={prefix.namespace} data-ns={prefix.namespace} data-ns-doc={doc}
+            >{prefix.namespace}</span
+          >{/snippet}
+      </FieldBox>
+    </span>
+    <span class="td num" title="Different IRIs of This Ontology in the Namespace">{count(prefix.usages)}</span>
+    <span class="end">
+      {#if can}
+        <button
+          type="button"
+          class="ib sm acts"
+          title="Delete (Del)"
+          aria-label="Delete Prefix"
+          onclick={() => deletePrefix(prefix.name)}>{@html icons.trash}</button
+        >
+      {:else}
+        <span class="lock" title={prefix.built_in ? "Built-In: Predefined by the Format" : "Read-Only"} aria-label="Read-Only"
+          ><Lock /></span
+        >
+      {/if}
+    </span>
+  </TableRow>
+{/if}
+
+<style>
+  /* Fields in a cell: as wide as the cell, the IRI and the title on one line. */
+  .cellf {
+    min-width: 0;
+    font-family: var(--font-mono);
+    font-size: var(--size-mono);
+  }
+  .mono {
+    font-family: var(--font-mono);
+    font-size: var(--size-mono);
+  }
+  .ttl {
+    margin-left: 8px;
+    color: var(--text-faint);
+    font-family: var(--font-ui, inherit);
+    font-size: var(--size-list);
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    height: 18px;
+    padding: 0 7px;
+    border-radius: var(--radius-round);
+    background: var(--bg-pill);
+    box-shadow: inset 0 0 0 1px var(--border-pill);
+    color: var(--text-soft);
+    font-size: var(--size-badge);
+  }
+  .chip.warn {
+    background: var(--bg-warning);
+    box-shadow: none;
+    color: var(--warning);
+  }
+  .from {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    color: var(--text-soft);
+    font-size: var(--size-list);
+  }
+  .from .mono {
+    font-size: var(--size-list);
+    overflow-wrap: anywhere;
+  }
+  .from .why {
+    color: var(--warning);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .chip.link {
+    border: 0;
+    font-family: inherit;
+  }
+  .chip.link:hover {
+    box-shadow: inset 0 0 0 1px var(--border-field-hover);
+    color: var(--text);
+  }
+  .chip.warn.link:hover {
+    box-shadow: inset 0 0 0 1px var(--warning);
+  }
+  /* Two arrows chasing each other; they turn while the import is fetched anew. */
+  .refresh.turning :global(svg) {
+    animation: turn 0.9s linear infinite;
+  }
+  .refresh.turning.still :global(svg) {
+    animation: none;
+    opacity: 0.5;
+  }
+  .refresh:disabled {
+    cursor: default;
+  }
+  @keyframes turn {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  .via {
+    color: var(--text-soft);
+    font-size: var(--size-list);
+  }
+  .more {
+    margin-left: 5px;
+    color: var(--text-faint);
+  }
+  .ok,
+  .bad {
+    display: inline-flex;
+  }
+  .ok {
+    color: var(--success);
+  }
+  .bad {
+    color: var(--warning);
+  }
+  .ok :global(svg),
+  .bad :global(svg) {
+    width: 12px;
+    height: 12px;
+  }
+  .off {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    border: 1.4px dashed var(--text-faint);
+  }
+  /* A read-only row has no delete button; its lock stands in its place. */
+  .lock {
+    width: 22px;
+    height: 22px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-faint);
+  }
+  .lock :global(svg) {
+    width: 12px;
+    height: 12px;
+  }
+  .acts {
+    opacity: 0;
+  }
+  :global(.tr:hover) .acts,
+  :global(.tr:focus-within) .acts {
+    opacity: 1;
+  }
+  .stl {
+    display: inline-flex;
+    align-items: center;
+    height: 18px;
+    margin-right: 4px;
+    padding: 0 7px;
+    border-radius: var(--radius-round);
+    background: var(--bg-warning);
+    color: var(--warning);
+    font-size: var(--size-badge);
+    font-weight: 600;
+  }
+  /* The IRIs across the line, clear of the scroll bar; the source box beside them from 760 px on, else
+     beneath them across the line. */
+  .ids {
+    container-type: inline-size;
+    padding: 2px var(--scroll-guard) 4px var(--row-indent, 0);
+  }
+  .idg {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    column-gap: 16px;
+    align-items: start;
+  }
+  @container (min-width: 760px) {
+    .idg {
+      /* The box takes the room its file needs, up to all but the IRIs' least width, before it wraps. */
+      grid-template-columns: minmax(380px, 1fr) minmax(240px, max-content);
+    }
+  }
+  .iris,
+  .obox {
+    min-width: 0;
+  }
+  /* In the style of the metrics. */
+  .obox {
+    margin: 3px 0 2px;
+    padding: 8px 12px;
+    background: var(--bg-hover);
+    border-radius: var(--radius-popup);
+  }
+  .mets {
+    padding: 2px var(--scroll-guard) 6px var(--row-indent, 0);
+  }
+  .kv {
+    width: 380px;
+    max-width: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 12px;
+    font-size: var(--size-mono);
+    background: var(--bg-hover);
+    border-radius: var(--radius-popup);
+    padding: 10px 12px;
+  }
+  .k {
+    color: var(--text-muted);
+  }
+  .v {
+    font-family: var(--font-mono);
+    font-size: var(--size-list);
+    text-align: right;
+  }
+</style>

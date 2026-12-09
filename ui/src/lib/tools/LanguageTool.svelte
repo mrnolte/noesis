@@ -1,0 +1,757 @@
+<!--
+  Constructs and profile violations for an ontology or its imports closure.
+  A metrics click selects the ontology, side and tab; otherwise the active ontology tab or current ontology supplies
+  the document. Background completion arrives through LanguageChanged; group items are paged near the viewport.
+-->
+<script lang="ts">
+  import { onDestroy, onMount, untrack } from "svelte";
+  import { commands, type LanguageDetails, type LanguageFilter, type LanguageGroup, type LanguageGroupKey, type LanguageItem, type TargetSide, type ViewRef } from "../api/bindings";
+  import { call } from "../api/core";
+  import { KeyedRequests, Requests } from "../async/requests";
+  import { icons } from "../icons";
+  import VirtualList from "../list/VirtualList.svelte";
+  import type { MenuEntry } from "../shell/menu";
+  import Message from "../problems/Message.svelte";
+  import { openLocation } from "../problems/navigate";
+  import TagPill from "../row/TagPill.svelte";
+  import TargetPopup from "../row/TargetPopup.svelte";
+  import Tokens from "../row/Tokens.svelte";
+  import DlName from "../row/DlName.svelte";
+  import { PROFILE_TITLES, targetsText } from "../row/targets";
+  import FilterChip from "../shell/FilterChip.svelte";
+  import FramedTab from "../shell/FramedTab.svelte";
+  import SegmentToggle from "../shell/SegmentToggle.svelte";
+  import { entityScope, filters, scopeLabel, scopeMenu, everything } from "../shell/scope";
+  import type { Tab, Workspace } from "../shell/workspace.svelte";
+  import { TREE_ROW } from "../view/skeleton";
+  import { treeKey } from "./treekeys";
+  import { holdFocus } from "./focus";
+  import type { ToolLayout } from "./layout.svelte";
+  import ToolWindow from "./ToolWindow.svelte";
+
+  let { ws, layout }: { ws: Workspace; layout: ToolLayout } = $props();
+
+  const PAGE = 100;
+  /** The tab of the description logic name; the others are the profiles. */
+  const NAME = "name";
+
+  type Row =
+    | { type: "group"; key: string; group: LanguageGroup; open: boolean }
+    | { type: "item"; key: string; group: LanguageGroup; index: number; item: LanguageItem; stale: boolean; place: string }
+    | { type: "pending"; key: string; group: LanguageGroup; index: number };
+
+  let details = $state.raw<LanguageDetails | null>(null);
+  let failed = $state<string | null>(null);
+  /** The pages loaded, by group and page number, with the question and the revision they answer. A page of another
+   *  question is no answer to this one and does not show; one of an older revision shows until the new one comes. */
+  let pages = $state.raw(new Map<string, { query: string; revision: number; items: LanguageItem[] }>());
+  /** The question the details shown answer. */
+  let shownQuery = "";
+  /** The document, side and filter of the details shown: their pages are asked with these, also while a new
+   *  question is on its way. */
+  let shownArgs: { doc: number; side: TargetSide; filter: LanguageFilter } | null = null;
+  let opened = $state<string[]>([]);
+  let selected = $state<string | null>(null);
+  let list: VirtualList<Row> | undefined = $state();
+  let targetAnchor = $state<HTMLElement | null>(null);
+  /** What was last asked for each page (question and revision): each page is asked once per revision, and only the
+   *  answer to the last question for it counts. */
+  const asked = new Map<string, string>();
+  const pageAsks = new KeyedRequests<string>();
+  const loads = new Requests();
+  onDestroy(() => {
+    loads.end();
+    pageAsks.end();
+  });
+  /** What the search field holds, as the core is asked with it (a moment after typing). */
+  let search = $state("");
+  let searchTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** The tabs in the foreground and the views they show, for the foreground filter. */
+  const foreground = $derived.by((): Tab[] => {
+    if (ws.focusMode) return ws.focusTab ? [ws.focusTab] : [];
+    return ws.editors.groups.flatMap((g) => {
+      const tab = g.active === null ? undefined : ws.tab(g.active);
+      return tab ? [tab] : [];
+    });
+  });
+  /** The ontology shown without a choice: that of the tab in the foreground, else the current one. */
+  const automatic = $derived.by((): number | null => {
+    const active = ws.active === null ? undefined : ws.tab(ws.active);
+    if (active?.target.type === "ontology") return active.target.doc;
+    return ws.current ?? ws.infos()[0]?.id ?? null;
+  });
+  const doc = $derived(ws.languageUi.doc ?? automatic);
+  const side = $derived(ws.languageUi.side);
+  const shownTab = $derived(ws.languageUi.tab);
+  const setting = $derived(ws.treeScope("language"));
+  const name = $derived(doc === null ? "" : ws.ontologyName(doc));
+
+  function viewOf(tab: Tab): ViewRef | null {
+    if (tab.target.type === "entity") return { type: "Entity", iri: tab.target.iri };
+    if (tab.target.type === "ontology") return { type: "Ontology", doc: tab.target.doc };
+    return null;
+  }
+  const filter = $derived<LanguageFilter>({
+    views: ws.languageUi.foreground ? foreground.map(viewOf).filter((v): v is ViewRef => v !== null) : null,
+    scope: entityScope(setting, ws.current),
+    text: search === "" ? null : search,
+  });
+
+  const keyOf = (key: LanguageGroupKey): string => (key.type === "Construct" ? key.letter : key.profile);
+  const tabOf = (key: LanguageGroupKey): string => (key.type === "Construct" ? NAME : key.profile);
+
+  async function load() {
+    if (doc === null) {
+      details = null;
+      return;
+    }
+    const ticket = loads.next();
+    const asks = untrack(() => JSON.stringify([doc, side, filter]));
+    try {
+      const answer = await call(commands.languageDetails(doc, side, filter));
+      if (!ticket.current) return;
+      failed = null;
+      // Another question: what showed answers another one, placeholders until its pages come. A new revision of the
+      // same question keeps the pages on show; they are asked for again.
+      if (asks !== shownQuery) {
+        pages = new Map();
+        asked.clear();
+        pageAsks.clear();
+      }
+      shownQuery = asks;
+      shownArgs = { doc: answer.doc, side, filter };
+      details = answer;
+      const focus = ws.languageUi.focus;
+      const group = focus === null ? undefined : answer.groups.find((g) => keyOf(g.key) === focus && g.key.type === "Construct");
+      if (group) {
+        if (!opened.includes(focus!)) opened = [...opened, focus!];
+        selected = `g:${focus}`;
+        ws.languageUi = { ...ws.languageUi, focus: null };
+        queueMicrotask(() => list?.scrollToIndex(rows.findIndex((r) => r.key === selected)));
+      }
+    } catch (err) {
+      if (ticket.current) failed = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  $effect(() => {
+    void doc;
+    void side;
+    void filter;
+    void ws.revision;
+    void load();
+  });
+
+  onMount(() =>
+    ws.onLanguage((changed) => {
+      if (changed === doc) void load();
+    }),
+  );
+
+  /** The tabs: the name, then each profile with whether it is met and how many violations it has. */
+  const tabs = $derived.by(() => {
+    const groups = details?.groups ?? [];
+    return [
+      { id: NAME, group: null as LanguageGroup | null },
+      ...groups.filter((g) => g.key.type === "Profile").map((g) => ({ id: keyOf(g.key), group: g as LanguageGroup | null })),
+    ];
+  });
+  const profileGroup = $derived(shownTab === NAME ? null : (details?.groups.find((g) => tabOf(g.key) === shownTab) ?? null));
+
+  const rows = $derived.by((): Row[] => {
+    const out: Row[] = [];
+    const items = (group: LanguageGroup, id: string) => {
+      for (let index = 0; index < group.count; index++) {
+        const page = pages.get(`${id}:${Math.floor(index / PAGE)}`);
+        const answers = page !== undefined && page.query === shownQuery ? page : undefined;
+        const item = answers?.items[index % PAGE];
+        const place = item && answers ? placesOf(answers.items)[index % PAGE] : "";
+        const stale = answers !== undefined && details !== null && answers.revision < details.revision;
+        out.push(item ? { type: "item", key: `i:${id}:${index}`, group, index, item, stale, place } : { type: "pending", key: `p:${id}:${index}`, group, index });
+      }
+    };
+    if (profileGroup) {
+      items(profileGroup, keyOf(profileGroup.key));
+      return out;
+    }
+    for (const group of details?.groups ?? []) {
+      if (group.key.type !== "Construct") continue;
+      const id = keyOf(group.key);
+      const open = opened.includes(id) && group.count > 0;
+      out.push({ type: "group", key: `g:${id}`, group, open });
+      if (open) items(group, id);
+    }
+    return out;
+  });
+
+  let sight = { start: 0, end: 30 };
+  // The rows were built anew (a group opened, new counts, another tab): the pages in sight come, as the list does not
+  // tell its range when only the items changed.
+  $effect(() => {
+    void rows;
+    untrack(() => queueMicrotask(() => fill(sight.start, sight.end)));
+  });
+
+  /** The pages of the rows in sight come from the core: those not there and those of an older revision. */
+  function fill(start: number, end: number) {
+    sight = { start, end };
+    if (doc === null || details === null) return;
+    for (let i = Math.max(0, start - 20); i < Math.min(rows.length, end + 20); i++) {
+      const row = rows[i];
+      if (row.type !== "pending" && !(row.type === "item" && row.stale)) continue;
+      void loadPage(row.group, Math.floor(row.index / PAGE));
+    }
+  }
+
+  /** Asks for page `page` of `group`, once per question and revision; with `again` also when it was asked. Resolves
+   *  the items, or `null` when a newer question for the page came meanwhile. */
+  async function loadPage(group: LanguageGroup, page: number, again = false): Promise<LanguageItem[] | null> {
+    const args = shownArgs;
+    if (args === null || details === null) return null;
+    const pageId = `${keyOf(group.key)}:${page}`;
+    const query = shownQuery;
+    const at = `${query}#${details.revision}`;
+    if (asked.get(pageId) === at && !again) return null;
+    // Each ask is its own: a second one for the same page and revision makes the first one stale too.
+    const ticket = pageAsks.next(pageId);
+    asked.set(pageId, at);
+    try {
+      const answer = await call(commands.languagePage(args.doc, args.side, group.key, args.filter, page * PAGE, PAGE));
+      if (!ticket.current) return null;
+      const next = new Map(pages);
+      next.set(pageId, { query, revision: answer.revision, items: answer.items });
+      pages = next;
+      return answer.items;
+    } catch (err) {
+      if (ticket.current) asked.delete(pageId);
+      throw err;
+    }
+  }
+
+  /** Where each of `items` is, with how many before it in its page are at the same place: the same item in another
+   *  revision is the one at the same place in the same page of its group; one that moved to another page counts as
+   *  gone. */
+  function placesOf(items: LanguageItem[]): string[] {
+    const seen = new Map<string, number>();
+    return items.map((item) => {
+      const place = JSON.stringify([item.location ?? item.row?.id ?? null, item.category]);
+      const n = seen.get(place) ?? 0;
+      seen.set(place, n + 1);
+      return `${place}#${n}`;
+    });
+  }
+
+  /** The item of `row` as it is now: the row's own if its page is current, else the one at the same place in its page
+   *  asked anew, or `null` with a message if it is gone. */
+  async function current(row: Extract<Row, { type: "item" }>): Promise<LanguageItem | null> {
+    if (!row.stale) return row.item;
+    const page = Math.floor(row.index / PAGE);
+    try {
+      // A newer ask for the page (another key press, a new question) replaced this one: its answer is waited for.
+      let items = await loadPage(row.group, page, true);
+      if (items === null) items = await loadPage(row.group, page, true);
+      if (items === null) return null;
+      const at = placesOf(items).indexOf(row.place);
+      if (at >= 0) return items[at];
+      ws.notify({ kind: "info", text: "Item No Longer Exists" });
+    } catch (err) {
+      ws.report(err);
+    }
+    return null;
+  }
+
+  /** Opens the item of `row`, as it is now. */
+  async function openRow(row: Extract<Row, { type: "item" }>) {
+    if (!row.stale) {
+      open(row.item);
+      return;
+    }
+    const item = await current(row);
+    if (item) open(item);
+  }
+
+  function toggle(group: LanguageGroup) {
+    const id = keyOf(group.key);
+    opened = opened.includes(id) ? opened.filter((o) => o !== id) : [...opened, id];
+  }
+
+  function open(item: LanguageItem) {
+    if (item.location) openLocation(ws, item.location, []);
+  }
+
+  function choose(tab: string) {
+    ws.languageUi = { ...ws.languageUi, tab };
+    selected = null;
+  }
+
+  /** The rows as the keys see them: an entry hangs under its group (none in the flat list of a profile). */
+  const keyRows = $derived(
+    rows.map((r) => ({
+      key: r.key,
+      parent: r.type === "group" ? null : `g:${keyOf(r.group.key)}`,
+      open: r.type === "group" && r.open,
+      expandable: r.type === "group" && r.group.count > 0,
+    })),
+  );
+
+  function onkeydown(event: KeyboardEvent) {
+    const intent = treeKey(event, keyRows, rows.findIndex((r) => r.key === selected));
+    if (!intent) return;
+    event.preventDefault();
+    const row = rows[intent.index];
+    if (intent.type === "select") {
+      selected = row.key;
+      list?.scrollToIndex(intent.index);
+    } else if ((intent.type === "expand" || intent.type === "collapse" || intent.type === "activate") && row.type === "group") toggle(row.group);
+    else if (intent.type === "activate" && row.type === "item") void openRow(row);
+  }
+
+  function tabKey(event: KeyboardEvent) {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    const at = tabs.findIndex((t) => t.id === shownTab);
+    const next = tabs[(at + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length];
+    choose(next.id);
+    (event.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-tab="${next.id}"]`)?.focus();
+    event.preventDefault();
+  }
+
+  async function setTargets(targets: string[]) {
+    if (doc === null) return;
+    try {
+      await call(commands.setLanguageTargets(doc, side, targets));
+      void load();
+    } catch (err) {
+      failed = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  const scopeEntries = $derived(
+    scopeMenu(
+      "Count Axioms of",
+      setting,
+      (next) => ws.setToolScope("language", next),
+      () => ws.chooseOntologies("Count Axioms of", () => ws.treeScope("language"), (next) => ws.setToolScope("language", next)),
+      ws.infos().length === 0,
+    ),
+  );
+  /** The ontologies to show, and following the foreground tab. */
+  const ontologyEntries = $derived<MenuEntry[]>([
+    { kind: "heading", label: "Show the Language of" },
+    {
+      kind: "item",
+      label: "The Ontology of the Foreground Tab",
+      title: "The ontology of the tab in the foreground, else the current ontology",
+      checked: ws.languageUi.doc === null ? "●" : "",
+      run: () => (ws.languageUi = { ...ws.languageUi, doc: null }),
+    },
+    { kind: "separator" },
+    ...ws.infos().map(
+      (info): MenuEntry => ({
+        kind: "item",
+        label: ws.ontologyName(info.id),
+        title: info.path,
+        checked: ws.languageUi.doc === info.id ? "●" : "",
+        run: () => (ws.languageUi = { ...ws.languageUi, doc: info.id }),
+      }),
+    ),
+  ]);
+  const counted = $derived((profileGroup ? [profileGroup] : (details?.groups ?? []).filter((g) => g.key.type === "Construct")).reduce((n, g) => n + g.count, 0));
+  const all = $derived((profileGroup ? [profileGroup] : (details?.groups ?? []).filter((g) => g.key.type === "Construct")).reduce((n, g) => n + g.total, 0));
+  const narrowed = $derived(details?.filtered === true);
+  const targetText = $derived(targetsText(details?.targets ?? []));
+  const sideTitle = $derived(side === "Ontology" ? "Ontology" : "Imports Closure");
+
+  /** The list, which takes the focus of the window. */
+  let listRoot: HTMLElement | undefined = $state();
+</script>
+
+<ToolWindow
+  id="language"
+  title="Language"
+  {layout}
+  menuTop={scopeEntries}
+  filterable
+  focus={() => listRoot}
+  found={search === "" || !details ? "" : `${counted} Found`}
+  onfilter={(text) => {
+    if (searchTimer !== null) clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => (search = text.trim()), text === "" ? 0 : 150);
+  }}
+>
+  {#snippet bar()}
+    {#if doc !== null}
+      <!-- svelte-ignore a11y_interactive_supports_focus -->
+      <div class="strip" role="tablist" aria-label="Language of {name}" onkeydown={tabKey}>
+        {#each tabs as t (t.id)}
+          {@const on = t.id === shownTab}
+          <!-- Never „first“: the title stands left of the tabs, the first one curves into the line as the others. -->
+          <FramedTab active={on} extra={t.group?.met === false ? "unmet" : ""}>
+            <button
+              type="button"
+              role="tab"
+              class="ltab"
+              data-tab={t.id}
+              aria-selected={on}
+              tabindex={on ? 0 : -1}
+              title={t.group === null ? `Description Logic: ${details?.expressivity ?? "…"}` : `${PROFILE_TITLES[t.id]}: ${t.group.met ? "Met" : `Not Met, ${t.group.total} Violations`}`}
+              onclick={() => choose(t.id)}
+            >
+              {#if t.group === null}
+                {#if details?.expressivity}
+                  <span class="dl"><DlName name={details.expressivity} /></span>
+                {:else}
+                  <span class="bone" aria-busy="true" aria-label="Computing"></span>
+                {/if}
+              {:else}
+                <span class="pn">{t.id}</span>
+                {#if t.group.met}<span class="met" aria-label="Met">{@html icons.check}</span>{:else}<span class="vc">{t.group.count}</span>{/if}
+              {/if}
+            </button>
+          </FramedTab>
+        {/each}
+      </div>
+      <span class="targets">
+        <span class="tl">Targets</span>
+        <TagPill
+          text={targetText ?? "none"}
+          none={targetText === null}
+          open={targetAnchor !== null}
+          title="Profiles and a Description Logic Name the {sideTitle} Should Stay Within — Click to Change"
+          label="Targets of the {sideTitle}: {targetText ?? 'None'}"
+          onclick={(e) => (targetAnchor = e.currentTarget as HTMLElement)}
+        />
+      </span>
+    {/if}
+  {/snippet}
+  {#snippet filterBar()}
+    {#if doc !== null}
+      <FilterChip
+        label={name}
+        title="The Language of {name}{ws.languageUi.doc === null ? ' (the Ontology of the Foreground Tab)' : ''} · Click to Change"
+        entries={ontologyEntries}
+        onclear={ws.languageUi.doc === null ? null : () => (ws.languageUi = { ...ws.languageUi, doc: null })}
+      />
+    {/if}
+    <SegmentToggle
+      label="Ontology or Imports Closure"
+      value={side}
+      options={[
+        { value: "Ontology", icon: icons.cube, label: "Ontology", title: "The Axioms of the Ontology Itself" },
+        { value: "Closure", icon: icons.stack, label: "Imports Closure", title: "The Axioms of the Ontology and Its Imports" },
+      ]}
+      onchange={(next) => (ws.languageUi = { ...ws.languageUi, side: next })}
+    />
+    {#if ws.languageUi.foreground}
+      <FilterChip
+        label="Foreground Tabs"
+        detail={narrowed ? `${counted} of ${all}` : ""}
+        title="Only the Axioms the Tabs in the Foreground Show; the Figures Count Everything"
+        entries={[]}
+        onclear={() => (ws.languageUi = { ...ws.languageUi, foreground: false })}
+      />
+    {/if}
+    {#if filters(setting)}
+      <FilterChip
+        label={scopeLabel(setting, (d) => ws.ontologyName(d))}
+        title="Only the Axioms of {scopeLabel(setting, (d) => ws.ontologyName(d))}; the Figures Count Everything"
+        entries={scopeEntries}
+        onclear={() => ws.setToolScope("language", everything())}
+      />
+    {/if}
+  {/snippet}
+  {#snippet tools()}
+    <button
+      type="button"
+      class="ib sm"
+      class:on={ws.languageUi.foreground}
+      aria-pressed={ws.languageUi.foreground}
+      title="Automatically Filter by the Foreground Tabs"
+      aria-label="Automatically Filter by the Foreground Tabs"
+      onclick={() => (ws.languageUi = { ...ws.languageUi, foreground: !ws.languageUi.foreground })}>{@html icons.browsers}</button
+    >
+  {/snippet}
+  <div class="body">
+    {#if doc === null}
+      <div class="empty">No Ontology</div>
+    {:else}
+      {#if failed}
+        <div class="empty failed" role="alert">{failed}</div>
+      {:else if details === null}
+        <div class="empty" aria-busy="true">Explaining the Language…</div>
+      {:else if profileGroup?.met === true}
+        <div class="empty ok" role="status"><span class="met">{@html icons.check}</span>Met: No Violations</div>
+      {:else if rows.length === 0}
+        <div class="empty">{search !== "" ? "Nothing Found" : narrowed ? "Nothing Under the Filter" : "No Axioms"}</div>
+      {:else}
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
+        <div bind:this={listRoot} class="tree" role="tree" tabindex="0" aria-label="Language" use:holdFocus {onkeydown} class:pending={details.pending}>
+          <VirtualList bind:this={list} items={rows} key={(r) => r.key} estimate={() => TREE_ROW} label="Language" role="tree" onrange={(a, b) => fill(a, b)}>
+            {#snippet item(r)}
+              {#if r.type === "group"}
+                {@const letter = r.group.key.type === "Construct" ? r.group.key.letter : ""}
+                <button
+                  type="button"
+                  class="grp"
+                  class:sel={selected === r.key}
+                  data-key={r.key}
+                  aria-expanded={r.open}
+                  disabled={r.group.count === 0}
+                  onclick={() => {
+                    selected = r.key;
+                    toggle(r.group);
+                  }}
+                >
+                  <span class="car" class:rot={r.open} class:hide={r.group.count === 0}>{@html icons.caretRight}</span>
+                  <span class="gl"><DlName name={letter} /></span>
+                  <span class="gt">{r.group.title.replace(/^.*? · /, "")}</span>
+                  {#if r.group.detail}<span class="gd">{r.group.detail}</span>{/if}
+                  <span class="cnt">{r.group.count === r.group.total ? r.group.count : `${r.group.count} / ${r.group.total}`}</span>
+                </button>
+              {:else if r.type === "item"}
+                <!-- svelte-ignore a11y_click_events_have_key_events, a11y_interactive_supports_focus -->
+                <div
+                  class="it"
+                  class:flat={profileGroup !== null}
+                  class:sel={selected === r.key}
+                  role="treeitem"
+                  aria-selected={selected === r.key}
+                  data-key={r.key}
+                  onclick={() => (selected = r.key)}
+                  ondblclick={() => void openRow(r)}
+                >
+                  <!-- One line as in the Problems window: what it is, where, and its kind small and grey at the end. -->
+                  {#if r.item.message.length > 0}
+                    <span class="msg"><Message text={r.item.message} /></span>
+                    {#if r.item.row}<span class="where ax"><Tokens tokens={r.item.row.tokens} /></span>{/if}
+                  {:else if r.item.row}
+                    <span class="msg ax"><Tokens tokens={r.item.row.tokens} /></span>
+                  {/if}
+                  {#if r.item.category}<span class="rule">{r.item.category}</span>{/if}
+                </div>
+              {:else}
+                <div class="it" class:flat={profileGroup !== null} aria-busy="true"><span class="bone"></span></div>
+              {/if}
+            {/snippet}
+          </VirtualList>
+        </div>
+      {/if}
+    {/if}
+  </div>
+</ToolWindow>
+{#if targetAnchor && doc !== null}
+  <TargetPopup
+    heading="Targets of the {sideTitle} {name}"
+    current={(details?.targets ?? []).map((t) => t.text)}
+    anchor={targetAnchor}
+    onapply={(t) => void setTargets(t)}
+    onclose={() => (targetAnchor = null)}
+  />
+{/if}
+
+<style>
+  /* Keep the controls above the scrolling tree. */
+  .body {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .empty {
+    padding: 16px 12px;
+    color: var(--text-faint);
+    font-size: var(--size-small);
+    text-align: center;
+  }
+  .empty.ok {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    color: var(--text-muted);
+  }
+  .failed {
+    color: var(--error-text);
+  }
+  /* The tabs as the editor's (FramedTab), in the head or on a line of their own. */
+  .strip {
+    display: flex;
+    align-items: stretch;
+    min-width: 0;
+    overflow: hidden;
+    flex: 1;
+    /* Room for the curves at the feet of the first and the last tab when they are active. */
+    padding: 0 6px;
+  }
+  .strip :global(.tab) {
+    padding: 0 8px;
+    font-size: var(--size-list);
+  }
+  .strip :global(.tab.unmet:not(.on)) {
+    color: var(--text-faint);
+  }
+  .ltab {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  .ltab:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+    border-radius: var(--radius-small);
+  }
+  .targets {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding-left: 8px;
+  }
+  .pn {
+    font-family: var(--font-mono);
+    font-size: var(--size-small);
+  }
+  .vc {
+    color: var(--warning-text);
+    font-size: var(--size-badge);
+  }
+  .tl {
+    color: var(--text-faint);
+    font-size: var(--size-small);
+    flex: none;
+  }
+  .gl {
+    min-width: 16px;
+    text-align: center;
+  }
+  .tree {
+    flex: 1;
+    min-height: 0;
+    outline: none;
+  }
+  .tree.pending {
+    opacity: 0.75;
+  }
+  .grp {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    height: var(--tree-row);
+    padding: 0 8px;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: var(--size-mono);
+    text-align: left;
+    cursor: pointer;
+  }
+  .grp:disabled {
+    cursor: default;
+    color: var(--text-muted);
+  }
+  .grp:hover:not(:disabled),
+  .it:hover {
+    background: var(--bg-hover);
+  }
+  .grp.sel,
+  .it.sel {
+    background: var(--bg-select);
+  }
+  .tree:focus-within .grp.sel,
+  .tree:focus-within .it.sel {
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+  .car {
+    display: inline-flex;
+    width: 12px;
+    height: 12px;
+    transition: transform 0.12s;
+  }
+  .car.rot {
+    transform: rotate(90deg);
+  }
+  .car.hide {
+    visibility: hidden;
+  }
+  .met {
+    display: inline-flex;
+    width: 12px;
+    height: 12px;
+    color: var(--success, var(--accent));
+  }
+  .gt {
+    white-space: nowrap;
+  }
+  .gd {
+    color: var(--text-faint);
+    font-size: var(--size-small);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .cnt {
+    margin-left: auto;
+    color: var(--text-faint);
+    font-size: var(--size-small);
+  }
+  .it {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 2px 8px 2px 34px;
+    font-size: var(--size-mono);
+    min-height: var(--tree-row);
+    cursor: pointer;
+  }
+  .it.flat {
+    padding-left: 12px;
+  }
+  .msg {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text);
+    /* The underline of a reference under Ctrl/Cmd must not be cut off. */
+    padding-bottom: 4px;
+    margin-bottom: -4px;
+  }
+  .where {
+    flex: 0 1 auto;
+    max-width: 40%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ax {
+    font-family: var(--font-mono);
+    font-size: var(--size-small);
+  }
+  .where.ax {
+    color: var(--text-muted);
+  }
+  /* One line: the tokens (and the references in them, which keep their spaces) do not wrap. */
+  .ax :global(*) {
+    white-space: nowrap;
+  }
+  .rule {
+    flex: none;
+    color: var(--text-faint);
+    font-size: var(--size-small);
+  }
+  .bone {
+    width: 70px;
+    height: 12px;
+  }
+</style>

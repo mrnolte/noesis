@@ -1,0 +1,96 @@
+// Helpers of the app scenes: the running app under fixed conditions (no transitions,
+// animations or caret, no hover), a picture of the current window over WebDriver, compared with the reference of
+// this system (`compare.ts`).
+
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect } from "vitest";
+import { compare, describe } from "./compare";
+import { idle } from "./ui";
+
+type Browser = WebdriverIO.Browser;
+
+/** The themes of every scene. */
+export const THEMES = ["dark", "light"] as const;
+export type SceneTheme = (typeof THEMES)[number];
+
+/** The app's name of `theme` (`user.json` of the profile). */
+export const themeOf = (theme: SceneTheme) => (theme === "dark" ? "Dark" : "Light");
+
+/** Arguments of the WebView for the scenes (WebView2 only; Linux sets `GDK_SCALE=1`): scale 1, grey-scale text, and
+ *  no throttling or occlusion handling of a window the user may cover while working on the same screen. WebView2
+ *  takes the scale of the screen regardless (the pictures of a 200 % screen are 2560×1600), so the references of a
+ *  system are those of its screen. */
+const SCENE_ARGS = ["--force-device-scale-factor=1", "--disable-lcd-text", "--disable-features=CalculateNativeWinOcclusion"];
+
+/** How the scenes start the app in `theme`: the WebView arguments and a fixed folder per theme, so that the paths in
+ *  the pictures (the Project tool window, the recent projects of the welcome window) are the same in every run. One
+ *  folder for both themes, emptied and filled again for the second start, left that start waiting for its checks on
+ *  Linux. */
+export const sceneStart = (theme: SceneTheme) => ({ browserArgs: SCENE_ARGS, dir: join(tmpdir(), `noesis-ui-scenes-${theme}`) });
+
+const FIXED = `
+  *, *::before, *::after { transition: none !important; animation: none !important; caret-color: transparent !important; }
+  .cm-cursor, .cm-cursor-primary { display: none !important; }
+`;
+
+/** Fixes the conditions of the current window: no transitions, animations or caret (kept until the window closes). */
+export async function fix(browser: Browser) {
+  await browser.execute((css: string) => {
+    if (document.getElementById("scene-fix")) return;
+    const style = document.createElement("style");
+    style.id = "scene-fix";
+    style.textContent = css;
+    document.head.append(style);
+  }, FIXED);
+}
+
+/** Takes the picture `name` of the current window, once no task runs, and compares it with the reference; fails on a
+ *  difference. The WebDriver pointer moves out of the content first (the empty middle of the title bar), so that no
+ *  hover popup or hover look stays from the step before; menus and pinned popups stay, as they open by click. While
+ *  the picture is taken nothing reacts to the pointer (`pointer-events: none`), so where the user's mouse is does not
+ *  matter; fonts and two frames are waited for first. */
+export async function shoot(browser: Browser, name: string) {
+  // No progress in the status bar, no tree that is still filling.
+  await idle(browser, 15_000);
+  const width = await browser.execute(() => window.innerWidth);
+  await browser.action("pointer").move({ origin: "viewport", x: Math.round(width / 2), y: 8 }).perform();
+  // A hover popup closes a moment after the pointer leaves it.
+  await browser.pause(600);
+  // Focus rings show only in the window that has the system's focus; the user may work in another window meanwhile.
+  await browser.execute(() => {
+    const tauri = (window as unknown as { __TAURI_INTERNALS__?: { invoke: (cmd: string, args: object) => Promise<unknown>; metadata: { currentWindow: { label: string } } } })
+      .__TAURI_INTERNALS__;
+    void tauri?.invoke("plugin:window|set_focus", { label: tauri.metadata.currentWindow.label }).catch(() => undefined);
+  });
+  await browser
+    .waitUntil(() => browser.execute(() => document.hasFocus()), { timeout: 5_000, interval: 100 })
+    .catch(() => {
+      throw new Error(`${name}: the window does not get the focus (another window in front?); its focus rings would differ`);
+    });
+  await fix(browser);
+  await browser.execute(async () => {
+    document.documentElement.style.setProperty("pointer-events", "none", "important");
+    await document.fonts.ready;
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  });
+  // Late paints (trees that fill, a view that lays out its rows).
+  await browser.pause(400);
+  // WebView2 takes the scale of the screen the window is on (a second monitor may have another), so the references
+  // are kept per scale: `app/100/`, `app/200/`.
+  const scale = Math.round((await browser.execute(() => window.devicePixelRatio)) * 100);
+  const picture = async () => Buffer.from(await browser.takeScreenshot(), "base64");
+  let verdict = compare(name, await picture(), `app/${scale}`);
+  if (verdict.kind === "mismatch") {
+    // A second picture a second later: now and then a single frame was caught mid-paint (the placeholder of the
+    // welcome window's field, 297 pixels). A real change differs in both.
+    await browser.pause(1_000);
+    verdict = compare(name, await picture(), `app/${scale}`);
+  }
+  await browser.execute(() => document.documentElement.style.removeProperty("pointer-events"));
+  // One line per scene in the run's output: the differing pixels of a match show how much noise there is.
+  console.log(`${name}: ${describe(verdict)}`);
+  // The scene fails but goes on: what it does after the picture (a mode switched back) is what the next scene starts
+  // from, so one differing picture does not fail the scenes after it.
+  expect.soft(verdict.kind === "written" || verdict.kind === "match", describe(verdict)).toBe(true);
+}

@@ -1,0 +1,553 @@
+//! Files opened and added: what dropped paths are, the text tab's reading
+//! and writing, and copying files into the project as a task.
+
+mod common;
+
+use common::Folder;
+use std::fs;
+use std::sync::mpsc::Receiver;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use api::dto::{TaskEventDto, TaskIdDto};
+use api::files::{AddSource, CopyPolicy, FileEntryKind, TEXT_LIMIT};
+use api::{ApiError, Core, Event, OpenOptions};
+use camino::{Utf8Path, Utf8PathBuf};
+
+/// Upper bound for every wait; reached only if a test hangs.
+const GUARD: Duration = Duration::from_secs(20);
+
+const A_TTL: &str = "@prefix : <http://example.org/a#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+<http://example.org/a> a owl:Ontology .
+
+:A a owl:Class .
+";
+
+impl Folder {
+    fn write(&self, name: &str, bytes: impl AsRef<[u8]>) -> Utf8PathBuf {
+        let path = self.path.join(name);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{parent}: {e}"));
+        }
+        fs::write(&path, bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+        path
+    }
+
+    fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.path.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
+    }
+}
+
+fn open(files: &[(&str, &str)]) -> (Core, Folder) {
+    let folder = common::folder();
+    for (name, text) in files {
+        folder.write(name, text);
+    }
+    let core = Core::new().unwrap_or_else(|e| panic!("core: {e}"));
+    let options = OpenOptions {
+        offline: true,
+        cache: Some(folder.path.join(".cache")),
+        timeout: Duration::from_secs(10),
+        ..OpenOptions::default()
+    };
+    core.open_project(&folder.path, &options)
+        .unwrap_or_else(|e| panic!("{}: {e}", folder.path));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    (core, folder)
+}
+
+fn source(path: &Utf8Path, policy: CopyPolicy) -> AddSource {
+    AddSource {
+        path: path.to_string(),
+        policy,
+    }
+}
+
+#[test]
+fn inspect_paths_classifies_and_finds_documents() {
+    let (core, folder) = open(&[
+        ("a.ttl", A_TTL),
+        ("catalog-v001.xml", "<catalog/>"),
+        ("notes.md", "# Notes"),
+    ]);
+    fs::create_dir_all(folder.path.join("docs")).unwrap_or_else(|e| panic!("{e}"));
+    let outside = common::folder();
+    let far = outside.write("far.ttl", A_TTL);
+    let paths: Vec<String> = [
+        folder.path.join("a.ttl"),
+        folder.path.join("catalog-v001.xml"),
+        folder.path.join("notes.md"),
+        folder.path.join("docs"),
+        far.clone(),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect();
+    let found = core.inspect_paths(&paths).unwrap_or_else(|e| panic!("{e}"));
+    assert!(found.addable);
+    let kinds: Vec<_> = found.paths.iter().map(|p| p.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            FileEntryKind::Ontology,
+            FileEntryKind::Catalog,
+            FileEntryKind::Other,
+            FileEntryKind::Folder,
+            FileEntryKind::Ontology
+        ]
+    );
+    let relative: Vec<_> = found.paths.iter().map(|p| p.relative.as_deref()).collect();
+    assert_eq!(
+        relative,
+        [
+            Some("a.ttl"),
+            Some("catalog-v001.xml"),
+            Some("notes.md"),
+            Some("docs"),
+            None
+        ]
+    );
+    assert!(found.paths[0].doc.is_some());
+    assert!(found.paths[4].doc.is_none());
+    assert_eq!(found.paths[4].name, "far.ttl");
+    assert_eq!(found.paths[4].path, far.to_string());
+}
+
+#[test]
+fn add_files_copies_into_folder() {
+    let (core, folder) = open(&[("a.ttl", A_TTL)]);
+    fs::create_dir_all(folder.path.join("imports")).unwrap_or_else(|e| panic!("{e}"));
+    let outside = common::folder();
+    let file = outside.write("b.ttl", A_TTL);
+    outside.write("pack/one.txt", "one");
+    outside.write("pack/deep/two.txt", "two");
+    let added = core
+        .add_files(
+            &[
+                source(&file, CopyPolicy::KeepBoth),
+                source(&outside.path.join("pack"), CopyPolicy::KeepBoth),
+            ],
+            "imports",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    let paths: Vec<_> = added.iter().map(|a| a.path.as_deref()).collect();
+    assert_eq!(paths, [Some("imports/b.ttl"), Some("imports/pack")]);
+    assert_eq!(folder.read("imports/b.ttl"), A_TTL);
+    assert_eq!(folder.read("imports/pack/one.txt"), "one");
+    assert_eq!(folder.read("imports/pack/deep/two.txt"), "two");
+    assert!(file.exists());
+}
+
+#[test]
+fn add_files_keep_both_replace_skip() {
+    let (core, folder) = open(&[("a.ttl", A_TTL), ("n.txt", "old"), ("m.txt", "mine")]);
+    let outside = common::folder();
+    let n = outside.write("n.txt", "new");
+    let m = outside.write("m.txt", "theirs");
+    let a = outside.write("a.ttl", A_TTL);
+    let names = core
+        .add_conflicts(&[n.to_string(), m.to_string(), a.to_string()], "")
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(names, ["n.txt", "m.txt", "a.ttl"]);
+    let added = core
+        .add_files(
+            &[
+                source(&n, CopyPolicy::Replace),
+                source(&m, CopyPolicy::Skip),
+                source(&a, CopyPolicy::KeepBoth),
+            ],
+            "",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    let paths: Vec<_> = added.iter().map(|a| a.path.as_deref()).collect();
+    assert_eq!(paths, [Some("n.txt"), None, Some("a (2).ttl")]);
+    assert_eq!(folder.read("n.txt"), "new");
+    assert_eq!(folder.read("m.txt"), "mine");
+    assert_eq!(folder.read("a (2).ttl"), A_TTL);
+    // Kept both again: the next free number.
+    let again = core
+        .add_files(&[source(&a, CopyPolicy::KeepBoth)], "")
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(again[0].path.as_deref(), Some("a (3).ttl"));
+}
+
+#[test]
+fn add_files_rejects_paths_outside_project() {
+    let (core, folder) = open(&[("a.ttl", A_TTL)]);
+    let outside = common::folder();
+    let file = outside.write("b.txt", "b");
+    let sources = [source(&file, CopyPolicy::KeepBoth)];
+    for folder in ["..", "../x", "a/../../x"] {
+        assert!(
+            matches!(
+                core.add_files(&sources, folder),
+                Err(ApiError::OutsideProject(_))
+            ),
+            "{folder}"
+        );
+        assert!(core.add_conflicts(&[file.to_string()], folder).is_err());
+    }
+    // The text tab neither reads nor writes relative paths outside.
+    assert!(matches!(
+        core.read_file("../b.txt"),
+        Err(ApiError::OutsideProject(_))
+    ));
+    assert!(matches!(
+        core.write_file("../b.txt", "x", None),
+        Err(ApiError::OutsideProject(_))
+    ));
+    // The project folder does not go into itself.
+    assert!(
+        core.add_files(&[source(&folder.path, CopyPolicy::KeepBoth)], "")
+            .is_err()
+    );
+}
+
+/// The id of the copying task once it is queued.
+fn copying_task(events: &Receiver<Event>) -> TaskIdDto {
+    let end = Instant::now() + GUARD;
+    while Instant::now() < end {
+        if let Ok(Event::TaskProgress(TaskEventDto::Queued { status })) =
+            events.recv_timeout(Duration::from_millis(100))
+            && status.title.starts_with("Copy ")
+        {
+            return status.id;
+        }
+    }
+    panic!("no copying task");
+}
+
+#[test]
+fn add_files_is_a_cancellable_task() {
+    let (core, folder) = open(&[("a.ttl", A_TTL)]);
+    let outside = common::folder();
+    for i in 0..5 {
+        outside.write(&format!("pack/f{i}.txt"), format!("{i}"));
+    }
+    let events = core.subscribe();
+    let hold = core.hold_copying();
+    let pack = outside.path.join("pack");
+    let result = thread::scope(|scope| {
+        let copying = scope.spawn(|| core.add_files(&[source(&pack, CopyPolicy::KeepBoth)], ""));
+        let id = copying_task(&events);
+        // The hold keeps the task after its first file.
+        let end = Instant::now() + GUARD;
+        while !folder.path.join("pack/f0.txt").exists() && Instant::now() < end {
+            thread::sleep(Duration::from_millis(10));
+        }
+        core.cancel_task(id.into())
+            .unwrap_or_else(|e| panic!("{e}"));
+        drop(hold);
+        copying
+            .join()
+            .unwrap_or_else(|_| panic!("copying panicked"))
+    });
+    assert!(matches!(result, Err(ApiError::Cancelled)), "{result:?}");
+    // What was copied before stays; the rest is not copied.
+    assert_eq!(folder.read("pack/f0.txt"), "0");
+    assert!(!folder.path.join("pack/f4.txt").exists());
+}
+
+#[test]
+fn read_file_rejects_binary_non_utf8_and_large() {
+    let (core, folder) = open(&[("a.ttl", A_TTL), ("notes.md", "# Notes\n")]);
+    let text = core.read_file("notes.md").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(text.text, "# Notes\n");
+    assert_eq!(text.path, "notes.md");
+    // Absolute paths outside the project too.
+    let outside = common::folder();
+    let far = outside.write("far.txt", "far");
+    assert_eq!(
+        core.read_file(far.as_str())
+            .unwrap_or_else(|e| panic!("{e}"))
+            .text,
+        "far"
+    );
+    folder.write("bin.dat", [1u8, 0, 2]);
+    folder.write("latin1.txt", [b'K', 0xe4, b's', b'e']);
+    let size = usize::try_from(TEXT_LIMIT + 1).unwrap_or(usize::MAX);
+    folder.write("big.txt", vec![b'a'; size]);
+    assert!(matches!(
+        core.read_file("bin.dat"),
+        Err(ApiError::Binary(_))
+    ));
+    assert!(matches!(
+        core.read_file("latin1.txt"),
+        Err(ApiError::NotUtf8(_))
+    ));
+    assert!(matches!(
+        core.read_file("big.txt"),
+        Err(ApiError::TooLarge { .. })
+    ));
+    assert!(matches!(
+        core.read_file("gone.txt"),
+        Err(ApiError::NotFound(_))
+    ));
+}
+
+#[test]
+fn write_file_detects_conflict() {
+    let (core, folder) = open(&[("a.ttl", A_TTL), ("notes.md", "one")]);
+    let read = core.read_file("notes.md").unwrap_or_else(|e| panic!("{e}"));
+    let hash = core
+        .write_file("notes.md", "two", Some(&read.hash))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(folder.read("notes.md"), "two");
+    assert_eq!(
+        core.read_file("notes.md")
+            .unwrap_or_else(|e| panic!("{e}"))
+            .hash,
+        hash
+    );
+    // Changed on disk since: not written with the old hash; written as it is without one („Overwrite“).
+    folder.write("notes.md", "theirs");
+    assert!(matches!(
+        core.write_file("notes.md", "three", Some(&hash)),
+        Err(ApiError::Conflict(_))
+    ));
+    assert_eq!(folder.read("notes.md"), "theirs");
+    core.write_file("notes.md", "three", None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(folder.read("notes.md"), "three");
+    // Deleted meanwhile: a conflict with a hash; without one the file is created anew.
+    fs::remove_file(folder.path.join("notes.md")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(matches!(
+        core.write_file("notes.md", "four", Some(&hash)),
+        Err(ApiError::Conflict(_))
+    ));
+    core.write_file("notes.md", "four", None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(folder.read("notes.md"), "four");
+    // No temporary file is left.
+    let left: Vec<_> = fs::read_dir(&folder.path)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().contains(".noesis-"))
+        .collect();
+    assert!(left.is_empty());
+}
+
+#[test]
+fn keep_both_gives_each_copy_its_own_name() {
+    for (count, existing) in [(2, false), (3, false), (2, true), (3, true)] {
+        let files: &[(&str, &str)] = if existing {
+            &[("a.ttl", A_TTL), ("same.txt", "mine")]
+        } else {
+            &[("a.ttl", A_TTL)]
+        };
+        let (core, folder) = open(files);
+        let outsides: Vec<Folder> = (0..count).map(|_| common::folder()).collect();
+        let sources: Vec<AddSource> = outsides
+            .iter()
+            .enumerate()
+            .map(|(i, outside)| {
+                source(
+                    &outside.write("same.txt", format!("copy {i}")),
+                    CopyPolicy::KeepBoth,
+                )
+            })
+            .collect();
+        let added = core
+            .add_files(&sources, "")
+            .unwrap_or_else(|e| panic!("{e}"));
+        let mut paths: Vec<String> = added.iter().filter_map(|a| a.path.clone()).collect();
+        for (i, path) in paths.iter().enumerate() {
+            assert_eq!(folder.read(path), format!("copy {i}"), "{count} {existing}");
+        }
+        paths.sort();
+        paths.dedup();
+        assert_eq!(paths.len(), count, "{count} {existing}");
+        if existing {
+            assert_eq!(folder.read("same.txt"), "mine");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn copying_a_folder_skips_and_reports_folder_links() {
+    let (core, folder) = open(&[("a.ttl", A_TTL)]);
+    let outside = common::folder();
+    outside.write("pack/one.txt", "one");
+    outside.write("elsewhere/two.txt", "two");
+    let pack = outside.path.join("pack");
+    // A link back to the folder itself, and one to another folder.
+    std::os::unix::fs::symlink(&pack, pack.join("loop")).unwrap_or_else(|e| panic!("{e}"));
+    std::os::unix::fs::symlink(outside.path.join("elsewhere"), pack.join("there"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    // A link to a file is copied as its content.
+    std::os::unix::fs::symlink(pack.join("one.txt"), pack.join("alias.txt"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let added = core
+        .add_files(&[source(&pack, CopyPolicy::KeepBoth)], "")
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(folder.read("pack/one.txt"), "one");
+    assert_eq!(folder.read("pack/alias.txt"), "one");
+    assert!(!folder.path.join("pack/loop").exists());
+    assert!(!folder.path.join("pack/there").exists());
+    let mut skipped: Vec<&str> = added[0]
+        .skipped
+        .iter()
+        .map(|s| s.path.rsplit('/').next().unwrap_or_default())
+        .collect();
+    skipped.sort_unstable();
+    assert_eq!(skipped, ["loop", "there"]);
+    assert!(
+        added[0]
+            .skipped
+            .iter()
+            .all(|s| s.reason == api::files::SkipReason::FolderLink)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_entry_is_reported() {
+    let (core, folder) = open(&[("a.ttl", A_TTL)]);
+    let outside = common::folder();
+    outside.write("pack/one.txt", "one");
+    let pack = outside.path.join("pack");
+    // A link to nothing cannot be read.
+    std::os::unix::fs::symlink(pack.join("gone.txt"), pack.join("broken.txt"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let added = core
+        .add_files(&[source(&pack, CopyPolicy::KeepBoth)], "")
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(folder.read("pack/one.txt"), "one");
+    assert_eq!(added[0].skipped.len(), 1);
+    assert!(added[0].skipped[0].path.ends_with("broken.txt"));
+    assert_eq!(
+        added[0].skipped[0].reason,
+        api::files::SkipReason::Unreadable
+    );
+}
+
+#[test]
+fn second_source_of_the_same_name_is_skipped_or_gets_its_own_name() {
+    for (policy, expected) in [
+        (CopyPolicy::Skip, None),
+        (CopyPolicy::Replace, Some("same (2).txt")),
+    ] {
+        let (core, folder) = open(&[("a.ttl", A_TTL)]);
+        let (one, two) = (common::folder(), common::folder());
+        let first = one.write("same.txt", "first");
+        let second = two.write("same.txt", "second");
+        let added = core
+            .add_files(
+                &[
+                    source(&first, CopyPolicy::KeepBoth),
+                    source(&second, policy),
+                ],
+                "",
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(added[0].path.as_deref(), Some("same.txt"));
+        assert_eq!(added[1].path.as_deref(), expected);
+        // The first copy is never overwritten by the second.
+        assert_eq!(folder.read("same.txt"), "first");
+    }
+}
+
+/// The place of `path` among the entries of `folder`, as the file tree lists them.
+fn listed_at(core: &Core, folder: &str, path: &str) -> u32 {
+    let entries = core
+        .project_files(folder)
+        .unwrap_or_else(|e| panic!("{folder}: {e}"))
+        .entries;
+    let at = entries
+        .iter()
+        .position(|e| e.path == path)
+        .unwrap_or_else(|| panic!("{path} not in {folder}"));
+    u32::try_from(at).unwrap_or_else(|e| panic!("{e}"))
+}
+
+#[test]
+fn a_project_file_is_found_with_its_place_in_each_folder() {
+    let mut names: Vec<(String, &str)> = vec![("a.ttl".into(), A_TTL), ("docs/b.md".into(), "b")];
+    for n in 0..250 {
+        names.push((format!("docs/many/f{n:03}.md"), "f"));
+    }
+    let files: Vec<(&str, &str)> = names.iter().map(|(n, t)| (n.as_str(), *t)).collect();
+    let (core, folder) = open(&files);
+    let expected = vec![
+        "docs".to_owned(),
+        "docs/many".to_owned(),
+        "docs/many/f249.md".to_owned(),
+    ];
+    let places = vec![
+        listed_at(&core, "", "docs"),
+        listed_at(&core, "docs", "docs/many"),
+        listed_at(&core, "docs/many", "docs/many/f249.md"),
+    ];
+    // Relative to the project folder and absolute: the same place.
+    for given in [
+        "docs/many/f249.md".to_owned(),
+        folder.path.join("docs/many/f249.md").to_string(),
+    ] {
+        let found = core
+            .project_file_path(&given)
+            .unwrap_or_else(|e| panic!("{given}: {e}"))
+            .unwrap_or_else(|| panic!("{given} not found"));
+        assert_eq!(found.path, expected);
+        assert_eq!(found.places, places);
+    }
+    // Beyond the first page of its folder.
+    assert!(places[2] >= 200);
+}
+
+#[test]
+fn a_file_outside_the_project_or_not_listed_has_no_place() {
+    let (core, folder) = open(&[("a.ttl", A_TTL)]);
+    let outside = common::folder();
+    let elsewhere = outside.path.join("x.ttl");
+    fs::write(&elsewhere, A_TTL).unwrap_or_else(|e| panic!("{e}"));
+    for given in [
+        elsewhere.to_string(),
+        "../x.ttl".to_owned(),
+        "missing.ttl".to_owned(),
+        String::new(),
+        folder.path.to_string(),
+    ] {
+        let found = core
+            .project_file_path(&given)
+            .unwrap_or_else(|e| panic!("{given}: {e}"));
+        assert_eq!(found, None, "{given}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_project_file_is_found_by_another_case_where_the_volume_ignores_it() {
+    let (core, _folder) = open(&[("Docs/Readme.md", "r")]);
+    let found = core
+        .project_file_path("docs/README.md")
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("not found"));
+    assert_eq!(
+        found.path,
+        vec!["Docs".to_owned(), "Docs/Readme.md".to_owned()]
+    );
+}
+
+#[test]
+fn project_entries_supply_the_folder_for_new_files() {
+    let (core, _folder) = open(&[("a.ttl", A_TTL), ("docs/📚/notes.md", "text")]);
+    for (folder, name, destination) in [
+        ("", "a.ttl", ""),
+        ("", "docs", "docs"),
+        ("docs/📚", "notes.md", "docs/📚"),
+    ] {
+        let files = core.project_files(folder).unwrap();
+        let entry = files
+            .entries
+            .iter()
+            .find(|entry| entry.name == name)
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(entry).unwrap()["new_file_folder"],
+            destination
+        );
+    }
+}

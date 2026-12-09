@@ -1,0 +1,38 @@
+[package]
+name = "resolver"
+description = "Catalogs, import resolution, online cache, file watching and reloading."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+atomic-file.workspace = true
+blake3.workspace = true
+camino.workspace = true
+dirs.workspace = true
+model.workspace = true
+notify.workspace = true
+rustls.workspace = true
+syntax.workspace = true
+tasks.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+criterion.workspace = true
+insta.workspace = true
+# Benchmarks measure as the binaries run, with their allocator.
+mimalloc.workspace = true
+testkit.workspace = true
+
+[[bench]]
+name = "open"
+harness = false

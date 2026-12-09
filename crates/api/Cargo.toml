@@ -1,0 +1,59 @@
+[package]
+name = "api"
+description = "Public, versioned core API used by the app, the CLI and plugins."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+atomic-file.workspace = true
+camino.workspace = true
+pulldown-cmark.workspace = true
+same-file.workspace = true
+similar.workspace = true
+serde.workspace = true
+specta.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+model.workspace = true
+syntax.workspace = true
+commands.workspace = true
+imbl.workspace = true
+tasks.workspace = true
+resolver.workspace = true
+analysis.workspace = true
+settings.workspace = true
+
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+trash.workspace = true
+
+[features]
+# Holds and waits for tests: they keep tasks of the core at a point so that tests see what happens in between.
+test-hooks = []
+
+[dev-dependencies]
+# The integration tests, benchmarks and measurements use the hooks.
+api = { path = ".", features = ["test-hooks"] }
+# Heap and working set of the memory balance.
+cap.workspace = true
+cargo_metadata.workspace = true
+criterion.workspace = true
+insta.workspace = true
+proptest.workspace = true
+# The limit test measures as the binaries run, with their allocator.
+mimalloc.workspace = true
+memory-stats.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+toml_edit.workspace = true
+testkit.workspace = true
+
+[[bench]]
+name = "patch"
+harness = false

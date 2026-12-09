@@ -1,0 +1,443 @@
+<!-- Stripes, docked panes, overlays and floating tools around the editor. Native tool windows render separately. -->
+<script lang="ts">
+  import { focusedElement } from "../focus.svelte";
+  import type { Snippet } from "svelte";
+  import { tick } from "svelte";
+  import { icons } from "../icons";
+  import { followPress, startDrag } from "../drag/drag.svelte";
+  import { applyToolDrop, toolTarget, type WorkGeometry } from "./drop";
+  import { TOOLS, type Box, type Sizes, type Slot, type ToolId, type ToolLayout } from "./layout.svelte";
+  import { badgeLetter } from "../view/model";
+
+  let {
+    layout,
+    editor,
+    tool,
+  }: {
+    layout: ToolLayout;
+    editor: Snippet;
+    /** The tool window `id` with its head and content. */
+    tool: Snippet<[ToolId]>;
+  } = $props();
+
+  /** The stripe icons: Phosphor's for Entities and Project, the kind badge for the tool windows of one kind. */
+  const ICONS: Record<ToolId, string> = Object.fromEntries(
+    TOOLS.map((t) => [
+      t.id,
+      t.kind
+        ? `<span class="kb kb-${t.kind}" aria-hidden="true">${badgeLetter(t.kind)}</span>`
+        : t.id === "project"
+          ? icons.folderSimple
+          : t.id === "notifications"
+            ? icons.bell
+            : t.id === "problems"
+              ? icons.warning
+              : t.id === "language"
+                ? icons.functionIcon
+                : icons.treeStructure,
+    ]),
+  ) as Record<ToolId, string>;
+
+  let center: HTMLDivElement | undefined = $state();
+  let work: HTMLDivElement | undefined = $state();
+  /** The tool window with the keyboard focus: its stripe button alone is in the accent color. */
+  const focused = $derived(((focusedElement()?.closest("[data-tool]") as HTMLElement | null)?.dataset.tool as ToolId | undefined) ?? null);
+
+  const lt = $derived(layout.docked("lt"));
+  const lb = $derived(layout.docked("lb"));
+  const rt = $derived(layout.docked("rt"));
+  const rb = $derived(layout.docked("rb"));
+  const bl = $derived(layout.docked("bl"));
+  const br = $derived(layout.docked("br"));
+  const undocked = $derived(
+    (["lt", "lb", "rt", "rb", "bl", "br"] as Slot[]).flatMap((slot) => {
+      const id = layout.undocked(slot);
+      return id ? [{ id, slot }] : [];
+    }),
+  );
+
+  /** Alt+n: shows `id` and gives it the focus; a shown one without the focus gets it, else it hides (IntelliJ). */
+  export async function toggle(id: ToolId) {
+    const state = layout.tools[id];
+    const element = document.querySelector<HTMLElement>(`[data-tool="${id}"]`);
+    if (state.visible && element && !element.contains(document.activeElement)) {
+      focus(id);
+      return;
+    }
+    layout.toggle(id);
+    if (layout.tools[id].visible) {
+      await tick();
+      focus(id);
+    }
+  }
+
+  /** The stripe button: hides a shown tool window, shows a hidden one with the focus (IntelliJ). Pressing it leaves
+   *  the focus where it is, so that an unpinned tool window does not hide on losing it and show again. */
+  async function press(id: ToolId) {
+    layout.toggle(id);
+    if (layout.tools[id].visible) {
+      await tick();
+      focus(id);
+    }
+  }
+
+  /** Gives the tool window `id` the focus: what it names (its tree, its list), or the window itself. */
+  export function focus(id: ToolId) {
+    const element = document.querySelector<HTMLElement>(`[data-tool="${id}"]`);
+    (layout.focusTargets.get(id)?.() ?? element)?.focus();
+  }
+
+  /** The areas a dragged tool window can land in, measured now. */
+  function geometry(): WorkGeometry {
+    const rect = (element: Element | null | undefined) => {
+      const r = element?.getBoundingClientRect();
+      return r ? { x: r.left, y: r.top, w: r.width, h: r.height } : { x: 0, y: 0, w: 0, h: 0 };
+    };
+    return {
+      width: window.innerWidth,
+      height: window.innerHeight,
+      left: rect(work?.querySelector('nav[aria-label="Left Tool Windows"]')),
+      right: rect(work?.querySelector('nav[aria-label="Right Tool Windows"]')),
+      center: rect(center),
+      buttons: [...(work?.querySelectorAll<HTMLElement>("nav.stripe [data-tool-button]") ?? [])].map((b) => ({
+        id: b.dataset.toolButton as ToolId,
+        rect: rect(b),
+      })),
+    };
+  }
+
+  /** Dragging tool window `id` by its stripe button or its head. */
+  function dragTool(event: PointerEvent, id: ToolId) {
+    const tool = TOOLS.find((t) => t.id === id);
+    const title = tool?.title ?? id;
+    startDrag(
+      event,
+      tool?.kind ? { title, icon: badgeLetter(tool.kind), badge: `kb-${tool.kind}` } : { title, icon: ICONS[id] },
+      (point) => toolTarget(point, geometry(), layout, id),
+      (target) => applyToolDrop(layout, id, target.value),
+    );
+  }
+
+  /** A press on the head of a docked or undocked tool window, not on its buttons, may become a drag; a floating one
+   *  moves by its head instead (`floatDrag`). */
+  function head(event: PointerEvent) {
+    const target = event.target as HTMLElement;
+    if (!target.closest(".pane-h") || target.closest("button, input")) return;
+    const id = target.closest<HTMLElement>("[data-tool]")?.dataset.tool as ToolId | undefined;
+    if (!id || !layout.tools[id] || layout.tools[id].mode === "float") return;
+    dragTool(event, id);
+  }
+
+  /** Dragging a divider: `apply` gets the pointer movement in px since the start. */
+  function drag(event: PointerEvent, apply: (dx: number, dy: number) => void) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const x = event.clientX;
+    const y = event.clientY;
+    followPress(event, (e) => apply(e.clientX - x, e.clientY - y));
+  }
+
+  function size(which: keyof Sizes, event: PointerEvent, axis: "x" | "y", sign: 1 | -1, span = 0) {
+    const from = layout.sizes[which];
+    drag(event, (dx, dy) => {
+      const d = (axis === "x" ? dx : dy) * sign;
+      layout.resize(which, span > 0 ? from + d / span : from + d);
+    });
+  }
+
+  /** The height of a side column or the width of the bottom row, to turn pixels into a share. */
+  function span(element: EventTarget | null, axis: "x" | "y"): number {
+    const parent = (element as HTMLElement | null)?.parentElement;
+    if (!parent) return 1;
+    return axis === "x" ? parent.clientWidth : parent.clientHeight;
+  }
+
+  /** Moving a floating tool window by its head, resizing it by its corner. */
+  function floatDrag(event: PointerEvent, id: ToolId, resize: boolean) {
+    const target = event.target as HTMLElement;
+    if (!resize && (!target.closest(".pane-h") || target.closest("button"))) return;
+    const box = layout.floats[id];
+    if (!box) return;
+    drag(event, (dx, dy) => {
+      const bounds = center?.getBoundingClientRect();
+      const next: Box = resize
+        ? { ...box, w: Math.max(220, box.w + dx), h: Math.max(160, box.h + dy) }
+        : { ...box, x: Math.max(0, Math.min((bounds?.width ?? 2000) - 80, box.x + dx)), y: Math.max(0, Math.min((bounds?.height ?? 2000) - 36, box.y + dy)) };
+      layout.setFloat(id, next);
+    });
+  }
+</script>
+
+{#snippet stripe(side: "left" | "right")}
+  <nav class="stripe" aria-label={side === "left" ? "Left Tool Windows" : "Right Tool Windows"}>
+    {#each layout.stripe(side) as entry, i (i)}
+      {#if entry.kind === "separator"}
+        <span class="ssep"></span>
+      {:else if entry.kind === "space"}
+        <span class="sspace"></span>
+      {:else}
+        <button
+          type="button"
+          class="ib"
+          class:on={entry.on}
+          class:focus={entry.on && focused === entry.id}
+          aria-pressed={entry.on}
+          data-tool-button={entry.id}
+          aria-label={entry.title}
+          title={entry.title}
+          onmousedown={(e) => e.preventDefault()}
+          onpointerdown={(e) => dragTool(e, entry.id)}
+          onclick={() => void press(entry.id)}>{@html ICONS[entry.id]}</button
+        >
+      {/if}
+    {/each}
+  </nav>
+{/snippet}
+
+{#snippet divider(cls: string, label: string, onpointerdown: (e: PointerEvent) => void, ondblclick: () => void)}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="div {cls}" aria-hidden="true" title={label} {onpointerdown} {ondblclick}></div>
+{/snippet}
+
+<div class="work" bind:this={work}>
+  {@render stripe("left")}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="center" bind:this={center} onpointerdown={head}>
+    <div class="upper">
+      {#if lt || lb}
+        <div class="side" style:width="{layout.sizes.left}px">
+          {#if lt}<div class="slot" style:flex={lb ? layout.sizes.leftSplit : 1}>{@render tool(lt)}</div>{/if}
+          {#if lt && lb}
+            {@render divider(
+              "row",
+              "Drag to Resize",
+              (e) => size("leftSplit", e, "y", 1, span(e.currentTarget, "y")),
+              () => layout.resetSize("leftSplit"),
+            )}
+          {/if}
+          {#if lb}<div class="slot" style:flex={lt ? 1 - layout.sizes.leftSplit : 1}>{@render tool(lb)}</div>{/if}
+        </div>
+        {@render divider(
+          "col",
+          "Drag to Resize",
+          (e) => size("left", e, "x", 1),
+          () => layout.resetSize("left"),
+        )}
+      {/if}
+      <div class="ed">{@render editor()}</div>
+      {#if rt || rb}
+        {@render divider(
+          "col",
+          "Drag to Resize",
+          (e) => size("right", e, "x", -1),
+          () => layout.resetSize("right"),
+        )}
+        <div class="side" style:width="{layout.sizes.right}px">
+          {#if rt}<div class="slot" style:flex={rb ? layout.sizes.rightSplit : 1}>{@render tool(rt)}</div>{/if}
+          {#if rt && rb}
+            {@render divider(
+              "row",
+              "Drag to Resize",
+              (e) => size("rightSplit", e, "y", 1, span(e.currentTarget, "y")),
+              () => layout.resetSize("rightSplit"),
+            )}
+          {/if}
+          {#if rb}<div class="slot" style:flex={rt ? 1 - layout.sizes.rightSplit : 1}>{@render tool(rb)}</div>{/if}
+        </div>
+      {/if}
+    </div>
+    {#if bl || br}
+      {@render divider(
+        "row",
+        "Drag to Resize",
+        (e) => size("bottom", e, "y", -1),
+        () => layout.resetSize("bottom"),
+      )}
+      <div class="lower" style:height="{layout.sizes.bottom}px">
+        {#if bl}<div class="slot" style:flex={br ? layout.sizes.bottomSplit : 1}>{@render tool(bl)}</div>{/if}
+        {#if bl && br}
+          {@render divider(
+            "col",
+            "Drag to Resize",
+            (e) => size("bottomSplit", e, "x", 1, span(e.currentTarget, "x")),
+            () => layout.resetSize("bottomSplit"),
+          )}
+        {/if}
+        {#if br}<div class="slot" style:flex={bl ? 1 - layout.sizes.bottomSplit : 1}>{@render tool(br)}</div>{/if}
+      </div>
+    {/if}
+    {#each undocked as { id, slot } (id)}
+      <div
+        class="overlay {slot}"
+        style:width={slot.startsWith("b") ? null : `${slot.startsWith("l") ? layout.sizes.left : layout.sizes.right}px`}
+        style:height={slot.startsWith("b") ? `${layout.sizes.bottom}px` : null}
+      >
+        {@render tool(id)}
+      </div>
+    {/each}
+    {#each layout.floating() as id (id)}
+      {@const box = layout.floats[id]}
+      {#if box}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div
+          class="float"
+          style:left="{box.x}px"
+          style:top="{box.y}px"
+          style:width="{box.w}px"
+          style:height="{box.h}px"
+          onpointerdown={(e) => floatDrag(e, id, false)}
+        >
+          {@render tool(id)}
+          <div class="grip" aria-hidden="true" onpointerdown={(e) => floatDrag(e, id, true)}></div>
+        </div>
+      {/if}
+    {/each}
+  </div>
+  {@render stripe("right")}
+</div>
+
+<style>
+  .work {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
+  }
+  .stripe {
+    width: 40px;
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 0 6px;
+  }
+  .stripe .ib {
+    width: 30px;
+    height: 30px;
+    border-radius: var(--radius-control);
+  }
+  .stripe .ib :global(svg) {
+    width: 17px;
+    height: 17px;
+  }
+  .ssep {
+    width: 20px;
+    height: 1px;
+    background: var(--separator);
+    margin: 2px 0;
+    flex: none;
+  }
+  .sspace {
+    flex: 1;
+  }
+  .center {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+  .upper {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+  }
+  .side {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .slot {
+    min-height: 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .slot > :global(*) {
+    flex: 1;
+    min-height: 0;
+  }
+  .ed {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .lower {
+    flex: none;
+    display: flex;
+    min-height: 0;
+  }
+  /* The 6 px gaps between the islands are the dividers. */
+  .div {
+    flex: none;
+    background: transparent;
+  }
+  .div.col {
+    width: 6px;
+    cursor: col-resize;
+  }
+  .div.row {
+    height: 6px;
+    cursor: row-resize;
+  }
+  .overlay {
+    position: absolute;
+    z-index: var(--z-float);
+    display: flex;
+    flex-direction: column;
+    border-radius: var(--radius-island);
+    box-shadow: var(--shadow-dialog);
+    border: 1px solid var(--border-popup);
+  }
+  .overlay > :global(*) {
+    flex: 1;
+    min-height: 0;
+  }
+  .overlay.lt,
+  .overlay.lb {
+    left: 0;
+    top: 0;
+    bottom: 0;
+  }
+  .overlay.rt,
+  .overlay.rb {
+    right: 0;
+    top: 0;
+    bottom: 0;
+  }
+  .overlay.bl,
+  .overlay.br {
+    left: 0;
+    right: 0;
+    bottom: 0;
+  }
+  .float {
+    position: absolute;
+    z-index: calc(var(--z-float) + 5);
+    display: flex;
+    flex-direction: column;
+    border-radius: var(--radius-island);
+    box-shadow: var(--shadow-dialog);
+    border: 1px solid var(--border-popup);
+  }
+  .float > :global(section) {
+    flex: 1;
+    min-height: 0;
+  }
+  .float :global(.pane-h) {
+    cursor: move;
+  }
+  .grip {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 14px;
+    height: 14px;
+    cursor: nwse-resize;
+  }
+</style>

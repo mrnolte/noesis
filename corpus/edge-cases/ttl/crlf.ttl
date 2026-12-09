@@ -1,0 +1,16 @@
+# Edge case: CRLF line endings everywhere, including inside a long literal.
+@prefix : <http://example.org/noesis/edge-cases/ttl/crlf#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<http://example.org/noesis/edge-cases/ttl/crlf> rdf:type owl:Ontology .
+
+:Machine rdf:type owl:Class ;
+    rdfs:label "machine"@en ;
+    rdfs:comment """A long literal
+whose line break belongs to the value."""@en ;
+    rdfs:subClassOf :Asset .
+
+:Asset rdf:type owl:Class ;
+    rdfs:label "Anlage"@de .

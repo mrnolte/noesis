@@ -1,0 +1,51 @@
+# The native open dialog with approved FFI. Not part of the workspace lints: they forbid `unsafe`, and
+# `forbid` cannot be lifted for the one module that calls COM. The same rules otherwise, `unsafe` denied.
+[package]
+name = "file-dialog"
+description = "Native dialog that chooses an ontology project, a file or a folder in one dialog; the trash on macOS."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
+[dependencies]
+thiserror.workspace = true
+tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_SystemServices",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+] }
+windows-core.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-app-kit = { workspace = true, features = [
+    "NSApplication",
+    "NSOpenPanel",
+    "NSPanel",
+    "NSResponder",
+    "NSSavePanel",
+    "NSWindow",
+] }
+objc2-foundation = { workspace = true, features = ["NSArray", "NSError", "NSFileManager", "NSString", "NSURL"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

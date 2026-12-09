@@ -1,0 +1,567 @@
+//! The names of entities (setting „Ontologies › Rendering“): a
+//! name comes from an ordered list of sources, the first that gives one counts. A source is an annotation with a
+//! property and a language (one tag, none, the content languages of the project, those of the system, any), the IRI's
+//! fragment, the prefixed name, or the whole IRI. Among labels of one source the alphabetically first counts, so the
+//! choice is stable over reloads. Two entities with the same name take, each, the next source of the list that tells
+//! them apart; the name they share may follow in parentheses („SOMA:State (State)“). Only the entity index sees all
+//! names, so only it tells them apart.
+
+use model::label::{SKOS_PREF_LABEL, labels_of};
+use model::vocab::RDFS_LABEL;
+use model::{Iri, Prefixes, Snapshot, tokens};
+use serde::Serialize;
+use specta::Type;
+
+/// The name an entity shows, with where it comes from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct NameDto {
+    /// What shows: the name, and if it was told apart from another entity's and the settings say so, the name they
+    /// share in parentheses.
+    pub text: String,
+    /// Where it comes from, for the tooltip: „From rdfs:label@en“, „From the IRI Fragment“.
+    pub source: String,
+    /// The name it shares with other entities, if any; `text` then tells it apart where it can.
+    pub ambiguous: Option<String>,
+}
+
+/// The content languages of the project and the languages of the system, lower case, in their order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Languages {
+    project: Vec<String>,
+    system: Vec<String>,
+}
+
+impl Languages {
+    /// The project's languages as its settings give them, and the system's (`system`, as the UI reports them, e.g.
+    /// `de-DE`): each of those first with its full tag, then its primary language (`de-DE`, then `de`).
+    pub fn new(project: Option<Vec<String>>, system: &[String]) -> Languages {
+        let project = unique(
+            project
+                .unwrap_or_default()
+                .iter()
+                .map(|tag| tag.trim().to_lowercase()),
+        );
+        let system = unique(system.iter().flat_map(|tag| {
+            let tag = tag.trim().to_lowercase();
+            let primary = tag.split('-').next().unwrap_or_default().to_owned();
+            [tag, primary]
+        }));
+        Languages { project, system }
+    }
+
+    /// The content languages the project's settings give, without the system's.
+    pub fn project(&self) -> &[String] {
+        &self.project
+    }
+
+    /// The content languages: the project's, without any the primary languages of the system (`de` for
+    /// `de-DE`).
+    pub fn content(&self) -> Vec<String> {
+        if self.project.is_empty() {
+            self.system
+                .iter()
+                .filter(|tag| !tag.contains('-'))
+                .cloned()
+                .collect()
+        } else {
+            self.project.clone()
+        }
+    }
+}
+
+/// `tags` without empty and repeated ones, in their order.
+fn unique(tags: impl Iterator<Item = String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for tag in tags {
+        if !tag.is_empty() && !out.contains(&tag) {
+            out.push(tag);
+        }
+    }
+    out
+}
+
+/// Which labels of an annotation source count.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NameLang {
+    /// Literals without a language tag.
+    Untagged,
+    /// One language tag, e.g. `en`.
+    Tag(String),
+    /// The content languages of the project, in their order.
+    Project,
+    /// The languages of the system, in their order.
+    System,
+    /// Any language, and none.
+    Any,
+}
+
+/// One source of names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NameSource {
+    /// An annotation of the entity with `property` (its IRI) and a literal in `lang`.
+    Annotation {
+        /// The IRI of the annotation property.
+        property: String,
+        /// Which labels count.
+        lang: NameLang,
+    },
+    /// The part of the IRI after its last `#` or `/`.
+    Fragment,
+    /// The short name with the prefixes of the document that declares the entity, e.g. `obo:GO_0016020`.
+    Prefixed,
+    /// The whole IRI.
+    Iri,
+}
+
+impl NameSource {
+    /// The source an entry of the settings names: `fragment`, `prefixed`, `iri`, or a property (`rdfs:label`,
+    /// `skos:prefLabel` or a full IRI, with or without `<>`) with `@` and a tag, `project`, `system` or `*`; without
+    /// `@` the literals without a tag. `None` for an entry that does not read.
+    pub fn parse(entry: &str) -> Option<NameSource> {
+        let entry = entry.trim();
+        match entry.to_lowercase().as_str() {
+            "fragment" => return Some(NameSource::Fragment),
+            "prefixed" => return Some(NameSource::Prefixed),
+            "iri" => return Some(NameSource::Iri),
+            _ => {}
+        }
+        let (property, lang) = match entry.rsplit_once('@') {
+            // An IRI may hold `@` too: only a short tail after the IRI's end counts as a language.
+            Some((property, lang)) if !lang.contains(['/', '#', '>']) => (property, Some(lang)),
+            _ => (entry, None),
+        };
+        let property = match property.trim() {
+            "rdfs:label" => RDFS_LABEL.to_owned(),
+            "skos:prefLabel" => SKOS_PREF_LABEL.to_owned(),
+            iri => {
+                let iri = iri.trim_start_matches('<').trim_end_matches('>');
+                if !iri.contains("://") && !iri.starts_with("urn:") {
+                    return None;
+                }
+                iri.to_owned()
+            }
+        };
+        let lang = match lang.map(|l| l.trim().to_lowercase()) {
+            None => NameLang::Untagged,
+            Some(lang) if lang == "project" => NameLang::Project,
+            Some(lang) if lang == "system" => NameLang::System,
+            Some(lang) if lang == "*" => NameLang::Any,
+            Some(lang) if !lang.is_empty() => NameLang::Tag(lang),
+            Some(_) => return None,
+        };
+        Some(NameSource::Annotation { property, lang })
+    }
+}
+
+/// How entities are named (setting „Ontologies › Rendering“).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rendering {
+    /// The sources, in their order.
+    pub sources: Vec<NameSource>,
+    /// Two entities with the same name take the next source that tells them apart.
+    pub disambiguate: bool,
+    /// The name they share follows in parentheses.
+    pub show_ambiguous: bool,
+}
+
+impl Default for Rendering {
+    /// The default: `rdfs:label` in the project's languages, without a tag, in the system's
+    /// languages, in English; the same for `skos:prefLabel`; then the fragment, then the prefixed name. Told apart,
+    /// with the shared name in parentheses.
+    fn default() -> Rendering {
+        let mut sources = Vec::new();
+        for property in [RDFS_LABEL, SKOS_PREF_LABEL] {
+            for lang in [
+                NameLang::Project,
+                NameLang::Untagged,
+                NameLang::System,
+                NameLang::Tag("en".to_owned()),
+            ] {
+                sources.push(NameSource::Annotation {
+                    property: property.to_owned(),
+                    lang,
+                });
+            }
+        }
+        sources.extend([NameSource::Fragment, NameSource::Prefixed]);
+        Rendering {
+            sources,
+            disambiguate: true,
+            show_ambiguous: true,
+        }
+    }
+}
+
+impl Rendering {
+    /// The rendering the settings give, the default for what they leave out. Entries that do not read are left out;
+    /// none left is the default list.
+    pub fn from_settings(settings: Option<settings::RenderingSettings>) -> Rendering {
+        let default = Rendering::default();
+        let Some(settings) = settings else {
+            return default;
+        };
+        let sources: Vec<NameSource> = settings
+            .names
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|entry| {
+                let source = NameSource::parse(entry);
+                if source.is_none() {
+                    tracing::warn!(entry, "an entry of `names` in [rendering] does not read");
+                }
+                source
+            })
+            .collect();
+        Rendering {
+            sources: if sources.is_empty() {
+                default.sources
+            } else {
+                sources
+            },
+            disambiguate: settings.disambiguate.unwrap_or(default.disambiguate),
+            show_ambiguous: settings.show_ambiguous.unwrap_or(default.show_ambiguous),
+        }
+    }
+}
+
+/// One source with the languages known: what an annotation source takes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Step {
+    Annotation {
+        /// The place of the property in [`Names::properties`].
+        property: usize,
+        /// `None`: any; `Some(None)`: without a tag; `Some(Some(tag))`: that tag, lower case.
+        lang: Option<Option<String>>,
+    },
+    Fragment,
+    Prefixed,
+    Iri,
+}
+
+/// A label of an entity as names read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LabelValue {
+    /// The place of its property in [`Names::properties`].
+    pub(crate) property: usize,
+    /// Its tag, lower case.
+    pub(crate) lang: Option<String>,
+    pub(crate) text: String,
+}
+
+/// The rendering with the languages of the project and the system: what names an entity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Names {
+    steps: Vec<Step>,
+    /// The annotation properties names come from, each once.
+    properties: Vec<String>,
+    disambiguate: bool,
+    show_ambiguous: bool,
+}
+
+impl Default for Names {
+    fn default() -> Names {
+        Names::new(&Rendering::default(), &Languages::default())
+    }
+}
+
+impl Names {
+    /// `rendering` with the project's and the system's languages put in.
+    pub(crate) fn new(rendering: &Rendering, languages: &Languages) -> Names {
+        let mut properties: Vec<String> = Vec::new();
+        let mut steps: Vec<Step> = Vec::new();
+        let mut push = |step: Step| {
+            if !steps.contains(&step) {
+                steps.push(step);
+            }
+        };
+        for source in &rendering.sources {
+            match source {
+                NameSource::Annotation { property, lang } => {
+                    let at = match properties.iter().position(|p| p == property) {
+                        Some(at) => at,
+                        None => {
+                            properties.push(property.clone());
+                            properties.len() - 1
+                        }
+                    };
+                    let tags = |tags: &[String]| {
+                        tags.iter()
+                            .map(|t| Some(Some(t.clone())))
+                            .collect::<Vec<_>>()
+                    };
+                    let langs = match lang {
+                        NameLang::Untagged => vec![Some(None)],
+                        NameLang::Tag(tag) => vec![Some(Some(tag.to_lowercase()))],
+                        NameLang::Project => tags(&languages.project),
+                        NameLang::System => tags(&languages.system),
+                        NameLang::Any => vec![None],
+                    };
+                    for lang in langs {
+                        push(Step::Annotation { property: at, lang });
+                    }
+                }
+                NameSource::Fragment => push(Step::Fragment),
+                NameSource::Prefixed => push(Step::Prefixed),
+                NameSource::Iri => push(Step::Iri),
+            }
+        }
+        Names {
+            steps,
+            properties,
+            disambiguate: rendering.disambiguate,
+            show_ambiguous: rendering.show_ambiguous,
+        }
+    }
+
+    /// The one of `values` (text, language tag) a title shows by the language rule of names: the first
+    /// language of the steps that one of them has, the alphabetically first of those; else the
+    /// alphabetically first of all.
+    pub(crate) fn pick<'a>(&self, values: &'a [(String, Option<String>)]) -> Option<&'a str> {
+        let lower = |lang: &Option<String>| lang.as_ref().map(|l| l.to_lowercase());
+        for step in &self.steps {
+            if let Step::Annotation { lang, .. } = step {
+                let best = values
+                    .iter()
+                    .filter(|(_, l)| lang.as_ref().is_none_or(|lang| lower(l) == *lang))
+                    .map(|(text, _)| text.as_str())
+                    .min();
+                if best.is_some() {
+                    return best;
+                }
+            }
+        }
+        values.iter().map(|(text, _)| text.as_str()).min()
+    }
+
+    /// The annotation properties names come from: what the index reads.
+    pub(crate) fn properties(&self) -> Vec<&str> {
+        self.properties.iter().map(String::as_str).collect()
+    }
+
+    /// The label of `label` as names read it; `None` for a property names do not come from.
+    pub(crate) fn value(
+        &self,
+        property: &str,
+        text: &str,
+        lang: Option<&str>,
+    ) -> Option<LabelValue> {
+        Some(LabelValue {
+            property: self.properties.iter().position(|p| p == property)?,
+            lang: lang.map(str::to_lowercase),
+            text: text.to_owned(),
+        })
+    }
+
+    /// What step `at` gives for `iri`: the alphabetically first label it takes, the fragment, the prefixed name with
+    /// `prefixes`, the IRI.
+    fn give(
+        &self,
+        at: usize,
+        iri: &str,
+        labels: &[&LabelValue],
+        prefixes: &Prefixes,
+    ) -> Option<String> {
+        match &self.steps[at] {
+            Step::Annotation { property, lang } => labels
+                .iter()
+                .filter(|label| {
+                    label.property == *property
+                        && lang.as_ref().is_none_or(|lang| label.lang == *lang)
+                })
+                .map(|label| label.text.as_str())
+                .min()
+                .map(str::to_owned),
+            Step::Fragment => iri
+                .rsplit(['#', '/'])
+                .next()
+                .filter(|fragment| !fragment.is_empty() && fragment.len() < iri.len())
+                .map(str::to_owned),
+            Step::Prefixed => Some(tokens::short_name(iri, prefixes)),
+            Step::Iri => Some(iri.to_owned()),
+        }
+    }
+
+    /// The names `iri` could have, in the order of the steps, each with its step; the IRI if none gives one.
+    pub(crate) fn candidates(
+        &self,
+        iri: &str,
+        labels: &[&LabelValue],
+        prefixes: &Prefixes,
+    ) -> Vec<(usize, String)> {
+        let mut out: Vec<(usize, String)> = (0..self.steps.len())
+            .filter_map(|at| self.give(at, iri, labels, prefixes).map(|name| (at, name)))
+            .collect();
+        if out.is_empty() {
+            out.push((usize::MAX, iri.to_owned()));
+        }
+        out
+    }
+
+    /// The first name of `iri`: its step and text.
+    pub(crate) fn first(
+        &self,
+        iri: &str,
+        labels: &[&LabelValue],
+        prefixes: &Prefixes,
+    ) -> (usize, String) {
+        (0..self.steps.len())
+            .find_map(|at| self.give(at, iri, labels, prefixes).map(|name| (at, name)))
+            .unwrap_or_else(|| (usize::MAX, iri.to_owned()))
+    }
+
+    /// Whether names that two entities share are told apart.
+    pub(crate) fn disambiguate(&self) -> bool {
+        self.disambiguate
+    }
+
+    /// The name shown for `name` from step `at`, which tells apart the entities that share `ambiguous`.
+    pub(crate) fn dto(
+        &self,
+        at: usize,
+        name: &str,
+        prefixes: &Prefixes,
+        ambiguous: Option<&str>,
+    ) -> NameDto {
+        let text = match ambiguous {
+            Some(shared) if self.show_ambiguous && shared != name => format!("{name} ({shared})"),
+            _ => name.to_owned(),
+        };
+        NameDto {
+            text,
+            source: self.source(at, name, prefixes),
+            ambiguous: ambiguous.map(str::to_owned),
+        }
+    }
+
+    /// Where step `at` comes from, for the tooltip.
+    fn source(&self, at: usize, name: &str, prefixes: &Prefixes) -> String {
+        match self.steps.get(at) {
+            Some(Step::Annotation { property, lang }) => {
+                let iri = self.properties[*property].as_str();
+                let property = match iri {
+                    RDFS_LABEL => "rdfs:label".to_owned(),
+                    SKOS_PREF_LABEL => "skos:prefLabel".to_owned(),
+                    other => tokens::short_name(other, prefixes),
+                };
+                match lang {
+                    Some(Some(tag)) => format!("From {property}@{tag}"),
+                    _ => format!("From {property}"),
+                }
+            }
+            Some(Step::Fragment) => "From the IRI Fragment".to_owned(),
+            Some(Step::Prefixed) => match name.split_once(':') {
+                Some(("", _)) => "From the Short Name with the Default Prefix".to_owned(),
+                Some((prefix, _)) if !name.starts_with('<') => {
+                    format!("From the Short Name with Prefix {prefix}:")
+                }
+                _ => "From the IRI".to_owned(),
+            },
+            Some(Step::Iri) | None => "From the IRI".to_owned(),
+        }
+    }
+}
+
+/// The name of `iri` from all documents of `snapshot`, without telling it apart from others (that takes the index);
+/// the prefixed name uses `prefixes`.
+pub(crate) fn name_of(
+    snapshot: &Snapshot,
+    iri: &str,
+    names: &Names,
+    prefixes: &Prefixes,
+) -> NameDto {
+    let subject: Iri = model::iri(iri);
+    let properties = names.properties();
+    let values: Vec<LabelValue> = snapshot
+        .documents()
+        .flat_map(|document| {
+            labels_of(document.store(), &subject, &properties)
+                .filter_map(|label| names.value(label.property, label.text, label.lang))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let labels: Vec<&LabelValue> = values.iter().collect();
+    let (at, name) = names.first(iri, &labels, prefixes);
+    names.dto(at, &name, prefixes, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_languages_expand_to_primary() {
+        let system = ["de-DE".to_owned(), "en-US".to_owned(), "de".to_owned()];
+        let languages = Languages::new(Some(vec![" EN ".to_owned()]), &system);
+        assert_eq!(languages.system, ["de-de", "de", "en-us", "en"]);
+        assert_eq!(languages.project, ["en"]);
+    }
+
+    #[test]
+    fn sources_read_from_settings() {
+        assert_eq!(NameSource::parse(" Fragment "), Some(NameSource::Fragment));
+        assert_eq!(
+            NameSource::parse("rdfs:label@DE"),
+            Some(NameSource::Annotation {
+                property: RDFS_LABEL.to_owned(),
+                lang: NameLang::Tag("de".to_owned())
+            })
+        );
+        assert_eq!(
+            NameSource::parse("<http://e/p>@system"),
+            Some(NameSource::Annotation {
+                property: "http://e/p".to_owned(),
+                lang: NameLang::System
+            })
+        );
+        assert_eq!(
+            NameSource::parse("http://e/x@y.org/p"),
+            Some(NameSource::Annotation {
+                property: "http://e/x@y.org/p".to_owned(),
+                lang: NameLang::Untagged
+            })
+        );
+        assert_eq!(NameSource::parse("label"), None);
+        let rendering = Rendering::from_settings(Some(settings::RenderingSettings {
+            names: Some(vec!["nonsense".to_owned()]),
+            disambiguate: Some(false),
+            show_ambiguous: None,
+        }));
+        assert_eq!(rendering.sources, Rendering::default().sources);
+        assert!(!rendering.disambiguate && rendering.show_ambiguous);
+    }
+
+    #[test]
+    fn steps_put_the_languages_in() {
+        let languages = Languages::new(Some(vec!["de".to_owned()]), &["en-US".to_owned()]);
+        let names = Names::new(&Rendering::default(), &languages);
+        let value = |lang: Option<&str>, text: &str| LabelValue {
+            property: 0,
+            lang: lang.map(str::to_owned),
+            text: text.to_owned(),
+        };
+        let prefixes = Prefixes::default();
+        let pick = |labels: &[LabelValue]| {
+            let refs: Vec<&LabelValue> = labels.iter().collect();
+            names.first("http://e/A", &refs, &prefixes).1
+        };
+        // The project's language first, then none, then the system's, then English.
+        assert_eq!(
+            pick(&[
+                value(Some("en"), "cell"),
+                value(None, "plain"),
+                value(Some("de"), "Zelle")
+            ]),
+            "Zelle"
+        );
+        assert_eq!(
+            pick(&[value(Some("en"), "cell"), value(None, "plain")]),
+            "plain"
+        );
+        assert_eq!(
+            pick(&[value(Some("en"), "cell"), value(Some("en"), "a cell")]),
+            "a cell"
+        );
+        // Other languages do not count: the fragment.
+        assert_eq!(pick(&[value(Some("fr"), "cellule")]), "A");
+    }
+}

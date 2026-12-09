@@ -1,0 +1,236 @@
+@prefix : <https://w3id.org/acme/mfg#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix bfo: <http://purl.obolibrary.org/obo/> .
+@base <https://w3id.org/acme/mfg-de> .
+
+<https://w3id.org/acme/mfg-de> rdf:type owl:Ontology ;
+    owl:versionIRI <https://w3id.org/acme/mfg-de/2.3.0> ;
+    owl:imports <https://w3id.org/acme/mfg> ;
+    rdfs:label "ACME German labels"@en ,
+               "ACME deutsche Bezeichnungen"@de ;
+    dcterms:title "ACME German labels"@en ;
+    owl:versionInfo "2.3.0" .
+
+#################################################################
+#    Annotation properties
+#################################################################
+
+###  https://w3id.org/acme/mfg#safetyNote
+:safetyNote rdfs:label "Sicherheitshinweis"@de .
+
+
+#################################################################
+#    Datatypes
+#################################################################
+
+###  https://w3id.org/acme/mfg#TemperatureCelsius
+:TemperatureCelsius rdfs:label "Temperatur (°C)"@de .
+
+
+#################################################################
+#    Object Properties
+#################################################################
+
+###  http://purl.obolibrary.org/obo/BFO_0000178
+bfo:BFO_0000178 rdfs:label "hat Kontinuantenteil"@de .
+
+
+###  https://w3id.org/acme/mfg#commissionedAt
+:commissionedAt rdfs:label "in Betrieb genommen am"@de .
+
+
+###  https://w3id.org/acme/mfg#compliesWith
+:compliesWith rdfs:label "erfüllt"@de .
+
+
+###  https://w3id.org/acme/mfg#componentOf
+:componentOf rdfs:label "Komponente von"@de .
+
+
+###  https://w3id.org/acme/mfg#controls
+:controls rdfs:label "steuert"@de .
+
+
+###  https://w3id.org/acme/mfg#hasComponent
+:hasComponent rdfs:label "hat Komponente"@de .
+
+
+###  https://w3id.org/acme/mfg#hasCondition
+:hasCondition rdfs:label "hat Zustand"@de .
+
+
+###  https://w3id.org/acme/mfg#hasParticipant
+:hasParticipant rdfs:label "hat Teilnehmer"@de .
+
+
+###  https://w3id.org/acme/mfg#locatedIn
+:locatedIn rdfs:label "befindet sich in"@de .
+
+
+###  https://w3id.org/acme/mfg#measures
+:measures rdfs:label "misst"@de .
+
+
+###  https://w3id.org/acme/mfg#requiresPermit
+:requiresPermit rdfs:label "erfordert Genehmigung"@de .
+
+
+#################################################################
+#    Data properties
+#################################################################
+
+###  https://w3id.org/acme/mfg#hasCapacity
+:hasCapacity rdfs:label "hat Kapazität"@de .
+
+
+###  https://w3id.org/acme/mfg#operatingTemperature
+:operatingTemperature rdfs:label "Betriebstemperatur"@de .
+
+
+###  https://w3id.org/acme/mfg#serialNumber
+:serialNumber rdfs:label "Seriennummer"@de .
+
+
+###  https://w3id.org/acme/mfg#technicalSpecification
+:technicalSpecification rdfs:label "technische Spezifikation"@de .
+
+
+#################################################################
+#    Classes
+#################################################################
+
+###  http://purl.obolibrary.org/obo/BFO_0000030
+bfo:BFO_0000030 rdfs:label "Objekt"@de .
+
+
+###  https://w3id.org/acme/mfg#Asset
+:Asset rdfs:label "Anlagegut"@de .
+
+
+###  https://w3id.org/acme/mfg#CNCMachine
+:CNCMachine rdfs:label "CNC-Maschine"@de .
+
+
+###  https://w3id.org/acme/mfg#CertifiedProcess
+:CertifiedProcess rdfs:label "zertifizierter Prozess"@de .
+
+
+###  https://w3id.org/acme/mfg#Component
+:Component rdfs:label "Komponente"@de .
+
+
+###  https://w3id.org/acme/mfg#Condition
+:Condition rdfs:label "Zustand"@de .
+
+
+###  https://w3id.org/acme/mfg#Controller
+:Controller rdfs:label "Steuerung"@de .
+
+
+###  https://w3id.org/acme/mfg#HazardousMaterial
+:HazardousMaterial rdfs:label "Gefahrstoff"@de .
+
+
+###  https://w3id.org/acme/mfg#HighTemperatureMachine
+:HighTemperatureMachine rdfs:label "Hochtemperaturmaschine"@de .
+
+
+###  https://w3id.org/acme/mfg#LegacyController
+:LegacyController rdfs:label "Altsteuerung"@de .
+
+
+###  https://w3id.org/acme/mfg#Location
+:Location rdfs:label "Standort"@de .
+
+
+###  https://w3id.org/acme/mfg#Machine
+:Machine rdf:type owl:Class ;
+    rdfs:label "Maschine"@de ;
+    skos:altLabel "Anlage"@de .
+
+
+###  https://w3id.org/acme/mfg#MaintenanceCandidate
+:MaintenanceCandidate rdfs:label "Wartungskandidat"@de .
+
+
+###  https://w3id.org/acme/mfg#Material
+:Material rdfs:label "Material"@de .
+
+
+###  https://w3id.org/acme/mfg#MonitoredAsset
+:MonitoredAsset rdfs:label "überwachtes Anlagegut"@de .
+
+
+###  https://w3id.org/acme/mfg#MonitoredMachine
+:MonitoredMachine rdfs:label "überwachte Maschine"@de .
+
+
+###  https://w3id.org/acme/mfg#ObsoleteAsset
+:ObsoleteAsset rdfs:label "veraltetes Anlagegut"@de .
+
+
+###  https://w3id.org/acme/mfg#PLC
+:PLC rdfs:label "speicherprogrammierbare Steuerung"@de .
+
+
+###  https://w3id.org/acme/mfg#Permit
+:Permit rdfs:label "Genehmigung"@de .
+
+
+###  https://w3id.org/acme/mfg#PhysicalQuantity
+:PhysicalQuantity rdfs:label "physikalische Größe"@de .
+
+
+###  https://w3id.org/acme/mfg#SafetyPermit
+:SafetyPermit rdfs:label "Sicherheitsfreigabe"@de .
+
+
+###  https://w3id.org/acme/mfg#Sensor
+:Sensor rdfs:label "Sensor"@de .
+
+
+###  https://w3id.org/acme/mfg#Spindle
+:Spindle rdfs:label "Spindel"@de .
+
+
+###  https://w3id.org/acme/mfg#Temperature
+:Temperature rdfs:label "Temperatur"@de .
+
+
+###  https://w3id.org/acme/mfg#ToolCondition
+:ToolCondition rdfs:label "Werkzeugzustand"@de .
+
+
+#################################################################
+#    Individuals
+#################################################################
+
+###  https://w3id.org/acme/mfg#ISO_9001
+:ISO_9001 rdfs:label "ISO 9001"@de .
+
+
+###  https://w3id.org/acme/mfg#cnc_mill_03
+:cnc_mill_03 rdfs:label "CNC-Fräse 03"@de .
+
+
+###  https://w3id.org/acme/mfg#hall_B
+:hall_B rdfs:label "Halle B"@de .
+
+
+###  https://w3id.org/acme/mfg#lathe_07
+:lathe_07 rdfs:label "Drehmaschine 07"@de .
+
+
+###  https://w3id.org/acme/mfg#sensor_44
+:sensor_44 rdfs:label "Sensor 44"@de .
+
+
+###  https://w3id.org/acme/mfg#spindle_12
+:spindle_12 rdfs:label "Spindel 12"@de .
+
+
+###  Generated by the OWL API (version 5.5.0) https://github.com/owlcs/owlapi

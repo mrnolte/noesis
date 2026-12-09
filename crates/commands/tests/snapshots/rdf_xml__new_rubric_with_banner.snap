@@ -1,0 +1,21 @@
+---
+source: crates/commands/tests/rdf_xml.rs
+expression: changed
+---
+@@ line 13
++     <!-- 
++     ///////////////////////////////////////////////////////////////////////////////////////
++     //
++     // Object Properties
++     //
++     ///////////////////////////////////////////////////////////////////////////////////////
++      -->
++ 
++ 
++ 
++     <!-- http://example.org/o#p -->
++ 
++     <owl:ObjectProperty rdf:about="http://example.org/o#p"/>
++ 
++ 
++

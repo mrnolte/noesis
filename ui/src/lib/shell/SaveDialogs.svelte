@@ -1,0 +1,172 @@
+<!--
+  Renders document/text save conflicts, rewrite confirmation, failures, merge notices and
+  unsaved-close questions. Saving owns the queue and all save/close operations.
+-->
+<script lang="ts">
+  import { fileName } from "../text/textbuffers.svelte";
+  import Dialog from "./Dialog.svelte";
+  import type { Workspace } from "./workspace.svelte";
+
+  let { ws }: { ws: Workspace } = $props();
+
+  const saving = $derived(ws.saving);
+  const dialog = $derived(saving.dialog);
+
+  function names(docs: number[]): string {
+    return docs.map((doc) => ws.fileName(doc)).join(", ");
+  }
+
+  /** „pizza.ttl“ for one file, „3 Files“ for more. */
+  function subject(docs: number[]): string {
+    return docs.length === 1 ? ws.fileName(docs[0]) : `${docs.length} Files`;
+  }
+</script>
+
+{#if dialog?.type === "external"}
+  {@const docs = dialog.docs}
+  {@const allDeleted = dialog.deleted.length === docs.length}
+  <Dialog title={`${subject(docs)} ${allDeleted ? "Deleted" : "Changed"} on Disk`} onclose={() => saving.dismiss()}>
+    <p>
+      {#if allDeleted}
+        Another program deleted or moved {docs.length === 1 ? "the file" : "the files"}, and you have unsaved changes in
+        {docs.length === 1 ? "it" : "them"}.
+      {:else}
+        Another program changed {docs.length === 1 ? "the file" : "the files"} on disk, and you have unsaved changes in
+        {docs.length === 1 ? "it" : "them"}.
+      {/if}
+    </p>
+    {#if docs.length > 1}<p class="files">{names(docs)}</p>{/if}
+    {#if dialog.deleted.length === 0}
+      <p class="hint">Merge takes the changes on disk into yours; where both changed the same axiom, yours is kept.</p>
+    {/if}
+    {#snippet footer()}
+      <button type="button" class="btn" onclick={() => saving.takeExternal(docs)}
+        >{allDeleted ? "Discard Mine" : "Take External Changes and Discard Mine"}</button
+      >
+      {#if dialog.deleted.length === 0}
+        <button type="button" class="btn" onclick={() => saving.merge(docs)}>Merge</button>
+      {/if}
+      <button type="button" class="btn pri" onclick={() => saving.keepMine(docs, dialog.saving)}
+        >{allDeleted ? "Keep Mine (Recreate File on Save)" : "Keep Mine (Overwrite File on Save)"}</button
+      >
+    {/snippet}
+  </Dialog>
+{:else if dialog?.type === "rewrite"}
+  {@const docs = dialog.docs}
+  <Dialog title={`Save ${subject(docs)}`} onclose={() => saving.dismiss()}>
+    <p>
+      Noesis cannot keep the layout of {docs.length === 1 ? "this file" : "these files"}. Saving writes
+      {docs.length === 1 ? "it" : "them"} anew: order, indentation and comments change. You are asked once per file.
+    </p>
+    {#if docs.length > 1}<p class="files">{names(docs)}</p>{/if}
+    {#snippet footer()}
+      <button type="button" class="btn" onclick={() => saving.dismiss()}>Cancel</button>
+      <button type="button" class="btn pri" onclick={() => saving.confirmRewrite(docs)}>Reformat and Save</button>
+    {/snippet}
+  </Dialog>
+{:else if dialog?.type === "failed"}
+  {@const docs = dialog.errors.map((e) => e.doc)}
+  <Dialog title={`${subject(docs)} Not Saved`} onclose={() => saving.dismiss()}>
+    <ul class="errors">
+      {#each dialog.errors as error (error.doc)}
+        <li><span class="file">{ws.fileName(error.doc)}</span> {error.message}</li>
+      {/each}
+    </ul>
+    {#snippet footer()}
+      <button
+        type="button"
+        class="btn"
+        onclick={() => {
+          // Before the dialog goes: `docs` follows it.
+          void saving.save(docs);
+          saving.dismiss();
+        }}>Retry</button
+      >
+      <button type="button" class="btn pri" onclick={() => saving.dismiss()}>OK</button>
+    {/snippet}
+  </Dialog>
+{:else if dialog?.type === "merged"}
+  {@const docs = dialog.conflicts.map((c) => c.doc)}
+  <Dialog title={`${subject(docs)} Merged`} onclose={() => saving.dismiss()}>
+    <ul class="errors">
+      {#each dialog.conflicts as merged (merged.doc)}
+        <li>
+          <span class="file">{ws.fileName(merged.doc)}</span>
+          {merged.conflicts === 1 ? "1 change" : `${merged.conflicts} changes`} on disk touched what you changed too; your
+          version was kept.
+        </li>
+      {/each}
+    </ul>
+    <p class="hint">The merged document is not saved yet.</p>
+    {#snippet footer()}
+      <button type="button" class="btn pri" onclick={() => saving.dismiss()}>OK</button>
+    {/snippet}
+  </Dialog>
+{:else if dialog?.type === "unsaved"}
+  {@const all = [...dialog.docs.map((doc) => ws.fileName(doc)), ...dialog.files.map(fileName)]}
+  <Dialog title={`${dialog.subject} Has Unsaved Changes`} onclose={() => saving.dismiss()}>
+    <p>Save the changes to {all.length === 1 ? all[0] : `${all.length} files`} before closing?</p>
+    {#if all.length > 1}<p class="files">{all.join(", ")}</p>{/if}
+    {#snippet footer()}
+      <button type="button" class="btn" onclick={() => saving.dismiss()}>Cancel</button>
+      <button type="button" class="btn" onclick={() => saving.answerUnsaved(false)}>Don't Save</button>
+      <button type="button" class="btn pri" disabled={saving.busy} onclick={() => saving.answerUnsaved(true)}>Save All</button>
+    {/snippet}
+  </Dialog>
+{:else if dialog?.type === "textConflict"}
+  <Dialog title={`${fileName(dialog.path)} Changed on Disk`} onclose={() => saving.dismiss()}>
+    <p>Another program changed the file on disk, and you have unsaved changes in it.</p>
+    <p class="files">{dialog.path}</p>
+    {#snippet footer()}
+      <button type="button" class="btn" onclick={() => saving.dismiss()}>Cancel</button>
+      <button type="button" class="btn" onclick={() => saving.reloadText(dialog.path)}>Reload</button>
+      <button type="button" class="btn pri" onclick={() => saving.overwrite(dialog.path)}>Overwrite</button>
+    {/snippet}
+  </Dialog>
+{:else if dialog?.type === "closeText"}
+  <Dialog title={`Save Changes to ${fileName(dialog.path)}?`} onclose={() => saving.dismiss()}>
+    <p>The file has unsaved changes. They are lost if you close it without saving.</p>
+    {#snippet footer()}
+      <button type="button" class="btn" onclick={() => saving.dismiss()}>Cancel</button>
+      <button type="button" class="btn" onclick={() => saving.answerCloseText(false)}>Don't Save</button>
+      <button type="button" class="btn pri" onclick={() => saving.answerCloseText(true)}>Save</button>
+    {/snippet}
+  </Dialog>
+{:else if dialog?.type === "closeUntaken"}
+  {@const docs = dialog.docs}
+  <Dialog title={`${dialog.action} ${subject(docs)} With Input Not Taken?`} onclose={() => saving.dismiss()}>
+    <p>
+      The ontology did not take your source edits. Continue to discard them, or cancel to keep editing.
+    </p>
+    {#if docs.length > 1}<p class="files">{names(docs)}</p>{/if}
+    {#snippet footer()}
+      <button type="button" class="btn pri" onclick={() => saving.dismiss()}>Cancel</button>
+      <button type="button" class="btn" onclick={() => saving.answerCloseUntaken()}>{dialog.action} and Discard</button>
+    {/snippet}
+  </Dialog>
+{/if}
+
+<style>
+  p {
+    margin: 0 0 10px;
+  }
+  .files {
+    font-family: var(--font-mono);
+    font-size: var(--size-small);
+    color: var(--text-muted);
+    word-break: break-all;
+  }
+  .hint {
+    color: var(--text-faint);
+    font-size: var(--size-small);
+  }
+  .errors {
+    margin: 0 0 10px;
+    padding-left: 18px;
+  }
+  .file {
+    font-family: var(--font-mono);
+    font-size: var(--size-small);
+    color: var(--text-strong);
+  }
+</style>

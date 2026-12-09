@@ -1,0 +1,31 @@
+# Edge case: Unicode in Manchester syntax - non-ASCII prefixed names, full IRIs, quoted literals in
+# several scripts, escaped quotes, and language tags with subtags.
+Prefix: : <http://example.org/noesis/edge-cases/omn/unicode#>
+Prefix: rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+Prefix: größe: <http://example.org/noesis/edge-cases/omn/unicode/größe#>
+
+Ontology: <http://example.org/noesis/edge-cases/omn/unicode>
+
+Class: :Straße
+    Annotations:
+        rdfs:label "Straße"@de,
+        rdfs:label "Strasse"@de-CH-1996,
+        rdfs:label "улица"@ru,
+        rdfs:label "通り"@ja,
+        rdfs:label "شارع"@ar,
+        rdfs:comment "Escaped \"quote\" and backslash \\ in a literal."@en
+
+Class: <http://example.org/noesis/edge-cases/omn/unicode#Größe>
+    Annotations:
+        rdfs:label "Größe"@de
+    SubClassOf:
+        größe:Maß
+
+Class: größe:Maß
+    Annotations:
+        rdfs:label "Maß"@de,
+        rdfs:comment "Emoji 🏭 and a zero-width joiner sequence 👩‍🔧."@en
+
+Class: :Ωmega
+    SubClassOf:
+        :Straße

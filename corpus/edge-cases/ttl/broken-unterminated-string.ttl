@@ -1,0 +1,16 @@
+# Edge case (expect: parse-error): a long string that is never closed swallows the rest of the file.
+@prefix : <http://example.org/noesis/edge-cases/ttl/broken-unterminated-string#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<http://example.org/noesis/edge-cases/ttl/broken-unterminated-string> rdf:type owl:Ontology .
+
+:Intact rdf:type owl:Class ;
+    rdfs:label "intact" .
+
+:Unterminated rdf:type owl:Class ;
+    rdfs:comment """This long string is never closed.
+
+:Swallowed rdf:type owl:Class ;
+    rdfs:label "looks like a block but is part of the string" .

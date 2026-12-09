@@ -1,0 +1,144 @@
+# Nightly run: the release-build measurements that need GO (`#[ignore]` tests), the memory peak of the GO closure
+# (at most 2.25 GiB) and the criterion benchmarks, compared A/B with the commit of the last green nightly run on the
+# same runner, or with the accepted baseline in `ci/bench-base` if it is newer (a regression of more than 10 % that
+# holds when measured again in the other order fails). Typing is compared in alternating pairs. Its absolute budget
+# and the GO load with source texts are reported.
+# Scheduled runs only happen on the default branch; a push that changes this workflow or the A/B
+# script runs it on any branch. `just nightly` does the same locally, without the memory peaks.
+name: Nightly
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/nightly.yml
+      - ci/bench-ab.sh
+      - ci/bench-base
+      - ci/typing-ab.mjs
+      - ci/typing-base
+
+permissions:
+  contents: read
+  # `gh run list`: the commit of the last green run.
+  actions: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  nightly:
+    name: Nightly (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    # `bash -eo pipefail`: a failing test before `| tee` fails the step.
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      # The whole history: the A/B run checks out the commit of the last green run.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: rustup install
+      # Saved even when the run fails; otherwise every run after a failed one rebuilds everything.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: nightly
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest,just
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.22.0
+      - uses: actions/cache@v6
+        with:
+          path: corpus/fetched
+          key: corpus-all-${{ hashFiles('corpus/manifest.tsv') }}
+      - name: Fetch corpus (with GO)
+        run: bash corpus/fetch.sh --all
+      - name: Runner
+        run: |
+          {
+            echo "## Runner"
+            echo
+            echo "$(nproc) cores, $(free -g | awk '/^Mem:/ {print $2}') GB RAM, $(lscpu | sed -n 's/^Model name: *//p')"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Build
+        run: just nightly-build
+      - name: Measurements
+        run: just nightly-tests
+      # At most 2.25 GiB (2304 MiB) for the closure; GNU time reports the peak of the largest process (the test through the core,
+      # which maps the source texts after opening). Its time (15 s until usable) is only reported, since it depends on
+      # the load of the runner; the memory peak fails the run.
+      - name: GO closure and memory peak
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p target/nightly
+          status=0
+          /usr/bin/time -v -o target/nightly/closure.time just nightly-closure | tee target/nightly/closure.log || status=$?
+          kb=$(sed -n 's/.*Maximum resident set size (kbytes): //p' target/nightly/closure.time)
+          {
+            echo "## GO closure through the core, with source texts"
+            echo
+            echo "Peak $((kb / 1024)) MB (at most 2304 MB). Test: $([ "$status" = 0 ] && echo within 15 s || echo '**over 15 s or failed**, reported only')."
+            echo
+            echo '```'
+            grep -E '^(closure|fetched/|GO closure)|usable after' target/nightly/closure.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ "$status" = 0 ] || echo "::warning::GO closure not usable within 15 s (reported only)"
+          if [ "$kb" -gt $((2304 * 1024)) ]; then
+            echo "::error::GO closure peak $((kb / 1024)) MB exceeds 2304 MB"
+            exit 1
+          fi
+      - name: Known misses (GO with source texts)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          mkdir -p target/nightly
+          status=0
+          /usr/bin/time -v -o target/nightly/known.time just nightly-known | tee target/nightly/known.log || status=$?
+          kb=$(sed -n 's/.*Maximum resident set size (kbytes): //p' target/nightly/known.time)
+          {
+            echo "## Known misses: GO with source texts (reported only)"
+            echo
+            echo "Peak of the largest test $((kb / 1024)) MB."
+            echo
+            echo '```'
+            grep -E '^(load with source|closure with source|new class|undo|new subclass|replace it|remove it|\| )|over 100|panicked' target/nightly/known.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: Commit of the last green run or the accepted baseline
+        id: base
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh run list --workflow nightly.yml --branch "$GITHUB_REF_NAME" --status success --limit 1 \
+            --json headSha --jq '.[0].headSha // ""')
+          echo "Last green run: ${sha:-none}"
+          echo "last_green=$sha" >> "$GITHUB_OUTPUT"
+          # `ci/bench-base`: an accepted regression; it wins if it is newer than the last green run.
+          accepted=$(grep -E '^[0-9a-f]{40}$' ci/bench-base | head -n 1 || true)
+          if [ -n "$accepted" ] && { [ -z "$sha" ] || git merge-base --is-ancestor "$sha" "$accepted"; }; then
+            sha=$accepted
+            echo "Accepted baseline: $sha"
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Benchmarks (A/B)
+        if: ${{ !cancelled() }}
+        env:
+          NOESIS_TYPING_GREEN: ${{ steps.base.outputs.last_green }}
+        run: bash ci/bench-ab.sh --typing ${{ steps.base.outputs.sha }}

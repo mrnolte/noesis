@@ -1,0 +1,110 @@
+import { emit } from "@tauri-apps/api/event";
+import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { flushSync, tick } from "svelte";
+import { afterEach, describe, expect, it } from "vitest";
+import type { RecentProject } from "../lib/api/bindings";
+import Welcome from "./Welcome.svelte";
+import { cleanUp, mountTest, until } from "../test/helpers";
+
+
+afterEach(() => cleanUp());
+
+function recent(path: string, missing = false): RecentProject {
+  return { path, name: path.split("/").pop() ?? path, folder: true, opened_ms: Date.now() - 60_000, missing };
+}
+
+/** The welcome window with `projects` as the recent ones; every call recorded. */
+function welcome(projects: RecentProject[], answers: Record<string, unknown> = {}) {
+  const calls: [string, unknown][] = [];
+  mockWindows("welcome");
+  mockIPC(
+    (cmd, args) => {
+      calls.push([cmd, args]);
+      if (cmd === "recent_projects") return projects;
+      if (cmd === "theme") return "System";
+      if (cmd === "app_version") return "0.1.0";
+      return cmd in answers ? answers[cmd] : null;
+    },
+    { shouldMockEvents: true },
+  );
+  mountTest(Welcome, { target: document.body });
+  return calls;
+}
+
+function rows(): string[] {
+  return [...document.querySelectorAll(".wproj .wpn")].map((e) => e.textContent ?? "");
+}
+
+function search(text: string) {
+  const input = document.querySelector<HTMLInputElement>('input[placeholder="Search Projects"]');
+  if (!input) throw new Error("no search field");
+  input.value = text;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  flushSync();
+  return input;
+}
+
+describe("welcome window", () => {
+  it("lists_recent_projects_and_marks_missing_ones", async () => {
+    welcome([recent("/work/acme-mfg"), recent("/work/go", true)]);
+    await until(() => rows().length === 2);
+    expect(rows()).toEqual(["acme-mfg", "go"]);
+    const gone = document.querySelectorAll<HTMLButtonElement>(".wproj")[1];
+    expect(gone.getAttribute("aria-disabled")).toBe("true");
+    expect(gone.textContent).toContain("Not Found");
+    expect(document.body.textContent).toContain("0.1.0");
+  });
+
+  it("search_and_enter_open_the_first_openable_match", async () => {
+    const calls = welcome([recent("/work/go", true), recent("/work/acme-mfg"), recent("/data/pizza.owl")]);
+    await until(() => rows().length === 3);
+    const input = search("work");
+    expect(rows()).toEqual(["go", "acme-mfg"]);
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await until(() => calls.some(([cmd]) => cmd === "open_from_welcome"));
+    expect(calls).toContainEqual(["open_from_welcome", { path: "/work/acme-mfg" }]);
+    search("nothing");
+    expect(document.body.textContent).toContain("No Matching Projects");
+  });
+
+  it("click_opens_and_x_forgets", async () => {
+    const calls = welcome([recent("/work/acme-mfg"), recent("/work/go", true)]);
+    await until(() => rows().length === 2);
+    document.querySelectorAll<HTMLButtonElement>(".wproj")[0].click();
+    await until(() => calls.some(([cmd]) => cmd === "open_from_welcome"));
+    // A missing project does not open, it can only go.
+    document.querySelectorAll<HTMLButtonElement>(".wproj")[1].click();
+    await tick();
+    expect(calls.filter(([cmd]) => cmd === "open_from_welcome").length).toBe(1);
+    document.querySelector<HTMLButtonElement>('[aria-label="Remove go from Recent Projects"]')?.click();
+    await until(() => calls.some(([cmd]) => cmd === "forget_recent"));
+    expect(calls).toContainEqual(["forget_recent", { path: "/work/go" }]);
+  });
+
+  it("open_uses_the_native_dialog", async () => {
+    const calls = welcome([], { choose_project: "/data/pizza.owl" });
+    await tick();
+    expect(document.body.textContent).toContain("No Recent Projects");
+    [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Open")?.click();
+    await until(() => calls.some(([cmd]) => cmd === "open_from_welcome"));
+    expect(calls).toContainEqual(["open_from_welcome", { path: "/data/pizza.owl" }]);
+  });
+
+  it("failed_opening_says_why", async () => {
+    welcome([], { welcome_error: "/b: access denied" });
+    await until(() => document.querySelector('[role="alert"]') !== null);
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("/b: access denied");
+  });
+
+  it("customize_sets_the_theme", async () => {
+    const calls = welcome([]);
+    await tick();
+    [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Customize")?.click();
+    flushSync();
+    [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((b) => b.textContent?.includes("Islands Light"))?.click();
+    await until(() => calls.some(([cmd]) => cmd === "set_theme"));
+    expect(calls).toContainEqual(["set_theme", { theme: "Light" }]);
+    await emit("theme-changed-event", "Light");
+    await until(() => document.documentElement.dataset.theme === "light");
+  });
+});

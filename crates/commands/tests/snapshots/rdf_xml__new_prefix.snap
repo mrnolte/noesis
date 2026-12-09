@@ -1,0 +1,8 @@
+---
+source: crates/commands/tests/rdf_xml.rs
+expression: changed
+---
+@@ line 2
++ <rdf:RDF xmlns:ex="http://example.org/x#"
++      xmlns="http://example.org/o#"
+- <rdf:RDF xmlns="http://example.org/o#"

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Edge case (expect: parse-error): an element that is never closed makes the XML ill-formed. -->
+<Ontology xmlns="http://www.w3.org/2002/07/owl#"
+     ontologyIRI="http://example.org/noesis/edge-cases/owx/broken">
+    <Prefix name="" IRI="http://example.org/noesis/edge-cases/owx/broken#"/>
+    <Declaration>
+        <Class abbreviatedIRI=":Intact"/>
+    </Declaration>
+    <SubClassOf>
+        <Class abbreviatedIRI=":Unclosed"/>
+        <Class abbreviatedIRI=":Intact">
+    </SubClassOf>
+</Ontology>

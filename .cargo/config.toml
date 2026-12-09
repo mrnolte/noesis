@@ -1,0 +1,6 @@
+# The absolute path of this checkout, read by every workspace crate. Cargo tells the build output of two
+# checkouts of the same packages apart only by modification times; with this value each crate rebuilds when
+# another checkout (a worktree) built into the same `target/`, instead of running that checkout's code.
+# Cargo reads this file from the current directory upwards: run cargo from inside the checkout it builds.
+[env]
+NOESIS_CHECKOUT = { value = ".", relative = true, force = true }

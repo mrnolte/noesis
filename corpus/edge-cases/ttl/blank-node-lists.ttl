@@ -1,0 +1,91 @@
+# Edge case: blank nodes and RDF collections (nested restrictions, lists of lists, labelled blank nodes,
+# anonymous subjects, and every OWL construct that is written as a list).
+@prefix : <http://example.org/noesis/edge-cases/ttl/blank-node-lists#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<http://example.org/noesis/edge-cases/ttl/blank-node-lists> rdf:type owl:Ontology .
+
+:hasPart rdf:type owl:ObjectProperty , owl:TransitiveProperty .
+:partOf rdf:type owl:ObjectProperty ;
+    owl:inverseOf :hasPart .
+:locatedIn rdf:type owl:ObjectProperty .
+:hasLocation rdf:type owl:ObjectProperty ;
+    owl:propertyChainAxiom ( :partOf :locatedIn ) .
+:hasAge rdf:type owl:DatatypeProperty , owl:FunctionalProperty .
+:hasCode rdf:type owl:DatatypeProperty .
+
+:Device rdf:type owl:Class .
+:Sensor rdf:type owl:Class .
+:Wheel rdf:type owl:Class .
+:Axle rdf:type owl:Class .
+:Colour rdf:type owl:Class ;
+    owl:equivalentClass [ rdf:type owl:Class ;
+                          owl:oneOf ( :red :green :blue )
+                        ] ;
+    owl:hasKey ( :hasCode ) .
+
+# Three levels of nested restrictions.
+:Vehicle rdf:type owl:Class ;
+    rdfs:subClassOf [ rdf:type owl:Restriction ;
+                      owl:onProperty :hasPart ;
+                      owl:someValuesFrom [ rdf:type owl:Class ;
+                                           owl:intersectionOf ( :Axle
+                                                                [ rdf:type owl:Restriction ;
+                                                                  owl:onProperty :hasPart ;
+                                                                  owl:minQualifiedCardinality "2"^^xsd:nonNegativeInteger ;
+                                                                  owl:onClass :Wheel
+                                                                ]
+                                                              )
+                                         ]
+                    ] ,
+                    [ rdf:type owl:Restriction ;
+                      owl:onProperty :hasAge ;
+                      owl:someValuesFrom [ rdf:type rdfs:Datatype ;
+                                           owl:onDatatype xsd:integer ;
+                                           owl:withRestrictions ( [ xsd:minInclusive 0 ]
+                                                                  [ xsd:maxExclusive 150 ]
+                                                                )
+                                         ]
+                    ] .
+
+# A union whose members are themselves lists.
+:Component rdf:type owl:Class ;
+    owl:equivalentClass [ rdf:type owl:Class ;
+                          owl:unionOf ( [ rdf:type owl:Class ; owl:intersectionOf ( :Device :Sensor ) ]
+                                        [ rdf:type owl:Class ; owl:complementOf :Device ]
+                                        :Wheel
+                                      )
+                        ] .
+
+# Anonymous subject: a general class axiom.
+[ rdf:type owl:Class ;
+  owl:intersectionOf ( :Device [ rdf:type owl:Restriction ; owl:onProperty :hasPart ; owl:someValuesFrom :Sensor ] )
+] rdfs:subClassOf :Sensor .
+
+# A labelled blank node used twice.
+_:b1 rdf:type owl:Restriction ;
+    owl:onProperty :partOf ;
+    owl:allValuesFrom :Vehicle .
+:Wheel rdfs:subClassOf _:b1 .
+:Axle rdfs:subClassOf _:b1 .
+
+[ rdf:type owl:AllDisjointClasses ;
+  owl:members ( :Device :Wheel :Axle )
+] .
+
+:red rdf:type owl:NamedIndividual , :Colour .
+:green rdf:type owl:NamedIndividual , :Colour .
+:blue rdf:type owl:NamedIndividual , :Colour .
+
+[ rdf:type owl:AllDifferent ;
+  owl:distinctMembers ( :red :green :blue )
+] .
+
+[ rdf:type owl:NegativePropertyAssertion ;
+  owl:sourceIndividual :red ;
+  owl:assertionProperty :hasPart ;
+  owl:targetIndividual :blue
+] .

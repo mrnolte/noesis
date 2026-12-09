@@ -1,0 +1,220 @@
+---
+source: crates/cli/tests/commands.rs
+expression: run.stdout
+---
+pizza.ttl
+  1:9     Warning     prefix.unused                  The prefix `:` is never used
+                                                    No IRI of the document starts with `http://www.co-ode.org/ontologies/pizza#`.
+  30:55   WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#label>
+                                                    Labels, comments and definitions are text in a language.
+  74:15   Info        annotation.missing-comment     The object property <http://www.co-ode.org/ontologies/pizza/pizza.owl#hasBase> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  74:15   Info        annotation.missing-label       The object property <http://www.co-ode.org/ontologies/pizza/pizza.owl#hasBase> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  84:26   Info        annotation.missing-comment     The object property <http://www.co-ode.org/ontologies/pizza/pizza.owl#hasCountryOfOrigin> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  84:26   Info        annotation.missing-label       The object property <http://www.co-ode.org/ontologies/pizza/pizza.owl#hasCountryOfOrigin> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  84:26   WeakWarning modeling.missing-domain-range  The object property <http://www.co-ode.org/ontologies/pizza/pizza.owl#hasCountryOfOrigin> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  84:26   Info        modeling.missing-inverse       The object property <http://www.co-ode.org/ontologies/pizza/pizza.owl#hasCountryOfOrigin> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  88:21   Info        annotation.missing-label       The object property <http://www.co-ode.org/ontologies/pizza/pizza.owl#hasIngredient> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  97:20   Info        annotation.missing-label       The object property <http://www.co-ode.org/ontologies/pizza/pizza.owl#hasSpiciness> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  97:20   WeakWarning modeling.missing-domain-range  The object property <http://www.co-ode.org/ontologies/pizza/pizza.owl#hasSpiciness> has no domain
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  97:20   Info        modeling.missing-inverse       The object property <http://www.co-ode.org/ontologies/pizza/pizza.owl#hasSpiciness> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  104:18  Info        annotation.missing-label       The object property <http://www.co-ode.org/ontologies/pizza/pizza.owl#hasTopping> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  114:16  Info        annotation.missing-comment     The object property <http://www.co-ode.org/ontologies/pizza/pizza.owl#isBaseOf> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  114:16  Info        annotation.missing-label       The object property <http://www.co-ode.org/ontologies/pizza/pizza.owl#isBaseOf> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  114:16  WeakWarning modeling.missing-domain-range  The object property <http://www.co-ode.org/ontologies/pizza/pizza.owl#isBaseOf> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  121:22  Info        annotation.missing-label       The object property <http://www.co-ode.org/ontologies/pizza/pizza.owl#isIngredientOf> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  121:22  WeakWarning modeling.missing-domain-range  The object property <http://www.co-ode.org/ontologies/pizza/pizza.owl#isIngredientOf> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  127:19  Info        annotation.missing-label       The object property <http://www.co-ode.org/ontologies/pizza/pizza.owl#isToppingOf> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  127:19  WeakWarning modeling.missing-domain-range  The object property <http://www.co-ode.org/ontologies/pizza/pizza.owl#isToppingOf> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  138:16  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#American> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  173:19  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#AmericanHot> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  218:24  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#AnchoviesTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  226:24  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#ArtichokeTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  238:24  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#AsparagusTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  250:13  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#Cajun> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  296:25  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#CajunSpiceTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  309:20  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#CaperTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  321:19  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#Capricciosa> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  372:15  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#Caprina> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  408:21  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#CheeseTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  441:22  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#ChickenTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  473:19  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#DeepPanBase> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  482:21  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#DomainConcept> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  489:18  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#Fiorentina> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  535:19  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#FishTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  547:12  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#Food> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  554:26  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#FourCheesesTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  566:19  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#FourSeasons> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  566:19  Info        modeling.same-label            <http://www.co-ode.org/ontologies/pizza/pizza.owl#FourSeasons> and <http://www.co-ode.org/ontologies/pizza/pizza.owl#QuattroFormaggi> have the same label
+                                                    Classes with the same label cannot be told apart by people: in lists, search results and documentation they look the same. OOPS! P32.
+                                                    also at 1380:23
+  617:20  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#FruitTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  625:20  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#FruttiDiMare> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  656:21  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#GarlicTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  668:19  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#Giardiniera> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  724:26  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#GoatsCheeseTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  736:25  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#GorgonzolaTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  748:26  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#GreenPepperTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  756:18  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#HamTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  764:24  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#HerbSpiceTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  772:11  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#Hot> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  780:29  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#HotGreenPepperTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  792:28  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#HotSpicedBeefTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  833:29  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#JalapenoPepperTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  845:15  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#LaReine> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  886:19  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#LeekTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  898:18  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#Margherita> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  924:19  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#MeatTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  948:14  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#Medium> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  956:12  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#Mild> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  964:27  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#MixedSeafoodTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  972:25  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#MozzarellaTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  988:16  Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#Mushroom> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  988:16  Info        modeling.same-label            <http://www.co-ode.org/ontologies/pizza/pizza.owl#Mushroom> and <http://www.co-ode.org/ontologies/pizza/pizza.owl#MushroomTopping> have the same label
+                                                    Classes with the same label cannot be told apart by people: in lists, search results and documentation they look the same. OOPS! P32.
+                                                    also at 1019:23
+  1019:23 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#MushroomTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1038:18 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#Napoletana> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1099:18 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#NutTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1111:20 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#OliveTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1123:20 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#OnionTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1135:23 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#ParmaHamTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1147:16 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#Parmense> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1188:23 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#ParmesanTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1200:25 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#PeperonataTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1212:30 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#PeperoniSausageTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1224:21 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#PepperTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1232:24 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#PetitPoisTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1244:19 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#PineKernels> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1252:13 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#Pizza> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1264:17 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#PizzaBase> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1272:20 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#PizzaTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1280:20 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#PolloAdAstra> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1331:21 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#PrawnsTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1339:19 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#PrinceCarlo> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1380:23 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#QuattroFormaggi> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1426:23 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#RedOnionTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1434:21 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#RocketTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1446:12 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#Rosa> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1477:23 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#RosemaryTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1489:20 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#SauceTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1497:17 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#Siciliana> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1548:27 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#SlicedTomatoTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1561:22 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#SloppyGiuseppe> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1602:12 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#Soho> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1718:22 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#SpinachTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1730:22 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#SultanaTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1742:29 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#SundriedTomatoTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1754:26 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#SweetPepperTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1766:25 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#ThinAndCrispyBase> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1766:25 Info        modeling.merged-concepts       The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#ThinAndCrispyBase> seems to merge several concepts
+                                                    A class for „A and B“ or „A or B“ mixes two concepts; two classes, combined by intersection or union where needed, can each be reused. OOPS! P07.
+  1774:26 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#ThinAndCrispyPizza> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1774:26 Info        modeling.merged-concepts       The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#ThinAndCrispyPizza> seems to merge several concepts
+                                                    A class for „A and B“ or „A or B“ mixes two concepts; two classes, combined by intersection or union where needed, can each be reused. OOPS! P07.
+  1788:26 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#TobascoPepperSauce> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1800:21 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#TomatoTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1818:35 WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#comment>
+                                                    Labels, comments and definitions are text in a language.
+  1826:36 WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#comment>
+                                                    Labels, comments and definitions are text in a language.
+  1833:24 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#VegetableTopping> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  1926:17 Info        annotation.missing-comment     The class <http://www.co-ode.org/ontologies/pizza/pizza.owl#Veneziana> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+0 errors, 1 warning, 8 weak warnings, 97 infos

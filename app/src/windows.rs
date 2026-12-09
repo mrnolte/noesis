@@ -1,0 +1,947 @@
+//! The windows of the app and their cores: every window shows at most one project and has a
+//! core of its own, with its own writer and task pools. A project shows in one window only; two writers on the same
+//! files would overwrite each other.
+
+use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
+use std::time::{Duration, Instant};
+
+use api::Core;
+use camino::{Utf8Path, Utf8PathBuf};
+use serde::Serialize;
+use specta::Type;
+
+use crate::editors::TabDropAnswer;
+
+/// The label of the window the app starts with.
+pub const MAIN: &str = "main";
+
+/// The prefix of the labels of further windows; the capabilities grant them the same commands (`project-*`).
+pub const PREFIX: &str = "project-";
+
+/// The label of the welcome window: no core, no project.
+pub const WELCOME: &str = "welcome";
+
+/// The label of the start window.
+pub const SPLASH: &str = "splash";
+
+/// The prefix of the labels of tool windows in a window of their own: `tool-<owner>-<id>`.
+pub const TOOL_PREFIX: &str = "tool-";
+
+/// The prefix of the labels of editor windows: `editor-<owner>-<n>`.
+pub const EDITOR_PREFIX: &str = "editor-";
+
+/// How a project window came to be, which decides where cancelling its opening returns to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+pub enum WindowOrigin {
+    /// The project was given on the command line.
+    CommandLine,
+    /// Opened from the welcome window.
+    Welcome,
+    /// „New Window“ from another project window.
+    NewWindow,
+}
+
+/// The cores of the windows, by window label.
+#[derive(Default)]
+pub struct Windows {
+    inner: Mutex<Inner>,
+}
+
+#[derive(Default)]
+struct Inner {
+    windows: HashMap<String, Entry>,
+    /// The tool windows in windows of their own, by label: no core of their own, they use their owner's.
+    tools: HashMap<String, Tool>,
+    /// The editor windows, by label: tabs of a project window in a window of their own, on its core.
+    editors: HashMap<String, EditorWindow>,
+    /// The number of the last window opened besides the main one.
+    last: u64,
+    /// The files of the text tabs with unsaved changes, by window: the text is in their UI only. Each with its mark,
+    /// new each time the file becomes unsaved, so that an agreement to close is about this unsaved text only.
+    unsaved_text: HashMap<String, Vec<(String, u64)>>,
+    /// The last mark given.
+    last_mark: u64,
+    last_tab_drop: u64,
+    tab_drops: HashMap<u64, PendingTabDrop>,
+}
+
+struct PendingTabDrop {
+    owner: String,
+    from: String,
+    to: String,
+    claimed: bool,
+    expires: Instant,
+    reply: mpsc::Sender<TabDropAnswer>,
+    /// The text file whose unsaved draft goes with the tab.
+    draft: Option<String>,
+}
+
+impl Inner {
+    fn tab_window_owner<'a>(&'a self, label: &'a str) -> Option<&'a str> {
+        if let Some(editor) = self.editors.get(label) {
+            return Some(&editor.owner);
+        }
+        self.windows.contains_key(label).then_some(label)
+    }
+
+    /// Counts `file` as unsaved in the window `label`, keeping its mark if it already is.
+    fn mark_unsaved_text(&mut self, label: &str, file: String) {
+        if self
+            .unsaved_text
+            .get(label)
+            .is_some_and(|files| files.iter().any(|(known, _)| *known == file))
+        {
+            return;
+        }
+        self.last_mark += 1;
+        let mark = self.last_mark;
+        self.unsaved_text
+            .entry(label.to_owned())
+            .or_default()
+            .push((file, mark));
+    }
+
+    fn forget_drops(&mut self, label: &str) {
+        self.tab_drops.retain(|_, drop| {
+            drop.owner != label && drop.to != label && (drop.from != label || drop.claimed)
+        });
+    }
+}
+
+/// Removes an unanswered transfer when the sender stops waiting.
+pub(crate) struct TabDropGuard<'a> {
+    pub(crate) id: u64,
+    pub(crate) expires: Instant,
+    windows: &'a Windows,
+}
+
+impl Drop for TabDropGuard<'_> {
+    fn drop(&mut self) {
+        self.windows.lock().tab_drops.remove(&self.id);
+    }
+}
+
+/// A tool window in a window of its own (mode „Window“).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tool {
+    /// The label of the project window it belongs to.
+    pub owner: String,
+    /// The tool window, e.g. `entities`.
+    pub id: String,
+    /// Its slot in the owner, for the checkmarks of its menu.
+    pub slot: String,
+}
+
+/// An editor window: the project window it belongs to and the tabs it starts with (taken once).
+#[derive(Clone, Debug, PartialEq)]
+pub struct EditorWindow {
+    /// The label of the project window it belongs to.
+    pub owner: String,
+    /// The tabs to open when its page is up.
+    pub tabs: Vec<crate::editors::TabTransfer>,
+    /// What it showed last time, to restore when its page is up.
+    pub part: Option<crate::workspace::WindowPart>,
+}
+
+struct Entry {
+    core: Core,
+    /// The project the window shows: the target as the user chose it, absolute.
+    project: Option<Utf8PathBuf>,
+    /// The folder of that project if it was opened as a folder: only a folder keeps its current ontology.
+    folder: Option<Utf8PathBuf>,
+    /// The project the window is opening and its folder: no other window may open it, and it becomes the window's
+    /// project only once the core opened it.
+    reserved: Option<(Utf8PathBuf, Option<Utf8PathBuf>)>,
+    /// The project the window opens when it starts (command line, „New Window“).
+    startup: Option<String>,
+    /// How the window came to be.
+    origin: WindowOrigin,
+}
+
+impl Windows {
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Adds the window `label` with its core, to open `startup` when its UI is up.
+    pub(crate) fn insert(
+        &self,
+        label: &str,
+        core: crate::shell::AppCore,
+        startup: Option<String>,
+        origin: WindowOrigin,
+    ) {
+        self.lock().windows.insert(
+            label.to_owned(),
+            Entry {
+                core: core.core().clone(),
+                project: None,
+                folder: None,
+                reserved: None,
+                startup,
+                origin,
+            },
+        );
+    }
+
+    /// How the window `label` came to be.
+    pub fn origin(&self, label: &str) -> Option<WindowOrigin> {
+        self.lock().windows.get(label).map(|entry| entry.origin)
+    }
+
+    /// The number of project windows (each has a core).
+    pub fn len(&self) -> usize {
+        self.lock().windows.len()
+    }
+
+    /// Whether there is no project window.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The labels of the project windows, `main` first, then in the order the windows opened.
+    pub fn labels(&self) -> Vec<String> {
+        let mut labels: Vec<String> = self.lock().windows.keys().cloned().collect();
+        labels.sort_by_key(|label| order(label));
+        labels
+    }
+
+    /// Whether `label` is a project window.
+    pub fn is_project_window(&self, label: &str) -> bool {
+        self.lock().windows.contains_key(label)
+    }
+
+    /// A label for a new window.
+    pub fn next_label(&self) -> String {
+        let mut inner = self.lock();
+        inner.last += 1;
+        format!("{PREFIX}{}", inner.last)
+    }
+
+    /// The projects the project windows other than `except` show or open, `main` first, then in the order the windows
+    /// opened.
+    pub fn projects(&self, except: &str) -> Vec<Utf8PathBuf> {
+        let inner = self.lock();
+        let mut windows: Vec<(&String, &Entry)> = inner
+            .windows
+            .iter()
+            .filter(|(label, _)| label.as_str() != except)
+            .collect();
+        windows.sort_by_key(|(label, _)| order(label));
+        windows
+            .into_iter()
+            .filter_map(|(_, entry)| entry.project.clone())
+            .collect()
+    }
+
+    /// Removes the window `label` and returns its core, to end it.
+    pub fn remove(&self, label: &str) -> Option<Core> {
+        let mut inner = self.lock();
+        inner.forget_drops(label);
+        inner.windows.remove(label).map(|entry| entry.core)
+    }
+
+    /// The core of the window `label`; for a tool or editor window the core of its project window.
+    pub fn core(&self, label: &str) -> Option<Core> {
+        let inner = self.lock();
+        let label = inner
+            .tools
+            .get(label)
+            .map(|tool| tool.owner.as_str())
+            .or_else(|| inner.editors.get(label).map(|e| e.owner.as_str()))
+            .unwrap_or(label);
+        inner.windows.get(label).map(|entry| entry.core.clone())
+    }
+
+    /// The project window the window `label` belongs to: itself, or the owner of a tool or editor window.
+    pub fn owner(&self, label: &str) -> String {
+        let inner = self.lock();
+        inner
+            .tools
+            .get(label)
+            .map(|tool| tool.owner.clone())
+            .or_else(|| inner.editors.get(label).map(|e| e.owner.clone()))
+            .unwrap_or_else(|| label.to_owned())
+    }
+
+    /// Records a new editor window of `owner` with `tabs` (or what it showed last time, `part`) and returns its label.
+    pub fn add_editor(
+        &self,
+        owner: &str,
+        tabs: Vec<crate::editors::TabTransfer>,
+        part: Option<crate::workspace::WindowPart>,
+    ) -> String {
+        let mut inner = self.lock();
+        inner.last += 1;
+        let label = format!("{EDITOR_PREFIX}{owner}-{}", inner.last);
+        inner.editors.insert(
+            label.clone(),
+            EditorWindow {
+                owner: owner.to_owned(),
+                tabs,
+                part,
+            },
+        );
+        label
+    }
+
+    /// The editor window `label`, with the tabs it starts with, which it gets only once.
+    pub fn take_editor(&self, label: &str) -> Option<EditorWindow> {
+        let mut inner = self.lock();
+        let editor = inner.editors.get_mut(label)?;
+        let tabs = std::mem::take(&mut editor.tabs);
+        let part = editor.part.take();
+        Some(EditorWindow {
+            owner: editor.owner.clone(),
+            tabs,
+            part,
+        })
+    }
+
+    /// The labels of the editor windows of the project window `owner`.
+    pub fn editors_of(&self, owner: &str) -> Vec<String> {
+        let mut labels: Vec<String> = self
+            .lock()
+            .editors
+            .iter()
+            .filter(|(_, editor)| editor.owner == owner)
+            .map(|(label, _)| label.clone())
+            .collect();
+        labels.sort();
+        labels
+    }
+
+    /// Forgets the editor window `label`; it was there if `Some`.
+    pub fn remove_editor(&self, label: &str) -> Option<EditorWindow> {
+        let mut inner = self.lock();
+        inner.forget_drops(label);
+        inner.editors.remove(label)
+    }
+
+    /// Begins a drop between two live views of the same project, with one reply from the recipient. `draft` is the
+    /// text file whose unsaved draft goes with the tab.
+    pub(crate) fn begin_tab_drop(
+        &self,
+        from: &str,
+        to: &str,
+        draft: Option<String>,
+    ) -> Option<(TabDropGuard<'_>, mpsc::Receiver<TabDropAnswer>)> {
+        let mut inner = self.lock();
+        let owner = inner.tab_window_owner(from)?;
+        if from == to
+            || inner.tab_window_owner(to) != Some(owner)
+            || inner.windows.get(owner)?.project.is_none()
+        {
+            return None;
+        }
+        let owner = owner.to_owned();
+        inner.last_tab_drop += 1;
+        let id = inner.last_tab_drop;
+        let expires = Instant::now() + Duration::from_secs(10);
+        let (reply, receiver) = mpsc::channel();
+        inner.tab_drops.insert(
+            id,
+            PendingTabDrop {
+                owner,
+                from: from.to_owned(),
+                to: to.to_owned(),
+                claimed: false,
+                expires,
+                reply,
+                draft,
+            },
+        );
+        Some((
+            TabDropGuard {
+                id,
+                expires,
+                windows: self,
+            },
+            receiver,
+        ))
+    }
+
+    /// Claims the drop once and gives the receiver its remaining time in milliseconds.
+    pub(crate) fn claim_tab_drop(&self, label: &str, id: u64) -> Option<u64> {
+        let mut inner = self.lock();
+        let drop = inner.tab_drops.get_mut(&id)?;
+        let remaining = drop.expires.checked_duration_since(Instant::now())?;
+        if drop.to != label || drop.claimed {
+            return None;
+        }
+        drop.claimed = true;
+        u64::try_from(remaining.as_millis()).ok()
+    }
+
+    /// Completes a claimed transfer; `true` if the origin still waited for the answer. A window can only answer a
+    /// drop addressed to it. An accepted draft counts as unsaved in the destination at once, before the origin lets
+    /// go of it.
+    pub(crate) fn answer_tab_drop(&self, label: &str, id: u64, answer: TabDropAnswer) -> bool {
+        let mut inner = self.lock();
+        let waiting = inner
+            .tab_drops
+            .get(&id)
+            .is_some_and(|drop| drop.to == label && drop.claimed && Instant::now() < drop.expires);
+        let Some(drop) = waiting.then(|| inner.tab_drops.remove(&id)).flatten() else {
+            return false;
+        };
+        if answer == TabDropAnswer::Accepted
+            && let Some(file) = drop.draft
+        {
+            inner.mark_unsaved_text(label, file);
+        }
+        drop.reply.send(answer).is_ok()
+    }
+
+    /// Records the files of the text tabs of the window `label` with unsaved changes, which closing it asks about.
+    pub fn set_unsaved_texts(&self, label: &str, files: Vec<String>) {
+        let mut inner = self.lock();
+        let before = inner.unsaved_text.remove(label).unwrap_or_default();
+        let mut marked = Vec::with_capacity(files.len());
+        for file in files {
+            let mark = match before.iter().find(|(known, _)| *known == file) {
+                Some((_, mark)) => *mark,
+                None => {
+                    inner.last_mark += 1;
+                    inner.last_mark
+                }
+            };
+            marked.push((file, mark));
+        }
+        if !marked.is_empty() {
+            inner.unsaved_text.insert(label.to_owned(), marked);
+        }
+    }
+
+    /// The files of the text tabs of the window `label` with unsaved changes.
+    pub fn unsaved_texts(&self, label: &str) -> Vec<String> {
+        self.unsaved_text_marks(label)
+            .into_iter()
+            .map(|(file, _)| file)
+            .collect()
+    }
+
+    /// The files of the text tabs of the window `label` with unsaved changes, each with its mark: a file saved and
+    /// changed again has a new one.
+    pub fn unsaved_text_marks(&self, label: &str) -> Vec<(String, u64)> {
+        self.lock()
+            .unsaved_text
+            .get(label)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Whether the project window `owner` or one of its editor windows has text with unsaved changes.
+    pub fn project_has_unsaved_text(&self, owner: &str) -> bool {
+        let inner = self.lock();
+        inner.unsaved_text.keys().any(|label| {
+            label == owner
+                || inner
+                    .editors
+                    .get(label)
+                    .is_some_and(|editor| editor.owner == owner)
+        })
+    }
+
+    /// The label of the window of tool window `id` of the project window `owner`.
+    pub fn tool_label(owner: &str, id: &str) -> String {
+        format!("{TOOL_PREFIX}{owner}-{id}")
+    }
+
+    /// Records the window of tool window `id` of `owner` and returns its label.
+    pub fn add_tool(&self, owner: &str, id: &str, slot: &str) -> String {
+        let label = Windows::tool_label(owner, id);
+        self.lock().tools.insert(
+            label.clone(),
+            Tool {
+                owner: owner.to_owned(),
+                id: id.to_owned(),
+                slot: slot.to_owned(),
+            },
+        );
+        label
+    }
+
+    /// The tool window shown in the window `label`, if it is one.
+    pub fn tool(&self, label: &str) -> Option<Tool> {
+        self.lock().tools.get(label).cloned()
+    }
+
+    /// The labels of the tool windows of the project window `owner`.
+    pub fn tools_of(&self, owner: &str) -> Vec<String> {
+        let mut labels: Vec<String> = self
+            .lock()
+            .tools
+            .iter()
+            .filter(|(_, tool)| tool.owner == owner)
+            .map(|(label, _)| label.clone())
+            .collect();
+        labels.sort();
+        labels
+    }
+
+    /// Forgets the tool window in the window `label`; it was there if `Some`.
+    pub fn remove_tool(&self, label: &str) -> Option<Tool> {
+        self.lock().tools.remove(label)
+    }
+
+    /// The project the window `label` opens when it starts.
+    pub fn startup(&self, label: &str) -> Option<String> {
+        self.lock()
+            .windows
+            .get(label)
+            .and_then(|entry| entry.startup.clone())
+    }
+
+    /// The window other than `except` that shows or opens `project`.
+    pub fn showing(&self, project: &Utf8Path, except: &str) -> Option<String> {
+        showing(&self.lock(), project, except)
+    }
+
+    /// Reserves `project` (`folder` if it is one) for the window `label` to open, unless another window shows or opens
+    /// it already: then that window's label. The window keeps showing its project until [`Windows::opened`].
+    pub fn reserve(
+        &self,
+        label: &str,
+        project: &Utf8Path,
+        folder: Option<Utf8PathBuf>,
+    ) -> Result<(), String> {
+        let mut inner = self.lock();
+        if let Some(other) = showing(&inner, project, label) {
+            return Err(other);
+        }
+        if let Some(entry) = inner.windows.get_mut(label) {
+            entry.reserved = Some((project.to_owned(), folder));
+        }
+        Ok(())
+    }
+
+    /// The core of the window `label` opened the project it reserved: that is the window's project now.
+    pub fn opened(&self, label: &str) {
+        let mut inner = self.lock();
+        if let Some(entry) = inner.windows.get_mut(label)
+            && let Some((project, folder)) = entry.reserved.take()
+        {
+            entry.project = Some(project);
+            entry.folder = folder;
+            inner.forget_drops(label);
+        }
+    }
+
+    /// The core of the window `label` did not open the project it reserved; with `closed`, its project before is
+    /// closed too.
+    pub fn not_opened(&self, label: &str, closed: bool) {
+        let mut inner = self.lock();
+        if closed {
+            inner.forget_drops(label);
+        }
+        if let Some(entry) = inner.windows.get_mut(label) {
+            entry.reserved = None;
+            if closed {
+                entry.project = None;
+                entry.folder = None;
+            }
+        }
+    }
+
+    /// The window `label` shows no project any more.
+    pub fn release(&self, label: &str) {
+        let mut inner = self.lock();
+        inner.forget_drops(label);
+        if let Some(entry) = inner.windows.get_mut(label) {
+            entry.project = None;
+            entry.folder = None;
+        }
+    }
+
+    /// The folder of the project of window `label`, if it was opened as a folder.
+    pub fn folder(&self, label: &str) -> Option<Utf8PathBuf> {
+        self.lock()
+            .windows
+            .get(label)
+            .and_then(|entry| entry.folder.clone())
+    }
+}
+
+/// The window other than `except` that shows or opens `project`.
+fn showing(inner: &Inner, project: &Utf8Path, except: &str) -> Option<String> {
+    inner
+        .windows
+        .iter()
+        .find(|(label, entry)| {
+            label.as_str() != except
+                && entry
+                    .project
+                    .iter()
+                    .chain(entry.reserved.as_ref().map(|(reserved, _)| reserved))
+                    .any(|shown| api::paths::same_location(shown, project))
+        })
+        .map(|(label, _)| label.clone())
+}
+
+/// Where the project window `label` comes among the others: `main` first, then in the order the windows opened.
+fn order(label: &str) -> (bool, u64) {
+    let number = label
+        .strip_prefix(PREFIX)
+        .and_then(|n| n.parse::<u64>().ok());
+    (number.is_some(), number.unwrap_or(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shell::AppCore;
+
+    fn project_with_editor(windows: &Windows) -> String {
+        windows.insert(
+            MAIN,
+            AppCore::unconfigured(),
+            None,
+            WindowOrigin::CommandLine,
+        );
+        windows
+            .reserve(MAIN, Utf8Path::new("/project"), None)
+            .unwrap();
+        windows.opened(MAIN);
+        windows.add_editor(MAIN, Vec::new(), None)
+    }
+
+    #[test]
+    fn a_tab_drop_requires_the_receiving_window_to_claim_and_accept() {
+        let windows = Windows::default();
+        let editor = project_with_editor(&windows);
+        let (drop, reply) = windows.begin_tab_drop(MAIN, &editor, None).unwrap();
+        windows.answer_tab_drop(&editor, drop.id, TabDropAnswer::Accepted);
+        assert_eq!(reply.try_recv(), Err(mpsc::TryRecvError::Empty));
+        assert!(windows.claim_tab_drop(MAIN, drop.id).is_none());
+        assert!(windows.claim_tab_drop(&editor, drop.id).is_some());
+        assert!(windows.claim_tab_drop(&editor, drop.id).is_none());
+        windows.answer_tab_drop(MAIN, drop.id, TabDropAnswer::Accepted);
+        assert_eq!(reply.try_recv(), Err(mpsc::TryRecvError::Empty));
+        windows.answer_tab_drop(&editor, drop.id, TabDropAnswer::ConflictingText);
+        assert_eq!(reply.try_recv(), Ok(TabDropAnswer::ConflictingText));
+        assert!(windows.claim_tab_drop(&editor, drop.id).is_none());
+    }
+
+    #[test]
+    fn an_accepted_draft_counts_as_unsaved_in_the_destination_before_the_origin_lets_go() {
+        let windows = Windows::default();
+        let editor = project_with_editor(&windows);
+        let (drop, reply) = windows
+            .begin_tab_drop(MAIN, &editor, Some("notes.md".to_owned()))
+            .unwrap();
+        assert!(windows.claim_tab_drop(&editor, drop.id).is_some());
+        assert!(windows.answer_tab_drop(&editor, drop.id, TabDropAnswer::Accepted));
+        assert_eq!(windows.unsaved_texts(&editor), ["notes.md"]);
+        assert_eq!(reply.try_recv(), Ok(TabDropAnswer::Accepted));
+    }
+
+    #[test]
+    fn an_answer_after_the_origin_stopped_waiting_is_refused() {
+        let windows = Windows::default();
+        let editor = project_with_editor(&windows);
+        let (drop, reply) = windows
+            .begin_tab_drop(MAIN, &editor, Some("notes.md".to_owned()))
+            .unwrap();
+        assert!(windows.claim_tab_drop(&editor, drop.id).is_some());
+        let id = drop.id;
+        std::mem::drop((reply, drop));
+        assert!(!windows.answer_tab_drop(&editor, id, TabDropAnswer::Accepted));
+        assert!(windows.unsaved_texts(&editor).is_empty());
+    }
+
+    #[test]
+    fn a_tab_drop_ends_with_its_project_or_destination() {
+        let windows = Windows::default();
+        let editor = project_with_editor(&windows);
+        let (first, reply) = windows.begin_tab_drop(MAIN, &editor, None).unwrap();
+        assert!(windows.claim_tab_drop(&editor, first.id).is_some());
+        windows.release(MAIN);
+        assert_eq!(reply.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+        assert!(windows.claim_tab_drop(&editor, first.id).is_none());
+        assert!(windows.begin_tab_drop(&editor, MAIN, None).is_none());
+
+        windows.reserve(MAIN, Utf8Path::new("/next"), None).unwrap();
+        windows.opened(MAIN);
+        let editor = windows.add_editor(MAIN, Vec::new(), None);
+        let (second, reply) = windows.begin_tab_drop(MAIN, &editor, None).unwrap();
+        windows.remove_editor(&editor);
+        assert_eq!(reply.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+        assert!(windows.claim_tab_drop(&editor, second.id).is_none());
+    }
+
+    #[test]
+    fn tool_window_uses_owner_core() {
+        let windows = Windows::default();
+        windows.insert(
+            MAIN,
+            AppCore::unconfigured(),
+            None,
+            WindowOrigin::CommandLine,
+        );
+        let label = windows.add_tool(MAIN, "entities", "lt");
+        assert_eq!(label, "tool-main-entities");
+        assert!(label.starts_with(TOOL_PREFIX));
+        let tool = windows.tool(&label).unwrap_or_else(|| panic!("no tool"));
+        assert_eq!(
+            (tool.owner.as_str(), tool.id.as_str(), tool.slot.as_str()),
+            (MAIN, "entities", "lt")
+        );
+        assert!(windows.core(&label).is_some(), "the owner's core");
+        assert_eq!(windows.len(), 1, "a tool window is no project window");
+        assert_eq!(windows.tool(MAIN), None);
+    }
+
+    #[test]
+    fn closing_owner_closes_tool_windows() {
+        let windows = Windows::default();
+        windows.insert(
+            MAIN,
+            AppCore::unconfigured(),
+            None,
+            WindowOrigin::CommandLine,
+        );
+        let other = windows.next_label();
+        windows.insert(
+            &other,
+            AppCore::unconfigured(),
+            None,
+            WindowOrigin::NewWindow,
+        );
+        let entities = windows.add_tool(MAIN, "entities", "lt");
+        let project = windows.add_tool(MAIN, "project", "lb");
+        let foreign = windows.add_tool(&other, "project", "lb");
+        assert_eq!(
+            windows.tools_of(MAIN),
+            vec![entities.clone(), project.clone()]
+        );
+        assert_eq!(windows.tools_of(&other), vec![foreign]);
+        // The owner goes: its tool windows lose their core, the ones that close are forgotten.
+        assert!(windows.remove(MAIN).is_some());
+        assert!(windows.core(&entities).is_none());
+        assert!(windows.remove_tool(&entities).is_some());
+        assert!(windows.remove_tool(&entities).is_none(), "closed once");
+        assert_eq!(windows.tools_of(MAIN), vec![project]);
+    }
+
+    #[test]
+    fn editor_window_uses_owner_core() {
+        let windows = Windows::default();
+        windows.insert(
+            MAIN,
+            AppCore::unconfigured(),
+            None,
+            WindowOrigin::CommandLine,
+        );
+        let tab = crate::editors::TabTransfer {
+            target: crate::tools::ToolTarget::Ontology {
+                doc: api::dto::DocIdDto(3),
+            },
+            mode: "source".to_owned(),
+            unsaved: None,
+            view: None,
+        };
+        let label = windows.add_editor(MAIN, vec![tab.clone()], None);
+        assert!(label.starts_with(EDITOR_PREFIX));
+        assert!(windows.core(&label).is_some(), "the owner's core");
+        assert_eq!(windows.owner(&label), MAIN);
+        assert_eq!(windows.owner(MAIN), MAIN);
+        assert_eq!(windows.len(), 1, "an editor window is no project window");
+        // Its tabs come once: a reload of its page does not open them again.
+        assert_eq!(windows.take_editor(&label).map(|e| e.tabs), Some(vec![tab]));
+        assert_eq!(windows.take_editor(&label).map(|e| e.tabs), Some(vec![]));
+    }
+
+    #[test]
+    fn closing_owner_closes_editor_windows() {
+        let windows = Windows::default();
+        windows.insert(
+            MAIN,
+            AppCore::unconfigured(),
+            None,
+            WindowOrigin::CommandLine,
+        );
+        let other = windows.next_label();
+        windows.insert(
+            &other,
+            AppCore::unconfigured(),
+            None,
+            WindowOrigin::NewWindow,
+        );
+        let first = windows.add_editor(MAIN, vec![], None);
+        let second = windows.add_editor(MAIN, vec![], None);
+        let foreign = windows.add_editor(&other, vec![], None);
+        assert_eq!(windows.editors_of(MAIN), vec![first.clone(), second]);
+        assert_eq!(windows.editors_of(&other), vec![foreign]);
+        assert!(windows.remove(MAIN).is_some());
+        assert!(windows.core(&first).is_none());
+        assert!(windows.remove_editor(&first).is_some());
+        assert!(windows.remove_editor(&first).is_none(), "closed once");
+    }
+
+    /// The projects of the project windows, `main` first, then as the windows opened.
+    #[test]
+    fn projects_of_the_windows_in_order() {
+        let windows = Windows::default();
+        for label in ["project-10", MAIN, "project-2"] {
+            windows.insert(
+                label,
+                AppCore::unconfigured(),
+                None,
+                WindowOrigin::CommandLine,
+            );
+            let reserved = windows.reserve(label, Utf8Path::new(&format!("/p/{label}")), None);
+            assert_eq!(reserved, Ok(()));
+            windows.opened(label);
+        }
+        windows.insert(
+            "project-3",
+            AppCore::unconfigured(),
+            None,
+            WindowOrigin::Welcome,
+        );
+        let projects = |except| {
+            windows
+                .projects(except)
+                .into_iter()
+                .map(|p| p.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(projects(""), ["/p/main", "/p/project-2", "/p/project-10"]);
+        assert_eq!(projects("project-2"), ["/p/main", "/p/project-10"]);
+        assert_eq!(
+            windows.labels(),
+            [MAIN, "project-2", "project-3", "project-10"]
+        );
+    }
+
+    #[test]
+    fn same_project_focuses_existing_window() {
+        let windows = Windows::default();
+        windows.insert(
+            MAIN,
+            AppCore::unconfigured(),
+            None,
+            WindowOrigin::CommandLine,
+        );
+        let second = windows.next_label();
+        assert!(second.starts_with(PREFIX));
+        windows.insert(
+            &second,
+            AppCore::unconfigured(),
+            Some("/p".to_owned()),
+            WindowOrigin::NewWindow,
+        );
+        assert_eq!(windows.len(), 2);
+        assert_eq!(windows.origin(&second), Some(WindowOrigin::NewWindow));
+        let p = Utf8Path::new("/p");
+        windows
+            .reserve(MAIN, p, Some(p.to_owned()))
+            .unwrap_or_else(|e| panic!("{e}"));
+        // While the main window opens it, the second window may not open it too: the main window comes forward.
+        assert_eq!(windows.reserve(&second, p, None), Err(MAIN.to_owned()));
+        windows.opened(MAIN);
+        assert_eq!(windows.reserve(&second, p, None), Err(MAIN.to_owned()));
+        assert_eq!(windows.showing(p, &second), Some(MAIN.to_owned()));
+        assert_eq!(
+            windows.showing(p, MAIN),
+            None,
+            "a window may open its own project again"
+        );
+        assert_eq!(windows.showing(Utf8Path::new("/q"), &second), None);
+        assert_eq!(windows.folder(MAIN), Some(p.to_owned()));
+        // Closed in the main window, the project can open in the second one.
+        windows.release(MAIN);
+        assert_eq!(windows.folder(MAIN), None);
+        windows
+            .reserve(&second, p, None)
+            .unwrap_or_else(|e| panic!("{e}"));
+        windows.opened(&second);
+        assert_eq!(windows.showing(p, MAIN), Some(second.clone()));
+        assert_eq!(windows.startup(&second), Some("/p".to_owned()));
+        assert!(windows.remove(&second).is_some());
+        assert_eq!(windows.showing(p, MAIN), None);
+    }
+
+    /// A project the core did not open leaves the window as it was: the project before stays its project unless the
+    /// core closed it.
+    #[test]
+    fn failed_opening_keeps_the_project_before() {
+        let windows = Windows::default();
+        windows.insert(
+            MAIN,
+            AppCore::unconfigured(),
+            None,
+            WindowOrigin::CommandLine,
+        );
+        let (a, b) = (Utf8Path::new("/a"), Utf8Path::new("/b"));
+        windows
+            .reserve(MAIN, a, Some(a.to_owned()))
+            .unwrap_or_else(|e| panic!("{e}"));
+        windows.opened(MAIN);
+        windows
+            .reserve(MAIN, b, None)
+            .unwrap_or_else(|e| panic!("{e}"));
+        // Refused (already open, unsaved changes): A stays, B is free.
+        windows.not_opened(MAIN, false);
+        assert_eq!(windows.projects(""), [a.to_owned()]);
+        assert_eq!(windows.folder(MAIN), Some(a.to_owned()));
+        assert_eq!(windows.showing(b, ""), None);
+        // Failed after closing A: neither.
+        windows
+            .reserve(MAIN, b, None)
+            .unwrap_or_else(|e| panic!("{e}"));
+        windows.not_opened(MAIN, true);
+        assert!(windows.projects("").is_empty());
+        assert_eq!(windows.showing(a, ""), None);
+        assert_eq!(windows.showing(b, ""), None);
+    }
+
+    #[test]
+    fn unsaved_text_of_a_project_counts_its_editor_windows() {
+        let windows = Windows::default();
+        windows.insert(
+            MAIN,
+            AppCore::unconfigured(),
+            None,
+            WindowOrigin::CommandLine,
+        );
+        let other = windows.next_label();
+        windows.insert(
+            &other,
+            AppCore::unconfigured(),
+            None,
+            WindowOrigin::NewWindow,
+        );
+        let editor = windows.add_editor(MAIN, Vec::new(), None);
+        assert!(!windows.project_has_unsaved_text(MAIN));
+        windows.set_unsaved_texts(&editor, vec!["a.md".to_owned()]);
+        assert!(windows.project_has_unsaved_text(MAIN));
+        assert!(!windows.project_has_unsaved_text(&other));
+        assert_eq!(windows.unsaved_texts(&editor), ["a.md"]);
+        windows.set_unsaved_texts(&editor, Vec::new());
+        assert!(!windows.project_has_unsaved_text(MAIN));
+    }
+
+    #[test]
+    fn unsaved_text_gets_a_new_mark_each_time_it_becomes_unsaved() {
+        let windows = Windows::default();
+        windows.set_unsaved_texts("w", vec!["a.md".to_owned()]);
+        let [(_, first)] = windows.unsaved_text_marks("w")[..] else {
+            panic!("one file")
+        };
+        // Still unsaved, with another file: it keeps its mark.
+        windows.set_unsaved_texts("w", vec!["a.md".to_owned(), "b.md".to_owned()]);
+        assert_eq!(
+            windows.unsaved_text_marks("w")[0],
+            ("a.md".to_owned(), first)
+        );
+        // Saved, then changed again: a new mark.
+        windows.set_unsaved_texts("w", vec!["b.md".to_owned()]);
+        windows.set_unsaved_texts("w", vec!["a.md".to_owned(), "b.md".to_owned()]);
+        let marks = windows.unsaved_text_marks("w");
+        assert_ne!(marks[0], ("a.md".to_owned(), first));
+        assert_eq!(marks[0].0, "a.md");
+    }
+}

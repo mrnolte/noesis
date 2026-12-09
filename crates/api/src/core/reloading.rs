@@ -1,0 +1,496 @@
+//! Reading changed files again: reloads, external changes and moved files.
+
+use super::*;
+
+/// Reload attempts diffed on tasks before falling back to the writer's latest snapshot.
+const STALE_TRIES: usize = 3;
+
+impl Core {
+    /// Reloads the project after the files or folders `paths` changed on disk: reads them again
+    /// in the task group „Reload <folder>“, resolves the imports anew and applies the result as one revision without
+    /// an undo step („External Change“), whose `ModelChanged` lists the axioms that changed. Undo steps of
+    /// the documents read again go (`ModelChanged::undo_forgotten`); their source texts are mapped anew as
+    /// tasks. Files whose bytes are as the core knows them change nothing.
+    ///
+    /// Without `options.discard_unsaved`, documents with unsaved changes whose files changed are kept as they are
+    /// and reported ([`ReloadReport::externally_changed`], [`Event::ExternallyChanged`]). The watcher calls
+    /// it for each bundle of changes ([`OpenOptions::watch`](crate::OpenOptions::watch)); call it outside the task
+    /// pools.
+    pub fn reload(
+        &self,
+        paths: &[Utf8PathBuf],
+        options: &ReloadOptions,
+    ) -> Result<ReloadReport, ApiError> {
+        self.reload_with(paths, BTreeSet::new(), options)
+    }
+
+    /// Reloads the documents `docs` from their files like [`reload`](Core::reload); with `discard_unsaved` also when
+    /// their bytes are as the core knows them, which discards their unsaved changes („take the external
+    /// changes and discard mine“).
+    pub fn reload_documents(
+        &self,
+        docs: &[DocId],
+        options: &ReloadOptions,
+    ) -> Result<ReloadReport, ApiError> {
+        let state = self.project()?;
+        let paths = docs
+            .iter()
+            .map(|doc| {
+                state
+                    .documents
+                    .iter()
+                    .find(|info| info.id == *doc)
+                    .map(|info| info.path.clone())
+                    .ok_or(ApiError::UnknownDocument(*doc))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let reread = if options.discard_unsaved {
+            paths.iter().cloned().collect()
+        } else {
+            BTreeSet::new()
+        };
+        self.reload_with(&paths, reread, options)
+    }
+
+    /// Tells the file tree which folders changed.
+    pub(super) fn files_changed(&self, listed: &BTreeSet<Utf8PathBuf>) {
+        if listed.is_empty() {
+            return;
+        }
+        let Ok(state) = self.project() else {
+            return;
+        };
+        let folders = files::changed_folders(&state.root, listed);
+        if !folders.is_empty() {
+            self.inner
+                .events
+                .send(&Event::FilesChanged(FilesChanged { folders }));
+        }
+    }
+
+    /// The documents with unsaved changes whose files changed on disk and were not reloaded.
+    pub fn externally_changed(&self) -> Vec<DocId> {
+        self.session()
+            .externally_changed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .copied()
+            .collect()
+    }
+
+    fn reload_with(
+        &self,
+        paths: &[Utf8PathBuf],
+        reread: BTreeSet<Utf8PathBuf>,
+        options: &ReloadOptions,
+    ) -> Result<ReloadReport, ApiError> {
+        let _one = self
+            .inner
+            .reloading
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let state = self.project()?;
+        let changed: BTreeSet<Utf8PathBuf> = paths
+            .iter()
+            .map(|path| resolver::absolute(path).unwrap_or_else(|_| path.clone()))
+            .collect();
+        let snapshot = self.inner.snapshots.latest();
+        // Files that saving is writing are its own: kept as they are, not reported.
+        let own: BTreeSet<Utf8PathBuf> = self
+            .inner
+            .own_writes
+            .paths()
+            .into_iter()
+            .filter(|path| {
+                !reread.contains(path)
+                    && changed.iter().any(|c| path.starts_with(c))
+                    && fs::read(path)
+                        .is_ok_and(|bytes| self.inner.own_writes.contains(path, &bytes))
+            })
+            .collect();
+        // Documents with unsaved changes whose files changed stay as they are, for the resolver too.
+        let mut kept = BTreeSet::new();
+        if !options.discard_unsaved {
+            for info in &state.documents {
+                let Some(document) = snapshot.document(info.id) else {
+                    continue;
+                };
+                let affected = reread.contains(&info.path)
+                    || changed.iter().any(|path| info.path.starts_with(path));
+                if affected
+                    && !own.contains(&info.path)
+                    && document.dirty()
+                    && !fs::read(&info.path).is_ok_and(|bytes| document.file().matches(&bytes))
+                {
+                    kept.insert(info.id);
+                }
+            }
+        }
+        let keep = state
+            .documents
+            .iter()
+            .filter(|info| kept.contains(&info.id))
+            .map(|info| info.path.clone())
+            .chain(own)
+            .collect();
+        let previous = reload::previous(&state, &snapshot, reread, keep);
+        let name = self.display_name(&state);
+        let group = self
+            .inner
+            .tasks
+            .group(format!("Reload {name}"), TaskKind::Load, true);
+        tasks::pause::point("reload.started");
+        let found = resolver::reload(
+            previous,
+            &changed,
+            &project::resolver_options(&state.options, state.settings_root()),
+            &group,
+        )
+        .map_err(project::open_error)?;
+        let mut plan = reload::Plan::new(&state, found, &snapshot);
+        let mut skipped = kept;
+        // Catalogs and resolver problems can change without changing any OWL component.
+        // Still install the freshly resolved project state in that case.
+        let applied = {
+            let mut tries = 0;
+            loop {
+                if !self.project().is_ok_and(|now| Arc::ptr_eq(&now, &state)) {
+                    group.cancel();
+                    return Err(ApiError::NoProject);
+                }
+                let snapshot = self.inner.snapshots.latest();
+                let unsaved = if options.discard_unsaved {
+                    Unsaved::Discard
+                } else {
+                    Unsaved::Keep
+                };
+                let mut attempt = plan.attempt(unsaved);
+                if !options.discard_unsaved {
+                    // Changed meanwhile: kept too.
+                    let dirty: BTreeSet<DocId> = attempt
+                        .touched()
+                        .filter(|doc| snapshot.document(*doc).is_some_and(|d| d.dirty()))
+                        .collect();
+                    skipped.extend(&dirty);
+                    attempt = attempt.without(&dirty);
+                }
+                let build: Box<dyn FnOnce(&model::Snapshot) -> ExternalChange + Send> =
+                    if tries < STALE_TRIES {
+                        let change = attempt.diffed(&snapshot, &group)?;
+                        Box::new(move |_| change)
+                    } else {
+                        Box::new(move |snapshot| attempt.on(snapshot))
+                    };
+                match self.request(|reply| Request::External { build, reply })? {
+                    Ok(applied) => break Some(applied),
+                    Err(ExternalRejection::Stale(doc)) if tries <= STALE_TRIES => {
+                        tracing::debug!(%doc, tries, "changed while reloading; again");
+                        tries += 1;
+                    }
+                    Err(rejection) => {
+                        group.fail(rejection.to_string());
+                        return Err(ApiError::Reload(rejection.to_string()));
+                    }
+                }
+            }
+        };
+        group.finish();
+        if let Some(applied) = applied {
+            // Changed while the writer applied it: kept as well.
+            skipped.extend(&applied.kept);
+            self.reloaded(&state, &mut plan, &applied)?;
+        }
+        let revision = self.inner.snapshots.latest().revision();
+        if !skipped.is_empty() {
+            state
+                .session
+                .externally_changed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .extend(&skipped);
+            self.inner
+                .events
+                .send(&Event::ExternallyChanged(ExternallyChanged {
+                    revision: revision.into(),
+                    docs: skipped.iter().copied().map(DocIdDto::from).collect(),
+                    deleted: state
+                        .documents
+                        .iter()
+                        .filter(|info| skipped.contains(&info.id) && !info.path.exists())
+                        .map(|info| info.id.into())
+                        .collect(),
+                }));
+        }
+        Ok(ReloadReport {
+            revision: revision.into(),
+            externally_changed: skipped.into_iter().collect(),
+        })
+    }
+
+    /// Takes over what the writer applied of `plan` for the project `state`: the new project state, the source texts
+    /// to map, caches and watched files.
+    pub(super) fn reloaded(
+        &self,
+        state: &Arc<ProjectState>,
+        plan: &mut reload::Plan,
+        applied: &ExternalApplied,
+    ) -> Result<(), ApiError> {
+        let changed = &applied.changed;
+        let snapshot = self.inner.snapshots.latest();
+        // Where moved files were and are, for the settings entries that name them.
+        let moves: Vec<(settings::FileKey, settings::FileKey)> = match state.settings_root() {
+            None => Vec::new(),
+            Some(root) => state
+                .documents
+                .iter()
+                .filter(|info| changed.moved.contains(&info.id))
+                .filter_map(|info| {
+                    let now = snapshot.document(info.id)?.path();
+                    (now != info.path).then(|| {
+                        (
+                            settings::FileKey::of(root, &info.path),
+                            settings::FileKey::of(root, now),
+                        )
+                    })
+                })
+                .collect(),
+        };
+        let mut documents: Vec<DocumentInfo> = state
+            .documents
+            .iter()
+            .filter(|info| !changed.documents_removed.contains(&info.id))
+            .cloned()
+            .collect();
+        for info in &mut documents {
+            if changed.moved.contains(&info.id)
+                && let Some(document) = snapshot.document(info.id)
+            {
+                info.path = document.path().to_owned();
+                if let Some(origin) = plan.moved_origin(info.id) {
+                    info.origin = origin.clone();
+                }
+            }
+        }
+        documents.extend(plan.added_infos(&applied.added));
+        documents.sort_by(|a, b| {
+            let rank = |info: &DocumentInfo| info.origin != project::Origin::Project;
+            (rank(a), &a.path).cmp(&(rank(b), &b.path))
+        });
+        let next = Arc::new(ProjectState {
+            web: Arc::clone(&state.web),
+            closed: Arc::clone(&state.closed),
+            language_findings: Arc::clone(&state.language_findings),
+            session: Arc::clone(&state.session),
+            root: state.root.clone(),
+            documents,
+            problems: std::mem::take(&mut plan.problems),
+            catalogs: std::mem::take(&mut plan.catalogs)
+                .into_iter()
+                .map(|c| (c.path, c.text))
+                .collect(),
+            imports: crate::imports::Resolutions::new(std::mem::take(&mut plan.imports)),
+            options: state.options.clone(),
+            single_file: state.single_file,
+            default_name: state.default_name.clone(),
+            names: Arc::clone(&state.names),
+            languages: Arc::clone(&state.languages),
+            project_languages: Arc::clone(&state.project_languages),
+            new_entities: state.new_entities.clone(),
+        });
+        {
+            let mut project = self
+                .inner
+                .project
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            if !project.as_ref().is_some_and(|now| Arc::ptr_eq(now, state)) {
+                drop(project);
+                // Closed meanwhile: what the reload added goes again.
+                let docs: BTreeSet<DocId> = applied.added.iter().copied().collect();
+                if !docs.is_empty() {
+                    self.request(|reply| Request::Remove {
+                        docs,
+                        label: "Close".to_owned(),
+                        new_history: false,
+                        reply,
+                    })?;
+                }
+                return Err(ApiError::NoProject);
+            }
+            *project = Some(Arc::clone(&next));
+        }
+        let (pending, without) = plan.take_sources(&changed.texts, &applied.kept, &applied.added);
+        self.inner.mapping.forget(&changed.documents_removed);
+        for doc in &without {
+            self.inner.mapping.supersede(*doc);
+        }
+        let touched: BTreeSet<DocId> = changed
+            .documents()
+            .into_iter()
+            .chain(changed.moved.iter().copied())
+            .collect();
+        {
+            let session = &state.session;
+            let mut bases = session.lock_bases();
+            let mut imports = session
+                .import_cache
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            for doc in &touched {
+                bases.remove(doc);
+                imports.remove(doc);
+            }
+        }
+        *state
+            .session
+            .places
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = PlaceCache::default();
+        state.session.derived.clear();
+        state.session.language.clear();
+        state.session.language_details.clear();
+        {
+            let session = &state.session;
+            let mut externally = session
+                .externally_changed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            for doc in &touched {
+                externally.remove(doc);
+            }
+        }
+        if let Some(watcher) = state
+            .session
+            .watcher
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+        {
+            watcher.watch_files(outside(&next));
+        }
+        let requests = Arc::clone(&self.inner.requests);
+        project::map_sources(
+            &self.inner.tasks,
+            &self.inner.task_docs,
+            &snapshot,
+            &self.inner.mapping,
+            pending,
+            self.map_read_only_on_demand(state),
+            || deliver_to_writer(Arc::clone(&requests)),
+        );
+        if !moves.is_empty() {
+            self.follow_moves(&next, &moves);
+        }
+        self.diagnostics_reset();
+        Ok(())
+    }
+
+    /// Writes the settings entries that name the files of `moves` (from, to) to name their new places: one step on
+    /// both settings files, all or nothing, without an undo step; [`Event::EntriesFollowed`] tells the UI, with
+    /// the token that takes it back. Planned against the files as they are now, so entries a checkout brought
+    /// along already change nothing. If writing fails, the entries stay and the event says why.
+    fn follow_moves(&self, state: &ProjectState, moves: &[(settings::FileKey, settings::FileKey)]) {
+        let moved: Vec<crate::event::MovedFile> = moves
+            .iter()
+            .map(|(from, to)| crate::event::MovedFile {
+                from: from.to_string(),
+                to: to.to_string(),
+            })
+            .collect();
+        let tell = |token: Option<u64>, error: Option<String>| {
+            self.inner
+                .events
+                .send(&Event::EntriesFollowed(crate::event::EntriesFollowed {
+                    token,
+                    moves: moved.clone(),
+                    error,
+                }));
+        };
+        let Some(root) = state.settings_root() else {
+            return;
+        };
+        let planned = match settings::with_file_moved(root, moves) {
+            Ok(planned) if planned.is_empty() => return,
+            Ok(planned) => planned,
+            Err(err) => {
+                tracing::warn!(%err, "the settings cannot follow moved files");
+                return tell(None, Some(err.to_string()));
+            }
+        };
+        let mut changes = Vec::new();
+        for (file, after) in [
+            (settings::PROJECT_SETTINGS, planned.settings),
+            (settings::SUPPRESSIONS, planned.suppressions),
+        ] {
+            let Some(after) = after else { continue };
+            let path = state.root.join(file);
+            match crate::fileops::capture(&path) {
+                Ok(before) => changes.push(crate::fileops::Change {
+                    path,
+                    before,
+                    after: Some(crate::fileops::Node::File(after)),
+                }),
+                Err(err) => {
+                    tracing::warn!(%err, "the settings cannot follow moved files");
+                    return tell(None, Some(err.to_string()));
+                }
+            }
+        }
+        let mut step = crate::fileops::FileStep {
+            label: "Settings Follow Moved Files".to_owned(),
+            changes,
+        };
+        let paths = match step.apply(false, None) {
+            Ok(paths) => paths,
+            Err(err) => {
+                tracing::warn!(%err, "the settings cannot follow moved files");
+                return tell(None, Some(err.to_string()));
+            }
+        };
+        let token = {
+            let mut followed = state
+                .session
+                .followed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            followed.0 += 1;
+            let token = followed.0;
+            followed.1.insert(token, step);
+            token
+        };
+        self.settings_written(state, &paths);
+        tell(Some(token), None);
+    }
+
+    /// The settings files `paths` were written by the core itself: the language values follow the targets, the
+    /// file tree its files. Called inside a reload, so it never reloads.
+    fn settings_written(&self, state: &ProjectState, paths: &[Utf8PathBuf]) {
+        state.session.language.clear();
+        state.session.language_details.clear();
+        self.files_changed(&paths.iter().cloned().collect());
+    }
+
+    /// Takes back the settings entries that followed moved files ([`Event::EntriesFollowed`]): the settings files
+    /// get the bytes they had before. A file changed since is not overwritten ([`ApiError::Conflict`]); the
+    /// change can then not be taken back.
+    pub fn undo_followed(&self, token: u64) -> Result<(), ApiError> {
+        let state = self.project()?;
+        let mut followed = state
+            .session
+            .followed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let step = followed
+            .1
+            .get_mut(&token)
+            .ok_or_else(|| ApiError::Invalid("The change of the settings is gone".to_owned()))?;
+        // A failed attempt keeps the step: the user may try again once the cause is gone.
+        let paths = step.apply(true, None)?;
+        followed.1.remove(&token);
+        drop(followed);
+        self.settings_written(&state, &paths);
+        self.diagnostics_reset();
+        Ok(())
+    }
+}

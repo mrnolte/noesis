@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 5c042a143c99093bfa0cf2bd42ed313190ef495291d43f00b49c4bee1fb4b308 # shrinks to file = ("edge-cases/ttl/blank-node-lists.ttl", Turtle), edits = [Edit { at: 1625792079, delete: 0, insert: "." }, Edit { at: 10861795163581620883, delete: 6, insert: "inverse (:p)" }, Edit { at: 1173497014641120914, delete: 5, insert: "@prefix ex: <http://e/> .\n" }, Edit { at: 2934349196509321874, delete: 10, insert: "." }]

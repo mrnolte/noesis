@@ -1,0 +1,10 @@
+# Edge case (expect: parse-error): an axiom with a missing closing parenthesis and an unknown keyword.
+Prefix(:=<http://example.org/noesis/edge-cases/ofn/broken#>)
+
+Ontology(<http://example.org/noesis/edge-cases/ofn/broken>
+Declaration(Class(:Intact1))
+Declaration(Class(:Intact2))
+SubClassOf(:Intact1 ObjectSomeValuesFrom(:p :Intact2)
+SubClassOff(:Intact2 :Intact1)
+Declaration(Class(:Intact3))
+)

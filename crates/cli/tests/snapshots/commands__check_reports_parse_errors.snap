@@ -1,0 +1,985 @@
+---
+source: crates/cli/tests/commands.rs
+expression: run.stdout
+---
+ofn/all-constructs.ofn
+  10:1    Error       import.unresolved              The import <http://example.org/noesis/edge-cases/ofn/imported> does not resolve
+                                                    Offline, and the cache has no copy.
+  10:10   WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  15:19   Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ofn/all-constructs#A> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  15:19   Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/ofn/all-constructs#A> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  15:19   WeakWarning modeling.equivalent-classes-missing <http://example.org/noesis/edge-cases/ofn/all-constructs#A>, <http://example.org/noesis/edge-cases/ofn/comments#A>, <http://example.org/noesis/edge-cases/omn/comments#A>, <http://example.org/noesis/edge-cases/owx/comments#A>, <http://example.org/noesis/edge-cases/rdf/comments#A>, <http://example.org/noesis/edge-cases/ttl/comments#A>, <http://example.org/noesis/edge-cases/ttl/prefixes/first#A> and <http://example.org/noesis/edge-cases/ttl/prefixes/second#A> have the same name or label, but are not declared equivalent
+                                                    Classes meant alike in different namespaces but not declared equivalent split the data: a query over one misses the individuals of the other. OOPS! P30.
+                                                    also at ofn/comments.ofn 13:19
+                                                    also at omn/comments.omn 16:8
+                                                    also at owx/comments.owx -
+                                                    also at rdf/comments.rdf 29:6
+                                                    also at ttl/comments.ttl 27:4
+                                                    also at ttl/prefixes.ttl 15:6
+                                                    also at ttl/prefixes.ttl 20:6
+  16:19   Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ofn/all-constructs#B> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  16:19   Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/ofn/all-constructs#B> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  16:19   WeakWarning modeling.equivalent-classes-missing <http://example.org/noesis/edge-cases/ofn/all-constructs#B>, <http://example.org/noesis/edge-cases/ofn/comments#B>, <http://example.org/noesis/edge-cases/omn/comments#B>, <http://example.org/noesis/edge-cases/owx/comments#B>, <http://example.org/noesis/edge-cases/rdf/comments#B>, <http://example.org/noesis/edge-cases/ttl/comments#B> and <http://example.org/noesis/edge-cases/ttl/other/B> have the same name or label, but are not declared equivalent
+                                                    Classes meant alike in different namespaces but not declared equivalent split the data: a query over one misses the individuals of the other. OOPS! P30.
+                                                    also at ofn/comments.ofn 14:19
+                                                    also at omn/comments.omn 24:8
+                                                    also at owx/comments.owx -
+                                                    also at rdf/comments.rdf 35:6
+                                                    also at ttl/comments.ttl 34:4
+                                                    also at ttl/prefixes.ttl 26:5
+  17:19   Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ofn/all-constructs#C> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  17:19   Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/ofn/all-constructs#C> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  17:19   WeakWarning modeling.equivalent-classes-missing <http://example.org/noesis/edge-cases/ofn/all-constructs#C>, <http://example.org/noesis/edge-cases/omn/comments#C> and <http://example.org/noesis/edge-cases/ttl/comments#C> have the same name or label, but are not declared equivalent
+                                                    Classes meant alike in different namespaces but not declared equivalent split the data: a query over one misses the individuals of the other. OOPS! P30.
+                                                    also at omn/comments.omn 27:8
+                                                    also at ttl/comments.ttl 42:4
+  18:19   Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ofn/all-constructs#D> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  18:19   Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/ofn/all-constructs#D> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  19:28   Info        annotation.missing-comment     The object property <http://example.org/noesis/edge-cases/ofn/all-constructs#p> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  19:28   Info        annotation.missing-label       The object property <http://example.org/noesis/edge-cases/ofn/all-constructs#p> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  20:28   Info        annotation.missing-comment     The object property <http://example.org/noesis/edge-cases/ofn/all-constructs#q> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  20:28   Info        annotation.missing-label       The object property <http://example.org/noesis/edge-cases/ofn/all-constructs#q> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  20:28   WeakWarning modeling.missing-domain-range  The object property <http://example.org/noesis/edge-cases/ofn/all-constructs#q> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  21:28   Info        annotation.missing-comment     The object property <http://example.org/noesis/edge-cases/ofn/all-constructs#r> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  21:28   Info        annotation.missing-label       The object property <http://example.org/noesis/edge-cases/ofn/all-constructs#r> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  21:28   WeakWarning modeling.missing-domain-range  The object property <http://example.org/noesis/edge-cases/ofn/all-constructs#r> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  21:28   Info        modeling.missing-inverse       The object property <http://example.org/noesis/edge-cases/ofn/all-constructs#r> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  22:26   Info        annotation.missing-comment     The data property <http://example.org/noesis/edge-cases/ofn/all-constructs#d> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  22:26   Info        annotation.missing-label       The data property <http://example.org/noesis/edge-cases/ofn/all-constructs#d> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  23:26   Info        annotation.missing-comment     The data property <http://example.org/noesis/edge-cases/ofn/all-constructs#e> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  23:26   Info        annotation.missing-label       The data property <http://example.org/noesis/edge-cases/ofn/all-constructs#e> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  23:26   WeakWarning modeling.missing-domain-range  The data property <http://example.org/noesis/edge-cases/ofn/all-constructs#e> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  40:1    Warning     owl.profile-violation          Uses the non-simple property <http://example.org/noesis/edge-cases/ofn/all-constructs#p> in a self restriction, outside OWL 2 DL
+                                                    DL reasoners accept only OWL 2 DL; outside it most tools read the ontology as OWL 2 Full.
+  41:1    Warning     owl.profile-violation          Uses the non-simple property <http://example.org/noesis/edge-cases/ofn/all-constructs#p> in a cardinality restriction, outside OWL 2 DL
+                                                    DL reasoners accept only OWL 2 DL; outside it most tools read the ontology as OWL 2 Full.
+  42:1    Warning     owl.profile-violation          Uses the non-simple property <http://example.org/noesis/edge-cases/ofn/all-constructs#p> in a cardinality restriction, outside OWL 2 DL
+                                                    DL reasoners accept only OWL 2 DL; outside it most tools read the ontology as OWL 2 Full.
+  43:1    Warning     owl.profile-violation          Uses the non-simple property <http://example.org/noesis/edge-cases/ofn/all-constructs#p> in a cardinality restriction, outside OWL 2 DL
+                                                    DL reasoners accept only OWL 2 DL; outside it most tools read the ontology as OWL 2 Full.
+  51:1    Info        modeling.synonym-classes       <http://example.org/noesis/edge-cases/ofn/all-constructs#C> and <http://example.org/noesis/edge-cases/ofn/all-constructs#D> are equivalent: synonyms of one concept?
+                                                    Equivalent classes in one namespace usually repeat one concept under two names; the duplicate confuses users and invites diverging annotations. A synonym is better a second label of one class. OOPS! P02.
+  54:1    Info        modeling.synonym-classes       <http://example.org/noesis/edge-cases/ofn/all-constructs#A>, <http://example.org/noesis/edge-cases/ofn/all-constructs#B> and <http://example.org/noesis/edge-cases/ofn/all-constructs#C> are equivalent: synonyms of one concept?
+                                                    Equivalent classes in one namespace usually repeat one concept under two names; the duplicate confuses users and invites diverging annotations. A synonym is better a second label of one class. OOPS! P02.
+  84:1    Warning     owl.profile-violation          Makes a non-simple property disjoint, outside OWL 2 DL
+                                                    DL reasoners accept only OWL 2 DL; outside it most tools read the ontology as OWL 2 Full.
+  85:28   WeakWarning modeling.inverse-of-symmetric  <http://example.org/noesis/edge-cases/ofn/all-constructs#q> and <http://example.org/noesis/edge-cases/ofn/all-constructs#p> are inverse, but the first is symmetric
+                                                    A symmetric property is its own inverse, so a declared inverse becomes equivalent to it, which is rarely meant. OOPS! P26.
+  88:1    Warning     owl.profile-violation          Makes a non-simple property functional, outside OWL 2 DL
+                                                    DL reasoners accept only OWL 2 DL; outside it most tools read the ontology as OWL 2 Full.
+  89:1    Warning     owl.profile-violation          Makes a non-simple property inverse functional, outside OWL 2 DL
+                                                    DL reasoners accept only OWL 2 DL; outside it most tools read the ontology as OWL 2 Full.
+  91:1    Warning     owl.profile-violation          Makes a non-simple property irreflexive, outside OWL 2 DL
+                                                    DL reasoners accept only OWL 2 DL; outside it most tools read the ontology as OWL 2 Full.
+  93:1    Warning     owl.profile-violation          Makes a non-simple property asymmetric, outside OWL 2 DL
+                                                    DL reasoners accept only OWL 2 DL; outside it most tools read the ontology as OWL 2 Full.
+ofn/axiom-annotations.ofn
+  9:10    WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  13:19   Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ofn/axiom-annotations#Asset> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  13:19   Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/ofn/axiom-annotations#Asset> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  13:19   WeakWarning modeling.equivalent-classes-missing <http://example.org/noesis/edge-cases/ofn/axiom-annotations#Asset>, <http://example.org/noesis/edge-cases/ofn/bom-crlf#Asset>, <http://example.org/noesis/edge-cases/omn/annotations#Asset>, <http://example.org/noesis/edge-cases/omn/crlf#Asset>, <http://example.org/noesis/edge-cases/owx/axiom-annotations#Asset>, <http://example.org/noesis/edge-cases/rdf/axiom-annotations#Asset>, <http://example.org/noesis/edge-cases/rdf/bom-crlf#Asset>, <http://example.org/noesis/edge-cases/ttl/axiom-annotations#Asset>, <http://example.org/noesis/edge-cases/ttl/bom#Asset> and <http://example.org/noesis/edge-cases/ttl/crlf#Asset> have the same name or label, but are not declared equivalent
+                                                    Classes meant alike in different namespaces but not declared equivalent split the data: a query over one misses the individuals of the other. OOPS! P30.
+                                                    also at ofn/bom-crlf.ofn 7:19
+                                                    also at omn/annotations.omn 31:8
+                                                    also at omn/crlf.omn 15:8
+                                                    also at owx/axiom-annotations.owx -
+                                                    also at rdf/axiom-annotations.rdf 15:6
+                                                    also at rdf/bom-crlf.rdf 9:6
+                                                    also at ttl/axiom-annotations.ttl 64:8
+                                                    also at ttl/bom.ttl 15:8
+                                                    also at ttl/crlf.ttl 15:8
+  14:19   Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ofn/axiom-annotations#Machine> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  14:19   WeakWarning modeling.equivalent-classes-missing <http://example.org/noesis/edge-cases/ofn/axiom-annotations#Machine>, <http://example.org/noesis/edge-cases/ofn/bom-crlf#Machine>, <http://example.org/noesis/edge-cases/omn/annotations#Machine>, <http://example.org/noesis/edge-cases/omn/crlf#Machine>, <http://example.org/noesis/edge-cases/owx/axiom-annotations#Machine>, <http://example.org/noesis/edge-cases/rdf/axiom-annotations#Machine>, <http://example.org/noesis/edge-cases/rdf/bom-crlf#Machine>, <http://example.org/noesis/edge-cases/ttl/axiom-annotations#Machine>, <http://example.org/noesis/edge-cases/ttl/bom#Machine> and <http://example.org/noesis/edge-cases/ttl/crlf#Machine> have the same name or label, but are not declared equivalent
+                                                    Classes meant alike in different namespaces but not declared equivalent split the data: a query over one misses the individuals of the other. OOPS! P30.
+                                                    also at ofn/bom-crlf.ofn 6:19
+                                                    also at omn/annotations.omn 35:8
+                                                    also at omn/crlf.omn 7:8
+                                                    also at owx/axiom-annotations.owx -
+                                                    also at rdf/axiom-annotations.rdf 19:6
+                                                    also at rdf/bom-crlf.rdf 10:6
+                                                    also at ttl/axiom-annotations.ttl 28:10
+                                                    also at ttl/bom.ttl 9:10
+                                                    also at ttl/crlf.ttl 9:10
+  15:19   Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ofn/axiom-annotations#Sensor> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  15:19   Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/ofn/axiom-annotations#Sensor> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  15:19   WeakWarning modeling.equivalent-classes-missing <http://example.org/noesis/edge-cases/ofn/axiom-annotations#Sensor>, <http://example.org/noesis/edge-cases/omn/annotations#Sensor>, <http://example.org/noesis/edge-cases/owx/axiom-annotations#Sensor>, <http://example.org/noesis/edge-cases/rdf/axiom-annotations#Sensor>, <http://example.org/noesis/edge-cases/ttl/axiom-annotations#Sensor> and <http://example.org/noesis/edge-cases/ttl/blank-node-lists#Sensor> have the same name or label, but are not declared equivalent
+                                                    Classes meant alike in different namespaces but not declared equivalent split the data: a query over one misses the individuals of the other. OOPS! P30.
+                                                    also at omn/annotations.omn 33:8
+                                                    also at owx/axiom-annotations.owx -
+                                                    also at rdf/axiom-annotations.rdf 16:6
+                                                    also at ttl/axiom-annotations.ttl 68:9
+                                                    also at ttl/blank-node-lists.ttl 21:9
+  16:19   Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ofn/axiom-annotations#MonitoredAsset> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  16:19   Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/ofn/axiom-annotations#MonitoredAsset> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  16:19   WeakWarning modeling.equivalent-classes-missing <http://example.org/noesis/edge-cases/ofn/axiom-annotations#MonitoredAsset>, <http://example.org/noesis/edge-cases/owx/axiom-annotations#MonitoredAsset>, <http://example.org/noesis/edge-cases/rdf/axiom-annotations#MonitoredAsset> and <http://example.org/noesis/edge-cases/ttl/axiom-annotations#MonitoredAsset> have the same name or label, but are not declared equivalent
+                                                    Classes meant alike in different namespaces but not declared equivalent split the data: a query over one misses the individuals of the other. OOPS! P30.
+                                                    also at owx/axiom-annotations.owx -
+                                                    also at rdf/axiom-annotations.rdf 17:6
+                                                    also at ttl/axiom-annotations.ttl 69:17
+  17:28   Info        annotation.missing-comment     The object property <http://example.org/noesis/edge-cases/ofn/axiom-annotations#hasPart> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  17:28   Info        annotation.missing-label       The object property <http://example.org/noesis/edge-cases/ofn/axiom-annotations#hasPart> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  17:28   WeakWarning modeling.equivalent-properties-missing <http://example.org/noesis/edge-cases/ofn/axiom-annotations#hasPart>, <http://example.org/noesis/edge-cases/omn/broken-frame#hasPart>, <http://example.org/noesis/edge-cases/omn/expressions#hasPart>, <http://example.org/noesis/edge-cases/owx/axiom-annotations#hasPart>, <http://example.org/noesis/edge-cases/rdf/axiom-annotations#hasPart>, <http://example.org/noesis/edge-cases/rdf/blank-node-lists#hasPart>, <http://example.org/noesis/edge-cases/ttl/axiom-annotations#hasPart> and <http://example.org/noesis/edge-cases/ttl/blank-node-lists#hasPart> have the same name or label, but are not declared equivalent
+                                                    Two properties meant alike but not declared equivalent split the data: a query over one misses what was said with the other. OOPS! P12.
+                                                    also at omn/broken-frame.omn 8:17
+                                                    also at omn/expressions.omn 15:17
+                                                    also at owx/axiom-annotations.owx -
+                                                    also at rdf/axiom-annotations.rdf 14:6
+                                                    also at rdf/blank-node-lists.rdf 12:6
+                                                    also at ttl/axiom-annotations.ttl 26:10
+                                                    also at ttl/blank-node-lists.ttl 11:10
+  17:28   WeakWarning modeling.missing-domain-range  The object property <http://example.org/noesis/edge-cases/ofn/axiom-annotations#hasPart> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  17:28   Info        modeling.missing-inverse       The object property <http://example.org/noesis/edge-cases/ofn/axiom-annotations#hasPart> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+ofn/bom-crlf.ofn
+  5:10    WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  5:10    WeakWarning modeling.missing-disjointness  The ontology has no disjointness axioms
+                                                    Without disjointness the reasoner cannot notice an individual or class placed in categories that exclude each other, so many modeling errors stay hidden. OOPS! P10.
+  6:19    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ofn/bom-crlf#Machine> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  7:19    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ofn/bom-crlf#Asset> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  7:19    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/ofn/bom-crlf#Asset> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+ofn/broken.ofn
+  4:10    WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  4:10    WeakWarning modeling.missing-disjointness  The ontology has no disjointness axioms
+                                                    Without disjointness the reasoner cannot notice an individual or class placed in categories that exclude each other, so many modeling errors stay hidden. OOPS! P10.
+  5:19    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ofn/broken#Intact1> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  5:19    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/ofn/broken#Intact1> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  5:19    WeakWarning modeling.equivalent-classes-missing <http://example.org/noesis/edge-cases/ofn/broken#Intact1>, <http://example.org/noesis/edge-cases/omn/broken-frame#Intact1> and <http://example.org/noesis/edge-cases/ttl/broken-blocks#Intact1> have the same name or label, but are not declared equivalent
+                                                    Classes meant alike in different namespaces but not declared equivalent split the data: a query over one misses the individuals of the other. OOPS! P30.
+                                                    also at omn/broken-frame.omn 10:8
+                                                    also at ttl/broken-blocks.ttl 10:10
+  5:19    Info        modeling.unconnected           The class <http://example.org/noesis/edge-cases/ofn/broken#Intact1> is not connected to anything
+                                                    An element nothing relates to adds nothing a reasoner can use and is easily overlooked; often it was left over or forgotten. OOPS! P04.
+  6:19    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ofn/broken#Intact2> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  6:19    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/ofn/broken#Intact2> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  6:19    WeakWarning modeling.equivalent-classes-missing <http://example.org/noesis/edge-cases/ofn/broken#Intact2>, <http://example.org/noesis/edge-cases/omn/broken-frame#Intact2> and <http://example.org/noesis/edge-cases/ttl/broken-blocks#Intact2> have the same name or label, but are not declared equivalent
+                                                    Classes meant alike in different namespaces but not declared equivalent split the data: a query over one misses the individuals of the other. OOPS! P30.
+                                                    also at omn/broken-frame.omn 17:8
+                                                    also at ttl/broken-blocks.ttl 17:10
+  6:19    Info        modeling.unconnected           The class <http://example.org/noesis/edge-cases/ofn/broken#Intact2> is not connected to anything
+                                                    An element nothing relates to adds nothing a reasoner can use and is easily overlooked; often it was left over or forgotten. OOPS! P04.
+  8:1     Error       syntax.parse-error             Syntax error: the text cannot be parsed here
+                                                    Only the block from line 8 is left out; the rest of the document is loaded.
+  9:19    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ofn/broken#Intact3> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  9:19    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/ofn/broken#Intact3> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  9:19    WeakWarning modeling.equivalent-classes-missing <http://example.org/noesis/edge-cases/ofn/broken#Intact3>, <http://example.org/noesis/edge-cases/omn/broken-frame#Intact3> and <http://example.org/noesis/edge-cases/ttl/broken-blocks#Intact3> have the same name or label, but are not declared equivalent
+                                                    Classes meant alike in different namespaces but not declared equivalent split the data: a query over one misses the individuals of the other. OOPS! P30.
+                                                    also at omn/broken-frame.omn 26:8
+                                                    also at ttl/broken-blocks.ttl 24:10
+  9:19    Info        modeling.unconnected           The class <http://example.org/noesis/edge-cases/ofn/broken#Intact3> is not connected to anything
+                                                    An element nothing relates to adds nothing a reasoner can use and is easily overlooked; often it was left over or forgotten. OOPS! P04.
+ofn/comments.ofn
+  8:10    WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  8:10    WeakWarning modeling.missing-disjointness  The ontology has no disjointness axioms
+                                                    Without disjointness the reasoner cannot notice an individual or class placed in categories that exclude each other, so many modeling errors stay hidden. OOPS! P10.
+  13:19   Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ofn/comments#A> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  14:19   Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ofn/comments#B> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  14:19   Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/ofn/comments#B> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  15:28   Info        annotation.missing-comment     The object property <http://example.org/noesis/edge-cases/ofn/comments#relatedTo> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  15:28   Info        annotation.missing-label       The object property <http://example.org/noesis/edge-cases/ofn/comments#relatedTo> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  15:28   WeakWarning modeling.equivalent-properties-missing <http://example.org/noesis/edge-cases/ofn/comments#relatedTo>, <http://example.org/noesis/edge-cases/omn/comments#relatedTo> and <http://example.org/noesis/edge-cases/ttl/comments#relatedTo> have the same name or label, but are not declared equivalent
+                                                    Two properties meant alike but not declared equivalent split the data: a query over one misses what was said with the other. OOPS! P12.
+                                                    also at omn/comments.omn 14:17
+                                                    also at ttl/comments.ttl 19:12
+  15:28   WeakWarning modeling.missing-domain-range  The object property <http://example.org/noesis/edge-cases/ofn/comments#relatedTo> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  15:28   Info        modeling.missing-inverse       The object property <http://example.org/noesis/edge-cases/ofn/comments#relatedTo> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  23:36   WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#label>
+                                                    Labels, comments and definitions are text in a language.
+ofn/unicode.ofn
+  6:10    WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  6:10    WeakWarning modeling.missing-disjointness  The ontology has no disjointness axioms
+                                                    Without disjointness the reasoner cannot notice an individual or class placed in categories that exclude each other, so many modeling errors stay hidden. OOPS! P10.
+  7:19    WeakWarning modeling.equivalent-classes-missing <http://example.org/noesis/edge-cases/ofn/unicode#Straße>, <http://example.org/noesis/edge-cases/omn/unicode#Straße>, <http://example.org/noesis/edge-cases/owx/unicode#Straße>, <http://example.org/noesis/edge-cases/rdf/unicode#Straße> and <http://example.org/noesis/edge-cases/ttl/unicode#Straße> have the same name or label, but are not declared equivalent
+                                                    Classes meant alike in different namespaces but not declared equivalent split the data: a query over one misses the individuals of the other. OOPS! P30.
+                                                    also at omn/unicode.omn 9:8
+                                                    also at owx/unicode.owx -
+                                                    also at rdf/unicode.rdf 11:6
+                                                    also at ttl/unicode.ttl 11:9
+  7:19    Info        modeling.unconnected           The class <http://example.org/noesis/edge-cases/ofn/unicode#Straße> is not connected to anything
+                                                    An element nothing relates to adds nothing a reasoner can use and is easily overlooked; often it was left over or forgotten. OOPS! P04.
+  8:19    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ofn/unicode#Größe> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  8:19    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/ofn/unicode#Größe> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  8:19    WeakWarning modeling.equivalent-classes-missing <http://example.org/noesis/edge-cases/ofn/unicode#Größe>, <http://example.org/noesis/edge-cases/omn/unicode#Größe>, <http://example.org/noesis/edge-cases/owx/unicode#Größe>, <http://example.org/noesis/edge-cases/rdf/unicode#Größe> and <http://example.org/noesis/edge-cases/ttl/unicode#Größe> have the same name or label, but are not declared equivalent
+                                                    Classes meant alike in different namespaces but not declared equivalent split the data: a query over one misses the individuals of the other. OOPS! P30.
+                                                    also at omn/unicode.omn 18:8
+                                                    also at owx/unicode.owx -
+                                                    also at rdf/unicode.rdf 18:6
+                                                    also at ttl/unicode.ttl 22:58
+  9:19    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/ofn/unicode/größe#Maß> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  9:19    WeakWarning modeling.equivalent-classes-missing <http://example.org/noesis/edge-cases/ofn/unicode/größe#Maß>, <http://example.org/noesis/edge-cases/omn/unicode/größe#Maß> and <http://example.org/noesis/edge-cases/ttl/unicode/größe#Maß> have the same name or label, but are not declared equivalent
+                                                    Classes meant alike in different namespaces but not declared equivalent split the data: a query over one misses the individuals of the other. OOPS! P30.
+                                                    also at omn/unicode.omn 24:8
+                                                    also at ttl/unicode.ttl 27:11
+omn/annotations.omn
+  9:11    WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  21:17   Info        annotation.missing-comment     The object property <http://example.org/noesis/edge-cases/omn/annotations#hasComponent> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  21:17   WeakWarning modeling.missing-domain-range  The object property <http://example.org/noesis/edge-cases/omn/annotations#hasComponent> has no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  21:17   Info        modeling.missing-inverse       The object property <http://example.org/noesis/edge-cases/omn/annotations#hasComponent> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  31:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/omn/annotations#Asset> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  31:8    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/omn/annotations#Asset> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  33:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/omn/annotations#Sensor> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  33:8    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/omn/annotations#Sensor> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  35:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/omn/annotations#Machine> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  49:13   Info        modeling.naming-convention     <http://example.org/noesis/edge-cases/omn/annotations#mill_03> is not named in CamelCase like the others
+                                                    Mixed conventions make names hard to guess and to read, and lead to near-duplicate entities. OOPS! P22.
+  57:13   Info        modeling.naming-convention     <http://example.org/noesis/edge-cases/omn/annotations#sensor_44> is not named in CamelCase like the others
+                                                    Mixed conventions make names hard to guess and to read, and lead to near-duplicate entities. OOPS! P22.
+omn/broken-frame.omn
+  6:11    WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  6:11    WeakWarning modeling.missing-disjointness  The ontology has no disjointness axioms
+                                                    Without disjointness the reasoner cannot notice an individual or class placed in categories that exclude each other, so many modeling errors stay hidden. OOPS! P10.
+  8:17    Info        annotation.missing-comment     The object property <http://example.org/noesis/edge-cases/omn/broken-frame#hasPart> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  8:17    Info        annotation.missing-label       The object property <http://example.org/noesis/edge-cases/omn/broken-frame#hasPart> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  8:17    WeakWarning modeling.missing-domain-range  The object property <http://example.org/noesis/edge-cases/omn/broken-frame#hasPart> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  8:17    Info        modeling.missing-inverse       The object property <http://example.org/noesis/edge-cases/omn/broken-frame#hasPart> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  8:17    Info        modeling.unconnected           The object property <http://example.org/noesis/edge-cases/omn/broken-frame#hasPart> is not connected to anything
+                                                    An element nothing relates to adds nothing a reasoner can use and is easily overlooked; often it was left over or forgotten. OOPS! P04.
+  10:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/omn/broken-frame#Intact1> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  10:8    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/omn/broken-frame#Intact1> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  15:45   Error       syntax.parse-error             Syntax error: `)` expected
+                                                    Only the block from line 15 is left out; the rest of the document is loaded.
+  17:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/omn/broken-frame#Intact2> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  17:8    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/omn/broken-frame#Intact2> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  22:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/omn/broken-frame#BadSection> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  22:8    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/omn/broken-frame#BadSection> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  22:8    Info        modeling.unconnected           The class <http://example.org/noesis/edge-cases/omn/broken-frame#BadSection> is not connected to anything
+                                                    An element nothing relates to adds nothing a reasoner can use and is easily overlooked; often it was left over or forgotten. OOPS! P04.
+  23:5    Error       syntax.parse-error             Syntax error: the text cannot be parsed here
+                                                    Only the block from line 23 is left out; the rest of the document is loaded.
+  26:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/omn/broken-frame#Intact3> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  26:8    Info        modeling.unconnected           The class <http://example.org/noesis/edge-cases/omn/broken-frame#Intact3> is not connected to anything
+                                                    An element nothing relates to adds nothing a reasoner can use and is easily overlooked; often it was left over or forgotten. OOPS! P04.
+  28:21   WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#label>
+                                                    Labels, comments and definitions are text in a language.
+omn/comments.omn
+  7:11    WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  7:11    WeakWarning modeling.missing-disjointness  The ontology has no disjointness axioms
+                                                    Without disjointness the reasoner cannot notice an individual or class placed in categories that exclude each other, so many modeling errors stay hidden. OOPS! P10.
+  14:17   Info        annotation.missing-comment     The object property <http://example.org/noesis/edge-cases/omn/comments#relatedTo> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  14:17   Info        annotation.missing-label       The object property <http://example.org/noesis/edge-cases/omn/comments#relatedTo> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  14:17   WeakWarning modeling.missing-domain-range  The object property <http://example.org/noesis/edge-cases/omn/comments#relatedTo> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  14:17   Info        modeling.missing-inverse       The object property <http://example.org/noesis/edge-cases/omn/comments#relatedTo> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  16:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/omn/comments#A> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  19:21   WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#label>
+                                                    Labels, comments and definitions are text in a language.
+  24:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/omn/comments#B> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  24:8    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/omn/comments#B> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  27:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/omn/comments#C> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  27:8    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/omn/comments#C> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+omn/crlf.omn
+  5:11    WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  5:11    WeakWarning modeling.missing-disjointness  The ontology has no disjointness axioms
+                                                    Without disjointness the reasoner cannot notice an individual or class placed in categories that exclude each other, so many modeling errors stay hidden. OOPS! P10.
+  15:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/omn/crlf#Asset> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  15:8    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/omn/crlf#Asset> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+omn/expressions.omn
+  9:11    WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  15:17   Info        annotation.missing-comment     The object property <http://example.org/noesis/edge-cases/omn/expressions#hasPart> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  15:17   Info        annotation.missing-label       The object property <http://example.org/noesis/edge-cases/omn/expressions#hasPart> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  15:17   WeakWarning modeling.missing-domain-range  The object property <http://example.org/noesis/edge-cases/omn/expressions#hasPart> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  21:17   Info        annotation.missing-comment     The object property <http://example.org/noesis/edge-cases/omn/expressions#hasDirectPart> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  21:17   Info        annotation.missing-label       The object property <http://example.org/noesis/edge-cases/omn/expressions#hasDirectPart> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  21:17   WeakWarning modeling.missing-domain-range  The object property <http://example.org/noesis/edge-cases/omn/expressions#hasDirectPart> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  21:17   Info        modeling.missing-inverse       The object property <http://example.org/noesis/edge-cases/omn/expressions#hasDirectPart> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  25:17   Info        annotation.missing-comment     The object property <http://example.org/noesis/edge-cases/omn/expressions#partOf> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  25:17   Info        annotation.missing-label       The object property <http://example.org/noesis/edge-cases/omn/expressions#partOf> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  25:17   WeakWarning modeling.equivalent-properties-missing <http://example.org/noesis/edge-cases/omn/expressions#partOf>, <http://example.org/noesis/edge-cases/rdf/blank-node-lists#partOf> and <http://example.org/noesis/edge-cases/ttl/blank-node-lists#partOf> have the same name or label, but are not declared equivalent
+                                                    Two properties meant alike but not declared equivalent split the data: a query over one misses what was said with the other. OOPS! P12.
+                                                    also at rdf/blank-node-lists.rdf 13:6
+                                                    also at ttl/blank-node-lists.ttl 12:9
+  25:17   WeakWarning modeling.missing-domain-range  The object property <http://example.org/noesis/edge-cases/omn/expressions#partOf> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  27:17   Info        annotation.missing-comment     The object property <http://example.org/noesis/edge-cases/omn/expressions#locatedIn> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  27:17   Info        annotation.missing-label       The object property <http://example.org/noesis/edge-cases/omn/expressions#locatedIn> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  27:17   WeakWarning modeling.equivalent-properties-missing <http://example.org/noesis/edge-cases/omn/expressions#locatedIn>, <http://example.org/noesis/edge-cases/rdf/blank-node-lists#locatedIn> and <http://example.org/noesis/edge-cases/ttl/blank-node-lists#locatedIn> have the same name or label, but are not declared equivalent
+                                                    Two properties meant alike but not declared equivalent split the data: a query over one misses what was said with the other. OOPS! P12.
+                                                    also at rdf/blank-node-lists.rdf 14:6
+                                                    also at ttl/blank-node-lists.ttl 14:12
+  27:17   WeakWarning modeling.missing-domain-range  The object property <http://example.org/noesis/edge-cases/omn/expressions#locatedIn> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  27:17   Info        modeling.missing-inverse       The object property <http://example.org/noesis/edge-cases/omn/expressions#locatedIn> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  29:17   Info        annotation.missing-comment     The object property <http://example.org/noesis/edge-cases/omn/expressions#hasLocation> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  29:17   Info        annotation.missing-label       The object property <http://example.org/noesis/edge-cases/omn/expressions#hasLocation> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  29:17   WeakWarning modeling.equivalent-properties-missing <http://example.org/noesis/edge-cases/omn/expressions#hasLocation>, <http://example.org/noesis/edge-cases/rdf/blank-node-lists#hasLocation> and <http://example.org/noesis/edge-cases/ttl/blank-node-lists#hasLocation> have the same name or label, but are not declared equivalent
+                                                    Two properties meant alike but not declared equivalent split the data: a query over one misses what was said with the other. OOPS! P12.
+                                                    also at rdf/blank-node-lists.rdf 15:6
+                                                    also at ttl/blank-node-lists.ttl 15:14
+  29:17   WeakWarning modeling.missing-domain-range  The object property <http://example.org/noesis/edge-cases/omn/expressions#hasLocation> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  29:17   Info        modeling.missing-inverse       The object property <http://example.org/noesis/edge-cases/omn/expressions#hasLocation> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  33:17   Info        annotation.missing-comment     The object property <http://example.org/noesis/edge-cases/omn/expressions#hasNeighbour> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  33:17   Info        annotation.missing-label       The object property <http://example.org/noesis/edge-cases/omn/expressions#hasNeighbour> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  33:17   WeakWarning modeling.missing-domain-range  The object property <http://example.org/noesis/edge-cases/omn/expressions#hasNeighbour> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  37:15   Info        annotation.missing-comment     The data property <http://example.org/noesis/edge-cases/omn/expressions#serialNumber> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  37:15   Info        annotation.missing-label       The data property <http://example.org/noesis/edge-cases/omn/expressions#serialNumber> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  37:15   WeakWarning modeling.missing-domain-range  The data property <http://example.org/noesis/edge-cases/omn/expressions#serialNumber> has no domain
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  43:15   Info        annotation.missing-comment     The data property <http://example.org/noesis/edge-cases/omn/expressions#load> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  43:15   Info        annotation.missing-label       The data property <http://example.org/noesis/edge-cases/omn/expressions#load> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  43:15   WeakWarning modeling.missing-domain-range  The data property <http://example.org/noesis/edge-cases/omn/expressions#load> has no domain
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  47:15   Info        annotation.missing-comment     The data property <http://example.org/noesis/edge-cases/omn/expressions#age> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  47:15   Info        annotation.missing-label       The data property <http://example.org/noesis/edge-cases/omn/expressions#age> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  47:15   WeakWarning modeling.missing-domain-range  The data property <http://example.org/noesis/edge-cases/omn/expressions#age> has no domain
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  51:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/omn/expressions#Device> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  51:8    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/omn/expressions#Device> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  51:8    WeakWarning modeling.equivalent-classes-missing <http://example.org/noesis/edge-cases/omn/expressions#Device>, <http://example.org/noesis/edge-cases/rdf/blank-node-lists#Device> and <http://example.org/noesis/edge-cases/ttl/blank-node-lists#Device> have the same name or label, but are not declared equivalent
+                                                    Classes meant alike in different namespaces but not declared equivalent split the data: a query over one misses the individuals of the other. OOPS! P30.
+                                                    also at rdf/blank-node-lists.rdf 22:6
+                                                    also at ttl/blank-node-lists.ttl 20:9
+  55:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/omn/expressions#Equipment> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  55:8    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/omn/expressions#Equipment> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  57:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/omn/expressions#Wheel> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  57:8    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/omn/expressions#Wheel> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  57:8    WeakWarning modeling.equivalent-classes-missing <http://example.org/noesis/edge-cases/omn/expressions#Wheel>, <http://example.org/noesis/edge-cases/rdf/blank-node-lists#Wheel> and <http://example.org/noesis/edge-cases/ttl/blank-node-lists#Wheel> have the same name or label, but are not declared equivalent
+                                                    Classes meant alike in different namespaces but not declared equivalent split the data: a query over one misses the individuals of the other. OOPS! P30.
+                                                    also at rdf/blank-node-lists.rdf 23:6
+                                                    also at ttl/blank-node-lists.ttl 22:8
+  59:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/omn/expressions#Axle> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  59:8    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/omn/expressions#Axle> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  59:8    WeakWarning modeling.equivalent-classes-missing <http://example.org/noesis/edge-cases/omn/expressions#Axle>, <http://example.org/noesis/edge-cases/rdf/blank-node-lists#Axle> and <http://example.org/noesis/edge-cases/ttl/blank-node-lists#Axle> have the same name or label, but are not declared equivalent
+                                                    Classes meant alike in different namespaces but not declared equivalent split the data: a query over one misses the individuals of the other. OOPS! P30.
+                                                    also at rdf/blank-node-lists.rdf 24:6
+                                                    also at ttl/blank-node-lists.ttl 23:7
+  61:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/omn/expressions#Hall> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  61:8    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/omn/expressions#Hall> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  63:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/omn/expressions#Vehicle> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  63:8    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/omn/expressions#Vehicle> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  63:8    WeakWarning modeling.equivalent-classes-missing <http://example.org/noesis/edge-cases/omn/expressions#Vehicle>, <http://example.org/noesis/edge-cases/rdf/blank-node-lists#Vehicle> and <http://example.org/noesis/edge-cases/ttl/blank-node-lists#Vehicle> have the same name or label, but are not declared equivalent
+                                                    Classes meant alike in different namespaces but not declared equivalent split the data: a query over one misses the individuals of the other. OOPS! P30.
+                                                    also at rdf/blank-node-lists.rdf 26:6
+                                                    also at ttl/blank-node-lists.ttl 31:10
+  63:8    WeakWarning modeling.recursive-definition  The class <http://example.org/noesis/edge-cases/omn/expressions#Vehicle> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+                                                    also at 67:55
+  74:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/omn/expressions#Coupled> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  74:8    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/omn/expressions#Coupled> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  78:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/omn/expressions#Colour> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  78:8    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/omn/expressions#Colour> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  78:8    WeakWarning modeling.equivalent-classes-missing <http://example.org/noesis/edge-cases/omn/expressions#Colour> and <http://example.org/noesis/edge-cases/ttl/blank-node-lists#Colour> have the same name or label, but are not declared equivalent
+                                                    Classes meant alike in different namespaces but not declared equivalent split the data: a query over one misses the individuals of the other. OOPS! P30.
+                                                    also at ttl/blank-node-lists.ttl 24:9
+  82:13   Info        modeling.naming-convention     <http://example.org/noesis/edge-cases/omn/expressions#hall_A> is not named in CamelCase like the others
+                                                    Mixed conventions make names hard to guess and to read, and lead to near-duplicate entities. OOPS! P22.
+  94:13   Info        modeling.naming-convention     <http://example.org/noesis/edge-cases/omn/expressions#car_1> is not named in CamelCase like the others
+                                                    Mixed conventions make names hard to guess and to read, and lead to near-duplicate entities. OOPS! P22.
+  101:1   Info        modeling.synonym-classes       <http://example.org/noesis/edge-cases/omn/expressions#Device> and <http://example.org/noesis/edge-cases/omn/expressions#Equipment> are equivalent: synonyms of one concept?
+                                                    Equivalent classes in one namespace usually repeat one concept under two names; the duplicate confuses users and invites diverging annotations. A synonym is better a second label of one class. OOPS! P02.
+omn/unicode.omn
+  7:11    WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  7:11    WeakWarning modeling.missing-disjointness  The ontology has no disjointness axioms
+                                                    Without disjointness the reasoner cannot notice an individual or class placed in categories that exclude each other, so many modeling errors stay hidden. OOPS! P10.
+  18:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/omn/unicode#Größe> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  29:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/omn/unicode#Ωmega> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  29:8    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/omn/unicode#Ωmega> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  29:8    WeakWarning modeling.equivalent-classes-missing <http://example.org/noesis/edge-cases/omn/unicode#Ωmega> and <http://example.org/noesis/edge-cases/ttl/unicode#Ωmega> have the same name or label, but are not declared equivalent
+                                                    Classes meant alike in different namespaces but not declared equivalent split the data: a query over one misses the individuals of the other. OOPS! P30.
+                                                    also at ttl/unicode.ttl 35:8
+owx/axiom-annotations.owx
+  -       Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/owx/axiom-annotations#Asset> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  -       Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/owx/axiom-annotations#Machine> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  -       Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/owx/axiom-annotations#MonitoredAsset> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  -       Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/owx/axiom-annotations#Sensor> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  -       Info        annotation.missing-comment     The object property <http://example.org/noesis/edge-cases/owx/axiom-annotations#hasPart> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  -       Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/owx/axiom-annotations#Asset> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  -       Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/owx/axiom-annotations#MonitoredAsset> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  -       Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/owx/axiom-annotations#Sensor> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  -       Info        annotation.missing-label       The object property <http://example.org/noesis/edge-cases/owx/axiom-annotations#hasPart> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  -       WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  -       WeakWarning modeling.missing-disjointness  The ontology has no disjointness axioms
+                                                    Without disjointness the reasoner cannot notice an individual or class placed in categories that exclude each other, so many modeling errors stay hidden. OOPS! P10.
+  -       WeakWarning modeling.missing-domain-range  The object property <http://example.org/noesis/edge-cases/owx/axiom-annotations#hasPart> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  -       Info        modeling.missing-inverse       The object property <http://example.org/noesis/edge-cases/owx/axiom-annotations#hasPart> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+owx/broken.owx
+  -       Error       syntax.parse-error             The file does not load: OWL/XML: Parsing Error: ill-formed document: expected `</Class>`, but `</SubClassOf>` was found
+owx/comments.owx
+  -       Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/owx/comments#A> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  -       Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/owx/comments#B> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  -       Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/owx/comments#A> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  -       Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/owx/comments#B> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  -       WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  -       WeakWarning modeling.missing-disjointness  The ontology has no disjointness axioms
+                                                    Without disjointness the reasoner cannot notice an individual or class placed in categories that exclude each other, so many modeling errors stay hidden. OOPS! P10.
+owx/unicode.owx
+  -       Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/owx/unicode#Größe> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  -       Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/owx/unicode#Größe> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  -       WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  -       WeakWarning modeling.missing-disjointness  The ontology has no disjointness axioms
+                                                    Without disjointness the reasoner cannot notice an individual or class placed in categories that exclude each other, so many modeling errors stay hidden. OOPS! P10.
+rdf/axiom-annotations.rdf
+  11:30   WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  11:30   WeakWarning modeling.missing-disjointness  The ontology has no disjointness axioms
+                                                    Without disjointness the reasoner cannot notice an individual or class placed in categories that exclude each other, so many modeling errors stay hidden. OOPS! P10.
+  14:6    Info        annotation.missing-comment     The object property <http://example.org/noesis/edge-cases/rdf/axiom-annotations#hasPart> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  14:6    Info        annotation.missing-label       The object property <http://example.org/noesis/edge-cases/rdf/axiom-annotations#hasPart> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  14:6    WeakWarning modeling.missing-domain-range  The object property <http://example.org/noesis/edge-cases/rdf/axiom-annotations#hasPart> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  14:6    Info        modeling.missing-inverse       The object property <http://example.org/noesis/edge-cases/rdf/axiom-annotations#hasPart> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  15:6    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/rdf/axiom-annotations#Asset> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  15:6    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/rdf/axiom-annotations#Asset> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  16:6    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/rdf/axiom-annotations#Sensor> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  16:6    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/rdf/axiom-annotations#Sensor> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  17:6    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/rdf/axiom-annotations#MonitoredAsset> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  17:6    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/rdf/axiom-annotations#MonitoredAsset> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  19:6    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/rdf/axiom-annotations#Machine> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+rdf/blank-node-lists.rdf
+  10:30   WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  12:6    Info        annotation.missing-comment     The object property <http://example.org/noesis/edge-cases/rdf/blank-node-lists#hasPart> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  12:6    Info        annotation.missing-label       The object property <http://example.org/noesis/edge-cases/rdf/blank-node-lists#hasPart> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  12:6    WeakWarning modeling.missing-domain-range  The object property <http://example.org/noesis/edge-cases/rdf/blank-node-lists#hasPart> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  12:6    Info        modeling.missing-inverse       The object property <http://example.org/noesis/edge-cases/rdf/blank-node-lists#hasPart> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  13:6    Info        annotation.missing-comment     The object property <http://example.org/noesis/edge-cases/rdf/blank-node-lists#partOf> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  13:6    Info        annotation.missing-label       The object property <http://example.org/noesis/edge-cases/rdf/blank-node-lists#partOf> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  13:6    WeakWarning modeling.missing-domain-range  The object property <http://example.org/noesis/edge-cases/rdf/blank-node-lists#partOf> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  13:6    Info        modeling.missing-inverse       The object property <http://example.org/noesis/edge-cases/rdf/blank-node-lists#partOf> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  14:6    Info        annotation.missing-comment     The object property <http://example.org/noesis/edge-cases/rdf/blank-node-lists#locatedIn> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  14:6    Info        annotation.missing-label       The object property <http://example.org/noesis/edge-cases/rdf/blank-node-lists#locatedIn> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  14:6    WeakWarning modeling.missing-domain-range  The object property <http://example.org/noesis/edge-cases/rdf/blank-node-lists#locatedIn> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  14:6    Info        modeling.missing-inverse       The object property <http://example.org/noesis/edge-cases/rdf/blank-node-lists#locatedIn> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  15:6    Info        annotation.missing-comment     The object property <http://example.org/noesis/edge-cases/rdf/blank-node-lists#hasLocation> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  15:6    Info        annotation.missing-label       The object property <http://example.org/noesis/edge-cases/rdf/blank-node-lists#hasLocation> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  15:6    WeakWarning modeling.missing-domain-range  The object property <http://example.org/noesis/edge-cases/rdf/blank-node-lists#hasLocation> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  15:6    Info        modeling.missing-inverse       The object property <http://example.org/noesis/edge-cases/rdf/blank-node-lists#hasLocation> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  22:6    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/rdf/blank-node-lists#Device> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  22:6    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/rdf/blank-node-lists#Device> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  23:6    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/rdf/blank-node-lists#Wheel> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  23:6    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/rdf/blank-node-lists#Wheel> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  24:6    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/rdf/blank-node-lists#Axle> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  24:6    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/rdf/blank-node-lists#Axle> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  26:6    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/rdf/blank-node-lists#Vehicle> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  26:6    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/rdf/blank-node-lists#Vehicle> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  47:6    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/rdf/blank-node-lists#Part> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  47:6    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/rdf/blank-node-lists#Part> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+rdf/bom-crlf.rdf
+  8:30    WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  8:30    WeakWarning modeling.missing-disjointness  The ontology has no disjointness axioms
+                                                    Without disjointness the reasoner cannot notice an individual or class placed in categories that exclude each other, so many modeling errors stay hidden. OOPS! P10.
+  9:6     Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/rdf/bom-crlf#Asset> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  9:6     Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/rdf/bom-crlf#Asset> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  10:6    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/rdf/bom-crlf#Machine> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+rdf/broken.rdf
+  10:5    Error       syntax.parse-error             The file does not load: RDF/XML: the XML is not well-formed in line 10
+rdf/comments.rdf
+  14:30   WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  14:30   WeakWarning modeling.missing-disjointness  The ontology has no disjointness axioms
+                                                    Without disjointness the reasoner cannot notice an individual or class placed in categories that exclude each other, so many modeling errors stay hidden. OOPS! P10.
+  29:6    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/rdf/comments#A> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  29:6    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/rdf/comments#A> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  35:6    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/rdf/comments#B> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  35:6    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/rdf/comments#B> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+rdf/unicode.rdf
+  9:30    WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  9:30    WeakWarning modeling.missing-disjointness  The ontology has no disjointness axioms
+                                                    Without disjointness the reasoner cannot notice an individual or class placed in categories that exclude each other, so many modeling errors stay hidden. OOPS! P10.
+  18:6    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/rdf/unicode#Größe> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  18:6    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/rdf/unicode#Größe> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+ttl/axiom-annotations.ttl
+  11:1    WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  11:1    WeakWarning modeling.missing-disjointness  The ontology has no disjointness axioms
+                                                    Without disjointness the reasoner cannot notice an individual or class placed in categories that exclude each other, so many modeling errors stay hidden. OOPS! P10.
+  26:10   Info        annotation.missing-comment     The object property <http://example.org/noesis/edge-cases/ttl/axiom-annotations#hasPart> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  26:10   Info        annotation.missing-label       The object property <http://example.org/noesis/edge-cases/ttl/axiom-annotations#hasPart> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  26:10   WeakWarning modeling.missing-domain-range  The object property <http://example.org/noesis/edge-cases/ttl/axiom-annotations#hasPart> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  26:10   Info        modeling.missing-inverse       The object property <http://example.org/noesis/edge-cases/ttl/axiom-annotations#hasPart> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  28:10   Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/axiom-annotations#Machine> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  64:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/axiom-annotations#Asset> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  64:8    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/ttl/axiom-annotations#Asset> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  67:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/axiom-annotations#Thing> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  67:8    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/ttl/axiom-annotations#Thing> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  67:8    WeakWarning modeling.equivalent-classes-missing <http://example.org/noesis/edge-cases/ttl/axiom-annotations#Thing> and <http://example.org/noesis/edge-cases/ttl/literals#Thing> have the same name or label, but are not declared equivalent
+                                                    Classes meant alike in different namespaces but not declared equivalent split the data: a query over one misses the individuals of the other. OOPS! P30.
+                                                    also at ttl/literals.ttl 18:8
+  68:9    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/axiom-annotations#Sensor> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  68:9    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/ttl/axiom-annotations#Sensor> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  69:17   Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/axiom-annotations#MonitoredAsset> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  69:17   Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/ttl/axiom-annotations#MonitoredAsset> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+ttl/blank-node-lists.ttl
+  9:1     WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  11:10   Info        annotation.missing-comment     The object property <http://example.org/noesis/edge-cases/ttl/blank-node-lists#hasPart> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  11:10   Info        annotation.missing-label       The object property <http://example.org/noesis/edge-cases/ttl/blank-node-lists#hasPart> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  11:10   WeakWarning modeling.missing-domain-range  The object property <http://example.org/noesis/edge-cases/ttl/blank-node-lists#hasPart> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  12:9    Info        annotation.missing-comment     The object property <http://example.org/noesis/edge-cases/ttl/blank-node-lists#partOf> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  12:9    Info        annotation.missing-label       The object property <http://example.org/noesis/edge-cases/ttl/blank-node-lists#partOf> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  12:9    WeakWarning modeling.missing-domain-range  The object property <http://example.org/noesis/edge-cases/ttl/blank-node-lists#partOf> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  14:12   Info        annotation.missing-comment     The object property <http://example.org/noesis/edge-cases/ttl/blank-node-lists#locatedIn> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  14:12   Info        annotation.missing-label       The object property <http://example.org/noesis/edge-cases/ttl/blank-node-lists#locatedIn> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  14:12   WeakWarning modeling.missing-domain-range  The object property <http://example.org/noesis/edge-cases/ttl/blank-node-lists#locatedIn> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  14:12   Info        modeling.missing-inverse       The object property <http://example.org/noesis/edge-cases/ttl/blank-node-lists#locatedIn> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  15:14   Info        annotation.missing-comment     The object property <http://example.org/noesis/edge-cases/ttl/blank-node-lists#hasLocation> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  15:14   Info        annotation.missing-label       The object property <http://example.org/noesis/edge-cases/ttl/blank-node-lists#hasLocation> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  15:14   WeakWarning modeling.missing-domain-range  The object property <http://example.org/noesis/edge-cases/ttl/blank-node-lists#hasLocation> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  15:14   Info        modeling.missing-inverse       The object property <http://example.org/noesis/edge-cases/ttl/blank-node-lists#hasLocation> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  17:9    Info        annotation.missing-comment     The data property <http://example.org/noesis/edge-cases/ttl/blank-node-lists#hasAge> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  17:9    Info        annotation.missing-label       The data property <http://example.org/noesis/edge-cases/ttl/blank-node-lists#hasAge> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  17:9    WeakWarning modeling.missing-domain-range  The data property <http://example.org/noesis/edge-cases/ttl/blank-node-lists#hasAge> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  18:10   Info        annotation.missing-comment     The data property <http://example.org/noesis/edge-cases/ttl/blank-node-lists#hasCode> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  18:10   Info        annotation.missing-label       The data property <http://example.org/noesis/edge-cases/ttl/blank-node-lists#hasCode> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  18:10   WeakWarning modeling.missing-domain-range  The data property <http://example.org/noesis/edge-cases/ttl/blank-node-lists#hasCode> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  20:9    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/blank-node-lists#Device> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  20:9    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/ttl/blank-node-lists#Device> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  21:9    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/blank-node-lists#Sensor> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  21:9    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/ttl/blank-node-lists#Sensor> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  22:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/blank-node-lists#Wheel> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  22:8    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/ttl/blank-node-lists#Wheel> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  23:7    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/blank-node-lists#Axle> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  23:7    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/ttl/blank-node-lists#Axle> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  24:9    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/blank-node-lists#Colour> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  24:9    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/ttl/blank-node-lists#Colour> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  31:10   Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/blank-node-lists#Vehicle> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  31:10   Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/ttl/blank-node-lists#Vehicle> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  32:5    Warning     owl.profile-violation          Uses the non-simple property <http://example.org/noesis/edge-cases/ttl/blank-node-lists#hasPart> in a cardinality restriction, outside OWL 2 DL
+                                                    DL reasoners accept only OWL 2 DL; outside it most tools read the ontology as OWL 2 Full.
+  55:12   Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/blank-node-lists#Component> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  55:12   Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/ttl/blank-node-lists#Component> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+ttl/bom.ttl
+  7:1     WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  7:1     WeakWarning modeling.missing-disjointness  The ontology has no disjointness axioms
+                                                    Without disjointness the reasoner cannot notice an individual or class placed in categories that exclude each other, so many modeling errors stay hidden. OOPS! P10.
+  15:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/bom#Asset> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+ttl/broken-blocks.ttl
+  8:1     WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  8:1     WeakWarning modeling.missing-disjointness  The ontology has no disjointness axioms
+                                                    Without disjointness the reasoner cannot notice an individual or class placed in categories that exclude each other, so many modeling errors stay hidden. OOPS! P10.
+  10:10   Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/broken-blocks#Intact1> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  10:10   Info        modeling.unconnected           The class <http://example.org/noesis/edge-cases/ttl/broken-blocks#Intact1> is not connected to anything
+                                                    An element nothing relates to adds nothing a reasoner can use and is easily overlooked; often it was left over or forgotten. OOPS! P04.
+  11:17   WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#label>
+                                                    Labels, comments and definitions are text in a language.
+  15:29   Error       syntax.parse-error             Syntax error: `.` expected
+                                                    Only the block from line 15 is left out; the rest of the document is loaded.
+  17:10   Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/broken-blocks#Intact2> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  17:10   Info        modeling.unconnected           The class <http://example.org/noesis/edge-cases/ttl/broken-blocks#Intact2> is not connected to anything
+                                                    An element nothing relates to adds nothing a reasoner can use and is easily overlooked; often it was left over or forgotten. OOPS! P04.
+  18:17   WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#label>
+                                                    Labels, comments and definitions are text in a language.
+  22:21   Error       syntax.parse-error             Syntax error: the text cannot be parsed here
+                                                    Only the block from line 22 is left out; the rest of the document is loaded.
+  24:10   Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/broken-blocks#Intact3> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  24:10   Info        modeling.unconnected           The class <http://example.org/noesis/edge-cases/ttl/broken-blocks#Intact3> is not connected to anything
+                                                    An element nothing relates to adds nothing a reasoner can use and is easily overlooked; often it was left over or forgotten. OOPS! P04.
+  25:17   WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#label>
+                                                    Labels, comments and definitions are text in a language.
+  31:50   Error       syntax.parse-error             Syntax error: `]` expected
+                                                    Only the block from line 31 is left out; the rest of the document is loaded.
+  33:10   Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/broken-blocks#Intact4> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  33:10   Info        modeling.unconnected           The class <http://example.org/noesis/edge-cases/ttl/broken-blocks#Intact4> is not connected to anything
+                                                    An element nothing relates to adds nothing a reasoner can use and is easily overlooked; often it was left over or forgotten. OOPS! P04.
+  34:17   WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#label>
+                                                    Labels, comments and definitions are text in a language.
+ttl/broken-unterminated-string.ttl
+  7:1     WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  9:9     Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/broken-unterminated-string#Intact> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  9:9     Info        modeling.unconnected           The class <http://example.org/noesis/edge-cases/ttl/broken-unterminated-string#Intact> is not connected to anything
+                                                    An element nothing relates to adds nothing a reasoner can use and is easily overlooked; often it was left over or forgotten. OOPS! P04.
+  10:17   WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#label>
+                                                    Labels, comments and definitions are text in a language.
+  12:1    Error       syntax.parse-error             Syntax error: the text cannot be parsed here
+                                                    Only the block from line 12 is left out; the rest of the document is loaded.
+ttl/comments.ttl
+  10:1    WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  10:1    WeakWarning modeling.missing-disjointness  The ontology has no disjointness axioms
+                                                    Without disjointness the reasoner cannot notice an individual or class placed in categories that exclude each other, so many modeling errors stay hidden. OOPS! P10.
+  19:12   Info        annotation.missing-comment     The object property <http://example.org/noesis/edge-cases/ttl/comments#relatedTo> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  19:12   Info        annotation.missing-label       The object property <http://example.org/noesis/edge-cases/ttl/comments#relatedTo> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  19:12   WeakWarning modeling.missing-domain-range  The object property <http://example.org/noesis/edge-cases/ttl/comments#relatedTo> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  19:12   Info        modeling.missing-inverse       The object property <http://example.org/noesis/edge-cases/ttl/comments#relatedTo> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  27:4    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/comments#A> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  29:16   WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#label>
+                                                    Labels, comments and definitions are text in a language.
+  34:4    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/comments#B> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  35:16   WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#label>
+                                                    Labels, comments and definitions are text in a language.
+  42:4    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/comments#C> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  42:4    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/ttl/comments#C> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+ttl/crlf.ttl
+  7:1     WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  7:1     WeakWarning modeling.missing-disjointness  The ontology has no disjointness axioms
+                                                    Without disjointness the reasoner cannot notice an individual or class placed in categories that exclude each other, so many modeling errors stay hidden. OOPS! P10.
+  15:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/crlf#Asset> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+ttl/literals.ttl
+  9:1     WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  12:8    Info        annotation.missing-comment     The data property <http://example.org/noesis/edge-cases/ttl/literals#count> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  12:8    Info        annotation.missing-label       The data property <http://example.org/noesis/edge-cases/ttl/literals#count> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  12:8    WeakWarning modeling.missing-domain-range  The data property <http://example.org/noesis/edge-cases/ttl/literals#count> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  13:8    Info        annotation.missing-comment     The data property <http://example.org/noesis/edge-cases/ttl/literals#ratio> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  13:8    Info        annotation.missing-label       The data property <http://example.org/noesis/edge-cases/ttl/literals#ratio> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  13:8    WeakWarning modeling.missing-domain-range  The data property <http://example.org/noesis/edge-cases/ttl/literals#ratio> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  14:9    Info        annotation.missing-comment     The data property <http://example.org/noesis/edge-cases/ttl/literals#active> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  14:9    Info        annotation.missing-label       The data property <http://example.org/noesis/edge-cases/ttl/literals#active> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  14:9    WeakWarning modeling.missing-domain-range  The data property <http://example.org/noesis/edge-cases/ttl/literals#active> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  15:13   Info        annotation.missing-comment     The data property <http://example.org/noesis/edge-cases/ttl/literals#measuredAt> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  15:13   Info        annotation.missing-label       The data property <http://example.org/noesis/edge-cases/ttl/literals#measuredAt> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  15:13   WeakWarning modeling.missing-domain-range  The data property <http://example.org/noesis/edge-cases/ttl/literals#measuredAt> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  16:7    Info        annotation.missing-comment     The data property <http://example.org/noesis/edge-cases/ttl/literals#note> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  16:7    Info        annotation.missing-label       The data property <http://example.org/noesis/edge-cases/ttl/literals#note> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  16:7    WeakWarning modeling.missing-domain-range  The data property <http://example.org/noesis/edge-cases/ttl/literals#note> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  18:8    Info        annotation.missing-label       The class <http://example.org/noesis/edge-cases/ttl/literals#Thing> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  19:21   WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#comment>
+                                                    Labels, comments and definitions are text in a language.
+  22:19   WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#comment>
+                                                    Labels, comments and definitions are text in a language.
+  23:19   WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#comment>
+                                                    Labels, comments and definitions are text in a language.
+ttl/prefixes.ttl
+  10:4    WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  10:4    WeakWarning modeling.missing-disjointness  The ontology has no disjointness axioms
+                                                    Without disjointness the reasoner cannot notice an individual or class placed in categories that exclude each other, so many modeling errors stay hidden. OOPS! P10.
+  12:13   Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/prefixes#Relative> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  12:13   Info        modeling.unconnected           The class <http://example.org/noesis/edge-cases/ttl/prefixes#Relative> is not connected to anything
+                                                    An element nothing relates to adds nothing a reasoner can use and is easily overlooked; often it was left over or forgotten. OOPS! P04.
+  13:17   WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#label>
+                                                    Labels, comments and definitions are text in a language.
+  15:6    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/prefixes/first#A> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  16:17   WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#label>
+                                                    Labels, comments and definitions are text in a language.
+  20:6    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/prefixes/second#A> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  21:17   WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#label>
+                                                    Labels, comments and definitions are text in a language.
+  26:5    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/other/B> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  26:5    Info        modeling.unconnected           The class <http://example.org/noesis/edge-cases/ttl/other/B> is not connected to anything
+                                                    An element nothing relates to adds nothing a reasoner can use and is easily overlooked; often it was left over or forgotten. OOPS! P04.
+  27:17   WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#label>
+                                                    Labels, comments and definitions are text in a language.
+  29:6    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/prefixes#a.b> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  29:6    Info        modeling.unconnected           The class <http://example.org/noesis/edge-cases/ttl/prefixes#a.b> is not connected to anything
+                                                    An element nothing relates to adds nothing a reasoner can use and is easily overlooked; often it was left over or forgotten. OOPS! P04.
+  30:17   WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#label>
+                                                    Labels, comments and definitions are text in a language.
+  32:6    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/prefixes#123> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  32:6    Info        modeling.unconnected           The class <http://example.org/noesis/edge-cases/ttl/prefixes#123> is not connected to anything
+                                                    An element nothing relates to adds nothing a reasoner can use and is easily overlooked; often it was left over or forgotten. OOPS! P04.
+  33:17   WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#label>
+                                                    Labels, comments and definitions are text in a language.
+  35:7    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/prefixes#a~b> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  35:7    Info        modeling.unconnected           The class <http://example.org/noesis/edge-cases/ttl/prefixes#a~b> is not connected to anything
+                                                    An element nothing relates to adds nothing a reasoner can use and is easily overlooked; often it was left over or forgotten. OOPS! P04.
+  36:17   WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#label>
+                                                    Labels, comments and definitions are text in a language.
+  38:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/prefixes#a%20b> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  38:8    Info        modeling.naming-convention     <http://example.org/noesis/edge-cases/ttl/prefixes#a%20b> is not named in CamelCase like the others
+                                                    Mixed conventions make names hard to guess and to read, and lead to near-duplicate entities. OOPS! P22.
+  38:8    Info        modeling.unconnected           The class <http://example.org/noesis/edge-cases/ttl/prefixes#a%20b> is not connected to anything
+                                                    An element nothing relates to adds nothing a reasoner can use and is easily overlooked; often it was left over or forgotten. OOPS! P04.
+  39:17   WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#label>
+                                                    Labels, comments and definitions are text in a language.
+  41:3    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/prefixes#> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  41:3    Info        modeling.unconnected           The class <http://example.org/noesis/edge-cases/ttl/prefixes#> is not connected to anything
+                                                    An element nothing relates to adds nothing a reasoner can use and is easily overlooked; often it was left over or forgotten. OOPS! P04.
+  42:17   WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#label>
+                                                    Labels, comments and definitions are text in a language.
+ttl/unicode.ttl
+  9:1     WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+  9:1     WeakWarning modeling.missing-disjointness  The ontology has no disjointness axioms
+                                                    Without disjointness the reasoner cannot notice an individual or class placed in categories that exclude each other, so many modeling errors stay hidden. OOPS! P10.
+  11:9    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/unicode#Straße> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  27:11   Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/unicode/größe#Maß> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  30:7    Info        modeling.unconnected           The class <http://example.org/noesis/edge-cases/ttl/unicode#Café> is not connected to anything
+                                                    An element nothing relates to adds nothing a reasoner can use and is easily overlooked; often it was left over or forgotten. OOPS! P04.
+  35:8    Info        annotation.missing-comment     The class <http://example.org/noesis/edge-cases/ttl/unicode#Ωmega> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+10 errors, 10 warnings, 137 weak warnings, 276 infos

@@ -1,0 +1,1206 @@
+//! Plans entity creation, declaration, deletion, hierarchy changes and moves between ontologies.
+//! Previews report blockers and warnings; execution replans against the current snapshot and produces one transaction.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use commands::{Command, Transaction, ViolationKind};
+use model::annotation::{self as ann, ValueType};
+use model::hierarchy::{declaration, sub_entity_of};
+use model::names::{is_acronym, words};
+use model::vocab::RDFS_LABEL;
+use model::wellformed::{Malformed, is_absolute_iri};
+use model::{AxiomId, Comp, DocId, Document, EntityKind, Snapshot, component_iris, tokens};
+use serde::{Deserialize, Serialize};
+use specta::Type;
+use syntax::Sources;
+
+use crate::dto::{AxiomIdDto, DocIdDto, RevisionDto};
+use crate::error::ApiError;
+use crate::project::ProjectState;
+use crate::view::{EntityKindDto, Imports, TokenDto, document_name, token_dtos};
+
+/// A preview finding: blockers prevent execution; warnings do not. The UI tells findings apart by `code`; `message`
+/// is only for the user to read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct Check {
+    /// What kind of finding it is.
+    pub code: CheckCode,
+    /// Whether it blocks.
+    pub blocker: bool,
+    /// What is wrong, in one sentence.
+    pub message: String,
+}
+
+/// What kind of finding a [`Check`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+pub enum CheckCode {
+    /// No name was entered yet.
+    NameMissing,
+    /// The name cannot be a file name.
+    NameInvalid,
+    /// The place is not in the project.
+    OutsideProject,
+    /// It exists already.
+    Exists,
+    /// It is gone.
+    Gone,
+    /// An IRI is not absolute.
+    IriInvalid,
+    /// No IRI can be made: the ontology has no IRI and no default prefix.
+    NoNamespace,
+    /// There is no current ontology to put it in.
+    NoCurrentOntology,
+    /// The ontology or document is read-only.
+    ReadOnly,
+    /// The ontology IRI belongs to its document.
+    OntologyIri,
+    /// The change does nothing.
+    NothingToDo,
+    /// Too large to keep for undo.
+    TooLarge,
+    /// The settings for new entities do not apply.
+    Settings,
+    /// The IRI names an entity of another kind (punning).
+    Punning,
+    /// An import it adds closes a cycle.
+    ImportCycle,
+    /// An ontology it needs cannot be imported.
+    NotImportable,
+    /// The change breaks a rule of the model.
+    Violation,
+}
+
+impl Check {
+    pub(crate) fn blocker(code: CheckCode, message: impl Into<String>) -> Check {
+        Check {
+            code,
+            blocker: true,
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn warning(code: CheckCode, message: impl Into<String>) -> Check {
+        Check {
+            code,
+            blocker: false,
+            message: message.into(),
+        }
+    }
+}
+
+/// Input to the New Entity preview and transaction planner.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct NewEntityDto {
+    /// Its kind.
+    pub kind: EntityKindDto,
+    /// The name as typed: the IRI fragment comes from it, and the label.
+    pub name: String,
+    /// The IRI the user wrote in place of the generated one, if any: absolute, or a prefixed name with a prefix of
+    /// the target ontology.
+    pub iri: Option<String>,
+    /// The entity it goes below, from the context the dialog was opened in (same kind).
+    pub parent: Option<String>,
+    /// The ontology it goes to; `None` for the current one.
+    #[serde(default)]
+    pub doc: Option<DocIdDto>,
+}
+
+/// What a new entity would be.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct NewEntityPreview {
+    /// The revision it was planned on.
+    pub revision: RevisionDto,
+    /// The ontology it goes to: the chosen one, else the current one.
+    pub doc: Option<DocIdDto>,
+    /// The IRI the settings make of the name, if they make one.
+    pub generated: Option<String>,
+    /// The generated IRI as the dialog shows it: a prefixed name where the settings want one and a prefix fits,
+    /// else in full.
+    pub generated_shown: Option<String>,
+    /// The IRI it gets: the edited one, else the generated one.
+    pub iri: Option<String>,
+    /// The components it would add, as the rows show them.
+    pub axioms: Vec<Vec<TokenDto>>,
+    /// What blocks it or should be known.
+    pub checks: Vec<Check>,
+}
+
+/// A new entity that was made.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct NewEntityApplied {
+    /// The transaction.
+    pub applied: crate::dto::AppliedDto,
+    /// Its IRI.
+    pub iri: String,
+}
+
+/// How the words of a name join in the IRI fragment.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Separator {
+    /// `CuttingTool`, `hasPart`.
+    #[default]
+    Camel,
+    /// `Cutting_Tool`, `has_Part`.
+    Underscore,
+}
+
+/// How the label of a new entity is written.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LabelCase {
+    /// `Cutting Tool`.
+    #[default]
+    Title,
+    /// `cutting tool`, acronyms stay: `HTTP server`.
+    Lower,
+    /// The name as typed, without outer white space.
+    AsTyped,
+}
+
+/// Naming and display rules from the project settings `[new_entities]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewEntityRules {
+    /// Whether the name becomes an `rdfs:label`.
+    pub label: bool,
+    /// How the words join in the fragment.
+    pub separator: Separator,
+    /// How the label is written.
+    pub label_case: LabelCase,
+    /// Whether the dialog shows IRIs as prefixed names where it can.
+    pub prefixed: bool,
+    /// Where IRIs begin unless `namespaces` says otherwise: `ontology` (the target's own namespace), an IRI, or a
+    /// prefixed name like `SOMA:`.
+    pub namespace: String,
+    /// The namespace per ontology: key ontology IRI, file name or name without extension.
+    pub namespaces: Vec<(String, String)>,
+}
+
+impl Default for NewEntityRules {
+    fn default() -> NewEntityRules {
+        NewEntityRules {
+            label: true,
+            separator: Separator::Camel,
+            label_case: LabelCase::Title,
+            prefixed: true,
+            namespace: ONTOLOGY.to_owned(),
+            namespaces: Vec::new(),
+        }
+    }
+}
+
+impl NewEntityRules {
+    /// The rules of the project settings `settings`; unknown values keep the defaults.
+    pub fn from_settings(settings: Option<settings::NewEntitySettings>) -> NewEntityRules {
+        let mut rules = NewEntityRules::default();
+        let Some(settings) = settings else {
+            return rules;
+        };
+        match settings.separator.as_deref() {
+            Some("underscore") => rules.separator = Separator::Underscore,
+            Some("camel") | None => {}
+            Some(other) => tracing::warn!(other, "unknown new_entities.separator"),
+        }
+        match settings.label_case.as_deref() {
+            Some("lower") => rules.label_case = LabelCase::Lower,
+            Some("as_typed") => rules.label_case = LabelCase::AsTyped,
+            Some("title") | None => {}
+            Some(other) => tracing::warn!(other, "unknown new_entities.label_case"),
+        }
+        if let Some(namespace) = settings.namespace.filter(|n| !n.is_empty()) {
+            rules.namespace = namespace;
+        }
+        rules.namespaces = settings.namespaces;
+        match settings.iri_display.as_deref() {
+            Some("full") => rules.prefixed = false,
+            Some("prefixed") | None => {}
+            Some(other) => tracing::warn!(other, "unknown new_entities.iri_display"),
+        }
+        rules
+    }
+}
+
+/// `word` with its first letter as `upper` says, the rest as it is.
+fn with_first(word: &str, upper: bool) -> String {
+    let mut chars = word.chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    let mut out: String = if upper {
+        first.to_uppercase().collect()
+    } else {
+        first.to_lowercase().collect()
+    };
+    out.push_str(chars.as_str());
+    out
+}
+
+/// The IRI fragment of the name `name` for an entity of `kind` (scheme `name`): the first
+/// word with a capital for classes, else small (an acronym all small); every further word
+/// with a capital; the rest of each word as typed. Joined as `separator` says.
+pub fn fragment(kind: EntityKind, name: &str, separator: Separator) -> String {
+    let parts: Vec<String> = words(name)
+        .into_iter()
+        .enumerate()
+        .map(|(index, word)| {
+            if index > 0 || kind == EntityKind::Class {
+                with_first(word, true)
+            } else if is_acronym(word) {
+                word.to_lowercase()
+            } else {
+                with_first(word, false)
+            }
+        })
+        .collect();
+    match separator {
+        Separator::Camel => parts.concat(),
+        Separator::Underscore => parts.join("_"),
+    }
+}
+
+/// The label of the name `name`.
+pub fn label(name: &str, case: LabelCase) -> String {
+    let words = words(name);
+    match case {
+        LabelCase::AsTyped => name.trim().to_owned(),
+        LabelCase::Title => words
+            .iter()
+            .map(|w| with_first(w, true))
+            .collect::<Vec<_>>()
+            .join(" "),
+        LabelCase::Lower => words
+            .iter()
+            .map(|w| {
+                if is_acronym(w) {
+                    (*w).to_owned()
+                } else {
+                    w.to_lowercase()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+    }
+}
+
+/// `iri` as a prefixed name with a prefix of `document` (the default one as `:Name`), else in full.
+fn shown_iri(iri: &str, document: &Document) -> String {
+    let short = tokens::short_name(iri, document.prefixes());
+    if short.starts_with('<') {
+        iri.to_owned()
+    } else if short.contains(':') {
+        short
+    } else {
+        format!(":{short}")
+    }
+}
+
+/// `text` as an IRI: a prefixed name with a prefix of `document` expanded, anything else as it is.
+fn expand(document: &Document, text: &str) -> String {
+    if let Some((prefix, local)) = text.split_once(':')
+        && !local.starts_with("//")
+        && let Some(ns) = document.prefixes().get(prefix)
+    {
+        return format!("{ns}{local}");
+    }
+    text.to_owned()
+}
+
+/// The value of `namespace` that means the target ontology's own namespace.
+const ONTOLOGY: &str = "ontology";
+
+/// Where the IRIs of new entities in `target` begin by the settings:
+/// the entry of `namespaces` for `target` if there is one, else `namespace`. `ontology` is the target's own namespace
+/// ([`namespace`]); a prefixed name (`SOMA:`) takes the prefix of the target, else of any loaded document. `Err` names
+/// a prefix nobody declares.
+fn namespace_for(
+    rules: &NewEntityRules,
+    snapshot: &Snapshot,
+    target: &Document,
+) -> Result<Option<String>, String> {
+    let file = target.path().file_name().unwrap_or_default();
+    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+    let iri = target
+        .store()
+        .ontology_ids()
+        .find_map(|(_, id)| id.iri.as_ref().map(ToString::to_string));
+    let value = rules
+        .namespaces
+        .iter()
+        .find(|(key, _)| key == file || key == stem || iri.as_deref() == Some(key.as_str()))
+        .map_or(rules.namespace.as_str(), |(_, value)| value.as_str());
+    if value == ONTOLOGY {
+        return Ok(namespace(target));
+    }
+    if value.contains("://") || value.starts_with("urn:") {
+        return Ok(Some(value.to_owned()));
+    }
+    let prefix = value.strip_suffix(':').unwrap_or(value);
+    std::iter::once(target)
+        .chain(snapshot.documents().map(|d| &**d))
+        .find_map(|d| d.prefixes().get(prefix).map(str::to_owned))
+        .map(Some)
+        .ok_or_else(|| format!("The namespace {value} of the settings names no known prefix"))
+}
+
+/// Where the IRIs of new entities of `document` begin: its default prefix, else its ontology IRI with `#`.
+pub(crate) fn namespace(document: &Document) -> Option<String> {
+    if let Some(ns) = document.prefixes().get("").filter(|ns| !ns.is_empty()) {
+        return Some(ns.to_owned());
+    }
+    let iri = document
+        .store()
+        .ontology_ids()
+        .find_map(|(_, id)| id.iri.as_ref().map(ToString::to_string))?;
+    Some(if iri.ends_with('#') || iri.ends_with('/') {
+        iri
+    } else {
+        format!("{iri}#")
+    })
+}
+
+/// The kinds `iri` is declared as in the loaded documents, with the name of one document for each.
+fn declared_kinds(snapshot: &Snapshot, iri: &str) -> BTreeMap<String, (EntityKind, String)> {
+    let iri = model::iri(iri);
+    let mut found = BTreeMap::new();
+    for document in snapshot.documents() {
+        for (kind, _) in document.store().declarations(&iri) {
+            found
+                .entry(format!("{kind:?}"))
+                .or_insert_with(|| (kind, document_name(document)));
+        }
+    }
+    found
+}
+
+/// The components and checks of a new entity: the plan of [`preview_new_entity`] and [`plan_new_entity`].
+struct Planned {
+    preview: NewEntityPreview,
+    components: Vec<model::Component>,
+}
+
+fn plan(
+    state: &ProjectState,
+    snapshot: &Snapshot,
+    request: &NewEntityDto,
+    rules: &NewEntityRules,
+) -> Result<Planned, ApiError> {
+    let kind = EntityKind::from(request.kind);
+    let mut checks = Vec::new();
+    let target = match request.doc {
+        Some(doc) => Some(
+            snapshot
+                .document(doc.into())
+                .ok_or(ApiError::UnknownDocument(doc.into()))?,
+        ),
+        None => snapshot
+            .current_ontology()
+            .and_then(|doc| snapshot.document(doc)),
+    };
+    let mut preview = NewEntityPreview {
+        revision: snapshot.revision().into(),
+        doc: target.map(|d| d.id().into()),
+        generated: None,
+        generated_shown: None,
+        iri: None,
+        axioms: Vec::new(),
+        checks: Vec::new(),
+    };
+    let Some(target) = target else {
+        checks.push(Check::blocker(
+            CheckCode::NoCurrentOntology,
+            "No current ontology; choose one in the status bar",
+        ));
+        preview.checks = checks;
+        return Ok(Planned {
+            preview,
+            components: Vec::new(),
+        });
+    };
+    if target.check_editable().is_err() {
+        checks.push(Check::blocker(
+            CheckCode::ReadOnly,
+            format!("{} is read-only", document_name(target)),
+        ));
+    }
+    let name = request.name.trim();
+    let fragment = fragment(kind, name, rules.separator);
+    let namespace = match namespace_for(rules, snapshot, target) {
+        Ok(ns) => ns,
+        Err(message) => {
+            checks.push(Check::warning(CheckCode::Settings, message));
+            namespace(target)
+        }
+    };
+    let generated = namespace.as_deref().map(|ns| format!("{ns}{fragment}"));
+    if generated.is_none() && request.iri.is_none() {
+        checks.push(Check::blocker(
+            CheckCode::NoNamespace,
+            format!(
+                "{} has no IRI and no default prefix; give the full IRI",
+                document_name(target)
+            ),
+        ));
+    }
+    if name.is_empty() {
+        checks.push(Check::blocker(CheckCode::NameMissing, "Enter a name"));
+    }
+    let edited = request
+        .iri
+        .as_deref()
+        .map(str::trim)
+        .filter(|iri| !iri.is_empty())
+        .map(|iri| expand(target, iri));
+    let typed = edited.is_some();
+    let iri = edited.or_else(|| generated.clone());
+    preview.generated_shown = generated.as_deref().map(|g| {
+        if rules.prefixed {
+            shown_iri(g, target)
+        } else {
+            g.to_owned()
+        }
+    });
+    preview.generated = generated;
+    preview.iri = iri.clone();
+    let Some(iri) = iri else {
+        preview.checks = checks;
+        return Ok(Planned {
+            preview,
+            components: Vec::new(),
+        });
+    };
+    for (other, document) in declared_kinds(snapshot, &iri).into_values() {
+        if other == kind {
+            checks.push(Check::blocker(
+                CheckCode::Exists,
+                format!(
+                    "{} already exists in {document}",
+                    tokens::short_name(&iri, target.prefixes())
+                ),
+            ));
+        } else {
+            checks.push(Check::warning(
+                CheckCode::Punning,
+                format!(
+                    "{} is already a {} in {document} (punning)",
+                    tokens::short_name(&iri, target.prefixes()),
+                    crate::view::kind_label(other)
+                ),
+            ));
+        }
+    }
+    let mut components = vec![declaration(kind, &iri)];
+    if rules.label && !name.is_empty() {
+        let value_type = match state.project_languages.first() {
+            Some(lang) => ValueType::Language(lang.clone()),
+            None => ValueType::Plain,
+        };
+        components.push(ann::assertion(
+            &iri,
+            ann::build(RDFS_LABEL, &label(name, rules.label_case), &value_type),
+        ));
+    }
+    if let Some(parent) = request.parent.as_deref() {
+        let parent_kinds = declared_kinds(snapshot, parent);
+        if !parent_kinds.values().any(|(k, _)| *k == kind) {
+            return Err(ApiError::Invalid(format!(
+                "{parent} is not a {} and cannot be the parent",
+                crate::view::kind_label(kind)
+            )));
+        }
+        if let Some(sub) = sub_entity_of(kind, &iri, parent) {
+            components.push(sub);
+        }
+    }
+    // What applying checks before anything changes blocks here too.
+    let draft = Transaction {
+        label: String::new(),
+        commands: add_commands(target.id(), &components),
+        expected: snapshot.revision(),
+    };
+    for violation in commands::static_violations(&draft, snapshot, &BTreeSet::new()) {
+        let (code, message) = match &violation.kind {
+            ViolationKind::Malformed(Malformed::NotAbsoluteIri(bad)) if &**bad == iri.as_str() => (
+                CheckCode::IriInvalid,
+                iri_blocker(typed, namespace.as_deref()),
+            ),
+            other => (CheckCode::Violation, other.to_string()),
+        };
+        if !checks.iter().any(|c| c.blocker && c.message == message) {
+            checks.push(Check::blocker(code, message));
+        }
+    }
+    preview.axioms = components
+        .iter()
+        .map(|component| {
+            let comp = ann::annotated(component.clone(), model::Annotations::new());
+            token_dtos(tokens::component(&comp, target.prefixes()))
+        })
+        .collect();
+    preview.checks = checks;
+    Ok(Planned {
+        preview,
+        components,
+    })
+}
+
+/// Why the IRI of a new entity is not an absolute IRI: the typed IRI, else the namespace (when any name would
+/// fail with it) or the name.
+fn iri_blocker(typed: bool, namespace: Option<&str>) -> String {
+    match namespace {
+        _ if typed => "The IRI is not an absolute IRI".to_owned(),
+        Some(ns) if !is_absolute_iri(&format!("{ns}a")) => {
+            format!("The namespace {ns} is not an absolute IRI")
+        }
+        _ => "The name has characters an IRI does not take".to_owned(),
+    }
+}
+
+/// The commands adding `components` to `doc`.
+fn add_commands(doc: DocId, components: &[model::Component]) -> Vec<Command> {
+    components
+        .iter()
+        .map(|component| Command::AddComponent {
+            doc,
+            component: ann::annotated(component.clone(), model::Annotations::new()).into(),
+        })
+        .collect()
+}
+
+/// What a new entity `request` would be on `snapshot`.
+pub(crate) fn preview_new_entity(
+    state: &ProjectState,
+    snapshot: &Snapshot,
+    request: &NewEntityDto,
+) -> Result<NewEntityPreview, ApiError> {
+    Ok(plan(state, snapshot, request, &state.new_entities)?.preview)
+}
+
+/// The transaction of a new entity and its IRI; an error if a check blocks it.
+pub(crate) fn plan_new_entity(
+    state: &ProjectState,
+    snapshot: &Snapshot,
+    request: &NewEntityDto,
+    expected: RevisionDto,
+) -> Result<(Transaction, String), ApiError> {
+    let planned = plan(state, snapshot, request, &state.new_entities)?;
+    if let Some(blocker) = planned.preview.checks.iter().find(|c| c.blocker) {
+        return Err(ApiError::Invalid(blocker.message.clone()));
+    }
+    let (Some(doc), Some(iri)) = (planned.preview.doc, planned.preview.iri) else {
+        return Err(ApiError::Invalid("Nothing to make".to_owned()));
+    };
+    let doc = DocId::from(doc);
+    let short = snapshot
+        .document(doc)
+        .map(|d| tokens::short_name(&iri, d.prefixes()))
+        .unwrap_or_else(|| iri.clone());
+    let kind = EntityKind::from(request.kind);
+    let commands = add_commands(doc, &planned.components);
+    Ok((
+        Transaction {
+            label: format!("New {} {short}", crate::view::kind_label(kind)),
+            commands,
+            expected: expected.into(),
+        },
+        iri,
+    ))
+}
+
+/// The transaction that declares the entity `iri` in the editable document `doc`: one
+/// declaration for each kind it is declared as anywhere that `doc` lacks.
+pub(crate) fn plan_declare(
+    snapshot: &Snapshot,
+    iri: &str,
+    doc: DocId,
+    expected: RevisionDto,
+) -> Result<Transaction, ApiError> {
+    let target = snapshot
+        .document(doc)
+        .ok_or(ApiError::UnknownDocument(doc))?;
+    if !target.editable().is_editable() {
+        return Err(ApiError::Invalid(
+            "The ontology cannot be changed".to_owned(),
+        ));
+    }
+    let entity = model::iri(iri);
+    let mut kinds: Vec<EntityKind> = snapshot
+        .documents()
+        .flat_map(|d| d.store().declarations(&entity).map(|(kind, _)| kind))
+        .collect();
+    kinds.sort();
+    kinds.dedup();
+    if kinds.is_empty() {
+        return Err(ApiError::UnknownEntity(iri.to_owned()));
+    }
+    let present: Vec<EntityKind> = target
+        .store()
+        .declarations(&entity)
+        .map(|(kind, _)| kind)
+        .collect();
+    let commands: Vec<Command> = kinds
+        .into_iter()
+        .filter(|kind| !present.contains(kind))
+        .map(|kind| Command::AddComponent {
+            doc,
+            component: ann::annotated(declaration(kind, iri), model::Annotations::new()).into(),
+        })
+        .collect();
+    if commands.is_empty() {
+        return Err(ApiError::Invalid(
+            "The ontology declares it already".to_owned(),
+        ));
+    }
+    Ok(Transaction {
+        label: format!(
+            "Declare {} in {}",
+            tokens::short_name(iri, target.prefixes()),
+            document_name(target)
+        ),
+        commands,
+        expected: expected.into(),
+    })
+}
+
+/// An import suggested for a move: the target imports the source ontology.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct ImportSuggestion {
+    /// The document the moved axioms come from.
+    pub from: DocIdDto,
+    /// Its ontology IRI, which the target would import.
+    pub iri: String,
+    /// Its name.
+    pub name: String,
+    /// Whether the import closes a cycle: `from` already imports the target.
+    pub cycle: bool,
+}
+
+/// What moving axioms would do.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct MovePreview {
+    /// The revision it was planned on.
+    pub revision: RevisionDto,
+    /// The axioms that move.
+    pub moved: Vec<AxiomIdDto>,
+    /// The axioms the target has already: removed from their document instead.
+    pub removed: Vec<AxiomIdDto>,
+    /// The axioms that are in the target already and stay as they are.
+    pub unchanged: Vec<AxiomIdDto>,
+    /// The axioms as the rows show them, moved first, then removed.
+    pub axioms: Vec<Vec<TokenDto>>,
+    /// The imports the target would need for the entities the axioms use.
+    pub imports: Vec<ImportSuggestion>,
+    /// What blocks it or should be known.
+    pub checks: Vec<Check>,
+}
+
+struct MovePlan {
+    preview: MovePreview,
+    target: DocId,
+}
+
+fn plan_move_of(
+    state: &ProjectState,
+    snapshot: &Snapshot,
+    sources: &Sources,
+    ids: &[AxiomIdDto],
+    to: DocId,
+) -> Result<MovePlan, ApiError> {
+    let target = snapshot.document(to).ok_or(ApiError::UnknownDocument(to))?;
+    let mut checks = Vec::new();
+    if target.check_editable().is_err() {
+        checks.push(Check::blocker(
+            CheckCode::ReadOnly,
+            format!("{} is read-only", document_name(target)),
+        ));
+    }
+    let mut moved = Vec::new();
+    let mut removed = Vec::new();
+    let mut unchanged = Vec::new();
+    let mut axioms = Vec::new();
+    let mut read_only = BTreeSet::new();
+    // The entities each source document's axioms use.
+    let mut used: BTreeMap<DocId, BTreeSet<model::Iri>> = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    for id in ids {
+        let id = AxiomId::from(*id);
+        if !seen.insert(id) {
+            continue;
+        }
+        let comp: &Comp = snapshot
+            .component(id)
+            .ok_or_else(|| ApiError::Invalid("An axiom is gone".to_owned()))?;
+        if id.doc == to {
+            unchanged.push(id.into());
+            continue;
+        }
+        if matches!(comp.component, model::Component::OntologyID(_)) {
+            checks.push(Check::blocker(
+                CheckCode::OntologyIri,
+                "The ontology IRI belongs to its document and cannot move",
+            ));
+            continue;
+        }
+        let Some(source) = snapshot.document(id.doc) else {
+            continue;
+        };
+        if source.check_editable().is_err() {
+            read_only.insert(document_name(source));
+        }
+        if target.store().find(comp).is_some() {
+            removed.push(id.into());
+        } else {
+            moved.push(id.into());
+            used.entry(id.doc).or_default().extend(component_iris(comp));
+        }
+        axioms.push((
+            target.store().find(comp).is_some(),
+            token_dtos(tokens::component(comp, source.prefixes())),
+        ));
+    }
+    for name in read_only {
+        checks.push(Check::blocker(
+            CheckCode::ReadOnly,
+            format!("{name} is read-only; its axioms cannot move (copy them instead)"),
+        ));
+    }
+    // The imports the target needs: entities declared in the closure of a source, not in the target's.
+    let imports = Imports::new(state, snapshot, sources);
+    let target_closure: BTreeSet<DocId> = imports.closure(to).into_iter().collect();
+    let declared_in = |docs: &BTreeSet<DocId>, iri: &model::Iri| {
+        docs.iter().any(|doc| {
+            snapshot
+                .document(*doc)
+                .is_some_and(|d| d.store().declarations(iri).next().is_some())
+        })
+    };
+    let mut suggestions = Vec::new();
+    for (source, iris) in &used {
+        if target_closure.contains(source) {
+            continue;
+        }
+        let source_closure: BTreeSet<DocId> = imports.closure(*source).into_iter().collect();
+        let needed = iris
+            .iter()
+            .any(|iri| declared_in(&source_closure, iri) && !declared_in(&target_closure, iri));
+        if !needed {
+            continue;
+        }
+        let Some(document) = snapshot.document(*source) else {
+            continue;
+        };
+        let name = document_name(document);
+        match document
+            .store()
+            .ontology_ids()
+            .find_map(|(_, id)| id.iri.as_ref().map(ToString::to_string))
+        {
+            Some(iri) => {
+                let cycle = source_closure.contains(&to);
+                if cycle {
+                    checks.push(Check::warning(CheckCode::ImportCycle, format!(
+                        "Importing {name} into {} closes an import cycle",
+                        document_name(target)
+                    )));
+                }
+                suggestions.push(ImportSuggestion {
+                    from: (*source).into(),
+                    iri,
+                    name,
+                    cycle,
+                });
+            }
+            None => checks.push(Check::warning(CheckCode::NotImportable, format!(
+                "{name} has no ontology IRI and cannot be imported; entities it declares stay undeclared in {}",
+                document_name(target)
+            ))),
+        }
+    }
+    if moved.is_empty() && removed.is_empty() {
+        checks.push(Check::blocker(
+            CheckCode::NothingToDo,
+            format!(
+                "Nothing to move: the axioms are in {} already",
+                document_name(target)
+            ),
+        ));
+    }
+    // Moved first, then removed, each in the order given.
+    axioms.sort_by_key(|(removed, _)| *removed);
+    Ok(MovePlan {
+        preview: MovePreview {
+            revision: snapshot.revision().into(),
+            moved,
+            removed,
+            unchanged,
+            axioms: axioms.into_iter().map(|(_, tokens)| tokens).collect(),
+            imports: suggestions,
+            checks,
+        },
+        target: to,
+    })
+}
+
+/// What moving `ids` to `to` would do.
+pub(crate) fn preview_move(
+    state: &ProjectState,
+    snapshot: &Snapshot,
+    sources: &Sources,
+    ids: &[AxiomIdDto],
+    to: DocId,
+) -> Result<MovePreview, ApiError> {
+    Ok(plan_move_of(state, snapshot, sources, ids, to)?.preview)
+}
+
+/// The transaction that moves `ids` to `to`, with the suggested imports if `add_imports`; an error if a check
+/// blocks it.
+pub(crate) fn plan_move(
+    state: &ProjectState,
+    snapshot: &Snapshot,
+    sources: &Sources,
+    ids: &[AxiomIdDto],
+    to: DocId,
+    add_imports: bool,
+    expected: RevisionDto,
+) -> Result<Transaction, ApiError> {
+    let MovePlan { preview, target } = plan_move_of(state, snapshot, sources, ids, to)?;
+    if let Some(blocker) = preview.checks.iter().find(|c| c.blocker) {
+        return Err(ApiError::Invalid(blocker.message.clone()));
+    }
+    let mut commands = Vec::new();
+    if !preview.moved.is_empty() {
+        commands.push(Command::MoveComponents {
+            ids: preview.moved.iter().map(|id| AxiomId::from(*id)).collect(),
+            to: target,
+        });
+    }
+    for id in &preview.removed {
+        commands.push(Command::RemoveComponent {
+            id: AxiomId::from(*id),
+        });
+    }
+    if add_imports {
+        for suggestion in &preview.imports {
+            commands.push(Command::AddComponent {
+                doc: target,
+                component: ann::annotated(ann::import(&suggestion.iri), model::Annotations::new())
+                    .into(),
+            });
+        }
+    }
+    let count = preview.moved.len() + preview.removed.len();
+    let name = snapshot
+        .document(target)
+        .map(|d| document_name(d))
+        .unwrap_or_default();
+    Ok(Transaction {
+        label: format!(
+            "Move {} to {name}",
+            if count == 1 {
+                "Axiom".to_owned()
+            } else {
+                format!("{count} Axioms")
+            }
+        ),
+        commands,
+        expected: expected.into(),
+    })
+}
+
+/// What deleting entities would do.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct DeletePreview {
+    /// The revision it was planned on.
+    pub revision: RevisionDto,
+    /// The components that go: every one of an editable document that names one of the entities.
+    pub removed: Vec<AxiomIdDto>,
+    /// How many go from each document, with its name, in the order of the documents.
+    pub per_document: Vec<(DocIdDto, String, u32)>,
+    /// What blocks it or should be known.
+    pub checks: Vec<Check>,
+}
+
+/// What deleting the entities `iris` would do: every component of an editable document that names one of them goes
+/// (like Protégé); mentions in read-only documents stay, with a warning.
+pub(crate) fn preview_delete_entities(
+    snapshot: &Snapshot,
+    iris: &[String],
+) -> Result<DeletePreview, ApiError> {
+    let mut removed = Vec::new();
+    let mut per_document = Vec::new();
+    let mut checks = Vec::new();
+    let iris: Vec<model::Iri> = iris.iter().map(|iri| model::iri(iri)).collect();
+    for document in snapshot.documents() {
+        let keys: BTreeSet<model::AxiomKey> = iris
+            .iter()
+            .flat_map(|iri| document.store().by_iri(iri))
+            .collect();
+        if keys.is_empty() {
+            continue;
+        }
+        if document.check_editable().is_err() {
+            checks.push(Check::warning(
+                CheckCode::ReadOnly,
+                format!(
+                    "{} is read-only; its {} stay",
+                    document_name(document),
+                    count_axioms(keys.len())
+                ),
+            ));
+            continue;
+        }
+        per_document.push((
+            document.id().into(),
+            document_name(document),
+            u32::try_from(keys.len()).unwrap_or(u32::MAX),
+        ));
+        removed.extend(keys.into_iter().map(|key| {
+            AxiomIdDto::from(AxiomId {
+                doc: document.id(),
+                key,
+            })
+        }));
+    }
+    if removed.is_empty() {
+        checks.push(Check::blocker(
+            CheckCode::NothingToDo,
+            "Nothing to delete in an editable ontology",
+        ));
+    }
+    Ok(DeletePreview {
+        revision: snapshot.revision().into(),
+        removed,
+        per_document,
+        checks,
+    })
+}
+
+/// Formats the axiom count for preview messages.
+fn count_axioms(n: usize) -> String {
+    if n == 1 {
+        "1 axiom".to_owned()
+    } else {
+        format!("{n} axioms")
+    }
+}
+
+/// The transaction that deletes the entities `iris`.
+pub(crate) fn plan_delete_entities(
+    snapshot: &Snapshot,
+    iris: &[String],
+    expected: RevisionDto,
+) -> Result<Transaction, ApiError> {
+    let preview = preview_delete_entities(snapshot, iris)?;
+    if let Some(blocker) = preview.checks.iter().find(|c| c.blocker) {
+        return Err(ApiError::Invalid(blocker.message.clone()));
+    }
+    let label = match iris {
+        [one] => {
+            let iri = model::iri(one);
+            let kind = snapshot
+                .documents()
+                .find_map(|d| d.store().declarations(&iri).next().map(|(kind, _)| kind));
+            let short = snapshot
+                .current_ontology()
+                .and_then(|doc| snapshot.document(doc))
+                .or_else(|| snapshot.documents().next())
+                .map(|d| tokens::short_name(one, d.prefixes()))
+                .unwrap_or_else(|| one.clone());
+            match kind {
+                Some(kind) => format!("Delete {} {short}", crate::view::kind_label(kind)),
+                None => format!("Delete {short}"),
+            }
+        }
+        many => format!("Delete {} Entities", many.len()),
+    };
+    Ok(Transaction {
+        label,
+        commands: preview
+            .removed
+            .iter()
+            .map(|id| Command::RemoveComponent {
+                id: AxiomId::from(*id),
+            })
+            .collect(),
+        expected: expected.into(),
+    })
+}
+
+/// An entity to move in the hierarchy.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct ReparentDto {
+    /// Its kind: a class or a property.
+    pub kind: EntityKindDto,
+    /// The entity.
+    pub child: String,
+    /// The parent it is dragged from; `None` from the top level.
+    pub from: Option<String>,
+}
+
+/// The descendants of `iri` of `kind` in the asserted hierarchy of all loaded documents, `iri` included.
+fn descendants(snapshot: &Snapshot, kind: EntityKind, iri: &str) -> BTreeSet<String> {
+    let mut children: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for document in snapshot.documents() {
+        for (k, child, parent) in model::hierarchy::sub_relations(document.store()) {
+            if k == kind {
+                children
+                    .entry(parent.to_string())
+                    .or_default()
+                    .push(child.to_string());
+            }
+        }
+    }
+    let mut seen = BTreeSet::from([iri.to_owned()]);
+    let mut todo = vec![iri.to_owned()];
+    while let Some(next) = todo.pop() {
+        for child in children.get(&next).into_iter().flatten() {
+            if seen.insert(child.clone()) {
+                todo.push(child.clone());
+            }
+        }
+    }
+    seen
+}
+
+/// The transaction that puts `moves` below `to` (`None`: the top level), replacing the axiom to their old parent
+/// unless `copy`.
+pub(crate) fn plan_reparent(
+    snapshot: &Snapshot,
+    moves: &[ReparentDto],
+    to: Option<&str>,
+    copy: bool,
+    expected: RevisionDto,
+) -> Result<Transaction, ApiError> {
+    let current = snapshot
+        .current_ontology()
+        .and_then(|doc| snapshot.document(doc));
+    let prefixes = current
+        .or_else(|| snapshot.documents().next())
+        .map(|d| d.prefixes().clone())
+        .unwrap_or_default();
+    let short = |iri: &str| tokens::short_name(iri, &prefixes);
+    let mut commands = Vec::new();
+    for m in moves {
+        let kind = EntityKind::from(m.kind);
+        if sub_entity_of(kind, &m.child, &m.child).is_none() {
+            return Err(ApiError::Invalid(format!(
+                "{} have no hierarchy",
+                crate::view::kind_label(kind)
+            )));
+        }
+        if m.from.as_deref() == to {
+            continue;
+        }
+        if let Some(to) = to {
+            if descendants(snapshot, kind, &m.child).contains(to) {
+                return Err(ApiError::Invalid(format!(
+                    "{} cannot go below itself or one of its descendants",
+                    short(&m.child)
+                )));
+            }
+            let declared = model::iri(to);
+            if !snapshot
+                .documents()
+                .any(|d| d.store().declarations(&declared).any(|(k, _)| k == kind))
+            {
+                return Err(ApiError::Invalid(format!(
+                    "{} is not a {}",
+                    short(to),
+                    crate::view::kind_label(kind)
+                )));
+            }
+        }
+        let new = to.and_then(|to| sub_entity_of(kind, &m.child, to));
+        // The axioms to the old parent, in every document that has one.
+        let mut old = Vec::new();
+        if let (false, Some(from)) = (copy, m.from.as_deref())
+            && let Some(component) = sub_entity_of(kind, &m.child, from)
+        {
+            for document in snapshot.documents() {
+                for key in document.store().logically_equal(&component) {
+                    if document.check_editable().is_err() {
+                        return Err(ApiError::Invalid(format!(
+                            "{} is below {} in the read-only {}",
+                            short(&m.child),
+                            short(from),
+                            document_name(document)
+                        )));
+                    }
+                    old.push(AxiomId {
+                        doc: document.id(),
+                        key,
+                    });
+                }
+            }
+            if old.is_empty() {
+                return Err(ApiError::Invalid(format!(
+                    "{} is below {} through another axiom (an equivalence or intersection); edit it in its view",
+                    short(&m.child),
+                    short(from)
+                )));
+            }
+        }
+        // Already below `to`: nothing to add, only the old axioms go.
+        let present = new.as_ref().is_some_and(|component| {
+            snapshot
+                .documents()
+                .any(|d| d.store().logically_equal(component).next().is_some())
+        });
+        let mut old = old.into_iter();
+        match (new, present) {
+            (Some(component), false) => match old.next() {
+                Some(first) => {
+                    let mut comp = snapshot
+                        .component(first)
+                        .cloned()
+                        .ok_or_else(|| ApiError::Invalid("An axiom is gone".to_owned()))?;
+                    comp.component = component;
+                    commands.push(Command::ReplaceComponent {
+                        id: first,
+                        component: comp.into(),
+                    });
+                }
+                None => {
+                    let Some(target) = current else {
+                        return Err(ApiError::Invalid(
+                            "No current ontology; choose one in the status bar".to_owned(),
+                        ));
+                    };
+                    target.check_editable().map_err(|_| {
+                        ApiError::Invalid(format!(
+                            "The current ontology {} is read-only",
+                            document_name(target)
+                        ))
+                    })?;
+                    commands.push(Command::AddComponent {
+                        doc: target.id(),
+                        component: ann::annotated(component, model::Annotations::new()).into(),
+                    });
+                }
+            },
+            (Some(_), true) if copy => {
+                return Err(ApiError::Invalid(format!(
+                    "{} is below {} already",
+                    short(&m.child),
+                    to.map(short).unwrap_or_default()
+                )));
+            }
+            _ => {}
+        }
+        commands.extend(old.map(|id| Command::RemoveComponent { id }));
+    }
+    if commands.is_empty() {
+        return Err(ApiError::Invalid("Nothing changes".to_owned()));
+    }
+    let what = match moves {
+        [one] => short(&one.child),
+        many => format!("{} Entities", many.len()),
+    };
+    let label = match (to, copy) {
+        (Some(to), true) => format!("Add {what} under {}", short(to)),
+        (Some(to), false) => format!("Move {what} under {}", short(to)),
+        (None, _) => format!("Move {what} to the Top Level"),
+    };
+    Ok(Transaction {
+        label,
+        commands,
+        expected: expected.into(),
+    })
+}

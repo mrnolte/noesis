@@ -1,0 +1,632 @@
+//! Task-based saving, structured refusals, external-change choices, own writes
+//! and automatic saving.
+
+mod common;
+
+use common::Folder;
+use std::fs;
+use std::sync::mpsc::Receiver;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use api::dto::{CommandDto, RevisionDto, TaskEventDto, TaskKindDto, TransactionDto};
+use api::{
+    AutoSave, Core, DocId, Event, ModelChanged, OpenOptions, ProjectInfo, ReloadOptions,
+    SaveErrorCode, SaveReport, SaveRequest,
+};
+use camino::{Utf8Path, Utf8PathBuf};
+
+/// Upper bound for every wait; reached only if a test hangs.
+const GUARD: Duration = Duration::from_secs(20);
+
+const A_TTL: &str = "@prefix : <http://example.org/a#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<http://example.org/a> a owl:Ontology .
+
+:A a owl:Class .
+
+:B a owl:Class ;
+    rdfs:subClassOf :A .
+";
+
+const B_TTL: &str = "@prefix : <http://example.org/b#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+<http://example.org/b> a owl:Ontology .
+
+:C a owl:Class .
+";
+
+const C_OWL: &str = r#"<?xml version="1.0"?>
+<rdf:RDF xmlns="http://example.org/c#"
+     xmlns:owl="http://www.w3.org/2002/07/owl#"
+     xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    <owl:Ontology rdf:about="http://example.org/c"/>
+    <owl:Class rdf:about="http://example.org/c#X"/>
+</rdf:RDF>
+"#;
+
+const O_OFN: &str = "Prefix(:=<http://example.org/o#>)\nOntology(<http://example.org/o>\nDeclaration(Class(:O))\n)\n";
+
+/// A format the syntax layer keeps no source text of: saving writes it anew.
+const O_OWX: &str = "<?xml version=\"1.0\"?>\n<Ontology xmlns=\"http://www.w3.org/2002/07/owl#\" \
+                     ontologyIRI=\"http://example.org/o\">\n\
+                     <Declaration><Class IRI=\"http://example.org/o#O\"/></Declaration>\n</Ontology>\n";
+
+impl Folder {
+    fn write(&self, name: &str, text: &str) -> Utf8PathBuf {
+        let path = self.path.join(name);
+        fs::write(&path, text).unwrap_or_else(|e| panic!("{name}: {e}"));
+        path
+    }
+
+    fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.path.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
+    }
+}
+
+fn project(files: &[(&str, &str)]) -> Folder {
+    let folder = common::folder();
+    for (name, text) in files {
+        folder.write(name, text);
+    }
+    folder
+}
+
+fn options(folder: &Utf8Path) -> OpenOptions {
+    OpenOptions {
+        offline: true,
+        cache: Some(folder.join(".cache")),
+        timeout: Duration::from_secs(10),
+        ..OpenOptions::default()
+    }
+}
+
+/// A core that saves only when asked.
+fn core() -> Core {
+    let core = Core::new().unwrap_or_else(|e| panic!("core: {e}"));
+    core.set_auto_save(AutoSave::Off);
+    core
+}
+
+fn open(core: &Core, folder: &Folder) -> ProjectInfo {
+    let info = core
+        .open_project(&folder.path, &options(&folder.path))
+        .unwrap_or_else(|e| panic!("{}: {e}", folder.path));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    info
+}
+
+fn doc(info: &ProjectInfo, file: &str) -> DocId {
+    info.documents
+        .iter()
+        .find(|d| d.path.file_name() == Some(file))
+        .map(|d| d.id)
+        .unwrap_or_else(|| panic!("{file} not loaded"))
+}
+
+fn latest(core: &Core) -> RevisionDto {
+    core.snapshots().latest().revision().into()
+}
+
+/// Sets the prefix `ex` in `doc`: a change that is not saved.
+fn change(core: &Core, doc: DocId) {
+    let tx = TransactionDto {
+        label: "Set prefix".to_owned(),
+        commands: vec![CommandDto::SetPrefix {
+            doc: doc.into(),
+            prefix: "ex".to_owned(),
+            namespace: "http://example.org/ex#".to_owned(),
+        }],
+        expected: latest(core),
+    };
+    core.execute(tx).unwrap_or_else(|e| panic!("{e}"));
+}
+
+fn dirty(core: &Core, doc: DocId) -> bool {
+    core.view_document(doc)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .doc
+        .dirty
+}
+
+fn text(core: &Core, doc: DocId) -> String {
+    core.view_source(doc).unwrap_or_else(|e| panic!("{e}")).text
+}
+
+fn save(core: &Core, docs: &[DocId]) -> SaveReport {
+    core.save(docs, &SaveRequest::default())
+        .unwrap_or_else(|e| panic!("save: {e}"))
+}
+
+fn codes(report: &SaveReport) -> Vec<(DocId, SaveErrorCode)> {
+    report
+        .failed
+        .iter()
+        .map(|e| (e.doc.into(), e.code))
+        .collect()
+}
+
+fn with_d(text: &str) -> String {
+    format!("{text}\n:D a owl:Class .\n")
+}
+
+/// Waits for an event `pick` accepts.
+fn wait_for<T>(events: &Receiver<Event>, mut pick: impl FnMut(Event) -> Option<T>) -> T {
+    let end = Instant::now() + GUARD;
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        match events.recv_timeout(left) {
+            Ok(event) => {
+                if let Some(found) = pick(event) {
+                    return found;
+                }
+            }
+            Err(err) => panic!("no such event: {err}"),
+        }
+    }
+}
+
+/// Waits until the writer recorded that `doc` was saved.
+fn wait_saved(events: &Receiver<Event>, doc: DocId) -> ModelChanged {
+    wait_for(events, |event| match event {
+        Event::ModelChanged(changed) if changed.saved.contains(&doc.into()) => Some(changed),
+        _ => None,
+    })
+}
+
+#[test]
+fn save_runs_as_task_and_marks_saved() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder);
+    let a = doc(&info, "a.ttl");
+    change(&core, a);
+    assert!(dirty(&core, a));
+    let events = core.subscribe();
+    let report = save(&core, &[a]);
+    assert_eq!(report.saved, vec![a.into()]);
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    assert!(!dirty(&core, a));
+    assert_eq!(folder.read("a.ttl"), text(&core, a));
+    assert!(folder.read("a.ttl").contains("@prefix ex:"));
+    let all: Vec<Event> = events.try_iter().collect();
+    let task = all.iter().find_map(|event| match event {
+        Event::TaskProgress(TaskEventDto::Queued { status })
+            if status.kind == TaskKindDto::Save =>
+        {
+            Some(status.title.clone())
+        }
+        _ => None,
+    });
+    assert_eq!(task.as_deref(), Some("Save a.ttl"));
+    let saved = all.iter().find_map(|event| match event {
+        Event::ModelChanged(changed) if changed.label == "Save" => Some(changed.saved.clone()),
+        _ => None,
+    });
+    assert_eq!(saved, Some(vec![a.into()]));
+
+    // Nothing to save: the file is left alone.
+    let again = save(&core, &[a]);
+    assert!(again.saved.is_empty() && again.failed.is_empty());
+}
+
+#[test]
+fn save_waits_for_source_mapping() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let hold = core.hold_source_mapping();
+    let info = core
+        .open_project(&folder.path, &options(&folder.path))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let a = doc(&info, "a.ttl");
+    let saver = {
+        let core = core.clone();
+        thread::spawn(move || core.save(&[a], &SaveRequest::default()))
+    };
+    thread::sleep(Duration::from_millis(200));
+    assert!(!saver.is_finished(), "saving waits for the source text");
+    drop(hold);
+    let report = saver
+        .join()
+        .unwrap_or_else(|_| panic!("panicked"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    assert_eq!(folder.read("a.ttl"), A_TTL, "never rewritten canonically");
+    change(&core, a);
+    assert_eq!(save(&core, &[a]).saved, vec![a.into()]);
+    assert_eq!(folder.read("a.ttl"), text(&core, a));
+}
+
+#[test]
+fn save_all_reports_each_failure_and_saves_the_rest() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder);
+    let (a, b) = (doc(&info, "a.ttl"), doc(&info, "b.ttl"));
+    change(&core, a);
+    change(&core, b);
+    // Changed by another program; the watcher is off, so the core learns it while saving.
+    folder.write("b.ttl", &with_d(B_TTL));
+    let report = core
+        .save_all(&SaveRequest::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report.saved, vec![a.into()]);
+    assert_eq!(codes(&report), vec![(b, SaveErrorCode::ExternallyChanged)]);
+    assert_eq!(folder.read("b.ttl"), with_d(B_TTL), "not overwritten");
+    assert!(dirty(&core, b));
+    assert_eq!(core.externally_changed(), vec![b]);
+}
+
+#[test]
+fn save_of_deleted_file_is_refused() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder);
+    let a = doc(&info, "a.ttl");
+    change(&core, a);
+    fs::remove_file(folder.path.join("a.ttl")).unwrap_or_else(|e| panic!("{e}"));
+    let report = save(&core, &[a]);
+    assert_eq!(codes(&report), vec![(a, SaveErrorCode::ExternallyDeleted)]);
+    assert!(!folder.path.join("a.ttl").exists());
+
+    // „Keep Mine (Recreate File on Save)“.
+    core.keep_mine(&[a]).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(save(&core, &[a]).saved, vec![a.into()]);
+    assert_eq!(folder.read("a.ttl"), text(&core, a));
+}
+
+#[test]
+fn keep_mine_overwrites_and_clears_externally_changed() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder);
+    let a = doc(&info, "a.ttl");
+    change(&core, a);
+    let path = folder.write("a.ttl", &with_d(A_TTL));
+    core.reload(std::slice::from_ref(&path), &ReloadOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(core.externally_changed(), vec![a]);
+    core.keep_mine(&[a]).unwrap_or_else(|e| panic!("{e}"));
+    assert!(core.externally_changed().is_empty());
+
+    // The file changes once more: that change was not seen, so it is not overwritten.
+    folder.write("a.ttl", &with_d(&with_d(A_TTL)));
+    let report = save(&core, &[a]);
+    assert_eq!(codes(&report), vec![(a, SaveErrorCode::ExternallyChanged)]);
+
+    core.keep_mine(&[a]).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(save(&core, &[a]).saved, vec![a.into()]);
+    assert_eq!(folder.read("a.ttl"), text(&core, a));
+    assert!(!folder.read("a.ttl").contains(":D a owl:Class"));
+    assert!(!dirty(&core, a));
+    assert!(core.externally_changed().is_empty());
+}
+
+#[test]
+fn take_external_discards_unsaved_changes() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder);
+    let a = doc(&info, "a.ttl");
+    change(&core, a);
+    let path = folder.write("a.ttl", &with_d(A_TTL));
+    core.reload(std::slice::from_ref(&path), &ReloadOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.reload_documents(
+        &[a],
+        &ReloadOptions {
+            discard_unsaved: true,
+        },
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(text(&core, a), with_d(A_TTL));
+    assert!(!dirty(&core, a));
+    assert!(core.externally_changed().is_empty());
+}
+
+#[test]
+fn merge_external_in_core() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder);
+    let a = doc(&info, "a.ttl");
+    change(&core, a);
+    let path = folder.write("a.ttl", &with_d(A_TTL));
+    core.reload(std::slice::from_ref(&path), &ReloadOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(core.externally_changed(), vec![a]);
+    let events = core.subscribe();
+    let report = core.merge_external(&[a]).unwrap_or_else(|e| panic!("{e}"));
+    let [merged] = &report.merged[..] else {
+        panic!("{report:?}")
+    };
+    assert_eq!((merged.doc, merged.conflicts), (a.into(), 0));
+    let merged_text = text(&core, a);
+    assert!(merged_text.contains(":D a owl:Class"), "{merged_text}");
+    assert!(merged_text.contains("@prefix ex:"), "{merged_text}");
+    assert!(dirty(&core, a));
+    assert!(core.externally_changed().is_empty());
+    let label = wait_for(&events, |event| match event {
+        Event::ModelChanged(changed) if changed.changed_docs.contains(&a.into()) => {
+            Some(changed.label)
+        }
+        _ => None,
+    });
+    assert_eq!(label, "Merge External Changes");
+
+    // The file read is the base now: saving overwrites it without asking.
+    assert_eq!(save(&core, &[a]).saved, vec![a.into()]);
+    assert_eq!(folder.read("a.ttl"), merged_text);
+}
+
+#[test]
+fn reload_between_write_and_mark_saved_is_no_external_change() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder);
+    let a = doc(&info, "a.ttl");
+    change(&core, a);
+    let events = core.subscribe();
+    let hold = core.hold_saving();
+    let saver = {
+        let core = core.clone();
+        thread::spawn(move || core.save(&[a], &SaveRequest::default()))
+    };
+    let end = Instant::now() + GUARD;
+    while folder.read("a.ttl") == A_TTL {
+        assert!(Instant::now() < end, "never written");
+        thread::sleep(Duration::from_millis(5));
+    }
+    // The file is written, the writer does not know yet: the document is still dirty with the old file state.
+    let path = folder.path.join("a.ttl");
+    let report = core
+        .reload(std::slice::from_ref(&path), &ReloadOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(report.externally_changed.is_empty(), "own write");
+    drop(hold);
+    let saved = saver
+        .join()
+        .unwrap_or_else(|_| panic!("panicked"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(saved.saved, vec![a.into()]);
+    assert!(!dirty(&core, a));
+    let external = events.try_iter().any(|event| {
+        matches!(&event, Event::ExternallyChanged(_))
+            || matches!(&event, Event::ModelChanged(c) if c.label == "External Change")
+    });
+    assert!(!external);
+    assert!(core.externally_changed().is_empty());
+}
+
+#[test]
+fn rewrite_needs_confirmation_once_per_document() {
+    let folder = project(&[("o.owx", O_OWX)]);
+    let core = core();
+    let info = open(&core, &folder);
+    let o = doc(&info, "o.owx");
+    change(&core, o);
+    let report = save(&core, &[o]);
+    assert_eq!(
+        codes(&report),
+        vec![(o, SaveErrorCode::RewriteNeedsConfirmation)]
+    );
+    assert_eq!(folder.read("o.owx"), O_OWX);
+
+    let report = core
+        .save(
+            &[o],
+            &SaveRequest {
+                allow_rewrite: true,
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report.saved, vec![o.into()]);
+    assert!(folder.read("o.owx").contains("<Prefix name=\"ex\""));
+
+    // Remembered for the session.
+    let tx = TransactionDto {
+        label: "Remove prefix".to_owned(),
+        commands: vec![CommandDto::RemovePrefix {
+            doc: o.into(),
+            prefix: "ex".to_owned(),
+        }],
+        expected: latest(&core),
+    };
+    core.execute(tx).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(save(&core, &[o]).saved, vec![o.into()]);
+}
+
+#[test]
+fn functional_with_source_saves_without_confirmation() {
+    let folder = project(&[("o.ofn", O_OFN)]);
+    let core = core();
+    let info = open(&core, &folder);
+    let o = doc(&info, "o.ofn");
+    change(&core, o);
+    let report = save(&core, &[o]);
+    assert_eq!(report.saved, vec![o.into()]);
+    let written = folder.read("o.ofn");
+    assert_eq!(written, text(&core, o));
+    assert_eq!(
+        written,
+        O_OFN.replace(
+            "Prefix(:=<http://example.org/o#>)
+",
+            "Prefix(:=<http://example.org/o#>)
+Prefix(ex:=<http://example.org/ex#>)
+"
+        )
+    );
+}
+
+#[test]
+fn rdf_xml_with_source_saves_without_confirmation() {
+    let folder = project(&[("c.owl", C_OWL)]);
+    let core = core();
+    let info = open(&core, &folder);
+    let c = doc(&info, "c.owl");
+    change(&core, c);
+    let report = save(&core, &[c]);
+    assert_eq!(report.saved, vec![c.into()]);
+    let written = folder.read("c.owl");
+    assert_eq!(written, text(&core, c));
+    assert!(written.contains("<owl:Class rdf:about=\"http://example.org/c#X\"/>"));
+}
+
+#[test]
+fn auto_save_after_idle() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder);
+    let a = doc(&info, "a.ttl");
+    core.set_auto_save(AutoSave::AfterIdle { seconds: 1 });
+    let events = core.subscribe();
+    let changed = Instant::now();
+    change(&core, a);
+    wait_saved(&events, a);
+    assert!(
+        changed.elapsed() >= Duration::from_secs(1),
+        "not before the quiet time"
+    );
+    assert!(!dirty(&core, a));
+    assert_eq!(folder.read("a.ttl"), text(&core, a));
+}
+
+#[test]
+fn auto_save_on_focus_loss() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(core.auto_save(), AutoSave::OnFocusLoss, "the default");
+    let info = open(&core, &folder);
+    let a = doc(&info, "a.ttl");
+    change(&core, a);
+    let events = core.subscribe();
+    core.focus_lost();
+    wait_saved(&events, a);
+    assert!(!dirty(&core, a));
+}
+
+#[test]
+fn auto_save_skips_unconfirmed_and_externally_changed() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL), ("o.owx", O_OWX)]);
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    let info = open(&core, &folder);
+    let (a, b, o) = (
+        doc(&info, "a.ttl"),
+        doc(&info, "b.ttl"),
+        doc(&info, "o.owx"),
+    );
+    change(&core, a);
+    change(&core, b);
+    change(&core, o);
+    let path = folder.write("a.ttl", &with_d(A_TTL));
+    core.reload(std::slice::from_ref(&path), &ReloadOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let events = core.subscribe();
+    core.focus_lost();
+    wait_saved(&events, b);
+    // The auto-save reports when it is done; give it the time to end.
+    thread::sleep(Duration::from_millis(300));
+    assert!(dirty(&core, a), "changed on disk: the user is asked first");
+    assert!(
+        dirty(&core, o),
+        "a new layout needs the user's confirmation"
+    );
+    assert_eq!(folder.read("a.ttl"), with_d(A_TTL));
+    assert_eq!(folder.read("o.owx"), O_OWX);
+    let failed = events
+        .try_iter()
+        .any(|event| matches!(event, Event::AutoSaveFailed(_)));
+    assert!(!failed, "neither is a failure to report");
+}
+
+#[test]
+fn event_names_deleted_files() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder);
+    let (a, b) = (doc(&info, "a.ttl"), doc(&info, "b.ttl"));
+    change(&core, a);
+    change(&core, b);
+    let pa = folder.path.join("a.ttl");
+    fs::remove_file(&pa).unwrap_or_else(|e| panic!("{e}"));
+    let pb = folder.write("b.ttl", &with_d(B_TTL));
+    let events = core.subscribe();
+    core.reload(&[pa, pb], &ReloadOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let changed = wait_for(&events, |event| match event {
+        Event::ExternallyChanged(changed) => Some(changed),
+        _ => None,
+    });
+    assert_eq!(changed.docs, vec![a.into(), b.into()]);
+    assert_eq!(changed.deleted, vec![a.into()]);
+}
+
+#[test]
+fn merge_then_save_with_watcher() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = core
+        .open_project(
+            &folder.path,
+            &OpenOptions {
+                watch: true,
+                ..options(&folder.path)
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    let a = doc(&info, "a.ttl");
+    change(&core, a);
+    let events = core.subscribe();
+    folder.write("a.ttl", &with_d(A_TTL));
+    wait_for(&events, |event| match event {
+        Event::ExternallyChanged(changed) => Some(changed),
+        _ => None,
+    });
+    core.merge_external(&[a]).unwrap_or_else(|e| panic!("{e}"));
+    let (done, wait) = std::sync::mpsc::channel();
+    let saver = core.clone();
+    thread::spawn(move || {
+        let _ = done.send(saver.save_all(&SaveRequest::default()));
+    });
+    let report = wait
+        .recv_timeout(GUARD)
+        .unwrap_or_else(|e| panic!("saving hangs: {e}"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report.saved, vec![a.into()], "{:?}", report.failed);
+    assert_eq!(folder.read("a.ttl"), text(&core, a));
+}
+
+#[test]
+fn merge_reports_a_base_changed_while_reading() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder);
+    let a = doc(&info, "a.ttl");
+    change(&core, a);
+    let path = folder.write("a.ttl", &with_d(A_TTL));
+    core.reload(std::slice::from_ref(&path), &ReloadOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let hold = tasks::pause::hold("merge.compared");
+    let merging = {
+        let core = core.clone();
+        thread::spawn(move || core.merge_external(&[a]))
+    };
+    assert!(hold.reached(GUARD));
+    // Between reading the file and merging, the user keeps theirs and saves: the base is new.
+    core.keep_mine(&[a]).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(save(&core, &[a]).saved, vec![a.into()]);
+    hold.release();
+    let merged = merging.join().unwrap_or_else(|_| panic!("joins"));
+    assert!(
+        matches!(merged, Err(api::ApiError::Reload(_))),
+        "{merged:?}"
+    );
+    // Nothing of the old reading went in: the file holds what was saved.
+    assert!(!folder.read("a.ttl").contains(":D a owl:Class"));
+}

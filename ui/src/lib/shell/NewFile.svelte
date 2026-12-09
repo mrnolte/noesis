@@ -1,0 +1,192 @@
+<!--
+  Previews a project-relative file path and validation checks. New ontologies also choose
+  a format, ontology IRI and current-ontology status. Creation refreshes undo and opens the result.
+-->
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { commands, type NamedNewFileFormat, type NewFileDto, type NewFileFormat, type NewFileKind } from "../api/bindings";
+  import { call } from "../api/core";
+  import { checkedInput } from "./checked.svelte";
+  import { DialogAction } from "./dialogs.svelte";
+  import Dialog from "./Dialog.svelte";
+  import type { Workspace } from "./workspace.svelte";
+
+  let { ws, kind, folder, onclose }: { ws: Workspace; kind: NewFileKind; folder: string; onclose: () => void } = $props();
+
+  const TITLES: Record<NewFileKind, string> = { Ontology: "New Ontology", Folder: "New Folder", Text: "New Text File", Catalog: "New Catalog" };
+  let formats = $state<NamedNewFileFormat[]>([]);
+
+  // svelte-ignore state_referenced_locally
+  let name = $state(kind === "Catalog" ? "catalog-v001.xml" : "");
+  let format = $state<NewFileFormat>("Turtle");
+  /** Whether the user chose a format; until then the core's default (its first) is chosen once the list comes. */
+  let picked = false;
+  /** The ontology IRI the user wrote; `null` while it follows the suggestion. */
+  let iri = $state<string | null>(null);
+  let setCurrent = $state(true);
+  const action = new DialogAction();
+  let input: HTMLInputElement | undefined = $state();
+
+  const request = $derived<NewFileDto>({
+    kind,
+    folder,
+    name,
+    format: kind === "Ontology" ? format : null,
+    ontology_iri: kind === "Ontology" ? iri : null,
+    set_current: kind === "Ontology" && setCurrent,
+  });
+
+  onMount(() => {
+    input?.focus();
+    if (kind !== "Ontology") return;
+    const session = ws.session;
+    commands.newFileFormats().then(
+      (named) => {
+        if (!session.alive) return;
+        formats = named;
+        if (!picked && named.length > 0) format = named[0].format;
+      },
+      (err) => {
+        if (session.alive) ws.report(err);
+      },
+    );
+  });
+
+  const checked = checkedInput(
+    () => request,
+    (asked) => call(commands.previewNewFile(asked)),
+    (err) => ws.report(err),
+    120,
+  );
+  const preview = $derived(checked.last);
+  /** Blockers only once there is a name: an empty field is no error yet. */
+  const blockers = $derived((preview?.checks ?? []).filter((c) => c.blocker && !(c.code === "NameMissing" && name.trim() === "")));
+  /** Only a preview of the fields as they are now lets it be created. */
+  // A new ontology waits for the formats of the core: its default is the first of them.
+  const ready = $derived(
+    checked.current !== null && checked.current.checks.every((c) => !c.blocker) && (kind !== "Ontology" || formats.length > 0),
+  );
+
+  async function create() {
+    if (!ready) return;
+    // Capture the values used by the continuation before the request can close.
+    const madeKind = kind;
+    const session = ws.session;
+    await action.run(async () => {
+      const made = await call(commands.newFile(request));
+      if (!session.alive) return;
+      onclose();
+      await ws.loadUndo();
+      if (!session.alive) return;
+      ws.reveal?.(made.path);
+      if (made.doc !== null) ws.openTab({ type: "ontology", doc: made.doc });
+      else if (madeKind === "Text" || madeKind === "Catalog") await ws.openFile(made.path);
+    }, (err) => {
+      if (session.alive) ws.report(err);
+    });
+  }
+
+</script>
+
+<Dialog onsubmit={create} busy={action.busy} submitReady={ready} title={TITLES[kind]} {onclose}>
+  <div class="nf">
+    <label class="field">
+      <span class="lab">Name</span>
+      <input class="in lg" bind:this={input} bind:value={name} spellcheck="false" aria-label="Name" placeholder={kind === "Folder" ? "e.g. modules" : "e.g. tools"} />
+    </label>
+    {#if kind === "Ontology"}
+      <div class="field">
+        <span class="lab">Format</span>
+        <div class="formats" role="radiogroup" aria-label="Format">
+          {#each formats as { format: id, name: label } (id)}
+            <button type="button" class="fmt" role="radio" aria-checked={format === id} class:on={format === id} onclick={() => ((format = id), (picked = true))}>{label}</button>
+          {/each}
+        </div>
+      </div>
+      <label class="field">
+        <span class="lab">Ontology IRI</span>
+        <input
+          class="in lg mono"
+          value={iri ?? preview?.suggested_iri ?? ""}
+          spellcheck="false"
+          aria-label="Ontology IRI"
+          oninput={(e) => (iri = (e.currentTarget as HTMLInputElement).value)}
+        />
+      </label>
+      <label class="check"><input type="checkbox" bind:checked={setCurrent} /> Set as Current Ontology</label>
+    {/if}
+    <div class="path">
+      Creates <span class="mono">{preview?.path ?? "…"}</span>
+    </div>
+    {#each blockers as check, i (i)}<div class="chk">{check.message}</div>{/each}
+  </div>
+  {#snippet footer()}
+    <button type="button" class="btn" onclick={onclose}>Cancel</button>
+    <button type="button" class="btn pri" disabled={!ready || action.busy} onclick={() => void create()}>Create</button>
+  {/snippet}
+</Dialog>
+
+<style>
+  .nf {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: min(500px, calc(100vw - 80px));
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .lab {
+    font-size: var(--size-small);
+    color: var(--text-muted);
+  }
+  .mono {
+    font-family: var(--font-mono);
+    font-size: var(--size-list);
+  }
+  .formats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .fmt {
+    height: 26px;
+    padding: 0 10px;
+    border: 1px solid var(--border-field);
+    border-radius: var(--radius-control);
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: var(--size-small);
+    cursor: pointer;
+  }
+  .fmt.on {
+    background: var(--bg-select);
+    border-color: transparent;
+  }
+  .check {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--size-small);
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+  .check input {
+    margin: 0;
+    accent-color: var(--accent);
+  }
+  .path {
+    font-size: var(--size-small);
+    color: var(--text-muted);
+  }
+  .path .mono {
+    color: var(--text-strong);
+  }
+  .chk {
+    font-size: var(--size-small);
+    color: var(--error-text);
+  }
+</style>

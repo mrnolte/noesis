@@ -1,0 +1,297 @@
+---
+source: crates/cli/tests/commands.rs
+expression: run.stdout
+---
+catalog-v001.xml
+  -       WeakWarning catalog.no-local-copy          The import <http://www.w3.org/2006/time> of ontologies/mfg.ttl resolves only from the web
+                                                    Resolved from the web, cached less than a minute ago.
+  -       WeakWarning catalog.no-local-copy          The import <http://www.w3.org/ns/prov-o> of ontologies/mfg.ttl resolves only from the web
+                                                    Resolved from the web, cached less than a minute ago.
+  8:71    Error       catalog.target-missing         The catalog maps <https://w3id.org/acme/qa/1.4.0> to imports/acme-qa-1.4.0.owl, which does not exist
+  9:81    Warning     catalog.rewrite-target-missing IRIs starting with `http://purl.obolibrary.org/obo/` are rewritten to the folder imports/obo, which does not exist
+imports/bfo-2020.owl
+  2:10    Warning     prefix.unused                  The prefix `:` is never used
+                                                    No IRI of the document starts with `http://purl.obolibrary.org/obo/bfo-temporalized-relations.owl/`.
+  13:30   Info        modeling.iri-file-extension    The ontology IRI ends with a file extension
+                                                    The IRI names the ontology, not a file in one format; with an extension it breaks when format or place changes, and the server cannot offer other formats. OOPS! P36.
+  13:30   Error       project.duplicate-ontology-iri Another project file has the same ontology IRI <http://purl.obolibrary.org/obo/bfo.owl>
+                                                    Imports of it resolve through the catalog, else to the file with the shortest path.
+  17:19   WeakWarning literal.no-language            Text without language tag in <http://purl.org/dc/terms/title>
+                                                    Labels, comments and definitions are text in a language.
+  41:23   WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#comment>
+                                                    Labels, comments and definitions are text in a language.
+  202:6   WeakWarning modeling.equivalent-properties-missing <http://purl.obolibrary.org/obo/BFO_0000057> and <https://w3id.org/acme/mfg#hasParticipant> have the same name or label, but are not declared equivalent
+                                                    Two properties meant alike but not declared equivalent split the data: a query over one misses what was said with the other. OOPS! P12.
+                                                    also at ontologies/mfg.ttl 186:17
+  296:25  WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2004/02/skos/core#scopeNote>
+                                                    Labels, comments and definitions are text in a language.
+  297:25  WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2004/02/skos/core#scopeNote>
+                                                    Labels, comments and definitions are text in a language.
+  333:6   Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000082> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  412:6   Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000108> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  426:6   Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000110> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  440:6   Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000111> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  455:6   Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000113> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  625:6   Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000137> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  673:6   Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000153> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  688:6   Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000163> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  702:6   Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000164> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  723:6   Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000165> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  744:6   Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000166> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  773:6   Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000167> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  802:6   Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000170> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  834:6   WeakWarning modeling.equivalent-properties-missing <http://purl.obolibrary.org/obo/BFO_0000171> and <https://w3id.org/acme/mfg#locatedIn> have the same name or label, but are not declared equivalent
+                                                    Two properties meant alike but not declared equivalent split the data: a query over one misses what was said with the other. OOPS! P12.
+                                                    also at ontologies/mfg.ttl 193:12
+  865:6   Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000172> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  880:6   Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000173> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  939:6   Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000177> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  1151:6  Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000199> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  1173:6  Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000200> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  1195:6  Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000210> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  1217:6  Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000211> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  1241:6  Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000216> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  1254:6  Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000217> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  1282:6  Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000219> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  1306:6  Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000220> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  1417:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000002> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1450:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000004> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1469:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000006> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1488:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000008> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1494:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000008> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1516:57 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000009> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1540:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000011> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1546:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000011> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1569:57 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000015> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1579:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000015> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1585:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000015> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1634:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000018> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1711:57 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000026> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1735:9  WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2004/02/skos/core#scopeNote>
+                                                    Labels, comments and definitions are text in a language.
+  1736:25 WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2004/02/skos/core#scopeNote>
+                                                    Labels, comments and definitions are text in a language.
+  1770:57 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000029> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1783:57 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000029> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1853:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000035> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1859:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000035> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1869:57 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000035> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1882:57 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000035> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1907:57 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000038> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1917:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000038> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1937:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000040> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1947:57 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000040> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1971:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000140> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1977:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000140> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  2012:57 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000142> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  2067:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000147> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  2086:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000148> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+imports/bfo-core.owl
+  12:30   Info        modeling.iri-file-extension    The ontology IRI ends with a file extension
+                                                    The IRI names the ontology, not a file in one format; with an extension it breaks when format or place changes, and the server cannot offer other formats. OOPS! P36.
+  12:30   Error       project.duplicate-ontology-iri Another project file has the same ontology IRI <http://purl.obolibrary.org/obo/bfo.owl>
+                                                    Imports of it resolve through the catalog, else to the file with the shortest path.
+  16:19   WeakWarning literal.no-language            Text without language tag in <http://purl.org/dc/terms/title>
+                                                    Labels, comments and definitions are text in a language.
+  41:23   WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#comment>
+                                                    Labels, comments and definitions are text in a language.
+  292:25  WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2004/02/skos/core#scopeNote>
+                                                    Labels, comments and definitions are text in a language.
+  293:25  WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2004/02/skos/core#scopeNote>
+                                                    Labels, comments and definitions are text in a language.
+  374:6   Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000108> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  522:6   Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000153> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  757:6   Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000199> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  778:6   Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000200> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  799:6   Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000210> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  821:6   Info        modeling.missing-inverse       The object property <http://purl.obolibrary.org/obo/BFO_0000216> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  930:50  WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000002> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  961:50  WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000004> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  979:50  WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000006> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  997:50  WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000008> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1003:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000008> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1024:57 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000009> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1047:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000011> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1053:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000011> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1075:57 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000015> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1085:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000015> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1091:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000015> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1137:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000018> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1209:57 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000026> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1231:9  WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2004/02/skos/core#scopeNote>
+                                                    Labels, comments and definitions are text in a language.
+  1232:25 WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2004/02/skos/core#scopeNote>
+                                                    Labels, comments and definitions are text in a language.
+  1265:57 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000029> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1278:57 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000029> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1344:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000035> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1350:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000035> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1360:57 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000035> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1373:57 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000035> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1397:57 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000038> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1407:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000038> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1426:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000040> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1436:57 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000040> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1459:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000140> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1465:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000140> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1498:57 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000142> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1550:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000147> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+  1568:50 WeakWarning modeling.recursive-definition  The class <http://purl.obolibrary.org/obo/BFO_0000148> is used in its own definition
+                                                    A class defined through itself gives the reasoner nothing to go on: the definition says less than it seems to. OOPS! P24.
+imports/catalog-v001.xml
+  5:134   WeakWarning catalog.shadowed               <http://purl.obolibrary.org/obo/bfo/2020/bfo.owl> is mapped to the same file before, in catalog-v001.xml line 4; this entry is never used
+ontologies/mfg-de.ttl
+  10:1    WeakWarning meta.no-license                The ontology declares no license
+                                                    Without a license, others cannot tell whether and how they may reuse the ontology, so it is reused less or against the authors' intent. OOPS! P41.
+ontologies/mfg.ttl
+  11:9    Warning     prefix.unused                  The prefix `prov:` is never used
+                                                    No IRI of the document starts with `http://www.w3.org/ns/prov#`.
+  13:9    Warning     prefix.duplicate-namespace     The prefix `sdo:` has the same namespace as `schema:`
+                                                    `https://schema.org/`
+  14:9    WeakWarning prefix.from-unresolved-import  The prefix `qa:` belongs to the unresolved import <https://w3id.org/acme/qa/1.4.0>
+  18:20   Warning     meta.version-mismatch          `owl:versionInfo` “2.2.1” does not match the version IRI (2.3.0)
+  21:17   Warning     import.unused                  No entity of <http://www.w3.org/ns/prov-o> is used
+                                                    Neither the ontology nor its imports declare an entity this document refers to.
+  22:17   Error       import.unresolved              The import <https://w3id.org/acme/qa/1.4.0> does not resolve
+                                                    The catalog catalog-v001.xml line 8 maps it to imports/acme-qa-1.4.0.owl, which does not exist; offline, and the cache has no copy.
+  27:19   WeakWarning literal.no-language            Text without language tag in <http://www.w3.org/2000/01/rdf-schema#comment>
+                                                    Labels, comments and definitions are text in a language.
+  139:17  Info        modeling.missing-inverse       The object property <https://w3id.org/acme/mfg#commissionedAt> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  147:15  WeakWarning modeling.missing-domain-range  The object property <https://w3id.org/acme/mfg#compliesWith> has no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  147:15  Info        modeling.missing-inverse       The object property <https://w3id.org/acme/mfg#compliesWith> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  154:14  WeakWarning modeling.missing-domain-range  The object property <https://w3id.org/acme/mfg#componentOf> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  160:11  WeakWarning modeling.missing-domain-range  The object property <https://w3id.org/acme/mfg#controls> has no domain
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  160:11  Info        modeling.missing-inverse       The object property <https://w3id.org/acme/mfg#controls> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  178:15  Info        modeling.missing-inverse       The object property <https://w3id.org/acme/mfg#hasCondition> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  186:17  WeakWarning modeling.missing-domain-range  The object property <https://w3id.org/acme/mfg#hasParticipant> has no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  186:17  Info        modeling.missing-inverse       The object property <https://w3id.org/acme/mfg#hasParticipant> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  193:12  WeakWarning modeling.missing-domain-range  The object property <https://w3id.org/acme/mfg#locatedIn> has no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  193:12  Info        modeling.missing-inverse       The object property <https://w3id.org/acme/mfg#locatedIn> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  200:11  WeakWarning modeling.missing-domain-range  The object property <https://w3id.org/acme/mfg#measures> has no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  200:11  Info        modeling.missing-inverse       The object property <https://w3id.org/acme/mfg#measures> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  207:17  WeakWarning modeling.missing-domain-range  The object property <https://w3id.org/acme/mfg#requiresPermit> has no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  207:17  Info        modeling.missing-inverse       The object property <https://w3id.org/acme/mfg#requiresPermit> has no inverse
+                                                    Without an inverse the relation is named in one direction only; queries and readers going the other way have to spell it out themselves. OOPS! P13.
+  236:15  WeakWarning modeling.missing-domain-range  The data property <https://w3id.org/acme/mfg#serialNumber> has no domain
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  243:25  WeakWarning modeling.missing-domain-range  The data property <https://w3id.org/acme/mfg#technicalSpecification> has no domain and no range
+                                                    Without domain and range the property says nothing about what it connects: a reasoner infers nothing from its use, and users may apply it to anything. OOPS! P11.
+  329:11  WeakWarning modeling.equivalent-classes-missing <http://www.w3.org/ns/prov#Location> and <https://w3id.org/acme/mfg#Location> have the same name or label, but are not declared equivalent
+                                                    Classes meant alike in different namespaces but not declared equivalent split the data: a query over one misses the individuals of the other. OOPS! P30.
+  457:20  Info        annotation.missing-comment     The class <https://w3id.org/acme/qa#QualityStandard> has no comment or definition
+                                                    Without a definition, readers must guess the meaning from the name, and different people end up using the term differently. OOPS! P08.
+  457:20  Info        annotation.missing-label       The class <https://w3id.org/acme/qa#QualityStandard> has no label
+                                                    Without a label, people see only the IRI: the ontology is hard to read, to search and to reuse. OOPS! P08.
+  471:14  Info        modeling.naming-convention     <https://w3id.org/acme/mfg#cnc_mill_03> is not named in CamelCase like the others
+                                                    Mixed conventions make names hard to guess and to read, and lead to near-duplicate entities. OOPS! P22.
+  489:9   Info        modeling.naming-convention     <https://w3id.org/acme/mfg#hall_B> is not named in CamelCase like the others
+                                                    Mixed conventions make names hard to guess and to read, and lead to near-duplicate entities. OOPS! P22.
+  495:11  Info        modeling.naming-convention     <https://w3id.org/acme/mfg#lathe_07> is not named in CamelCase like the others
+                                                    Mixed conventions make names hard to guess and to read, and lead to near-duplicate entities. OOPS! P22.
+  502:12  Info        modeling.naming-convention     <https://w3id.org/acme/mfg#sensor_44> is not named in CamelCase like the others
+                                                    Mixed conventions make names hard to guess and to read, and lead to near-duplicate entities. OOPS! P22.
+  509:13  Info        modeling.naming-convention     <https://w3id.org/acme/mfg#spindle_12> is not named in CamelCase like the others
+                                                    Mixed conventions make names hard to guess and to read, and lead to near-duplicate entities. OOPS! P22.
+  598:45  Warning     owl.undeclared-entity          <https://w3id.org/acme/mfg#ToolWear> is not declared
+                                                    Used as class, but declared nowhere in the import closure. Similar: <https://w3id.org/acme/mfg#ToolCondition>.
+  605:24  Warning     owl.deprecated-usage           <https://w3id.org/acme/mfg#LegacyController> is deprecated; replaced by <https://w3id.org/acme/mfg#PLC>
+4 errors, 8 warnings, 86 weak warnings, 47 infos

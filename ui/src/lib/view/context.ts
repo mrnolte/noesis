@@ -1,0 +1,134 @@
+// What the rows of a tab need from it: the subject, the revision the view shows, editing and commands. Rows send
+// „field X of row Y has the text T“; the core plans the commands.
+
+import { getContext, setContext } from "svelte";
+import {
+  commands,
+  type CommandDto,
+  type FieldError,
+  type FieldTarget,
+  type FieldValueDto,
+  type Row,
+  type ValueTypes,
+} from "../api/bindings";
+import { call, CoreError } from "../api/core";
+import type { Workspace } from "../shell/workspace.svelte";
+import type { Folding } from "./flatten";
+import type { TableScroll } from "./tables.svelte";
+import type { TabProblems } from "../problems/problems.svelte";
+
+interface TabContext {
+  ws: Workspace;
+  /** The entity of an entity tab. */
+  subject: string | null;
+  /** The document of an ontology tab. */
+  doc: number | null;
+  folding: Folding;
+  /** The sideways offsets of the tables. */
+  tables: TableScroll;
+  /** The problems of the view. */
+  problems: TabProblems;
+  /** The key of the focused item. */
+  readonly focus: string | null;
+  /** The revision of the shown view. */
+  revision(): number;
+  /**
+   * The key of the field being edited: `<item key>#<field>`; `outside` when a change on disk removed its row
+   *: the field keeps its text and says so.
+   */
+  editing: { key: string | null; outside: boolean };
+  edit(target: FieldTarget, value: FieldValueDto): Promise<FieldError | null>;
+  /** Runs the commands as one transaction; whether the core took them. */
+  run(label: string, list: CommandDto[]): Promise<boolean>;
+  copy(row: Row): Promise<void>;
+  /** The menu of the ontology pill of an editable row: „Move to“ the other editable ontologies. */
+  pillMenu(row: Row, element: HTMLElement): void;
+  valueTypes(doc: number): Promise<ValueTypes | null>;
+  /** Shows or hides the annotations of `key`. */
+  toggle(key: string): void;
+  /** Opens or closes an add row for an annotation of `key`. */
+  addNested(key: string, open: boolean): void;
+  /** Opens or closes the add row of group `id`. */
+  adding(id: string, open: boolean): void;
+  /** Re-reads the folding into the list. */
+  refold(): void;
+  /** Loads the view anew (e.g. after a web import was fetched again: its „Cached … Ago“ changes without a model
+   *  change). */
+  reload(): void;
+}
+
+const KEY = Symbol("tab");
+
+export function setTab(context: TabContext) {
+  setContext(KEY, context);
+}
+
+export function tab(): TabContext {
+  return getContext<TabContext>(KEY);
+}
+
+/** A failed command as an error at the field: the field error of the core, or the message of the rejection. */
+export function fieldError(err: unknown): FieldError {
+  if (err instanceof CoreError) {
+    return err.error.field ?? { message: err.error.message, range: null, part: "Field" };
+  }
+  return { message: String(err), range: null, part: "Field" };
+}
+
+/** The context functions that only call the core. */
+export function coreActions(workspace: () => Workspace, revision: () => number, settled: (revision: number) => Promise<void> = () => Promise.resolve()) {
+  return {
+    async edit(target: FieldTarget, value: FieldValueDto): Promise<FieldError | null> {
+      try {
+        const before = revision();
+        await call(commands.editField({ target, value, expected: before }));
+        // The field stays as typed until the view shows the new row: no gap between the two.
+        await settled(before);
+        return null;
+      } catch (err) {
+        return fieldError(err);
+      }
+    },
+    async run(label: string, list: CommandDto[]): Promise<boolean> {
+      try {
+        await call(commands.execute({ label, commands: list, expected: revision() }));
+        return true;
+      } catch (err) {
+        workspace().report(err);
+        return false;
+      }
+    },
+    async copy(row: Row) {
+      try {
+        await call(commands.copyToCurrent([row.id], revision()));
+      } catch (err) {
+        workspace().report(err);
+      }
+    },
+  };
+}
+
+/** The value types of the documents of one project: of each document the newest revision asked for, asked once.
+ *  It belongs to the project and goes with it. */
+export class ValueTypesCache {
+  private kept = new Map<number, { revision: number; types: Promise<ValueTypes | null> }>();
+
+  /** How many documents it holds types of. */
+  get size(): number {
+    return this.kept.size;
+  }
+
+  /** The value types of `doc` for a view at `revision`; a view older than the types kept takes those. An answer that
+   *  failed is not kept: the next question asks again. */
+  get(doc: number, revision: number): Promise<ValueTypes | null> {
+    const kept = this.kept.get(doc);
+    if (kept && kept.revision >= revision) return kept.types;
+    const types = call(commands.valueTypes(doc)).catch(() => null);
+    const entry = { revision, types };
+    this.kept.set(doc, entry);
+    void types.then((answer) => {
+      if (answer === null && this.kept.get(doc) === entry) this.kept.delete(doc);
+    });
+    return types;
+  }
+}

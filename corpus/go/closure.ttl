@@ -1,0 +1,25 @@
+# Root ontology for the GO import closure. GO releases no longer carry owl:imports, so this file
+# imports go-base and the import modules of the pinned go-ontology commit; catalog-v001.xml maps them to
+# the files that corpus/fetch.sh --all downloads into corpus/fetched/go/.
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<http://example.org/noesis/corpus/go-closure> rdf:type owl:Ontology ;
+    rdfs:label "GO import closure"@en ;
+    owl:imports <http://purl.obolibrary.org/obo/go/go-base.owl> ,
+                <http://purl.obolibrary.org/obo/go/imports/chebi_import.owl> ,
+                <http://purl.obolibrary.org/obo/go/imports/cl_import.owl> ,
+                <http://purl.obolibrary.org/obo/go/imports/cob_import.owl> ,
+                <http://purl.obolibrary.org/obo/go/imports/ddanat_import.owl> ,
+                <http://purl.obolibrary.org/obo/go/imports/fao_import.owl> ,
+                <http://purl.obolibrary.org/obo/go/imports/ncbitaxon_import.owl> ,
+                <http://purl.obolibrary.org/obo/go/imports/oba_import.owl> ,
+                <http://purl.obolibrary.org/obo/go/imports/opl_import.owl> ,
+                <http://purl.obolibrary.org/obo/go/imports/pato_import.owl> ,
+                <http://purl.obolibrary.org/obo/go/imports/po_import.owl> ,
+                <http://purl.obolibrary.org/obo/go/imports/pr_import.owl> ,
+                <http://purl.obolibrary.org/obo/go/imports/reactome_xrefs_import.owl> ,
+                <http://purl.obolibrary.org/obo/go/imports/ro_import.owl> ,
+                <http://purl.obolibrary.org/obo/go/imports/so_import.owl> ,
+                <http://purl.obolibrary.org/obo/go/imports/uberon_import.owl> .

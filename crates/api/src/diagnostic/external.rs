@@ -1,0 +1,436 @@
+//! Quick fixes involving project files, using the shared atomic, undoable file steps.
+
+use camino::{Utf8Path, Utf8PathBuf};
+use model::Snapshot;
+use syntax::{CatalogEdit, CatalogEntryKind};
+
+use super::{InputKind, rules};
+use crate::dto::SharedStr;
+use crate::fileops::{Change, FileStep, Node};
+use crate::project::ProjectState;
+use crate::{ApiError, Diagnostic, QuickFix, QuickFixKind, RichText};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Operation {
+    Exclude {
+        root: Utf8PathBuf,
+        path: Utf8PathBuf,
+    },
+    Catalog {
+        file: Utf8PathBuf,
+        edit: CatalogEdit,
+    },
+    Folder(Utf8PathBuf),
+    Map {
+        iri: String,
+        catalog: Utf8PathBuf,
+    },
+    LocalCopy {
+        iri: String,
+        source: Utf8PathBuf,
+        target: Utf8PathBuf,
+        catalog: Utf8PathBuf,
+    },
+    MapKnown {
+        iri: String,
+        target: Utf8PathBuf,
+        catalog: Utf8PathBuf,
+    },
+}
+
+pub(crate) struct Choice {
+    pub(crate) fix: QuickFix,
+    pub(crate) operation: Operation,
+}
+
+fn change(title: impl Into<SharedStr>, operation: Operation) -> Choice {
+    Choice {
+        fix: QuickFix {
+            title: RichText::new().text(title),
+            kind: QuickFixKind::Change { components: 0 },
+        },
+        operation,
+    }
+}
+
+/// File fixes offered for the latest diagnostic, without reading or writing any file.
+pub(crate) fn choices(state: &ProjectState, snapshot: &Snapshot, d: &Diagnostic) -> Vec<Choice> {
+    let mut out = Vec::new();
+    match d.rule {
+        rules::CATALOG_TARGET_MISSING
+        | rules::CATALOG_SHADOWED
+        | rules::CATALOG_REWRITE_TARGET_MISSING
+        | rules::PROJECT_CATALOG_DUPLICATE
+        | rules::PROJECT_CATALOG_CONFLICT
+        | rules::PROJECT_CATALOG_REPEATED => {
+            if d.rule == rules::CATALOG_REWRITE_TARGET_MISSING
+                && let Some(location) = d.location()
+                && let Some(text) = state.catalogs.get(&*location.file)
+                && let Ok(catalog) = syntax::read_catalog(text, &resolver::file_iri(&location.file))
+                && let Some(entry) = catalog
+                    .entries
+                    .iter()
+                    .find(|e| Some(e.line) == location.line)
+                && let CatalogEntryKind::RewriteUri { prefix, .. } = &entry.kind
+                && let Some(folder) = resolver::file_path(prefix)
+            {
+                out.push(change("Create Folder", Operation::Folder(folder)));
+            }
+            // A repeated entry: only the repetition goes, the first entry stays.
+            let only = if d.rule == rules::PROJECT_CATALOG_REPEATED {
+                1
+            } else {
+                usize::MAX
+            };
+            for location in d.locations.iter().take(only) {
+                if state.catalogs.contains_key(&*location.file)
+                    && let Some(line) = location.line
+                    && let Some(range) = &location.range
+                {
+                    out.push(change(
+                        format!(
+                            "Remove Entry in {} (Line {line})",
+                            location.file.file_name().unwrap_or("Catalog")
+                        ),
+                        Operation::Catalog {
+                            file: location.file.to_path_buf(),
+                            edit: CatalogEdit::Remove(range.start),
+                        },
+                    ));
+                }
+            }
+        }
+        rules::PROJECT_CATALOG_IRI_MISMATCH => {
+            if let Some(location) = d.location()
+                && let Some(doc) = d
+                    .locations
+                    .iter()
+                    .find_map(|l| l.doc)
+                    .and_then(|id| snapshot.document(id))
+                && let Some(iri) = doc
+                    .store()
+                    .ontology_ids()
+                    .find_map(|(_, id)| id.iri.as_ref())
+                && let Some(range) = &location.range
+            {
+                out.push(change(
+                    "Correct Catalog Mapping",
+                    Operation::Catalog {
+                        file: location.file.to_path_buf(),
+                        edit: CatalogEdit::Rename {
+                            offset: range.start,
+                            iri: iri.to_string(),
+                        },
+                    },
+                ));
+            }
+        }
+        rules::IMPORT_UNRESOLVED => {
+            if let Some(location) = d.location()
+                && let Some(id) = location.axiom
+                && let Some(iri) = snapshot
+                    .component(id)
+                    .and_then(|c| model::annotation::imported(&c.component))
+            {
+                out.push(Choice {
+                    fix: QuickFix {
+                        title: RichText::new().text("Map to Local File…"),
+                        kind: QuickFixKind::Input {
+                            input: InputKind::FilePath,
+                            initial: String::new(),
+                            prompt: "Local ontology file".into(),
+                        },
+                    },
+                    operation: Operation::Map {
+                        iri,
+                        catalog: state.root.join("catalog-v001.xml"),
+                    },
+                });
+            }
+        }
+        rules::CATALOG_NO_LOCAL_COPY => {
+            for import in state.imports.iter() {
+                if let resolver::Resolution::Web { file, .. } = &import.resolution
+                    && d.message
+                        .0
+                        .iter()
+                        .any(|s| matches!(s, super::Segment::Ontology(iri) if **iri == *import.iri))
+                {
+                    let name = format!(
+                        "{:016x}.{}",
+                        analysis::FindingId::of("local-copy", &import.iri).0,
+                        file.extension().unwrap_or("owl")
+                    );
+                    out.push(change(
+                        "Create Local Copy and Mapping",
+                        Operation::LocalCopy {
+                            iri: import.iri.clone(),
+                            source: file.clone(),
+                            target: state.root.join("imports").join(name),
+                            catalog: state.root.join("catalog-v001.xml"),
+                        },
+                    ));
+                    break;
+                }
+            }
+        }
+        rules::PROJECT_DUPLICATE_ONTOLOGY_IRI => {
+            for doc in d
+                .locations
+                .iter()
+                .filter_map(|l| l.doc)
+                .filter_map(|id| snapshot.document(id))
+            {
+                if let Some(iri) = doc
+                    .store()
+                    .ontology_ids()
+                    .find_map(|(_, id)| id.iri.as_ref())
+                {
+                    out.push(change(
+                        format!("Resolve Imports from {}", crate::names::file_label(doc)),
+                        Operation::MapKnown {
+                            iri: iri.to_string(),
+                            target: doc.path().to_owned(),
+                            catalog: state.root.join("catalog-v001.xml"),
+                        },
+                    ));
+                }
+                if let Some(root) = state.settings_root() {
+                    out.push(change(
+                        format!("Exclude {} from Project", crate::names::file_label(doc)),
+                        Operation::Exclude {
+                            root: root.to_owned(),
+                            path: doc.path().to_owned(),
+                        },
+                    ));
+                }
+            }
+        }
+        rules::PROJECT_UNREADABLE => {
+            if let Some(location) = d.location()
+                && let Some(root) = state.settings_root()
+            {
+                out.push(change(
+                    "Exclude File from Project",
+                    Operation::Exclude {
+                        root: root.to_owned(),
+                        path: location.file.to_path_buf(),
+                    },
+                ));
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Where the local copy of the web ontology `iri`, cached as `source`, goes: `imports/` in the project, named after the
+/// last part of the IRI, with a number if the name is taken.
+pub(crate) fn local_copy_path(root: &Utf8Path, iri: &str, source: &Utf8Path) -> Utf8PathBuf {
+    let extension = source.extension().unwrap_or("owl");
+    let last = iri
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or_default();
+    let stem = last.strip_suffix(&format!(".{extension}")).unwrap_or(last);
+    let stem: String = stem
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let stem = if stem.trim_matches('.').is_empty() {
+        "ontology".to_owned()
+    } else {
+        stem
+    };
+    let folder = root.join("imports");
+    let mut path = folder.join(format!("{stem}.{extension}"));
+    let mut n = 2;
+    while path.exists() {
+        path = folder.join(format!("{stem}-{n}.{extension}"));
+        n += 1;
+    }
+    path
+}
+
+fn bytes(path: &Utf8Path) -> Result<Option<Vec<u8>>, ApiError> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(ApiError::Io {
+            path: path.to_owned(),
+            source,
+        }),
+    }
+}
+
+fn catalog_change(file: &Utf8Path, edit: &CatalogEdit) -> Result<Change, ApiError> {
+    let before = bytes(file)?;
+    let raw = std::str::from_utf8(
+        before
+            .as_deref()
+            .unwrap_or(b"<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\"/>"),
+    )
+    .map_err(|_| ApiError::NotUtf8(file.to_owned()))?;
+    let after = syntax::edit_catalog(raw, &resolver::file_iri(file), edit)
+        .map_err(|e| ApiError::Invalid(e.to_string()))?;
+    Ok(Change {
+        path: file.to_owned(),
+        before: before.map(Node::File),
+        after: Some(Node::File(after.into_bytes())),
+    })
+}
+
+/// Plans all files of the operation together. Existing content is retained for CAS and undo.
+pub(crate) fn plan(
+    state: &ProjectState,
+    operation: &Operation,
+    input: Option<&str>,
+    title: String,
+) -> Result<FileStep, ApiError> {
+    let catalog = match operation {
+        Operation::Catalog { file, .. } => Some(file),
+        Operation::Map { catalog, .. }
+        | Operation::LocalCopy { catalog, .. }
+        | Operation::MapKnown { catalog, .. } => Some(catalog),
+        _ => None,
+    };
+    if let Some(file) = catalog {
+        let expected = state.catalogs.get(file).map(|s| s.as_bytes());
+        if bytes(file)?.as_deref() != expected {
+            return Err(ApiError::Conflict(file.clone()));
+        }
+    }
+    let mut changes = Vec::new();
+    match operation {
+        Operation::Exclude { root, path } => {
+            let key = settings::FileKey::of(root, path);
+            if !key.is_inside() {
+                return Err(ApiError::OutsideProject(path.to_string()));
+            }
+            let file = root.join(settings::PROJECT_SETTINGS);
+            let after = settings::with_excluded_project_file(root, &key)?;
+            changes.push(Change {
+                path: file.clone(),
+                before: bytes(&file)?.map(Node::File),
+                after: Some(Node::File(after)),
+            });
+        }
+        Operation::Catalog { file, edit } => changes.push(catalog_change(file, edit)?),
+        Operation::Folder(path) => {
+            if path.exists() {
+                return Err(ApiError::Conflict(path.clone()));
+            }
+            changes.push(Change {
+                path: path.clone(),
+                before: None,
+                after: Some(Node::Folder(Vec::new())),
+            });
+        }
+        Operation::Map { iri, catalog } => {
+            let path = Utf8PathBuf::from(
+                input
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or_else(|| ApiError::Invalid("Choose a local ontology file".into()))?,
+            );
+            let path = resolver::absolute(&path).map_err(|source| ApiError::Io {
+                path: path.clone(),
+                source,
+            })?;
+            if !path.is_file() {
+                return Err(ApiError::NotFound(path));
+            }
+            changes.push(catalog_change(
+                catalog,
+                &CatalogEdit::Map {
+                    iri: iri.clone(),
+                    target: resolver::file_iri(&path),
+                },
+            )?);
+        }
+        Operation::MapKnown {
+            iri,
+            target,
+            catalog,
+        }
+        | Operation::LocalCopy {
+            iri,
+            target,
+            catalog,
+            ..
+        } => {
+            if let Operation::LocalCopy { source, .. } = operation {
+                if target.exists() {
+                    return Err(ApiError::Conflict(target.clone()));
+                }
+                let content = bytes(source)?.ok_or_else(|| ApiError::NotFound(source.clone()))?;
+                changes.push(Change {
+                    path: target.clone(),
+                    before: None,
+                    after: Some(Node::File(content)),
+                });
+            }
+            changes.push(catalog_change(
+                catalog,
+                &CatalogEdit::Map {
+                    iri: iri.clone(),
+                    target: resolver::file_iri(target),
+                },
+            )?);
+        }
+    }
+    for change in &mut changes {
+        change.path = resolver::absolute(&change.path).map_err(|source| ApiError::Io {
+            path: change.path.clone(),
+            source,
+        })?;
+    }
+    Ok(FileStep {
+        label: title,
+        changes,
+    })
+}
+
+/// A file fix always requires confirmation and lists all affected paths.
+pub(crate) fn preview(snapshot: &Snapshot, step: &FileStep) -> super::QuickFixPreview {
+    let mut added = Vec::new();
+    let mut removed = Vec::new();
+    let mut other = Vec::new();
+    for change in &step.changes {
+        let text = |node: &Option<Node>| match node {
+            Some(Node::File(bytes)) => String::from_utf8_lossy(bytes).into_owned(),
+            _ => String::new(),
+        };
+        let (old, new) = (text(&change.before), text(&change.after));
+        // A line diff in order, so that one of two equal lines removed is listed once; lines without their ends, so
+        // that a last line without one or with CRLF equals the same text with LF.
+        let (before, after): (Vec<&str>, Vec<&str>) =
+            (old.lines().collect(), new.lines().collect());
+        for line in similar::TextDiff::from_slices(&before, &after).iter_all_changes() {
+            let output = match line.tag() {
+                similar::ChangeTag::Delete => &mut removed,
+                similar::ChangeTag::Insert => &mut added,
+                similar::ChangeTag::Equal => continue,
+            };
+            output.push(vec![crate::view::TokenDto::Keyword {
+                text: line.value().to_owned(),
+            }]);
+        }
+        other.push(format!("Update {}", change.path));
+    }
+    super::QuickFixPreview {
+        files: step.changes.iter().map(|c| c.path.clone()).collect(),
+        revision: snapshot.revision().into(),
+        label: step.label.clone(),
+        added,
+        removed,
+        other,
+        confirm: true,
+    }
+}

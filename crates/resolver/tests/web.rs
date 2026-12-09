@@ -1,0 +1,297 @@
+//! Web imports through the cache, against a local HTTP server.
+
+mod common;
+
+#[test]
+fn web_probe_accepts_html_and_rdf_and_skips_offline_misses() {
+    use common::{Folder, Reply, Server};
+    let server = Server::start(|request| {
+        let (status, content_type, body) = match request.path.as_str() {
+            "/html" => (200, "text/html", "<html>Ontology</html>"),
+            "/rdf" => (
+                200,
+                "text/turtle",
+                "<http://e/o> a <http://www.w3.org/2002/07/owl#Ontology> .",
+            ),
+            "/text" => (200, "text/plain", "unrelated text"),
+            _ => (404, "text/html", "missing"),
+        };
+        Reply {
+            status,
+            headers: vec![("Content-Type".into(), content_type.into())],
+            body: body.as_bytes().to_vec(),
+            delay: std::time::Duration::ZERO,
+        }
+    });
+    let folder = Folder::new();
+    let cache = resolver::Cache::new(folder.path.join("cache"));
+    let web = resolver::Web::new(cache.clone(), &resolver::WebOptions::default());
+    assert_eq!(web.probe(&server.url("/html")), Some(true));
+    assert_eq!(web.probe(&server.url("/rdf")), Some(true));
+    assert_eq!(web.probe(&server.url("/text")), Some(false));
+    assert_eq!(web.probe(&server.url("/404")), Some(false));
+    let offline = resolver::Web::new(
+        cache,
+        &resolver::WebOptions {
+            offline: true,
+            ..resolver::WebOptions::default()
+        },
+    );
+    assert_eq!(offline.probe(&server.url("/html")), Some(true));
+    assert_eq!(offline.probe(&server.url("/uncached")), None);
+    assert_eq!(server.requests().len(), 4);
+}
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use common::{Folder, Reply, Server};
+use resolver::{Attempt, Cache, Obtained, Web, WebOptions};
+
+const TTL: &str =
+    "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n<http://e/o> a owl:Ontology .\n";
+
+fn web(folder: &Folder, options: WebOptions) -> Web {
+    Web::new(Cache::new(folder.path.join("cache")), &options)
+}
+
+fn quick() -> WebOptions {
+    WebOptions {
+        timeout: Duration::from_secs(5),
+        ..WebOptions::default()
+    }
+}
+
+#[test]
+fn fetch_stores_entry() {
+    let server = Server::start(|_| Reply::ok("text/turtle", TTL).header("ETag", "\"v1\""));
+    let folder = Folder::new();
+    let web = web(&folder, quick());
+    let (entry, source) = web.get(&server.url("/o")).expect("fetches");
+    assert_eq!(source.how, Obtained::Fetched);
+    assert_eq!(entry.iri, server.url("/o"));
+    assert_eq!(entry.etag.as_deref(), Some("\"v1\""));
+    assert_eq!(
+        std::fs::read_to_string(&entry.content).expect("cached"),
+        TTL
+    );
+    assert!(server.requests()[0].headers["accept"].starts_with("text/turtle"));
+
+    // Valid: no second request.
+    let (again, source) = web.get(&server.url("/o")).expect("from the cache");
+    assert_eq!(source.how, Obtained::Cached { stale: false });
+    assert_eq!(again.content, entry.content);
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[test]
+fn cache_key_is_the_iri_after_redirects() {
+    let server = Server::start(|request| match request.path.as_str() {
+        "/old" => Reply::status(301).header("Location", "/new.ttl"),
+        _ => Reply::ok("text/turtle", TTL),
+    });
+    let folder = Folder::new();
+    let web = web(&folder, quick());
+    let (entry, source) = web.get(&server.url("/old")).expect("fetches");
+    assert_eq!(entry.iri, server.url("/new.ttl"));
+    assert_eq!(source.iri, server.url("/new.ttl"));
+    let cache = Cache::new(folder.path.join("cache"));
+    assert_eq!(cache.lookup(&server.url("/old")), Some(entry.clone()));
+    assert_eq!(cache.lookup(&server.url("/new.ttl")), Some(entry));
+}
+
+#[test]
+fn conditional_request_with_etag() {
+    let server = Server::start(|request| match request.headers.get("if-none-match") {
+        Some(tag) if tag == "\"v1\"" => Reply::status(304),
+        _ => Reply::ok("text/turtle", TTL).header("ETag", "\"v1\""),
+    });
+    let folder = Folder::new();
+    let options = WebOptions {
+        max_age: Duration::ZERO,
+        ..quick()
+    };
+    let web = web(&folder, options);
+    let (first, _) = web.get(&server.url("/o")).expect("fetches");
+    std::thread::sleep(Duration::from_millis(1100));
+    let (second, source) = web.get(&server.url("/o")).expect("revalidates");
+    assert_eq!(source.how, Obtained::Revalidated);
+    assert_eq!(second.fetched, first.fetched);
+    assert!(second.checked > first.checked);
+    assert_eq!(server.requests().len(), 2);
+    assert_eq!(server.requests()[1].headers["if-none-match"], "\"v1\"");
+}
+
+#[test]
+fn unreachable_server_uses_the_cache_without_error() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    let server = Server::start(move |_| {
+        if counter.fetch_add(1, Ordering::SeqCst) == 0 {
+            Reply::ok("text/turtle", TTL)
+        } else {
+            Reply::status(503)
+        }
+    });
+    let folder = Folder::new();
+    let options = WebOptions {
+        max_age: Duration::ZERO,
+        ..quick()
+    };
+    let web = web(&folder, options);
+    web.get(&server.url("/o")).expect("fetches");
+    std::thread::sleep(Duration::from_millis(1100));
+    let (_, source) = web.get(&server.url("/o")).expect("from the cache");
+    assert_eq!(source.how, Obtained::Cached { stale: true });
+}
+
+#[test]
+fn offline_makes_no_request() {
+    let server = Server::start(|_| Reply::ok("text/turtle", TTL));
+    let folder = Folder::new();
+    let offline = WebOptions {
+        offline: true,
+        ..quick()
+    };
+    assert_eq!(
+        web(&folder, offline.clone())
+            .get(&server.url("/o"))
+            .map(|_| ()),
+        Err(Attempt::Offline)
+    );
+    assert!(server.requests().is_empty());
+
+    web(&folder, quick())
+        .get(&server.url("/o"))
+        .expect("fetches");
+    let (_, source) = web(&folder, offline)
+        .get(&server.url("/o"))
+        .expect("from the cache");
+    assert!(matches!(source.how, Obtained::Cached { .. }));
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[test]
+fn http_error_is_reported() {
+    let server = Server::start(|_| Reply::status(404));
+    let folder = Folder::new();
+    assert_eq!(
+        web(&folder, quick()).get(&server.url("/qa")).map(|_| ()),
+        Err(Attempt::Http { status: 404 })
+    );
+}
+
+#[test]
+fn timeout_is_a_network_error() {
+    let server = Server::start(|_| {
+        let mut reply = Reply::ok("text/turtle", TTL);
+        reply.delay = Duration::from_secs(3);
+        reply
+    });
+    let folder = Folder::new();
+    let options = WebOptions {
+        timeout: Duration::from_millis(300),
+        ..WebOptions::default()
+    };
+    let result = web(&folder, options).get(&server.url("/slow"));
+    assert!(matches!(result, Err(Attempt::Network { .. })), "{result:?}");
+}
+
+#[test]
+fn only_http_iris_are_fetched() {
+    let folder = Folder::new();
+    assert_eq!(
+        web(&folder, quick()).get("urn:x:y").map(|_| ()),
+        Err(Attempt::NotHttp)
+    );
+}
+
+/// Against the real web; needs network.
+#[test]
+#[ignore = "needs network access"]
+fn fetch_owl_time_from_the_web() {
+    let folder = Folder::new();
+    let (entry, source) = web(&folder, WebOptions::default())
+        .get("http://www.w3.org/2006/time")
+        .expect("fetches OWL-Time");
+    assert_eq!(source.how, Obtained::Fetched);
+    let bytes = std::fs::read(&entry.content).expect("cached");
+    assert!(model::detect(&bytes, entry.content.extension()).is_some());
+}
+
+#[test]
+fn redirected_import_is_in_the_closure() {
+    let b = "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n<http://e/b> a owl:Ontology .\n<http://e/b#p> a owl:ObjectProperty .\n";
+    let server = Server::start(move |request| match request.path.as_str() {
+        "/old" => Reply::status(301).header("Location", "/older"),
+        "/older" => Reply::status(302).header("Location", "/new.ttl"),
+        _ => Reply::ok("text/turtle", b),
+    });
+    let project = Folder::new();
+    let cache = Folder::new();
+    project.write(
+        "a.ttl",
+        &format!(
+            "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n\
+             <http://e/a> a owl:Ontology ; owl:imports <{}> .\n\
+             <http://e/a#C> a owl:Class ; rdfs:subClassOf [ a owl:Restriction ; owl:onProperty <http://e/b#p> ; owl:someValuesFrom <http://e/a#C> ] .\n",
+            server.url("/old")
+        ),
+    );
+    let tasks = tasks::TaskManager::new().unwrap_or_else(|e| panic!("{e}"));
+    let group = tasks.group("Open", tasks::TaskKind::Load, true);
+    let options = resolver::ProjectOptions {
+        cache: Some(cache.path.clone()),
+        ..resolver::ProjectOptions::default()
+    };
+    let opened = resolver::open(&project.path, &options, &group).unwrap_or_else(|e| panic!("{e}"));
+    let a = opened
+        .documents
+        .iter()
+        .find(|d| d.path.file_name() == Some("a.ttl"))
+        .unwrap_or_else(|| panic!("a not loaded"));
+    assert_eq!(a.parsed.components.len(), 4);
+}
+
+#[test]
+fn probe_accepts_media_types_in_any_case() {
+    let folder = Folder::new();
+    let cache = Cache::new(folder.path.join("cache"));
+    // Full IRIs only: no marker the content sniffing would find.
+    let body = b"<http://e/o> a <http://www.w3.org/2002/07/owl#Ontology> .";
+    let now = std::time::SystemTime::now();
+    for (n, media) in [
+        "text/turtle",
+        "Text/Turtle",
+        "TEXT/TURTLE; charset=UTF-8",
+        "application/x-turtle",
+        "application/n-triples",
+        "Application/RDF+XML",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let url = format!("http://e/{n}");
+        cache
+            .store(
+                &resolver::Response {
+                    requested: &url,
+                    iri: &url,
+                    bytes: body,
+                    content_type: Some(media.to_owned()),
+                    ..resolver::Response::default()
+                },
+                now,
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+        let web = Web::new(
+            cache.clone(),
+            &WebOptions {
+                offline: true,
+                ..WebOptions::default()
+            },
+        );
+        assert_eq!(web.probe(&url), Some(true), "{media}");
+    }
+}

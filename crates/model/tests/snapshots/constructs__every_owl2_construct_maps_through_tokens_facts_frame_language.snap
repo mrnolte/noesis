@@ -1,0 +1,115 @@
+---
+source: crates/model/tests/constructs.rs
+expression: "lines.join(\"\\n\")"
+---
+A DisjointWith D | Disjoint | uses A D
+A HasKey p, d | Other | uses A p d | QL: Axiom Kind
+A SubClassOf B and C | SubClassOf | uses B C A
+A SubClassOf B or C | SubClassOf | uses B C A | EL: Right of SubClassOf | QL: Right of SubClassOf | RL: Right of SubClassOf
+A SubClassOf B | SubClassOf | uses B A
+A SubClassOf d exactly 1 xsd:integer | SubClassOf | uses d xsd:integer A | EL: Right of SubClassOf | QL: Right of SubClassOf | RL: Right of SubClassOf
+A SubClassOf d max 1 rdfs:Literal | SubClassOf | uses d rdfs:Literal A | EL: Right of SubClassOf | QL: Right of SubClassOf
+A SubClassOf d min 1 xsd:integer | SubClassOf | uses d xsd:integer A | EL: Right of SubClassOf | QL: Right of SubClassOf | RL: Right of SubClassOf
+A SubClassOf d only xsd:string | SubClassOf | uses d xsd:string A | EL: Right of SubClassOf | QL: Right of SubClassOf
+A SubClassOf d some xsd:integer | SubClassOf | uses d xsd:integer A | RL: Right of SubClassOf
+A SubClassOf d value 42 | SubClassOf | uses d A | QL: Right of SubClassOf
+A SubClassOf inverse p some C | SubClassOf | uses p C A | EL: Inverse Property | RL: Right of SubClassOf
+A SubClassOf not B | SubClassOf | uses B A | EL: Right of SubClassOf
+A SubClassOf owl:Thing | SubClassOf | uses owl:Thing A | RL: Right of SubClassOf
+A SubClassOf p Self | SubClassOf | uses p A | QL: Right of SubClassOf | RL: Right of SubClassOf
+A SubClassOf p exactly 3 B | SubClassOf | uses p B A | EL: Right of SubClassOf | QL: Right of SubClassOf | RL: Right of SubClassOf
+A SubClassOf p max 2 owl:Thing | SubClassOf | uses p owl:Thing A | EL: Right of SubClassOf | QL: Right of SubClassOf | RL: Right of SubClassOf
+A SubClassOf p min 1 B | SubClassOf | uses p B A | EL: Right of SubClassOf | QL: Right of SubClassOf | RL: Right of SubClassOf
+A SubClassOf p only B | SubClassOf | uses p B A | EL: Right of SubClassOf | QL: Right of SubClassOf
+A SubClassOf p some B | SubClassOf | uses p B A | RL: Right of SubClassOf
+A SubClassOf p value i | SubClassOf | uses p i A | QL: Right of SubClassOf
+A SubClassOf {i, j} | SubClassOf | uses i j A | EL: Right of SubClassOf | QL: Right of SubClassOf | RL: Right of SubClassOf
+A note "A class."@en | AnnotationAssertion | uses note
+Age EquivalentTo xsd:integer[>= 0, < 150] | Other | uses Age xsd:integer | EL: Axiom Kind | QL: Axiom Kind | RL: Axiom Kind
+Annotations: rdfs:comment "Every OWL 2 construct once."@en | OntologyAnnotation | uses rdfs:comment
+Asymmetric: r | Characteristic | uses r | EL: Axiom Kind
+B DisjointUnionOf C, D | Disjoint | uses B C D | EL: Axiom Kind | QL: Axiom Kind | RL: Axiom Kind
+B SubClassOf e some (not xsd:string) | SubClassOf | uses e xsd:string B | EL: Right of SubClassOf | QL: Right of SubClassOf | RL: Right of SubClassOf
+B SubClassOf e some (xsd:integer and xsd:integer[>= 0]) | SubClassOf | uses e xsd:integer B | EL: Right of SubClassOf | QL: Right of SubClassOf | RL: Right of SubClassOf
+B SubClassOf e some (xsd:integer or xsd:decimal) | SubClassOf | uses e xsd:integer xsd:decimal B | EL: Right of SubClassOf | QL: Right of SubClassOf | RL: Right of SubClassOf
+B SubClassOf e some {"a", "b"@en} | SubClassOf | uses e B | EL: Right of SubClassOf | QL: Right of SubClassOf | RL: Right of SubClassOf
+B and C SubClassOf A | SubClassOf | uses A B C | QL: Left of SubClassOf
+B note C | AnnotationAssertion | uses note remark
+B or C SubClassOf A | SubClassOf | uses A B C | EL: Left of SubClassOf | QL: Left of SubClassOf
+C EquivalentTo D | EquivalentClasses | uses C D
+C SubClassOf A | SubClassOf | uses A C remark note
+C SubClassOf e only (not xsd:string) | SubClassOf | uses e xsd:string C | EL: Right of SubClassOf | QL: Right of SubClassOf | RL: Right of SubClassOf
+C SubClassOf e only (xsd:integer and xsd:decimal) | SubClassOf | uses e xsd:integer xsd:decimal C | EL: Right of SubClassOf | QL: Right of SubClassOf
+C SubClassOf e only (xsd:integer or xsd:decimal) | SubClassOf | uses e xsd:integer xsd:decimal C | EL: Right of SubClassOf | QL: Right of SubClassOf | RL: Right of SubClassOf
+C SubClassOf e only xsd:integer[>= 0] | SubClassOf | uses e xsd:integer C | EL: Right of SubClassOf | QL: Right of SubClassOf | RL: Right of SubClassOf
+C SubClassOf e only {"a"} | SubClassOf | uses e C | EL: Right of SubClassOf | QL: Right of SubClassOf | RL: Right of SubClassOf
+D EquivalentTo p some B | EquivalentClasses | uses D p B | QL: Left of SubClassOf | RL: Right of SubClassOf
+Declaration(AnnotationProperty(note)) | Declaration | uses 
+Declaration(AnnotationProperty(remark)) | Declaration | uses 
+Declaration(Class(A)) | Declaration | uses 
+Declaration(Class(B)) | Declaration | uses 
+Declaration(Class(C)) | Declaration | uses 
+Declaration(Class(D)) | Declaration | uses 
+Declaration(DataProperty(d)) | Declaration | uses 
+Declaration(DataProperty(e)) | Declaration | uses 
+Declaration(Datatype(Age)) | Declaration | uses 
+Declaration(Datatype(Num)) | Declaration | uses 
+Declaration(NamedIndividual(i)) | Declaration | uses 
+Declaration(NamedIndividual(j)) | Declaration | uses 
+Declaration(ObjectProperty(p)) | Declaration | uses 
+Declaration(ObjectProperty(q)) | Declaration | uses 
+Declaration(ObjectProperty(r)) | Declaration | uses 
+DisjointClasses: A, B, C | Disjoint | uses A B C
+EquivalentClasses: A, B, C | EquivalentClasses | uses A B C
+Functional: d | Characteristic | uses d | QL: Axiom Kind
+Functional: p | Characteristic | uses p | EL: Axiom Kind | QL: Axiom Kind
+Import: <http://example.org/noesis/edge-cases/ofn/imported> | Import | uses 
+InverseFunctional: p | Characteristic | uses p | EL: Axiom Kind | QL: Axiom Kind
+Irreflexive: r | Characteristic | uses r | EL: Axiom Kind
+Num EquivalentTo xsd:integer | Other | uses Num xsd:integer
+Ontology: <http://example.org/noesis/edge-cases/ofn/all-constructs> <http://example.org/noesis/edge-cases/ofn/all-constructs/1.0> | OntologyId | uses 
+Reflexive: q | Characteristic | uses q | RL: Axiom Kind
+Symmetric: q | Characteristic | uses q | EL: Axiom Kind
+Transitive: q | Characteristic | uses q | QL: Axiom Kind
+_:x note "An anonymous individual." | AnnotationAssertion | uses note
+_:y Type A | Other | uses A | EL: Anonymous Individual | QL: Anonymous Individual
+_:y d 1 | Other | uses d | EL: Anonymous Individual | QL: Anonymous Individual
+d DisjointWith e | Disjoint | uses d e | EL: Axiom Kind
+d Domain A | Domain | uses d A
+d EquivalentTo e | EquivalentProperties | uses d e
+d Range xsd:integer | Range | uses d xsd:integer
+d SubPropertyOf e | SubPropertyOf | uses e d
+i DifferentFrom j | Other | uses i j
+i SameAs _:y | Other | uses i | EL: Anonymous Individual | QL: Anonymous Individual | QL: Axiom Kind
+i SameAs j | Other | uses i j | QL: Axiom Kind
+i Type A | Other | uses A i
+i d 7 | Other | uses d i
+i p _:x | Other | uses p i | EL: Anonymous Individual | QL: Anonymous Individual
+i p j | Other | uses p i j
+inverse r SubPropertyOf q | Other | uses q r | EL: Inverse Property
+j Type p some B | Other | uses p B j | QL: Right of SubClassOf | RL: Right of SubClassOf
+j e "plain" | Other | uses e j
+j e "typed"^^rdf:PlainLiteral | Other | uses e j
+j not d 8 | Other | uses d j | QL: Axiom Kind
+j not p i | Other | uses p j i | QL: Axiom Kind
+note Domain A | Other | uses note
+note Range xsd:string | Other | uses note
+owl:Nothing SubClassOf A | SubClassOf | uses A owl:Nothing
+p DisjointWith r | Disjoint | uses p r | EL: Axiom Kind
+p Domain A | Domain | uses p A
+p InverseOf q | Inverse | uses p q | EL: Axiom Kind
+p Range B | Range | uses p B
+p SubPropertyOf q | SubPropertyOf | uses q p
+p o q SubPropertyOf r | Chain | uses r p q | QL: Axiom Kind
+p only B SubClassOf A | SubClassOf | uses A p B | EL: Left of SubClassOf | QL: Left of SubClassOf | RL: Left of SubClassOf
+p some B SubClassOf A | SubClassOf | uses A p B | QL: Left of SubClassOf
+q EquivalentTo r | EquivalentProperties | uses q r
+remark SubPropertyOf note | SubPropertyOf | uses note remark
+frame ObjectProperty Functional: Functional: p
+frame ObjectProperty InverseFunctional: InverseFunctional: p
+frame ObjectProperty Transitive: Transitive: p
+frame ObjectProperty Symmetric: Symmetric: p
+frame ObjectProperty Asymmetric: Asymmetric: p
+frame ObjectProperty Reflexive: Reflexive: p
+frame ObjectProperty Irreflexive: Irreflexive: p
+frame DataProperty Functional: Functional: d

@@ -1,0 +1,15 @@
+# Edge case: CRLF line endings in Manchester syntax, including inside a multi-line literal.
+Prefix: : <http://example.org/noesis/edge-cases/omn/crlf#>
+Prefix: rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+
+Ontology: <http://example.org/noesis/edge-cases/omn/crlf>
+
+Class: :Machine
+    Annotations:
+        rdfs:label "machine"@en,
+        rdfs:comment "A literal
+whose line break belongs to the value."@en
+    SubClassOf:
+        :Asset
+
+Class: :Asset

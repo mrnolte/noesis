@@ -1,0 +1,54 @@
+# Edge case: comments in every position Turtle allows them.
+# The file deliberately ends with a comment and no final newline.
+@prefix : <http://example.org/noesis/edge-cases/ttl/comments#> .   # after a directive
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+#no space after the hash
+@base <http://example.org/noesis/edge-cases/ttl/comments> .
+
+<http://example.org/noesis/edge-cases/ttl/comments> rdf:type owl:Ontology ; # after a semicolon
+    rdfs:comment "A # inside a string is not a comment."@en ;
+    rdfs:seeAlso <http://example.org/docs#comments> .  # a # inside an IRI is not one either
+
+#################################################################
+#    Object Properties
+#################################################################
+
+###  http://example.org/noesis/edge-cases/ttl/comments#relatedTo
+:relatedTo rdf:type owl:ObjectProperty .
+
+
+#################################################################
+#    Classes
+#################################################################
+
+###  http://example.org/noesis/edge-cases/ttl/comments#A
+:A rdf:type owl:Class ;
+   # between predicate-object pairs
+   rdfs:label "A" ;    # after a pair
+   rdfs:subClassOf # between predicate and object
+       :B .
+
+###  http://example.org/noesis/edge-cases/ttl/comments#B
+:B rdf:type owl:Class ;
+   rdfs:label "B"
+   # before the final dot
+   .
+
+	# indented with a tab, between blocks
+
+###  http://example.org/noesis/edge-cases/ttl/comments#C
+:C rdf:type owl:Class ;
+   rdfs:subClassOf [ rdf:type owl:Restriction ;   # inside a blank node
+                     owl:onProperty :relatedTo ;
+                     owl:someValuesFrom :A        # before the closing bracket
+                   ] ;
+   owl:equivalentClass [ rdf:type owl:Class ;
+                         owl:unionOf ( :A   # inside a collection
+                                       # on its own line inside a collection
+                                       :B
+                                     )
+                       ] .
+
+# last line, no newline after it

@@ -1,0 +1,86 @@
+# Edge case: reified axiom annotations (owl:Axiom), annotations on annotations (owl:Annotation),
+# an annotated general class axiom with a labelled blank node, and a reification written before
+# the triple it annotates.
+@prefix : <http://example.org/noesis/edge-cases/ttl/axiom-annotations#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+
+<http://example.org/noesis/edge-cases/ttl/axiom-annotations> rdf:type owl:Ontology ;
+    rdfs:comment "Ontology annotation that carries its own annotation."@en .
+
+# Annotation on an ontology annotation.
+[ rdf:type owl:Annotation ;
+  owl:annotatedSource <http://example.org/noesis/edge-cases/ttl/axiom-annotations> ;
+  owl:annotatedProperty rdfs:comment ;
+  owl:annotatedTarget "Ontology annotation that carries its own annotation."@en ;
+  dcterms:created "2026-10-15"^^xsd:date
+] .
+
+dcterms:created rdf:type owl:AnnotationProperty .
+dcterms:creator rdf:type owl:AnnotationProperty .
+dcterms:source rdf:type owl:AnnotationProperty .
+
+:hasPart rdf:type owl:ObjectProperty .
+
+:Machine rdf:type owl:Class ;
+    rdfs:label "machine"@en ;
+    rdfs:subClassOf :Asset .
+
+# Two annotations on one subclass axiom.
+[ rdf:type owl:Axiom ;
+  owl:annotatedSource :Machine ;
+  owl:annotatedProperty rdfs:subClassOf ;
+  owl:annotatedTarget :Asset ;
+  rdfs:comment "Every machine is an asset."@en ;
+  dcterms:creator <https://example.org/people/a> ;
+  dcterms:source <https://example.org/docs/glossary#machine>
+] .
+
+# Annotation on an annotation assertion, with a nested annotation on that annotation.
+_:labelAxiom rdf:type owl:Axiom ;
+    owl:annotatedSource :Machine ;
+    owl:annotatedProperty rdfs:label ;
+    owl:annotatedTarget "machine"@en ;
+    rdfs:comment "Preferred term in the plant glossary."@en .
+
+[ rdf:type owl:Annotation ;
+  owl:annotatedSource _:labelAxiom ;
+  owl:annotatedProperty rdfs:comment ;
+  owl:annotatedTarget "Preferred term in the plant glossary."@en ;
+  dcterms:created "2025-06-12"^^xsd:date
+] .
+
+# Reification written before the asserted triple.
+[ rdf:type owl:Axiom ;
+  owl:annotatedSource :Asset ;
+  owl:annotatedProperty rdfs:subClassOf ;
+  owl:annotatedTarget :Thing ;
+  rdfs:comment "Annotation that appears before its axiom."@en
+] .
+
+:Asset rdf:type owl:Class ;
+    rdfs:subClassOf :Thing .
+
+:Thing rdf:type owl:Class .
+:Sensor rdf:type owl:Class .
+:MonitoredAsset rdf:type owl:Class .
+
+# Annotated general class axiom: the blank-node subject needs a label to be referenced.
+_:genid1 rdf:type owl:Class ;
+    owl:intersectionOf ( :Asset
+                         [ rdf:type owl:Restriction ;
+                           owl:onProperty :hasPart ;
+                           owl:someValuesFrom :Sensor
+                         ]
+                       ) ;
+    rdfs:subClassOf :MonitoredAsset .
+
+[ rdf:type owl:Axiom ;
+  owl:annotatedSource _:genid1 ;
+  owl:annotatedProperty rdfs:subClassOf ;
+  owl:annotatedTarget :MonitoredAsset ;
+  rdfs:comment "General class axiom with an annotation."@en
+] .

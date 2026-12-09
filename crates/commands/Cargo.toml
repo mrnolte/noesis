@@ -1,0 +1,42 @@
+[package]
+name = "commands"
+description = "Writer side of the model: commands, transactions, undo/redo and refactorings."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+atomic-file.workspace = true
+camino.workspace = true
+model.workspace = true
+syntax.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+criterion.workspace = true
+# Tests build components; only `model` may depend on Horned-OWL otherwise.
+horned-owl.workspace = true
+# Checks written XML independently of the readers under test.
+quick-xml.workspace = true
+# Snapshots of written RDF/XML.
+insta.workspace = true
+# The keystroke measurement runs as the binaries do, with their allocator.
+mimalloc.workspace = true
+proptest.workspace = true
+testkit.workspace = true
+
+[[bench]]
+name = "command"
+harness = false
+
+[[bench]]
+name = "input"
+harness = false

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Edge case: Unicode in OWL/XML - raw UTF-8, numeric character references, predefined entities,
+     and non-ASCII IRIs. -->
+<Ontology xmlns="http://www.w3.org/2002/07/owl#"
+     xml:base="http://example.org/noesis/edge-cases/owx/unicode"
+     ontologyIRI="http://example.org/noesis/edge-cases/owx/unicode">
+    <Prefix name="" IRI="http://example.org/noesis/edge-cases/owx/unicode#"/>
+    <Prefix name="rdfs" IRI="http://www.w3.org/2000/01/rdf-schema#"/>
+    <Declaration>
+        <Class abbreviatedIRI=":Straße"/>
+    </Declaration>
+    <Declaration>
+        <Class IRI="http://example.org/noesis/edge-cases/owx/unicode#Gr&#xF6;&#xDF;e"/>
+    </Declaration>
+    <AnnotationAssertion>
+        <AnnotationProperty abbreviatedIRI="rdfs:label"/>
+        <AbbreviatedIRI>:Straße</AbbreviatedIRI>
+        <Literal xml:lang="ja">通り</Literal>
+    </AnnotationAssertion>
+    <AnnotationAssertion>
+        <AnnotationProperty abbreviatedIRI="rdfs:label"/>
+        <AbbreviatedIRI>:Straße</AbbreviatedIRI>
+        <Literal xml:lang="ar">شارع</Literal>
+    </AnnotationAssertion>
+    <AnnotationAssertion>
+        <AnnotationProperty abbreviatedIRI="rdfs:comment"/>
+        <AbbreviatedIRI>:Straße</AbbreviatedIRI>
+        <Literal xml:lang="en">References: &#233; &#x1F3ED; &amp; &lt;tag&gt; &quot;quoted&quot; &apos;single&apos;</Literal>
+    </AnnotationAssertion>
+    <SubClassOf>
+        <Class IRI="#Größe"/>
+        <Class abbreviatedIRI=":Straße"/>
+    </SubClassOf>
+</Ontology>

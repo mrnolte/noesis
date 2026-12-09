@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Maps the imports of closure.ttl to the files that corpus/fetch.sh downloads for group "large". -->
+<catalog prefer="public" xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog">
+    <uri name="http://purl.obolibrary.org/obo/go/go-base.owl" uri="../fetched/go/go-base.owl"/>
+    <uri name="http://purl.obolibrary.org/obo/go/imports/chebi_import.owl" uri="../fetched/go/chebi_import.owl"/>
+    <uri name="http://purl.obolibrary.org/obo/go/imports/cl_import.owl" uri="../fetched/go/cl_import.owl"/>
+    <uri name="http://purl.obolibrary.org/obo/go/imports/cob_import.owl" uri="../fetched/go/cob_import.owl"/>
+    <uri name="http://purl.obolibrary.org/obo/go/imports/ddanat_import.owl" uri="../fetched/go/ddanat_import.owl"/>
+    <uri name="http://purl.obolibrary.org/obo/go/imports/fao_import.owl" uri="../fetched/go/fao_import.owl"/>
+    <uri name="http://purl.obolibrary.org/obo/go/imports/ncbitaxon_import.owl" uri="../fetched/go/ncbitaxon_import.owl"/>
+    <uri name="http://purl.obolibrary.org/obo/go/imports/oba_import.owl" uri="../fetched/go/oba_import.owl"/>
+    <uri name="http://purl.obolibrary.org/obo/go/imports/opl_import.owl" uri="../fetched/go/opl_import.owl"/>
+    <uri name="http://purl.obolibrary.org/obo/go/imports/pato_import.owl" uri="../fetched/go/pato_import.owl"/>
+    <uri name="http://purl.obolibrary.org/obo/go/imports/po_import.owl" uri="../fetched/go/po_import.owl"/>
+    <uri name="http://purl.obolibrary.org/obo/go/imports/pr_import.owl" uri="../fetched/go/pr_import.owl"/>
+    <uri name="http://purl.obolibrary.org/obo/go/imports/reactome_xrefs_import.owl" uri="../fetched/go/reactome_xrefs_import.owl"/>
+    <uri name="http://purl.obolibrary.org/obo/go/imports/ro_import.owl" uri="../fetched/go/ro_import.owl"/>
+    <uri name="http://purl.obolibrary.org/obo/go/imports/so_import.owl" uri="../fetched/go/so_import.owl"/>
+    <uri name="http://purl.obolibrary.org/obo/go/imports/uberon_import.owl" uri="../fetched/go/uberon_import.owl"/>
+</catalog>

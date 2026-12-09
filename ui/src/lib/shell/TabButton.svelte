@@ -1,0 +1,148 @@
+<!--
+  Tab label and activation/close/unpin buttons inside FramedTab. File targets show their path in the tooltip and
+  an absolute file's folder beside the title; preview/read-only labels are italic. Only the active tab is tabbable.
+-->
+<script lang="ts">
+  import { icons } from "../icons";
+  import { badgeLetter } from "../view/model";
+  import FramedTab from "./FramedTab.svelte";
+  import type { Tab } from "./workspace.svelte";
+
+  let {
+    tab,
+    active,
+    first,
+    pinned,
+    onactivate,
+    onclose,
+    onunpin,
+  }: {
+    /** What the button shows of the tab; also a tab restored from the kept state before its project is open. */
+    tab: Pick<Tab, "target" | "kind" | "title" | "readOnly" | "preview" | "dirty">;
+    /** The active tab of its group: pressed, seamless. */
+    active: boolean;
+    /** The first tab of the bar: active, it ends flush with the editor's left edge, without a curve there. */
+    first: boolean;
+    pinned: boolean;
+    onactivate: () => void;
+    onclose: () => void;
+    onunpin: () => void;
+  } = $props();
+
+  const file = $derived(tab.target.type === "file" ? tab.target.path : null);
+  /** The folder of a file outside the project (an absolute path). */
+  const outside = $derived(file !== null && /^([a-zA-Z]:)?[\\/]/.test(file) ? file.replace(/[\\/][^\\/]*$/, "") : null);
+</script>
+
+<FramedTab {active} {first} extra={[tab.readOnly ? "ro" : "", tab.preview ? "preview" : "", pinned ? "pinned" : ""].join(" ")}>
+  <button
+    type="button"
+    class="tbtn"
+    role="tab"
+    aria-selected={active}
+    tabindex={active ? 0 : -1}
+    title={`${tab.preview ? "Preview: " : ""}${tab.target.type === "entity" ? tab.target.iri : (file ?? tab.title)}`}
+    onclick={onactivate}
+  >
+    {#if file !== null}
+      <span class="fi" aria-hidden="true">{@html icons.fileText}</span>
+    {:else}
+      <span class="kb kb-{tab.kind}" aria-hidden="true">{badgeLetter(tab.kind)}</span>
+    {/if}
+    <span class="tl" class:mono={tab.kind !== "Ontology"}>{tab.title}</span>
+    {#if outside !== null}<span class="tpath">{outside}</span>{/if}
+    {#if tab.readOnly}<span class="lk" title="Read-Only" aria-label="Read-Only">{@html icons.lock}</span>{/if}
+    {#if tab.dirty}<span class="dirty" title="Unsaved Changes" aria-label="Unsaved Changes"></span>{/if}
+  </button>
+  {#if pinned}
+    <button type="button" class="tx tx-pin" tabindex="-1" title="Unpin Tab" aria-label="Unpin {tab.title}" onclick={onunpin}>{@html icons.pin}</button>
+  {:else}
+    <button type="button" class="tx tx-x" tabindex="-1" title="Close (Ctrl+F4)" aria-label="Close {tab.title}" onclick={onclose}>{@html icons.x}</button>
+  {/if}
+</FramedTab>
+
+<style>
+  :global(.tab.ro) .tl,
+  :global(.tab.preview) .tl {
+    font-style: italic;
+  }
+  .tbtn {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    background: none;
+    border: 0;
+    padding: 0;
+    height: 100%;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  .tbtn:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+    border-radius: var(--radius-small);
+  }
+  .tl.mono {
+    font-family: var(--font-mono);
+    font-size: var(--size-mono);
+  }
+  .fi {
+    display: inline-flex;
+    color: var(--text-muted);
+  }
+  .fi :global(svg) {
+    width: 14px;
+    height: 14px;
+  }
+  .tpath {
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--text-faint);
+    font-size: var(--size-small);
+  }
+  .lk {
+    display: inline-flex;
+    color: var(--text-faint);
+  }
+  .lk :global(svg) {
+    width: 11px;
+    height: 11px;
+  }
+  .dirty {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--text-muted);
+  }
+  .tx {
+    width: 18px;
+    height: 18px;
+    border-radius: var(--radius-pill);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    background: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    padding: 0;
+  }
+  .tx :global(svg) {
+    width: 11px;
+    height: 11px;
+  }
+  .tx-x {
+    opacity: 0;
+  }
+  :global(.tab:hover) .tx-x,
+  :global(.tab.on) .tx-x,
+  .tx-x:focus-visible {
+    opacity: 1;
+  }
+  .tx:hover {
+    background: var(--hover-tint);
+    color: var(--text);
+  }
+</style>

@@ -1,0 +1,1891 @@
+//! Core diagnostics: token locations, undoable quick fixes, settings and change events.
+
+use std::fs;
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
+
+use api::dto::ErrorDto;
+use api::{Core, Diagnostic, Event, OpenOptions, QuickFixKind, Severity, rules};
+#[path = "../../resolver/tests/common/mod.rs"]
+mod web_common;
+use camino::{Utf8Path, Utf8PathBuf};
+
+const ONTOLOGY: &str = "@prefix : <http://e/o#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix ex: <http://e/o#> .
+
+<http://e/o> rdf:type owl:Ontology ;
+    owl:versionIRI <http://e/o/2.0.0> ;
+    owl:versionInfo \"1.0\" ;
+    rdfs:comment \"No language\" ;
+    dcterms:license <https://creativecommons.org/licenses/by/4.0/> .
+
+dcterms:isReplacedBy rdf:type owl:AnnotationProperty .
+dcterms:license rdf:type owl:AnnotationProperty .
+
+:A rdf:type owl:Class ;
+    rdfs:label \"A\"@en ;
+    rdfs:comment \"The class A.\"@en .
+
+:B rdf:type owl:Class ;
+    rdfs:subClassOf :A ;
+    rdfs:comment \"The class B.\"@en .
+
+:p rdf:type owl:ObjectProperty .
+
+:C rdf:type owl:Class ;
+    rdfs:label \"C\"@en ;
+    rdfs:comment \"The class C.\"@en ;
+    rdfs:subClassOf [ rdf:type owl:Restriction ; owl:onProperty :p ; owl:someValuesFrom :Undeclared ] .
+
+:Old rdf:type owl:Class ;
+    rdfs:label \"Old\"@en ;
+    rdfs:comment \"The old class.\"@en ;
+    owl:deprecated true ;
+    dcterms:isReplacedBy :A .
+
+:D rdf:type owl:Class ;
+    rdfs:label \"D\"@en ;
+    rdfs:comment \"The class D.\"@en ;
+    rdfs:subClassOf [ rdf:type owl:Restriction ; owl:onProperty :p ; owl:someValuesFrom :Old ] .
+";
+
+/// Upper bound for every wait; reached only if a test hangs.
+const GUARD: Duration = Duration::from_secs(20);
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    project: Utf8PathBuf,
+}
+
+fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("temp dir: {e}"));
+    let path = Utf8PathBuf::from_path_buf(dir.path().to_owned())
+        .unwrap_or_else(|p| panic!("not UTF-8: {}", p.display()));
+    let path = api::absolute_path(&path).unwrap_or_else(|e| panic!("{e}"));
+    let project = path.join("project");
+    fs::create_dir_all(&project).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(project.join("main.ttl"), ONTOLOGY).unwrap_or_else(|e| panic!("{e}"));
+    Fixture { _dir: dir, project }
+}
+
+fn open(project: &Utf8Path) -> (Core, Receiver<Event>) {
+    // Undo of a fix that writes a file deletes it into a trash: a folder next to the project, not the system's.
+    let core = Core::with(api::CoreOptions {
+        trash: Some(std::sync::Arc::new(api::trash::FolderTrash::new(
+            project.with_file_name("trash"),
+        ))),
+        ..api::CoreOptions::default()
+    })
+    .unwrap_or_else(|e| panic!("core: {e}"));
+    let events = core.subscribe();
+    core.open_project(
+        project,
+        &OpenOptions {
+            offline: true,
+            cache: Some(project.with_file_name("cache")),
+            ..OpenOptions::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("{project}: {e}"));
+    // Places need the source texts, mapped after opening.
+    let deadline = Instant::now() + GUARD;
+    while core.check().is_ok_and(|c| c.partial) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    (core, events)
+}
+
+fn check(core: &Core) -> Vec<Diagnostic> {
+    core.check()
+        .unwrap_or_else(|e| panic!("check: {e}"))
+        .diagnostics
+}
+
+fn find(core: &Core, rule: &str) -> Option<Diagnostic> {
+    check(core).into_iter().find(|d| d.rule == rule)
+}
+
+fn revision(core: &Core) -> api::dto::RevisionDto {
+    core.check()
+        .unwrap_or_else(|e| panic!("check: {e}"))
+        .revision
+}
+
+#[test]
+fn location_is_the_token() {
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let text = fs::read_to_string(f.project.join("main.ttl")).unwrap_or_else(|e| panic!("{e}"));
+    let token_at = |d: &Diagnostic| -> String {
+        let l = d.location().unwrap_or_else(|| panic!("no place"));
+        let line = text
+            .lines()
+            .nth(l.line.unwrap_or_default() - 1)
+            .unwrap_or_default();
+        line.chars()
+            .skip(l.column.unwrap_or_default() - 1)
+            .collect()
+    };
+    let undeclared =
+        find(&core, rules::OWL_UNDECLARED_ENTITY).unwrap_or_else(|| panic!("undeclared"));
+    assert!(
+        token_at(&undeclared).starts_with(":Undeclared"),
+        "{undeclared:#?}"
+    );
+    let deprecated =
+        find(&core, rules::OWL_DEPRECATED_USAGE).unwrap_or_else(|| panic!("deprecated"));
+    assert!(
+        token_at(&deprecated).starts_with(":Old ]"),
+        "{deprecated:#?}"
+    );
+    let unused = find(&core, rules::PREFIX_UNUSED).unwrap_or_else(|| panic!("unused"));
+    assert!(token_at(&unused).starts_with("prov:"), "{unused:#?}");
+    let version = find(&core, rules::META_VERSION_MISMATCH).unwrap_or_else(|| panic!("version"));
+    assert!(
+        token_at(&version).starts_with("<http://e/o/2.0.0>"),
+        "{version:#?}"
+    );
+    let literal = find(&core, rules::LITERAL_NO_LANGUAGE).unwrap_or_else(|| panic!("literal"));
+    assert!(
+        token_at(&literal).starts_with("No language"),
+        "{literal:#?}"
+    );
+}
+
+/// Applies the first quick fix that changes the model; the problem is gone, undo brings it back.
+fn fix_and_undo(core: &Core, events: &Receiver<Event>, rule: &str) {
+    let diagnostic = find(core, rule).unwrap_or_else(|| panic!("no {rule}: {:#?}", check(core)));
+    let index = diagnostic
+        .fixes
+        .iter()
+        .position(|f| matches!(f.kind, QuickFixKind::Change { .. }))
+        .unwrap_or_else(|| {
+            panic!("{rule} has no quick fix that changes the model: {diagnostic:#?}")
+        });
+    let preview = core
+        .preview_quick_fix(&diagnostic.id, index, None)
+        .unwrap_or_else(|e| panic!("{rule}: preview: {e}"));
+    assert!(
+        !preview.added.is_empty() || !preview.removed.is_empty() || !preview.other.is_empty(),
+        "{rule}: {preview:#?}"
+    );
+    while events.try_recv().is_ok() {}
+    core.apply_quick_fix(&diagnostic.id, index, None, revision(core))
+        .unwrap_or_else(|e| panic!("{rule}: apply: {e}"));
+    let deadline = Instant::now() + GUARD;
+    let mut told = false;
+    while Instant::now() < deadline && !told {
+        if let Ok(Event::DiagnosticsChanged(changed)) =
+            events.recv_timeout(Duration::from_millis(100))
+        {
+            told = changed.all
+                || changed.removed.contains(&diagnostic.id)
+                || changed.changed.contains(&diagnostic.id);
+        }
+    }
+    assert!(told, "{rule}: no event about the fixed diagnostic");
+    assert!(
+        check(core).iter().all(|d| d.id != diagnostic.id),
+        "{rule}: still there after the fix"
+    );
+    core.undo().unwrap_or_else(|e| panic!("{rule}: undo: {e}"));
+    assert!(
+        check(core).iter().any(|d| d.id == diagnostic.id),
+        "{rule}: not back after undo"
+    );
+}
+
+#[test]
+fn quick_fixes_remove_their_problem_and_undo_restores_it() {
+    let f = fixture();
+    let (core, events) = open(&f.project);
+    for rule in [
+        rules::META_VERSION_MISMATCH,
+        rules::LITERAL_NO_LANGUAGE,
+        rules::PREFIX_UNUSED,
+        rules::OWL_UNDECLARED_ENTITY,
+        rules::OWL_DEPRECATED_USAGE,
+        rules::ANNOTATION_MISSING_LABEL,
+        rules::MODELING_MISSING_INVERSE,
+    ] {
+        fix_and_undo(&core, &events, rule);
+    }
+}
+
+#[test]
+fn every_diagnostic_has_a_quick_fix() {
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    for diagnostic in check(&core) {
+        assert!(!diagnostic.fixes.is_empty(), "{diagnostic:#?}");
+    }
+}
+
+#[test]
+fn rules_switched_in_the_settings() {
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    assert!(find(&core, rules::PREFIX_UNUSED).is_some());
+    core.set_diagnostic_rule(rules::PREFIX_UNUSED, false, None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(find(&core, rules::PREFIX_UNUSED).is_none());
+    core.set_diagnostic_rule(rules::LITERAL_NO_LANGUAGE, true, Some(Severity::Error))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        find(&core, rules::LITERAL_NO_LANGUAGE).map(|d| d.severity),
+        Some(Severity::Error)
+    );
+    core.set_diagnostic_group("modeling", false)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        check(&core)
+            .iter()
+            .all(|d| !d.rule.starts_with("modeling."))
+    );
+    let listed = core.diagnostic_rules().unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        listed
+            .iter()
+            .any(|r| r.id == rules::PREFIX_UNUSED && !r.enabled)
+    );
+    // Back to the defaults: the settings file has no table left.
+    core.set_diagnostic_rule(rules::PREFIX_UNUSED, true, None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.set_diagnostic_rule(rules::LITERAL_NO_LANGUAGE, true, None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.set_diagnostic_group("modeling", true)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let settings = fs::read_to_string(f.project.join(".noesis/settings.toml")).unwrap_or_default();
+    assert!(!settings.contains("diagnostics"), "{settings}");
+}
+
+#[test]
+fn unresolved_import_can_be_removed_and_undone() {
+    let f = fixture();
+    let path = f.project.join("main.ttl");
+    fs::write(
+        &path,
+        ONTOLOGY.replace(
+            "rdf:type owl:Ontology ;",
+            "rdf:type owl:Ontology ; owl:imports <http://e/missing> ;",
+        ),
+    )
+    .expect("write");
+    let (core, events) = open(&f.project);
+    fix_and_undo(&core, &events, rules::IMPORT_UNRESOLVED);
+}
+
+#[test]
+fn catalog_conflicts_mark_both_entries_and_header() {
+    let f = fixture();
+    fs::write(f.project.join("catalog-v001.xml"),
+        "<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\n<uri name=\"http://e/wrong\" uri=\"main.ttl\"/>\n<uri name=\"http://e/wrong\" uri=\"other.ttl\"/>\n</catalog>"
+    ).expect("catalog");
+    fs::write(
+        f.project.join("other.ttl"),
+        ONTOLOGY.replace("http://e/o", "http://e/other"),
+    )
+    .expect("ontology");
+    fs::create_dir_all(f.project.join("sub")).expect("folder");
+    fs::write(f.project.join("sub/catalog-v001.xml"),
+        "<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\n<uri name=\"http://e/wrong\" uri=\"../main.ttl\"/>\n</catalog>"
+    ).expect("subcatalog");
+    let (core, _) = open(&f.project);
+    let duplicate = find(&core, rules::PROJECT_CATALOG_DUPLICATE).expect("duplicate");
+    assert_eq!(duplicate.locations.len(), 2);
+    assert!(duplicate.locations.iter().all(|l| l.range.is_some()));
+    let conflict = find(&core, rules::PROJECT_CATALOG_CONFLICT).expect("conflict");
+    assert_eq!(conflict.locations.len(), 2);
+    assert_ne!(conflict.locations[0].file, conflict.locations[1].file);
+    let mismatch = find(&core, rules::PROJECT_CATALOG_IRI_MISMATCH).expect("mismatch");
+    assert_eq!(mismatch.locations.len(), 2);
+    assert!(mismatch.locations.iter().any(|l| l.doc.is_some()));
+    let input = mismatch
+        .fixes
+        .iter()
+        .position(|fix| matches!(fix.kind, QuickFixKind::Input { .. }))
+        .expect("IRI input");
+    let preview = core
+        .preview_quick_fix(&mismatch.id, input, Some("http://e/wrong"))
+        .expect("preview");
+    core.apply_quick_fix(
+        &mismatch.id,
+        input,
+        Some("http://e/wrong"),
+        preview.revision,
+    )
+    .expect("fix");
+    assert!(check(&core).iter().all(|d| d.id != mismatch.id));
+    core.undo().expect("undo");
+    assert!(check(&core).iter().any(|d| d.id == mismatch.id));
+}
+
+#[test]
+fn rejections_are_response_diagnostics_only() {
+    use commands::{ConflictCause, Rejection, Touch, Violation, ViolationKind};
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let snapshot = core.snapshots().latest();
+    let doc = snapshot.documents().next().expect("document");
+    let key = doc.store().iter().next().expect("component").0;
+    let axiom = model::AxiomId { doc: doc.id(), key };
+    let before = check(&core);
+    let error = core.refuse(Rejection::Invalid(vec![Violation {
+        command: 0,
+        kind: ViolationKind::Duplicate { existing: axiom },
+    }]));
+    let response = ErrorDto::from(&error);
+    let diagnostic = response.diagnostics.first().expect("diagnostic");
+    assert_eq!(diagnostic.rule, rules::COMMAND_INVALID);
+    assert_eq!(diagnostic.location().and_then(|l| l.axiom), Some(axiom));
+    assert!(diagnostic.location().is_some_and(|l| l.range.is_some()));
+    assert!(!diagnostic.detail.is_empty());
+    let conflict = core.refuse(Rejection::Conflict {
+        expected: snapshot.revision(),
+        current: snapshot.revision(),
+        cause: ConflictCause::Overlap(vec![Touch::Component(axiom)]),
+    });
+    assert_eq!(
+        ErrorDto::from(&conflict).diagnostics[0].rule,
+        rules::COMMAND_CONFLICT
+    );
+    let read_only = core.refuse(Rejection::ReadOnly(vec![model::ReadOnly {
+        doc: doc.id(),
+        reasons: vec![model::ReadOnlyReason::OutsideProject],
+    }]));
+    let response = ErrorDto::from(&read_only);
+    assert_eq!(response.diagnostics[0].rule, rules::COMMAND_READ_ONLY);
+    assert_eq!(
+        response.diagnostics[0].location().and_then(|l| l.doc),
+        Some(doc.id())
+    );
+    let pending = core.refuse(Rejection::SourcePending(doc.id()));
+    assert_eq!(
+        ErrorDto::from(&pending).diagnostics[0].rule,
+        rules::COMMAND_INVALID
+    );
+    assert!(
+        ErrorDto::from(&api::ApiError::Invalid("test".into()))
+            .diagnostics
+            .is_empty()
+    );
+    assert_eq!(check(&core), before);
+}
+
+#[test]
+fn catalog_entry_fix_is_one_undoable_file_step() {
+    let f = fixture();
+    let catalog = f.project.join("catalog-v001.xml");
+    fs::write(&catalog, "<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\n<uri name=\"http://e/missing\" uri=\"missing.ttl\"/>\n</catalog>").expect("write");
+    let original = fs::read(&catalog).expect("read");
+    let (core, events) = open(&f.project);
+    fix_and_undo(&core, &events, rules::CATALOG_TARGET_MISSING);
+    assert_eq!(fs::read(&catalog).expect("read"), original);
+}
+
+#[test]
+fn undeclared_iris_in_unmapped_rdf_are_located_and_fixable() {
+    let f = fixture();
+    fs::write(
+        f.project.join("main.ttl"),
+        format!("{ONTOLOGY}\n:Lost :unknownProperty :Missing .\n"),
+    )
+    .expect("write");
+    let (core, _) = open(&f.project);
+    let diagnostics = check(&core);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.rule == rules::OWL_UNDECLARED_ENTITY
+                && d.message
+                    .plain(|p| p.to_string())
+                    .contains("unknownProperty")),
+        "{diagnostics:#?}"
+    );
+    let diagnostic = diagnostics
+        .iter()
+        .find(|d| {
+            d.rule == rules::OWL_UNDECLARED_ENTITY
+                && d.message
+                    .plain(|p| p.to_string())
+                    .contains("unknownProperty")
+        })
+        .expect("diagnostic");
+    let preview = core
+        .preview_quick_fix(&diagnostic.id, 0, None)
+        .expect("preview");
+    core.apply_quick_fix(&diagnostic.id, 0, None, preview.revision)
+        .expect("declare");
+    assert!(check(&core).iter().all(|d| d.id != diagnostic.id));
+    core.undo().expect("undo");
+    assert!(check(&core).iter().any(|d| d.id == diagnostic.id));
+}
+
+#[test]
+fn exclude_duplicate_file_and_undo_restores_project() {
+    let f = fixture();
+    fs::write(f.project.join("copy.ttl"), ONTOLOGY).expect("write");
+    let (core, _) = open(&f.project);
+    let d = find(&core, rules::PROJECT_DUPLICATE_ONTOLOGY_IRI).expect("duplicate");
+    let index = d
+        .fixes
+        .iter()
+        .position(|f| f.title.plain(|p| p.to_string()).starts_with("Exclude"))
+        .expect("exclude fix");
+    let p = core.preview_quick_fix(&d.id, index, None).expect("preview");
+    core.apply_quick_fix(&d.id, index, None, p.revision)
+        .expect("exclude");
+    assert!(find(&core, rules::PROJECT_DUPLICATE_ONTOLOGY_IRI).is_none());
+    core.undo().expect("undo");
+    assert!(find(&core, rules::PROJECT_DUPLICATE_ONTOLOGY_IRI).is_some());
+}
+
+/// An exclusion written with `.` and `..` excludes the file it names.
+#[test]
+fn excluded_file_with_dot_dot_is_excluded() {
+    let f = fixture();
+    fs::write(f.project.join("copy.ttl"), ONTOLOGY).expect("write");
+    fs::create_dir_all(f.project.join(".noesis")).expect("folder");
+    fs::write(
+        f.project.join(".noesis/settings.toml"),
+        "[project]\nexclude = [\"sub/../copy.ttl\"]\n",
+    )
+    .expect("settings");
+    let (core, _) = open(&f.project);
+    assert!(find(&core, rules::PROJECT_DUPLICATE_ONTOLOGY_IRI).is_none());
+}
+
+#[test]
+fn web_rule_is_cached_and_respects_settings_and_offline() {
+    let server = web_common::Server::start(|_| web_common::Reply::status(404));
+    let f = fixture();
+    fs::write(
+        f.project.join("main.ttl"),
+        ONTOLOGY.replace(
+            "<http://e/o> rdf:type",
+            &format!("<{}> rdf:type", server.url("/ontology")),
+        ),
+    )
+    .expect("write");
+    let core = Core::new().expect("core");
+    core.open_project(
+        &f.project,
+        &OpenOptions {
+            cache: Some(f.project.with_file_name("web-cache")),
+            ..OpenOptions::default()
+        },
+    )
+    .expect("open");
+    core.wait_for_sources().expect("sources");
+    assert!(find(&core, rules::MODELING_NOT_ON_WEB).is_some());
+    assert!(find(&core, rules::MODELING_NOT_ON_WEB).is_some());
+    assert_eq!(server.requests().len(), 1);
+    core.set_diagnostic_rule(rules::MODELING_NOT_ON_WEB, false, None)
+        .expect("disable");
+    assert!(find(&core, rules::MODELING_NOT_ON_WEB).is_none());
+    core.set_diagnostic_rule(rules::MODELING_NOT_ON_WEB, true, None)
+        .expect("enable");
+    let (offline, _) = open(&f.project);
+    assert!(find(&offline, rules::MODELING_NOT_ON_WEB).is_none());
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[test]
+fn rejection_carries_diagnostics_without_error_dto() {
+    use api::dto::{CommandDto, TransactionDto};
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let snapshot = core.snapshots().latest();
+    let doc = snapshot.documents().next().expect("document").id();
+    let set = |namespace: &str, expected| TransactionDto {
+        label: "Set prefix".into(),
+        expected,
+        commands: vec![CommandDto::SetPrefix {
+            doc: doc.into(),
+            prefix: "p".into(),
+            namespace: namespace.into(),
+        }],
+    };
+    core.execute(set("http://e/one#", snapshot.revision().into()))
+        .expect("first");
+    let error = core
+        .execute(set("http://e/two#", snapshot.revision().into()))
+        .expect_err("stale");
+    let response = ErrorDto::from(&error);
+    assert_eq!(response.code, api::dto::ErrorCode::Rejected);
+    assert_eq!(response.diagnostics[0].rule, rules::COMMAND_CONFLICT);
+    assert_eq!(
+        response.diagnostics[0].location().and_then(|l| l.doc),
+        Some(doc)
+    );
+}
+
+#[test]
+fn rejected_payload_uses_its_command_document() {
+    use api::dto::{CommandDto, TransactionDto};
+    let f = fixture();
+    fs::write(
+        f.project.join("other.ttl"),
+        ONTOLOGY.replace("http://e/o", "http://e/other"),
+    )
+    .expect("write");
+    let (core, _) = open(&f.project);
+    let snapshot = core.snapshots().latest();
+    let target = snapshot
+        .documents()
+        .find(|d| d.path().ends_with("other.ttl"))
+        .expect("target")
+        .id();
+    let error = core
+        .execute(TransactionDto {
+            label: "Invalid namespace".into(),
+            expected: snapshot.revision().into(),
+            commands: vec![CommandDto::SetPrefix {
+                doc: target.into(),
+                prefix: "bad".into(),
+                namespace: "relative".into(),
+            }],
+        })
+        .expect_err("rejected");
+    let response = ErrorDto::from(&error);
+    assert_eq!(
+        response.diagnostics[0].location().and_then(|l| l.doc),
+        Some(target)
+    );
+}
+
+#[test]
+fn new_imports_are_resolved_before_check_and_undo() {
+    use api::edit::{FieldEditDto, FieldTarget, FieldValueDto, OntologyGroup};
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let snapshot = core.snapshots().latest();
+    let doc = snapshot.documents().next().expect("document").id();
+    core.edit_field(FieldEditDto {
+        target: FieldTarget::AddToOntology {
+            doc: doc.into(),
+            group: OntologyGroup::Imports,
+        },
+        value: FieldValueDto::Text {
+            text: "<http://e/new-missing>".into(),
+        },
+        expected: snapshot.revision().into(),
+    })
+    .expect("import");
+    assert!(find(&core, rules::IMPORT_UNRESOLVED).is_some());
+    core.undo().expect("undo");
+    assert!(find(&core, rules::IMPORT_UNRESOLVED).is_none());
+}
+
+#[test]
+fn every_occurrence_of_an_iri_is_marked() {
+    let f = fixture();
+    fs::write(f.project.join("main.ttl"), format!("{ONTOLOGY}\n:Twice a owl:Class ; rdfs:subClassOf [ a owl:Class ; owl:intersectionOf (:Repeated [ a owl:Restriction ; owl:onProperty :p ; owl:someValuesFrom :Repeated ]) ] .")).expect("write");
+    let (core, _) = open(&f.project);
+    let diagnostic = check(&core)
+        .into_iter()
+        .find(|d| {
+            d.rule == rules::OWL_UNDECLARED_ENTITY
+                && d.message.plain(|p| p.to_string()).contains("Repeated")
+        })
+        .expect("undeclared");
+    assert!(diagnostic.locations.len() >= 2, "{diagnostic:#?}");
+}
+
+#[test]
+fn catalog_conflicts_mapping_and_folder_fixes_roundtrip() {
+    let catalog = |entries: &str| {
+        format!(
+            "<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\n{entries}</catalog>"
+        )
+    };
+    for rule in [
+        rules::PROJECT_CATALOG_DUPLICATE,
+        rules::PROJECT_CATALOG_CONFLICT,
+        rules::PROJECT_CATALOG_IRI_MISMATCH,
+        rules::CATALOG_SHADOWED,
+        rules::CATALOG_REWRITE_TARGET_MISSING,
+    ] {
+        let f = fixture();
+        fs::write(
+            f.project.join("other.ttl"),
+            ONTOLOGY.replace("http://e/o", "http://e/other"),
+        )
+        .expect("other");
+        let entries = match rule {
+            rules::PROJECT_CATALOG_DUPLICATE => {
+                "<uri name=\"http://e/o\" uri=\"main.ttl\"/>\n<uri name=\"http://e/o\" uri=\"other.ttl\"/>\n"
+            }
+            rules::PROJECT_CATALOG_IRI_MISMATCH => {
+                "<uri name=\"http://e/wrong\" uri=\"main.ttl\"/>\n"
+            }
+            rules::CATALOG_REWRITE_TARGET_MISSING => {
+                "<rewriteURI uriStartString=\"http://e/\" rewritePrefix=\"imports/obo/\"/>\n"
+            }
+            _ => {
+                "<uri name=\"http://e/o\" uri=\"main.ttl\"/>\n<nextCatalog catalog=\"sub/catalog-v001.xml\"/>\n"
+            }
+        };
+        fs::write(f.project.join("catalog-v001.xml"), catalog(entries)).expect("catalog");
+        if matches!(
+            rule,
+            rules::PROJECT_CATALOG_CONFLICT | rules::CATALOG_SHADOWED
+        ) {
+            fs::create_dir_all(f.project.join("sub")).expect("sub");
+            fs::write(
+                f.project.join("sub/catalog-v001.xml"),
+                catalog(&format!(
+                    "<uri name=\"http://e/o\" uri=\"../{}\"/>\n",
+                    if rule == rules::CATALOG_SHADOWED {
+                        "main.ttl"
+                    } else {
+                        "other.ttl"
+                    }
+                )),
+            )
+            .expect("subcatalog");
+        }
+        let (core, events) = open(&f.project);
+        fix_and_undo(&core, &events, rule);
+    }
+}
+
+#[test]
+fn map_local_file_and_copy_cached_import_roundtrip() {
+    for local_copy in [false, true] {
+        let f = fixture();
+        fs::write(
+            f.project.join("main.ttl"),
+            ONTOLOGY.replace(
+                "rdf:type owl:Ontology ;",
+                "rdf:type owl:Ontology ; owl:imports <http://e/lib> ;",
+            ),
+        )
+        .expect("write");
+        let content = "@prefix owl: <http://www.w3.org/2002/07/owl#> . <http://e/lib> a owl:Ontology . <http://e/lib#C> a owl:Class .";
+        if local_copy {
+            let cache = resolver::Cache::new(f.project.with_file_name("cache"));
+            cache
+                .store(
+                    &resolver::Response {
+                        requested: "http://e/lib",
+                        iri: "http://e/lib",
+                        bytes: content.as_bytes(),
+                        content_type: Some("text/turtle".into()),
+                        ..resolver::Response::default()
+                    },
+                    std::time::SystemTime::now(),
+                )
+                .expect("cache");
+        }
+        let (core, events) = open(&f.project);
+        if local_copy {
+            fix_and_undo(&core, &events, rules::CATALOG_NO_LOCAL_COPY);
+        } else {
+            let local = f.project.with_file_name("library.ttl");
+            fs::write(&local, content).expect("local file");
+            let d = find(&core, rules::IMPORT_UNRESOLVED).expect("missing");
+            let index = d
+                .fixes
+                .iter()
+                .position(|f| matches!(f.kind, QuickFixKind::Input { .. }))
+                .expect("mapping");
+            let p = core
+                .preview_quick_fix(&d.id, index, Some(local.as_str()))
+                .expect("preview");
+            assert!(p.confirm && !p.files.is_empty());
+            core.apply_quick_fix(&d.id, index, Some(local.as_str()), p.revision)
+                .expect("map");
+            assert!(find(&core, rules::IMPORT_UNRESOLVED).is_none());
+            core.undo().expect("undo");
+            assert!(find(&core, rules::IMPORT_UNRESOLVED).is_some());
+        }
+    }
+}
+
+#[test]
+fn catalog_fix_preserves_external_edits() {
+    let f = fixture();
+    let path = f.project.join("catalog-v001.xml");
+    let text = "<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\n<uri name=\"http://e/lib\" uri=\"missing.ttl\"/>\n</catalog>";
+    fs::write(&path, text).expect("write");
+    let (core, _) = open(&f.project);
+    let d = find(&core, rules::CATALOG_TARGET_MISSING).expect("missing");
+    let p = core.preview_quick_fix(&d.id, 0, None).expect("preview");
+    let external = format!("{text}\n<!-- external edit -->");
+    fs::write(&path, &external).expect("external edit");
+    assert!(core.apply_quick_fix(&d.id, 0, None, p.revision).is_err());
+    assert_eq!(fs::read_to_string(&path).expect("read"), external);
+}
+
+#[test]
+fn minified_catalog_fix_removes_the_selected_entry() {
+    let f = fixture();
+    let path = f.project.join("catalog-v001.xml");
+    fs::write(
+        f.project.join("other.ttl"),
+        ONTOLOGY.replace("http://e/o", "http://e/other"),
+    )
+    .expect("other");
+    let original = "<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\"><uri name=\"http://e/o\" uri=\"main.ttl\"/><uri name=\"http://e/o\" uri=\"other.ttl\"/></catalog>";
+    fs::write(&path, original).expect("catalog");
+    let (core, _) = open(&f.project);
+    let d = find(&core, rules::PROJECT_CATALOG_DUPLICATE).expect("duplicate");
+    assert_ne!(d.locations[0].range, d.locations[1].range);
+    let preview = core.preview_quick_fix(&d.id, 0, None).expect("preview");
+    core.apply_quick_fix(&d.id, 0, None, preview.revision)
+        .expect("fix");
+    let after = fs::read_to_string(&path).expect("read");
+    assert!(
+        after.contains("main.ttl") && !after.contains("other.ttl"),
+        "{after}"
+    );
+    core.undo().expect("undo");
+    assert_eq!(fs::read_to_string(&path).expect("read"), original);
+}
+
+#[test]
+fn repeated_catalog_entry_warns_and_its_fix_removes_the_repetition() {
+    let f = fixture();
+    let path = f.project.join("catalog-v001.xml");
+    let original = "<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">
+<uri name=\"http://e/o\" uri=\"main.ttl\"/>
+<uri name=\"http://e/o\" uri=\"main.ttl\"/>
+</catalog>";
+    fs::write(&path, original).expect("catalog");
+    let (core, _) = open(&f.project);
+    let d = find(&core, rules::PROJECT_CATALOG_REPEATED).expect("repeated");
+    assert_eq!(d.severity, api::Severity::Warning);
+    // Marked at the repetition; the first entry is named, not marked.
+    assert_eq!(d.locations.len(), 1);
+    assert_eq!(d.locations[0].line, Some(3));
+    assert_eq!(d.related[0].line, Some(2));
+    assert!(find(&core, rules::PROJECT_CATALOG_DUPLICATE).is_none());
+    let titles: Vec<_> = d
+        .fixes
+        .iter()
+        .map(|f| f.title.plain(|p| p.to_string()))
+        .collect();
+    assert_eq!(
+        titles[0], "Remove Entry in catalog-v001.xml (Line 3)",
+        "{titles:?}"
+    );
+    let preview = core.preview_quick_fix(&d.id, 0, None).expect("preview");
+    core.apply_quick_fix(&d.id, 0, None, preview.revision)
+        .expect("fix");
+    let after = fs::read_to_string(&path).expect("read");
+    assert_eq!(after.matches("main.ttl").count(), 1, "{after}");
+    assert!(find(&core, rules::PROJECT_CATALOG_REPEATED).is_none());
+    core.undo().expect("undo");
+    assert_eq!(fs::read_to_string(&path).expect("read"), original);
+}
+
+#[test]
+fn functional_annotation_fixes_respect_read_only_imports() {
+    let f = fixture();
+    let lib = f.project.with_file_name("library.ttl");
+    fs::write(&lib, "@prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . <http://e/lib> a owl:Ontology . <http://e/o#A> rdfs:label \"Imported\"@en .").expect("library");
+    fs::write(
+        f.project.join("main.ttl"),
+        ONTOLOGY
+            .replace(
+                "rdf:type owl:Ontology ;",
+                "rdf:type owl:Ontology ; owl:imports <http://e/lib> ;",
+            )
+            .replace("rdfs:label \"A\"@en", "rdfs:label \"Local\"@en"),
+    )
+    .expect("main");
+    fs::write(f.project.join("catalog-v001.xml"), format!("<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\"><uri name=\"http://e/lib\" uri=\"{}\"/></catalog>", resolver::file_iri(&lib))).expect("catalog");
+    let (core, _) = open(&f.project);
+    let d = find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).expect("conflict");
+    let titles: Vec<_> = d
+        .fixes
+        .iter()
+        .map(|f| f.title.plain(|p| p.to_string()))
+        .collect();
+    assert!(titles.iter().any(|t| t.contains("Imported")), "{titles:?}");
+    assert!(titles.iter().all(|t| !t.contains("Local")), "{titles:?}");
+    let p = core.preview_quick_fix(&d.id, 0, None).expect("preview");
+    core.apply_quick_fix(&d.id, 0, None, p.revision)
+        .expect("keep imported value");
+    assert!(find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).is_none());
+    core.undo().expect("undo");
+    assert!(find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).is_some());
+}
+
+#[test]
+fn resolver_diagnostic_id_survives_a_source_shift() {
+    use api::dto::{CommandDto, TransactionDto};
+    let f = fixture();
+    fs::write(
+        f.project.join("main.ttl"),
+        ONTOLOGY.replace(
+            "rdf:type owl:Ontology ;",
+            "rdf:type owl:Ontology ; owl:imports <http://e/missing> ;",
+        ),
+    )
+    .expect("write");
+    let (core, _) = open(&f.project);
+    let before = find(&core, rules::IMPORT_UNRESOLVED).expect("import");
+    let doc = before.location().and_then(|l| l.doc).expect("document");
+    core.execute(TransactionDto {
+        label: "Add prefix".into(),
+        expected: revision(&core),
+        commands: vec![CommandDto::SetPrefix {
+            doc: doc.into(),
+            prefix: "added".into(),
+            namespace: "http://added/".into(),
+        }],
+    })
+    .expect("prefix");
+    let after = find(&core, rules::IMPORT_UNRESOLVED).expect("import after edit");
+    assert_eq!(after.id, before.id);
+    assert_ne!(
+        after.location().and_then(|l| l.line),
+        before.location().and_then(|l| l.line)
+    );
+}
+
+#[test]
+fn problems_in_one_document_share_its_path() {
+    let f = fixture();
+    let ontology = f.project.join("main.ttl");
+    fs::write(
+        &ontology,
+        format!(
+            "{ONTOLOGY}
+:first a .
+
+:C a owl:Class .
+
+:second a .
+"
+        ),
+    )
+    .expect("write ontology");
+    let (core, _) = open(&f.project);
+    let in_file: Vec<Diagnostic> = check(&core)
+        .into_iter()
+        .filter(|d| d.location().is_some_and(|l| *l.file == ontology))
+        .collect();
+    let syntax: Vec<&Diagnostic> = in_file
+        .iter()
+        .filter(|d| d.rule == rules::SYNTAX_PARSE_ERROR)
+        .collect();
+    assert!(!syntax.is_empty(), "{in_file:#?}");
+    assert!(in_file.len() > 2, "{in_file:#?}");
+    let first = syntax[0].location().map(|l| &l.file).expect("place");
+    for d in &in_file {
+        for l in &d.locations {
+            assert!(
+                std::sync::Arc::ptr_eq(&l.file, first),
+                "{}: {}",
+                d.rule,
+                l.file
+            );
+        }
+    }
+}
+
+#[test]
+fn syntax_and_catalog_diagnostic_ids_survive_a_source_shift() {
+    use api::ReloadOptions;
+    use api::dto::{CommandDto, TransactionDto};
+
+    let f = fixture();
+    let ontology = f.project.join("main.ttl");
+    let broken = "\n:broken a .\n";
+    fs::write(&ontology, format!("{ONTOLOGY}{broken}")).expect("write ontology");
+    let catalog = f.project.join("catalog-v001.xml");
+    let entry = "<uri name=\"http://e/missing\" uri=\"missing.ttl\"/>";
+    fs::write(
+        &catalog,
+        format!("<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">{entry}</catalog>"),
+    )
+    .expect("write catalog");
+    let (core, _) = open(&f.project);
+    let syntax_before = check(&core)
+        .into_iter()
+        .find(|d| {
+            d.rule == rules::SYNTAX_PARSE_ERROR && d.location().is_some_and(|l| *l.file == ontology)
+        })
+        .expect("syntax diagnostic");
+    let catalog_before = find(&core, rules::CATALOG_TARGET_MISSING).expect("catalog diagnostic");
+
+    let doc = syntax_before
+        .location()
+        .and_then(|l| l.doc)
+        .expect("document");
+    core.execute(TransactionDto {
+        label: "Add prefix before the syntax error".into(),
+        expected: revision(&core),
+        commands: vec![CommandDto::SetPrefix {
+            doc: doc.into(),
+            prefix: "shift".into(),
+            namespace: "http://shift/".into(),
+        }],
+    })
+    .expect("shift syntax error");
+    let syntax_after = check(&core)
+        .into_iter()
+        .find(|d| {
+            d.rule == rules::SYNTAX_PARSE_ERROR && d.location().is_some_and(|l| *l.file == ontology)
+        })
+        .expect("syntax diagnostic after shift");
+    assert_eq!(syntax_after.id, syntax_before.id);
+    assert_ne!(
+        syntax_after.location().and_then(|l| l.line),
+        syntax_before.location().and_then(|l| l.line)
+    );
+
+    fs::write(
+        &catalog,
+        format!("<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\n<!-- shifted -->\n{entry}</catalog>"),
+    )
+    .expect("shift catalog");
+    core.reload(std::slice::from_ref(&catalog), &ReloadOptions::default())
+        .expect("reload catalog");
+    let catalog_after = find(&core, rules::CATALOG_TARGET_MISSING).expect("catalog after shift");
+    assert_eq!(catalog_after.id, catalog_before.id);
+    assert_ne!(
+        catalog_after.location().and_then(|l| l.line),
+        catalog_before.location().and_then(|l| l.line)
+    );
+}
+
+fn doc_of(core: &Core) -> api::DocId {
+    check(core)
+        .iter()
+        .find_map(|d| d.location().and_then(|l| l.doc))
+        .unwrap_or_else(|| panic!("a document"))
+}
+
+fn problems(core: &Core, view: &api::view::ViewRef) -> Vec<api::ViewProblem> {
+    // While the findings are built the core answers with what it has (`partial`); the tests ask for the whole.
+    let deadline = Instant::now() + GUARD;
+    loop {
+        let answer = core
+            .view_problems(view)
+            .unwrap_or_else(|e| panic!("view problems: {e}"));
+        if !answer.partial || Instant::now() > deadline {
+            return answer.problems;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn location_anchor_is_the_token() {
+    use api::view::ViewRef;
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let undeclared =
+        find(&core, rules::OWL_UNDECLARED_ENTITY).unwrap_or_else(|| panic!("undeclared"));
+    let place = undeclared.location().unwrap_or_else(|| panic!("no place"));
+    assert!(
+        matches!(&place.anchor, Some(api::Anchor::Row { iri: Some(iri), literal: None, .. })
+            if iri == "http://e/o#Undeclared"),
+        "{place:#?}"
+    );
+    // The axiom is edited in the view of its owner `:C`.
+    assert_eq!(
+        place.view,
+        Some(ViewRef::Entity {
+            iri: "http://e/o#C".into()
+        })
+    );
+}
+
+#[test]
+fn location_anchor_is_the_literal() {
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let no_language = find(&core, rules::LITERAL_NO_LANGUAGE).unwrap_or_else(|| panic!("literal"));
+    let place = no_language.location().unwrap_or_else(|| panic!("no place"));
+    assert!(
+        matches!(&place.anchor, Some(api::Anchor::Row { literal: Some(text), .. })
+            if text == "No language"),
+        "{place:#?}"
+    );
+    assert!(matches!(
+        place.view,
+        Some(api::view::ViewRef::Ontology { .. })
+    ));
+}
+
+#[test]
+fn location_anchor_is_prefix_and_header() {
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let unused = find(&core, rules::PREFIX_UNUSED).unwrap_or_else(|| panic!("unused"));
+    let place = unused.location().unwrap_or_else(|| panic!("no place"));
+    assert!(
+        matches!(&place.anchor, Some(api::Anchor::Prefix { name, .. }) if !name.is_empty()),
+        "{place:#?}"
+    );
+    assert!(
+        check(&core).iter().any(|d| d
+            .locations
+            .iter()
+            .any(|l| matches!(l.anchor, Some(api::Anchor::Header { .. })))),
+        "a diagnostic of the header"
+    );
+}
+
+#[test]
+fn diagnostics_by_id_skips_unknown_ids() {
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    wait_positioned(&core);
+    let all = check(&core);
+    let ids = vec![
+        all[1].id.clone(),
+        "ffffffffffffffff".to_owned(),
+        all[0].id.clone(),
+    ];
+    let found = core
+        .diagnostics_by_id(&ids)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        found.iter().map(|d| d.id.as_str()).collect::<Vec<_>>(),
+        [all[1].id.as_str(), all[0].id.as_str()]
+    );
+}
+
+#[test]
+fn view_problems_of_ontology_view_leave_out_classes() {
+    use api::view::ViewRef;
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let view = ViewRef::Ontology {
+        doc: doc_of(&core).into(),
+    };
+    let found = problems(&core, &view);
+    assert!(
+        found.iter().any(|p| p.rule == rules::PREFIX_UNUSED),
+        "{found:#?}"
+    );
+    assert!(
+        found.iter().all(
+            |p| p.rule != rules::OWL_UNDECLARED_ENTITY && p.rule != rules::OWL_DEPRECATED_USAGE
+        ),
+        "{found:#?}"
+    );
+}
+
+#[test]
+fn view_problems_follow_the_view_order() {
+    use api::view::ViewRef;
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let doc = doc_of(&core);
+    let names: Vec<String> = core
+        .view_ontology(doc)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .prefixes
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
+    let found = problems(&core, &ViewRef::Ontology { doc: doc.into() });
+    let positions: Vec<usize> = found
+        .iter()
+        .filter_map(|p| match &p.anchor {
+            api::Anchor::Prefix { name, .. } => names.iter().position(|n| n == name),
+            _ => None,
+        })
+        .collect();
+    assert!(positions.len() > 1, "{found:#?}");
+    assert!(positions.is_sorted(), "{positions:?}");
+}
+
+#[test]
+fn view_problems_of_entity_view_do_not_count_usages() {
+    use api::view::ViewRef;
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let own = problems(
+        &core,
+        &ViewRef::Entity {
+            iri: "http://e/o#C".into(),
+        },
+    );
+    let undeclared = own
+        .iter()
+        .find(|p| p.rule == rules::OWL_UNDECLARED_ENTITY)
+        .unwrap_or_else(|| panic!("{own:#?}"));
+    assert!(undeclared.counted);
+    // In the view of the undeclared entity the axiom is a usage.
+    let used = problems(
+        &core,
+        &ViewRef::Entity {
+            iri: "http://e/o#Undeclared".into(),
+        },
+    );
+    let undeclared = used
+        .iter()
+        .find(|p| p.rule == rules::OWL_UNDECLARED_ENTITY)
+        .unwrap_or_else(|| panic!("{used:#?}"));
+    assert!(!undeclared.counted);
+}
+
+#[test]
+fn info_is_never_counted() {
+    use api::view::ViewRef;
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let mut views = vec![ViewRef::Ontology {
+        doc: doc_of(&core).into(),
+    }];
+    for name in ["A", "B", "C", "D", "Old", "p"] {
+        views.push(ViewRef::Entity {
+            iri: format!("http://e/o#{name}").into(),
+        });
+    }
+    for view in views {
+        for p in problems(&core, &view) {
+            assert!(
+                !(p.counted && p.severity == Severity::Info),
+                "{view:?}: {p:#?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn response_diagnostics_have_anchors_and_no_change_fixes() {
+    use commands::{Rejection, Violation, ViolationKind};
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let snapshot = core.snapshots().latest();
+    let doc = snapshot.documents().next().expect("document");
+    let key = doc.store().iter().next().expect("component").0;
+    let axiom = model::AxiomId { doc: doc.id(), key };
+    let error = core.refuse(Rejection::Invalid(vec![Violation {
+        command: 0,
+        kind: ViolationKind::Duplicate { existing: axiom },
+    }]));
+    for d in ErrorDto::from(&error).diagnostics {
+        assert!(d.locations.iter().all(|l| l.anchor.is_some()), "{d:#?}");
+        assert!(
+            d.fixes
+                .iter()
+                .all(|fix| matches!(fix.kind, QuickFixKind::Navigate { .. })),
+            "{d:#?}"
+        );
+    }
+}
+
+fn catalog_project(f: &Fixture) {
+    fs::write(f.project.join("catalog-v001.xml"),
+        "<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\n<uri name=\"http://e/wrong\" uri=\"main.ttl\"/>\n<uri name=\"http://e/wrong\" uri=\"other.ttl\"/>\n</catalog>"
+    ).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        f.project.join("other.ttl"),
+        ONTOLOGY.replace("http://e/o", "http://e/other"),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn problem_summary_groups_project_and_files() {
+    use api::{ProblemFilter, ProblemGroupKey};
+    let f = fixture();
+    catalog_project(&f);
+    let (core, _) = open(&f.project);
+    let summary = summary_of(&core, &ProblemFilter::default()).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(summary.groups[0].key, ProblemGroupKey::Project);
+    assert_eq!(summary.groups[0].title, "Project");
+    let titles: Vec<&str> = summary.groups[1..]
+        .iter()
+        .map(|g| g.title.as_str())
+        .collect();
+    assert!(titles.contains(&"main.ttl"), "{titles:?}");
+    assert!(titles.is_sorted(), "{titles:?}");
+    // The groups hold every diagnostic.
+    let sum: usize = summary
+        .groups
+        .iter()
+        .map(|g| {
+            let c = g.counts;
+            c.error + c.warning + c.weak_warning + c.info
+        })
+        .sum();
+    assert_eq!(sum, check(&core).len());
+    // The project group has the `project.*` rules and only them.
+    let page = core
+        .problem_page(&ProblemGroupKey::Project, &ProblemFilter::default(), 0, 100)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!page.items.is_empty());
+    assert!(page.items.iter().all(|d| d.rule.starts_with("project.")));
+}
+
+#[test]
+fn problem_page_is_paged_and_sorted() {
+    use api::{ProblemFilter, ProblemGroupKey};
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let summary = summary_of(&core, &ProblemFilter::default()).unwrap_or_else(|e| panic!("{e}"));
+    let group = summary
+        .groups
+        .iter()
+        .max_by_key(|g| g.counts.weak_warning + g.counts.warning + g.counts.error)
+        .unwrap_or_else(|| panic!("a group"));
+    let key: &ProblemGroupKey = &group.key;
+    let all = core
+        .problem_page(key, &ProblemFilter::default(), 0, 1000)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(all.total >= 4, "{}", all.total);
+    assert_eq!(all.items.len(), all.total);
+    let order: Vec<_> = all
+        .items
+        .iter()
+        .map(|d| {
+            let l = d.location().unwrap_or_else(|| panic!("place"));
+            (d.severity, l.line, l.column)
+        })
+        .collect();
+    assert!(order.is_sorted(), "{order:?}");
+    let second = core
+        .problem_page(key, &ProblemFilter::default(), 2, 2)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(second.total, all.total);
+    assert_eq!(
+        second.items.iter().map(|d| &d.id).collect::<Vec<_>>(),
+        all.items[2..4].iter().map(|d| &d.id).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn problem_filter_by_severity() {
+    use api::{ProblemFilter, ProblemGroupKey};
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let filter = ProblemFilter {
+        severities: vec![Severity::Warning],
+        ..ProblemFilter::default()
+    };
+    let summary = summary_of(&core, &filter).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!summary.groups.is_empty());
+    for group in &summary.groups {
+        assert_eq!(
+            group.counts.error + group.counts.weak_warning + group.counts.info,
+            0
+        );
+        let page = core
+            .problem_page(&group.key, &filter, 0, 1000)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(page.total, group.counts.warning);
+        assert!(page.items.iter().all(|d| d.severity == Severity::Warning));
+    }
+    let none = ProblemFilter {
+        severities: vec![Severity::Error],
+        ..ProblemFilter::default()
+    };
+    let key = ProblemGroupKey::Project;
+    assert_eq!(
+        core.problem_page(&key, &none, 0, 10)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .total,
+        0
+    );
+}
+
+#[test]
+fn problem_search_finds_message_rule_and_place() {
+    use api::ProblemFilter;
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let all = summary_of(&core, &ProblemFilter::default()).unwrap_or_else(|e| panic!("{e}"));
+    let count = |s: &api::ProblemSummary| -> usize {
+        s.groups
+            .iter()
+            .map(|g| g.counts.error + g.counts.warning + g.counts.weak_warning + g.counts.info)
+            .sum()
+    };
+    let total = count(&all);
+    // A rule id, in another case: only its problems, counted and paged alike.
+    let some = check(&core)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| panic!("a problem"));
+    let filter = ProblemFilter {
+        text: Some(format!("  {}  ", some.rule.to_uppercase())),
+        ..ProblemFilter::default()
+    };
+    let found = summary_of(&core, &filter).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        count(&found) >= 1 && count(&found) <= total,
+        "{} of {total}",
+        count(&found)
+    );
+    for group in &found.groups {
+        let page = core
+            .problem_page(&group.key, &filter, 0, 1000)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            page.total,
+            group.counts.error
+                + group.counts.warning
+                + group.counts.weak_warning
+                + group.counts.info
+        );
+        assert!(page.items.iter().all(|d| {
+            d.rule == some.rule
+                || d.message
+                    .plain(|p| p.to_string())
+                    .to_lowercase()
+                    .contains(some.rule)
+        }));
+    }
+    // Nothing matches: no groups; blank text: everything.
+    let nothing = ProblemFilter {
+        text: Some("no problem says this".to_owned()),
+        ..ProblemFilter::default()
+    };
+    assert!(
+        summary_of(&core, &nothing)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .groups
+            .is_empty()
+    );
+    let blank = ProblemFilter {
+        text: Some("   ".to_owned()),
+        ..ProblemFilter::default()
+    };
+    assert_eq!(
+        count(&summary_of(&core, &blank).unwrap_or_else(|e| panic!("{e}"))),
+        total
+    );
+}
+
+fn utf16_slice(text: &str, from: usize, to: usize) -> String {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    String::from_utf16_lossy(&units[from..to])
+}
+
+#[test]
+fn source_decorations_carry_problem_marks_in_utf16() {
+    let f = fixture();
+    let text = format!("# Straße über Ärger 😀\n{ONTOLOGY}");
+    fs::write(f.project.join("main.ttl"), &text).expect("write");
+    let (core, _) = open(&f.project);
+    wait_positioned(&core);
+    let doc = doc_of(&core);
+    let decorations = core
+        .source_decorations(doc, 0, 100_000)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let unused = find(&core, rules::PREFIX_UNUSED).unwrap_or_else(|| panic!("unused"));
+    let mark = decorations
+        .problems
+        .iter()
+        .find(|m| m.ids.contains(&unused.id))
+        .unwrap_or_else(|| panic!("{:#?}", decorations.problems));
+    let name = utf16_slice(&text, mark.from, mark.to);
+    assert!(name.ends_with(':'), "{name:?}");
+    assert!(
+        decorations
+            .problems
+            .iter()
+            .all(|m| m.severity != Severity::Info)
+    );
+}
+
+#[test]
+fn source_next_problem_wraps() {
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    wait_positioned(&core);
+    let doc = doc_of(&core);
+    let marks = core
+        .source_decorations(doc, 0, 100_000)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .problems;
+    assert!(marks.len() > 2);
+    let first = core
+        .source_next_problem(doc, 0, true)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(first.as_ref(), marks.first());
+    let after_last = marks.last().map_or(0, |m| m.from);
+    let wrapped = core
+        .source_next_problem(doc, after_last, true)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(wrapped.as_ref(), marks.first());
+    let back = core
+        .source_next_problem(doc, marks[0].from, false)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(back.as_ref(), marks.last());
+    let second = core
+        .source_next_problem(doc, marks[0].from, true)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(second.as_ref(), marks.get(1));
+}
+
+#[test]
+fn source_stripe_has_at_most_400_marks() {
+    let f = fixture();
+    let mut text = ONTOLOGY.to_owned();
+    for i in 0..450 {
+        text.push_str(&format!(
+            "\n:Many{i} rdf:type owl:Class ;\n    rdfs:subClassOf :Missing{i} .\n"
+        ));
+    }
+    fs::write(f.project.join("main.ttl"), &text).expect("write");
+    let (core, _) = open(&f.project);
+    wait_positioned(&core);
+    let doc = doc_of(&core);
+    let stripe = core
+        .source_problem_marks(doc)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(stripe.len() > 50 && stripe.len() <= 400, "{}", stripe.len());
+    assert!(stripe.iter().all(|m| (0.0..1.0).contains(&m.at)));
+    assert!(stripe.iter().all(|m| m.severity != Severity::Info));
+    assert!(stripe.windows(2).all(|w| w[0].at < w[1].at));
+}
+
+fn two_unused_prefixes(f: &Fixture) {
+    let text = ONTOLOGY.replace("@prefix ex:", "@prefix zzz: <http://e/zzz#> .\n@prefix ex:");
+    fs::write(f.project.join("main.ttl"), text).unwrap_or_else(|e| panic!("{e}"));
+}
+
+fn unused_prefix(core: &Core) -> Diagnostic {
+    find(core, rules::PREFIX_UNUSED).unwrap_or_else(|| panic!("unused prefix"))
+}
+
+fn suppressions_file(f: &Fixture) -> Utf8PathBuf {
+    f.project.join(".noesis/suppressions.toml")
+}
+
+#[test]
+fn suppress_here_hides_the_diagnostic_and_undo_restores_it() {
+    use api::SuppressScope;
+    let f = fixture();
+    two_unused_prefixes(&f);
+    let (core, _) = open(&f.project);
+    let unused = unused_prefix(&core);
+    assert!(unused.suppressible);
+    core.suppress_diagnostic(&unused.id, SuppressScope::Here)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(check(&core).iter().all(|d| d.id != unused.id));
+    let text = fs::read_to_string(suppressions_file(&f)).unwrap_or_default();
+    assert!(
+        text.contains("prefix.unused") && text.contains("main.ttl"),
+        "{text}"
+    );
+    assert!(text.contains("at = \"prefix:"), "{text}");
+    // Other unused prefixes stay.
+    assert!(find(&core, rules::PREFIX_UNUSED).is_some());
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(check(&core).iter().any(|d| d.id == unused.id));
+    assert!(!suppressions_file(&f).exists());
+    core.redo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(check(&core).iter().all(|d| d.id != unused.id));
+}
+
+#[test]
+fn suppress_in_file() {
+    use api::SuppressScope;
+    let f = fixture();
+    two_unused_prefixes(&f);
+    let (core, _) = open(&f.project);
+    assert!(
+        check(&core)
+            .iter()
+            .filter(|d| d.rule == rules::PREFIX_UNUSED)
+            .count()
+            > 1
+    );
+    let unused = unused_prefix(&core);
+    core.suppress_diagnostic(&unused.id, SuppressScope::File)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(find(&core, rules::PREFIX_UNUSED).is_none());
+    let text = fs::read_to_string(suppressions_file(&f)).unwrap_or_default();
+    assert!(!text.contains("at ="), "{text}");
+}
+
+#[test]
+fn suppressions_survive_reopening() {
+    use api::SuppressScope;
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let undeclared =
+        find(&core, rules::OWL_UNDECLARED_ENTITY).unwrap_or_else(|| panic!("undeclared"));
+    core.suppress_diagnostic(&undeclared.id, SuppressScope::Here)
+        .unwrap_or_else(|e| panic!("{e}"));
+    drop(core);
+    let (again, _) = open(&f.project);
+    assert!(find(&again, rules::OWL_UNDECLARED_ENTITY).is_none());
+    // A text change above the place does not move the name.
+    assert!(find(&again, rules::OWL_DEPRECATED_USAGE).is_some());
+}
+
+#[test]
+fn disabling_a_rule_is_undoable() {
+    let f = fixture();
+    two_unused_prefixes(&f);
+    let (core, _) = open(&f.project);
+    let shown = |core: &Core| find(core, rules::PREFIX_UNUSED).is_some();
+    assert!(shown(&core));
+    let applied = core
+        .set_diagnostic_rule(rules::PREFIX_UNUSED, false, None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(applied.effect);
+    assert!(!shown(&core));
+    // Already off: no second step.
+    let again = core
+        .set_diagnostic_rule(rules::PREFIX_UNUSED, false, None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!again.effect);
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(shown(&core));
+    assert!(!f.project.join(".noesis/settings.toml").exists());
+    core.redo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(!shown(&core));
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    // A group the same way.
+    let group = core
+        .diagnostic_rules()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_iter()
+        .find(|r| r.id == rules::PREFIX_UNUSED)
+        .map(|r| r.group)
+        .unwrap_or_else(|| panic!("the rule's group"));
+    core.set_diagnostic_group(&group, false)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!shown(&core));
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(shown(&core));
+    core.redo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(!shown(&core));
+}
+
+#[test]
+fn suppress_here_works_with_hash_in_file_name() {
+    use api::SuppressScope;
+    for name in ["main#part.ttl", "a#b#c.ttl"] {
+        let f = fixture();
+        fs::rename(f.project.join("main.ttl"), f.project.join(name))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let (core, _) = open(&f.project);
+        let undeclared =
+            find(&core, rules::OWL_UNDECLARED_ENTITY).unwrap_or_else(|| panic!("undeclared"));
+        core.suppress_diagnostic(&undeclared.id, SuppressScope::Here)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            find(&core, rules::OWL_UNDECLARED_ENTITY).is_none(),
+            "{name}: still shown"
+        );
+        drop(core);
+        let (again, _) = open(&f.project);
+        assert!(
+            find(&again, rules::OWL_UNDECLARED_ENTITY).is_none(),
+            "{name}: shown after reopening"
+        );
+    }
+}
+
+#[test]
+fn unsuppress() {
+    use api::SuppressScope;
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let unused = unused_prefix(&core);
+    core.suppress_diagnostic(&unused.id, SuppressScope::Here)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let listed = core.suppressions().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].rule, rules::PREFIX_UNUSED);
+    assert_eq!(listed[0].file, "main.ttl");
+    core.unsuppress(0).unwrap_or_else(|e| panic!("{e}"));
+    assert!(check(&core).iter().any(|d| d.id == unused.id));
+    assert!(core.suppressions().unwrap_or_default().is_empty());
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(core.suppressions().unwrap_or_default().len(), 1);
+    assert!(core.unsuppress(7).is_err());
+}
+
+#[test]
+fn suppress_here_needs_a_key() {
+    use api::SuppressScope;
+    let f = fixture();
+    fs::write(
+        f.project.join("broken.ttl"),
+        "@prefix : <http://e/b#> .\n:A a a a a ;;; .\n",
+    )
+    .expect("write");
+    let (core, _) = open(&f.project);
+    let broken = find(&core, rules::SYNTAX_PARSE_ERROR).unwrap_or_else(|| panic!("syntax error"));
+    assert!(!broken.suppressible);
+    assert!(
+        core.suppress_diagnostic(&broken.id, SuppressScope::Here)
+            .is_err()
+    );
+    core.suppress_diagnostic(&broken.id, SuppressScope::File)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(find(&core, rules::SYNTAX_PARSE_ERROR).is_none());
+}
+
+#[test]
+fn external_change_of_suppressions_rechecks() {
+    let f = fixture();
+    let core = Core::new().unwrap_or_else(|e| panic!("core: {e}"));
+    core.open_project(
+        &f.project,
+        &OpenOptions {
+            offline: true,
+            watch: true,
+            cache: Some(f.project.with_file_name("cache")),
+            ..OpenOptions::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let events = core.subscribe();
+    assert!(find(&core, rules::PREFIX_UNUSED).is_some());
+    fs::create_dir_all(f.project.join(".noesis")).expect("folder");
+    fs::write(
+        suppressions_file(&f),
+        "[[suppress]]\nrule = \"prefix.unused\"\nfile = \"main.ttl\"\n",
+    )
+    .expect("write");
+    let deadline = Instant::now() + GUARD;
+    let mut all = false;
+    while !all && Instant::now() < deadline {
+        if let Ok(Event::DiagnosticsChanged(e)) = events.recv_timeout(Duration::from_millis(100)) {
+            all = e.all;
+        }
+    }
+    assert!(all, "DiagnosticsChanged with all");
+    assert!(find(&core, rules::PREFIX_UNUSED).is_none());
+}
+
+#[test]
+fn unresolved_import_anchor_is_its_row() {
+    let f = fixture();
+    fs::write(
+        f.project.join("main.ttl"),
+        ONTOLOGY.replace(
+            "rdf:type owl:Ontology ;",
+            "rdf:type owl:Ontology ; owl:imports <http://e/missing> ;",
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let (core, _) = open(&f.project);
+    let unresolved = find(&core, rules::IMPORT_UNRESOLVED).unwrap_or_else(|| panic!("unresolved"));
+    let place = unresolved.location().unwrap_or_else(|| panic!("no place"));
+    assert!(
+        matches!(
+            &place.anchor,
+            Some(api::Anchor::Row {
+                iri: None,
+                literal: None,
+                ..
+            })
+        ),
+        "{place:#?}"
+    );
+    assert!(matches!(
+        place.view,
+        Some(api::view::ViewRef::Ontology { .. })
+    ));
+}
+
+/// The summary once the findings are built: while they are, the core answers with what it has (`partial`).
+fn summary_of(
+    core: &Core,
+    filter: &api::ProblemFilter,
+) -> Result<api::ProblemSummary, api::ApiError> {
+    let deadline = Instant::now() + GUARD;
+    loop {
+        let summary = core.problem_summary(filter)?;
+        if !summary.partial || Instant::now() > deadline {
+            return Ok(summary);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn problem_filter_by_ontology() {
+    use api::view::{EntityScope, ScopeMode};
+    use api::{ProblemFilter, ProblemGroupKey};
+    let f = fixture();
+    catalog_project(&f);
+    let (core, _) = open(&f.project);
+    let all = summary_of(&core, &ProblemFilter::default()).unwrap_or_else(|e| panic!("{e}"));
+    let files: Vec<_> = all
+        .groups
+        .iter()
+        .filter_map(|g| match &g.key {
+            ProblemGroupKey::File { doc: Some(doc), .. } => Some(*doc),
+            _ => None,
+        })
+        .collect();
+    assert!(files.len() >= 2, "{:?}", all.groups);
+    let only = ProblemFilter {
+        scope: Some(EntityScope {
+            mode: ScopeMode::Chosen,
+            current: None,
+            chosen: vec![files[0]],
+        }),
+        ..ProblemFilter::default()
+    };
+    let some = summary_of(&core, &only).unwrap_or_else(|e| panic!("{e}"));
+    let kept: Vec<_> = some
+        .groups
+        .iter()
+        .filter(|g| matches!(g.key, ProblemGroupKey::File { .. }))
+        .collect();
+    assert_eq!(kept.len(), 1, "{:?}", some.groups);
+    // The project's own problems stay.
+    assert_eq!(some.groups[0].key, ProblemGroupKey::Project);
+    // A page of a group the filter leaves out is empty.
+    let left_out = all
+        .groups
+        .iter()
+        .find(|g| matches!(&g.key, ProblemGroupKey::File { doc: Some(d), .. } if *d == files[1]))
+        .unwrap_or_else(|| panic!("second file"));
+    let page = core
+        .problem_page(&left_out.key, &only, 0, 10)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(page.total, 0);
+}
+
+/// Waits until the core has the problems whole and with their places in the texts: it answers at once with what it has
+/// while the rest is built.
+fn wait_positioned(core: &Core) {
+    let deadline = Instant::now() + GUARD;
+    while Instant::now() < deadline {
+        if let Ok(summary) = core.problem_summary(&api::ProblemFilter::default())
+            && !summary.partial
+            && summary.positioned
+        {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The ids of the problems the Problems window lists under `filter` over all its groups.
+fn listed_in_project(core: &Core, filter: &api::ProblemFilter) -> Vec<String> {
+    let summary = summary_of(core, filter).unwrap_or_else(|e| panic!("{e}"));
+    summary
+        .groups
+        .iter()
+        .flat_map(|g| {
+            core.problem_page(&g.key, filter, 0, 10_000)
+                .unwrap_or_else(|e| panic!("{e}"))
+                .items
+        })
+        .map(|d| d.id)
+        .collect()
+}
+
+#[test]
+fn a_tab_group_and_the_project_groups_find_a_problem_by_the_same_search() {
+    use api::view::ViewRef;
+    use api::{Anchor, ProblemFilter};
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    summary_of(&core, &ProblemFilter::default()).unwrap_or_else(|e| panic!("{e}"));
+    let doc = core
+        .project_info()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .documents[0]
+        .id;
+    let mut views = vec![ViewRef::Ontology { doc: doc.into() }];
+    views.extend(["A", "B", "C", "D", "Old"].map(|name| ViewRef::Entity {
+        iri: format!("http://e/o#{name}").into(),
+    }));
+    let mut row_iris = 0;
+    for view in &views {
+        let all = core
+            .view_problem_group(view, &ProblemFilter::default())
+            .unwrap_or_else(|e| panic!("{e}"));
+        let total =
+            all.counts.error + all.counts.warning + all.counts.weak_warning + all.counts.info;
+        assert_eq!(total, all.items.len(), "{view:?}");
+        for d in &all.items {
+            // What the search looks in: the file of each place, the IRI of a row and of the entity it is shown in.
+            let mut needles: Vec<String> = Vec::new();
+            for l in &d.locations {
+                needles.extend(l.file.file_name().map(str::to_owned));
+                if let Some(Anchor::Row { iri: Some(iri), .. }) = &l.anchor {
+                    row_iris += 1;
+                    needles.push(iri.to_uppercase());
+                }
+            }
+            for needle in needles {
+                let filter = ProblemFilter {
+                    text: Some(needle.clone()),
+                    ..ProblemFilter::default()
+                };
+                let tab = core
+                    .view_problem_group(view, &filter)
+                    .unwrap_or_else(|e| panic!("{e}"));
+                assert!(
+                    tab.items.iter().any(|t| t.id == d.id),
+                    "{needle} in {view:?}"
+                );
+                assert!(
+                    listed_in_project(&core, &filter).contains(&d.id),
+                    "{needle} in the project"
+                );
+            }
+        }
+        // A text found nowhere: an empty group, in both.
+        let nothing = ProblemFilter {
+            text: Some("no problem says this".to_owned()),
+            ..ProblemFilter::default()
+        };
+        let none = core
+            .view_problem_group(view, &nothing)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(none.items.is_empty());
+        assert_eq!(none.counts, api::SeverityCounts::default());
+    }
+    assert!(
+        row_iris > 0,
+        "the fixture has a problem on a row with an IRI"
+    );
+}
+
+#[test]
+fn a_tab_group_lists_each_counted_problem_once_under_the_severity_filter() {
+    use api::ProblemFilter;
+    use api::view::ViewRef;
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    summary_of(&core, &ProblemFilter::default()).unwrap_or_else(|e| panic!("{e}"));
+    let view = ViewRef::Entity {
+        iri: "http://e/o#C".into(),
+    };
+    let marks = core.view_problems(&view).unwrap_or_else(|e| panic!("{e}"));
+    let all = core
+        .view_problem_group(&view, &ProblemFilter::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut counted: Vec<&str> = Vec::new();
+    for p in marks.problems.iter().filter(|p| p.counted) {
+        if !counted.contains(&p.id.as_str()) {
+            counted.push(&p.id);
+        }
+    }
+    assert!(!counted.is_empty());
+    assert_eq!(
+        all.items.iter().map(|d| d.id.as_str()).collect::<Vec<_>>(),
+        counted
+    );
+    let warnings = ProblemFilter {
+        severities: vec![Severity::Warning],
+        ..ProblemFilter::default()
+    };
+    let only = core
+        .view_problem_group(&view, &warnings)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(only.items.iter().all(|d| d.severity == Severity::Warning));
+    assert_eq!(only.counts.warning, only.items.len());
+}

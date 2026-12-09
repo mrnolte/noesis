@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc d00228fd6ce3fe2ffb41de57085957eef59f8f0180107f82c158108d24c2f7f7 # shrinks to transactions = [([Add(3, 6), Annotate(52, 1)], Older(3)), ([Replace(26, 8), Replace(2, 0)], Future), ([VersionIri(6, None)], Latest), ([OntologyIri(0, Some(1)), Add(0, 1)], Latest), ([Replace(31, 3), Replace(52, 0), Restore(1, 0, 4), RemovePrefix(5, 2)], Latest), ([Remove(6), Current(None)], Future)]
+cc 76e559d046c8a27b5ddf0801b2eb5f4900c7e74099b7957a018849f1c01d1e46 # shrinks to transactions = [([Add(2, 0)], Latest), ([Remove(28)], Older(3))]
+cc 3cd3845f7e77b901193a562ee0b8d97ce8221f721768c46105834614396e0a71 # shrinks to transactions = [([Remove(38), Restore(4, 0, 7)], Latest)]

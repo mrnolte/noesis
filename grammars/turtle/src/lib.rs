@@ -1,0 +1,26 @@
+//! Turtle language support for the [tree-sitter] parsing library.
+//!
+//! Vendored from `janekx21/owl-ms-language-server`; see `UPSTREAM.md`.
+//!
+//! [tree-sitter]: https://tree-sitter.github.io/
+
+#![deny(missing_docs)]
+// The only unsafe code is the declaration of the generated C parser.
+#![deny(unsafe_code)]
+
+use tree_sitter_language::LanguageFn;
+
+#[allow(unsafe_code)]
+unsafe extern "C" {
+    fn tree_sitter_turtle() -> *const ();
+}
+
+/// The tree-sitter [`LanguageFn`] for this grammar.
+#[allow(unsafe_code)]
+pub const LANGUAGE: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_turtle) };
+
+/// The content of the grammar's `node-types.json`.
+pub const NODE_TYPES: &str = include_str!("node-types.json");
+
+/// The highlighting query.
+pub const HIGHLIGHTS_QUERY: &str = include_str!("../queries/highlights.scm");

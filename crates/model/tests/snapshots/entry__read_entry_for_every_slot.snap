@@ -1,0 +1,39 @@
+---
+source: crates/model/tests/entry.rs
+expression: "out.join(\"\\n\")"
+---
+Class A SubClassOf `hasPart some (B and not ex:C)` → SubClassOf(:A ObjectSomeValuesFrom(:hasPart ObjectIntersectionOf(:B ObjectComplementOf(ex:C))))
+Class A SubClassOf `size some xsd:integer[>= 0]` → SubClassOf(:A DataSomeValuesFrom(:size DatatypeRestriction(<http://www.w3.org/2001/XMLSchema#integer> <http://www.w3.org/2001/XMLSchema#minInclusive> "0"^^<http://www.w3.org/2001/XMLSchema#integer>)))
+Class A SubClassOf `hasPart min 2 B` → SubClassOf(:A ObjectMinCardinality(2 :hasPart :B))
+Class A EquivalentTo `B or C` → EquivalentClasses(:A ObjectUnionOf(:B :C))
+Class A DisjointWith `B` → DisjointClasses(:A :B)
+Class A DisjointUnionOf `B, C` → DisjointUnion(:A :B :C)
+Class A HasKey `name` → HasKey(:A () (:name))
+ObjectProperty p SubPropertyOf `q` → SubObjectPropertyOf(:p :q)
+ObjectProperty p EquivalentTo `inverse q` → EquivalentObjectProperties(:p ObjectInverseOf(:q))
+ObjectProperty p PropertyChain `q o r` → SubObjectPropertyOf(ObjectPropertyChain(:q :r) :p)
+ObjectProperty p InverseOf `q` → InverseObjectProperties(:p :q)
+ObjectProperty p Domain `A` → ObjectPropertyDomain(:p :A)
+ObjectProperty p Range `A or B` → ObjectPropertyRange(:p ObjectUnionOf(:A :B))
+ObjectProperty p DisjointWith `q` → DisjointObjectProperties(:p :q)
+DataProperty size SubPropertyOf `name` → SubDataPropertyOf(:size :name)
+DataProperty size Domain `A` → DataPropertyDomain(:size :A)
+DataProperty size Range `xsd:decimal` → DataPropertyRange(:size <http://www.w3.org/2001/XMLSchema#decimal>)
+DataProperty size DisjointWith `name` → DisjointDataProperties(:size :name)
+AnnotationProperty note SubPropertyOf `rdfs:comment` → SubAnnotationPropertyOf(:note <http://www.w3.org/2000/01/rdf-schema#comment>)
+AnnotationProperty note Domain `<http://e/A>` → AnnotationPropertyDomain(:note :A)
+NamedIndividual i Type `A and (hasPart value j)` → ClassAssertion(ObjectIntersectionOf(:A ObjectHasValue(:hasPart :j)) :i)
+NamedIndividual i SameAs `j` → SameIndividual(:i :j)
+NamedIndividual i DifferentFrom `j` → DifferentIndividuals(:i :j)
+NamedIndividual i ObjectPropertyAssertion `hasPart j` → ObjectPropertyAssertion(:hasPart :i :j)
+NamedIndividual i DataPropertyAssertion `size 42` → DataPropertyAssertion(:size :i "42"^^<http://www.w3.org/2001/XMLSchema#integer>)
+NamedIndividual i DataPropertyAssertion `name "x"@en` → DataPropertyAssertion(:name :i "x"@en)
+NamedIndividual i NegativeObjectPropertyAssertion `hasPart j` → NegativeObjectPropertyAssertion(:hasPart :i :j)
+Datatype Code EquivalentTo `xsd:string[length 4]` → DatatypeDefinition(:Code DatatypeRestriction(<http://www.w3.org/2001/XMLSchema#string> <http://www.w3.org/2001/XMLSchema#length> "4"^^<http://www.w3.org/2001/XMLSchema#integer>))
+Class A SubClassOf `  ` → error None: Type an expression
+Class A SubClassOf `hasPart some` → error Some(12..12): Syntax error: the expression is incomplete
+Class A SubClassOf `B and nope:C` → error Some(6..12): Undefined prefix `nope:`
+Class A SubClassOf `B, C` → error None: Type one expression; a list makes several axioms
+NamedIndividual i SameAs `j, k` → error None: Type one expression; a list makes several axioms
+Class A Annotation `rdfs:label "x"` → error None: This group has no Manchester form to edit
+Class A GeneralClassAxiom `B` → error None: This group has no Manchester form to edit

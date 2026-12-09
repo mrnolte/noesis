@@ -1,0 +1,407 @@
+// Typed source the core does not take stays in the editor, marked, and is said like a refused command; the next
+// change takes it along.
+
+import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import type { EditorView } from "@codemirror/view";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import type { InputDto, InputResult } from "../api/bindings";
+import { flushSync } from "svelte";
+import EditorArea from "../shell/EditorArea.svelte";
+import { Workspace, type Tab } from "../shell/workspace.svelte";
+import SourceEditor from "./SourceEditor.svelte";
+import { untakenRanges } from "./untaken";
+import { cleanUp, mountTest, until } from "../../test/helpers";
+
+// The editor measures text when it scrolls to a selection; jsdom lays nothing out.
+beforeAll(() => {
+  const empty = { length: 0, item: () => null, [Symbol.iterator]: [][Symbol.iterator] };
+  Range.prototype.getClientRects ??= () => empty as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+  // Svelte asks an element for its running animations when it goes.
+  Element.prototype.getAnimations ??= () => [];
+});
+
+let ws: Workspace | null = null;
+afterEach(() =>
+  cleanUp({
+    afterUnmount: () => {
+      ws?.stop();
+      ws = null;
+    },
+  }),
+);
+
+const TEXT = "Class: A\n";
+
+function source(doc: number) {
+  return {
+    revision: 5,
+    partial: false,
+    doc: { id: doc, name: "a", path: "/p/a.omn", editable: true, dirty: false },
+    format: "Manchester",
+    language: "manchester",
+    text: TEXT,
+    editable: true,
+    reason: null,
+  };
+}
+
+const refused = (input: InputDto, message: string): InputResult => ({
+  diagnostics: [],
+  seq: input.seq,
+  revision: input.base,
+  applied: false,
+  resync: null,
+  message,
+});
+
+const taken = (input: InputDto): InputResult => ({
+  diagnostics: [],
+  seq: input.seq,
+  revision: input.base + 1,
+  applied: true,
+  resync: null,
+  message: null,
+});
+
+/** The source editor of document 3 in project `/p`, alone or (`area`) in the editor area; `input` answers what goes
+ *  out; `unsaved` has what the app was told is unsaved text. */
+async function editor(input: (input: InputDto) => unknown, area = false, readFile?: () => unknown) {
+  const sent: InputDto[] = [];
+  const unsaved: string[][] = [];
+  const windowCommands: string[] = [];
+  mockWindows("main");
+  mockIPC(
+    (cmd, args) => {
+      const a = (args ?? {}) as Record<string, unknown>;
+      if (cmd === "open_editor_window" || cmd === "drop_tab") windowCommands.push(cmd);
+      if (cmd === "set_unsaved_text") unsaved.push(a.files as string[]);
+      if (cmd === "view_source") return source(3);
+      if (cmd === "read_file" && readFile) return readFile();
+      if (cmd === "input_text") {
+        sent.push(a.input as InputDto);
+        return input(a.input as InputDto);
+      }
+      return null;
+    },
+    { shouldMockEvents: true },
+  );
+  const w = new Workspace();
+  ws = w;
+  w.project = {
+    revision: 5,
+    root: "/p",
+    documents: [{ id: 3, path: "/p/a.omn", key: "a.omn", name: "a", format: "Manchester Syntax", origin: { type: "Project" } }],
+    current: 3,
+    name: "p",
+    has_settings: false,
+  };
+  w.openTab({ type: "ontology", doc: 3 });
+  const tab = w.tab(w.active) as Tab;
+  tab.mode = "source";
+  const mounted = area
+    ? mountTest(EditorArea, { target: document.body, props: { ws: w } })
+    : mountTest(SourceEditor, { target: document.body, props: { ws: w, tab } });
+  await until(() => w.sources.size === 1);
+  const view = w.sources.get(tab.id) as EditorView;
+  return { w, tab, view, sent, mounted, unsaved, windowCommands };
+}
+
+describe("source input the core does not take", () => {
+  it("refused_input_stays_marked_says_why_and_the_message_selects_it", async () => {
+    let refuse = true;
+    const { w, view, sent, unsaved } = await editor((input) => (refuse ? refused(input, "Unknown class") : taken(input)));
+    view.dispatch({ changes: { from: 8, insert: " X" } });
+    await until(() => sent.length === 1);
+    await until(() => w.error !== "");
+    // The text stays as typed, the range is marked, and the message says why.
+    expect(view.state.doc.toString()).toBe("Class: A X\n");
+    expect(w.error).toBe("Input Not Taken: Unknown class");
+    expect(untakenRanges(view.state)).toEqual([{ from: 8, to: 10 }]);
+    expect(document.querySelector(".cm-not-taken")?.textContent).toBe(" X");
+    // Open input, not saved: closing asks.
+    expect(w.untakenPaths()).toEqual(["/p/a.omn"]);
+    await until(() => unsaved.length === 1);
+    expect(unsaved).toEqual([["/p/a.omn"]]);
+    // The message leads to the place and selects it.
+    const error = w.notifications.balloons[0];
+    expect(error.actions[0].label).toBe("Show");
+    w.notifications.run(error.id, error.actions[0]);
+    expect(view.state.selection.main).toMatchObject({ from: 8, to: 10 });
+    // Typing in front moves the mark; the corrected text goes out with it, in one, and the mark ends.
+    refuse = false;
+    view.dispatch({ changes: { from: 0, insert: "\u{1F600}" } });
+    expect(untakenRanges(view.state)).toEqual([{ from: 10, to: 12 }]);
+    await until(() => sent.length === 2);
+    expect(sent[1].base).toBe(5);
+    expect(sent[1].edits).toEqual([
+      { from: 0, to: 0, text: "\u{1F600}" },
+      { from: 8, to: 8, text: " X" },
+    ]);
+    await until(() => untakenRanges(view.state).length === 0);
+    expect(w.untakenPaths()).toEqual([]);
+    // Taken on the resend: the app no longer counts it as unsaved.
+    await until(() => unsaved.length === 2);
+    expect(unsaved[1]).toEqual([]);
+  });
+
+  it("switching_mode_before_input_is_refused_keeps_the_source_text", async () => {
+    const { w, tab, view } = await editor((input) => refused(input, "Unknown class"), true);
+    view.dispatch({ changes: { from: 8, insert: " X" } });
+    tab.mode = "editor";
+    flushSync();
+    expect(w.sources.get(tab.id)).toBe(view);
+    await until(() => tab.untaken === true);
+    expect(view.state.doc.toString()).toBe("Class: A X\n");
+  });
+  it("switching_to_the_editor_keeps_the_source_text_not_taken", async () => {
+    const { w, tab, view } = await editor((input) => refused(input, "Unknown class"), true);
+    view.dispatch({ changes: { from: 8, insert: " X" } });
+    await until(() => tab.untaken === true);
+    tab.mode = "editor";
+    flushSync();
+    // The same editor, hidden, with the text; back in the source it is there as typed.
+    expect(w.sources.get(tab.id)).toBe(view);
+    tab.mode = "source";
+    flushSync();
+    expect(w.sources.get(tab.id)?.state.doc.toString()).toBe("Class: A X\n");
+    expect(w.notifications.list.map((n) => n.text)).not.toContain("Input Not Taken Discarded: a.omn");
+    // From the editor, the message's Show brings the source to the front with the text selected.
+    tab.mode = "editor";
+    flushSync();
+    const error = w.notifications.list.find((n) => n.text === "Input Not Taken: Unknown class");
+    error?.actions[0].run();
+    flushSync();
+    expect(tab.mode).toBe("source");
+    expect(view.state.selection.main).toMatchObject({ from: 8, to: 10 });
+  });
+
+  it("input_that_did_not_arrive_stays_says_why_and_goes_out_once_with_the_next_change", async () => {
+    let fail = true;
+    const { w, view, sent } = await editor((input) => {
+      if (fail) throw new Error("Connection lost");
+      return taken(input);
+    });
+    view.dispatch({ changes: { from: 8, insert: "!" } });
+    await until(() => w.error !== "");
+    expect(w.error).toContain("Input Not Taken");
+    expect(view.state.doc.toString()).toBe("Class: A!\n");
+    expect(untakenRanges(view.state)).toEqual([{ from: 8, to: 9 }]);
+    fail = false;
+    view.dispatch({ changes: { from: 9, insert: "?" } });
+    await until(() => sent.length === 2);
+    expect(sent[1].edits).toEqual([{ from: 8, to: 8, text: "!?" }]);
+    await until(() => untakenRanges(view.state).length === 0);
+  });
+
+  it("closing_before_input_is_refused_keeps_the_source_until_the_user_decides", async () => {
+    const { w, tab, view, sent } = await editor((input) => refused(input, "Unknown class"), true);
+    view.dispatch({ changes: { from: 8, insert: " \u{1F600}" } });
+    w.closeTab(tab.id);
+    flushSync();
+    expect(w.sources.get(tab.id)).toBe(view);
+    await until(() => w.saving.dialog?.type === "closeUntaken");
+    w.saving.dismiss();
+    expect(w.tab(tab.id)).toBe(tab);
+    expect(view.state.doc.toString()).toBe("Class: A \u{1F600}\n");
+    w.closeTab(tab.id);
+    await until(() => w.saving.dialog?.type === "closeUntaken");
+    w.saving.answerCloseUntaken();
+    await until(() => w.sources.size === 0 && w.inputs.size === 0);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("a_tab_closes_after_its_hidden_source_input_is_accepted", async () => {
+    let answer: (() => void) | undefined;
+    const { w, tab, view } = await editor((input) => new Promise((resolve) => {
+      answer = () => resolve(taken(input));
+    }), true);
+    view.dispatch({ changes: { from: 8, insert: " X" } });
+    tab.mode = "editor";
+    flushSync();
+    w.closeTab(tab.id);
+    await until(() => answer !== undefined);
+    answer?.();
+    await until(() => w.tab(tab.id) === undefined);
+  });
+
+  it("previous_confirmation_does_not_discard_new_source_input", async () => {
+    const { w, tab, view } = await editor((input) => refused(input, "Unknown class"), true);
+    view.dispatch({ changes: { from: 8, insert: " X" } });
+    await until(() => tab.untaken === true);
+    w.closeTab(tab.id);
+    await until(() => w.saving.dialog?.type === "closeUntaken");
+    view.dispatch({ changes: { from: 10, insert: "!" } });
+    w.saving.answerCloseUntaken();
+    flushSync();
+    expect(w.sources.get(tab.id)).toBe(view);
+    expect(view.state.doc.toString()).toBe("Class: A X!\n");
+  });
+
+  it("entering_focus_protects_an_inactive_source_editor", async () => {
+    const { w, tab, view } = await editor((input) => refused(input, "Unknown class"), true);
+    w.openTab({ type: "entity", iri: "http://e/B" }, "B", "Class");
+    view.dispatch({ changes: { from: 8, insert: " X" } });
+    w.enterFocus();
+    flushSync();
+    expect(w.focusMode).toBe(false);
+    await until(() => w.saving.dialog?.type === "closeUntaken");
+    w.saving.dismiss();
+    expect(w.sources.get(tab.id) === view).toBe(true);
+  });
+
+  it("cancelling_a_preview_retarget_keeps_the_target_and_draft", async () => {
+    const { w, tab, view } = await editor((input) => refused(input, "Unknown class"), true);
+    tab.preview = true;
+    view.dispatch({ changes: { from: 8, insert: " X" } });
+    w.select({ type: "entity", iri: "http://e/B" });
+    expect(tab.target).toEqual({ type: "ontology", doc: 3 });
+    await until(() => w.saving.dialog?.type === "closeUntaken");
+    w.saving.dismiss();
+    expect(w.selection).toBeNull();
+    expect(view.state.doc.toString()).toBe("Class: A X\n");
+  });
+
+  it("starting_a_file_selection_invalidates_a_pending_preview_discard", async () => {
+    let read!: (value: { path: string; text: string; hash: string }) => void;
+    const { w, tab, view } = await editor((input) => refused(input, "Unknown class"), true,
+      () => new Promise((resolve) => (read = resolve)));
+    tab.preview = true;
+    view.dispatch({ changes: { from: 8, insert: " X" } });
+    w.select({ type: "entity", iri: "http://e/B" });
+    await until(() => w.saving.dialog?.type === "closeUntaken");
+    const selecting = w.selectFile("notes.md");
+    await until(() => read !== undefined);
+    w.saving.answerCloseUntaken();
+    flushSync();
+    expect(w.sources.get(tab.id) === view).toBe(true);
+    expect(tab.target).toEqual({ type: "ontology", doc: 3 });
+    read({ path: "notes.md", text: "notes", hash: "h" });
+    await selecting;
+    w.saving.dismiss();
+  });
+
+  it("removing_a_document_reports_discarded_debounced_input", async () => {
+    const { w, tab, view, sent } = await editor((input) => refused(input, "Unknown class"), true);
+    view.dispatch({ changes: { from: 8, insert: " X" } });
+    (w as unknown as { forget(docs: number[]): void }).forget([3]);
+    flushSync();
+    expect(w.tab(tab.id)).toBeUndefined();
+    expect(w.notifications.list.map((notice) => notice.text)).toContain("Input Not Taken Discarded: a.omn");
+    expect(sent).toEqual([]);
+  });
+
+  it("closing_a_split_does_not_discard_text_typed_while_its_neighbour_answers", async () => {
+    let answer!: () => void;
+    const { w, tab, view } = await editor((input) => new Promise((resolve) => {
+      answer = () => resolve(refused(input, "Unknown class"));
+    }), true);
+    const file = w.openAt({ type: "file", path: "notes.txt" }, { group: "g1", side: "right" })!;
+    w.texts.seed("notes.txt", { text: "saved", saved: "saved", hash: "h" });
+    flushSync();
+    await until(() => w.sources.has(tab.id));
+    const moved = w.sources.get(tab.id) ?? view;
+    moved.dispatch({ changes: { from: 8, insert: " X" } });
+    w.closeTab(file);
+    await until(() => answer !== undefined);
+    w.texts.edit("notes.txt", "more typing");
+    answer();
+    await until(() => w.saving.dialog?.type === "closeUntaken" || !w.sourceInputs.get(tab.id)?.hasPending());
+    if (w.saving.dialog?.type === "closeUntaken") w.saving.answerCloseUntaken();
+    expect(w.tab(file)).toBeDefined();
+    expect(w.texts.get("notes.txt")?.text).toBe("more typing");
+  });
+
+  it("a_failed_reopen_keeps_a_split_while_its_sibling_has_a_source_draft", async () => {
+    let failRead!: () => void;
+    const read = new Promise((_resolve, reject) => {
+      failRead = () => reject(new Error("file missing"));
+    });
+    const { w, tab } = await editor((input) => refused(input, "Unknown class"), true, () => read);
+    const another = w.openAt({ type: "entity", iri: "http://e/B" }, { group: "g1", side: "right" })!;
+    const group = w.editors.position(another)!.group;
+    const file = w.openAt({ type: "file", path: "missing.txt" }, { group, index: 1 })!;
+    w.closeTab(file);
+    expect(w.reopenClosed()).toBe(file);
+    w.closeTab(another);
+    flushSync();
+    await until(() => w.sources.has(tab.id));
+    const source = w.sources.get(tab.id)!;
+    source.dispatch({ changes: { from: 8, insert: " X" } });
+    await until(() => tab.untaken === true);
+    failRead();
+    await until(() => w.tab(file) === undefined);
+    expect(w.sources.get(tab.id) === source).toBe(true);
+    expect(source.state.doc.toString()).toBe("Class: A X\n");
+  });
+
+  it("splitting_a_group_protects_the_source_of_another_tab_in_it", async () => {
+    const { w, tab, view } = await editor((input) => refused(input, "Unknown class"), true);
+    w.openTab({ type: "entity", iri: "http://e/B" }, "B", "Class");
+    view.dispatch({ changes: { from: 8, insert: " X" } });
+    w.duplicateSplit("iri:http://e/B", "right");
+    expect(w.editors.groups).toHaveLength(1);
+    await until(() => w.saving.dialog?.type === "closeUntaken");
+    w.saving.dismiss();
+    expect(w.sources.get(tab.id) === view).toBe(true);
+  });
+
+  it("moving_a_source_to_a_new_window_waits_for_discard_confirmation", async () => {
+    const { w, tab, view, windowCommands } = await editor((input) => refused(input, "Unknown class"), true);
+    view.dispatch({ changes: { from: 8, insert: " X" } });
+    document.querySelector<HTMLButtonElement>('[aria-label="Tab Actions"]')!.click();
+    flushSync();
+    Array.from(document.querySelectorAll<HTMLButtonElement>(".menu-pop .mi"))
+      .find((button) => button.textContent?.includes("Move to New Window"))?.click();
+    await until(() => w.saving.dialog?.type === "closeUntaken");
+    expect(windowCommands).toEqual([]);
+    w.saving.dismiss();
+    expect(w.tab(tab.id)).toBe(tab);
+    expect(view.state.doc.toString()).toBe("Class: A X\n");
+  });
+
+  it("a_failed_window_transfer_keeps_refused_input", async () => {
+    const { w, tab, view, sent } = await editor(() => { throw new Error("Input transport failed"); }, true);
+    view.dispatch({ changes: { from: 8, insert: " \u{1F600}" } });
+    let transfers = 0;
+    const moving = w.transfer(tab, async () => {
+      transfers++;
+      throw new Error("Window transport failed");
+    });
+    await until(() => w.saving.dialog?.type === "closeUntaken");
+    expect(transfers).toBe(0);
+    w.saving.answerCloseUntaken();
+    expect(await moving).toBe(true);
+    expect(transfers).toBe(1);
+    expect(sent).toHaveLength(1);
+    expect(w.sources.get(tab.id) === view).toBe(true);
+    expect(view.state.doc.toString()).toBe("Class: A \u{1F600}\n");
+  });
+
+  it("typing_during_transfer_keeps_the_original_source_tab", async () => {
+    const { w, tab, view } = await editor((input) => refused(input, "Unknown class"), true);
+    view.dispatch({ changes: { from: 8, insert: " X" } });
+    let arrived: (() => void) | undefined;
+    const moving = w.transfer(tab, () => new Promise<void>((resolve) => (arrived = resolve)));
+    await until(() => w.saving.dialog?.type === "closeUntaken");
+    w.saving.answerCloseUntaken();
+    await until(() => arrived !== undefined);
+    view.dispatch({ changes: { from: 10, insert: "!" } });
+    arrived?.();
+    expect(await moving).toBe(true);
+    flushSync();
+    expect(w.sources.get(tab.id) === view).toBe(true);
+    expect(view.state.doc.toString()).toBe("Class: A X!\n");
+  });
+
+  it("explicitly_discarding_untaken_input_says_it_was_discarded", async () => {
+    const { w, tab, view } = await editor((input) => refused(input, "Unknown class"), true);
+    view.dispatch({ changes: { from: 8, insert: " X" } });
+    w.closeTab(tab.id);
+    await until(() => w.saving.dialog?.type === "closeUntaken");
+    w.saving.answerCloseUntaken();
+    await until(() => w.inputs.size === 0);
+    expect(w.notifications.list.map((n) => n.text)).toContain("Input Not Taken Discarded: a.omn");
+    expect(w.untakenPaths()).toEqual([]);
+  });
+});

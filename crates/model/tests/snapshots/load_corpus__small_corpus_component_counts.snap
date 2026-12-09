@@ -1,0 +1,598 @@
+---
+source: crates/model/tests/load_corpus.rs
+expression: out
+---
+fetched/pizza/pizza.owl
+  format rdfxml, 813 components, prefixes n/a, unmapped none
+    OntologyID                                    1
+    OntologyAnnotation                           11
+    DeclareClass                                 99
+    DeclareObjectProperty                         8
+    DeclareAnnotationProperty                     8
+    DeclareNamedIndividual                        5
+    SubClassOf                                  259
+    EquivalentClasses                            15
+    DisjointClasses                              14
+    SubObjectPropertyOf                           4
+    InverseObjectProperties                       3
+    ObjectPropertyDomain                          3
+    ObjectPropertyRange                           4
+    FunctionalObjectProperty                      4
+    InverseFunctionalObjectProperty               3
+    TransitiveObjectProperty                      2
+    DifferentIndividuals                          1
+    ClassAssertion                               10
+    AnnotationAssertion                         359
+fetched/bfo/bfo-core.owl
+  format rdfxml, 638 components, prefixes n/a, unmapped none
+    OntologyID                                    1
+    OntologyAnnotation                           34
+    DeclareClass                                 36
+    DeclareObjectProperty                        40
+    DeclareAnnotationProperty                    11
+    SubClassOf                                   66
+    DisjointClasses                              10
+    SubObjectPropertyOf                           6
+    InverseObjectProperties                      17
+    ObjectPropertyDomain                         40
+    ObjectPropertyRange                          40
+    FunctionalObjectProperty                      6
+    InverseFunctionalObjectProperty               1
+    TransitiveObjectProperty                      6
+    AnnotationAssertion                         324
+fetched/bfo/bfo-core.ttl
+  format turtle, 638 components, prefixes n/a, unmapped none
+    OntologyID                                    1
+    OntologyAnnotation                           34
+    DeclareClass                                 36
+    DeclareObjectProperty                        40
+    DeclareAnnotationProperty                    11
+    SubClassOf                                   66
+    DisjointClasses                              10
+    SubObjectPropertyOf                           6
+    InverseObjectProperties                      17
+    ObjectPropertyDomain                         40
+    ObjectPropertyRange                          40
+    FunctionalObjectProperty                      6
+    InverseFunctionalObjectProperty               1
+    TransitiveObjectProperty                      6
+    AnnotationAssertion                         324
+fetched/bfo/bfo-temporalized-relations.owl
+  format rdfxml, 908 components, prefixes n/a, unmapped none
+    OntologyID                                    1
+    OntologyAnnotation                           34
+    DeclareClass                                 36
+    DeclareObjectProperty                        64
+    DeclareAnnotationProperty                    11
+    SubClassOf                                   66
+    DisjointClasses                              10
+    SubObjectPropertyOf                          34
+    InverseObjectProperties                      20
+    ObjectPropertyDomain                         64
+    ObjectPropertyRange                          64
+    FunctionalObjectProperty                      8
+    InverseFunctionalObjectProperty               1
+    TransitiveObjectProperty                     11
+    AnnotationAssertion                         484
+fetched/ro/ro.owl
+  format rdfxml, 8016 components, prefixes n/a, unmapped none
+    OntologyID                                    1
+    OntologyAnnotation                            5
+    DeclareClass                                 58
+    DeclareObjectProperty                       711
+    DeclareAnnotationProperty                   124
+    DeclareDataProperty                           1
+    DeclareNamedIndividual                       91
+    DeclareDatatype                               1
+    SubClassOf                                   65
+    EquivalentClasses                             3
+    DisjointClasses                              12
+    SubObjectPropertyOf                         897
+    DisjointObjectProperties                     10
+    InverseObjectProperties                     124
+    ObjectPropertyDomain                        161
+    ObjectPropertyRange                         154
+    FunctionalObjectProperty                      3
+    InverseFunctionalObjectProperty               1
+    IrreflexiveObjectProperty                     9
+    SymmetricObjectProperty                      88
+    AsymmetricObjectProperty                      2
+    TransitiveObjectProperty                     45
+    DataPropertyRange                             1
+    DifferentIndividuals                          1
+    ClassAssertion                                2
+    ObjectPropertyAssertion                      35
+    AnnotationAssertion                        5309
+    SubAnnotationPropertyOf                      75
+    AnnotationPropertyRange                       2
+    Rule                                         25
+fetched/web/time.ttl
+  format turtle, 631 components, prefixes n/a, unmapped simple 439
+    OntologyID                                    1
+    OntologyAnnotation                           25
+    DeclareClass                                 20
+    DeclareObjectProperty                        37
+    DeclareDataProperty                          25
+    DeclareDatatype                               3
+    SubClassOf                                   69
+    EquivalentClasses                             1
+    DisjointClasses                               1
+    SubObjectPropertyOf                          30
+    DisjointObjectProperties                      5
+    InverseObjectProperties                      14
+    ObjectPropertyDomain                         34
+    ObjectPropertyRange                          37
+    FunctionalObjectProperty                      1
+    TransitiveObjectProperty                      2
+    DataPropertyDomain                           25
+    DataPropertyRange                            22
+    DatatypeDefinition                            3
+    ClassAssertion                               21
+    DataPropertyAssertion                        70
+    AnnotationAssertion                         185
+fetched/web/prov-o.ttl
+  format turtle, 979 components, prefixes n/a, unmapped class_expression 2, annotation 2
+    OntologyID                                    1
+    OntologyAnnotation                            7
+    DeclareClass                                 31
+    DeclareObjectProperty                        44
+    DeclareAnnotationProperty                    22
+    DeclareDataProperty                           6
+    DeclareNamedIndividual                        1
+    SubClassOf                                   29
+    DisjointClasses                               4
+    SubObjectPropertyOf                          46
+    InverseObjectProperties                       3
+    ObjectPropertyDomain                         45
+    ObjectPropertyRange                          43
+    DataPropertyDomain                            6
+    DataPropertyRange                             5
+    AnnotationAssertion                         678
+    SubAnnotationPropertyOf                       8
+pizza/pizza.ttl
+  format turtle, 813 components, prefixes n/a, unmapped none
+    OntologyID                                    1
+    OntologyAnnotation                           11
+    DeclareClass                                 99
+    DeclareObjectProperty                         8
+    DeclareAnnotationProperty                     8
+    DeclareNamedIndividual                        5
+    SubClassOf                                  259
+    EquivalentClasses                            15
+    DisjointClasses                              14
+    SubObjectPropertyOf                           4
+    InverseObjectProperties                       3
+    ObjectPropertyDomain                          3
+    ObjectPropertyRange                           4
+    FunctionalObjectProperty                      4
+    InverseFunctionalObjectProperty               3
+    TransitiveObjectProperty                      2
+    DifferentIndividuals                          1
+    ClassAssertion                               10
+    AnnotationAssertion                         359
+pizza/pizza.omn
+  format manchester, 828 components, prefixes 10, unmapped none
+    OntologyID                                    1
+    OntologyAnnotation                           11
+    DeclareClass                                100
+    DeclareObjectProperty                         8
+    DeclareAnnotationProperty                    12
+    DeclareNamedIndividual                        5
+    DeclareDatatype                               2
+    SubClassOf                                  259
+    EquivalentClasses                            15
+    DisjointClasses                              19
+    SubObjectPropertyOf                           4
+    InverseObjectProperties                       6
+    ObjectPropertyDomain                          3
+    ObjectPropertyRange                           4
+    FunctionalObjectProperty                      4
+    InverseFunctionalObjectProperty               3
+    TransitiveObjectProperty                      2
+    DifferentIndividuals                          1
+    ClassAssertion                               10
+    AnnotationAssertion                         359
+bfo/bfo-core.owx
+  format owlxml, 638 components, prefixes 9, unmapped none
+    OntologyID                                    1
+    OntologyAnnotation                           34
+    DeclareClass                                 36
+    DeclareObjectProperty                        40
+    DeclareAnnotationProperty                    11
+    SubClassOf                                   66
+    DisjointClasses                              10
+    SubObjectPropertyOf                           6
+    InverseObjectProperties                      17
+    ObjectPropertyDomain                         40
+    ObjectPropertyRange                          40
+    FunctionalObjectProperty                      6
+    InverseFunctionalObjectProperty               1
+    TransitiveObjectProperty                      6
+    AnnotationAssertion                         324
+go/closure.ttl
+  format turtle, 18 components, prefixes n/a, unmapped none
+    OntologyID                                    1
+    Import                                       16
+    OntologyAnnotation                            1
+acme-mfg/ontologies/mfg.ttl
+  format turtle, 246 components, prefixes n/a, unmapped simple 3, bnode 5, bnode_seq 2, class_expression 1
+    OntologyID                                    1
+    Import                                        4
+    OntologyAnnotation                           12
+    DeclareClass                                 25
+    DeclareObjectProperty                        10
+    DeclareAnnotationProperty                    15
+    DeclareDataProperty                           4
+    DeclareNamedIndividual                        6
+    DeclareDatatype                               1
+    SubClassOf                                   25
+    EquivalentClasses                             1
+    DisjointClasses                               2
+    SubObjectPropertyOf                           1
+    InverseObjectProperties                       1
+    ObjectPropertyDomain                          8
+    ObjectPropertyRange                           4
+    AsymmetricObjectProperty                      1
+    SubDataPropertyOf                             1
+    DataPropertyDomain                            2
+    DataPropertyRange                             3
+    FunctionalDataProperty                        1
+    DatatypeDefinition                            1
+    HasKey                                        1
+    ClassAssertion                                6
+    ObjectPropertyAssertion                       3
+    DataPropertyAssertion                         2
+    AnnotationAssertion                         103
+    SubAnnotationPropertyOf                       1
+    AnnotationPropertyRange                       1
+acme-mfg/ontologies/mfg-de.ttl
+  format turtle, 55 components, prefixes n/a, unmapped simple 1
+    OntologyID                                    1
+    Import                                        1
+    OntologyAnnotation                            4
+    DeclareClass                                  1
+    AnnotationAssertion                          48
+acme-mfg/imports/bfo-2020.owl
+  format rdfxml, 908 components, prefixes n/a, unmapped none
+    OntologyID                                    1
+    OntologyAnnotation                           34
+    DeclareClass                                 36
+    DeclareObjectProperty                        64
+    DeclareAnnotationProperty                    11
+    SubClassOf                                   66
+    DisjointClasses                              10
+    SubObjectPropertyOf                          34
+    InverseObjectProperties                      20
+    ObjectPropertyDomain                         64
+    ObjectPropertyRange                          64
+    FunctionalObjectProperty                      8
+    InverseFunctionalObjectProperty               1
+    TransitiveObjectProperty                     11
+    AnnotationAssertion                         484
+acme-mfg/imports/bfo-core.owl
+  format rdfxml, 638 components, prefixes n/a, unmapped none
+    OntologyID                                    1
+    OntologyAnnotation                           34
+    DeclareClass                                 36
+    DeclareObjectProperty                        40
+    DeclareAnnotationProperty                    11
+    SubClassOf                                   66
+    DisjointClasses                              10
+    SubObjectPropertyOf                           6
+    InverseObjectProperties                      17
+    ObjectPropertyDomain                         40
+    ObjectPropertyRange                          40
+    FunctionalObjectProperty                      6
+    InverseFunctionalObjectProperty               1
+    TransitiveObjectProperty                      6
+    AnnotationAssertion                         324
+diff/mfg-v2.ttl
+  format turtle, 248 components, prefixes n/a, unmapped simple 3, bnode 5, bnode_seq 2, class_expression 1
+    OntologyID                                    1
+    Import                                        4
+    OntologyAnnotation                           12
+    DeclareClass                                 26
+    DeclareObjectProperty                        10
+    DeclareAnnotationProperty                    15
+    DeclareDataProperty                           4
+    DeclareNamedIndividual                        6
+    DeclareDatatype                               1
+    SubClassOf                                   26
+    EquivalentClasses                             1
+    DisjointClasses                               2
+    SubObjectPropertyOf                           1
+    InverseObjectProperties                       1
+    ObjectPropertyDomain                          8
+    ObjectPropertyRange                           4
+    AsymmetricObjectProperty                      1
+    SubDataPropertyOf                             1
+    DataPropertyDomain                            2
+    DataPropertyRange                             3
+    FunctionalDataProperty                        1
+    DatatypeDefinition                            1
+    HasKey                                        1
+    ClassAssertion                                6
+    ObjectPropertyAssertion                       3
+    DataPropertyAssertion                         2
+    AnnotationAssertion                         103
+    SubAnnotationPropertyOf                       1
+    AnnotationPropertyRange                       1
+edge-cases/ofn/all-constructs.ofn
+  format functional, 103 components, prefixes 5, unmapped none
+    OntologyID                                    1
+    Import                                        1
+    OntologyAnnotation                            1
+    DeclareClass                                  4
+    DeclareObjectProperty                         3
+    DeclareAnnotationProperty                     2
+    DeclareDataProperty                           2
+    DeclareNamedIndividual                        2
+    DeclareDatatype                               2
+    SubClassOf                                   35
+    EquivalentClasses                             3
+    DisjointClasses                               2
+    DisjointUnion                                 1
+    SubObjectPropertyOf                           3
+    EquivalentObjectProperties                    1
+    DisjointObjectProperties                      1
+    InverseObjectProperties                       1
+    ObjectPropertyDomain                          1
+    ObjectPropertyRange                           1
+    FunctionalObjectProperty                      1
+    InverseFunctionalObjectProperty               1
+    ReflexiveObjectProperty                       1
+    IrreflexiveObjectProperty                     1
+    SymmetricObjectProperty                       1
+    AsymmetricObjectProperty                      1
+    TransitiveObjectProperty                      1
+    SubDataPropertyOf                             1
+    EquivalentDataProperties                      1
+    DisjointDataProperties                        1
+    DataPropertyDomain                            1
+    DataPropertyRange                             1
+    FunctionalDataProperty                        1
+    DatatypeDefinition                            2
+    HasKey                                        1
+    SameIndividual                                2
+    DifferentIndividuals                          1
+    ClassAssertion                                3
+    ObjectPropertyAssertion                       2
+    NegativeObjectPropertyAssertion               1
+    DataPropertyAssertion                         4
+    NegativeDataPropertyAssertion                 1
+    AnnotationAssertion                           3
+    SubAnnotationPropertyOf                       1
+    AnnotationPropertyDomain                      1
+    AnnotationPropertyRange                       1
+edge-cases/ofn/axiom-annotations.ofn
+  format functional, 13 components, prefixes 5, unmapped none
+    OntologyID                                    1
+    OntologyAnnotation                            1
+    DeclareClass                                  4
+    DeclareObjectProperty                         1
+    DeclareAnnotationProperty                     2
+    SubClassOf                                    2
+    DisjointClasses                               1
+    AnnotationAssertion                           1
+edge-cases/ofn/bom-crlf.ofn
+  format functional, 5 components, prefixes 2, unmapped none
+    OntologyID                                    1
+    DeclareClass                                  2
+    SubClassOf                                    1
+    AnnotationAssertion                           1
+edge-cases/ofn/broken.ofn
+  error: Functional Syntax: Parsing Error: syntax error at line 8, column 1 in SubClassOf: expected `)`, found `SubClassOff(:Intact2 :In...`
+           SubClassOff(:Intact2 :Intact1)
+           ^
+edge-cases/ofn/comments.ofn
+  format functional, 8 components, prefixes 3, unmapped none
+    OntologyID                                    1
+    OntologyAnnotation                            2
+    DeclareClass                                  2
+    DeclareObjectProperty                         1
+    SubClassOf                                    1
+    AnnotationAssertion                           1
+edge-cases/ofn/unicode.ofn
+  format functional, 10 components, prefixes 3, unmapped none
+    OntologyID                                    1
+    DeclareClass                                  3
+    SubClassOf                                    1
+    AnnotationAssertion                           5
+edge-cases/omn/annotations.omn
+  format manchester, 22 components, prefixes 5, unmapped none
+    OntologyID                                    1
+    OntologyAnnotation                            1
+    DeclareClass                                  3
+    DeclareObjectProperty                         1
+    DeclareAnnotationProperty                     3
+    DeclareNamedIndividual                        2
+    SubClassOf                                    2
+    DisjointClasses                               1
+    ObjectPropertyDomain                          1
+    AsymmetricObjectProperty                      1
+    ClassAssertion                                2
+    ObjectPropertyAssertion                       1
+    AnnotationAssertion                           3
+edge-cases/omn/broken-frame.omn
+  error: Manchester Syntax: Parsing Error: syntax error at line 17, column 1: expected or or and or some or only or min or max or exactly or value or Self or ), found `Class: :Intact2
+             SubC...`
+           Class: :Intact2
+           ^
+edge-cases/omn/comments.omn
+  format manchester, 11 components, prefixes 3, unmapped none
+    OntologyID                                    1
+    OntologyAnnotation                            2
+    DeclareClass                                  3
+    DeclareObjectProperty                         1
+    SubClassOf                                    2
+    EquivalentClasses                             1
+    AnnotationAssertion                           1
+edge-cases/omn/crlf.omn
+  format manchester, 6 components, prefixes 2, unmapped none
+    OntologyID                                    1
+    DeclareClass                                  2
+    SubClassOf                                    1
+    AnnotationAssertion                           2
+edge-cases/omn/expressions.omn
+  format manchester, 47 components, prefixes 4, unmapped none
+    OntologyID                                    1
+    DeclareClass                                  8
+    DeclareObjectProperty                         6
+    DeclareDataProperty                           3
+    DeclareNamedIndividual                        6
+    DeclareDatatype                               1
+    SubClassOf                                    1
+    EquivalentClasses                             3
+    DisjointClasses                               1
+    SubObjectPropertyOf                           2
+    InverseObjectProperties                       1
+    SymmetricObjectProperty                       1
+    TransitiveObjectProperty                      1
+    DataPropertyRange                             3
+    FunctionalDataProperty                        1
+    DatatypeDefinition                            1
+    HasKey                                        1
+    SameIndividual                                1
+    DifferentIndividuals                          1
+    ClassAssertion                                2
+    NegativeObjectPropertyAssertion               1
+    DataPropertyAssertion                         1
+edge-cases/omn/unicode.omn
+  format manchester, 16 components, prefixes 3, unmapped none
+    OntologyID                                    1
+    DeclareClass                                  4
+    SubClassOf                                    2
+    AnnotationAssertion                           9
+edge-cases/owx/axiom-annotations.owx
+  format owlxml, 10 components, prefixes 4, unmapped none
+    OntologyID                                    1
+    DeclareClass                                  4
+    DeclareObjectProperty                         1
+    DeclareAnnotationProperty                     1
+    SubClassOf                                    2
+    AnnotationAssertion                           1
+edge-cases/owx/broken.owx
+  error: OWL/XML: Parsing Error: ill-formed document: expected `</Class>`, but `</SubClassOf>` was found
+edge-cases/owx/comments.owx
+  format owlxml, 6 components, prefixes 2, unmapped none
+    OntologyID                                    1
+    OntologyAnnotation                            2
+    DeclareClass                                  2
+    SubClassOf                                    1
+edge-cases/owx/unicode.owx
+  format owlxml, 7 components, prefixes 2, unmapped none
+    OntologyID                                    1
+    DeclareClass                                  2
+    SubClassOf                                    1
+    AnnotationAssertion                           3
+edge-cases/rdf/axiom-annotations.rdf
+  format rdfxml, 10 components, prefixes n/a, unmapped none
+    OntologyID                                    1
+    DeclareClass                                  4
+    DeclareObjectProperty                         1
+    DeclareAnnotationProperty                     1
+    SubClassOf                                    2
+    AnnotationAssertion                           1
+edge-cases/rdf/blank-node-lists.rdf
+  format rdfxml, 16 components, prefixes n/a, unmapped none
+    OntologyID                                    1
+    DeclareClass                                  5
+    DeclareObjectProperty                         4
+    SubClassOf                                    3
+    EquivalentClasses                             1
+    DisjointClasses                               1
+    SubObjectPropertyOf                           1
+edge-cases/rdf/bom-crlf.rdf
+  format rdfxml, 5 components, prefixes n/a, unmapped none
+    OntologyID                                    1
+    DeclareClass                                  2
+    SubClassOf                                    1
+    AnnotationAssertion                           1
+edge-cases/rdf/broken.rdf
+  error: RDF/XML: Parsing Error: ill-formed document: expected `</owl:Class>`, but `</owl:ObjectProperty>` was found
+edge-cases/rdf/comments.rdf
+  format rdfxml, 5 components, prefixes n/a, unmapped none
+    OntologyID                                    1
+    OntologyAnnotation                            1
+    DeclareClass                                  2
+    SubClassOf                                    1
+edge-cases/rdf/unicode.rdf
+  format rdfxml, 8 components, prefixes n/a, unmapped none
+    OntologyID                                    1
+    DeclareClass                                  2
+    SubClassOf                                    1
+    AnnotationAssertion                           4
+edge-cases/ttl/axiom-annotations.ttl
+  format turtle, 15 components, prefixes n/a, unmapped none
+    OntologyID                                    1
+    OntologyAnnotation                            1
+    DeclareClass                                  5
+    DeclareObjectProperty                         1
+    DeclareAnnotationProperty                     3
+    SubClassOf                                    3
+    AnnotationAssertion                           1
+edge-cases/ttl/blank-node-lists.ttl
+  format turtle, 35 components, prefixes n/a, unmapped none
+    OntologyID                                    1
+    DeclareClass                                  7
+    DeclareObjectProperty                         4
+    DeclareDataProperty                           2
+    DeclareNamedIndividual                        3
+    SubClassOf                                    5
+    EquivalentClasses                             2
+    DisjointClasses                               1
+    SubObjectPropertyOf                           1
+    InverseObjectProperties                       1
+    TransitiveObjectProperty                      1
+    FunctionalDataProperty                        1
+    HasKey                                        1
+    DifferentIndividuals                          1
+    ClassAssertion                                3
+    NegativeObjectPropertyAssertion               1
+edge-cases/ttl/bom.ttl
+  format turtle, 7 components, prefixes n/a, unmapped none
+    OntologyID                                    1
+    DeclareClass                                  2
+    SubClassOf                                    1
+    AnnotationAssertion                           3
+edge-cases/ttl/broken-blocks.ttl
+  error: Turtle: Parsing Error: Parser error at line 17 between columns 1 and 9: A dot is expected at the end of statements
+edge-cases/ttl/broken-unterminated-string.ttl
+  error: Turtle: Parsing Error: Parser error between line 13 column 18 and line 17 column 1: Unexpected end of file
+edge-cases/ttl/comments.ttl
+  format turtle, 12 components, prefixes n/a, unmapped none
+    OntologyID                                    1
+    OntologyAnnotation                            2
+    DeclareClass                                  3
+    DeclareObjectProperty                         1
+    SubClassOf                                    2
+    EquivalentClasses                             1
+    AnnotationAssertion                           2
+edge-cases/ttl/crlf.ttl
+  format turtle, 7 components, prefixes n/a, unmapped none
+    OntologyID                                    1
+    DeclareClass                                  2
+    SubClassOf                                    1
+    AnnotationAssertion                           3
+edge-cases/ttl/literals.ttl
+  format turtle, 32 components, prefixes n/a, unmapped none
+    OntologyID                                    1
+    OntologyAnnotation                            1
+    DeclareClass                                  1
+    DeclareDataProperty                           5
+    DeclareNamedIndividual                        1
+    ClassAssertion                                1
+    DataPropertyAssertion                        16
+    AnnotationAssertion                           6
+edge-cases/ttl/prefixes.ttl
+  format turtle, 20 components, prefixes n/a, unmapped none
+    OntologyID                                    1
+    DeclareClass                                  9
+    SubClassOf                                    1
+    AnnotationAssertion                           9
+edge-cases/ttl/unicode.ttl
+  format turtle, 24 components, prefixes n/a, unmapped none
+    OntologyID                                    1
+    DeclareClass                                  5
+    SubClassOf                                    2
+    AnnotationAssertion                          16

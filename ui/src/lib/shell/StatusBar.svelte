@@ -1,0 +1,209 @@
+<!-- Current editable ontology and root tasks with progress and cancellation; imported ontologies remain read-only. -->
+<script lang="ts">
+  import { commands } from "../api/bindings";
+  import { call } from "../api/core";
+  import { icons } from "../icons";
+  import Popup from "./Popup.svelte";
+  import ProgressBar from "./ProgressBar.svelte";
+  import { motion } from "./tabbar";
+  import type { Workspace } from "./workspace.svelte";
+
+  let { ws, format }: { ws: Workspace; format: string | null } = $props();
+
+  const docs = $derived(ws.infos().map((info) => ({ info, ref: ws.documents.get(info.id) })));
+  const editable = $derived(docs.filter((d) => d.ref?.editable ?? d.info.origin.type === "Project"));
+  const imported = $derived(docs.filter((d) => !(d.ref?.editable ?? d.info.origin.type === "Project")));
+  const name = (id: number) =>
+    ws.documents.get(id)?.name ?? ws.infos().find((d) => d.id === id)?.path.split(/[\\/]/).pop() ?? "…";
+  const tasks = $derived(ws.tasks.filter((t) => t.parent === null));
+  const main = $derived(tasks[0] ?? null);
+</script>
+
+<footer class="status">
+  <!-- An open popup belongs to its project. -->
+  {#key ws.session}
+    <Popup label="Current Ontology" above>
+      {#snippet button({ open, toggle })}
+        <button
+          type="button"
+          class="curo"
+          aria-expanded={open}
+          aria-haspopup="menu"
+          title="New Axioms and Annotations Are Saved Here"
+          disabled={ws.project === null}
+          onclick={toggle}
+        >
+          <span class="lab">Current Ontology</span>
+          {#if ws.project === null}
+            <span class="bone cur-bone" class:still={motion() === 0} aria-label="Loading"></span>
+          {:else if ws.current !== null}
+            <span class="ont {ws.tagClass(ws.current)}"><span class="od"></span>{name(ws.current)}</span>
+          {:else}
+            <span class="none">None</span>
+          {/if}
+        </button>
+      {/snippet}
+      {#snippet content(close)}
+        <div class="mlab">Editable</div>
+        {#each editable as d (d.info.id)}
+          <button
+            type="button"
+            class="mi"
+            role="menuitemradio"
+            aria-checked={d.info.id === ws.current}
+            onclick={() => {
+              close();
+              void ws.setCurrent(d.info.id);
+            }}
+          >
+            <span class="chk">{d.info.id === ws.current ? "✓" : ""}</span><span class="od {ws.tagClass(d.info.id)}"></span><span
+              class="mono">{name(d.info.id)}</span
+            ><span class="kbd">{d.info.path.split(/[\\/]/).pop()}</span>
+          </button>
+        {/each}
+        {#if imported.length > 0}
+          <div class="msep"></div>
+          <div class="mlab">Imported · Read-Only</div>
+          {#each imported as d (d.info.id)}
+            <div class="mi" role="menuitem" aria-disabled="true">
+              <span class="chk"></span><span class="od {ws.tagClass(d.info.id)}"></span><span class="mono">{name(d.info.id)}</span><span class="kbd"
+                >Read-Only</span
+              >
+            </div>
+          {/each}
+        {/if}
+      {/snippet}
+    </Popup>
+    <span class="sp"></span>
+    {#if main}
+      <Popup label="Tasks" role="dialog" above end>
+        {#snippet button({ open, toggle })}
+          <button type="button" class="task" title="Running Tasks" aria-expanded={open} onclick={toggle}>
+            <span class="tt" title={main.step ? `${main.title} · ${main.step}` : main.title}>{main.title}{main.step ? ` · ${main.step}` : ""}</span>
+            {#if tasks.length > 1}<span class="more">+{tasks.length - 1}</span>{/if}
+            <span class="bar"><ProgressBar value={main.progress} track={false} /></span>
+          </button>
+        {/snippet}
+        {#snippet content()}
+          <div class="tasks">
+            {#each tasks as task (task.id)}
+              <div class="trow">
+                <span class="tt">{task.title}{task.step ? ` · ${task.step}` : ""}</span>
+                <span class="bar"><ProgressBar value={task.progress} label={task.title} track={false} /></span>
+                {#if task.cancellable}
+                  <button
+                    type="button"
+                    class="ib sm"
+                    title="Cancel"
+                    aria-label="Cancel {task.title}"
+                    onclick={() => void call(commands.cancelTask(task.id)).catch((e) => ws.report(e))}>{@html icons.x}</button
+                  >
+                {/if}
+              </div>
+            {/each}
+          </div>
+        {/snippet}
+      </Popup>
+    {/if}
+  {/key}
+  {#if format}<span title="File Format">{format}</span>{/if}
+  <span title="Encoding">UTF-8</span>
+</footer>
+
+<style>
+  .status {
+    flex: none;
+    height: 28px;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 0 12px 0 6px;
+    font-size: var(--size-list);
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+  .sp {
+    flex: 1;
+  }
+  .cur-bone {
+    width: 72px;
+    height: 10px;
+  }
+  .curo {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 22px;
+    padding: 0 8px;
+    border: 0;
+    background: none;
+    border-radius: var(--radius-control);
+    color: var(--text);
+    cursor: pointer;
+    font-size: var(--size-list);
+  }
+  .curo:hover:not(:disabled) {
+    background: var(--bg-ref-hover);
+  }
+  .curo:disabled {
+    cursor: default;
+  }
+  .curo .lab {
+    color: var(--text-muted);
+  }
+  .curo .ont {
+    background: transparent;
+    color: var(--text);
+  }
+  .none {
+    color: var(--text-faint);
+  }
+  .mono {
+    font-family: var(--font-mono);
+    font-size: var(--size-list);
+  }
+  .task {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    border: 0;
+    background: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: var(--size-list);
+    height: 22px;
+    padding: 0 6px;
+    border-radius: var(--radius-control);
+  }
+  .task:hover {
+    background: var(--bg-ref-hover);
+  }
+  .tt {
+    max-width: 280px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .more {
+    color: var(--text-muted);
+  }
+  .bar {
+    width: 90px;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--bg-control-hover);
+    overflow: hidden;
+    display: inline-block;
+  }
+  .tasks {
+    min-width: 360px;
+  }
+  .trow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 90px 22px;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 8px;
+    font-size: var(--size-mono);
+    color: var(--text);
+  }
+</style>

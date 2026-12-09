@@ -1,0 +1,220 @@
+//! Incremental updates and context reconciliation must match a fresh analysis.
+
+mod common;
+
+use std::sync::Arc;
+
+use analysis::Analysis;
+use common::{all, fixture, parse};
+use model::{AxiomId, Comp};
+use proptest::prelude::*;
+
+/// Components the test adds and removes in two documents.
+const POOL: &str = "Ontology(<http://e/pool>\n\
+Declaration(Class(:A))\nDeclaration(Class(:B))\nDeclaration(Class(:C))\nDeclaration(NamedIndividual(:A))\n\
+Declaration(ObjectProperty(:p))\nDeclaration(ObjectProperty(:q))\nDeclaration(ObjectProperty(:is))\n\
+Declaration(DataProperty(:d))\nDeclaration(Class(:Other_Thing))\nDeclaration(Class(<http://lib/o#X>))\n\
+SubClassOf(:A :B)\nSubClassOf(:B :C)\nSubClassOf(:C :A)\nSubClassOf(:A ObjectSomeValuesFrom(:p :Missing))\n\
+EquivalentClasses(:A :B)\nEquivalentClasses(:B ObjectSomeValuesFrom(:q :B))\nDisjointClasses(:A :C)\n\
+ObjectPropertyDomain(:p :A)\nObjectPropertyDomain(:p :B)\nObjectPropertyRange(:p :C)\n\
+ObjectPropertyDomain(:q :C)\nObjectPropertyRange(:q :A)\nInverseObjectProperties(:p :q)\n\
+SymmetricObjectProperty(:q)\nTransitiveObjectProperty(:p)\nInverseObjectProperties(:is :is)\n\
+EquivalentObjectProperties(:p :is)\nDataPropertyDomain(:d :A)\n\
+AnnotationAssertion(rdfs:label :A \"Thing\"@en)\nAnnotationAssertion(rdfs:label :B \"thing\"@en)\n\
+AnnotationAssertion(rdfs:label :B \"other\"@en)\nAnnotationAssertion(rdfs:comment :A \"plain\")\n\
+AnnotationAssertion(rdfs:comment :B \"A comment with words\"@en)\n\
+AnnotationAssertion(owl:deprecated :C \"true\"^^xsd:boolean)\nAnnotationAssertion(dcterms:isReplacedBy :C :A)\n\
+SubClassOf(<http://lib/o#Y> :A)\nSubAnnotationPropertyOf(:note rdfs:comment)\nDeclaration(AnnotationProperty(:note))\n\
+AnnotationAssertion(:note :B \"untagged\")
+Declaration(Class(:Cat))
+SubClassOf(:A :Catt))";
+
+fn pool() -> Vec<Arc<Comp>> {
+    let mut comps = parse(&format!("{}{POOL}", common::PREFIXES)).components;
+    comps.retain(|c| !matches!(c.component, model::Component::OntologyID(_)));
+    comps.sort_by_key(|c| model::annotated_key(c));
+    comps
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    #[test]
+    fn incremental_equals_rebuild(ops in prop::collection::vec((0usize..3, 0usize..64), 1..40)) {
+        let pool = pool();
+        let mut f = fixture(&[
+            (true, "Ontology(<http://e/o> <http://e/o/1.0>\nImport(<http://lib/o>)\nAnnotation(owl:versionInfo \"0.9\"))"),
+            (false, "Ontology(<http://lib/o>\nDeclaration(Class(<http://lib/o#Defined>)))"),
+            (true, "Ontology(<http://e/other>\nImport(<http://e/o>))"),
+        ]);
+        let mut analysis = f.analysis();
+        for (doc, index) in ops {
+            let comp = pool[index % pool.len()].clone();
+            let doc = f.docs[doc];
+            common::edit(&mut f, &mut analysis, |change, _| {
+                let Some(document) = change.document_mut(doc) else {
+                    return (Vec::new(), Vec::new());
+                };
+                let store = document.store_mut();
+                match store.find(&comp) {
+                    Some(key) => {
+                        let _ = store.remove(key);
+                        (vec![AxiomId { doc, key }], Vec::new())
+                    }
+                    None => match store.insert(comp.clone()) {
+                        Ok(key) => (Vec::new(), vec![AxiomId { doc, key }]),
+                        Err(_) => (Vec::new(), Vec::new()),
+                    },
+                }
+            });
+            let rebuilt = Analysis::new(f.context(), &f.snapshot());
+            let (a, b) = (all(&analysis), all(&rebuilt));
+            let only_followed: Vec<_> = a.iter().filter(|x| !b.contains(x)).collect();
+            let only_rebuilt: Vec<_> = b.iter().filter(|x| !a.contains(x)).collect();
+            prop_assert!(
+                only_followed.is_empty() && only_rebuilt.is_empty(),
+                "followed only: {only_followed:#?}\nrebuilt only: {only_rebuilt:#?}\npool: {:?}",
+                [14usize, 54, 17].iter().map(|i| format!("{:?}", pool[i % pool.len()].component)).collect::<Vec<_>>()
+            );
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+    #[test]
+    fn context_changes_equal_rebuild(ops in prop::collection::vec((any::<bool>(), any::<bool>(), any::<bool>()), 1..15)) {
+        let f = fixture(&[
+            (true, "Ontology(<http://e/o> Import(<http://lib/o>) Declaration(Class(:A)) SubClassOf(:A <http://lib/o#B>) AnnotationAssertion(rdfs:label :A \"A\"@en))"),
+            (true, "Ontology(<http://lib/o> Declaration(Class(<http://lib/o#B>)))"),
+        ]);
+        let snapshot = f.snapshot();
+        let mut analysis = f.analysis();
+        for (project, resolved, german) in ops {
+            let mut context = f.context();
+            if !project { context.project.remove(&f.docs[1]); }
+            if !resolved { context.imports.get_mut(&f.docs[0]).expect("imports")[0].doc = None; }
+            if german { context.languages = vec!["en".into(), "de".into()]; }
+            analysis.reconcile(context.clone(), &snapshot, &snapshot);
+            prop_assert_eq!(all(&analysis), all(&Analysis::new(context, &snapshot)));
+        }
+    }
+}
+
+/// The suggestions of the `undeclared` finding of `iri`.
+fn similar_of(analysis: &Analysis, iri: &str) -> Vec<String> {
+    common::of(analysis, analysis::ids::OWL_UNDECLARED_ENTITY)
+        .iter()
+        .filter_map(|f| match &f.kind {
+            analysis::FindingKind::Undeclared {
+                iri: i, similar, ..
+            } if i.as_ref() == iri => {
+                Some(similar.iter().map(ToString::to_string).collect::<Vec<_>>())
+            }
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+#[test]
+fn new_declaration_updates_similar_names_of_undeclared() {
+    let mut f = fixture(&[(
+        true,
+        "Ontology(<http://e/o> Declaration(Class(:Animal)) SubClassOf(:Animal :Catt))",
+    )]);
+    let mut analysis = f.analysis();
+    assert!(similar_of(&analysis, "http://e/Catt").is_empty());
+    let cat = parse(&format!(
+        "{}Ontology(Declaration(Class(:Cat)))",
+        common::PREFIXES
+    ))
+    .components
+    .into_iter()
+    .find(|c| matches!(c.component, model::Component::DeclareClass(_)))
+    .unwrap_or_else(|| panic!("no declaration"));
+    let mut added = None;
+    common::edit(&mut f, &mut analysis, |change, docs| {
+        let doc = docs[0];
+        let key = change
+            .document_mut(doc)
+            .and_then(|d| d.store_mut().insert(cat).ok())
+            .unwrap_or_else(|| panic!("inserts"));
+        added = Some(AxiomId { doc, key });
+        (vec![], vec![AxiomId { doc, key }])
+    });
+    assert_eq!(similar_of(&analysis, "http://e/Catt"), ["http://e/Cat"]);
+    assert_eq!(
+        all(&analysis),
+        all(&Analysis::new(f.context(), &f.snapshot()))
+    );
+    // Removed again: the suggestion goes.
+    let added = added.unwrap_or_else(|| panic!("added"));
+    common::edit(&mut f, &mut analysis, |change, _| {
+        change
+            .document_mut(added.doc)
+            .and_then(|d| d.store_mut().remove(added.key).ok())
+            .unwrap_or_else(|| panic!("removes"));
+        (vec![added], vec![])
+    });
+    assert!(similar_of(&analysis, "http://e/Catt").is_empty());
+    assert_eq!(
+        all(&analysis),
+        all(&Analysis::new(f.context(), &f.snapshot()))
+    );
+}
+
+/// Labels and declarations of the members of label groups, switched on and off one after the other.
+const LABELLED: &str = "Ontology(<http://e/labels>\n\
+Declaration(Class(:A))\nDeclaration(Class(:B))\nDeclaration(Class(:Thing))\nDeclaration(Class(:other))\n\
+AnnotationAssertion(rdfs:label :A \"Thing\"@en)\nAnnotationAssertion(rdfs:label :B \"thing\"@en)\n\
+AnnotationAssertion(rdfs:label :B \"Other\")\nAnnotationAssertion(skos:prefLabel :A \"other\")\n\
+EquivalentClasses(:A :B)\nSubClassOf(:A :Thing))";
+
+#[test]
+fn label_groups_follow_changed_labels_and_declarations() {
+    let text = format!(
+        "{}Prefix(skos:=<http://www.w3.org/2004/02/skos/core#>)\n{LABELLED}",
+        common::PREFIXES
+    );
+    let mut pool = parse(&text).components;
+    pool.retain(|c| !matches!(c.component, model::Component::OntologyID(_)));
+    pool.sort_by_key(|c| model::annotated_key(c));
+    let mut f = fixture(&[(true, "Ontology(<http://e/o>)")]);
+    let mut analysis = f.analysis();
+    let doc = f.docs[0];
+    let mut grouped = false;
+    // Each component on, then off again in another order: every label and name joins and leaves its groups.
+    let order: Vec<usize> = (0..pool.len())
+        .chain((0..pool.len()).rev().step_by(2))
+        .chain((0..pool.len()).step_by(3))
+        .chain(0..pool.len())
+        .collect();
+    for index in order {
+        let comp = pool[index].clone();
+        common::edit(&mut f, &mut analysis, |change, _| {
+            let Some(document) = change.document_mut(doc) else {
+                return (Vec::new(), Vec::new());
+            };
+            let store = document.store_mut();
+            match store.find(&comp) {
+                Some(key) => {
+                    let _ = store.remove(key);
+                    (vec![AxiomId { doc, key }], Vec::new())
+                }
+                None => match store.insert(comp.clone()) {
+                    Ok(key) => (Vec::new(), vec![AxiomId { doc, key }]),
+                    Err(_) => (Vec::new(), Vec::new()),
+                },
+            }
+        });
+        grouped |= !common::of(&analysis, analysis::ids::MODELING_SAME_LABEL).is_empty();
+        assert_eq!(
+            all(&analysis),
+            all(&Analysis::new(f.context(), &f.snapshot())),
+            "after toggling {:?}",
+            comp.component
+        );
+    }
+    assert!(grouped, "no label group was ever found");
+}

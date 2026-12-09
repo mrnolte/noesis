@@ -1,0 +1,404 @@
+import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { tick } from "svelte";
+import { afterEach, describe, expect, it } from "vitest";
+import type { Diagnostic } from "../api/bindings";
+import { Workspace } from "../shell/workspace.svelte";
+import { ToolLayout } from "./layout.svelte";
+import ProblemsTool from "./ProblemsTool.svelte";
+import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
+
+let ws: Workspace | null = null;
+
+afterEach(() => cleanUp({ afterUnmount: () => {
+  ws?.stop();
+  ws = null;
+} }));
+
+const place = (file: string, line: number) => ({ file, line, column: 1, range: null, doc: 3, axiom: null, anchor: null, view: null });
+
+function diagnostic(n: number, severity: Diagnostic["severity"] = "Warning"): Diagnostic {
+  return { id: `d${n}`, rule: "r", severity, locations: [place("/p/a.ttl", n)], message: [{ type: "Text", value: `Problem ${n}` }], detail: [], related: [], fixes: [], suppressible: true };
+}
+
+/** Groups beyond the one of a.ttl: file, document, warnings. */
+let extraGroups: [string, number | null, number][] = [];
+
+/** The filters the window asked the core with. */
+const asked: { text?: string | null }[] = [];
+/** The filters the groups of the foreground tabs were asked with. */
+const tabAsked: { text?: string | null }[] = [];
+
+async function mountTool(partial: boolean, calls: string[] = []) {
+  asked.length = 0;
+  tabAsked.length = 0;
+  mockIPC(
+    (cmd, args) => {
+      calls.push(cmd);
+      if (cmd === "view_problems") {
+        // The view of :Machine counts d5 (twice: two tokens) and d6; d7 stands in its Usages, uncounted.
+        const p = (id: string, counted: boolean) => ({ id, rule: "r", severity: "Warning", anchor: { type: "Document", doc: 3 }, counted });
+        return { revision: 4, partial: false, problems: [p("d6", true), p("d5", true), p("d6", true), p("d7", false)] };
+      }
+      if (cmd === "diagnostics_by_id") {
+        const ids = (args as { ids: string[] }).ids;
+        return ids.map((id) => diagnostic(Number(id.slice(1))));
+      }
+      if (cmd === "view_problem_group") {
+        // As the core: what the view counts (d6, d5), once each, searched in the message.
+        const filter = (args as { filter: { text?: string | null } }).filter;
+        tabAsked.push(filter);
+        const needle = filter.text?.toLowerCase() ?? "";
+        const items = [6, 5].map((n) => diagnostic(n)).filter((d) => d.message.some((s) => s.value.toLowerCase().includes(needle)));
+        return { revision: 4, partial: false, counts: { error: 0, warning: items.length, weak_warning: 0, info: 0 }, items };
+      }
+      if (cmd === "problem_summary") {
+        asked.push((args as { filter: { text?: string | null } }).filter);
+        const group = (file: string, doc: number | null, warning: number) => ({
+          key: { type: "File", path: `/p/${file}`, doc },
+          title: file,
+          counts: { error: 0, warning, weak_warning: 0, info: 0 },
+        });
+        return { revision: 4, partial, groups: [group("a.ttl", 3, 3), ...extraGroups.map(([file, doc, n]) => group(file, doc, n))] };
+      }
+      if (cmd === "problem_group_of") {
+        // The core knows the place: here a file system with case.
+        const path = (args as { path: string }).path;
+        return { type: "File", path: `/p/${path}`, doc: path === "a.ttl" ? 3 : null };
+      }
+      if (cmd === "problem_page") {
+        // Each group its own problems: a.ttl d1 to d3, the others from d100 on.
+        const key = (args as { key: { type: string; path?: string } }).key;
+        const base = key.path === undefined || key.path === "/p/a.ttl" ? 0 : 100 * (1 + extraGroups.findIndex(([f]) => key.path === `/p/${f}`));
+        return { revision: 4, total: 3, items: [1, 2, 3].map((n) => diagnostic(base + n)) };
+      }
+      return null;
+    },
+    { shouldMockEvents: true },
+  );
+  mockWindows("main");
+  ws = new Workspace();
+  ws.listen();
+  ws.project = { revision: 4, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
+  mountTest(ProblemsTool, { target: document.body, props: { ws, layout: new ToolLayout() } });
+  await until(() => document.querySelector(".grp") !== null);
+}
+
+describe("problems tool", () => {
+  it("found_problems_show_while_the_check_goes_on", async () => {
+    await mountTool(true);
+    // What is found shows, a bar says the check goes on; no skeleton in place of the list.
+    expect(document.querySelector('[role="progressbar"]')).not.toBeNull();
+    expect(document.querySelector(".grp")?.textContent).toContain("a.ttl");
+  });
+
+  it("no_bar_once_the_check_is_done", async () => {
+    await mountTool(false);
+    expect(document.querySelector('[role="progressbar"]')).toBeNull();
+  });
+
+  it("the_list_fills_the_window_so_it_scrolls", async () => {
+    await mountTool(false);
+    await until(() => document.querySelector(".tree .viewport") !== null);
+    // The tree is positioned to fill the body of the tool window, not left at its content's height.
+    expect(document.querySelector(".tree")).not.toBeNull();
+  });
+
+  it("same_groups_do_not_redraw_rows", async () => {
+    const calls: string[] = [];
+    await mountTool(false, calls);
+    const first = document.querySelector(".grp");
+    await emitCore("DiagnosticsChanged", { revision: 4, added: [], removed: [], changed: [], all: true });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(document.querySelector(".grp")).toBe(first);
+    expect(calls.filter((c) => c === "problem_summary").length).toBeGreaterThan(1);
+  });
+
+  it("severity_buttons_toggle_the_filter", async () => {
+    await mountTool(false);
+    const warning = document.querySelector<HTMLButtonElement>('button[aria-label="Hide Warnings"]');
+    expect(warning?.getAttribute("aria-pressed")).toBe("true");
+    warning?.click();
+    await tick();
+    // One severity off: the filter names the others.
+    expect(ws?.problemsUi.severities).toEqual(["Error", "WeakWarning", "Info"]);
+  });
+
+  it("foreground_filter_lists_what_the_foreground_tabs_show", async () => {
+    await mountTool(false);
+    if (!ws) throw new Error("no workspace");
+    ws.openTab({ type: "entity", iri: "http://e/Machine" }, "Machine", "Class");
+    // The editor is split: a text of a.ttl on the right; both are in the foreground.
+    ws.openToTheRight({ type: "file", path: "a.ttl" }, "a.ttl", "File");
+    await tick();
+    const button = document.querySelector<HTMLButtonElement>('button[aria-label="Automatically Filter by the Foreground Tabs"]');
+    expect(button?.getAttribute("aria-pressed")).toBe("false");
+    button?.click();
+    await until(() => document.querySelectorAll(".grp").length === 2);
+    expect(ws.problemsUi.foreground).toBe(true);
+    const groups = [...document.querySelectorAll(".grp")].map((g) => g.querySelector(".gt")?.textContent);
+    expect(groups).toEqual(["Machine", "a.ttl"]);
+    // The view: what its pills count, once each, in its order; not the problem of its Usages.
+    await until(() => document.querySelectorAll(".pr > .msg").length >= 2);
+    const first = [...document.querySelectorAll(".pr > .msg")].slice(0, 2).map((m) => m.textContent);
+    expect(first).toEqual(["Problem 6", "Problem 5"]);
+    expect(document.body.textContent).not.toContain("Problem 7");
+  });
+
+  it("foreground_views_that_share_a_problem_each_list_it", async () => {
+    await mountTool(false);
+    if (!ws) throw new Error("no workspace");
+    // Two views side by side whose problems are the same: each group lists them, one row each.
+    ws.openTab({ type: "entity", iri: "http://e/Machine" }, "Machine", "Class");
+    ws.openToTheRight({ type: "entity", iri: "http://e/Asset" }, "Asset", "Class");
+    await tick();
+    document.querySelector<HTMLButtonElement>('button[aria-label="Automatically Filter by the Foreground Tabs"]')?.click();
+    await until(() => document.querySelectorAll(".grp").length === 2);
+    await until(() => document.querySelectorAll(".pr > .msg").length === 4);
+    const keys = [...document.querySelectorAll<HTMLElement>(".item")].map((n) => n.dataset.key);
+    expect(new Set(keys).size).toBe(keys.length);
+    // Selecting the row in one group selects it there only.
+    const rows = [...document.querySelectorAll<HTMLElement>(".pr")];
+    rows[0].click();
+    await tick();
+    expect(rows.filter((r) => r.classList.contains("sel")).length).toBe(1);
+  });
+
+  it("problems_group_of_the_editor_is_found_by_key", async () => {
+    // Two files that differ in case only, as a file system with case allows: the tab's group is its own.
+    extraGroups = [["A.ttl", null, 7], ["notes.md", null, 1]];
+    await mountTool(false);
+    if (!ws) throw new Error("no workspace");
+    ws.openTab({ type: "file", path: "A.ttl" }, "A.ttl", "File");
+    ws.problemsUi.foreground = true;
+    await until(() => document.querySelectorAll(".grp").length === 1);
+    expect(document.querySelector(".grp")?.textContent).toContain("7");
+    extraGroups = [];
+  });
+
+  it("foreground_filter_without_tabs_says_so", async () => {
+    await mountTool(false);
+    if (!ws) throw new Error("no workspace");
+    ws.problemsUi.foreground = true;
+    await until(() => document.querySelector(".empty") !== null);
+    expect(document.querySelector(".empty")?.textContent?.trim()).toBe("No Tabs in the Foreground");
+  });
+
+  it("ctrl_f_searches_the_problems", async () => {
+    await mountTool(false);
+    // Ctrl+F in the window opens the search line; what is typed goes to the core once typing pauses.
+    document.querySelector(".tree")?.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true }));
+    await until(() => document.querySelector<HTMLInputElement>('input[placeholder="Filter Problems"]') !== null);
+    const input = document.querySelector<HTMLInputElement>('input[placeholder="Filter Problems"]');
+    if (!input) throw new Error("no search line");
+    input.value = "literal";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await until(() => asked.some((f) => f.text === "literal"));
+    expect(document.body.textContent).toContain("3 found");
+  });
+
+  it("search_in_the_foreground_tabs", async () => {
+    await mountTool(false);
+    if (!ws) throw new Error("no workspace");
+    ws.openTab({ type: "entity", iri: "http://e/Machine" }, "Machine", "Class");
+    ws.problemsUi.foreground = true;
+    await until(() => document.querySelectorAll(".pr > .msg").length === 2);
+    document.querySelector(".tree")?.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true }));
+    await until(() => document.querySelector<HTMLInputElement>('input[placeholder="Filter Problems"]') !== null);
+    const input = document.querySelector<HTMLInputElement>('input[placeholder="Filter Problems"]');
+    if (!input) throw new Error("no search line");
+    input.value = "problem 5";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await until(() => document.querySelectorAll(".pr > .msg").length === 1);
+    expect(document.querySelector(".pr > .msg")?.textContent).toBe("Problem 5");
+    // The core searched, with the text as typed; the window does not search itself.
+    expect(tabAsked.some((f) => f.text === "problem 5")).toBe(true);
+  });
+});
+
+describe("keys of the tree", () => {
+  const press = (list: HTMLElement, key: string, shiftKey = false) => list.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true }));
+  const chosen = () => document.querySelector(".tree .sel")?.textContent?.trim() ?? null;
+
+  it("the_keys_go_through_groups_and_problems_as_in_every_tree", async () => {
+    await mountTool(false);
+    await until(() => document.querySelectorAll(".pr > .msg").length === 3);
+    const list = document.querySelector<HTMLElement>('[data-tool="problems"] .tree')!;
+    press(list, "Home");
+    await tick();
+    expect(chosen()).toContain("a.ttl");
+    press(list, "ArrowDown");
+    await tick();
+    expect(chosen()).toContain("Problem 1");
+    press(list, "End");
+    await tick();
+    expect(chosen()).toContain("Problem 3");
+    // ← on a problem selects its group, ← on the open group closes it.
+    press(list, "ArrowLeft");
+    await tick();
+    expect(chosen()).toContain("a.ttl");
+    press(list, "ArrowLeft");
+    await until(() => document.querySelectorAll(".pr > .msg").length === 0);
+    press(list, "ArrowRight");
+    await until(() => document.querySelectorAll(".pr > .msg").length === 3);
+  });
+
+  it("shift_f10_opens_the_menu_of_the_selected_problem", async () => {
+    await mountTool(false);
+    await until(() => document.querySelectorAll(".pr > .msg").length === 3);
+    const list = document.querySelector<HTMLElement>('[data-tool="problems"] .tree')!;
+    press(list, "Home");
+    press(list, "ArrowDown");
+    await tick();
+    press(list, "F10", true);
+    await until(() => document.querySelector('.menu-pop[aria-label="Problem"]') !== null);
+  });
+});
+
+describe("keys between the filter and the list", () => {
+  it("arrow_down_and_escape_in_the_filter_go_to_the_problems", async () => {
+    await mountTool(false);
+    const list = document.querySelector<HTMLElement>('[data-tool="problems"] .tree');
+    if (!list) throw new Error("no list");
+    list.dispatchEvent(new KeyboardEvent("keydown", { key: "f", code: "KeyF", ctrlKey: true, bubbles: true }));
+    await until(() => document.activeElement?.tagName === "INPUT");
+    const input = document.activeElement as HTMLInputElement;
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(document.activeElement).toBe(list);
+    input.focus();
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await tick();
+    expect(document.activeElement).toBe(list);
+  });
+});
+
+describe("pages of the problems as the content changes", () => {
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((done) => (resolve = done));
+    return { promise, resolve };
+  }
+
+  /** A project with one file and one problem in it; `core` says what the core answers now. */
+  function mountPages(core: {
+    revision: number;
+    text: string | null;
+    page: (filterText: string | null) => unknown;
+    byId?: (ids: string[]) => unknown;
+    positioned?: boolean;
+  }) {
+    mockIPC(
+      (cmd, args) => {
+        const a = args as { filter: { text: string | null } };
+        if (cmd === "problem_summary")
+          return {
+            revision: core.revision,
+            partial: false,
+            positioned: core.positioned ?? true,
+            failed: null,
+            groups: [{ key: { type: "File", path: "/p/a.ttl", doc: 3 }, title: "a.ttl", counts: { error: 0, warning: 1, weak_warning: 0, info: 0 } }],
+          };
+        if (cmd === "problem_page") return core.page(a.filter.text ?? null);
+        if (cmd === "diagnostics_by_id") return core.byId?.((args as { ids: string[] }).ids) ?? [];
+        if (cmd === "read_file") return { path: (args as { path: string }).path, text: "", hash: "h" };
+        // As the core: no document at the place, a text tab by the path in the project.
+        if (cmd === "file_target") return { type: "Text", path: (args as { path: string }).path.replace(/^\/p\//, "") };
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("main");
+    ws = new Workspace();
+    ws.listen();
+    ws.project = { revision: 4, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
+    mountTest(ProblemsTool, { target: document.body, props: { ws, layout: new ToolLayout() } });
+  }
+
+  const shown = () => [...document.querySelectorAll('[data-tool="problems"] .pr > .msg')].map((m) => m.textContent);
+  const at = (file: string) => ({ ...place(file, 1), doc: null });
+  const problem = (id: string, text: string, file = "/p/a.ttl"): Diagnostic => ({ ...diagnostic(1), id, message: [{ type: "Text", value: text }], locations: [at(file)] });
+
+  it("another_search_with_the_same_counts_shows_its_own_problems", async () => {
+    const later = deferred<unknown>();
+    mountPages({
+      revision: 4,
+      text: null,
+      page: (text) => (text === "new" ? later.promise : { revision: 4, total: 1, items: [problem("d1", "old problem")] }),
+    });
+    await until(() => shown().includes("old problem"));
+    const tool = document.querySelector<HTMLElement>('[data-tool="problems"] .tree');
+    tool?.dispatchEvent(new KeyboardEvent("keydown", { key: "f", code: "KeyF", ctrlKey: true, bubbles: true }));
+    await until(() => document.querySelector('[data-tool="problems"] input') !== null);
+    const input = document.querySelector<HTMLInputElement>('[data-tool="problems"] input');
+    if (!input) throw new Error("no field");
+    input.value = "new";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    // What answered the search before is no answer to this one: placeholders until its page comes.
+    await until(() => !shown().includes("old problem"));
+    later.resolve({ revision: 4, total: 1, items: [problem("d2", "new problem")] });
+    await until(() => shown().includes("new problem"));
+  });
+
+  it("a_new_revision_keeps_the_rows_until_its_page_comes", async () => {
+    const later = deferred<unknown>();
+    const core = { revision: 4, text: null, page: (_: string | null): unknown => ({ revision: 4, total: 1, items: [problem("d1", "before")] }) };
+    mountPages(core);
+    await until(() => shown().includes("before"));
+    core.revision = 5;
+    core.page = () => later.promise;
+    await emitCore("DiagnosticsChanged", { revision: 5, added: [], removed: [], changed: [], all: true });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(shown()).toEqual(["before"]);
+    later.resolve({ revision: 5, total: 1, items: [problem("d1", "after")] });
+    await until(() => shown().includes("after"));
+  });
+
+  it("pages_come_again_when_the_check_places_its_problems_at_the_same_revision", async () => {
+    const core = {
+      revision: 4,
+      text: null,
+      positioned: false,
+      page: (_: string | null): unknown => ({ revision: 4, total: 1, items: [problem("d1", core.positioned ? "placed" : "not placed yet")] }),
+    };
+    mountPages(core);
+    await until(() => shown().includes("not placed yet"));
+    core.positioned = true;
+    await emitCore("DiagnosticsChanged", { revision: 4, added: [], removed: [], changed: [], all: true });
+    await until(() => shown().includes("placed"));
+  });
+
+  it("opening_a_row_whose_page_comes_again_opens_the_problem_as_it_is_now", async () => {
+    const later = deferred<unknown>();
+    const core = {
+      revision: 4,
+      text: null,
+      page: (_: string | null): unknown => ({ revision: 4, total: 1, items: [problem("d1", "same", "/p/a.ttl")] }),
+      byId: (_: string[]): unknown => [],
+    };
+    mountPages(core);
+    await until(() => shown().includes("same"));
+    core.revision = 5;
+    core.page = () => later.promise;
+    // The same problem moved to b.ttl meanwhile: it opens there, before its page came.
+    core.byId = (ids) => (ids.includes("d1") ? [problem("d1", "same", "/p/b.ttl")] : []);
+    await emitCore("DiagnosticsChanged", { revision: 5, added: [], removed: [], changed: [], all: true });
+    await new Promise((r) => setTimeout(r, 300));
+    document.querySelector<HTMLElement>('[data-tool="problems"] .pr')?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await until(() => ws?.tab(ws.active)?.key === "file:b.ttl");
+    expect(shown()).toEqual(["same"]);
+  });
+
+  it("opening_a_row_whose_problem_went_says_so", async () => {
+    const later = deferred<unknown>();
+    const core = { revision: 4, text: null, page: (_: string | null): unknown => ({ revision: 4, total: 1, items: [problem("d1", "gone")] }) };
+    mountPages(core);
+    await until(() => shown().includes("gone"));
+    core.revision = 5;
+    core.page = () => later.promise;
+    await emitCore("DiagnosticsChanged", { revision: 5, added: [], removed: [], changed: [], all: true });
+    await new Promise((r) => setTimeout(r, 300));
+    document.querySelector<HTMLElement>('[data-tool="problems"] .pr')?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await until(() => ws?.notice?.text === "Problem No Longer Exists");
+    later.resolve({ revision: 5, total: 1, items: [problem("d9", "another")] });
+    expect(ws?.tabs.length).toBe(0);
+  });
+});

@@ -1,0 +1,38 @@
+---
+source: crates/syntax/tests/spans.rs
+expression: report
+---
+fetched/pizza/pizza.owl: 813 components, 813 exact, 0 approximate, 0 missing
+fetched/bfo/bfo-core.owl: 638 components, 638 exact, 0 approximate, 0 missing
+fetched/bfo/bfo-core.ttl: 638 components, 638 exact, 0 approximate, 0 missing
+fetched/bfo/bfo-temporalized-relations.owl: 908 components, 908 exact, 0 approximate, 0 missing
+fetched/ro/ro.owl: 8016 components, 8016 exact, 0 approximate, 0 missing
+fetched/web/time.ttl: 631 components, 630 exact, 1 approximate, 0 missing; blocks without component at lines 1597, 1736
+fetched/web/prov-o.ttl: 979 components, 979 exact, 0 approximate, 0 missing; blocks without component at lines 30, 1279, 1293
+pizza/pizza.ttl: 813 components, 813 exact, 0 approximate, 0 missing
+pizza/pizza.omn: 828 components, 828 exact, 0 approximate, 0 missing
+go/closure.ttl: 18 components, 18 exact, 0 approximate, 0 missing
+acme-mfg/ontologies/mfg.ttl: 246 components, 246 exact, 0 approximate, 0 missing; blocks without component at lines 535
+acme-mfg/ontologies/mfg-de.ttl: 55 components, 55 exact, 0 approximate, 0 missing
+acme-mfg/imports/bfo-2020.owl: 908 components, 908 exact, 0 approximate, 0 missing
+acme-mfg/imports/bfo-core.owl: 638 components, 638 exact, 0 approximate, 0 missing
+diff/mfg-v2.ttl: 248 components, 248 exact, 0 approximate, 0 missing; blocks without component at lines 552
+edge-cases/omn/annotations.omn: 22 components, 22 exact, 0 approximate, 0 missing
+edge-cases/omn/comments.omn: 11 components, 11 exact, 0 approximate, 0 missing
+edge-cases/omn/crlf.omn: 6 components, 6 exact, 0 approximate, 0 missing
+edge-cases/omn/expressions.omn: 47 components, 47 exact, 0 approximate, 0 missing
+edge-cases/omn/unicode.omn: 16 components, 16 exact, 0 approximate, 0 missing
+edge-cases/rdf/axiom-annotations.rdf: 10 components, 10 exact, 0 approximate, 0 missing
+edge-cases/rdf/blank-node-lists.rdf: 16 components, 16 exact, 0 approximate, 0 missing
+edge-cases/rdf/bom-crlf.rdf: 5 components, 5 exact, 0 approximate, 0 missing
+edge-cases/rdf/comments.rdf: 5 components, 5 exact, 0 approximate, 0 missing
+edge-cases/rdf/unicode.rdf: 8 components, 8 exact, 0 approximate, 0 missing
+edge-cases/ttl/axiom-annotations.ttl: 15 components, 15 exact, 0 approximate, 0 missing
+edge-cases/ttl/blank-node-lists.ttl: 35 components, 35 exact, 0 approximate, 0 missing
+edge-cases/ttl/bom.ttl: 7 components, 7 exact, 0 approximate, 0 missing
+edge-cases/ttl/comments.ttl: 12 components, 12 exact, 0 approximate, 0 missing
+edge-cases/ttl/crlf.ttl: 7 components, 7 exact, 0 approximate, 0 missing
+edge-cases/ttl/literals.ttl: 32 components, 32 exact, 0 approximate, 0 missing
+edge-cases/ttl/prefixes.ttl: 20 components, 20 exact, 0 approximate, 0 missing
+edge-cases/ttl/unicode.ttl: 24 components, 24 exact, 0 approximate, 0 missing
+total: 16675 components, 16674 exact, 1 approximate, 0 missing

@@ -1,0 +1,778 @@
+//! The windows of the shell: the start window, the welcome window and the project
+//! windows, the native open dialog, the recent projects and the theme.
+//!
+//! Rules for the windows: the welcome window has no core and opens projects in new project windows; it
+//! is hidden, not closed, while project windows are open. A project window that ends without its project closes;
+//! the welcome window shows again after a cancelled or failed opening and after „Close Project“ in the last
+//! project window. The app ends when no project window is left and the welcome window is hidden.
+
+use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use api::dto::ErrorDto;
+use camino::{Utf8Path, Utf8PathBuf};
+use serde::{Deserialize, Serialize};
+use specta::Type;
+use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri_specta::Event;
+
+use crate::bridge::internal;
+use crate::splash::{Splash, TIMEOUT};
+use crate::state::{ExternalDrop, RecentProject, Theme, UserState};
+use crate::windows::{SPLASH, WELCOME, WindowOrigin, Windows};
+
+/// The state of the shell, shared by all windows.
+pub struct Shell {
+    /// The user-wide state: recent projects, the folder chosen last, the theme.
+    pub user: UserState,
+    /// Whether the start window may close.
+    pub splash: Splash,
+    /// The step the start is at, for the start window.
+    step: Mutex<String>,
+    /// Why the welcome window shows again, for it to say (a failed opening).
+    welcome_error: Mutex<Option<String>>,
+    /// „Exit“ is closing every window: the projects open now are the ones to open at the next start.
+    exiting: std::sync::atomic::AtomicBool,
+}
+
+impl Shell {
+    /// The shell of an app started at `started`, keeping its user-wide state in `folder`.
+    pub fn new(folder: Option<PathBuf>, started: Instant) -> Shell {
+        Shell {
+            user: UserState::new(folder),
+            splash: Splash::new(started),
+            step: Mutex::new("Starting Core…".to_owned()),
+            welcome_error: Mutex::new(None),
+            exiting: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+}
+
+/// The recent projects changed (any window opened or forgot one); every window gets the new list.
+#[derive(Clone, Debug, Serialize, Type, Event)]
+#[serde(transparent)]
+pub struct RecentChangedEvent(pub Vec<RecentProject>);
+
+/// The theme changed; every window follows.
+#[derive(Clone, Debug, Serialize, Type, Event)]
+#[serde(transparent)]
+pub struct ThemeChangedEvent(pub Theme);
+
+/// The welcome window shows again; it asks `welcome_error` why.
+#[derive(Clone, Debug, Serialize, Type, Event)]
+pub struct WelcomeShownEvent;
+
+/// What the start window shows.
+#[derive(Clone, Debug, Serialize, Type, Event)]
+pub struct SplashEvent {
+    /// The step the start is at.
+    pub step: String,
+    /// Whether the start gave up: no window was ready after 10 s.
+    pub failed: bool,
+}
+
+/// When the welcome window shows after a project window closes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Type)]
+pub enum WelcomeAfter {
+    /// Always: „Close Project“, or the opening was cancelled or failed.
+    Always,
+    /// Never: cancelled in a window opened with „New Window“.
+    Never,
+}
+
+/// The title of the open dialog.
+const OPEN_TITLE: &str = "Open File or Project";
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// Builds a window of the shell: no system decorations (our title bar), hidden until its page is ready.
+pub(crate) fn window_builder<'a>(
+    app: &'a AppHandle,
+    label: &'a str,
+    page: &str,
+) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
+    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
+        .title("Noesis")
+        .visible(false);
+    let builder = crate::profile::webview(app, builder);
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true);
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.decorations(false);
+    builder
+}
+
+/// A core of a project window, made only by [`new_core`]: so that no window gets a core without the app's
+/// configuration.
+pub(crate) struct AppCore(api::Core);
+
+impl AppCore {
+    /// The core, for the window that it belongs to.
+    pub(crate) fn core(&self) -> &api::Core {
+        &self.0
+    }
+
+    /// A core without the app's configuration, for tests of the window list.
+    #[cfg(test)]
+    pub(crate) fn unconfigured() -> AppCore {
+        AppCore(api::Core::new().unwrap_or_else(|e| panic!("{e}")))
+    }
+}
+
+/// A core as the app runs it: what steps on files remove goes to the system's trash, and the user settings are those
+/// of the profile.
+pub(crate) fn new_core(app: &AppHandle) -> Result<AppCore, api::ApiError> {
+    api::Core::with(api::CoreOptions {
+        trash: api::trash::default_trash(),
+        user_settings: app
+            .try_state::<crate::profile::Dirs>()
+            .and_then(|dirs| dirs.user_settings()),
+    })
+    .map(AppCore)
+}
+
+/// Opens a project window `label` around `core` that opens `path` when its page is up: where the project's window
+/// was last time, moved onto a monitor that is there.
+pub(crate) fn project_window(
+    app: &AppHandle,
+    label: &str,
+    core: AppCore,
+    path: Option<String>,
+    origin: WindowOrigin,
+) -> Result<(), ErrorDto> {
+    let shared = core.core().clone();
+    let windows = app.state::<Windows>();
+    windows.insert(label, core, path.clone(), origin);
+    crate::forward_events(app.clone(), label, &shared).map_err(|e| internal(e.to_string()))?;
+    let size = crate::profile::project_window_size(
+        app,
+        crate::profile::WindowSize {
+            width: 1280.0,
+            height: 800.0,
+        },
+    );
+    let mut builder = window_builder(app, label, "index.html").inner_size(size.width, size.height);
+    // A fixed size for tests (`--window-size`) wins over the saved place.
+    let fixed = app
+        .try_state::<crate::profile::Launch>()
+        .is_some_and(|launch| launch.window_size.is_some());
+    let saved = path.as_deref().filter(|_| !fixed).and_then(|path| {
+        let target = api::absolute_path(Utf8Path::new(path)).unwrap_or_else(|_| path.into());
+        app.state::<crate::workspace::Workspaces>().peek(&target)
+    });
+    builder = crate::workspace::place(
+        app,
+        builder,
+        saved.and_then(|s| s.main.geometry),
+        crate::profile::WindowSize {
+            width: 640.0,
+            height: 400.0,
+        },
+    );
+    let built = builder.build();
+    if let Err(err) = built {
+        crate::end_window(app, label);
+        return Err(internal(err.to_string()));
+    }
+    Ok(())
+}
+
+/// The start window: small, without decorations, centered, not in the task bar. Hidden until its page has
+/// drawn its content (`splash_ready`), so it never shows empty.
+pub(crate) fn splash_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    let builder = WebviewWindowBuilder::new(app, SPLASH, WebviewUrl::App("splash.html".into()));
+    crate::profile::webview(app, builder)
+        .title("Noesis")
+        .inner_size(480.0, 300.0)
+        .resizable(false)
+        .decorations(false)
+        .skip_taskbar(true)
+        .visible(false)
+        .center()
+        .build()
+}
+
+/// Shows the start window, unless the first window was ready before.
+fn show_splash(app: &AppHandle) {
+    if !app.state::<Shell>().splash.may_show() {
+        return;
+    }
+    if let Some(splash) = app.get_webview_window(SPLASH)
+        && let Err(err) = splash.show()
+    {
+        tracing::debug!(%err, "the start window is gone");
+    }
+}
+
+/// The page of the start window has drawn its content: the window shows, unless the first window was ready before.
+#[tauri::command]
+#[specta::specta]
+pub fn splash_ready(app: AppHandle) {
+    show_splash(&app);
+}
+
+/// Shows the welcome window, making it if there is none yet (it then shows when its page is ready).
+pub(crate) fn show_welcome(app: &AppHandle, error: Option<String>) {
+    let shell = app.state::<Shell>();
+    *shell
+        .welcome_error
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = error;
+    if let Some(window) = app.get_webview_window(WELCOME) {
+        let shown = window
+            .show()
+            .and_then(|()| window.unminimize())
+            .and_then(|()| window.set_focus());
+        if let Err(err) = shown {
+            tracing::warn!(%err, "cannot show the welcome window");
+        }
+        if let Err(err) = WelcomeShownEvent.emit_to(app, WELCOME) {
+            tracing::warn!(%err, "cannot tell the welcome window");
+        }
+        return;
+    }
+    let built = window_builder(app, WELCOME, "welcome.html")
+        .inner_size(800.0, 560.0)
+        .min_inner_size(640.0, 420.0)
+        .center()
+        .build();
+    if let Err(err) = built {
+        tracing::error!(%err, "cannot open the welcome window");
+    }
+}
+
+/// Sets the step the start is at and tells the start window.
+pub(crate) fn step(app: &AppHandle, step: &str) {
+    let shell = app.state::<Shell>();
+    step.clone_into(&mut shell.step.lock().unwrap_or_else(PoisonError::into_inner));
+    if let Err(err) = splash_event(&shell).emit_to(app, SPLASH) {
+        tracing::debug!(%err, "the start window is gone");
+    }
+}
+
+/// Waits [`TIMEOUT`] on a thread of its own; if no window was ready by then, the start window shows its error.
+pub(crate) fn watch_start(app: AppHandle) {
+    let watched = std::thread::Builder::new()
+        .name("splash".to_owned())
+        .spawn(move || {
+            std::thread::sleep(TIMEOUT);
+            let shell = app.state::<Shell>();
+            if !shell.splash.give_up(Instant::now()) {
+                return;
+            }
+            let event = splash_event(&shell);
+            tracing::error!(step = event.step, "no window was ready after {TIMEOUT:?}");
+            if let Err(err) = event.emit_to(&app, SPLASH) {
+                tracing::warn!(%err, "cannot tell the start window");
+            }
+            // Its page may never have drawn: the error shows all the same.
+            show_splash(&app);
+        });
+    if let Err(err) = watched {
+        tracing::warn!(%err, "cannot watch the start");
+    }
+}
+
+/// Keeps the projects of the project windows but `except` as the ones to open at the next start: after a project opened
+/// or closed in a window, and when a window closes while the app goes on.
+pub(crate) fn record_open(app: &AppHandle, except: &str) {
+    let projects = app.state::<Windows>().projects(except);
+    app.state::<Shell>().user.set_open(&projects);
+}
+
+/// The project window `label` is gone: unless the app ends with it („Exit“, or the last window without the
+/// welcome window), its project is no longer one to open at the next start.
+pub(crate) fn project_window_closed(app: &AppHandle, label: &str) {
+    let shell = app.state::<Shell>();
+    if shell.exiting.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let welcome_shown = app
+        .get_webview_window(WELCOME)
+        .is_some_and(|w| w.is_visible().unwrap_or(false));
+    if app.state::<Windows>().len() > 1 || welcome_shown {
+        record_open(app, label);
+    }
+}
+
+/// Opens the projects open when the app ended last, each in a window of its own; `false`
+/// if there is none.
+pub(crate) fn reopen(app: &AppHandle) -> Result<bool, String> {
+    let projects = app.state::<Shell>().user.open_at_exit();
+    for (i, project) in projects.iter().enumerate() {
+        let core = new_core(app).map_err(|e| e.to_string())?;
+        let label = if i == 0 {
+            crate::windows::MAIN.to_owned()
+        } else {
+            app.state::<Windows>().next_label()
+        };
+        project_window(
+            app,
+            &label,
+            core,
+            Some(project.to_string()),
+            WindowOrigin::CommandLine,
+        )
+        .map_err(|e| e.message)?;
+    }
+    Ok(!projects.is_empty())
+}
+
+/// Ends the app if no project window is left and the welcome window is hidden or gone.
+pub(crate) fn exit_if_done(app: &AppHandle) {
+    let welcome_shown = app
+        .get_webview_window(WELCOME)
+        .is_some_and(|w| w.is_visible().unwrap_or(false));
+    if app.state::<Windows>().is_empty() && !welcome_shown {
+        app.exit(0);
+    }
+}
+
+/// The page of this window is ready to draw: it shows, the start window closes, and a project window
+/// hides the welcome window.
+#[tauri::command]
+#[specta::specta]
+pub fn ready(app: AppHandle, window: WebviewWindow, shell: State<'_, Shell>) {
+    let shown = window.show().and_then(|()| window.set_focus());
+    if let Err(err) = shown {
+        tracing::warn!(%err, label = window.label(), "cannot show the window");
+    }
+    if window.label() != WELCOME
+        && let Some(welcome) = app.get_webview_window(WELCOME)
+        && let Err(err) = welcome.hide()
+    {
+        tracing::warn!(%err, "cannot hide the welcome window");
+    }
+    if shell.splash.ready()
+        && let Some(splash) = app.get_webview_window(SPLASH)
+        && let Err(err) = splash.destroy()
+    {
+        tracing::warn!(%err, "cannot close the start window");
+    }
+}
+
+/// What the start window shows now (it may have missed events before its page was up).
+#[tauri::command]
+#[specta::specta]
+pub fn splash_state(shell: State<'_, Shell>) -> SplashEvent {
+    splash_event(&shell)
+}
+
+/// What the start window shows now: the step, and whether the start gave up.
+fn splash_event(shell: &Shell) -> SplashEvent {
+    SplashEvent {
+        step: shell
+            .step
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone(),
+        failed: shell.splash.failed(),
+    }
+}
+
+/// Why the welcome window shows again, once: a failed opening, or `None`.
+#[tauri::command]
+#[specta::specta]
+pub fn welcome_error(shell: State<'_, Shell>) -> Option<String> {
+    shell
+        .welcome_error
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+}
+
+/// Opens the web link `href` of an annotation value in the system's browser, on Ctrl/Cmd+click.
+/// Only `http`, `https` and `mailto` links open: a literal is foreign content and must not start programs or files.
+#[tauri::command]
+#[specta::specta]
+pub fn open_link(href: String) -> Result<(), ErrorDto> {
+    if !api::view::is_web_link(&href) {
+        return Err(internal(format!("not a web link: {href}")));
+    }
+    #[cfg(windows)]
+    let mut command = {
+        // Through the URL handler, not `cmd /c start`: no shell parses the link.
+        let mut command = std::process::Command::new("rundll32");
+        command.args(["url.dll,FileProtocolHandler", &href]);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = std::process::Command::new("open");
+        command.arg(&href);
+        command
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(&href);
+        command
+    };
+    command
+        .spawn()
+        .map(drop)
+        .map_err(|e| internal(format!("cannot open {href}: {e}")))
+}
+
+/// Shows the file or folder `path` (absolute) in the file manager of the system, selected where the system can
+/// („Reveal in Explorer“): Windows `explorer /select,`, macOS `open -R`, elsewhere the folder
+/// with `xdg-open`. Without a new dependency.
+#[tauri::command]
+#[specta::specta]
+pub fn reveal_in_explorer(path: String) -> Result<(), ErrorDto> {
+    let path = revealable(&path).map_err(internal)?;
+    #[cfg(windows)]
+    let mut command = {
+        use std::os::windows::process::CommandExt;
+        // Explorer reads `/select,` and the quoted path as one argument; a path cannot hold a quote.
+        let mut command = std::process::Command::new("explorer");
+        command.raw_arg(format!("/select,\"{}\"", path.display()));
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = std::process::Command::new("open");
+        command.arg("-R").arg(&path);
+        command
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let folder = if path.is_dir() {
+            path.clone()
+        } else {
+            path.parent()
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_else(|| path.clone())
+        };
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(folder);
+        command
+    };
+    command
+        .spawn()
+        .map(drop)
+        .map_err(|e| internal(format!("cannot reveal {}: {e}", path.display())))
+}
+
+/// `path` if it is absolute and names a file or folder that is there.
+fn revealable(path: &str) -> Result<PathBuf, String> {
+    let path = PathBuf::from(path);
+    if !path.is_absolute() {
+        return Err(format!("not an absolute path: {}", path.display()));
+    }
+    if path.to_string_lossy().contains('"') {
+        return Err(format!("not a path: {}", path.display()));
+    }
+    if !path.exists() {
+        return Err(format!("{} does not exist", path.display()));
+    }
+    Ok(path)
+}
+
+/// The version of the app, for the start and welcome windows and „About“.
+#[tauri::command]
+#[specta::specta]
+pub fn app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+/// The recent projects, newest first.
+#[tauri::command]
+#[specta::specta]
+pub fn recent_projects(shell: State<'_, Shell>) -> Vec<RecentProject> {
+    shell.user.list()
+}
+
+/// For each of `paths` whether it names the same place as `place`: which recent project a window shows.
+#[tauri::command]
+#[specta::specta]
+pub async fn same_places(place: String, paths: Vec<String>) -> Vec<bool> {
+    let compared = tauri::async_runtime::spawn_blocking(move || {
+        let place = api::paths::Located::of(Utf8Path::new(&place));
+        paths
+            .iter()
+            .map(|path| place.same_as(Utf8Path::new(path)))
+            .collect::<Vec<bool>>()
+    })
+    .await;
+    compared.unwrap_or_else(|err| {
+        tracing::warn!(%err, "cannot compare the places");
+        Vec::new()
+    })
+}
+
+/// Puts `path` on top of the recent projects and tells every window.
+pub(crate) fn remember(app: &AppHandle, path: &Utf8Path) {
+    let shell = app.state::<Shell>();
+    shell.user.add(path, path.is_dir(), now_ms());
+    recent_changed(app, &shell);
+}
+
+/// Tells every window the recent projects anew: an entry came, went or was renamed.
+pub(crate) fn recent_changed(app: &AppHandle, shell: &Shell) {
+    if let Err(err) = RecentChangedEvent(shell.user.list()).emit(app) {
+        tracing::warn!(%err, "cannot tell the windows about the recent projects");
+    }
+}
+
+/// Removes `path` from the recent projects (× in the list).
+#[tauri::command]
+#[specta::specta]
+pub fn forget_recent(app: AppHandle, shell: State<'_, Shell>, path: String) {
+    shell.user.forget(Utf8Path::new(&path));
+    recent_changed(&app, &shell);
+}
+
+/// The color theme.
+#[tauri::command]
+#[specta::specta]
+pub fn theme(shell: State<'_, Shell>) -> Theme {
+    shell.user.theme()
+}
+
+/// Sets the color theme of every window.
+#[tauri::command]
+#[specta::specta]
+pub fn set_theme(app: AppHandle, shell: State<'_, Shell>, theme: Theme) {
+    shell.user.set_theme(theme);
+    if let Err(err) = ThemeChangedEvent(theme).emit(&app) {
+        tracing::warn!(%err, "cannot tell the windows about the theme");
+    }
+}
+
+/// The answer kept with „Don't Ask Again“ for ontologies and catalogs from outside dropped on the editor; `None`
+/// asks.
+#[tauri::command]
+#[specta::specta]
+pub fn external_drop(shell: State<'_, Shell>) -> Option<ExternalDrop> {
+    shell.user.external_drop()
+}
+
+/// Keeps the answer for ontologies and catalogs from outside dropped on the editor; `None` asks again.
+#[tauri::command]
+#[specta::specta]
+pub fn set_external_drop(shell: State<'_, Shell>, answer: Option<ExternalDrop>) {
+    shell.user.set_external_drop(answer);
+}
+
+/// Shows the native open dialog modal to this window and returns the chosen file or
+/// folder, or `None` if the user cancelled. Starts in the folder chosen last, else this window's project folder,
+/// else home; keeps the folder chosen.
+#[tauri::command]
+#[specta::specta]
+pub async fn choose_project(
+    app: AppHandle,
+    window: WebviewWindow,
+    shell: State<'_, Shell>,
+    windows: State<'_, Windows>,
+) -> Result<Option<String>, ErrorDto> {
+    let candidates = [
+        shell.user.last_folder().map(Utf8PathBuf::into_std_path_buf),
+        windows
+            .folder(window.label())
+            .map(Utf8PathBuf::into_std_path_buf),
+        app.path().home_dir().ok(),
+    ];
+    let request = file_dialog::Request {
+        title: OPEN_TITLE.to_owned(),
+        folder: file_dialog::start_folder(candidates.into_iter().flatten()),
+        filters: vec![
+            file_dialog::Filter {
+                name: "Ontologies".to_owned(),
+                extensions: api::Format::extensions().map(str::to_owned).collect(),
+            },
+            file_dialog::Filter {
+                name: "All Files".to_owned(),
+                extensions: Vec::new(),
+            },
+        ],
+    };
+    let chosen = show_dialog(&app, &window, request).await?;
+    let Some(chosen) = chosen else {
+        return Ok(None);
+    };
+    let chosen = Utf8PathBuf::from_path_buf(chosen)
+        .map_err(|p| internal(format!("not a UTF-8 path: {}", p.display())))?;
+    let folder = if chosen.is_dir() {
+        Some(chosen.as_path())
+    } else {
+        chosen.parent()
+    };
+    if let Some(folder) = folder {
+        shell.user.set_last_folder(folder);
+    }
+    Ok(Some(chosen.into_string()))
+}
+
+/// Shows the native open dialog for one ontology file, for the quick fixes that ask for a path; starts in the folder
+/// chosen last, else this window's project folder, else home. `None` if the user cancelled.
+#[tauri::command]
+#[specta::specta]
+pub async fn choose_file(
+    app: AppHandle,
+    window: WebviewWindow,
+    shell: State<'_, Shell>,
+    windows: State<'_, Windows>,
+    title: String,
+) -> Result<Option<String>, ErrorDto> {
+    let candidates = [
+        shell.user.last_folder().map(Utf8PathBuf::into_std_path_buf),
+        windows
+            .folder(window.label())
+            .map(Utf8PathBuf::into_std_path_buf),
+        app.path().home_dir().ok(),
+    ];
+    let request = file_dialog::Request {
+        title,
+        folder: file_dialog::start_folder(candidates.into_iter().flatten()),
+        filters: vec![
+            file_dialog::Filter {
+                name: "Ontologies".to_owned(),
+                extensions: api::Format::extensions().map(str::to_owned).collect(),
+            },
+            file_dialog::Filter {
+                name: "All Files".to_owned(),
+                extensions: Vec::new(),
+            },
+        ],
+    };
+    let Some(chosen) = show_dialog(&app, &window, request).await? else {
+        return Ok(None);
+    };
+    let chosen = Utf8PathBuf::from_path_buf(chosen)
+        .map_err(|p| internal(format!("not a UTF-8 path: {}", p.display())))?;
+    if let Some(folder) = chosen.parent() {
+        shell.user.set_last_folder(folder);
+    }
+    Ok(Some(chosen.into_string()))
+}
+
+#[cfg(windows)]
+async fn show_dialog(
+    _app: &AppHandle,
+    window: &WebviewWindow,
+    request: file_dialog::Request,
+) -> Result<Option<PathBuf>, ErrorDto> {
+    let owner = window.hwnd().ok().map(|hwnd| hwnd.0 as isize);
+    tauri::async_runtime::spawn_blocking(move || file_dialog::choose(owner, &request))
+        .await
+        .map_err(|e| internal(e.to_string()))?
+        .map_err(|e| internal(e.to_string()))
+}
+
+/// macOS and Linux: on the main thread, which the dialog blocks in a nested loop of its own; this command waits
+/// for it off the main thread.
+#[cfg(not(windows))]
+async fn show_dialog(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    request: file_dialog::Request,
+) -> Result<Option<PathBuf>, ErrorDto> {
+    let (send, receive) = std::sync::mpsc::channel();
+    let window = window.clone();
+    app.run_on_main_thread(move || {
+        #[cfg(target_os = "linux")]
+        let chosen = window
+            .gtk_window()
+            .map_err(|e| file_dialog::Error::Native(e.to_string()))
+            .and_then(|parent| file_dialog::choose(Some(&parent), &request));
+        #[cfg(target_os = "macos")]
+        let chosen = {
+            let _ = &window;
+            file_dialog::choose(&request)
+        };
+        if send.send(chosen).is_err() {
+            tracing::warn!("nobody waits for the open dialog");
+        }
+    })
+    .map_err(|e| internal(e.to_string()))?;
+    tauri::async_runtime::spawn_blocking(move || receive.recv())
+        .await
+        .map_err(|e| internal(e.to_string()))?
+        .map_err(|e| internal(e.to_string()))?
+        .map_err(|e| internal(e.to_string()))
+}
+
+/// Opens `path` from the welcome window in a new project window; the welcome window hides
+/// when that window is ready. If a window shows the project already, that one comes to the front instead.
+#[tauri::command]
+#[specta::specta]
+pub async fn open_from_welcome(
+    app: AppHandle,
+    windows: State<'_, Windows>,
+    path: String,
+) -> Result<(), ErrorDto> {
+    let target = api::absolute_path(Utf8Path::new(&path)).unwrap_or_else(|_| path.clone().into());
+    if let Some(other) = windows.showing(&target, "") {
+        crate::bridge::focus(&app, &other);
+        if let Some(welcome) = app.get_webview_window(WELCOME)
+            && let Err(err) = welcome.hide()
+        {
+            tracing::warn!(%err, "cannot hide the welcome window");
+        }
+        return Ok(());
+    }
+    let core = new_core(&app).map_err(ErrorDto::from)?;
+    let label = windows.next_label();
+    project_window(&app, &label, core, Some(path), WindowOrigin::Welcome)
+}
+
+/// Closes this project window, whose project is closed or never opened, and shows the
+/// welcome window as `welcome` says, with `error` if the opening failed.
+#[tauri::command]
+#[specta::specta]
+pub fn close_project_window(
+    app: AppHandle,
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    welcome: WelcomeAfter,
+    error: Option<String>,
+) -> Result<(), ErrorDto> {
+    let others = windows
+        .len()
+        .saturating_sub(usize::from(windows.core(window.label()).is_some()));
+    let show = match welcome {
+        WelcomeAfter::Always => true,
+        // Nothing else to show: the welcome window rather than an app without windows.
+        WelcomeAfter::Never => others == 0,
+    };
+    if show {
+        show_welcome(&app, error);
+    }
+    window.destroy().map_err(|err| internal(err.to_string()))
+}
+
+/// „Exit“: closes every project window once every one agreed (each asks about its unsaved changes); the app ends
+/// when the last one is gone.
+#[tauri::command]
+#[specta::specta]
+pub fn exit(app: AppHandle) {
+    crate::close::exit(&app);
+}
+
+/// The app ends with the project windows closing now: their projects are the ones to open at the next start.
+pub(crate) fn exiting(app: &AppHandle) {
+    app.state::<Shell>()
+        .exiting
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::revealable;
+
+    #[test]
+    fn reveal_needs_an_existing_absolute_path() {
+        let here = std::env::current_dir().expect("current folder");
+        assert_eq!(revealable(&here.to_string_lossy()), Ok(here.clone()));
+        assert!(revealable("relative/file.ttl").is_err());
+        assert!(revealable(&here.join("no-such-file.ttl").to_string_lossy()).is_err());
+    }
+}

@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Edge case: blank nodes and lists in RDF/XML - parseType="Collection", nested anonymous
+     restrictions, a list written out with rdf:first/rdf:rest, and a shared rdf:nodeID. -->
+<rdf:RDF xmlns="http://example.org/noesis/edge-cases/rdf/blank-node-lists#"
+     xml:base="http://example.org/noesis/edge-cases/rdf/blank-node-lists"
+     xmlns:owl="http://www.w3.org/2002/07/owl#"
+     xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+     xmlns:xsd="http://www.w3.org/2001/XMLSchema#"
+     xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#">
+    <owl:Ontology rdf:about="http://example.org/noesis/edge-cases/rdf/blank-node-lists"/>
+
+    <owl:ObjectProperty rdf:about="#hasPart"/>
+    <owl:ObjectProperty rdf:about="#partOf"/>
+    <owl:ObjectProperty rdf:about="#locatedIn"/>
+    <owl:ObjectProperty rdf:about="#hasLocation">
+        <owl:propertyChainAxiom rdf:parseType="Collection">
+            <rdf:Description rdf:about="#partOf"/>
+            <rdf:Description rdf:about="#locatedIn"/>
+        </owl:propertyChainAxiom>
+    </owl:ObjectProperty>
+
+    <owl:Class rdf:about="#Device"/>
+    <owl:Class rdf:about="#Wheel"/>
+    <owl:Class rdf:about="#Axle"/>
+
+    <owl:Class rdf:about="#Vehicle">
+        <rdfs:subClassOf>
+            <owl:Restriction>
+                <owl:onProperty rdf:resource="#hasPart"/>
+                <owl:someValuesFrom>
+                    <owl:Class>
+                        <owl:intersectionOf rdf:parseType="Collection">
+                            <rdf:Description rdf:about="#Axle"/>
+                            <owl:Restriction>
+                                <owl:onProperty rdf:resource="#hasPart"/>
+                                <owl:minQualifiedCardinality rdf:datatype="http://www.w3.org/2001/XMLSchema#nonNegativeInteger">2</owl:minQualifiedCardinality>
+                                <owl:onClass rdf:resource="#Wheel"/>
+                            </owl:Restriction>
+                        </owl:intersectionOf>
+                    </owl:Class>
+                </owl:someValuesFrom>
+            </owl:Restriction>
+        </rdfs:subClassOf>
+    </owl:Class>
+
+    <!-- A list spelled out with rdf:first and rdf:rest instead of parseType="Collection". -->
+    <owl:Class rdf:about="#Part">
+        <owl:equivalentClass>
+            <owl:Class>
+                <owl:unionOf>
+                    <rdf:Description>
+                        <rdf:first rdf:resource="#Wheel"/>
+                        <rdf:rest>
+                            <rdf:Description>
+                                <rdf:first rdf:resource="#Axle"/>
+                                <rdf:rest rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#nil"/>
+                            </rdf:Description>
+                        </rdf:rest>
+                    </rdf:Description>
+                </owl:unionOf>
+            </owl:Class>
+        </owl:equivalentClass>
+    </owl:Class>
+
+    <!-- One restriction shared by two subclass axioms. -->
+    <owl:Restriction rdf:nodeID="partOfVehicle">
+        <owl:onProperty rdf:resource="#partOf"/>
+        <owl:allValuesFrom rdf:resource="#Vehicle"/>
+    </owl:Restriction>
+    <rdf:Description rdf:about="#Wheel">
+        <rdfs:subClassOf rdf:nodeID="partOfVehicle"/>
+    </rdf:Description>
+    <rdf:Description rdf:about="#Axle">
+        <rdfs:subClassOf rdf:nodeID="partOfVehicle"/>
+    </rdf:Description>
+
+    <owl:AllDisjointClasses>
+        <owl:members rdf:parseType="Collection">
+            <rdf:Description rdf:about="#Device"/>
+            <rdf:Description rdf:about="#Wheel"/>
+            <rdf:Description rdf:about="#Axle"/>
+        </owl:members>
+    </owl:AllDisjointClasses>
+</rdf:RDF>

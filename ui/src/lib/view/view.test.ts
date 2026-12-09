@@ -1,0 +1,900 @@
+import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { flushSync, tick } from "svelte";
+import { afterEach, describe, expect, it } from "vitest";
+import type { EntityView, FieldEditDto, ModelChanged, Row, TaskStatusDto } from "../api/bindings";
+import { newer } from "../api/core";
+import { entity, expr, machineView, mfgView, patchOf, row, withIds } from "../fixtures";
+import { Workspace } from "../shell/workspace.svelte";
+import { folding as freshFolding } from "./flatten";
+import ViewTab from "./ViewTab.svelte";
+import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
+
+const MACHINE = "https://w3id.org/acme/mfg#Machine";
+
+let ws: Workspace | null = null;
+const restore: (() => void)[] = [];
+
+afterEach(async () => {
+  for (const undo of restore.splice(0).reverse()) undo();
+  await cleanUp({
+    afterUnmount: () => {
+      ws?.stop();
+      ws = null;
+    },
+  });
+});
+
+function stub(target: object, name: string, descriptor: PropertyDescriptor) {
+  const old = Object.getOwnPropertyDescriptor(target, name);
+  Object.defineProperty(target, name, { configurable: true, ...descriptor });
+  restore.push(() => {
+    if (old) Object.defineProperty(target, name, old);
+    else delete (target as Record<string, unknown>)[name];
+  });
+}
+
+/** Animations on (jsdom cannot animate, so `motion()` is 0 otherwise); `reduce` as the system asks. */
+function motionOn(reduce = false) {
+  stub(Element.prototype, "animate", { value: () => ({}) });
+  stub(window, "matchMedia", { value: (query: string) => ({ matches: reduce && query.includes("reduce"), media: query }) });
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** The title button of section `id`. */
+function sectionButton(id: string): HTMLButtonElement | null {
+  return document.querySelector<HTMLButtonElement>(`[data-key="s:${id}"] .sec-t`);
+}
+
+/** Whether any item of the list is moved or cut off by a fold. */
+function folding(): boolean {
+  return [...document.querySelectorAll<HTMLElement>(".item")].some((n) => n.style.transform !== "" || n.style.clipPath !== "");
+}
+
+interface Calls {
+  names: string[];
+  edits: FieldEditDto[];
+}
+
+/** Mounts the entity tab of Machine with `answer` for the core's commands. */
+async function mountMachine(views: { current: EntityView }, extra?: (cmd: string, args: unknown) => unknown): Promise<Calls> {
+  const calls: Calls = { names: [], edits: [] };
+  mockIPC(
+    (cmd, args) => {
+      calls.names.push(cmd);
+      const fromExtra = extra?.(cmd, args);
+      if (fromExtra !== undefined) return fromExtra;
+      switch (cmd) {
+        case "view_entity":
+          return views.current;
+        case "view_entity_patch": {
+          const ids = (args as { ids: { doc: number; key: number }[] }).ids;
+          return patchOf(views.current, ids);
+        }
+        case "edit_field":
+          calls.edits.push((args as { edit: FieldEditDto }).edit);
+          return { revision: views.current.revision, label: "", effect: false, changed_docs: [], created: [] };
+        case "undo_state":
+          return { revision: views.current.revision, undo: null, redo: null, undo_len: 0, redo_len: 0 };
+        default:
+          return null;
+      }
+    },
+    { shouldMockEvents: true },
+  );
+  mockWindows("main");
+  ws = new Workspace();
+  ws.listen();
+  ws.project = { revision: 4, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
+  ws.current = 3;
+  ws.openTab({ type: "entity", iri: MACHINE });
+  const tab = ws.tab(ws.active);
+  if (!tab) throw new Error("no tab");
+  mountTest(ViewTab, { target: document.body, props: { ws, tab } });
+  await until(() => document.querySelector('[data-row="r:3:86"]') !== null);
+  return calls;
+}
+
+function changed(revision: number, replaced: { doc: number; key: number }[]): ModelChanged {
+  return {
+    revision,
+    label: "Edit",
+    changed_docs: [3],
+    changed_iris: [],
+    headers: [],
+    prefixes: [],
+    texts: [3],
+    saved: [],
+    current_ontology: false,
+    current: null,
+    documents_added: [],
+    documents_removed: [],
+    documents_moved: [],
+    undo_forgotten: [],
+    axioms: { added: [], removed: [], replaced },
+    rerender: false,
+    input: null,
+  };
+}
+
+/** The event of a file changed on disk: rows removed and added, the undo steps of the document gone. */
+function external(revision: number, removed: { doc: number; key: number }[], added: { doc: number; key: number }[]): ModelChanged {
+  return {
+    ...changed(revision, []),
+    label: "External Change",
+    undo_forgotten: [3],
+    axioms: { added, removed, replaced: [] },
+  };
+}
+
+/** `view` with row `key` of SubClass Of replaced by `next`. */
+function withRow(view: EntityView, key: number, next: Row): EntityView {
+  return withIds({
+    ...view,
+    sections: view.sections.map((s) => ({
+      ...s,
+      groups: s.groups.map((g) => ({ ...g, rows: g.rows.map((r) => (r.id.key === key ? next : r)) })),
+    })),
+  });
+}
+
+function field(key: string): HTMLElement {
+  const node = document.querySelector<HTMLElement>(`[data-row="${key}"] .axb .fb`);
+  if (!node) throw new Error(`no field in ${key}`);
+  return node;
+}
+
+function editor(): HTMLElement {
+  const node = document.querySelector<HTMLElement>('[contenteditable="plaintext-only"]');
+  if (!node) throw new Error("not editing");
+  return node;
+}
+
+function key(target: Element, name: string) {
+  target.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
+}
+
+describe("entity tab", () => {
+  it("plus_stays_when_all_declarations_are_gone", async () => {
+    const view = machineView();
+    view.sections[0].groups[0].rows = [];
+    await mountMachine({ current: withIds(view) });
+    // An empty section does not open and has no caret, but its plus is beside the title.
+    expect(document.querySelector('[data-key="s:declarations"] .sec-t .car')?.classList.contains("ghost")).toBe(true);
+    expect(document.querySelector('[data-key="s:declarations"] [aria-label="Declare in Another Ontology"]')).not.toBeNull();
+  });
+
+  it("axiom_filter_shows_a_chip_with_the_number_of_hidden_axioms", async () => {
+    const view = machineView();
+    view.sections[0].groups[0].rows = [...view.sections[0].groups[0].rows, row(138, [entity("Machine", MACHINE)], false, 0)];
+    await mountMachine({ current: withIds(view) });
+    const tab = ws?.tab(ws.active);
+    if (!ws || !tab) throw new Error("no tab");
+    expect(document.querySelector(".vtools .fchip")).toBeNull();
+    ws.tabScopes[tab.id] = { mode: "Current", chosen: [] };
+    await until(() => document.querySelector(".vtools .fchip") !== null);
+    const chip = document.querySelector(".vtools .fchip");
+    expect(chip?.textContent).toContain("Current Ontology");
+    expect(chip?.textContent).toMatch(/[1-9]\d* Hidden/);
+    // Only the tag of the current ontology is left.
+    expect([...document.querySelectorAll(".decl .ont")].map((t) => t.textContent?.trim())).toEqual(["mfg"]);
+  });
+
+  it("declarations_list_ontologies_and_plus_offers_the_others", async () => {
+    const view = machineView();
+    // A second editable ontology that does not declare Machine yet.
+    view.documents = [...view.documents, { id: 4, name: "extra", path: "/p/ontologies/extra.ttl", editable: true, dirty: false }];
+    const calls = await mountMachine({ current: withIds(view) }, (cmd) => (cmd === "declare_entity" ? { revision: 5, label: "", effect: false, changed_docs: [], created: [] } : undefined));
+    // The declarations are tags in one line, with a × for an editable ontology.
+    const tags = [...document.querySelectorAll(".decl .ont")];
+    expect(tags.map((t) => t.textContent?.trim())).toEqual(["mfg"]);
+    expect(document.querySelector(".decl")?.textContent).not.toContain("Declaration(");
+    expect(document.querySelector('.decl [aria-label="Remove Declaration from mfg"]')).not.toBeNull();
+    if (!ws?.project) throw new Error("no project");
+    const info = (id: number, name: string) => ({ id, path: `/p/${name}.ttl`, key: `${name}.ttl`, name: "", format: "Turtle", origin: { type: "Project" } as const });
+    ws.project = { ...ws.project, documents: [info(0, "bfo-2020"), info(3, "mfg"), info(4, "extra")] };
+    document.querySelector<HTMLButtonElement>('[aria-label="Declare in Another Ontology"]')?.click();
+    flushSync();
+    // All ontologies are listed; the read-only one and the one that declares it already are greyed out.
+    const listed = [...document.querySelectorAll(".menu-pop .mi")];
+    expect(listed.map((e) => e.textContent?.replace("✓", "").trim())).toEqual(["bfo-2020", "mfg", "extra"]);
+    expect(listed.map((e) => e.getAttribute("aria-disabled"))).toEqual(["true", "true", null]);
+    (listed[2] as HTMLElement).click();
+    await until(() => calls.names.includes("declare_entity"));
+  });
+
+  it("virtual_list_renders_only_visible_rows", async () => {
+    const view = machineView();
+    const rows: Row[] = Array.from({ length: 10_000 }, (_, i) =>
+      expr(row(1000 + i, [entity(`Part${i}`, `https://w3id.org/acme/mfg#Part${i}`)])),
+    );
+    view.sections[1].groups[1].rows = [...view.sections[1].groups[1].rows, ...rows];
+    await mountMachine({ current: withIds(view) });
+    const rendered = document.querySelectorAll('[data-row^="r:"]').length;
+    expect(rendered).toBeGreaterThan(10);
+    expect(rendered).toBeLessThan(200);
+  });
+
+  it("lock_of_a_web_ontology_offers_the_local_copy", async () => {
+    const view = machineView();
+    // Machine is also declared by the read-only web ontology of document 0.
+    view.sections[0].groups[0].rows = [...view.sections[0].groups[0].rows, row(138, [entity("Machine", MACHINE)], false, 0)];
+    const calls = await mountMachine({ current: withIds(view) }, (cmd) =>
+      cmd === "make_local_copy" ? { revision: 5, label: "", effect: true, changed_docs: [], created: [] } : undefined,
+    );
+    if (!ws?.project) throw new Error("no project");
+    ws.project = { ...ws.project, documents: [{ id: 0, path: "/cache/bfo.owl", key: "/cache/bfo.owl", name: "", format: "RDF/XML", origin: { type: "Web", iri: "http://e/bfo", fetched: 0 } }] };
+    flushSync();
+    await until(() => document.querySelector('[aria-label="Read-Only, Quick Fix"]') !== null);
+    document.querySelector<HTMLButtonElement>('[aria-label="Read-Only, Quick Fix"]')?.click();
+    flushSync();
+    const fix = [...document.querySelectorAll(".menu-pop .mi")].find((e) => e.textContent?.includes("Create Local Copy and Edit"));
+    expect(fix).toBeDefined();
+    (fix as HTMLElement).click();
+    await until(() => calls.names.includes("make_local_copy"));
+  });
+
+  it("row_actions_mount_only_on_pointer_or_focus", async () => {
+    await mountMachine({ current: machineView(4) });
+    const asset = () => {
+      const node = document.querySelector<HTMLElement>('[data-row="r:3:86"]');
+      if (!node) throw new Error("no row");
+      return node;
+    };
+    // Only their room is there, so that showing them does not narrow the value.
+    expect(asset().querySelector(".acts button")).toBeNull();
+    expect(asset().querySelector<HTMLElement>(".acts")?.style.width).toBe("45px");
+    asset().dispatchEvent(new Event("pointerenter"));
+    flushSync();
+    expect(asset().querySelector('[aria-label="Delete"]')).not.toBeNull();
+    asset().dispatchEvent(new Event("pointerleave"));
+    flushSync();
+    expect(asset().querySelector(".acts button")).toBeNull();
+    // Keyboard focus on the row's cell shows them too.
+    document.querySelector<HTMLElement>('[data-focus="r:3:86"]')?.focus();
+    await until(() => asset().querySelector('[aria-label="Delete"]') !== null);
+    // So does the focus inside the row, e.g. while editing.
+    document.querySelector<HTMLElement>('[data-focus="r:3:187"]')?.focus();
+    await until(() => asset().querySelector(".acts button") === null);
+    field("r:3:86").click();
+    flushSync();
+    editor().focus();
+    await until(() => asset().querySelector('[aria-label="Delete"]') !== null);
+  });
+
+  it("deleted_row_goes_at_once_and_returns_when_refused", async () => {
+    let refuse: (err: unknown) => void = () => {};
+    await mountMachine({ current: machineView(4) }, (cmd) =>
+      cmd === "execute" ? new Promise((_, reject) => (refuse = reject)) : undefined,
+    );
+    const row = () => document.querySelector<HTMLElement>('[data-row="r:3:86"]');
+    row()?.dispatchEvent(new Event("pointerenter"));
+    flushSync();
+    row()?.querySelector<HTMLButtonElement>('[aria-label="Delete"]')?.click();
+    // Gone before the core answers.
+    await until(() => row() === null);
+    refuse({ code: "Rejected", message: "Refused", rejection: null, field: null, unsaved: null });
+    await until(() => row() !== null);
+    expect(ws?.error).toBe("Refused");
+  });
+
+  it("patch_keeps_unchanged_rows_focus_and_scroll", async () => {
+    const views = { current: machineView(4) };
+    const calls = await mountMachine(views);
+    const asset = document.querySelector<HTMLElement>('[data-focus="r:3:86"]');
+    asset?.focus();
+    const viewport = document.querySelector<HTMLElement>(".viewport");
+    if (viewport) viewport.scrollTop = 7;
+    const before = calls.names.filter((c) => c === "view_entity").length;
+    // Row 187 changes elsewhere; row 86 does not.
+    views.current = withRow(machineView(5), 187, expr(row(187, [entity("Controller", "https://w3id.org/acme/mfg#Controller")])));
+    await emitCore("ModelChanged", changed(5, [{ doc: 3, key: 187 }]));
+    await until(() => (document.querySelector('[data-row="r:3:187"]')?.textContent ?? "").trim().startsWith("Controller"));
+    expect(calls.names.filter((c) => c === "view_entity").length).toBe(before);
+    expect(calls.names).toContain("view_entity_patch");
+    // The same element, still focused, same scroll position.
+    expect(document.querySelector('[data-focus="r:3:86"]')).toBe(asset);
+    expect(document.activeElement).toBe(asset);
+    expect(asset?.classList.contains("focused")).toBe(true);
+    expect(viewport?.scrollTop).toBe(7);
+  });
+
+  it("edited_row_shows_hint_on_external_change", async () => {
+    const views = { current: machineView(4) };
+    await mountMachine(views);
+    field("r:3:86").click();
+    flushSync();
+    editor().textContent = "Asset and Thing";
+    views.current = withRow(machineView(5), 86, expr(row(86, [entity("Equipment", "https://w3id.org/acme/mfg#Equipment")])));
+    await emitCore("ModelChanged", changed(5, [{ doc: 3, key: 86 }]));
+    await until(() => (document.querySelector(".edhint")?.textContent ?? "").includes("Changed elsewhere"));
+    expect(editor().textContent).toBe("Asset and Thing");
+  });
+
+  it("external_patch_keeps_unchanged_rows_focus_and_scroll", async () => {
+    const views = { current: machineView(4) };
+    const calls = await mountMachine(views);
+    const asset = document.querySelector<HTMLElement>('[data-focus="r:3:86"]');
+    asset?.focus();
+    const viewport = document.querySelector<HTMLElement>(".viewport");
+    if (viewport) viewport.scrollTop = 7;
+    const before = calls.names.filter((c) => c === "view_entity").length;
+    // On disk row 187 became row 900 (removed and added: the diff matches by structure and logical equality only).
+    const next = machineView(5);
+    views.current = withRow(next, 187, expr(row(900, [entity("Controller", "https://w3id.org/acme/mfg#Controller")])));
+    await emitCore("ModelChanged", external(5, [{ doc: 3, key: 187 }], [{ doc: 3, key: 900 }]));
+    await until(() => document.querySelector('[data-row="r:3:900"]') !== null);
+    expect(document.querySelector('[data-row="r:3:187"]')).toBeNull();
+    expect(calls.names.filter((c) => c === "view_entity").length).toBe(before);
+    expect(document.querySelector('[data-focus="r:3:86"]')).toBe(asset);
+    expect(document.activeElement).toBe(asset);
+    expect(viewport?.scrollTop).toBe(7);
+  });
+
+  it("row_being_edited_shows_hint_instead_of_new_text", async () => {
+    const views = { current: machineView(4) };
+    const calls = await mountMachine(views);
+    field("r:3:86").click();
+    flushSync();
+    editor().textContent = "Asset and Thing";
+    const before = calls.names.filter((c) => c === "view_entity" || c === "view_entity_patch").length;
+    // The row being edited changed on disk: it is removed, another one added.
+    views.current = withRow(machineView(5), 86, expr(row(901, [entity("Equipment", "https://w3id.org/acme/mfg#Equipment")])));
+    await emitCore("ModelChanged", external(5, [{ doc: 3, key: 86 }], [{ doc: 3, key: 901 }]));
+    await until(() => (document.querySelector(".edhint")?.textContent ?? "").includes("Changed on Disk"));
+    expect(editor().textContent).toBe("Asset and Thing");
+    expect(calls.names.filter((c) => c === "view_entity" || c === "view_entity_patch").length).toBe(before);
+    // Esc takes the file: the view shows what is on disk now.
+    key(editor(), "Escape");
+    await until(() => document.querySelector('[data-row="r:3:901"]') !== null);
+    expect(document.querySelector('[data-row="r:3:86"]')).toBeNull();
+  });
+
+  it("field_sends_command_only_on_enter_or_blur", async () => {
+    const calls = await mountMachine({ current: machineView(4) });
+    field("r:3:86").click();
+    flushSync();
+    const box = editor();
+    box.textContent = "Asset and Thing";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    await tick();
+    expect(calls.edits).toEqual([]);
+    key(box, "Enter");
+    await until(() => calls.edits.length === 1);
+    expect(calls.edits[0]).toEqual({
+      target: { type: "Row", id: { doc: 3, key: 86 }, path: [], subject: MACHINE },
+      value: { type: "Text", text: "Asset and Thing" },
+      expected: 4,
+    });
+    // Leaving the field sends too.
+    await until(() => document.querySelector('[contenteditable="plaintext-only"]') === null);
+    field("r:3:86").click();
+    flushSync();
+    editor().textContent = "Thing";
+    editor().dispatchEvent(new FocusEvent("blur"));
+    await until(() => calls.edits.length === 2);
+    expect(calls.edits[1].value).toEqual({ type: "Text", text: "Thing" });
+  });
+
+  it("escape_cancels_edit", async () => {
+    const calls = await mountMachine({ current: machineView(4) });
+    field("r:3:86").click();
+    flushSync();
+    editor().textContent = "Something else";
+    key(editor(), "Escape");
+    await tick();
+    expect(document.querySelector('[contenteditable="plaintext-only"]')).toBeNull();
+    expect(field("r:3:86").textContent?.trim()).toBe("Asset");
+    expect(calls.edits).toEqual([]);
+  });
+
+  it("arrows_move_between_rows_skipping_collapsed", async () => {
+    const view = machineView(4);
+    await mountMachine({ current: view });
+    const start = document.querySelector<HTMLElement>('[data-focus="d"]');
+    start?.focus();
+    const visited: string[] = [];
+    for (let i = 0; i < 10; i++) {
+      key(document.activeElement ?? document.body, "ArrowDown");
+      await tick();
+      await tick();
+      visited.push((document.activeElement as HTMLElement | null)?.dataset.focus ?? "");
+    }
+    // Over sections and groups; the usages are collapsed, their row is skipped.
+    expect(visited.slice(0, 6)).toEqual(["s:description", "g:class.equivalentTo", "g:class.subClassOf", "r:3:86", "r:3:187", "s:usages"]);
+    expect(visited).not.toContain("r:0:12");
+  });
+
+  it("view_keeps_old_content_until_new_target_loaded", async () => {
+    const ASSET = "https://w3id.org/acme/mfg#Asset";
+    const asset: EntityView = { ...machineView(4), iri: ASSET, name: "Asset", shown: { text: "Asset", source: "From the IRI Fragment", ambiguous: null }, sections: machineView(4).sections.slice(0, 1) };
+    let release = null as (() => void) | null;
+    const views = { current: machineView(4) };
+    await mountMachine(views, (cmd, args) => {
+      if (cmd !== "view_entity" || (args as { iri: string }).iri !== ASSET) return undefined;
+      return new Promise<EntityView>((resolve) => (release = () => resolve(asset)));
+    });
+    const tab = ws?.tab(ws.active);
+    if (!ws || !tab) throw new Error("no tab");
+    // The tab shows another target, as the preview tab does after a new selection.
+    tab.target = { type: "entity", iri: ASSET };
+    tab.key = `iri:${ASSET}`;
+    flushSync();
+    await until(() => release !== null);
+    // The old rows stay while the new view loads, no skeleton in between.
+    expect(document.querySelector('[data-row="r:3:86"]')).not.toBeNull();
+    expect(document.querySelector(".skeleton")).toBeNull();
+    release?.();
+    await until(() => document.querySelector('[data-row="r:3:86"]') === null);
+    expect(tab.title).toBe("Asset");
+    // Back to Machine, slower than 300 ms: then the skeleton shows until it is there.
+    release = null;
+    let back = null as (() => void) | null;
+    mockIPC(
+      (cmd, args) =>
+        cmd === "view_entity" && (args as { iri: string }).iri === MACHINE
+          ? new Promise<EntityView>((resolve) => (back = () => resolve(machineView(4))))
+          : null,
+      { shouldMockEvents: true },
+    );
+    tab.target = { type: "entity", iri: MACHINE };
+    tab.key = `iri:${MACHINE}`;
+    flushSync();
+    await until(() => back !== null);
+    expect(document.querySelector(".skeleton")).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    await until(() => document.querySelector(".skeleton") !== null);
+    back?.();
+    await until(() => document.querySelector('[data-row="r:3:86"]') !== null);
+    expect(document.querySelector(".skeleton")).toBeNull();
+  });
+
+  it("view_tools_always_shown", async () => {
+    await mountMachine({ current: machineView(4) });
+    const tab = ws?.tab(ws.active);
+    if (!ws || !tab) throw new Error("no tab");
+    const tools = () => document.querySelector('[role="toolbar"][aria-label="View Tools"]');
+    // At the very top.
+    expect(tools()?.querySelector('[aria-label="Expand All"]')).not.toBeNull();
+    // Scrolled down.
+    tab.scrollTop = 400;
+    flushSync();
+    expect(tools()).not.toBeNull();
+    // Everything collapsed, the IRI line still there: no bar floats, the toolbar stays.
+    ws.views.get(tab.id)?.foldAll(false);
+    flushSync();
+    expect(document.querySelector('[data-row="r:3:86"]')).toBeNull();
+    expect(document.querySelector(".float")).toBeNull();
+    expect(tools()).not.toBeNull();
+    // In the focus mode, beside its bar.
+    ws.focusMode = true;
+    flushSync();
+    expect(tools()).not.toBeNull();
+  });
+
+  it("view_progress_while_partial", async () => {
+    const views = { current: { ...machineView(4), partial: true } };
+    await mountMachine(views);
+    if (!ws) throw new Error("no workspace");
+    const bar = () => document.querySelector<HTMLElement>('[role="progressbar"]');
+    // Partial, but no task names the document yet: a part of the bar wanders.
+    expect(bar()?.classList.contains("indet")).toBe(true);
+    const task = (id: number, parent: number | null, docs: number[], progress: number | null): TaskStatusDto => ({
+      id,
+      parent,
+      title: parent === null ? "Map Source Texts" : "Map mfg.ttl",
+      kind: "Load",
+      priority: "Medium",
+      cancellable: false,
+      state: "Running",
+      progress,
+      step: null,
+      eta_ms: null,
+      docs,
+    });
+    // The group tells its progress, its task does not; a task of another document does not count.
+    ws.tasks = [task(1, null, [3, 7], 0.4), task(2, 1, [3], null), task(3, null, [9], 0.9)];
+    flushSync();
+    expect(bar()?.classList.contains("indet")).toBe(false);
+    expect(bar()?.getAttribute("aria-valuenow")).toBe("40");
+    // The text is there: the view loads anew, complete, and the bar goes.
+    views.current = { ...machineView(5), partial: false };
+    await emitCore("ModelChanged", { ...changed(5, []), label: "Map Source Text", rerender: true });
+    await until(() => bar() === null);
+  });
+
+  it("tab_title_and_tooltip_from_label", async () => {
+    const shown = { text: "Machine Tool", source: "From rdfs:label@en", ambiguous: null };
+    const views: { current: EntityView } = { current: { ...machineView(4), shown } };
+    await mountMachine(views);
+    const tab = ws?.tab(ws.active);
+    if (!ws || !tab) throw new Error("no tab");
+    expect(tab.title).toBe("Machine Tool");
+    // Out of sight in its bar: the bar above the content names it, the tooltip says where the name comes from.
+    ws.offBar.add(tab.id);
+    flushSync();
+    const title = document.querySelector<HTMLElement>(".float .ft");
+    expect(title?.textContent).toBe("Machine Tool");
+    expect(title?.title).toBe(`${MACHINE}\nFrom rdfs:label@en`);
+    // The label changes: the next patch brings the new title.
+    views.current = { ...machineView(5), shown: { ...shown, text: "Lathe" } };
+    await emitCore("ModelChanged", changed(5, [{ doc: 3, key: 86 }]));
+    await until(() => tab.title === "Lathe");
+    // Without a label the fragment; told apart from another entity, the shared name in the tooltip.
+    views.current = machineView(6);
+    await emitCore("ModelChanged", changed(6, [{ doc: 3, key: 86 }]));
+    await until(() => tab.title === "Machine");
+    expect(document.querySelector<HTMLElement>(".float .ft")?.title).toBe(`${MACHINE}\nFrom the IRI Fragment`);
+    views.current = { ...machineView(7), shown: { text: "mfg:Machine (Machine)", source: "From the Short Name with Prefix mfg:", ambiguous: "Machine" } };
+    await emitCore("ModelChanged", changed(7, [{ doc: 3, key: 86 }]));
+    await until(() => tab.title === "mfg:Machine (Machine)");
+    expect(document.querySelector<HTMLElement>(".float .ft")?.title).toBe(`${MACHINE}\nFrom the Short Name with Prefix mfg:\nShared Name: Machine`);
+  });
+
+  it("tab_of_entity_gone_after_undo_closes", async () => {
+    const views = { current: machineView(4) };
+    let gone = false;
+    await mountMachine(views, (cmd) => {
+      if (!gone || (cmd !== "view_entity_patch" && cmd !== "view_entity")) return undefined;
+      throw { code: "UnknownEntity", message: `no loaded document mentions <${MACHINE}>`, rejection: null, field: null, unsaved: [] };
+    });
+    const tab = ws?.tab(ws.active);
+    if (!ws || !tab) throw new Error("no tab");
+    // Undoing the axiom that brought the entity in: no document mentions it any more.
+    gone = true;
+    await emitCore("ModelChanged", { ...changed(5, []), label: "Undo", axioms: { added: [], removed: [{ doc: 3, key: 86 }], replaced: [] } });
+    await until(() => ws?.tab(tab.id) === null || ws?.tab(tab.id) === undefined);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    // Reopen Closed Tab can bring it back.
+    expect(ws.reopenable).toBe(true);
+  });
+
+  it("kap9_fold_animates_height", async () => {
+    motionOn();
+    await mountMachine({ current: machineView(4) });
+    const row = () => document.querySelector('[data-row="r:3:86"]');
+    // Shutting: the arrow turns at once, the rows shrink and go at the end.
+    sectionButton("description")?.click();
+    flushSync();
+    expect(sectionButton("description")?.querySelector(".car")?.classList.contains("rot")).toBe(false);
+    expect(row()).not.toBeNull();
+    await sleep(80);
+    expect(folding()).toBe(true);
+    await until(() => row() === null);
+    await until(() => ws?.tab(ws.active)?.folding.collapsed.has("description") === true);
+    expect(folding()).toBe(false);
+    // Opening: the rows are there at once and grow.
+    sectionButton("description")?.click();
+    await until(() => row() !== null);
+    expect(folding()).toBe(true);
+    await until(() => !folding());
+    expect(ws?.tab(ws.active)?.folding.collapsed.has("description")).toBe(false);
+  });
+
+  /** Mounts the ontology tab of mfg with `count` general class axioms. */
+  async function mountGcas(count: number) {
+    const view = mfgView();
+    view.general_class_axioms = Array.from({ length: count }, (_, i) =>
+      row(1000 + i, [entity(`A${i}`, `http://e/A${i}`), { type: "Space", text: " " }, entity(`B${i}`, `http://e/B${i}`)]),
+    );
+    view.general_class_axiom_ids = view.general_class_axioms.map((r) => r.id);
+    mockIPC((cmd) => (cmd === "view_ontology" ? view : null), { shouldMockEvents: true });
+    mockWindows("main");
+    ws = new Workspace();
+    ws.project = { revision: 4, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
+    ws.openTab({ type: "ontology", doc: 3 });
+    const tab = ws.tab(ws.active);
+    if (!tab) throw new Error("no tab");
+    mountTest(ViewTab, { target: document.body, props: { ws, tab } });
+    await until(() => sectionButton("gca") !== null);
+  }
+
+  it("shutting_part_keeps_cut_rows_out_of_the_dom", async () => {
+    motionOn();
+    await mountGcas(900);
+    const shown = document.querySelectorAll(".item").length;
+    sectionButton("gca")?.click();
+    flushSync();
+    // While it shuts (200 ms; a fixed sleep missed it on the slower CI runner).
+    await until(() => folding());
+    // The rows below the shutting part move up; those it cuts off do not come into the DOM.
+    expect(document.querySelectorAll(".item").length).toBeLessThanOrEqual(shown + 2);
+    await until(() => !folding());
+  });
+
+  it("long_list_rows_come_as_they_come_into_sight", async () => {
+    const view = mfgView();
+    const gca = (i: number) => row(1000 + i, [entity(`A${i}`, `http://e/A${i}`), { type: "Space", text: " " }, entity(`B${i}`, `http://e/B${i}`)]);
+    view.general_class_axiom_ids = Array.from({ length: 1100 }, (_, i) => ({ doc: 3, key: 1000 + i }));
+    // The core sends the order of all and the content of the first 100.
+    view.general_class_axioms = Array.from({ length: 100 }, (_, i) => gca(i));
+    const asked: number[] = [];
+    mockIPC(
+      (cmd, args) => {
+        if (cmd === "view_ontology") return view;
+        if (cmd === "view_rows") {
+          const ids = (args as { ids: { doc: number; key: number }[] }).ids;
+          asked.push(...ids.map((id) => id.key));
+          return { revision: view.revision, rows: ids.map((id) => gca(id.key - 1000)) };
+        }
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("main");
+    ws = new Workspace();
+    ws.listen();
+    ws.project = { revision: 4, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
+    ws.openTab({ type: "ontology", doc: 3 });
+    const tab = ws.tab(ws.active);
+    if (!tab) throw new Error("no tab");
+    mountTest(ViewTab, { target: document.body, props: { ws, tab } });
+    await until(() => document.querySelector('[data-row="r:3:1000"]') !== null);
+    await sleep(80);
+    expect(asked).toEqual([]);
+    // Far down: placeholders first, then their rows; only those near the viewport were asked for.
+    const viewport = document.querySelector<HTMLElement>(".viewport");
+    if (!viewport) throw new Error("no list");
+    viewport.scrollTop = 700 * 27;
+    viewport.dispatchEvent(new Event("scroll"));
+    await until(() => document.querySelector('[data-row="r:3:1690"]') !== null);
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.length).toBeLessThan(300);
+    expect(asked.every((key) => key >= 1100)).toBe(true);
+
+    // A new view (here: after the index) has the content of the first rows only again: those in sight come again.
+    view.revision = 5;
+    const before = asked.length;
+    await emitCore("ModelChanged", { ...changed(5, []), label: "Index", rerender: true });
+    await until(() => asked.length > before);
+    await until(() => document.querySelector('[data-row="r:3:1690"]') !== null);
+    expect(document.querySelector(".pend")).toBeNull();
+  });
+
+  it("entity_group_rows_come_as_they_come_into_sight", async () => {
+    // A long group of usages: the ids of all, the content of the first 100.
+    const usage = (i: number) => ({
+      ...row(2000 + i, [entity(`Part${i}`, `https://w3id.org/acme/mfg#Part${i}`), { type: "Space" as const, text: " " }, entity("Machine", MACHINE)]),
+      owners: [],
+    });
+    const view = machineView();
+    const usages = view.sections[2].groups[0];
+    usages.ids = Array.from({ length: 1100 }, (_, i) => ({ doc: 3, key: 2000 + i }));
+    usages.rows = Array.from({ length: 100 }, (_, i) => usage(i));
+    const asked: unknown[] = [];
+    await mountMachine({ current: view }, (cmd, args) => {
+      if (cmd !== "view_rows") return undefined;
+      const { view: ref, ids } = args as { view: unknown; ids: { doc: number; key: number }[] };
+      asked.push(ref, ...ids.map((id) => id.key));
+      return { revision: view.revision, rows: ids.map((id) => usage(id.key - 2000)) };
+    });
+    // Usages are folded at first.
+    sectionButton("usages")?.click();
+    await until(() => document.querySelector('[data-row="r:3:2000"]') !== null);
+    await sleep(80);
+    expect(asked).toEqual([]);
+    const viewport = document.querySelector<HTMLElement>(".viewport");
+    if (!viewport) throw new Error("no list");
+    viewport.scrollTop = 700 * 27;
+    viewport.dispatchEvent(new Event("scroll"));
+    await until(() => asked.length > 0);
+    expect(asked[0]).toEqual({ type: "Entity", iri: MACHINE });
+    const keys = asked.filter((k): k is number => typeof k === "number");
+    expect(keys.every((key) => key >= 2100)).toBe(true);
+    await until(() => keys.some((key) => document.querySelector(`[data-row="r:3:${key}"]`) !== null));
+    await until(() => document.querySelector(".pend") === null);
+  });
+
+  it("index_ready_event_refreshes_names", async () => {
+    const views = { current: machineView(4) };
+    const calls = await mountMachine(views);
+    expect(ws?.tab(ws.active)?.title).toBe("Machine");
+    // The index tells the name apart from another one.
+    views.current = { ...machineView(4), shown: { text: "mfg:Machine (Machine)", source: "From the Short Name with Prefix mfg:", ambiguous: "Machine" } };
+    const before = calls.names.length;
+    await emitCore("EntityIndexReady", { revision: 4 });
+    await until(() => ws?.tab(ws.active)?.title === "mfg:Machine (Machine)");
+    expect(calls.names.slice(before)).toEqual(["view_entity_patch"]);
+    // The rows stay as they were.
+    expect(document.querySelector('[data-row="r:3:86"]')).not.toBeNull();
+  });
+
+  it("long_part_folds_at_once", async () => {
+    motionOn();
+    await mountGcas(1500);
+    sectionButton("gca")?.click();
+    flushSync();
+    expect(folding()).toBe(false);
+    expect(ws?.tab(ws.active)?.folding.collapsed.has("gca")).toBe(true);
+    expect(document.querySelector('[data-row="r:3:1000"]')).toBeNull();
+    sectionButton("gca")?.click();
+    flushSync();
+    expect(folding()).toBe(false);
+    await until(() => document.querySelector('[data-row="r:3:1000"]') !== null);
+  });
+
+  it("kap9_fold_reversed_midway", async () => {
+    motionOn();
+    await mountMachine({ current: machineView(4) });
+    sectionButton("description")?.click();
+    await sleep(80);
+    // A click while it shuts turns it around: it opens again from where it was, the rows stay.
+    sectionButton("description")?.click();
+    flushSync();
+    expect(sectionButton("description")?.querySelector(".car")?.classList.contains("rot")).toBe(true);
+    await until(() => !folding());
+    await sleep(50);
+    expect(document.querySelector('[data-row="r:3:86"]')).not.toBeNull();
+    expect(ws?.tab(ws.active)?.folding.collapsed.has("description")).toBe(false);
+  });
+
+  it("kap9_fold_instant_with_reduced_motion", async () => {
+    motionOn(true);
+    await mountMachine({ current: machineView(4) });
+    sectionButton("description")?.click();
+    flushSync();
+    expect(document.querySelector('[data-row="r:3:86"]')).toBeNull();
+    expect(folding()).toBe(false);
+  });
+
+  it("kap9_patch_does_not_animate", async () => {
+    motionOn();
+    const views = { current: machineView(4) };
+    await mountMachine(views);
+    // The patch removes a row of Description: it goes at once.
+    views.current = withIds({
+      ...machineView(5),
+      sections: machineView(5).sections.map((s) => ({ ...s, groups: s.groups.map((g) => ({ ...g, rows: g.rows.filter((r) => r.id.key !== 86) })) })),
+    });
+    await emitCore("ModelChanged", { ...changed(5, []), axioms: { added: [], removed: [{ doc: 3, key: 86 }], replaced: [] } });
+    await until(() => document.querySelector('[data-row="r:3:86"]') === null);
+    expect(folding()).toBe(false);
+  });
+
+  it("older_answers_are_dropped", () => {
+    expect(newer(null, machineView(4))).toBe(true);
+    expect(newer(machineView(5), machineView(4))).toBe(false);
+    expect(newer(machineView(5), machineView(5))).toBe(true);
+    expect(newer(machineView(5), machineView(6))).toBe(true);
+  });
+
+  const problem = (id: string, key: number, over: object = {}) => ({
+    id,
+    rule: "owl.undeclared-entity",
+    severity: "Warning",
+    anchor: { type: "Row", axiom: { doc: 3, key }, iri: null, literal: null },
+    counted: true,
+    ...over,
+  });
+  const withProblems = (list: object[]) => (cmd: string) =>
+    cmd === "view_problems" ? { revision: 4, partial: false, problems: list } : undefined;
+
+  it("pills_sit_left_of_folding", async () => {
+    await mountMachine({ current: machineView(4) }, withProblems([problem("a", 86), problem("b", 86, { severity: "Info", counted: false })]));
+    await until(() => document.querySelector(".pp .pill.w") !== null);
+    const toolbar = document.querySelector('[role="toolbar"]');
+    const parts = [...(toolbar?.children ?? [])].map((c) => c.getAttribute("aria-label") ?? c.className);
+    expect(parts.indexOf("Problems")).toBeGreaterThanOrEqual(0);
+    expect(parts.indexOf("Problems")).toBeLessThan(parts.indexOf("Folding"));
+    // Information never counts: one warning, no info pill.
+    expect(document.querySelector(".pp .pill.w")?.textContent?.trim()).toBe("1");
+    expect(document.querySelector(".pp .pill.i")).toBeNull();
+  });
+
+  it("no_buttons_without_problems", async () => {
+    await mountMachine({ current: machineView(4) }, withProblems([]));
+    await until(() => document.querySelector('[role="toolbar"]') !== null);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // A view without problems has no pills and no previous/next buttons.
+    expect(document.querySelector(".pp")).toBeNull();
+    expect(document.querySelector('[aria-label="Next Problem"]')).toBeNull();
+  });
+
+  it("f2_does_not_edit", async () => {
+    await mountMachine({ current: machineView(4) }, withProblems([]));
+    const cell = document.querySelector<HTMLElement>('[data-focus="r:3:86"]');
+    cell?.focus();
+    cell?.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true }));
+    await tick();
+    expect(document.querySelector('[contenteditable="plaintext-only"]')).toBeNull();
+  });
+
+  it("a_problem_in_a_filtered_row_lifts_the_filter", async () => {
+    // Row 86 lies outside the import closure; the tab's filter hides it. Its problem still leads there: the filter
+    // goes.
+    const view = machineView(4);
+    const outside = withIds({
+      ...view,
+      sections: view.sections.map((s) => ({
+        ...s,
+        groups: s.groups.map((g) => ({ ...g, rows: g.rows.map((r) => (r.id.key === 86 ? { ...r, provenance: { ...r.provenance, outside: true } } : r)) })),
+      })),
+    });
+    await mountMachine({ current: outside }, withProblems([problem("a", 86)]));
+    const tab = ws!.tab(ws!.active)!;
+    ws!.tabScopes[tab.id] = { mode: "Closure", chosen: [] };
+    await until(() => document.querySelector('[data-row="r:3:86"]') === null);
+    expect(document.querySelector(".fchip")?.textContent).toContain("1 Hidden");
+    await until(() => document.querySelector(".pp .pill.w") !== null);
+    expect(ws?.stepProblem(true)).toBe(true);
+    await until(() => document.querySelector('[data-focus="r:3:86"]')?.classList.contains("focused") === true);
+    expect(ws!.axiomsScope(tab.id).mode).toBe("All");
+  });
+
+  it("f2_jumps_to_the_next_problem", async () => {
+    await mountMachine({ current: machineView(4) }, withProblems([problem("a", 86)]));
+    await until(() => document.querySelector(".pp .pill.w") !== null);
+    expect(ws?.stepProblem(true)).toBe(true);
+    await until(() => document.querySelector('[data-focus="r:3:86"]')?.classList.contains("focused") === true);
+  });
+});
+
+describe("folding from outside and across targets", () => {
+  it("folding_replaced_from_outside_folds_the_view", async () => {
+    await mountMachine({ current: machineView(4) });
+    const tab = ws?.tab(ws.active);
+    if (!tab) throw new Error("no tab");
+    tab.folding = { ...tab.folding, collapsed: new Set([...tab.folding.collapsed, "description"]) };
+    await until(() => document.querySelector('[data-row="r:3:86"]') === null);
+  });
+
+  it("a_fold_under_way_does_not_fold_the_next_target", async () => {
+    motionOn();
+    const views = { current: machineView(4) };
+    await mountMachine(views);
+    const tab = ws?.tab(ws.active);
+    if (!tab) throw new Error("no tab");
+    sectionButton("description")?.click();
+    flushSync();
+    // The tab shows Asset now, while Machine's description still shuts.
+    const asset = "http://e/Asset";
+    views.current = { ...machineView(5), iri: asset, name: "Asset", shown: { text: "Asset", source: "IRI", ambiguous: null } };
+    tab.target = { type: "entity", iri: asset };
+    tab.key = `iri:${asset}`;
+    tab.folding = freshFolding();
+    flushSync();
+    await until(() => tab.title === "Asset");
+    await sleep(400);
+    expect(tab.folding.collapsed.has("description")).toBe(false);
+  });
+});
+
+describe("answers and selection across targets", () => {
+  it("a_late_patch_error_of_the_target_before_leaves_the_tab_open", async () => {
+    let rejectOld: (reason: unknown) => void = () => {};
+    const views = { current: machineView(4) };
+    await mountMachine(views, (cmd) => (cmd === "view_entity_patch" ? new Promise((_, reject) => (rejectOld = reject)) : undefined));
+    await emitCore("ModelChanged", changed(5, [{ doc: 3, key: 86 }]));
+    await tick();
+    const tab = ws?.tab(ws.active);
+    if (!tab) throw new Error("no tab");
+    const asset = "http://e/Asset";
+    views.current = { ...machineView(6), iri: asset, name: "Asset", shown: { text: "Asset", source: "IRI", ambiguous: null } };
+    tab.target = { type: "entity", iri: asset };
+    tab.key = `iri:${asset}`;
+    flushSync();
+    await until(() => tab.title === "Asset");
+    rejectOld({ code: "UnknownEntity", message: "the entity before is gone", rejection: null, field: null, unsaved: [] });
+    await sleep(50);
+    expect(ws?.tab(tab.id)).toBeDefined();
+  });
+
+  it("another_target_starts_without_a_selection", async () => {
+    const views = { current: machineView(4) };
+    await mountMachine(views);
+    document.querySelector<HTMLElement>('[data-focus="r:3:86"]')?.click();
+    flushSync();
+    const tab = ws?.tab(ws.active);
+    if (!tab) throw new Error("no tab");
+    const asset = "http://e/Asset";
+    views.current = { ...machineView(5), iri: asset, name: "Asset", shown: { text: "Asset", source: "IRI", ambiguous: null } };
+    tab.target = { type: "entity", iri: asset };
+    tab.key = `iri:${asset}`;
+    flushSync();
+    await until(() => tab.title === "Asset");
+    // The same axiom shows in the view of Asset: it is not selected there.
+    expect(document.querySelector('[data-focus="r:3:86"]')?.getAttribute("aria-selected")).toBe("false");
+  });
+});

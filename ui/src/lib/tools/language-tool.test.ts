@@ -1,0 +1,284 @@
+import { mockIPC } from "@tauri-apps/api/mocks";
+import { flushSync, tick } from "svelte";
+import { afterEach, describe, expect, it } from "vitest";
+import type { LanguageDetails, LanguagePage } from "../api/bindings";
+import { Workspace } from "../shell/workspace.svelte";
+import LanguageTool from "./LanguageTool.svelte";
+import { ToolLayout } from "./layout.svelte";
+import { cleanUp, mountTest, until } from "../../test/helpers";
+
+
+afterEach(() => cleanUp());
+
+const LOCATION = {
+  file: "/p/inv.ofn",
+  line: 5,
+  column: 1,
+  range: null,
+  doc: 3,
+  axiom: { doc: 3, key: 7 },
+  anchor: { type: "Row" as const, axiom: { doc: 3, key: 7 }, iri: null, literal: null },
+  view: { type: "Ontology" as const, doc: 3 },
+};
+
+function details(doc: number, filtered: boolean): LanguageDetails {
+  return {
+    revision: 4,
+    pending: false,
+    doc,
+    side: "Ontology",
+    expressivity: "ALI",
+    targets: [{ text: "ALC", exceeded: true }],
+    groups: [
+      { key: { type: "Construct", letter: "I" }, title: "I · Inverse Roles", detail: "", met: null, count: filtered ? 0 : 1, total: 1 },
+      { key: { type: "Profile", profile: "DL" }, title: "OWL 2 DL", detail: "Met", met: true, count: 0, total: 0 },
+      { key: { type: "Profile", profile: "EL" }, title: "OWL 2 EL", detail: "Not Met", met: false, count: filtered ? 0 : 2, total: 2 },
+    ],
+    filtered,
+  };
+}
+
+const PAGE: LanguagePage = {
+  revision: 4,
+  total: 2,
+  items: [
+    { message: [{ type: "Text", value: "Uses an inverse property" }], row: null, location: LOCATION, category: "Inverse Property" },
+    { message: [{ type: "Text", value: "Is an axiom the profile does not allow" }], row: null, location: LOCATION, category: "Axiom Kind" },
+  ],
+};
+
+function mountTool(ui: Partial<Workspace["languageUi"]> = {}): { ws: Workspace; asked: { doc: unknown; filter: unknown }[]; paged: { n: number } } {
+  const asked: { doc: unknown; filter: unknown }[] = [];
+  const paged = { n: 0 };
+  mockIPC((cmd, args) => {
+    const a = args as Record<string, unknown>;
+    if (cmd === "language_details") {
+      asked.push({ doc: a.doc, filter: a.filter });
+      return details(a.doc as number, (a.filter as { views: unknown[] | null }).views !== null);
+    }
+    if (cmd === "language_page") {
+      paged.n++;
+      return PAGE;
+    }
+    return null;
+  });
+  const ws = new Workspace();
+  ws.project = { revision: 4, root: "/p", documents: [], current: 5, name: "p", has_settings: true };
+  ws.current = 5;
+  ws.languageUi = { ...ws.languageUi, ...ui };
+  mountTest(LanguageTool, { target: document.body, props: { ws, layout: new ToolLayout() } });
+  flushSync();
+  return { ws, asked, paged };
+}
+
+const q = (selector: string) => document.querySelector<HTMLElement>(`[data-tool="language"] ${selector}`);
+const qa = (selector: string) => [...document.querySelectorAll<HTMLElement>(`[data-tool="language"] ${selector}`)];
+const tabs = () => qa('[role="tab"]').map((e) => e.dataset.tab);
+
+describe("language tool window", () => {
+  it("content_without_a_click_the_current_ontology", async () => {
+    // No click in the metrics: the window shows the current ontology at once, not a hint.
+    const { asked } = mountTool();
+    await until(() => tabs().length === 3);
+    expect(asked[0].doc).toBe(5);
+    expect(tabs()).toEqual(["name", "DL", "EL"]);
+    expect(q(".empty")).toBeNull();
+  });
+
+  it("tabs_for_the_name_and_each_profile", async () => {
+    const { ws } = mountTool({ doc: 3 });
+    await until(() => tabs().length === 3);
+    // The name: its constructs, the letter in calligraphy.
+    expect(q('[role="tab"][aria-selected="true"]')?.dataset.tab).toBe("name");
+    expect(q('[data-tab="name"] .dl')?.textContent).toBe("𝒜ℒℐ");
+    await until(() => qa(".grp").length === 1);
+    expect(q(".grp .gl")?.textContent).toBe("ℐ");
+    expect(q(".grp .gt")?.textContent).toBe("Inverse Roles");
+    // A met profile says so, an unmet one counts its violations and lists them.
+    expect(q('[data-tab="DL"] .met')).not.toBeNull();
+    expect(q('[data-tab="EL"] .vc')?.textContent).toBe("2");
+    q('[data-tab="DL"]')?.click();
+    await until(() => q(".empty.ok") !== null);
+    expect(q(".empty.ok")?.textContent).toContain("Met: No Violations");
+    q('[data-tab="EL"]')?.click();
+    await until(() => qa(".it > .msg").length === 2);
+    expect(ws.languageUi.tab).toBe("EL");
+    // The targets of the side beside the tabs.
+    expect(q(".targets .tag")?.textContent).toBe("ALC");
+    // One line each, its kind small and grey at the end, as in the Problems window.
+    expect(qa(".it .rule").map((e) => e.textContent)).toEqual(["Inverse Property", "Axiom Kind"]);
+    // Tabs as the editor's: the active one framed.
+    expect(q('[data-tab="EL"]')?.closest(".tab")?.classList.contains("on")).toBe(true);
+    // The title stands left of the tabs: the first tab is not cut off at the edge as in the editor.
+    expect(qa(".tab.first")).toHaveLength(0);
+  });
+
+  it("a_click_in_the_metrics_opens_the_tab_of_the_profile", async () => {
+    const { ws } = mountTool();
+    await until(() => tabs().length === 3);
+    ws.explainLanguage(3, "Ontology", "EL");
+    await until(() => qa(".it > .msg").length === 2);
+    expect(q('[role="tab"][aria-selected="true"]')?.dataset.tab).toBe("EL");
+  });
+
+  it("double_click_opens_the_axiom", async () => {
+    const { ws } = mountTool({ doc: 3, tab: "EL" });
+    let revealed: unknown = null;
+    ws.revealProblem = (where) => {
+      revealed = where;
+    };
+    await until(() => qa(".it > .msg").length === 2);
+    qa(".it")[0]?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    expect(revealed).toMatchObject({ view: { type: "Ontology", doc: 3 } });
+  });
+
+  it("filters_are_chips_and_the_side_a_switch", async () => {
+    const { ws, asked } = mountTool({ doc: 3 });
+    await until(() => tabs().length === 3);
+    // The ontology is a chip; the side a switch of the editor tabs' kind.
+    expect(qa(".fchip .fl").map((e) => e.textContent)).toEqual([ws.ontologyName(3)]);
+    expect(q('[aria-label="Ontology or Imports Closure"] [aria-pressed="true"]')?.getAttribute("aria-label")).toBe("Ontology");
+    q('[aria-label="Imports Closure"]')?.click();
+    flushSync();
+    expect(ws.languageUi.side).toBe("Closure");
+    // Filtering by the foreground tabs is a filter like the others: a chip with what it leaves.
+    q('[aria-label="Automatically Filter by the Foreground Tabs"]')?.click();
+    await until(() => qa(".fchip .fl").some((e) => e.textContent === "Foreground Tabs"));
+    // A toggle, and it looks pressed.
+    expect(q('[aria-label="Automatically Filter by the Foreground Tabs"]')?.classList.contains("on")).toBe(true);
+    expect(q('[aria-label="Automatically Filter by the Foreground Tabs"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(asked.at(-1)?.filter).toMatchObject({ views: [] });
+    expect(qa(".fchip").find((e) => e.textContent?.includes("Foreground Tabs"))?.textContent).toContain("0 of 1");
+    expect(q(".hint")).toBeNull();
+  });
+});
+
+describe("language tool window, follow-up", () => {
+  it("search_field_asks_the_core", async () => {
+    const { asked } = mountTool({ doc: 3, tab: "EL" });
+    await until(() => qa(".it > .msg").length === 2);
+    document.querySelector<HTMLElement>('[data-tool="language"]')?.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true }));
+    await until(() => q('input[aria-label="Filter Language"]') !== null);
+    const input = q('input[aria-label="Filter Language"]') as HTMLInputElement;
+    input.value = "inverse";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await until(() => (asked.at(-1)?.filter as { text: string | null }).text === "inverse");
+  });
+
+  it("same_answer_keeps_the_items", async () => {
+    // This mock returns identical details after a revision change; cached pages remain.
+    const { ws, paged, asked } = mountTool({ doc: 3, tab: "EL" });
+    await until(() => qa(".it > .msg").length === 2);
+    const before = paged.n;
+    const loads = asked.length;
+    ws.revision++;
+    await until(() => asked.length > loads);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(paged.n).toBe(before);
+    expect(qa(".it[aria-busy]").length).toBe(0);
+  });
+});
+
+describe("keys of the language tree", () => {
+  it("left_in_an_entry_selects_its_group", async () => {
+    mountTool({ doc: 3 });
+    await until(() => qa(".grp").length === 1);
+    const list = q(".tree")!;
+    const press = (key: string) => list.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+    press("Home");
+    await tick();
+    press("ArrowRight");
+    await until(() => qa(".it > .msg").length > 0);
+    press("ArrowDown");
+    await tick();
+    expect(q(".it.sel")).not.toBeNull();
+    press("ArrowLeft");
+    await tick();
+    expect(q(".grp.sel")).not.toBeNull();
+    expect(q(".it.sel")).toBeNull();
+  });
+});
+
+describe("keys between the filter and the list of the language window", () => {
+  it("arrow_down_and_escape_in_the_filter_go_to_the_list", async () => {
+    mountTool({ tab: "EL" });
+    await until(() => document.querySelector('[data-tool="language"] .tree') !== null);
+    const list = document.querySelector<HTMLElement>('[data-tool="language"] .tree');
+    if (!list) throw new Error("no list");
+    list.dispatchEvent(new KeyboardEvent("keydown", { key: "f", code: "KeyF", ctrlKey: true, bubbles: true }));
+    await until(() => document.activeElement?.tagName === "INPUT");
+    const input = document.activeElement as HTMLInputElement;
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(document.activeElement).toBe(list);
+    input.focus();
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await tick();
+    expect(document.activeElement).toBe(list);
+  });
+});
+
+describe("pages of the language window as the model changes", () => {
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((done) => (resolve = done));
+    return { promise, resolve };
+  }
+
+  const item = (text: string, line = 5) => ({
+    message: [{ type: "Text" as const, value: text }],
+    row: null,
+    location: { ...LOCATION, line },
+    category: "Axiom Kind",
+  });
+
+  /** The EL tab of a document with one violation; `core` says what the core answers now. */
+  function mountLanguage(core: { revision: number; page: () => unknown }) {
+    mockIPC((cmd, args) => {
+      const a = args as Record<string, unknown>;
+      if (cmd === "language_details") return { ...details(a.doc as number, false), revision: core.revision, groups: [{ key: { type: "Profile", profile: "EL" }, title: "OWL 2 EL", detail: "Not Met", met: false, count: 1, total: 1 }] };
+      if (cmd === "language_page") return core.page();
+      return null;
+    });
+    const ws = new Workspace();
+    ws.project = { revision: 4, root: "/p", documents: [], current: 5, name: "p", has_settings: true };
+    ws.current = 5;
+    ws.languageUi = { ...ws.languageUi, tab: "EL" };
+    mountTest(LanguageTool, { target: document.body, props: { ws, layout: new ToolLayout() } });
+    flushSync();
+    return ws;
+  }
+
+  const shown = () => qa(".it > .msg").map((m) => m.textContent);
+
+  it("another_violation_with_the_same_count_shows_once_its_page_comes", async () => {
+    const later = deferred<unknown>();
+    const core = { revision: 4, page: (): unknown => ({ revision: 4, total: 1, items: [item("old axiom")] }) };
+    const ws = mountLanguage(core);
+    await until(() => shown().includes("old axiom"));
+    core.revision = 5;
+    core.page = () => later.promise;
+    ws.revision++;
+    await new Promise((r) => setTimeout(r, 100));
+    // The row stays until the new page is there.
+    expect(shown()).toEqual(["old axiom"]);
+    later.resolve({ revision: 5, total: 1, items: [item("new axiom")] });
+    await until(() => shown().includes("new axiom"));
+  });
+
+  it("opening_an_item_whose_place_went_says_so", async () => {
+    const later = deferred<unknown>();
+    const core = { revision: 4, page: (): unknown => ({ revision: 4, total: 1, items: [item("here", 5)] }) };
+    const ws = mountLanguage(core);
+    await until(() => shown().includes("here"));
+    core.revision = 5;
+    core.page = () => later.promise;
+    ws.revision++;
+    await new Promise((r) => setTimeout(r, 100));
+    q(".it")?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await tick();
+    expect(ws.tabs.length).toBe(0);
+    later.resolve({ revision: 5, total: 1, items: [item("elsewhere", 9)] });
+    await until(() => ws.notice?.text === "Item No Longer Exists");
+    expect(ws.tabs.length).toBe(0);
+  });
+});

@@ -1,0 +1,30 @@
+[package]
+name = "cli"
+description = "Headless command-line tools: validate, format, diff and run reasoners."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "noesis"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+api.workspace = true
+camino.workspace = true
+clap.workspace = true
+mimalloc.workspace = true
+
+[dev-dependencies]
+camino.workspace = true
+insta.workspace = true
+# Fills the web cache for the tests of web imports (dev only; the layering rules exempt dev dependencies).
+resolver.workspace = true
+tempfile.workspace = true
+testkit.workspace = true

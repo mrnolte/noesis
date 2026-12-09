@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="573" height="745" viewBox="0 0 573 745" role="img" aria-labelledby="title desc" shape-rendering="geometricPrecision">
+  <title id="title">Noesis logo</title>
+  <desc id="desc">Angular cream N over overlapping pink and orange-gold geometric panels.</desc>
+  <defs>
+    <linearGradient id="pink" gradientUnits="userSpaceOnUse" x1="410" y1="38" x2="62.2" y2="637.6">
+      <stop offset="0" stop-color="#dc0d49"/>
+      <stop offset="0.0625" stop-color="#dc104f"/>
+      <stop offset="0.125" stop-color="#dd1458"/>
+      <stop offset="0.1875" stop-color="#df1961"/>
+      <stop offset="0.25" stop-color="#e01d69"/>
+      <stop offset="0.3125" stop-color="#e12171"/>
+      <stop offset="0.375" stop-color="#e22579"/>
+      <stop offset="0.4375" stop-color="#e32982"/>
+      <stop offset="0.5" stop-color="#e52d8a"/>
+      <stop offset="0.5625" stop-color="#e63193"/>
+      <stop offset="0.625" stop-color="#e7359c"/>
+      <stop offset="0.6875" stop-color="#e83aa5"/>
+      <stop offset="0.75" stop-color="#e93eae"/>
+      <stop offset="0.8125" stop-color="#eb43b7"/>
+      <stop offset="0.875" stop-color="#ec47c0"/>
+      <stop offset="0.9375" stop-color="#ed4bc9"/>
+      <stop offset="1" stop-color="#ed50d2"/>
+    </linearGradient>
+    <linearGradient id="gold" gradientUnits="userSpaceOnUse" x1="540" y1="122" x2="126" y2="691">
+      <stop offset="0" stop-color="#c3601c"/>
+      <stop offset="1" stop-color="#e0bd5f"/>
+    </linearGradient>
+  </defs>
+
+  <path fill="url(#pink)" d="
+    M 445.7 0
+    L 563.1 110.4
+    L 569.7 112.5
+    C 572.7 114.5 573 118.5 572.5 123
+    L 563.7 711
+    C 563.5 717 561 719 555 720
+    L 124.5 744
+    C 123 744 121.6 742.4 120.2 741.2
+    L 0.2 629.2
+    L 5.4 31.9
+    C 5.5 25.8 9 24.1 15.6 23.4
+    L 437.3 0
+    Z"/>
+
+  <path fill="url(#gold)" stroke="url(#gold)" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" d="
+    M 438 116.1
+    L 562.9 110.4
+    C 569 110.2 572.3 113.1 571.7 120.2
+    L 563.7 711.1
+    C 563.6 716.2 560.2 718.6 554.4 719.3
+    L 124.4 744
+    L 125.1 611.9
+    L 131 611
+    L 259.7 603.5
+    L 262.3 454
+    C 262.4 442.7 265.5 439.9 268.1 443
+    L 419.6 606
+    C 424 612.4 427.4 606.4 427.9 595.9
+    L 438.8 123.1
+    Z"/>
+
+  <path fill="#f4f1de" stroke="#f4f1de" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" d="
+    M 139 144
+    L 302.6 331.1
+    C 305.2 334.2 306.3 335.6 309 335
+    C 312.7 335.2 314.5 331.5 314.6 328
+    L 319.3 141
+    C 319.5 134 319.2 130 327.5 129.5
+    L 439.2 123.7
+    L 428 585
+    C 427.5 607 424.5 613 418.8 605.9
+    L 268.5 443.1
+    C 263.8 438.2 263 443.4 262.7 450
+    L 259.8 603.3
+    L 130 611
+    Z"/>
+</svg>

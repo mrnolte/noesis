@@ -1,0 +1,128 @@
+// What a window has of the project it shows: one object from opening to closing. Closing or replacing the project
+// ends it and the window starts a new one, so nothing of the old project stays behind by being forgotten in a reset.
+// Work that was under way when it ended still finishes into the ended session, which nobody shows; what would reach
+// out of it (questions, messages, commands to the core) asks `alive` first.
+
+import type { TreeSnapshot } from "../tools/tree.svelte";
+import { SvelteMap } from "svelte/reactivity";
+import type { AxiomIdDto, Diagnostic, DocRef, ProjectInfo, UndoStateDto } from "../api/bindings";
+import { Requests } from "../async/requests";
+import { clearAnswers } from "../popup/answers";
+import { forgetLinks } from "../popup/links";
+import { DialogRequests } from "./dialogs.svelte";
+import type { Reveal } from "../problems/navigate";
+import { TextBuffers } from "../text/textbuffers.svelte";
+import { MissingDeclarations } from "./declarations.svelte";
+import { AxiomKeys } from "./persist.svelte";
+import { ScopeFilters } from "./scopes.svelte";
+import { ValueTypesCache } from "../view/context";
+import { EditorGroups } from "./groups.svelte";
+import { Saving } from "./saving.svelte";
+import type { ClosedTab, Selection, Tab, ViewHandle, Workspace } from "./workspace.svelte";
+import type { InputQueue } from "../source/input";
+
+/** What the session needs of a source editor's input. */
+export type SourceInput = Pick<InputQueue, "doc" | "settle" | "end" | "holdsUntaken" | "hasPending" | "inputMark" | "drained">;
+
+export class ProjectSession {
+  /** Whether the window still shows this session; an ended one takes no part any more. */
+  alive = true;
+  readonly dialogs = new DialogRequests();
+  /** Resolves when the session ends: what waits for an answer about the project stops waiting. */
+  readonly ended: Promise<void>;
+  private finish: () => void = () => {};
+  project: ProjectInfo | null = $state(null);
+  tabs: Tab[] = $state([]);
+  /** The editor groups and their tabs in order; `tabs` holds the tabs themselves. */
+  readonly editors = new EditorGroups();
+  current: number | null = $state(null);
+  /** Documents by id, from views (names for tags and tabs). */
+  documents: Map<number, DocRef> = $state(new Map());
+  /** The names the core gave the documents, before two with the same name are told apart. */
+  readonly rawNames = new Map<number, string>();
+  undoState: UndoStateDto | null = $state(null);
+  /** The value types of the documents, for the fields of the views. */
+  readonly valueTypes = new ValueTypesCache();
+  /** The documents whose undo steps the last change on disk took; the status bar shows it. */
+  undoForgotten: number[] = $state([]);
+  /** Documents with unsaved changes whose files changed on disk; the core kept them, `saving` asks. */
+  externallyChanged: number[] = $state([]);
+  /** The tabs closed in this window, the last one last. */
+  closed: ClosedTab[] = $state([]);
+  /** What was selected last in Entities or Project. */
+  selection: Selection | null = $state(null);
+  /** The file selections asked for; only the latest one of the session selects. */
+  readonly selecting = new Requests();
+  readonly sourceNavigation = new Requests();
+  /** What the focus mode shows: a tab outside the groups, whose target follows each choice; `null` with nothing. */
+  focusTab: Tab | null = $state(null);
+  /** What the focus mode showed before, the latest last, and what it showed after going back (Go Back / Go Forward). */
+  focusBack: Selection[] = $state([]);
+  focusForward: Selection[] = $state([]);
+  /** The rows of axioms each view tab would move (its selection, else its focused row), by tab id: for
+   *  „Refactor ▸ Move Axioms to Ontology…“. */
+  readonly movable = new SvelteMap<string, () => AxiomIdDto[]>();
+  /** The diagnostics of the last rejected command: their places are marked until the model changes or Esc. */
+  rejected: Diagnostic[] = $state([]);
+  /** A place of a problem to show in its tab once the tab has its view: scroll to it, pin the popup. */
+  pendingReveal: Reveal | null = $state(null);
+  readonly filters = new ScopeFilters();
+  /** The stable keys of the axioms of the kept UI state. */
+  readonly axiomKeys = new AxiomKeys();
+  /** The widths of table columns the user dragged, by table kind and column. */
+  columns: Record<string, number> = $state({});
+  /** The trees of the tool windows, kept while one is rebuilt (another mode) and for the saved state. */
+  trees: Record<string, TreeSnapshot> = {};
+  /** How far each tab bar is scrolled, by group id (not reactive). */
+  tabScroll: Record<string, number> = {};
+  /** The editor tabs, by tab id (not reactive). */
+  readonly views = new Map<string, ViewHandle>();
+  /** The input of the source editors not yet answered, also of editors gone meanwhile; saving sends it first, and it
+   *  ends with the session (not reactive). */
+  readonly inputs = new Set<SourceInput>();
+  /** The source editors, by tab id (not reactive). */
+  readonly sources = new Map<string, import("@codemirror/view").EditorView>();
+  /** The input of each source editor, by tab id (not reactive). */
+  readonly sourceInputs = new Map<string, SourceInput>();
+  /** Saving and its questions. */
+  readonly saving: Saving;
+  /** The question whether to add declarations a change needs. */
+  readonly declarations: MissingDeclarations;
+  /** The texts of the text tabs. */
+  readonly texts: TextBuffers;
+
+  constructor(ws: Workspace) {
+    this.ended = new Promise((resolve) => (this.finish = resolve));
+    this.saving = new Saving(ws, this);
+    this.declarations = new MissingDeclarations((err) => {
+      if (this.alive) ws.report(err);
+    });
+    this.texts = new TextBuffers({
+      notify: (notice) => {
+        if (this.alive) ws.notify(notice);
+      },
+      report: (err) => {
+        if (this.alive) ws.report(err);
+      },
+      askConflict: (path) => this.saving.show({ type: "textConflict", path }),
+      changed: () => ws.textsChanged(),
+    });
+  }
+
+  /** The project leaves the window: questions, texts and timers of it go. */
+  end() {
+    this.alive = false;
+    this.dialogs.end();
+    this.selecting.end();
+    this.sourceNavigation.end();
+    for (const input of this.inputs) input.end();
+    this.inputs.clear();
+    this.sourceInputs.clear();
+    clearAnswers();
+    forgetLinks();
+    this.finish();
+    this.saving.reset();
+    this.declarations.reset();
+    this.texts.reset();
+  }
+}

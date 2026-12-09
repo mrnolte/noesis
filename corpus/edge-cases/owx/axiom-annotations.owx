@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Edge case: axiom annotations in OWL/XML, including nested annotations and an annotated
+     general class axiom. -->
+<Ontology xmlns="http://www.w3.org/2002/07/owl#"
+     xml:base="http://example.org/noesis/edge-cases/owx/axiom-annotations"
+     xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+     xmlns:xsd="http://www.w3.org/2001/XMLSchema#"
+     xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
+     ontologyIRI="http://example.org/noesis/edge-cases/owx/axiom-annotations">
+    <Prefix name="" IRI="http://example.org/noesis/edge-cases/owx/axiom-annotations#"/>
+    <Prefix name="dcterms" IRI="http://purl.org/dc/terms/"/>
+    <Prefix name="rdfs" IRI="http://www.w3.org/2000/01/rdf-schema#"/>
+    <Prefix name="xsd" IRI="http://www.w3.org/2001/XMLSchema#"/>
+    <Declaration>
+        <Class abbreviatedIRI=":Asset"/>
+    </Declaration>
+    <Declaration>
+        <Class abbreviatedIRI=":Machine"/>
+    </Declaration>
+    <Declaration>
+        <Class abbreviatedIRI=":Sensor"/>
+    </Declaration>
+    <Declaration>
+        <Class abbreviatedIRI=":MonitoredAsset"/>
+    </Declaration>
+    <Declaration>
+        <ObjectProperty abbreviatedIRI=":hasPart"/>
+    </Declaration>
+    <Declaration>
+        <AnnotationProperty abbreviatedIRI="dcterms:created"/>
+    </Declaration>
+    <SubClassOf>
+        <Annotation>
+            <Annotation>
+                <AnnotationProperty abbreviatedIRI="dcterms:created"/>
+                <Literal datatypeIRI="http://www.w3.org/2001/XMLSchema#date">2025-06-12</Literal>
+            </Annotation>
+            <AnnotationProperty abbreviatedIRI="rdfs:comment"/>
+            <Literal xml:lang="en">Every machine is an asset.</Literal>
+        </Annotation>
+        <Class abbreviatedIRI=":Machine"/>
+        <Class abbreviatedIRI=":Asset"/>
+    </SubClassOf>
+    <SubClassOf>
+        <Annotation>
+            <AnnotationProperty abbreviatedIRI="rdfs:comment"/>
+            <Literal xml:lang="en">General class axiom with an annotation.</Literal>
+        </Annotation>
+        <ObjectIntersectionOf>
+            <Class abbreviatedIRI=":Asset"/>
+            <ObjectSomeValuesFrom>
+                <ObjectProperty abbreviatedIRI=":hasPart"/>
+                <Class abbreviatedIRI=":Sensor"/>
+            </ObjectSomeValuesFrom>
+        </ObjectIntersectionOf>
+        <Class abbreviatedIRI=":MonitoredAsset"/>
+    </SubClassOf>
+    <AnnotationAssertion>
+        <Annotation>
+            <AnnotationProperty abbreviatedIRI="rdfs:comment"/>
+            <Literal xml:lang="en">Preferred term.</Literal>
+        </Annotation>
+        <AnnotationProperty abbreviatedIRI="rdfs:label"/>
+        <AbbreviatedIRI>:Machine</AbbreviatedIRI>
+        <Literal xml:lang="en">machine</Literal>
+    </AnnotationAssertion>
+</Ontology>

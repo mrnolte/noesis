@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Edge case: XML comments in RDF/XML and a DOCTYPE with entity declarations, the way Protégé used to
+     write RDF/XML; entities appear in attribute values. -->
+<!DOCTYPE rdf:RDF [
+    <!ENTITY owl "http://www.w3.org/2002/07/owl#" >
+    <!ENTITY rdfs "http://www.w3.org/2000/01/rdf-schema#" >
+    <!ENTITY ex "http://example.org/noesis/edge-cases/rdf/comments#" >
+]>
+<rdf:RDF xmlns="http://example.org/noesis/edge-cases/rdf/comments#"
+     xml:base="http://example.org/noesis/edge-cases/rdf/comments"
+     xmlns:owl="http://www.w3.org/2002/07/owl#"
+     xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+     xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#">
+    <owl:Ontology rdf:about="http://example.org/noesis/edge-cases/rdf/comments">
+        <!-- inside the ontology header -->
+        <rdfs:comment xml:lang="en">A # and a &lt;!-- inside a literal are not comments.</rdfs:comment>
+    </owl:Ontology>
+
+    <!--
+    ///////////////////////////////////////////////////////////////////////////////////////
+    //
+    // Classes
+    //
+    ///////////////////////////////////////////////////////////////////////////////////////
+     -->
+
+    <!-- http://example.org/noesis/edge-cases/rdf/comments#A -->
+
+    <owl:Class rdf:about="&ex;A">
+        <rdfs:subClassOf rdf:resource="&ex;B"/><!-- after a property element -->
+    </owl:Class>
+
+    <!-- http://example.org/noesis/edge-cases/rdf/comments#B -->
+
+    <owl:Class rdf:about="&ex;B"/>
+</rdf:RDF>
+<!-- after the root element -->

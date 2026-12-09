@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Edge case (expect: parse-error): mismatched end tag makes the XML ill-formed. -->
+<rdf:RDF xmlns:owl="http://www.w3.org/2002/07/owl#"
+     xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+     xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#">
+    <owl:Ontology rdf:about="http://example.org/noesis/edge-cases/rdf/broken"/>
+    <owl:Class rdf:about="http://example.org/noesis/edge-cases/rdf/broken#Intact"/>
+    <owl:Class rdf:about="http://example.org/noesis/edge-cases/rdf/broken#Mismatched">
+        <rdfs:subClassOf rdf:resource="http://example.org/noesis/edge-cases/rdf/broken#Intact"/>
+    </owl:ObjectProperty>
+</rdf:RDF>

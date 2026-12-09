@@ -1,0 +1,5 @@
+# Accepted starting point for the typing comparison. A newer green descendant takes precedence.
+fc46cfaf2323fa626e6a80cf70b049f63488fdec
+
+# Manchester parses a changed segment afresh so it gets the same tree as a fresh read.
+# This is the first branch revision with that parser behavior. Earlier typing times used incremental reuse.

@@ -1,0 +1,364 @@
+import { describe, expect, it, vi } from "vitest";
+import { PAGE, TreeModel, type TreeSource } from "./tree.svelte";
+
+/** The id under which a test hierarchy names its own top level. */
+const TOP = "\u0001";
+
+/** A hierarchy by id: A has B and C, L has C (two parents), X and Y are a cycle, N has many children. */
+const KIDS: Record<string, string[]> = {
+  top: ["A", "L", "N", "X"],
+  A: ["B", "C"],
+  L: ["C"],
+  X: ["Y"],
+  Y: ["X"],
+  N: Array.from({ length: 450 }, (_, i) => `n${String(i).padStart(3, "0")}`),
+};
+
+/** The tree of `kids`; its top level is `kids[TOP]`, else `top` alone. */
+function source(kids: Record<string, string[]> = KIDS): TreeSource<string> & { calls: string[] } {
+  const calls: string[] = [];
+  const top = kids[TOP] ?? ["top"];
+  return {
+    calls,
+    children: async (node, offset, limit) => {
+      if (node !== null) calls.push(`${node}@${offset}`);
+      const all = node === null ? top : (kids[node] ?? []);
+      return { nodes: all.slice(offset, offset + limit), total: all.length };
+    },
+    id: (node) => node,
+    expandable: (node) => (kids[node] ?? []).length > 0,
+    filter: async (text, limit) => {
+      const all = Object.values(kids)
+        .flat()
+        .filter((id, i, list) => list.indexOf(id) === i && id.toLowerCase().includes(text.toLowerCase()));
+      return { nodes: all.slice(0, limit), total: all.length };
+    },
+  };
+}
+
+function labels(tree: TreeModel<string>): string[] {
+  return tree.rows.map((r) => `${"  ".repeat(r.depth)}${r.node ?? "…"}`);
+}
+
+async function open(tree: TreeModel<string>, ...path: string[]) {
+  let parent: string | null = null;
+  for (const id of path) {
+    const key: string = parent === null ? id : `${parent}\u0000${id}`;
+    const row = tree.rows.find((r) => r.key === key);
+    if (!row) throw new Error(`no row ${key}`);
+    await tree.expand(row);
+    parent = key;
+  }
+}
+
+describe("tool window tree", () => {
+  it("expand_loads_children_once", async () => {
+    const src = source();
+    const tree = new TreeModel(src);
+    await tree.load();
+    await open(tree, "top", "A");
+    expect(labels(tree)).toEqual(["top", "  A", "    B", "    C", "  L", "  N", "  X"]);
+    tree.collapse(tree.rows[1].key);
+    await open(tree, "top", "A");
+    expect(src.calls).toEqual(["top@0", "A@0"]);
+  });
+
+  it("class_with_two_parents_shows_under_both", async () => {
+    const tree = new TreeModel(source());
+    await tree.load();
+    await open(tree, "top", "A");
+    await open(tree, "top", "L");
+    const c = tree.rows.filter((r) => r.node === "C");
+    expect(c.map((r) => r.parent)).toEqual(["top\u0000A", "top\u0000L"]);
+    expect(new Set(c.map((r) => r.key)).size).toBe(2);
+  });
+
+  it("large_level_loads_by_page", async () => {
+    const src = source();
+    const tree = new TreeModel(src);
+    await tree.load();
+    await open(tree, "top", "N");
+    const level = tree.rows.filter((r) => r.parent === "top\u0000N");
+    expect(level).toHaveLength(450);
+    expect(level.filter((r) => r.node === null)).toHaveLength(450 - PAGE);
+    // Scrolling to the end fills the skeletons of the last page only.
+    const end = tree.rows.findIndex((r) => r.node === "X");
+    await tree.fill(end - 5, end);
+    expect(src.calls).toEqual(["top@0", "N@0", `N@${2 * PAGE}`]);
+    expect(tree.rows[end - 1].node).toBe("n449");
+    expect(tree.rows.filter((r) => r.parent === "top\u0000N" && r.node === null)).toHaveLength(PAGE);
+  });
+
+  it("cycle_expands_each_node_once", async () => {
+    const tree = new TreeModel(source());
+    await tree.load();
+    await open(tree, "top");
+    await tree.expandAll("top\u0000X");
+    // X opens, Y below it opens, the X below Y is the same node and stays closed.
+    expect(labels(tree).slice(-3)).toEqual(["  X", "    Y", "      X"]);
+    expect(tree.rows[tree.rows.length - 1].open).toBe(false);
+  });
+
+  it("reload_keeps_open_nodes", async () => {
+    const kids = { ...KIDS, A: ["B", "C"] };
+    const tree = new TreeModel(source(kids));
+    await tree.load();
+    await open(tree, "top", "A");
+    kids.A = ["B", "C", "D"];
+    await tree.refresh();
+    expect(labels(tree).slice(0, 5)).toEqual(["top", "  A", "    B", "    C", "    D"]);
+  });
+
+  it("filter_shows_flat_matches", async () => {
+    const tree = new TreeModel(source());
+    await tree.load();
+    await tree.filter("n44");
+    expect(tree.filtered?.total).toBe(10);
+    expect(tree.rows.every((r) => r.depth === 0 && !r.expandable)).toBe(true);
+    expect(tree.rows[0].node).toBe("n440");
+    await tree.filter("");
+    expect(labels(tree)).toEqual(["top"]);
+  });
+
+  it("older_filter_answer_is_dropped", async () => {
+    const src = source();
+    let release: () => void = () => {};
+    const slow = new Promise<void>((resolve) => (release = resolve));
+    const filter = vi.fn(async (text: string, limit: number) => {
+      if (text === "slow") await slow;
+      return { nodes: [text], total: 1 } satisfies { nodes: string[]; total: number };
+      void limit;
+    });
+    const tree = new TreeModel({ ...src, filter });
+    const first = tree.filter("slow");
+    await tree.filter("fast");
+    release();
+    await first;
+    expect(tree.filtered?.text).toBe("fast");
+  });
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+/** A source whose answers for `node` come from `answer`, the others from `KIDS`. */
+function answering(node: string, answer: (offset: number) => Promise<{ nodes: string[]; total: number }>): TreeSource<string> {
+  const plain = source();
+  return { ...plain, children: (n, offset, limit) => (n === node ? answer(offset) : plain.children(n, offset, limit)) };
+}
+
+describe("pages that come late or not at all", () => {
+  it("a_page_that_could_not_load_loads_again_when_its_row_opens_again", async () => {
+    let calls = 0;
+    const tree = new TreeModel(
+      answering("A", async () => {
+        calls++;
+        if (calls === 1) throw new Error("temporary");
+        return { nodes: ["B"], total: 1 };
+      }),
+    );
+    await tree.load();
+    await open(tree, "top");
+    const a = tree.rows.find((r) => r.node === "A");
+    if (!a) throw new Error("no A");
+    await tree.expand(a);
+    expect(tree.rows.some((r) => r.parent === "top\u0000A" && r.failed)).toBe(true);
+    tree.collapse(a.key);
+    await open(tree, "top", "A");
+    expect(calls).toBe(2);
+    expect(labels(tree)).toContain("    B");
+  });
+
+  it("a_page_that_could_not_load_offers_to_try_again", async () => {
+    let calls = 0;
+    const tree = new TreeModel(
+      answering("A", async () => {
+        calls++;
+        if (calls === 1) throw new Error("temporary");
+        return { nodes: ["B"], total: 1 };
+      }),
+    );
+    await tree.load();
+    await open(tree, "top");
+    await tree.expand(tree.rows[1]).catch(() => {});
+    const failed = tree.rows.find((r) => r.failed);
+    if (!failed) throw new Error("no failed row");
+    // Scrolling over it does not ask again by itself.
+    await tree.fill(0, tree.rows.length);
+    expect(calls).toBe(1);
+    await tree.retry(failed);
+    expect(labels(tree)).toContain("    B");
+  });
+
+  it("an_older_page_answer_does_not_undo_a_refresh", async () => {
+    const old = deferred<{ nodes: string[]; total: number }>();
+    let calls = 0;
+    const tree = new TreeModel(answering("A", () => (++calls === 1 ? old.promise : Promise.resolve({ nodes: ["new"], total: 1 }))));
+    await tree.load();
+    await open(tree, "top");
+    const opening = tree.expand(tree.rows[1]);
+    await tree.refresh();
+    expect(labels(tree)).toContain("    new");
+    old.resolve({ nodes: ["old"], total: 1 });
+    await opening;
+    expect(labels(tree)).toContain("    new");
+    expect(labels(tree)).not.toContain("    old");
+  });
+
+  it("the_newer_refresh_of_a_level_wins_whichever_answers_first", async () => {
+    const old = deferred<{ nodes: string[]; total: number }>();
+    let calls = 0;
+    const tree = new TreeModel(
+      answering("A", () => {
+        calls++;
+        if (calls === 2) return old.promise;
+        return Promise.resolve({ nodes: [calls === 1 ? "initial" : "new"], total: 1 });
+      }),
+    );
+    await tree.load();
+    await open(tree, "top", "A");
+    const first = tree.refreshLevels((n) => n === "A");
+    await tree.refreshLevels((n) => n === "A");
+    expect(labels(tree)).toContain("    new");
+    old.resolve({ nodes: ["old"], total: 1 });
+    await first;
+    expect(labels(tree)).toContain("    new");
+    expect(labels(tree)).not.toContain("    old");
+  });
+
+  it("a_top_level_longer_than_a_page_loads_by_page", async () => {
+    const many = Array.from({ length: PAGE + 50 }, (_, i) => `t${String(i).padStart(3, "0")}`);
+    const tree = new TreeModel(source({ ...KIDS, [TOP]: many }));
+    await tree.load();
+    expect(tree.rows).toHaveLength(PAGE + 50);
+    expect(tree.rows[PAGE].node).toBeNull();
+    await tree.fill(PAGE, PAGE + 1);
+    expect(tree.rows[PAGE + 49].node).toBe(many[PAGE + 49]);
+  });
+});
+
+describe("a page that cannot load stops nothing else", () => {
+  it("restoring_goes_on_past_a_page_that_could_not_load", async () => {
+    const plain = new TreeModel(source());
+    await plain.load();
+    await open(plain, "top", "A");
+    await open(plain, "top", "L");
+    plain.press("top\u0000L\u0000C", { ctrl: false, shift: false });
+    const kept = plain.snapshot();
+    const rebuilt = new TreeModel(
+      answering("A", async () => {
+        throw new Error("gone");
+      }),
+    );
+    await rebuilt.load();
+    await rebuilt.restore(kept.open, kept.selected, kept.selection, kept.places);
+    expect(rebuilt.isOpen("top\u0000L")).toBe(true);
+    expect(rebuilt.selected).toBe("top\u0000L\u0000C");
+  });
+
+  it("a_refresh_keeps_the_rest_when_one_level_cannot_load", async () => {
+    let failing = false;
+    const tree = new TreeModel(
+      answering("A", async () => {
+        if (failing) throw new Error("gone");
+        return { nodes: ["B"], total: 1 };
+      }),
+    );
+    await tree.load();
+    await open(tree, "top", "A");
+    await open(tree, "top", "L");
+    failing = true;
+    await tree.refresh();
+    expect(tree.rows.some((r) => r.parent === "top\u0000A" && r.failed)).toBe(true);
+    expect(labels(tree)).toContain("    C");
+  });
+
+  it("revealing_waits_for_a_page_still_coming", async () => {
+    const late = deferred<{ nodes: string[]; total: number }>();
+    const tree = new TreeModel(answering("A", () => late.promise));
+    await tree.load();
+    await open(tree, "top");
+    const opening = tree.expand(tree.rows[1]);
+    const revealing = tree.revealPlaces(["top", "A", "B"], [0, 0, 0]);
+    late.resolve({ nodes: ["B", "C"], total: 2 });
+    await opening;
+    expect(await revealing).toBe("top\u0000A\u0000B");
+  });
+});
+
+describe("rows on later pages", () => {
+  it("a_rebuilt_tree_opens_and_selects_rows_on_later_pages_again", async () => {
+    const src = source();
+    const tree = new TreeModel(src);
+    await tree.load();
+    await open(tree, "top", "N");
+    await tree.fill(0, tree.rows.length);
+    const late = "top\u0000N\u0000n420";
+    tree.press(late, { ctrl: false, shift: false });
+    const kept = tree.snapshot();
+    const rebuilt = new TreeModel(src);
+    await rebuilt.load();
+    await rebuilt.restore(kept.open, kept.selected, kept.selection, kept.places);
+    expect(rebuilt.selected).toBe(late);
+    expect(rebuilt.selectedRows().map((r) => r.node)).toEqual(["n420"]);
+  });
+
+  it("revealing_a_row_on_a_later_page_loads_its_page", async () => {
+    const tree = new TreeModel(source());
+    await tree.load();
+    expect(await tree.revealPlaces(["top", "N", "n420"], [0, 2, 420])).toBe("top\u0000N\u0000n420");
+    expect(tree.selectedRows().map((r) => r.node)).toEqual(["n420"]);
+  });
+
+  it("expand_all_opens_rows_on_later_pages", async () => {
+    const kids = { top: ["N"], N: Array.from({ length: PAGE + 5 }, (_, i) => `n${i}`), [`n${PAGE + 2}`]: ["deep"] };
+    const tree = new TreeModel(source(kids));
+    await tree.load();
+    await tree.expandAll("top");
+    expect(labels(tree)).toContain("      deep");
+  });
+});
+
+describe("selection of rows that show", () => {
+  it("rows_folded_away_leave_the_selection_and_the_focus_goes_up", async () => {
+    const tree = new TreeModel(source());
+    await tree.load();
+    await open(tree, "top", "A");
+    tree.press("top\u0000A\u0000B", { ctrl: false, shift: false });
+    tree.press("top\u0000L", { ctrl: true, shift: false });
+    tree.selected = "top\u0000A\u0000B";
+    tree.collapse("top\u0000A");
+    expect(tree.selection.keys).toEqual(["top\u0000L"]);
+    expect(tree.selected).toBe("top\u0000A");
+    await open(tree, "top", "A");
+    expect(tree.selection.has("top\u0000A\u0000B")).toBe(false);
+  });
+
+  it("a_selected_match_stays_selected_when_the_matches_change_order", async () => {
+    let matches = ["A", "B"];
+    const tree = new TreeModel({ ...source(), filter: async () => ({ nodes: matches, total: matches.length }) });
+    await tree.load();
+    await tree.filter("term");
+    tree.press(tree.rows[0].key, { ctrl: false, shift: false });
+    matches = ["B", "A"];
+    await tree.filter("term");
+    expect(tree.selectedRows().map((r) => r.node)).toEqual(["A"]);
+  });
+
+  it("revealing_clears_the_filter_in_the_way", async () => {
+    const tree = new TreeModel(source());
+    await tree.load();
+    await tree.filter("n00");
+    expect(tree.filtered).not.toBeNull();
+    await tree.revealPlaces(["top", "A", "B"], [0, 0, 0]);
+    expect(tree.filtered).toBeNull();
+    expect(tree.selected).toBe("top\u0000A\u0000B");
+  });
+});

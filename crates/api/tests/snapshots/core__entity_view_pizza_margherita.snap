@@ -1,0 +1,1096 @@
+---
+source: crates/api/tests/core.rs
+expression: json(&view)
+---
+{
+  "documents": [
+    {
+      "dirty": false,
+      "editable": true,
+      "id": 0,
+      "name": "pizza",
+      "path": "<corpus>/pizza/pizza.ttl"
+    }
+  ],
+  "editable": true,
+  "imported_from": null,
+  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#Margherita",
+  "kinds": [
+    "Class"
+  ],
+  "name": "pizza:Margherita",
+  "partial": false,
+  "revision": 3,
+  "sections": [
+    {
+      "groups": [
+        {
+          "add": null,
+          "id": "declarations",
+          "ids": [
+            {
+              "doc": 0,
+              "key": "[key]"
+            }
+          ],
+          "rows": [
+            {
+              "annotation": null,
+              "annotations": [],
+              "fields": [],
+              "id": {
+                "doc": 0,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 0,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "text": "Declaration",
+                  "type": "Keyword"
+                },
+                {
+                  "text": "(",
+                  "type": "Punct"
+                },
+                {
+                  "text": "Class",
+                  "type": "Keyword"
+                },
+                {
+                  "text": "(",
+                  "type": "Punct"
+                },
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#Margherita",
+                  "kind": "Class",
+                  "text": "pizza:Margherita",
+                  "type": "Entity"
+                },
+                {
+                  "text": ")",
+                  "type": "Punct"
+                },
+                {
+                  "text": ")",
+                  "type": "Punct"
+                }
+              ]
+            }
+          ],
+          "title": "Declarations"
+        }
+      ],
+      "id": "declarations",
+      "title": "Declarations"
+    },
+    {
+      "groups": [
+        {
+          "add": "Annotation",
+          "id": "annotations",
+          "ids": [
+            {
+              "doc": 0,
+              "key": "[key]"
+            },
+            {
+              "doc": 0,
+              "key": "[key]"
+            },
+            {
+              "doc": 0,
+              "key": "[key]"
+            },
+            {
+              "doc": 0,
+              "key": "[key]"
+            },
+            {
+              "doc": 0,
+              "key": "[key]"
+            }
+          ],
+          "rows": [
+            {
+              "annotation": {
+                "property": {
+                  "iri": "http://www.w3.org/2000/01/rdf-schema#label",
+                  "kind": "AnnotationProperty",
+                  "text": "rdfs:label",
+                  "type": "Entity"
+                },
+                "value": {
+                  "display": {
+                    "blocks": [
+                      {
+                        "gap": 0,
+                        "runs": [
+                          {
+                            "bold": false,
+                            "italic": false,
+                            "text": "Margherita",
+                            "type": "Text"
+                          }
+                        ],
+                        "type": "Paragraph"
+                      }
+                    ],
+                    "markdown": false
+                  },
+                  "text": "Margherita",
+                  "type_label": "@en",
+                  "value_type": {
+                    "tag": "en",
+                    "type": "Language"
+                  }
+                }
+              },
+              "annotations": [],
+              "fields": [
+                {
+                  "kind": "Annotation",
+                  "text": "Margherita"
+                }
+              ],
+              "id": {
+                "doc": 0,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 0,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "http://www.w3.org/2000/01/rdf-schema#label",
+                  "kind": "AnnotationProperty",
+                  "text": "rdfs:label",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "datatype": null,
+                  "lang": "en",
+                  "text": "\"Margherita\"@en",
+                  "type": "Literal",
+                  "value": "Margherita"
+                }
+              ]
+            },
+            {
+              "annotation": {
+                "property": {
+                  "iri": "http://www.w3.org/2000/01/rdf-schema#label",
+                  "kind": "AnnotationProperty",
+                  "text": "rdfs:label",
+                  "type": "Entity"
+                },
+                "value": {
+                  "display": {
+                    "blocks": [
+                      {
+                        "gap": 0,
+                        "runs": [
+                          {
+                            "bold": false,
+                            "italic": false,
+                            "text": "Margherita",
+                            "type": "Text"
+                          }
+                        ],
+                        "type": "Paragraph"
+                      }
+                    ],
+                    "markdown": false
+                  },
+                  "text": "Margherita",
+                  "type_label": "@pt",
+                  "value_type": {
+                    "tag": "pt",
+                    "type": "Language"
+                  }
+                }
+              },
+              "annotations": [],
+              "fields": [
+                {
+                  "kind": "Annotation",
+                  "text": "Margherita"
+                }
+              ],
+              "id": {
+                "doc": 0,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 0,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "http://www.w3.org/2000/01/rdf-schema#label",
+                  "kind": "AnnotationProperty",
+                  "text": "rdfs:label",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "datatype": null,
+                  "lang": "pt",
+                  "text": "\"Margherita\"@pt",
+                  "type": "Literal",
+                  "value": "Margherita"
+                }
+              ]
+            },
+            {
+              "annotation": {
+                "property": {
+                  "iri": "http://www.w3.org/2004/02/skos/core#altLabel",
+                  "kind": "AnnotationProperty",
+                  "text": "skos:altLabel",
+                  "type": "Entity"
+                },
+                "value": {
+                  "display": {
+                    "blocks": [
+                      {
+                        "gap": 0,
+                        "runs": [
+                          {
+                            "bold": false,
+                            "italic": false,
+                            "text": "Margherita Pizza",
+                            "type": "Text"
+                          }
+                        ],
+                        "type": "Paragraph"
+                      }
+                    ],
+                    "markdown": false
+                  },
+                  "text": "Margherita Pizza",
+                  "type_label": "@en",
+                  "value_type": {
+                    "tag": "en",
+                    "type": "Language"
+                  }
+                }
+              },
+              "annotations": [],
+              "fields": [
+                {
+                  "kind": "Annotation",
+                  "text": "Margherita Pizza"
+                }
+              ],
+              "id": {
+                "doc": 0,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 0,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "http://www.w3.org/2004/02/skos/core#altLabel",
+                  "kind": "AnnotationProperty",
+                  "text": "skos:altLabel",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "datatype": null,
+                  "lang": "en",
+                  "text": "\"Margherita Pizza\"@en",
+                  "type": "Literal",
+                  "value": "Margherita Pizza"
+                }
+              ]
+            },
+            {
+              "annotation": {
+                "property": {
+                  "iri": "http://www.w3.org/2004/02/skos/core#altLabel",
+                  "kind": "AnnotationProperty",
+                  "text": "skos:altLabel",
+                  "type": "Entity"
+                },
+                "value": {
+                  "display": {
+                    "blocks": [
+                      {
+                        "gap": 0,
+                        "runs": [
+                          {
+                            "bold": false,
+                            "italic": false,
+                            "text": "Margherita",
+                            "type": "Text"
+                          }
+                        ],
+                        "type": "Paragraph"
+                      }
+                    ],
+                    "markdown": false
+                  },
+                  "text": "Margherita",
+                  "type_label": "@en",
+                  "value_type": {
+                    "tag": "en",
+                    "type": "Language"
+                  }
+                }
+              },
+              "annotations": [],
+              "fields": [
+                {
+                  "kind": "Annotation",
+                  "text": "Margherita"
+                }
+              ],
+              "id": {
+                "doc": 0,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 0,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "http://www.w3.org/2004/02/skos/core#altLabel",
+                  "kind": "AnnotationProperty",
+                  "text": "skos:altLabel",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "datatype": null,
+                  "lang": "en",
+                  "text": "\"Margherita\"@en",
+                  "type": "Literal",
+                  "value": "Margherita"
+                }
+              ]
+            },
+            {
+              "annotation": {
+                "property": {
+                  "iri": "http://www.w3.org/2004/02/skos/core#prefLabel",
+                  "kind": "AnnotationProperty",
+                  "text": "skos:prefLabel",
+                  "type": "Entity"
+                },
+                "value": {
+                  "display": {
+                    "blocks": [
+                      {
+                        "gap": 0,
+                        "runs": [
+                          {
+                            "bold": false,
+                            "italic": false,
+                            "text": "Margherita",
+                            "type": "Text"
+                          }
+                        ],
+                        "type": "Paragraph"
+                      }
+                    ],
+                    "markdown": false
+                  },
+                  "text": "Margherita",
+                  "type_label": "@en",
+                  "value_type": {
+                    "tag": "en",
+                    "type": "Language"
+                  }
+                }
+              },
+              "annotations": [],
+              "fields": [
+                {
+                  "kind": "Annotation",
+                  "text": "Margherita"
+                }
+              ],
+              "id": {
+                "doc": 0,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 0,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "http://www.w3.org/2004/02/skos/core#prefLabel",
+                  "kind": "AnnotationProperty",
+                  "text": "skos:prefLabel",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "datatype": null,
+                  "lang": "en",
+                  "text": "\"Margherita\"@en",
+                  "type": "Literal",
+                  "value": "Margherita"
+                }
+              ]
+            }
+          ],
+          "title": "Annotations"
+        }
+      ],
+      "id": "annotations",
+      "title": "Annotations"
+    },
+    {
+      "groups": [
+        {
+          "add": "Expression",
+          "id": "class.equivalentTo",
+          "ids": [],
+          "rows": [],
+          "title": "Equivalent To"
+        },
+        {
+          "add": "Expression",
+          "id": "class.subClassOf",
+          "ids": [
+            {
+              "doc": 0,
+              "key": "[key]"
+            },
+            {
+              "doc": 0,
+              "key": "[key]"
+            },
+            {
+              "doc": 0,
+              "key": "[key]"
+            },
+            {
+              "doc": 0,
+              "key": "[key]"
+            }
+          ],
+          "rows": [
+            {
+              "annotation": null,
+              "annotations": [],
+              "fields": [
+                {
+                  "kind": "Expression",
+                  "text": "pizza:NamedPizza"
+                }
+              ],
+              "id": {
+                "doc": 0,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 0,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#NamedPizza",
+                  "kind": "Class",
+                  "text": "pizza:NamedPizza",
+                  "type": "Entity"
+                }
+              ]
+            },
+            {
+              "annotation": null,
+              "annotations": [],
+              "fields": [
+                {
+                  "kind": "Expression",
+                  "text": "pizza:hasTopping only (pizza:MozzarellaTopping or pizza:TomatoTopping)"
+                }
+              ],
+              "id": {
+                "doc": 0,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 0,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#hasTopping",
+                  "kind": "ObjectProperty",
+                  "text": "pizza:hasTopping",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "only",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "(",
+                  "type": "Punct"
+                },
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#MozzarellaTopping",
+                  "kind": "Class",
+                  "text": "pizza:MozzarellaTopping",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "or",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#TomatoTopping",
+                  "kind": "Class",
+                  "text": "pizza:TomatoTopping",
+                  "type": "Entity"
+                },
+                {
+                  "text": ")",
+                  "type": "Punct"
+                }
+              ]
+            },
+            {
+              "annotation": null,
+              "annotations": [],
+              "fields": [
+                {
+                  "kind": "Expression",
+                  "text": "pizza:hasTopping some pizza:MozzarellaTopping"
+                }
+              ],
+              "id": {
+                "doc": 0,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 0,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#hasTopping",
+                  "kind": "ObjectProperty",
+                  "text": "pizza:hasTopping",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "some",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#MozzarellaTopping",
+                  "kind": "Class",
+                  "text": "pizza:MozzarellaTopping",
+                  "type": "Entity"
+                }
+              ]
+            },
+            {
+              "annotation": null,
+              "annotations": [],
+              "fields": [
+                {
+                  "kind": "Expression",
+                  "text": "pizza:hasTopping some pizza:TomatoTopping"
+                }
+              ],
+              "id": {
+                "doc": 0,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 0,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#hasTopping",
+                  "kind": "ObjectProperty",
+                  "text": "pizza:hasTopping",
+                  "type": "Entity"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "text": "some",
+                  "type": "Keyword"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#TomatoTopping",
+                  "kind": "Class",
+                  "text": "pizza:TomatoTopping",
+                  "type": "Entity"
+                }
+              ]
+            }
+          ],
+          "title": "SubClass Of"
+        },
+        {
+          "add": null,
+          "id": "class.generalClassAxioms",
+          "ids": [],
+          "rows": [],
+          "title": "General Class Axioms"
+        },
+        {
+          "add": "Expression",
+          "id": "class.hasKey",
+          "ids": [],
+          "rows": [],
+          "title": "Has Key"
+        },
+        {
+          "add": "Expression",
+          "id": "class.disjointWith",
+          "ids": [
+            {
+              "doc": 0,
+              "key": "[key]"
+            }
+          ],
+          "rows": [
+            {
+              "annotation": null,
+              "annotations": [],
+              "fields": [],
+              "id": {
+                "doc": 0,
+                "key": "[key]"
+              },
+              "owners": [],
+              "provenance": {
+                "doc": 0,
+                "editable": true,
+                "inferred": false,
+                "outside": false
+              },
+              "stale": null,
+              "tokens": [
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#American",
+                  "kind": "Class",
+                  "text": "pizza:American",
+                  "type": "Entity"
+                },
+                {
+                  "text": ",",
+                  "type": "Punct"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#AmericanHot",
+                  "kind": "Class",
+                  "text": "pizza:AmericanHot",
+                  "type": "Entity"
+                },
+                {
+                  "text": ",",
+                  "type": "Punct"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#Cajun",
+                  "kind": "Class",
+                  "text": "pizza:Cajun",
+                  "type": "Entity"
+                },
+                {
+                  "text": ",",
+                  "type": "Punct"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#Capricciosa",
+                  "kind": "Class",
+                  "text": "pizza:Capricciosa",
+                  "type": "Entity"
+                },
+                {
+                  "text": ",",
+                  "type": "Punct"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#Caprina",
+                  "kind": "Class",
+                  "text": "pizza:Caprina",
+                  "type": "Entity"
+                },
+                {
+                  "text": ",",
+                  "type": "Punct"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#Fiorentina",
+                  "kind": "Class",
+                  "text": "pizza:Fiorentina",
+                  "type": "Entity"
+                },
+                {
+                  "text": ",",
+                  "type": "Punct"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#FourSeasons",
+                  "kind": "Class",
+                  "text": "pizza:FourSeasons",
+                  "type": "Entity"
+                },
+                {
+                  "text": ",",
+                  "type": "Punct"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#FruttiDiMare",
+                  "kind": "Class",
+                  "text": "pizza:FruttiDiMare",
+                  "type": "Entity"
+                },
+                {
+                  "text": ",",
+                  "type": "Punct"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#Giardiniera",
+                  "kind": "Class",
+                  "text": "pizza:Giardiniera",
+                  "type": "Entity"
+                },
+                {
+                  "text": ",",
+                  "type": "Punct"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#LaReine",
+                  "kind": "Class",
+                  "text": "pizza:LaReine",
+                  "type": "Entity"
+                },
+                {
+                  "text": ",",
+                  "type": "Punct"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#Mushroom",
+                  "kind": "Class",
+                  "text": "pizza:Mushroom",
+                  "type": "Entity"
+                },
+                {
+                  "text": ",",
+                  "type": "Punct"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#Napoletana",
+                  "kind": "Class",
+                  "text": "pizza:Napoletana",
+                  "type": "Entity"
+                },
+                {
+                  "text": ",",
+                  "type": "Punct"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#Parmense",
+                  "kind": "Class",
+                  "text": "pizza:Parmense",
+                  "type": "Entity"
+                },
+                {
+                  "text": ",",
+                  "type": "Punct"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#PolloAdAstra",
+                  "kind": "Class",
+                  "text": "pizza:PolloAdAstra",
+                  "type": "Entity"
+                },
+                {
+                  "text": ",",
+                  "type": "Punct"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#PrinceCarlo",
+                  "kind": "Class",
+                  "text": "pizza:PrinceCarlo",
+                  "type": "Entity"
+                },
+                {
+                  "text": ",",
+                  "type": "Punct"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#QuattroFormaggi",
+                  "kind": "Class",
+                  "text": "pizza:QuattroFormaggi",
+                  "type": "Entity"
+                },
+                {
+                  "text": ",",
+                  "type": "Punct"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#Rosa",
+                  "kind": "Class",
+                  "text": "pizza:Rosa",
+                  "type": "Entity"
+                },
+                {
+                  "text": ",",
+                  "type": "Punct"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#Siciliana",
+                  "kind": "Class",
+                  "text": "pizza:Siciliana",
+                  "type": "Entity"
+                },
+                {
+                  "text": ",",
+                  "type": "Punct"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#SloppyGiuseppe",
+                  "kind": "Class",
+                  "text": "pizza:SloppyGiuseppe",
+                  "type": "Entity"
+                },
+                {
+                  "text": ",",
+                  "type": "Punct"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#Soho",
+                  "kind": "Class",
+                  "text": "pizza:Soho",
+                  "type": "Entity"
+                },
+                {
+                  "text": ",",
+                  "type": "Punct"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#UnclosedPizza",
+                  "kind": "Class",
+                  "text": "pizza:UnclosedPizza",
+                  "type": "Entity"
+                },
+                {
+                  "text": ",",
+                  "type": "Punct"
+                },
+                {
+                  "text": " ",
+                  "type": "Space"
+                },
+                {
+                  "iri": "http://www.co-ode.org/ontologies/pizza/pizza.owl#Veneziana",
+                  "kind": "Class",
+                  "text": "pizza:Veneziana",
+                  "type": "Entity"
+                }
+              ]
+            }
+          ],
+          "title": "Disjoint With"
+        }
+      ],
+      "id": "description",
+      "title": "Description"
+    },
+    {
+      "groups": [
+        {
+          "add": null,
+          "id": "usages",
+          "ids": [],
+          "rows": [],
+          "title": "Usages"
+        }
+      ],
+      "id": "usages",
+      "title": "Usages"
+    }
+  ],
+  "shown": {
+    "ambiguous": null,
+    "source": "From rdfs:label@en",
+    "text": "Margherita"
+  }
+}

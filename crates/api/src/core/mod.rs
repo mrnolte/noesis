@@ -1,0 +1,613 @@
+//! A shared handle to the task manager and writer thread. Transactions, undo and redo go to the writer over a
+//! channel; readers take the latest snapshot. Subscribers get [`Event`]s. The app wraps it in
+//! Tauri commands; the CLI keeps the
+//! synchronous [`Project`](crate::Project).
+//!
+//! Opening returns once the project is usable; the source texts are mapped afterwards as tasks.
+//! Commands wait for the documents they change, and views that read a pending document are partial.
+//!
+//! Closing removes a project's documents in a new revision; revisions keep rising
+//! and document ids are never issued again, so answers about a closed project are older than any about the next one.
+//! Closing returns at once; tasks of the old project that do not stop at once end in the background, and
+//! their results are dropped.
+//!
+//! The watcher hands bundles of changed paths to
+//! [`Core::reload`], which reads them on tasks and has the writer apply them as one external change.
+//!
+//! [`Core::save`] prepares and writes each document on a task and has the
+//! writer record the new file state; [`Core::merge_external`] merges files changed on disk into documents with
+//! unsaved changes. The core saves by itself as [`AutoSave`] says.
+
+use std::collections::{BTreeSet, HashMap};
+use std::fs;
+use std::sync::Weak;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use camino::{Utf8Path, Utf8PathBuf};
+use commands::merge::{External, MergeRejection, Merged};
+use commands::save::{SaveJob, SaveOptions};
+use commands::{
+    Applied, ChangeSet, Coalesce, Command, ExternalApplied, ExternalChange, ExternalRejection,
+    PlannedInput, Rejection, Snapshots, Transaction, UndoState, Unsaved, Writer,
+};
+use model::{AxiomId, ContentHash, DocId, Document, FileState, ParsedOntology, Revision};
+use serde::Serialize;
+use specta::Type;
+use syntax::{SourceText, Sources};
+use tasks::{Task, TaskCtx, TaskError, TaskId, TaskKind, TaskManager};
+
+use crate::keys::{self, KeyCache};
+#[cfg(any(test, feature = "test-hooks"))]
+use crate::mapping::MappingHold;
+use crate::mapping::{Deliver, MapSource, Mapping};
+use crate::task_docs::TaskDocs;
+
+use crate::diagnostic::Diagnostic;
+use crate::diagnostic::view::{
+    DiagnosticIndex, ProblemFilter, ProblemGroupKey, ProblemMark, ProblemPage, ProblemSummary,
+    StripeMark, ViewProblems,
+};
+use crate::dto::{
+    AppliedDto, AxiomIdDto, DocIdDto, RevisionDto, TaskStatusDto, TransactionDto, UndoStateDto,
+};
+use crate::edit::{
+    FieldEditDto, TextItemDto, ValueTypes, plan_copy, plan_edit, plan_move, value_types,
+};
+use crate::error::ApiError;
+use crate::event::{
+    DiagnosticsChanged, EntityIndexReady, Event, ExternallyChanged, FilesChanged, LanguageChanged,
+    ModelChanged, ProjectRenamed, ProvisionalColors,
+};
+use crate::files::{
+    self, AddPlan, AddSource, AddedFile, FileList, FileMatches, FileText, InspectedPaths,
+};
+use crate::project::{self, CloseOptions, DocumentInfo, OpenOptions, Pending, ProjectState};
+use crate::reload::{self, ReloadOptions, ReloadReport, Work};
+use crate::save::{
+    AutoSave, Choices, Hold, MergeReport, MergedDocument, OwnWrites, SaveErrorCode, SaveErrorDto,
+    SaveReport, SaveRequest,
+};
+use crate::source::{
+    EntitySourceView, InputDto, InputResult, LineOrigin, SourceDecorations, SourceView, byte_edits,
+    decorations, view_source, whole_text,
+};
+use crate::view::{
+    DerivedCache, DocRef, DocumentView, EntityIndex, EntityKindDto, EntityKinds, EntityMatches,
+    EntityPage, EntityPatch, EntityPath, EntityScope, EntityView, Focus, Follow, ImportPathsView,
+    Imports, LinkTarget, NameDto, NamespaceView, OntologyPatch, OntologyView, PlaceCache,
+    ReferenceView, RowsView, ScopeMode, ViewRef, entity_patch, entity_rows, entity_scope_of,
+    general_class_axiom_rows, link_target, ontology_patch, view_document, view_entity,
+    view_entity_paged, view_entity_rows, view_import_paths, view_namespace, view_ontology,
+    view_reference,
+};
+
+mod diagnostics;
+mod entities;
+mod language;
+mod lifecycle;
+mod project_files;
+mod quick_fix;
+mod reloading;
+mod saving;
+mod steps;
+mod task_list;
+mod views;
+mod writer;
+
+use diagnostics::{IndexKey, Shown};
+use entities::EntityIndexCache;
+use lifecycle::{open_session, outside};
+use saving::run_auto_save;
+use steps::PendingDeclarations;
+use writer::{deliver_to_writer, run_writer};
+
+/// The opened project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct ProjectInfo {
+    /// The revision after loading, or the latest one for [`Core::project_info`].
+    pub revision: RevisionDto,
+    /// The project folder.
+    pub root: Utf8PathBuf,
+    /// The loaded documents: the project's files first, then the rest of the closure.
+    pub documents: Vec<DocumentInfo>,
+    /// The current ontology.
+    pub current: Option<DocIdDto>,
+    /// The display name: from `.noesis/settings.toml`, else the folder's; the file's for a single file.
+    pub name: String,
+    /// Whether it has settings of its own: its name ([`Core::rename_project`]), rules, suppressions, targets and
+    /// excluded files. Not a project opened as a single file.
+    pub has_settings: bool,
+}
+
+/// Which ontology was current, to make it current again when the project opens next time. Found by ontology IRI first,
+/// so a renamed file is found again, then by path.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
+pub struct CurrentOntology {
+    /// Its ontology IRI.
+    pub ontology_iri: Option<String>,
+    /// Its file, relative to the project folder.
+    pub path: Option<Utf8PathBuf>,
+}
+
+/// The problems of the project at one revision.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct Diagnostics {
+    /// The revision checked.
+    pub revision: RevisionDto,
+    /// Whether source texts are still being mapped after opening: their syntax errors are not listed yet.
+    pub partial: bool,
+    /// The problems, sorted by file, line and column.
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// The running tasks.
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+pub struct TaskList {
+    /// The latest revision when asked.
+    pub revision: RevisionDto,
+    /// The tasks, most important first.
+    pub tasks: Vec<TaskStatusDto>,
+}
+
+/// The core: cheap to clone, usable from any thread.
+#[derive(Clone)]
+pub struct Core {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    // Dropped first: the writer thread ends when the channel closes. Shared with the mapping tasks, which take a
+    // sender only while they send.
+    requests: Arc<Mutex<Option<Sender<Request>>>>,
+    writer: Mutex<Option<JoinHandle<()>>>,
+    snapshots: Snapshots,
+    /// Shared with the writer, which resolves imports through it.
+    project: Arc<RwLock<Option<Arc<ProjectState>>>>,
+    /// Serializes opening attempts and closing; cancelled attempts can still wind down.
+    opening: Mutex<Opening>,
+    events: Broadcast,
+    tasks: TaskManager,
+    /// The documents of the tasks.
+    task_docs: Arc<TaskDocs>,
+    /// The source texts still being mapped after opening.
+    mapping: Arc<Mapping>,
+    /// One reload at a time.
+    reloading: Mutex<()>,
+    /// The files being written by saving.
+    own_writes: OwnWrites,
+    /// The user settings file, if the embedding has one.
+    user_settings: Option<Utf8PathBuf>,
+    /// When the core saves by itself.
+    auto_save: Mutex<AutoSave>,
+    /// One auto-save at a time.
+    auto_saving: Mutex<()>,
+    /// Holds on saving, for tests.
+    save_hold: Arc<Hold>,
+    /// Holds on copying files into the project after its first file, for tests.
+    copy_hold: Arc<Hold>,
+    /// The views of the open tabs, which the check looks at first.
+    open_views: Mutex<Vec<ViewRef>>,
+    /// Changes of `open_views`, so a running check can update its priorities.
+    open_views_generation: AtomicU64,
+    /// Counts the resets of all diagnostics (settings, files), so the index is built again.
+    diagnostic_generation: AtomicU64,
+    /// Where steps on files put what they remove; `None`: into memory.
+    trash: Option<Arc<dyn crate::trash::Trash>>,
+}
+
+/// What a core is made with, fixed for its life. The default has neither a trash nor user settings, so that tests and
+/// `noesis` never touch the user's.
+#[derive(Clone, Default)]
+pub struct CoreOptions {
+    /// Where steps on files put what they remove; `None` keeps it in memory for undo.
+    pub trash: Option<Arc<dyn crate::trash::Trash>>,
+    /// The user settings file the core reads and writes; `None` uses none.
+    pub user_settings: Option<Utf8PathBuf>,
+}
+
+/// What belongs to one opening of a project and ends with it: dropped when the last holder lets go, so a late
+/// task of a closed project writes only into its own session, never into the next project's.
+#[derive(Default)]
+pub(crate) struct Session {
+    /// Watches the files of the project, if asked to.
+    watcher: Mutex<Option<resolver::watch::Watcher>>,
+    /// The project's name from its settings, if it has one.
+    name: Mutex<Option<String>>,
+    /// Documents with unsaved changes whose files changed on disk and were not reloaded.
+    externally_changed: Mutex<BTreeSet<DocId>>,
+    /// What the user decided about saving documents.
+    choices: Mutex<Choices>,
+    /// The last transaction refused for missing declarations, until the user decides ([`Core::add_declarations`]).
+    missing_declarations: Mutex<Option<PendingDeclarations>>,
+    /// The text each source editor has, by document: the base of its next input.
+    bases: Mutex<HashMap<DocId, (Revision, Arc<SourceText>)>>,
+    /// The declarations of each document as an import for reading input, by document version.
+    import_cache: Mutex<HashMap<DocId, CachedImport>>,
+    /// The places of the components of recent entity views, for patches.
+    places: Mutex<PlaceCache>,
+    /// The entity index; the writer carries it over changes that leave its contents untouched.
+    entities: Arc<EntityIndexCache>,
+    /// Requested document figures, general class axiom order and prefix usages, followed by the writer.
+    derived: Arc<DerivedCache>,
+    /// Analysis findings, followed by the writer when their model is current.
+    analysis: Arc<crate::diagnostic::cache::AnalysisCache>,
+    /// The problems the views show: one place, so that what a check found early never outlives or displaces its
+    /// whole result.
+    shown: Mutex<Option<Shown>>,
+    /// Why the last background build failed, and for what; it is not started again for the same until a retry.
+    index_failed: Mutex<Option<(IndexKey, String)>>,
+    /// Whether the diagnostic index is being built in the background (the Problems window does not wait for it).
+    index_building: AtomicBool,
+    /// Requested expressivity and profile results.
+    language: Arc<crate::language::LanguageCache>,
+    /// Construct and violation details requested by the Language window.
+    language_details: Arc<crate::language_details::DetailsCache>,
+    /// The keyed components of documents, for finding saved axioms.
+    keys: KeyCache,
+    /// The steps on files of the undo and redo stacks, by token, and the last token.
+    file_steps: Mutex<(u64, HashMap<u64, crate::fileops::FileStep>)>,
+    /// The settings entries that followed moved files, by token, until taken back, and the last token.
+    followed: Mutex<(u64, HashMap<u64, crate::fileops::FileStep>)>,
+}
+
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Session").finish_non_exhaustive()
+    }
+}
+
+impl Session {
+    fn lock_name(&self) -> std::sync::MutexGuard<'_, Option<String>> {
+        self.name.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn lock_bases(&self) -> std::sync::MutexGuard<'_, HashMap<DocId, (Revision, Arc<SourceText>)>> {
+        self.bases.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn lock_choices(&self) -> std::sync::MutexGuard<'_, Choices> {
+        self.choices.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Which attempt to open a project is under way. An attempt is cancelled once it is no longer the current one:
+/// closing during the opening ends it at once, and the next project can open while it winds down.
+#[derive(Default)]
+struct Opening {
+    /// The number of the latest attempt.
+    last: u64,
+    /// The attempt under way, with its task group once there is one.
+    current: Option<(u64, Option<TaskId>)>,
+}
+
+impl Opening {
+    fn is_current(&self, attempt: u64) -> bool {
+        self.current.is_some_and(|(id, _)| id == attempt)
+    }
+}
+
+/// A document version and its declarations as an import.
+type CachedImport = (Arc<model::Document>, Arc<ParsedOntology>);
+
+/// The writer's answer to input: the result and the text of the document after it.
+type InputReply = (Result<Applied, Rejection>, Option<Arc<SourceText>>);
+
+/// What the writer thread does for the other threads.
+enum Request {
+    Load {
+        documents: Vec<resolver::LoadedDocument>,
+        /// The file of the document that becomes the current ontology.
+        current: Option<Utf8PathBuf>,
+        label: String,
+        reply: Sender<(Vec<DocumentInfo>, Revision, Vec<Pending>)>,
+    },
+    /// The source text of a pending document, mapped on its snapshot `version`; the reply says whether
+    /// the writer took it.
+    AttachSource {
+        doc: DocId,
+        /// The number of the mapping ([`Mapping::register`]).
+        generation: u64,
+        version: Arc<Document>,
+        text: Box<SourceText>,
+        reply: Sender<bool>,
+    },
+    Apply {
+        tx: Transaction,
+        reply: Sender<Result<Applied, Rejection>>,
+    },
+    /// Input in the source view: coalesced into one undo step per line; the reply has the text
+    /// of the document after it.
+    Input {
+        planned: Box<PlannedInput>,
+        coalesce: Coalesce,
+        doc: DocId,
+        seq: u64,
+        reply: Sender<InputReply>,
+    },
+    Undo {
+        reply: Sender<(Result<Option<Applied>, Rejection>, Revision)>,
+    },
+    Redo {
+        reply: Sender<(Result<Option<Applied>, Rejection>, Revision)>,
+    },
+    UndoState {
+        reply: Sender<(UndoState, Revision)>,
+    },
+    /// Records an external step.
+    RecordExternal {
+        label: String,
+        token: u64,
+        reply: Sender<()>,
+    },
+    /// Applies files changed on disk: `build` makes the change on the writer's latest snapshot.
+    External {
+        build: Box<dyn FnOnce(&model::Snapshot) -> ExternalChange + Send>,
+        reply: Sender<Result<ExternalApplied, ExternalRejection>>,
+    },
+    /// Records that a document was written; the reply says whether it is still there.
+    MarkSaved {
+        job: Box<SaveJob>,
+        file: FileState,
+        reply: Sender<bool>,
+    },
+    /// The version of a document as last read or written: the base of a merge.
+    SavedVersion {
+        doc: DocId,
+        reply: Sender<Option<commands::merge::Base>>,
+    },
+    /// Merges a file changed on disk into its document.
+    Merge {
+        external: Box<External>,
+        reply: Sender<Result<Merged, MergeRejection>>,
+    },
+    /// Removes the documents of a closed project; the reply is the revision after it.
+    Remove {
+        docs: BTreeSet<DocId>,
+        label: String,
+        /// The project closes: its undo history goes with it.
+        new_history: bool,
+        reply: Sender<Revision>,
+    },
+}
+
+/// The subscribers of the core's events.
+#[derive(Clone, Default)]
+struct Broadcast(Arc<Mutex<Vec<Sender<Event>>>>);
+
+impl Broadcast {
+    fn subscribe(&self) -> Receiver<Event> {
+        let (sender, receiver) = mpsc::channel();
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(sender);
+        receiver
+    }
+
+    /// Sends `event` to every subscriber and forgets those that have gone.
+    fn send(&self, event: &Event) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|subscriber| subscriber.send(event.clone()).is_ok());
+    }
+}
+
+/// `documents` with their names as views give them now, the formats they were read in and their keys in the project
+/// folder `root`: the UI tells every document apart by name, also those no view named yet (a web import's file is
+/// called `content`).
+fn described(
+    mut documents: Vec<DocumentInfo>,
+    root: &Utf8Path,
+    snapshot: &model::Snapshot,
+) -> Vec<DocumentInfo> {
+    for info in &mut documents {
+        info.key = settings::FileKey::of(root, &info.path).to_string();
+        if let Some(document) = snapshot.document(info.id) {
+            info.name = crate::view::document_name(document);
+            info.format = document.format().name().to_owned();
+        }
+    }
+    documents
+}
+
+impl Core {
+    /// A core with the default [`CoreOptions`], as the command line and tests use it: no trash, no user settings.
+    pub fn new() -> Result<Core, ApiError> {
+        Core::with(CoreOptions::default())
+    }
+
+    /// A core without a project: starts the task manager, the writer thread and the thread that forwards task
+    /// events.
+    pub fn with(options: CoreOptions) -> Result<Core, ApiError> {
+        let tasks = TaskManager::new().map_err(ApiError::Tasks)?;
+        let events = Broadcast::default();
+        let project: Arc<RwLock<Option<Arc<ProjectState>>>> = Arc::default();
+        let mut writer = Writer::new();
+        let writer_project = Arc::clone(&project);
+        writer.set_import_closure(Arc::new(move |snapshot, doc| {
+            let state = writer_project
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            match state {
+                Some(state) => Imports::new(&state, snapshot, &Sources::new()).closure(doc),
+                None => vec![doc],
+            }
+        }));
+        let snapshots = writer.snapshots();
+        let (sender, receiver) = mpsc::channel();
+        let thread_events = events.clone();
+        let mapping = Arc::new(Mapping::default());
+        let thread_mapping = Arc::clone(&mapping);
+        let thread_project = Arc::clone(&project);
+        let writer = thread::Builder::new()
+            .name("writer".to_owned())
+            .spawn(move || {
+                run_writer(
+                    writer,
+                    &receiver,
+                    &thread_events,
+                    &thread_mapping,
+                    &thread_project,
+                );
+            })
+            .map_err(ApiError::Tasks)?;
+        let auto_events = events.subscribe();
+        let task_events = tasks.subscribe();
+        let forward = events.clone();
+        let task_docs = Arc::new(TaskDocs::default());
+        let thread_docs = Arc::clone(&task_docs);
+        thread::Builder::new()
+            .name("task-events".to_owned())
+            .spawn(move || {
+                for event in task_events {
+                    forward.send(&Event::TaskProgress(thread_docs.event(&event)));
+                }
+            })
+            .map_err(ApiError::Tasks)?;
+        let core = Core {
+            inner: Arc::new(Inner {
+                requests: Arc::new(Mutex::new(Some(sender))),
+                writer: Mutex::new(Some(writer)),
+                snapshots,
+                project,
+                opening: Mutex::new(Opening::default()),
+                events,
+                tasks,
+                task_docs,
+                mapping,
+                reloading: Mutex::new(()),
+                own_writes: OwnWrites::default(),
+                user_settings: options.user_settings,
+                auto_save: Mutex::new(AutoSave::default()),
+                auto_saving: Mutex::new(()),
+                save_hold: Arc::default(),
+                copy_hold: Arc::default(),
+                diagnostic_generation: AtomicU64::new(0),
+                open_views: Mutex::new(Vec::new()),
+                open_views_generation: AtomicU64::new(0),
+                trash: options.trash,
+            }),
+        };
+        let weak = Arc::downgrade(&core.inner);
+        let start_from = Weak::clone(&weak);
+        core.inner
+            .mapping
+            .set_start(Box::new(move |task: MapSource| {
+                let inner = start_from.upgrade()?;
+                let doc = task.doc;
+                Some(inner.tasks.submit_with(task, |id| {
+                    inner.task_docs.set(id, vec![doc]);
+                }))
+            }));
+        thread::Builder::new()
+            .name("auto-save".to_owned())
+            .spawn(move || run_auto_save(&weak, &auto_events))
+            .map_err(ApiError::Tasks)?;
+        Ok(core)
+    }
+
+    /// Subscribes to the events of the core; dropping the receiver ends the subscription.
+    pub fn subscribe(&self) -> Receiver<Event> {
+        self.inner.events.subscribe()
+    }
+
+    /// Snapshots for readers on any thread.
+    pub fn snapshots(&self) -> Snapshots {
+        self.inner.snapshots.clone()
+    }
+
+    /// The trash of the steps on files.
+    fn trash(&self) -> Option<Arc<dyn crate::trash::Trash>> {
+        self.inner.trash.clone()
+    }
+
+    /// The user settings file, if any.
+    fn user_settings(&self) -> Option<Utf8PathBuf> {
+        self.inner.user_settings.clone()
+    }
+
+    /// `load.map_read_only_on_demand` for the project of `state`; settings that do not read count as unset (on
+    /// demand).
+    fn map_read_only_on_demand(&self, state: &ProjectState) -> bool {
+        let user = self.user_settings();
+        settings::map_read_only_on_demand(user.as_deref(), state.settings_root()).unwrap_or_else(
+            |err| {
+                tracing::warn!(%err, "the settings do not read; read-only documents are mapped on demand");
+                true
+            },
+        )
+    }
+
+    /// `write.read_back` for the open project.
+    fn read_back_setting(&self) -> Result<model::ReadBack, ApiError> {
+        let user = self.user_settings();
+        let state = self.project()?;
+        Ok(crate::format::read_back_setting(&state, user.as_deref()))
+    }
+
+    /// `write.missing_declarations` for the open project.
+    fn missing_declarations_setting(
+        &self,
+    ) -> Result<settings::MissingDeclarationsSetting, ApiError> {
+        let user = self.user_settings();
+        let state = self.project()?;
+        Ok(crate::format::missing_declarations_setting(
+            &state,
+            user.as_deref(),
+        ))
+    }
+
+    /// The state of the open project; [`ApiError::NoProject`] without one.
+    pub(crate) fn project(&self) -> Result<Arc<ProjectState>, ApiError> {
+        self.inner
+            .project
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .ok_or(ApiError::NoProject)
+    }
+
+    /// Sends a request to the writer thread and waits for the reply.
+    fn request<T>(&self, request: impl FnOnce(Sender<T>) -> Request) -> Result<T, ApiError> {
+        let (reply, answer) = mpsc::channel();
+        let sender = self
+            .inner
+            .requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .ok_or(ApiError::Stopped)?;
+        sender.send(request(reply)).map_err(|_| ApiError::Stopped)?;
+        answer.recv().map_err(|_| ApiError::Stopped)
+    }
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        // Mappings stop, commands waiting for them return.
+        self.mapping.close();
+        self.requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let writer = self
+            .writer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(writer) = writer
+            && writer.join().is_err()
+        {
+            tracing::error!("the writer thread panicked");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
