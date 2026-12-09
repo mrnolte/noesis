@@ -186,6 +186,10 @@ struct Inner {
     user_settings: crate::UserSettings,
     /// Hears changes of the user's settings while the core lives.
     _user_listener: Arc<dyn Fn() + Send + Sync>,
+    /// The settings whose pushed values the parts have, and which count without a project; `None` until the core
+    /// has pushed them first. Held while the settings are read again, so that an older read never replaces a newer
+    /// one.
+    in_effect: Mutex<Option<Arc<settings::Settings>>>,
     /// When the core saves by itself.
     auto_save: Mutex<AutoSave>,
     /// One auto-save at a time.
@@ -222,8 +226,6 @@ pub(crate) struct Session {
     watcher: Mutex<Option<resolver::watch::Watcher>>,
     /// The settings in effect: the user's and the project's, as last read.
     settings: RwLock<Arc<settings::Settings>>,
-    /// Serializes reading the settings again, so that an older read never replaces a newer one.
-    settings_refresh: Mutex<()>,
     /// Documents with unsaved changes whose files changed on disk and were not reloaded.
     externally_changed: Mutex<BTreeSet<DocId>>,
     /// What the user decided about saving documents.
@@ -386,6 +388,8 @@ enum Request {
         external: Box<External>,
         reply: Sender<Result<Merged, MergeRejection>>,
     },
+    /// Sets how many steps undo reaches back.
+    SetUndoDepth(usize),
     /// Removes the documents of a closed project; the reply is the revision after it.
     Remove {
         docs: BTreeSet<DocId>,
@@ -530,6 +534,7 @@ impl Core {
                 own_writes: OwnWrites::default(),
                 user_settings: options.user_settings.clone(),
                 _user_listener: Arc::clone(&user_listener),
+                in_effect: Mutex::new(None),
                 auto_save: Mutex::new(AutoSave::default()),
                 auto_saving: Mutex::new(()),
                 save_hold: Arc::default(),
@@ -543,6 +548,7 @@ impl Core {
         let weak = Arc::downgrade(&core.inner);
         *listened.lock().unwrap_or_else(PoisonError::into_inner) = Weak::clone(&weak);
         core.inner.user_settings.listen(&core.inner._user_listener);
+        core.refresh_settings(false);
         let start_from = Weak::clone(&weak);
         core.inner
             .mapping
@@ -573,6 +579,12 @@ impl Core {
     /// The trash of the steps on files.
     fn trash(&self) -> Option<Arc<dyn crate::trash::Trash>> {
         self.inner.trash.clone()
+    }
+
+    /// How long low-priority tasks pause after input, for tests.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn task_idle(&self) -> Duration {
+        self.inner.tasks.idle()
     }
 
     /// The user's settings.
@@ -610,6 +622,18 @@ impl Core {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
             .ok_or(ApiError::NoProject)
+    }
+
+    /// Sends a request to the writer thread without waiting; later requests find it done.
+    fn send(&self, request: Request) -> Result<(), ApiError> {
+        let sender = self
+            .inner
+            .requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .ok_or(ApiError::Stopped)?;
+        sender.send(request).map_err(|_| ApiError::Stopped)
     }
 
     /// Sends a request to the writer thread and waits for the reply.

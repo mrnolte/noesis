@@ -349,8 +349,10 @@ fn settings_of_a_closed_project_do_not_reach_the_next() {
     let (core, _events) = core_with(UserSettings::none());
     open(&core, &f.project, false);
     assert!(!core.settings().get(&options::WRITE_READ_BACK));
-    core.close_project(&api::CloseOptions::default())
-        .unwrap_or_else(|e| panic!("{e}"));
+    core.close_project(&api::CloseOptions {
+        discard_unsaved: true,
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
     assert!(
         core.settings().get(&options::WRITE_READ_BACK),
         "no project: defaults"
@@ -435,4 +437,130 @@ fn schema_export_is_current() {
     let schema =
         serde_json::to_string_pretty(&api::settings_schema()).unwrap_or_else(|e| panic!("{e}"));
     insta::assert_snapshot!(schema);
+}
+
+fn set_user(core: &Core, key: &str, value: Option<SettingValueDto>) {
+    core.set_setting(Layer::User, key, value)
+        .unwrap_or_else(|e| panic!("{key}: {e}"));
+}
+
+fn undo_len(core: &Core) -> usize {
+    core.undo_state().unwrap_or_else(|e| panic!("{e}")).undo_len
+}
+
+#[test]
+fn undo_depth_follows_the_setting() {
+    let f = fixture();
+    let (core, events) = core_with(UserSettings::at(f.user.clone()));
+    // Without a project, too.
+    set_user(
+        &core,
+        options::EDITOR_UNDO_DEPTH.key(),
+        Some(SettingValueDto::Int(2)),
+    );
+    assert_eq!(
+        changed_keys(&events, GUARD),
+        Some(vec!["editor.undo_depth".to_owned()])
+    );
+    open(&core, &f.project, false);
+    for name in ["One", "Two", "Three"] {
+        core.rename_project(Some(name))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    assert_eq!(undo_len(&core), 2);
+    set_user(
+        &core,
+        options::EDITOR_UNDO_DEPTH.key(),
+        Some(SettingValueDto::Int(1)),
+    );
+    assert_eq!(undo_len(&core), 1);
+    set_user(&core, options::EDITOR_UNDO_DEPTH.key(), None);
+    for name in ["Four", "Five"] {
+        core.rename_project(Some(name))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    assert_eq!(undo_len(&core), 3);
+}
+
+#[test]
+fn idle_follows_the_setting() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    assert_eq!(core.task_idle(), options::TASKS_IDLE.default_value());
+    set_user(
+        &core,
+        options::TASKS_IDLE.key(),
+        Some(SettingValueDto::Int(40)),
+    );
+    assert_eq!(core.task_idle(), Duration::from_millis(40));
+    open(&core, &f.project, false);
+    set_user(
+        &core,
+        options::TASKS_IDLE.key(),
+        Some(SettingValueDto::Int(900)),
+    );
+    assert_eq!(core.task_idle(), Duration::from_millis(900));
+    core.close_project(&api::CloseOptions {
+        discard_unsaved: true,
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(core.task_idle(), Duration::from_millis(900));
+}
+
+#[test]
+fn pushed_values_apply_when_the_core_starts() {
+    let f = fixture();
+    write(&f.user, "[tasks]\nidle = 70\n\n[editor]\nundo_depth = 1\n");
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    assert_eq!(core.task_idle(), Duration::from_millis(70));
+    open(&core, &f.project, false);
+    for name in ["One", "Two"] {
+        core.rename_project(Some(name))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    assert_eq!(undo_len(&core), 1);
+}
+
+#[test]
+fn user_change_without_project_sends_settings_changed() {
+    let f = fixture();
+    let (core, events) = core_with(UserSettings::at(f.user.clone()));
+    set_user(
+        &core,
+        options::WRITE_READ_BACK.key(),
+        Some(SettingValueDto::Bool(false)),
+    );
+    assert_eq!(
+        changed_keys(&events, GUARD),
+        Some(vec!["write.read_back".to_owned()])
+    );
+    assert!(!core.settings().get(&options::WRITE_READ_BACK));
+}
+
+#[test]
+fn defaults_of_the_parts_are_the_schema_defaults() {
+    // The parts that do not read settings keep a default of their own for use outside the core.
+    assert_eq!(
+        options::EDITOR_UNDO_DEPTH.default_value() as usize,
+        commands::DEFAULT_UNDO_DEPTH
+    );
+    assert_eq!(options::TASKS_IDLE.default_value(), tasks::DEFAULT_IDLE);
+}
+
+#[test]
+fn closing_leaves_the_user_settings_in_effect() {
+    let f = fixture();
+    write(
+        &project_settings(&f.project),
+        "[write]\nread_back = false\n",
+    );
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    open(&core, &f.project, false);
+    assert!(!core.settings().get(&options::WRITE_READ_BACK));
+    core.close_project(&api::CloseOptions {
+        discard_unsaved: true,
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(core.settings().get(&options::WRITE_READ_BACK));
+    assert!(core.settings().project().is_none());
 }

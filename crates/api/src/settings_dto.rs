@@ -125,6 +125,7 @@ fn spec_dto(spec: &Spec) -> SettingSpecDto {
         applies: match spec.applies {
             Applies::OnRead => "on-read",
             Applies::Push => "push",
+            Applies::Recheck => "recheck",
             Applies::Reload => "reload",
             Applies::Restart => "restart",
         }

@@ -232,7 +232,7 @@ expression: schema
       "project-local"
     ],
     "when": null,
-    "applies": "on-read"
+    "applies": "recheck"
   },
   {
     "key": "diagnostics.groups",
@@ -246,7 +246,7 @@ expression: schema
       "project-local"
     ],
     "when": null,
-    "applies": "on-read"
+    "applies": "recheck"
   },
   {
     "key": "diagnostics.exclude",
@@ -263,7 +263,7 @@ expression: schema
       "project-local"
     ],
     "when": null,
-    "applies": "on-read"
+    "applies": "recheck"
   },
   {
     "key": "language.target",
@@ -276,7 +276,7 @@ expression: schema
       "project"
     ],
     "when": null,
-    "applies": "on-read"
+    "applies": "recheck"
   },
   {
     "key": "write.missing_declarations",
@@ -365,6 +365,257 @@ expression: schema
       "value": "system"
     },
     "description": "The color theme of every window: `system`, `dark` or `light`.",
+    "levels": [
+      "user"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "editor.undo_depth",
+    "kind": "int",
+    "range": [
+      0,
+      10000
+    ],
+    "choices": [],
+    "default": {
+      "type": "Int",
+      "value": 500
+    },
+    "description": "How many steps undo reaches back; 0 turns undo off. Fewer steps drop the oldest at once.",
+    "levels": [
+      "user"
+    ],
+    "when": null,
+    "applies": "push"
+  },
+  {
+    "key": "editor.preview_on_select",
+    "kind": "bool",
+    "range": null,
+    "choices": [],
+    "default": {
+      "type": "Bool",
+      "value": false
+    },
+    "description": "A selection in a tool window opens the preview tab when none is open. Off, it opens only on request.",
+    "levels": [
+      "user"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "tasks.idle",
+    "kind": "millis",
+    "range": [
+      0,
+      10000
+    ],
+    "choices": [],
+    "default": {
+      "type": "Int",
+      "value": 500
+    },
+    "description": "How long work in the background (checks, indexes) pauses after input, in milliseconds.",
+    "levels": [
+      "user"
+    ],
+    "when": null,
+    "applies": "push"
+  },
+  {
+    "key": "cache.offline",
+    "kind": "bool",
+    "range": null,
+    "choices": [],
+    "default": {
+      "type": "Bool",
+      "value": false
+    },
+    "description": "No network access: web imports come from the cache only. Going online loads the web imports that are missing.",
+    "levels": [
+      "user"
+    ],
+    "when": null,
+    "applies": "push"
+  },
+  {
+    "key": "cache.max_age_days",
+    "kind": "int",
+    "range": [
+      0,
+      3650
+    ],
+    "choices": [],
+    "default": {
+      "type": "Int",
+      "value": 7
+    },
+    "description": "How many days a cached web import is used without asking its server again; 0 asks every time.",
+    "levels": [
+      "user"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "cache.timeout",
+    "kind": "millis",
+    "range": [
+      1000,
+      600000
+    ],
+    "choices": [],
+    "default": {
+      "type": "Int",
+      "value": 10000
+    },
+    "description": "How long one request to the web may take, redirects included, in milliseconds.",
+    "levels": [
+      "user"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "cache.folder",
+    "kind": "text",
+    "range": null,
+    "choices": [],
+    "default": {
+      "type": "Text",
+      "value": ""
+    },
+    "description": "The folder of the cache of web imports. Without one, the cache folder of the user.",
+    "levels": [
+      "user"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "save.on_focus_loss",
+    "kind": "bool",
+    "range": null,
+    "choices": [],
+    "default": {
+      "type": "Bool",
+      "value": true
+    },
+    "description": "Changed documents are saved when the window loses the focus.",
+    "levels": [
+      "user"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "save.after_idle",
+    "kind": "bool",
+    "range": null,
+    "choices": [],
+    "default": {
+      "type": "Bool",
+      "value": false
+    },
+    "description": "Changed documents are saved once nothing changed for `save.idle_seconds`.",
+    "levels": [
+      "user"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "save.idle_seconds",
+    "kind": "int",
+    "range": [
+      1,
+      3600
+    ],
+    "choices": [],
+    "default": {
+      "type": "Int",
+      "value": 15
+    },
+    "description": "How many seconds without a change pass before changed documents are saved.",
+    "levels": [
+      "user"
+    ],
+    "when": "save.after_idle",
+    "applies": "on-read"
+  },
+  {
+    "key": "popups.hover_open",
+    "kind": "millis",
+    "range": [
+      0,
+      5000
+    ],
+    "choices": [],
+    "default": {
+      "type": "Int",
+      "value": 380
+    },
+    "description": "How long the pointer rests on a reference before its popup opens, in milliseconds.",
+    "levels": [
+      "user"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "popups.hover_close",
+    "kind": "millis",
+    "range": [
+      0,
+      5000
+    ],
+    "choices": [],
+    "default": {
+      "type": "Int",
+      "value": 220
+    },
+    "description": "How long a popup stays after the pointer left it, in milliseconds.",
+    "levels": [
+      "user"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "popups.tooltip",
+    "kind": "millis",
+    "range": [
+      0,
+      5000
+    ],
+    "choices": [],
+    "default": {
+      "type": "Int",
+      "value": 550
+    },
+    "description": "How long the pointer rests on a control before its tooltip shows, in milliseconds.",
+    "levels": [
+      "user"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "notifications.info_duration",
+    "kind": "millis",
+    "range": [
+      1000,
+      60000
+    ],
+    "choices": [],
+    "default": {
+      "type": "Int",
+      "value": 10000
+    },
+    "description": "How long a notification that asks for nothing stays, in milliseconds.",
     "levels": [
       "user"
     ],

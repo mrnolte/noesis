@@ -2,14 +2,15 @@
 //! as the schema says for each changed option; [`Event::SettingsChanged`] names what changed. Every change goes this
 //! way, whether it was made here, in another window or in an editor.
 
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, MutexGuard, PoisonError};
 
-use settings::{Applies, Layer, ProjectLayers, Settings};
+use settings::{Applies, Layer, ProjectLayers, Settings, options};
 
-use super::Core;
+use super::{Core, Request};
 use crate::dto::AppliedDto;
 use crate::error::ApiError;
 use crate::event::{Event, ProjectRenamed, SettingsChanged};
+use crate::project::ProjectState;
 use crate::settings_checks::CHECKS;
 use crate::settings_dto::SettingValueDto;
 
@@ -18,53 +19,109 @@ impl Core {
     pub fn settings(&self) -> Arc<Settings> {
         match self.project() {
             Ok(state) => state.settings(),
-            Err(_) => Arc::new(self.inner.user_settings.settings()),
+            Err(_) => self
+                .lock_in_effect()
+                .clone()
+                .unwrap_or_else(|| Arc::new(self.inner.user_settings.settings())),
         }
     }
 
-    /// Reads the settings again, the project's files too if `project_files`, and applies what changed. Returns the
-    /// keys of the options whose value changed.
+    fn lock_in_effect(&self) -> MutexGuard<'_, Option<Arc<Settings>>> {
+        self.inner
+            .in_effect
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Reads the settings again, the project's files too if `project_files`, and applies what changed. Without a
+    /// project, the user's settings alone count. Returns the keys of the options whose value changed.
     pub(crate) fn refresh_settings(&self, project_files: bool) -> Vec<&'static str> {
-        let Ok(state) = self.project() else {
-            return Vec::new();
-        };
-        let session = &state.session;
-        let (before, after) = {
-            let _one = session
-                .settings_refresh
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            let before = session.settings();
-            let project = if project_files {
-                state
-                    .settings_root()
-                    .map(|root| ProjectLayers::read(root, CHECKS))
-            } else {
-                before.project().cloned()
-            };
-            let after = Arc::new(Settings::new(self.inner.user_settings.layer(), project));
-            if *after == *before {
-                return Vec::new();
+        let mut in_effect = self.lock_in_effect();
+        // Read under the lock: closing refreshes after it, so the last refresh sees the project gone.
+        let state = self.project().ok();
+        let (before, after) = match &state {
+            Some(state) => {
+                let session = &state.session;
+                let before = session.settings();
+                let project = if project_files {
+                    state
+                        .settings_root()
+                        .map(|root| ProjectLayers::read(root, CHECKS))
+                } else {
+                    before.project().cloned()
+                };
+                let after = Arc::new(Settings::new(self.inner.user_settings.layer(), project));
+                *session
+                    .settings
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner) = Arc::clone(&after);
+                (before, after)
             }
-            *session
-                .settings
-                .write()
-                .unwrap_or_else(PoisonError::into_inner) = Arc::clone(&after);
-            (before, after)
+            None => {
+                let after = Arc::new(self.inner.user_settings.settings());
+                (
+                    in_effect.clone().unwrap_or_else(|| Arc::clone(&after)),
+                    after,
+                )
+            }
         };
+        // Opening and closing change what counts without a change of the settings: compared with what was
+        // pushed, not with the session's.
+        self.apply_pushed(in_effect.as_deref(), &after);
+        *in_effect = Some(Arc::clone(&after));
+        if *after == *before {
+            return Vec::new();
+        }
+        drop(in_effect);
         let changed = after.changed(&before);
-        let problems_changed = !after.problems().eq(before.problems());
-        if changed.contains(&settings::options::PROJECT_NAME.key()) {
+        if let Some(state) = &state {
+            self.project_settings_changed(state, &before, &after, &changed);
+        }
+        if !changed.is_empty() {
+            self.inner
+                .events
+                .send(&Event::SettingsChanged(SettingsChanged {
+                    keys: changed.iter().map(|key| (*key).to_owned()).collect(),
+                }));
+        }
+        changed
+    }
+
+    /// Hands the options that apply by [`Applies::Push`] to their parts: each that differs between `before` and
+    /// `after`, every one without `before`.
+    fn apply_pushed(&self, before: Option<&Settings>, after: &Settings) {
+        let changed = |key: &str| before.is_none_or(|before| before.value(key) != after.value(key));
+        if changed(options::EDITOR_UNDO_DEPTH.key()) {
+            let depth = after.get(&options::EDITOR_UNDO_DEPTH);
+            // Without a writer the core has stopped; nothing is left to undo.
+            let _ = self.send(Request::SetUndoDepth(
+                usize::try_from(depth).unwrap_or(usize::MAX),
+            ));
+        }
+        if changed(options::TASKS_IDLE.key()) {
+            self.inner.tasks.set_idle(after.get(&options::TASKS_IDLE));
+        }
+    }
+
+    /// What a change of the open project's settings does to it: its name, its documents, its problems.
+    fn project_settings_changed(
+        &self,
+        state: &Arc<ProjectState>,
+        before: &Settings,
+        after: &Settings,
+        changed: &[&'static str],
+    ) {
+        if changed.contains(&options::PROJECT_NAME.key()) {
             self.inner
                 .events
                 .send(&Event::ProjectRenamed(ProjectRenamed {
-                    name: self.display_name(&state),
+                    name: self.display_name(state),
                 }));
         }
         let applies = |how: Applies| {
             changed
                 .iter()
-                .filter_map(|key| settings::options::spec(key))
+                .filter_map(|key| options::spec(key))
                 .any(|spec| spec.applies == how)
         };
         if applies(Applies::Reload) {
@@ -75,19 +132,10 @@ impl Core {
                 Ok(_) | Err(ApiError::NoProject | ApiError::Cancelled | ApiError::Stopped) => {}
                 Err(err) => tracing::warn!(%err, "reloading after a change of the settings failed"),
             }
-        } else if problems_changed || applies(Applies::OnRead) {
-            // Rules, groups, exclusions and targets only filter what was found; the problems of the settings files
-            // themselves are among the project's.
+        } else if applies(Applies::Recheck) || !after.problems().eq(before.problems()) {
+            // The problems of the settings files themselves are among the project's.
             self.diagnostics_reset();
         }
-        if !changed.is_empty() {
-            self.inner
-                .events
-                .send(&Event::SettingsChanged(SettingsChanged {
-                    keys: changed.iter().map(|key| (*key).to_owned()).collect(),
-                }));
-        }
-        changed
     }
 
     /// Sets the option `key` on `layer` to `value`, or removes it there for `None`, so that the layer before decides
