@@ -75,7 +75,7 @@ ui:
 
 # Tests of the scripts in `ci/` and `corpus/fetch.sh`, and of the rules the workflows follow.
 ci-test:
-    node --test ci/quick.test.mjs ci/workflows.test.mjs ci/corpus.test.mjs ci/repository.test.mjs ci/requests.test.mjs ci/tokens.test.mjs ci/build-inputs.test.mjs ci/checkout.test.mjs ci/window-manager.test.mjs ci/typing-ab.test.mjs ci/bench-ab.test.mjs
+    node --test ci/quick.test.mjs ci/workflows.test.mjs ci/corpus.test.mjs ci/repository.test.mjs ci/requests.test.mjs ci/tokens.test.mjs ci/build-inputs.test.mjs ci/checkout.test.mjs ci/window-manager.test.mjs ci/typing-ab.test.mjs ci/bench-ab.test.mjs ci/nextest.test.mjs
 
 # The WebDriver of the UI flows and scenes: `tauri-driver` in this version, and the driver of
 # the system (`ci/webdriver.sh`: msedgedriver of the installed WebView2 below `target/webdriver/`; Linux checks for
@@ -179,15 +179,15 @@ nightly-build:
 
 # The measurements of the nightly run that hold their limits.
 nightly-tests:
-    cargo nextest run --release {{nightly_packages}} --run-ignored only --no-fail-fast --no-capture -E '{{nightly_tests}}'
+    cargo nextest run --release --profile nightly {{nightly_packages}} --run-ignored only --no-fail-fast --no-capture -E '{{nightly_tests}}'
 
 # The GO closure through the core; fails if it misses 15 s.
 nightly-closure:
-    cargo nextest run --release {{nightly_packages}} --run-ignored only --no-fail-fast --no-capture -E '{{nightly_closure}}'
+    cargo nextest run --release --profile nightly {{nightly_packages}} --run-ignored only --no-fail-fast --no-capture -E '{{nightly_closure}}'
 
 # GO with source texts, alone.
 nightly-source:
-    cargo nextest run --release {{nightly_packages}} --run-ignored only --no-fail-fast --no-capture -E '{{nightly_source}}'
+    cargo nextest run --release --profile nightly {{nightly_packages}} --run-ignored only --no-fail-fast --no-capture -E '{{nightly_source}}'
 
 # What the nightly run does, without the memory peaks (Linux, `.github/workflows/nightly.yml`): the measurements,
 # the GO closure through the core (reported only), the A/B benchmarks against commit `base` (empty: no comparison),

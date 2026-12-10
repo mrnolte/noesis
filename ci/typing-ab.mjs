@@ -1,8 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const budget = 20;
+/** The nextest profiles of this checkout: a comparison checkout may predate the profile that never stops a test. */
+const nextestConfig = join(fileURLToPath(import.meta.url), "..", "..", ".config", "nextest.toml");
 const timingRow = /^\| `([^`]+)` \| (\d+) \| [\d.]+ ms \| ([\d.]+) ms \| [\d.]+ ms \| [\d.]+ ms \| [\d.]+ ms \| [\d.]+ ms, [\d.]+ ms \|$/gm;
 
 /** Reads the table printed by the ignored typing test, including on older comparison commits. */
@@ -88,8 +91,8 @@ function run(command, args, cwd, inherit = false) {
 function measure(cwd, requireWorkloads = false) {
   const config = run("just", ["--evaluate", "nightly_packages"], cwd);
   if (config.status !== 0 || !config.stdout.trim()) throw new Error(`Could not read the nightly packages\n${config.stderr}`);
-  const result = run("cargo", ["nextest", "run", "--release", ...config.stdout.trim().split(/\s+/),
-    "--run-ignored", "only", "--no-capture", "-E", "test(/(^|::)block_reparse_within_limit$/)"], cwd);
+  const result = run("cargo", ["nextest", "run", "--release", "--config-file", nextestConfig, "--profile", "nightly",
+    ...config.stdout.trim().split(/\s+/), "--run-ignored", "only", "--no-capture", "-E", "test(/(^|::)block_reparse_within_limit$/)"], cwd);
   const output = `${result.stdout}\n${result.stderr}`;
   try {
     const rows = readTypingRun(output, result.status);

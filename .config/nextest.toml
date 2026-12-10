@@ -1,0 +1,9 @@
+# A test that hangs fails after five minutes instead of holding up the whole run; the slowest test of the workspace
+# takes well under a minute in a debug build.
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 5 }
+
+# The release measurements of ignored tests may take long by design; they report slow tests but are never stopped.
+# Scripts that measure an older checkout pass this file, which that checkout may lack.
+[profile.nightly]
+slow-timeout = { period = "60s" }
