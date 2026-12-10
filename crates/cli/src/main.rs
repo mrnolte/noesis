@@ -84,15 +84,15 @@ enum Command {
 /// How imports are resolved.
 #[derive(Args)]
 struct Open {
-    /// No network access; web imports come from the cache only.
+    /// No network access; web imports come from the cache only. Without it, the setting `cache.offline` decides.
     #[arg(long)]
     offline: bool,
-    /// The cache folder for web imports (default: the per-user cache).
+    /// The cache folder for web imports (default: the setting `cache.folder`, else the per-user cache).
     #[arg(long, value_name = "DIR")]
     cache: Option<PathBuf>,
-    /// Timeout of one web request in seconds.
-    #[arg(long, value_name = "SECONDS", default_value_t = OpenOptions::default().timeout.as_secs())]
-    timeout: u64,
+    /// Timeout of one web request in seconds (default: the setting `cache.timeout`).
+    #[arg(long, value_name = "SECONDS")]
+    timeout: Option<u64>,
 }
 
 impl Open {
@@ -107,7 +107,7 @@ impl Open {
         Ok(OpenOptions {
             offline: self.offline,
             cache,
-            timeout: Duration::from_secs(self.timeout),
+            timeout: self.timeout.map(Duration::from_secs),
             current: None,
             ..OpenOptions::default()
         })
@@ -368,14 +368,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cli_timeout_defaults_to_the_resolver_timeout() {
+    fn cli_leaves_offline_cache_and_timeout_to_the_settings() {
         let cli =
             Cli::try_parse_from(["noesis", "check", "o.ttl"]).unwrap_or_else(|e| panic!("{e}"));
         let Command::Check { open, .. } = cli.command else {
             panic!("check parses as check")
         };
         let options = open.options().unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(options.timeout, OpenOptions::default().timeout);
+        assert!(!options.offline);
+        assert_eq!(options.cache, None);
+        assert_eq!(options.timeout, None);
     }
 
     #[test]

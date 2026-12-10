@@ -130,11 +130,10 @@ impl Core {
             .web_file_of(iri)
             .map(Utf8Path::to_owned)
             .ok_or_else(|| ApiError::TaskFailed(format!("{iri} is no web import")))?;
-        let options = project::resolver_options(&state.options, &state.settings());
+        let options = project::web_options(&state.options, &state.settings());
         let cache = options
             .cache
             .clone()
-            .or_else(resolver::Cache::default_dir)
             .ok_or_else(|| ApiError::TaskFailed("no cache folder".to_owned()))?;
         let handle = self.inner.tasks.submit(Refreshing {
             iri: iri.to_owned(),

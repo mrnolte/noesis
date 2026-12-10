@@ -439,7 +439,7 @@ expression: schema
       "user"
     ],
     "when": null,
-    "applies": "push"
+    "applies": "load-missing"
   },
   {
     "key": "cache.max_age_days",

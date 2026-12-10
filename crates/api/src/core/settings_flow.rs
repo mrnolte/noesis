@@ -14,6 +14,23 @@ use crate::project::ProjectState;
 use crate::settings_checks::CHECKS;
 use crate::settings_dto::SettingValueDto;
 
+/// Hands one option to its part with its value in `after`.
+type Push = fn(&Core, &Settings);
+
+/// The handler of each option that applies by [`Applies::Push`]; every such option has exactly one.
+const PUSHED: &[(&str, Push)] = &[
+    (options::EDITOR_UNDO_DEPTH.key(), |core, after| {
+        let depth = after.get(&options::EDITOR_UNDO_DEPTH);
+        // Without a writer the core has stopped; nothing is left to undo.
+        let _ = core.send(Request::SetUndoDepth(
+            usize::try_from(depth).unwrap_or(usize::MAX),
+        ));
+    }),
+    (options::TASKS_IDLE.key(), |core, after| {
+        core.inner.tasks.set_idle(after.get(&options::TASKS_IDLE));
+    }),
+];
+
 impl Core {
     /// The settings in effect now: the user's, and the open project's.
     pub fn settings(&self) -> Arc<Settings> {
@@ -90,16 +107,10 @@ impl Core {
     /// Hands the options that apply by [`Applies::Push`] to their parts: each that differs between `before` and
     /// `after`, every one without `before`.
     fn apply_pushed(&self, before: Option<&Settings>, after: &Settings) {
-        let changed = |key: &str| before.is_none_or(|before| before.value(key) != after.value(key));
-        if changed(options::EDITOR_UNDO_DEPTH.key()) {
-            let depth = after.get(&options::EDITOR_UNDO_DEPTH);
-            // Without a writer the core has stopped; nothing is left to undo.
-            let _ = self.send(Request::SetUndoDepth(
-                usize::try_from(depth).unwrap_or(usize::MAX),
-            ));
-        }
-        if changed(options::TASKS_IDLE.key()) {
-            self.inner.tasks.set_idle(after.get(&options::TASKS_IDLE));
+        for (key, push) in PUSHED {
+            if before.is_none_or(|before| before.value(key) != after.value(key)) {
+                push(self, after);
+            }
         }
     }
 
@@ -124,16 +135,32 @@ impl Core {
                 .filter_map(|key| options::spec(key))
                 .any(|spec| spec.applies == how)
         };
-        if applies(Applies::Reload) {
+        // Compared with what the project was loaded under: a change while it opened counts once it is open.
+        let roots = if applies(Applies::Reload) {
+            Some(std::slice::from_ref(&state.root))
+        } else if applies(Applies::LoadMissing)
+            && !crate::project::web_options(&state.options, after)
+                .web
+                .offline
+        {
+            // Resolving again fetches only what is unresolved; loaded web imports stay, also if their cache entry
+            // is old.
+            Some(&[][..])
+        } else {
+            None
+        };
+        if let Some(roots) = roots {
             let options = crate::reload::ReloadOptions {
                 discard_unsaved: false,
             };
-            match self.reload(std::slice::from_ref(&state.root), &options) {
+            match self.reload(roots, &options) {
                 Ok(_) | Err(ApiError::NoProject | ApiError::Cancelled | ApiError::Stopped) => {}
                 Err(err) => tracing::warn!(%err, "reloading after a change of the settings failed"),
             }
-        } else if applies(Applies::Recheck) || !after.problems().eq(before.problems()) {
-            // The problems of the settings files themselves are among the project's.
+        }
+        // Also after a reload: one that finds nothing to load leaves the problems as they were. The problems of the
+        // settings files themselves are among the project's.
+        if applies(Applies::Recheck) || !after.problems().eq(before.problems()) {
             self.diagnostics_reset();
         }
     }
@@ -183,5 +210,25 @@ impl Core {
                 Ok(applied)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use settings::{Applies, options::SCHEMA};
+
+    use super::PUSHED;
+
+    #[test]
+    fn every_pushed_option_has_one_handler() {
+        let mut pushed: Vec<&str> = SCHEMA
+            .iter()
+            .filter(|spec| spec.applies == Applies::Push)
+            .map(|spec| spec.key)
+            .collect();
+        let mut handled: Vec<&str> = PUSHED.iter().map(|(key, _)| *key).collect();
+        pushed.sort_unstable();
+        handled.sort_unstable();
+        assert_eq!(handled, pushed);
     }
 }

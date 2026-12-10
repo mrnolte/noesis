@@ -1,4 +1,5 @@
-//! P37 probes run on a task and retain their results across local commands.
+//! Whether the ontology IRIs of the project serve RDF or HTML on the web: probed on a task, and the answers kept
+//! for the reloads of one opening.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -10,8 +11,21 @@ use tasks::{Task, TaskCtx, TaskError, TaskKind};
 use super::{Diagnostic, RichText, Severity, locate::Locator, rules};
 use crate::project::ProjectState;
 
+/// How long the answer of a probe stands. Not the validity of cached imports: a short one would probe at every check.
+const PROBE_STANDS: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// The answer of a probe: since when it stands (`None`: until the next check), and whether the IRI serves RDF or
+/// HTML (`None`: no answer).
+type Answer = (Option<Instant>, Option<bool>);
+
+/// Whether an answer given `since` still stands.
+fn stands_now(since: Option<Instant>) -> bool {
+    since.is_some_and(|since| since.elapsed() < PROBE_STANDS)
+}
+
+/// The answers by IRI.
 #[derive(Debug, Default)]
-pub(crate) struct Probes(Mutex<HashMap<String, (Instant, Option<bool>)>>);
+pub(crate) struct Probes(Mutex<HashMap<String, Answer>>);
 
 impl Probes {
     /// Probes the ontology IRIs not probed lately; whether what the diagnostics show changed: an IRI that newly serves
@@ -24,20 +38,11 @@ impl Probes {
         {
             return changed;
         }
-        let Some(cache) = state
-            .options
-            .cache
-            .clone()
-            .or_else(resolver::Cache::default_dir)
-        else {
+        let options = crate::project::web_options(&state.options, &state.settings());
+        let Some(cache) = options.cache else {
             return changed;
         };
-        let options = resolver::WebOptions {
-            offline: state.options.offline,
-            timeout: state.options.timeout,
-            ..resolver::WebOptions::default()
-        };
-        let web = resolver::Web::new(resolver::Cache::new(cache), &options);
+        let web = resolver::Web::new(resolver::Cache::new(cache), &options.web);
         for doc in super::context::context(state, snapshot).project {
             let Some(iri) = snapshot
                 .document(doc)
@@ -54,16 +59,24 @@ impl Probes {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .get(&iri)
-                .is_some_and(|(time, _)| time.elapsed() < Duration::from_secs(7 * 24 * 60 * 60));
+                .is_some_and(|(since, _)| stands_now(*since));
             if fresh {
                 continue;
             }
             let result = web.probe(&iri);
-            let before = self
-                .0
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(iri, (Instant::now(), result));
+            // Offline only the cache answers; what it cannot answer is asked again once online, at the next check.
+            let stands = !(options.web.offline && result.is_none());
+            let mut answers = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            // A probe that ran offline and ends after one that ran online keeps the online answer.
+            if !stands
+                && answers
+                    .get(&iri)
+                    .is_some_and(|(since, _)| stands_now(*since))
+            {
+                continue;
+            }
+            let before = answers.insert(iri, (stands.then(Instant::now), result));
+            drop(answers);
             // Only `Some(false)` shows as a problem.
             let shown = |r: Option<bool>| r == Some(false);
             changed |= shown(result) != before.is_some_and(|(_, was)| shown(was));
@@ -199,8 +212,8 @@ impl Task for Checking {
 mod tests {
     use super::*;
 
-    /// How long ago a probe counts as stale: older than the week the probes keep.
-    const STALE: Duration = Duration::from_secs(8 * 24 * 60 * 60);
+    /// How long ago a probe counts as stale: a day longer than its answer stands.
+    const STALE: Duration = PROBE_STANDS.saturating_add(Duration::from_secs(24 * 60 * 60));
 
     #[test]
     fn web_probe_reports_a_vanished_finding() {
@@ -268,7 +281,7 @@ mod tests {
                 .0
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .insert(iri.into(), (Instant::now() - STALE, was));
+                .insert(iri.into(), (Some(Instant::now() - STALE), was));
             let shown_before = !state
                 .web
                 .diagnostics(&state, &snapshot, &sources)

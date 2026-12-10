@@ -133,6 +133,7 @@ impl Core {
             }
         }
         let settings = project::settings_of(self.inner.user_settings.layer(), target);
+        tasks::pause::point("load.settings_read");
         let mut loaded = project::load(target, options, &settings, &group)?;
         let mut state = ProjectState::new(&mut loaded, target, options, settings);
         let current = current_on_open(

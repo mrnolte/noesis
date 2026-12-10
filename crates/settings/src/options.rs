@@ -383,7 +383,7 @@ options! {
         key: "cache.offline",
         kind: Kind::Bool,
         levels: USER,
-        applies: Applies::Push,
+        applies: Applies::LoadMissing,
         description: "No network access: web imports come from the cache only. Going online loads the web \
             imports that are missing.",
     };
@@ -586,7 +586,9 @@ mod tests {
             CACHE_FOLDER.key(),
         ];
         for option in SCHEMA {
-            if option.applies == Applies::Push || ui.contains(&option.key) {
+            if matches!(option.applies, Applies::Push | Applies::LoadMissing)
+                || ui.contains(&option.key)
+            {
                 assert_eq!(option.levels, Levels::USER, "{}", option.key);
             }
         }

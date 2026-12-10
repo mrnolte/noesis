@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 
 use api::{Core, CoreOptions, Event, Layer, OpenOptions, SettingValueDto, UserSettings, options};
 use camino::{Utf8Path, Utf8PathBuf};
+#[path = "../../resolver/tests/common/mod.rs"]
+mod web_common;
 
 const ONTOLOGY: &str = "@prefix owl: <http://www.w3.org/2002/07/owl#> .
 
@@ -545,6 +547,14 @@ fn defaults_of_the_parts_are_the_schema_defaults() {
         commands::DEFAULT_UNDO_DEPTH
     );
     assert_eq!(options::TASKS_IDLE.default_value(), tasks::DEFAULT_IDLE);
+    assert_eq!(
+        options::CACHE_TIMEOUT.default_value(),
+        resolver::DEFAULT_TIMEOUT
+    );
+    assert_eq!(
+        Duration::from_secs(u64::from(options::CACHE_MAX_AGE_DAYS.default_value()) * 24 * 60 * 60),
+        resolver::DEFAULT_MAX_AGE
+    );
 }
 
 #[test]
@@ -563,4 +573,219 @@ fn closing_leaves_the_user_settings_in_effect() {
     .unwrap_or_else(|e| panic!("{e}"));
     assert!(core.settings().get(&options::WRITE_READ_BACK));
     assert!(core.settings().project().is_none());
+}
+
+/// A web server that answers every request with an ontology named by its URL.
+fn ontology_server() -> web_common::Server {
+    web_common::Server::start(|request| {
+        let host = request.headers.get("host").cloned().unwrap_or_default();
+        web_common::Reply::ok(
+            "text/turtle",
+            &web_common::ontology(&format!("http://{host}{}", request.path), &[]),
+        )
+    })
+}
+
+/// The requests `server` had for `path`.
+fn requests(server: &web_common::Server, path: &str) -> usize {
+    server.requests().iter().filter(|r| r.path == path).count()
+}
+
+/// Writes `main.ttl` importing `imports`.
+fn import(project: &Utf8Path, imports: &[&str]) {
+    write(
+        &project.join("main.ttl"),
+        &web_common::ontology("http://e/main", imports),
+    );
+}
+
+/// The user settings of `f` with the cache in its folder and `more` besides. The folder is a TOML literal string:
+/// backslashes stay as they are.
+fn web_user(f: &Fixture, more: &str) {
+    let cache = f.project.with_file_name("web-cache");
+    assert!(!cache.as_str().contains('\''), "{cache}");
+    write(&f.user, &format!("[cache]\nfolder = '{cache}'\n{more}"));
+}
+
+/// Opens `target` as the app does: offline and timeout as the settings say.
+fn open_as_the_app(core: &Core, target: &Utf8Path) {
+    core.open_project(target, &OpenOptions::default())
+        .unwrap_or_else(|e| panic!("{target}: {e}"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+}
+
+fn loaded(core: &Core, iri: &str) -> bool {
+    let info = core.project_info().unwrap_or_else(|e| panic!("{e}"));
+    info.documents
+        .iter()
+        .any(|d| matches!(&d.origin, api::Origin::Web { iri: web, .. } if web == iri))
+}
+
+fn go_online(core: &Core, online: bool) {
+    set_user(
+        core,
+        options::CACHE_OFFLINE.key(),
+        Some(SettingValueDto::Bool(!online)),
+    );
+}
+
+#[test]
+fn offline_setting_makes_no_request() {
+    let f = fixture();
+    let server = ontology_server();
+    let a = server.url("/a");
+    import(&f.project, &[&a]);
+    web_user(&f, "offline = true\n");
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    open_as_the_app(&core, &f.project);
+    assert!(server.requests().is_empty());
+    assert!(!loaded(&core, &a));
+}
+
+#[test]
+fn going_online_loads_only_missing_web_imports() {
+    let f = fixture();
+    let server = ontology_server();
+    let (a, b) = (server.url("/a"), server.url("/b"));
+    // `a` is in the cache, but too old to be used without asking when online.
+    import(&f.project, &[&a]);
+    web_user(&f, "max_age_days = 0\n");
+    {
+        let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+        open_as_the_app(&core, &f.project);
+        assert!(loaded(&core, &a));
+    }
+    import(&f.project, &[&a, &b]);
+    web_user(&f, "max_age_days = 0\noffline = true\n");
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    open_as_the_app(&core, &f.project);
+    let asked_a = requests(&server, "/a");
+    assert!(loaded(&core, &a));
+    assert!(!loaded(&core, &b));
+    assert_eq!(requests(&server, "/b"), 0);
+    go_online(&core, true);
+    assert!(loaded(&core, &b), "loaded once online");
+    assert_eq!(requests(&server, "/a"), asked_a, "the loaded import stays");
+}
+
+#[test]
+fn going_online_while_opening_loads_the_missing_web_imports() {
+    let f = fixture();
+    let server = ontology_server();
+    let b = server.url("/b");
+    import(&f.project, &[&b]);
+    web_user(&f, "offline = true\n");
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    let hold = tasks::pause::hold("load.settings_read");
+    let opening = {
+        let core = core.clone();
+        let target = f.project.clone();
+        std::thread::spawn(move || open_as_the_app(&core, &target))
+    };
+    assert!(hold.reached(GUARD));
+    // The project reads its files under the settings it was opened with: offline.
+    go_online(&core, true);
+    hold.release();
+    opening.join().unwrap_or_else(|_| panic!("opens"));
+    assert!(loaded(&core, &b));
+}
+
+#[test]
+fn going_offline_reloads_nothing() {
+    let f = fixture();
+    let server = ontology_server();
+    let a = server.url("/a");
+    import(&f.project, &[&a]);
+    web_user(&f, "");
+    let (core, events) = core_with(UserSettings::at(f.user.clone()));
+    open_as_the_app(&core, &f.project);
+    assert!(loaded(&core, &a));
+    let asked = server.requests().len();
+    let revision = core
+        .project_info()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .revision;
+    drain(&events);
+    go_online(&core, false);
+    assert_eq!(
+        changed_keys(&events, GUARD),
+        Some(vec!["cache.offline".to_owned()])
+    );
+    // The change took effect before writing it returned: what it would load is loaded by now.
+    assert_eq!(server.requests().len(), asked);
+    assert_eq!(
+        core.project_info()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .revision,
+        revision
+    );
+    assert!(loaded(&core, &a));
+}
+
+#[test]
+fn going_online_probes_the_ontology_iris_again() {
+    let f = fixture();
+    let server = web_common::Server::start(|_| web_common::Reply::status(404));
+    let iri = server.url("/o");
+    write(
+        &f.project.join("main.ttl"),
+        &web_common::ontology(&iri, &[]),
+    );
+    web_user(&f, "offline = true\n");
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    open_as_the_app(&core, &f.project);
+    // The probes run beside a check, which shows their answers once they are in.
+    let not_on_web = |core: &Core| {
+        let deadline = Instant::now() + GUARD;
+        loop {
+            let shown = core
+                .check()
+                .unwrap_or_else(|e| panic!("check: {e}"))
+                .diagnostics
+                .iter()
+                .any(|d| d.rule == api::rules::MODELING_NOT_ON_WEB);
+            if shown || Instant::now() > deadline {
+                return shown;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    core.check().unwrap_or_else(|e| panic!("check: {e}"));
+    let deadline = Instant::now() + GUARD;
+    while core
+        .tasks()
+        .tasks
+        .iter()
+        .any(|task| task.title == "Check Ontology IRIs on the Web")
+    {
+        assert!(Instant::now() < deadline, "the offline probe ends");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let shown = core
+        .check()
+        .unwrap_or_else(|e| panic!("check: {e}"))
+        .diagnostics
+        .iter()
+        .any(|d| d.rule == api::rules::MODELING_NOT_ON_WEB);
+    assert!(!shown, "offline the cache cannot answer");
+    assert!(server.requests().is_empty());
+    go_online(&core, true);
+    assert!(not_on_web(&core), "asked once online");
+}
+
+#[test]
+fn going_online_with_nothing_to_load_still_shows_new_problems() {
+    let f = fixture();
+    web_user(&f, "offline = true\n");
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    open_as_the_app(&core, &f.project);
+    assert!(problems_in(&core, &f.user).is_empty());
+    // One edit: online, and a folder the check refuses.
+    write(&f.user, "[cache]\noffline = false\nfolder = \"relative\"\n");
+    core.set_setting(Layer::User, options::CACHE_MAX_AGE_DAYS.key(), None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        problems_in(&core, &f.user),
+        [("settings.invalid".to_owned(), Some(3))]
+    );
 }

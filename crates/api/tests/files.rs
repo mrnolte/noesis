@@ -49,7 +49,7 @@ fn open(files: &[(&str, &str)]) -> (Core, Folder) {
     let options = OpenOptions {
         offline: true,
         cache: Some(folder.path.join(".cache")),
-        timeout: Duration::from_secs(10),
+        timeout: Some(Duration::from_secs(10)),
         ..OpenOptions::default()
     };
     core.open_project(&folder.path, &options)
