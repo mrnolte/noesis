@@ -164,4 +164,36 @@ describe("saving text files", () => {
     expect(await again).toBe(true);
     expect(texts.get("a")).toMatchObject({ saved: "one", hash: "h1" });
   });
+
+  it("focus_loss_saves_only_with_its_switch_on", async () => {
+    const { texts, writes } = buffers();
+    texts.autoSave = { onFocusLoss: false, afterIdle: null };
+    await texts.open("a");
+    texts.edit("a", "one");
+    texts.focusLost();
+    await settle();
+    expect(writes).toEqual([]);
+    texts.autoSave = { onFocusLoss: true, afterIdle: null };
+    texts.focusLost();
+    await settle();
+    expect(writes.map((w) => w.text)).toEqual(["one"]);
+  });
+
+  it("a_quiet_time_saves_once_no_text_changed_for_it", async () => {
+    vi.useFakeTimers();
+    try {
+      const { texts, writes } = buffers();
+      texts.autoSave = { onFocusLoss: false, afterIdle: 2 };
+      await texts.open("a");
+      texts.edit("a", "one");
+      await vi.advanceTimersByTimeAsync(1000);
+      texts.edit("a", "two");
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(writes).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(writes.map((w) => w.text)).toEqual(["two"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

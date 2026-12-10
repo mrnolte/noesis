@@ -266,8 +266,6 @@ doc: DocIdDto | null } | null, ErrorDto>(__TAURI_INVOKE("problem_group_of", { pa
 	refreshImport: (iri: string) => typedError<RevisionDto, ErrorDto>(__TAURI_INVOKE("refresh_import", { iri })),
 	/**  The window lost the focus: auto-save if set so. */
 	focusLost: () => typedError<null, ErrorDto>(__TAURI_INVOKE("focus_lost")),
-	/**  Sets when the core of this window saves by itself; there is no settings page for it yet. */
-	setAutoSave: (autoSave: AutoSave) => typedError<null, ErrorDto>(__TAURI_INVOKE("set_auto_save", { autoSave })),
 	/**
 	 *  Asks the windows of this project window's project, as before closing the window, whether the project may close
 	 *  or be replaced; `true` once every one agreed (saved, or its changes may go), `false` on „Cancel“ or while another
@@ -524,7 +522,7 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 	addFiles: (sources: AddSource[], folder: string) => typedError<AddedFile[], ErrorDto>(__TAURI_INVOKE("add_files", { sources, folder })),
 	/**  Tells the app the files of the text tabs of `window` with unsaved changes, which closing it asks about. */
 	setUnsavedText: (files: string[]) => __TAURI_INVOKE<void>("set_unsaved_text", { files }),
-	/**  When the core of this window saves by itself; the text tabs follow it. */
+	/**  When the core of this window saves by itself; the text tabs read it when a project opens. */
 	autoSave: () => typedError<AutoSave, ErrorDto>(__TAURI_INVOKE("auto_save")),
 	/**  The documents with unsaved changes, for the question before closing the project together with the text tabs. */
 	unsavedDocuments: () => typedError<DocIdDto[], ErrorDto>(__TAURI_INVOKE("unsaved_documents")),
@@ -641,16 +639,13 @@ export type AppliedDto = {
 	created: AxiomIdDto[],
 };
 
-/**  When the core saves by itself; the default is [`AutoSave::OnFocusLoss`]. */
-export type AutoSave = 
-/**  Never. */
-{ mode: "Off" } | 
-/**  When the window loses the focus ([`Core::focus_lost`](crate::Core::focus_lost)). */
-{ mode: "OnFocusLoss" } | 
-/**  When the model has not changed for this many seconds. */
-{ mode: "AfterIdle"; 
-/**  The quiet time. */
-seconds: number };
+/**  When the core saves by itself, as the settings `save.*` say; either, both or neither. */
+export type AutoSave = {
+	/**  When the window loses the focus ([`Core::focus_lost`](crate::Core::focus_lost)). */
+	onFocusLoss: boolean,
+	/**  When the model has not changed for this many seconds. */
+	afterIdle: number | null,
+};
 
 /**
  *  The components a change added, removed or replaced; `replaced` includes those whose stale mark came or went,

@@ -177,27 +177,14 @@ impl Core {
         })
     }
 
-    /// Sets when the core saves by itself.
-    pub fn set_auto_save(&self, auto_save: AutoSave) {
-        *self
-            .inner
-            .auto_save
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = auto_save;
-    }
-
-    /// When the core saves by itself.
+    /// When the core saves by itself, as the settings in effect say.
     pub fn auto_save(&self) -> AutoSave {
-        *self
-            .inner
-            .auto_save
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        AutoSave::of(&self.settings())
     }
 
-    /// The window lost the focus: with [`AutoSave::OnFocusLoss`], the core saves in the background.
+    /// The window lost the focus: with [`AutoSave::on_focus_loss`], the core saves in the background.
     pub fn focus_lost(&self) {
-        if self.auto_save() == AutoSave::OnFocusLoss {
+        if self.auto_save().on_focus_loss {
             let core = self.clone();
             let spawned = thread::Builder::new()
                 .name("auto-save-now".to_owned())
@@ -444,8 +431,8 @@ fn path_of(state: &ProjectState, doc: DocId) -> Result<&Utf8Path, ApiError> {
 /// How long the auto-save thread waits when nothing is due.
 const AUTO_SAVE_IDLE_WAIT: Duration = Duration::from_secs(3600);
 
-/// Saves after the quiet time of [`AutoSave::AfterIdle`]: each change of a document restarts the clock.
-/// Ends with the core.
+/// Saves after the quiet time of [`AutoSave::after_idle`]: each change of a document restarts the clock with the
+/// quiet time the settings give then, and the save is skipped if they no longer ask for it. Ends with the core.
 pub(super) fn run_auto_save(core: &Weak<Inner>, events: &Receiver<Event>) {
     let mut due: Option<Instant> = None;
     loop {
