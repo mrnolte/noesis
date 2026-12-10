@@ -190,8 +190,6 @@ struct Inner {
     /// has pushed them first. Held while the settings are read again, so that an older read never replaces a newer
     /// one.
     in_effect: Mutex<Option<Arc<settings::Settings>>>,
-    /// When the core saves by itself.
-    auto_save: Mutex<AutoSave>,
     /// One auto-save at a time.
     auto_saving: Mutex<()>,
     /// Holds on saving, for tests.
@@ -535,7 +533,6 @@ impl Core {
                 user_settings: options.user_settings.clone(),
                 _user_listener: Arc::clone(&user_listener),
                 in_effect: Mutex::new(None),
-                auto_save: Mutex::new(AutoSave::default()),
                 auto_saving: Mutex::new(()),
                 save_hold: Arc::default(),
                 copy_hold: Arc::default(),

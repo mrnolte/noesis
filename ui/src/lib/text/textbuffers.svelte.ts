@@ -62,7 +62,7 @@ export class TextBuffers {
   private host: TextHost;
   private idle: ReturnType<typeof setTimeout> | null = null;
   /** When the window saves by itself, as the core of the window has it. */
-  autoSave: AutoSave = { mode: "OnFocusLoss" };
+  autoSave: AutoSave = { onFocusLoss: true, afterIdle: null };
 
   constructor(host: TextHost) {
     this.host = host;
@@ -286,14 +286,15 @@ export class TextBuffers {
 
   /** The window lost the focus: with auto-save on focus loss, the texts are saved. */
   focusLost() {
-    if (this.autoSave.mode === "OnFocusLoss") void this.saveQuietly();
+    if (this.autoSave.onFocusLoss) void this.saveQuietly();
   }
 
   /** With auto-save after a quiet time, saves once no text changed for that long. */
   private scheduleIdle() {
-    if (this.autoSave.mode !== "AfterIdle") return;
+    const seconds = this.autoSave.afterIdle;
+    if (seconds === null) return;
     if (this.idle) clearTimeout(this.idle);
-    this.idle = setTimeout(() => void this.saveQuietly(), this.autoSave.seconds * 1000);
+    this.idle = setTimeout(() => void this.saveQuietly(), seconds * 1000);
   }
 
   /** Saves by itself: what changed on disk waits for a save asked for. */

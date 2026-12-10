@@ -140,7 +140,6 @@ pub fn builder() -> Builder<tauri::Wry> {
             project::reload_documents,
             project::refresh_import,
             project::focus_lost,
-            project::set_auto_save,
             crate::close::request_close,
             crate::close::answer_close,
             edit::execute,

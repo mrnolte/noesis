@@ -119,29 +119,32 @@ pub struct MergedDocument {
     pub conflicts: u32,
 }
 
-/// When the core saves by itself; the default is [`AutoSave::OnFocusLoss`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(tag = "mode")]
-pub enum AutoSave {
-    /// Never.
-    Off,
+/// When the core saves by itself, as the settings `save.*` say; either, both or neither.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoSave {
     /// When the window loses the focus ([`Core::focus_lost`](crate::Core::focus_lost)).
-    #[default]
-    OnFocusLoss,
+    pub on_focus_loss: bool,
     /// When the model has not changed for this many seconds.
-    AfterIdle {
-        /// The quiet time.
-        seconds: u32,
-    },
+    pub after_idle: Option<u32>,
 }
 
 impl AutoSave {
-    /// The quiet time after which it saves, for [`AutoSave::AfterIdle`].
-    pub(crate) fn idle(self) -> Option<Duration> {
-        match self {
-            AutoSave::AfterIdle { seconds } => Some(Duration::from_secs(u64::from(seconds))),
-            AutoSave::Off | AutoSave::OnFocusLoss => None,
+    /// What `settings` say.
+    pub(crate) fn of(settings: &settings::Settings) -> AutoSave {
+        use settings::options::{SAVE_AFTER_IDLE, SAVE_IDLE_SECONDS, SAVE_ON_FOCUS_LOSS};
+        AutoSave {
+            on_focus_loss: settings.get(&SAVE_ON_FOCUS_LOSS),
+            after_idle: settings
+                .get(&SAVE_AFTER_IDLE)
+                .then(|| settings.get(&SAVE_IDLE_SECONDS)),
         }
+    }
+
+    /// The quiet time after which it saves.
+    pub(crate) fn idle(self) -> Option<Duration> {
+        self.after_idle
+            .map(|seconds| Duration::from_secs(u64::from(seconds)))
     }
 }
 
