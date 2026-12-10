@@ -22,14 +22,14 @@ use crate::task_docs::TaskDocs;
 use crate::view::{Languages, Names, Rendering};
 
 /// How to open a project.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct OpenOptions {
-    /// No network access; web imports come from the cache only.
+    /// No network access whatever `cache.offline` says; web imports come from the cache only.
     pub offline: bool,
-    /// The cache folder; `None` takes the per-user one.
+    /// The cache folder in place of `cache.folder`.
     pub cache: Option<Utf8PathBuf>,
-    /// Timeout of one web request.
-    pub timeout: Duration,
+    /// The timeout of one web request in place of `cache.timeout`.
+    pub timeout: Option<Duration>,
     /// The ontology that was current when the project was last open.
     pub current: Option<crate::CurrentOntology>,
     /// Whether a project open in the core is closed first; without it, opening
@@ -43,21 +43,6 @@ pub struct OpenOptions {
     /// Whether the project's files are watched and reloaded when they change. The app turns
     /// it on; the CLI and tests mostly leave it off.
     pub watch: bool,
-}
-
-impl Default for OpenOptions {
-    fn default() -> Self {
-        OpenOptions {
-            offline: false,
-            cache: None,
-            timeout: resolver::DEFAULT_TIMEOUT,
-            current: None,
-            replace: false,
-            discard_unsaved: false,
-            system_languages: Vec::new(),
-            watch: false,
-        }
-    }
 }
 
 /// How to close a project.
@@ -251,6 +236,7 @@ pub(crate) fn resolver_options(
     options: &OpenOptions,
     settings: &settings::Settings,
 ) -> ProjectOptions {
+    let WebAccess { web, cache } = web_options(options, settings);
     ProjectOptions {
         excluded: settings
             .project()
@@ -262,12 +248,41 @@ pub(crate) fn resolver_options(
                     .collect()
             })
             .unwrap_or_default(),
+        web,
+        cache,
+    }
+}
+
+/// How web imports are fetched, and where they are cached.
+pub(crate) struct WebAccess {
+    pub(crate) web: WebOptions,
+    /// `None` only if the user has no cache folder.
+    pub(crate) cache: Option<Utf8PathBuf>,
+}
+
+/// The web access of opening with `options` under `settings`: what `options` sets overrides the settings; without a
+/// folder in either, the user's cache folder.
+pub(crate) fn web_options(options: &OpenOptions, settings: &settings::Settings) -> WebAccess {
+    use settings::options::{CACHE_FOLDER, CACHE_MAX_AGE_DAYS, CACHE_OFFLINE, CACHE_TIMEOUT};
+    const DAY: u64 = 24 * 60 * 60;
+    WebAccess {
         web: WebOptions {
-            offline: options.offline,
-            timeout: options.timeout,
-            ..WebOptions::default()
+            offline: options.offline || settings.get(&CACHE_OFFLINE),
+            timeout: options
+                .timeout
+                .unwrap_or_else(|| settings.get(&CACHE_TIMEOUT)),
+            max_age: Duration::from_secs(u64::from(settings.get(&CACHE_MAX_AGE_DAYS)) * DAY),
         },
-        cache: options.cache.clone(),
+        cache: options
+            .cache
+            .clone()
+            .or_else(|| {
+                settings
+                    .get(&CACHE_FOLDER)
+                    .as_deref()
+                    .and_then(crate::settings_checks::cache_folder)
+            })
+            .or_else(resolver::Cache::default_dir),
     }
 }
 
@@ -633,5 +648,70 @@ impl ProjectState {
     /// The settings of the diagnostics.
     pub(crate) fn diagnostic_settings(&self) -> settings::DiagnosticSettings {
         self.settings().diagnostics()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The settings with the user file `text`; the folder lives as long as the settings are read.
+    fn user_settings(text: &str) -> (tempfile::TempDir, settings::Settings) {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let file = Utf8PathBuf::from_path_buf(dir.path().join("settings.toml"))
+            .unwrap_or_else(|p| panic!("{}", p.display()));
+        std::fs::write(&file, text).unwrap_or_else(|e| panic!("{e}"));
+        let settings = settings::Settings::read(Some(&file), None, crate::settings_checks::CHECKS);
+        (dir, settings)
+    }
+
+    #[test]
+    fn max_age_and_timeout_follow_the_settings() {
+        let (_dir, defaults) = user_settings("");
+        let web = web_options(&OpenOptions::default(), &defaults).web;
+        assert_eq!(web.max_age, resolver::DEFAULT_MAX_AGE);
+        assert_eq!(web.timeout, resolver::DEFAULT_TIMEOUT);
+        assert!(!web.offline);
+        let (_dir, set) =
+            user_settings("[cache]\nmax_age_days = 2\ntimeout = 2500\noffline = true\n");
+        let web = web_options(&OpenOptions::default(), &set).web;
+        assert_eq!(web.max_age, Duration::from_secs(2 * 24 * 60 * 60));
+        assert_eq!(web.timeout, Duration::from_millis(2500));
+        assert!(web.offline);
+    }
+
+    #[test]
+    fn cache_folder_follows_the_setting() {
+        let (dir, _) = user_settings("");
+        let folder = Utf8PathBuf::from_path_buf(dir.path().join("web cache"))
+            .unwrap_or_else(|p| panic!("{}", p.display()));
+        let (_dir, set) = user_settings(&format!("[cache]\nfolder = '{folder}'\n"));
+        assert_eq!(
+            web_options(&OpenOptions::default(), &set).cache,
+            Some(folder)
+        );
+        // A relative folder would depend on where Noesis was started: the user's counts, and the file says why.
+        let (_dir, relative) = user_settings("[cache]\nfolder = \"cache\"\n");
+        assert_eq!(
+            web_options(&OpenOptions::default(), &relative).cache,
+            resolver::Cache::default_dir()
+        );
+        assert_eq!(relative.problems().count(), 1);
+    }
+
+    #[test]
+    fn command_line_overrides_offline_cache_and_timeout() {
+        let (_dir, set) =
+            user_settings("[cache]\noffline = false\ntimeout = 2500\nfolder = '/settings'\n");
+        let options = OpenOptions {
+            offline: true,
+            cache: Some(Utf8PathBuf::from("/flag")),
+            timeout: Some(Duration::from_secs(3)),
+            ..OpenOptions::default()
+        };
+        let web = web_options(&options, &set);
+        assert!(web.web.offline);
+        assert_eq!(web.web.timeout, Duration::from_secs(3));
+        assert_eq!(web.cache, Some(Utf8PathBuf::from("/flag")));
     }
 }

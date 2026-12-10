@@ -126,6 +126,7 @@ fn spec_dto(spec: &Spec) -> SettingSpecDto {
             Applies::OnRead => "on-read",
             Applies::Push => "push",
             Applies::Recheck => "recheck",
+            Applies::LoadMissing => "load-missing",
             Applies::Reload => "reload",
             Applies::Restart => "restart",
         }

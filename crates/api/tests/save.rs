@@ -79,7 +79,7 @@ fn options(folder: &Utf8Path) -> OpenOptions {
     OpenOptions {
         offline: true,
         cache: Some(folder.join(".cache")),
-        timeout: Duration::from_secs(10),
+        timeout: Some(Duration::from_secs(10)),
         ..OpenOptions::default()
     }
 }
