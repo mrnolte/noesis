@@ -18,6 +18,12 @@ export function describe(reason: unknown): { message: string; stack: string | nu
   }
 }
 
+/** Sends `reason` to the log as from `source`; a failing report is dropped, so that it raises no further error. */
+export function logError(reason: unknown, source: string, report: Report = commands.logUiError): void {
+  const { message, stack } = describe(reason);
+  report({ message, source, stack }).catch(() => {});
+}
+
 /**
  * Reports `error` events (`window.onerror`) and `unhandledrejection` of `target` through `report`. A failing report
  * is dropped: it must not raise a further error that would be reported again.
@@ -31,8 +37,5 @@ export function reportErrors(target: Window = window, report: Report = commands.
     const source = event.filename ? `${event.filename}:${event.lineno}:${event.colno}` : null;
     send({ message: event.message || message, source, stack });
   });
-  target.addEventListener("unhandledrejection", (event: PromiseRejectionEvent) => {
-    const { message, stack } = describe(event.reason);
-    send({ message, source: "unhandledrejection", stack });
-  });
+  target.addEventListener("unhandledrejection", (event: PromiseRejectionEvent) => logError(event.reason, "unhandledrejection", report));
 }

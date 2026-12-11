@@ -1,9 +1,10 @@
 // One UI-owned buffer per file and window, shared by its tabs. The core performs file I/O.
 // Clean buffers reload disk changes silently; dirty buffers ask before overwriting.
 
-import { commands, type AutoSave, type UnsavedText } from "../api/bindings";
+import { commands, type UnsavedText } from "../api/bindings";
 import { call, CoreError } from "../api/core";
 import { isAbsolute, parentOf } from "../paths";
+import { uiSettings } from "../settings.svelte";
 
 /** What the status bar says when a file does not open as text, by the core's error code. */
 const CANNOT_OPEN: Record<string, string> = {
@@ -61,8 +62,6 @@ export class TextBuffers {
   private buffers: Record<string, TextBuffer> = $state({});
   private host: TextHost;
   private idle: ReturnType<typeof setTimeout> | null = null;
-  /** When the window saves by itself, as the core of the window has it. */
-  autoSave: AutoSave = { onFocusLoss: true, afterIdle: null };
 
   constructor(host: TextHost) {
     this.host = host;
@@ -284,14 +283,15 @@ export class TextBuffers {
     if (was) this.host.changed();
   }
 
-  /** The window lost the focus: with auto-save on focus loss, the texts are saved. */
+  /** The window lost the focus: with auto-save on focus loss, the texts are saved. Without the user's settings (they
+   *  could not be read) nothing saves by itself. */
   focusLost() {
-    if (this.autoSave.onFocusLoss) void this.saveQuietly();
+    if (uiSettings.current?.autoSave.onFocusLoss) void this.saveQuietly();
   }
 
   /** With auto-save after a quiet time, saves once no text changed for that long. */
   private scheduleIdle() {
-    const seconds = this.autoSave.afterIdle;
+    const seconds = uiSettings.current?.autoSave.afterIdle ?? null;
     if (seconds === null) return;
     if (this.idle) clearTimeout(this.idle);
     this.idle = setTimeout(() => void this.saveQuietly(), seconds * 1000);

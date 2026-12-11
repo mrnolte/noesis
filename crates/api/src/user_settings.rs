@@ -27,6 +27,9 @@ struct Inner {
     watcher: Mutex<Option<resolver::watch::Watcher>>,
     /// Serializes reading the file again, so that an older read never replaces a newer one.
     reread: Mutex<()>,
+    /// Serializes changes of the file: each reads it, changes one option and replaces it, so that one at a time keeps
+    /// every change and never meets another's replacement.
+    writing: Mutex<()>,
 }
 
 impl std::fmt::Debug for UserSettings {
@@ -145,6 +148,22 @@ impl UserSettings {
         listener
     }
 
+    /// What the windows of the app follow.
+    pub fn ui(&self) -> crate::UiSettingsDto {
+        crate::UiSettingsDto::of(&self.settings())
+    }
+
+    /// Sets the option `key` in the user's file, checked against the schema (`None` removes it, so the default counts
+    /// again), reads the file again and tells the listeners.
+    pub fn set_value(
+        &self,
+        key: &str,
+        value: Option<crate::SettingValueDto>,
+    ) -> Result<(), ApiError> {
+        let value = crate::settings_dto::checked(Layer::User, key, value)?;
+        self.change(|path| settings::write_value(path, key, value, &atomic_file::Policy::PRIVATE))
+    }
+
     /// Sets `setting` in the user's file (`None` removes it, so the default counts again), reads the file again and
     /// tells the listeners.
     pub fn set<T: SettingValue>(
@@ -152,10 +171,44 @@ impl UserSettings {
         setting: &Setting<T>,
         value: Option<&T>,
     ) -> Result<(), ApiError> {
-        let path = self.path().ok_or_else(|| {
-            ApiError::Invalid("There is no user settings file to remember this in".to_owned())
-        })?;
-        settings::write(path, setting, value, &atomic_file::Policy::PRIVATE)?;
+        self.change(|path| settings::write(path, setting, value, &atomic_file::Policy::PRIVATE))
+    }
+
+    /// Writes `change` to the option it belongs to; an answer that asks again removes the option, whose default asks.
+    pub fn change_ui(&self, change: crate::UiSettingChange) -> Result<(), ApiError> {
+        use settings::options;
+        match change {
+            crate::UiSettingChange::Theme(theme) => {
+                self.set(&options::APPEARANCE_THEME, Some(&theme.setting()))
+            }
+            crate::UiSettingChange::ExternalDrop(answer) => {
+                let kept = crate::ExternalDrop::setting(answer);
+                let kept = (kept != options::ExternalDrop::Ask).then_some(kept);
+                self.set(&options::EDITOR_EXTERNAL_DROP, kept.as_ref())
+            }
+            crate::UiSettingChange::Offline(offline) => {
+                self.set(&options::CACHE_OFFLINE, Some(&offline))
+            }
+        }
+    }
+
+    /// The one way to change the user's file: `write` changes it, one change at a time; then the file is read again
+    /// and the listeners hear of it.
+    fn change(
+        &self,
+        write: impl FnOnce(&Utf8Path) -> Result<(), settings::SettingsError>,
+    ) -> Result<(), ApiError> {
+        let path = self
+            .path()
+            .ok_or_else(|| ApiError::Invalid("There are no user settings to change".to_owned()))?;
+        {
+            let _one = self
+                .inner
+                .writing
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            write(path)?;
+        }
         self.reread();
         Ok(())
     }

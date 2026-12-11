@@ -2,6 +2,7 @@
 
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { commands, type Theme } from "../api/bindings";
+import { changeUiSetting } from "../settings.svelte";
 import type { ToolLayout } from "../tools/layout.svelte";
 import { click, dragTo, escape, openRow, shoot, sleep, until } from "./screenshot";
 import type { Workspace } from "./workspace.svelte";
@@ -141,8 +142,8 @@ export async function projectSequence({ ws, layout, theme }: SequenceContext) {
   await shoot("empty-editor");
   while (ws.reopenClosed() !== null);
   const before = theme();
-  await commands.setTheme(before === "Light" ? "Dark" : "Light");
+  await changeUiSetting({ theme: before === "Light" ? "Dark" : "Light" });
   await shoot("project-other-theme");
-  await commands.setTheme(before);
+  await changeUiSetting({ theme: before });
   await commands.exit();
 }

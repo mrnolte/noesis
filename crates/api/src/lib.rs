@@ -50,7 +50,7 @@ pub mod workspace {
     };
 }
 
-pub use app_settings::unsaved_on_close;
+pub use app_settings::{ExternalDrop, Theme, UiSettingChange, UiSettingsDto, unsaved_on_close};
 pub use core::{Core, CoreOptions, CurrentOntology, Diagnostics, ProjectInfo, TaskList};
 pub use diagnostic::settings::RuleDto;
 pub use diagnostic::view::{

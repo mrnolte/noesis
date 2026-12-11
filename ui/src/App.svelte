@@ -6,7 +6,6 @@
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
   import { onMount, tick } from "svelte";
   import { commands, events, type RecentProject, type Theme, type ViewRef, type WindowPart } from "./lib/api/bindings";
-  import { call } from "./lib/api/core";
   import DataViewBench from "./lib/bench/DataViewBench.svelte";
   import Dialog from "./lib/shell/Dialog.svelte";
   import EditorArea from "./lib/shell/EditorArea.svelte";
@@ -23,7 +22,7 @@
   import { targetOf } from "./lib/shell/transfer";
   import ViewHost from "./lib/shell/ViewHost.svelte";
   import { Workspace } from "./lib/shell/workspace.svelte";
-  import { followTheme } from "./lib/theme/theme";
+  import { changeUiSetting, uiSettings } from "./lib/settings.svelte";
   import { ToolLayout, TOOLS, type ToolId } from "./lib/tools/layout.svelte";
   import ToolArea from "./lib/tools/ToolArea.svelte";
   import ToolView from "./lib/tools/ToolView.svelte";
@@ -52,7 +51,7 @@
   let recent: RecentProject[] = $state([]);
   /** Whether a change of the recent projects was heard: newer than the answer to the first question. */
   let recentHeard = false;
-  let theme: Theme = $state("System");
+  const theme: Theme = $derived(uiSettings.current?.theme ?? "System");
   /** „Select in Project Window“ from a tab: the document whose file the Project tool window selects. */
   let locate: { doc: number } | { path: string } | null = $state(null);
   /** „Select in Entities Window“ from a tab: the entity the Entities tool window selects. */
@@ -135,7 +134,7 @@
     exit: () => void commands.exit(),
     undo: () => void ws.step("undo"),
     redo: () => void ws.step("redo"),
-    setTheme: (t) => void call(commands.setTheme(t)).catch((err) => ws.report(err)),
+    setTheme: (t) => void changeUiSetting({ theme: t }).catch((err) => ws.report(err)),
     nextProblem: () => void ws.stepProblem(true),
     previousProblem: () => void ws.stepProblem(false),
     nextTab: () => ws.cycleTab(1),
@@ -295,7 +294,6 @@
         )?.focus({ preventScroll: true }),
       );
     };
-    const unfollow = followTheme((t) => (theme = t));
     const toolOpen = events.toolOpenEvent(getCurrentWebviewWindow()).listen(({ payload }) => {
       const { target, title, kind } = targetOf(payload);
       if (target.type === "file") void ws.openFile(target.path);
@@ -340,7 +338,6 @@
       }
     });
     return () => {
-      unfollow();
       void recentChanged.then((stop) => stop()).catch(() => {});
       void workspaceNotice.then((stop) => stop()).catch(() => {});
       persister.stop();

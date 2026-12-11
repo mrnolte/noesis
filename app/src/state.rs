@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use api::CurrentOntology;
+use api::{CurrentOntology, ExternalDrop, Theme};
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -90,67 +90,6 @@ struct UserFile {
     /// app ends: the next start without a project on the command line opens them again.
     #[serde(default)]
     open_at_exit: Vec<String>,
-}
-
-/// What an ontology or catalog from outside the project does when dropped on the editor.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
-pub enum ExternalDrop {
-    /// Copy it into the project folder and open it there.
-    CopyIntoProject,
-    /// Open it as a project of its own.
-    OpenAsProject,
-}
-
-impl ExternalDrop {
-    /// The answer the setting `editor.external_drop` keeps; `None`: it asks.
-    pub fn of(setting: api::options::ExternalDrop) -> Option<ExternalDrop> {
-        match setting {
-            api::options::ExternalDrop::Ask => None,
-            api::options::ExternalDrop::CopyIntoProject => Some(ExternalDrop::CopyIntoProject),
-            api::options::ExternalDrop::OpenAsProject => Some(ExternalDrop::OpenAsProject),
-        }
-    }
-
-    /// The setting that keeps `answer`; `None`: ask.
-    pub fn setting(answer: Option<ExternalDrop>) -> api::options::ExternalDrop {
-        match answer {
-            None => api::options::ExternalDrop::Ask,
-            Some(ExternalDrop::CopyIntoProject) => api::options::ExternalDrop::CopyIntoProject,
-            Some(ExternalDrop::OpenAsProject) => api::options::ExternalDrop::OpenAsProject,
-        }
-    }
-}
-
-/// The color theme of every window (user-wide).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
-pub enum Theme {
-    /// As the system says.
-    #[default]
-    System,
-    /// Islands Dark.
-    Dark,
-    /// Islands Light.
-    Light,
-}
-
-impl Theme {
-    /// The theme the setting `appearance.theme` names.
-    pub fn of(setting: api::options::Theme) -> Theme {
-        match setting {
-            api::options::Theme::System => Theme::System,
-            api::options::Theme::Dark => Theme::Dark,
-            api::options::Theme::Light => Theme::Light,
-        }
-    }
-
-    /// The setting that names this theme.
-    pub fn setting(self) -> api::options::Theme {
-        match self {
-            Theme::System => api::options::Theme::System,
-            Theme::Dark => api::options::Theme::Dark,
-            Theme::Light => api::options::Theme::Light,
-        }
-    }
 }
 
 /// Takes the preferences earlier versions kept in the user-wide state `kept` over into the user settings

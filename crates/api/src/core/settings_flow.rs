@@ -174,24 +174,13 @@ impl Core {
         key: &str,
         value: Option<SettingValueDto>,
     ) -> Result<AppliedDto, ApiError> {
-        let spec = settings::options::spec(key)
-            .ok_or_else(|| ApiError::Invalid(format!("Noesis has no setting `{key}`")))?;
-        if !spec.levels.allows(layer) || layer == Layer::Default || layer == Layer::Document {
-            return Err(ApiError::Invalid(format!(
-                "`{key}` cannot be set on this layer"
-            )));
-        }
-        let value = value.map(|value| value.into_value(spec)).transpose()?;
         match layer {
             Layer::User => {
-                let path = self.inner.user_settings.path().ok_or_else(|| {
-                    ApiError::Invalid("There are no user settings to change".to_owned())
-                })?;
-                settings::write_value(path, key, value, &atomic_file::Policy::PRIVATE)?;
-                self.inner.user_settings.reread();
+                self.inner.user_settings.set_value(key, value)?;
                 Ok(AppliedDto::none(self.inner.snapshots.latest().revision()))
             }
             _ => {
+                let value = crate::settings_dto::checked(layer, key, value)?;
                 let state = self.project()?;
                 let root = state.settings_to_change()?;
                 let file = root.join(if layer == Layer::ProjectLocal {

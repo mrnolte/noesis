@@ -260,16 +260,6 @@ pub async fn focus_lost(
     .await
 }
 
-/// When the core of this window saves by itself; the text tabs read it when a project opens.
-#[tauri::command]
-#[specta::specta]
-pub async fn auto_save(
-    window: WebviewWindow,
-    windows: State<'_, Windows>,
-) -> Result<AutoSave, ErrorDto> {
-    blocking(&windows, &window, |core| Ok(core.auto_save())).await
-}
-
 /// The documents with unsaved changes, for the question before closing the project together with the text tabs.
 #[tauri::command]
 #[specta::specta]

@@ -789,3 +789,135 @@ fn going_online_with_nothing_to_load_still_shows_new_problems() {
         [("settings.invalid".to_owned(), Some(3))]
     );
 }
+
+#[test]
+fn changes_at_the_same_time_all_reach_the_user_file() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("temp dir: {e}"));
+    let file = Utf8PathBuf::from_path_buf(dir.path().join("settings.toml"))
+        .unwrap_or_else(|p| panic!("not UTF-8: {}", p.display()));
+    let user = UserSettings::at(file.clone());
+    // Each thread changes its own option, as two windows do at once.
+    let keys = [
+        "popups.hover_open",
+        "popups.hover_close",
+        "popups.tooltip",
+        "notifications.info_duration",
+    ];
+    std::thread::scope(|scope| {
+        for key in keys {
+            let user = &user;
+            scope.spawn(move || {
+                for value in 1000..1020 {
+                    user.set_value(key, Some(SettingValueDto::Int(value)))
+                        .unwrap_or_else(|e| panic!("{key} = {value}: {e}"));
+                }
+            });
+        }
+    });
+    let again = UserSettings::at(file).ui();
+    assert_eq!(
+        (
+            again.hover_open_ms,
+            again.hover_close_ms,
+            again.tooltip_ms,
+            again.info_ms
+        ),
+        (1019, 1019, 1019, 1019)
+    );
+}
+
+#[test]
+fn ui_changes_reach_the_options_they_belong_to() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("temp dir: {e}"));
+    let file = Utf8PathBuf::from_path_buf(dir.path().join("settings.toml"))
+        .unwrap_or_else(|p| panic!("not UTF-8: {}", p.display()));
+    let user = UserSettings::at(file.clone());
+    for theme in [api::Theme::Dark, api::Theme::Light, api::Theme::System] {
+        user.change_ui(api::UiSettingChange::Theme(theme))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(UserSettings::at(file.clone()).ui().theme, theme);
+    }
+    for answer in [
+        Some(api::ExternalDrop::CopyIntoProject),
+        Some(api::ExternalDrop::OpenAsProject),
+        None,
+    ] {
+        user.change_ui(api::UiSettingChange::ExternalDrop(answer))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(UserSettings::at(file.clone()).ui().external_drop, answer);
+    }
+    for offline in [true, false] {
+        user.change_ui(api::UiSettingChange::Offline(offline))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(UserSettings::at(file.clone()).ui().offline, offline);
+    }
+    let text = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        !text.contains("external_drop"),
+        "asking again leaves the default: {text}"
+    );
+}
+
+#[test]
+fn ui_settings_follow_the_user_file() {
+    let f = fixture();
+    let user = UserSettings::at(f.user.clone());
+    let defaults = user.ui();
+    assert_eq!(defaults.theme, api::Theme::System);
+    assert_eq!(defaults.external_drop, None);
+    assert_eq!(
+        defaults.auto_save,
+        api::AutoSave {
+            on_focus_loss: true,
+            after_idle: None
+        }
+    );
+    assert!(!defaults.offline);
+    assert!(!defaults.preview_on_select);
+    assert_eq!(
+        defaults.hover_open_ms,
+        u32::try_from(options::POPUPS_HOVER_OPEN.default_value().as_millis()).unwrap_or(0)
+    );
+    for (key, value) in [
+        ("appearance.theme", SettingValueDto::Text("dark".to_owned())),
+        (
+            "editor.external_drop",
+            SettingValueDto::Text("open_as_project".to_owned()),
+        ),
+        ("save.after_idle", SettingValueDto::Bool(true)),
+        ("cache.offline", SettingValueDto::Bool(true)),
+        ("popups.hover_open", SettingValueDto::Int(100)),
+        ("popups.hover_close", SettingValueDto::Int(200)),
+        ("popups.tooltip", SettingValueDto::Int(300)),
+        ("notifications.info_duration", SettingValueDto::Int(4000)),
+        ("editor.preview_on_select", SettingValueDto::Bool(true)),
+    ] {
+        user.set_value(key, Some(value))
+            .unwrap_or_else(|e| panic!("{key}: {e}"));
+    }
+    let set = user.ui();
+    assert_eq!(set.theme, api::Theme::Dark);
+    assert_eq!(set.external_drop, Some(api::ExternalDrop::OpenAsProject));
+    assert_eq!(set.auto_save.after_idle, Some(15));
+    assert!(set.offline);
+    assert_eq!(
+        (
+            set.hover_open_ms,
+            set.hover_close_ms,
+            set.tooltip_ms,
+            set.info_ms
+        ),
+        (100, 200, 300, 4000)
+    );
+    assert!(set.preview_on_select);
+    // A key of the project's layer only, a value the schema does not allow, an unknown key.
+    assert!(
+        user.set_value("project.name", Some(SettingValueDto::Text("x".to_owned())))
+            .is_err()
+    );
+    assert!(
+        user.set_value("popups.tooltip", Some(SettingValueDto::Int(-1)))
+            .is_err()
+    );
+    assert!(user.set_value("no.such", None).is_err());
+}

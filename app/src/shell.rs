@@ -1,5 +1,5 @@
 //! The windows of the shell: the start window, the welcome window and the project
-//! windows, the native open dialog, the recent projects and the theme.
+//! windows, the native open dialog, the recent projects and the user's settings the windows follow.
 //!
 //! Rules for the windows: the welcome window has no core and opens projects in new project windows; it
 //! is hidden, not closed, while project windows are open. A project window that ends without its project closes;
@@ -19,7 +19,7 @@ use tauri_specta::Event;
 
 use crate::bridge::internal;
 use crate::splash::{Splash, TIMEOUT};
-use crate::state::{ExternalDrop, RecentProject, Theme, UserState};
+use crate::state::{RecentProject, UserState};
 use crate::windows::{SPLASH, WELCOME, WindowOrigin, Windows};
 
 /// The state of the shell, shared by all windows.
@@ -28,8 +28,8 @@ pub struct Shell {
     pub user: UserState,
     /// The user's settings, one handle for every core and window.
     pub settings: api::UserSettings,
-    /// Tells the windows when the theme in the user's settings changed, here or on disk.
-    _theme: std::sync::Arc<dyn Fn() + Send + Sync>,
+    /// Tells the windows when what they follow of the user's settings changed, here or on disk.
+    _ui: std::sync::Arc<dyn Fn() + Send + Sync>,
     /// Whether the start window may close.
     pub splash: Splash,
     /// The step the start is at, for the start window.
@@ -42,7 +42,7 @@ pub struct Shell {
 
 impl Shell {
     /// The shell of an app started at `started`, keeping its user-wide state in `folder`, with the user's settings
-    /// `settings`; `app` hears when their theme changes.
+    /// `settings`; `app` hears when what its windows follow of them changes.
     pub fn new(
         app: &AppHandle,
         folder: Option<PathBuf>,
@@ -51,27 +51,22 @@ impl Shell {
     ) -> Shell {
         let user = UserState::new(folder);
         crate::state::move_preferences(&user, &settings);
-        let shown = Mutex::new(theme_of(&settings));
-        let theme = {
+        let told = Told(Mutex::new(settings.ui()));
+        let ui = {
             let app = app.clone();
             let watched = settings.clone();
             settings.on_change(move || {
-                let theme = theme_of(&watched);
-                let mut shown = shown
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if *shown != theme {
-                    *shown = theme;
-                    if let Err(err) = ThemeChangedEvent(theme).emit(&app) {
-                        tracing::warn!(%err, "cannot tell the windows about the theme");
+                told.tell(|| watched.ui(), |ui| {
+                    if let Err(err) = UiSettingsChangedEvent(ui).emit(&app) {
+                        tracing::warn!(%err, "cannot tell the windows about the user's settings");
                     }
-                }
+                });
             })
         };
         Shell {
             user,
             settings,
-            _theme: theme,
+            _ui: ui,
             splash: Splash::new(started),
             step: Mutex::new("Starting Core…".to_owned()),
             welcome_error: Mutex::new(None),
@@ -85,10 +80,31 @@ impl Shell {
 #[serde(transparent)]
 pub struct RecentChangedEvent(pub Vec<RecentProject>);
 
-/// The theme changed; every window follows.
+/// What the windows follow of the user's settings changed; every window gets it anew.
 #[derive(Clone, Debug, Serialize, Type, Event)]
 #[serde(transparent)]
-pub struct ThemeChangedEvent(pub Theme);
+pub struct UiSettingsChangedEvent(pub api::UiSettingsDto);
+
+/// What the windows were told of the user's settings last.
+struct Told(Mutex<api::UiSettingsDto>);
+
+impl Told {
+    /// Sends what `read` gives through `send` if it differs from what was told last; a change of other settings tells
+    /// nothing. Reading and sending happen under one lock, so that changes heard at the same time reach the windows in
+    /// the order they were read and the last one sent is the newest.
+    fn tell(
+        &self,
+        read: impl FnOnce() -> api::UiSettingsDto,
+        send: impl FnOnce(api::UiSettingsDto),
+    ) {
+        let mut told = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = read();
+        if *told != now {
+            *told = now.clone();
+            send(now);
+        }
+    }
+}
 
 /// The welcome window shows again; it asks `welcome_error` why.
 #[derive(Clone, Debug, Serialize, Type, Event)]
@@ -562,54 +578,35 @@ pub fn forget_recent(app: AppHandle, shell: State<'_, Shell>, path: String) {
     recent_changed(&app, &shell);
 }
 
-/// The theme the user's settings `settings` give.
-fn theme_of(settings: &api::UserSettings) -> Theme {
-    Theme::of(settings.settings().get(&api::options::APPEARANCE_THEME))
-}
-
-/// The color theme.
+/// What the windows follow of the user's settings.
 #[tauri::command]
 #[specta::specta]
-pub fn theme(shell: State<'_, Shell>) -> Theme {
-    theme_of(&shell.settings)
+pub fn ui_settings(shell: State<'_, Shell>) -> api::UiSettingsDto {
+    shell.settings.ui()
 }
 
-/// Sets the color theme of every window: `appearance.theme` in the user's settings, which the windows follow.
+/// Changes one of the settings the windows follow; every window and core follows.
 #[tauri::command]
 #[specta::specta]
-pub fn set_theme(shell: State<'_, Shell>, theme: Theme) -> Result<(), ErrorDto> {
-    shell
-        .settings
-        .set(&api::options::APPEARANCE_THEME, Some(&theme.setting()))
-        .map_err(ErrorDto::from)
-}
-
-/// The answer kept with „Don't Ask Again“ for ontologies and catalogs from outside dropped on the editor; `None`
-/// asks.
-#[tauri::command]
-#[specta::specta]
-pub fn external_drop(shell: State<'_, Shell>) -> Option<ExternalDrop> {
-    ExternalDrop::of(
-        shell
-            .settings
-            .settings()
-            .get(&api::options::EDITOR_EXTERNAL_DROP),
-    )
-}
-
-/// Keeps the answer for ontologies and catalogs from outside dropped on the editor (`editor.external_drop` in the
-/// user's settings); `None` asks again.
-#[tauri::command]
-#[specta::specta]
-pub fn set_external_drop(
+pub fn change_ui_setting(
     shell: State<'_, Shell>,
-    answer: Option<ExternalDrop>,
+    change: api::UiSettingChange,
 ) -> Result<(), ErrorDto> {
-    let setting = ExternalDrop::setting(answer);
-    let value = (setting != api::options::ExternalDrop::Ask).then_some(setting);
+    shell.settings.change_ui(change).map_err(ErrorDto::from)
+}
+
+/// Sets the option `key` in the user's settings, or removes it there for `None` so that the default counts again;
+/// every window and core follows.
+#[tauri::command]
+#[specta::specta]
+pub fn set_user_setting(
+    shell: State<'_, Shell>,
+    key: String,
+    value: Option<api::SettingValueDto>,
+) -> Result<(), ErrorDto> {
     shell
         .settings
-        .set(&api::options::EDITOR_EXTERNAL_DROP, value.as_ref())
+        .set_value(&key, value)
         .map_err(ErrorDto::from)
 }
 
@@ -817,7 +814,8 @@ pub(crate) fn exiting(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::revealable;
+    use super::{Told, revealable};
+    use std::sync::Mutex;
 
     #[test]
     fn reveal_needs_an_existing_absolute_path() {
@@ -825,5 +823,69 @@ mod tests {
         assert_eq!(revealable(&here.to_string_lossy()), Ok(here.clone()));
         assert!(revealable("relative/file.ttl").is_err());
         assert!(revealable(&here.join("no-such-file.ttl").to_string_lossy()).is_err());
+    }
+
+    #[test]
+    fn ui_settings_are_told_once_per_change() {
+        let folder = tempfile::tempdir().expect("temp folder");
+        let file = camino::Utf8PathBuf::from_path_buf(folder.path().join("settings.toml"))
+            .expect("UTF-8 path");
+        let settings = api::UserSettings::at(file);
+        let told = Told(Mutex::new(settings.ui()));
+        let sent = Mutex::new(Vec::new());
+        let tell = || told.tell(|| settings.ui(), |ui| sent.lock().expect("sent").push(ui));
+        tell();
+        assert!(sent.lock().expect("sent").is_empty(), "nothing changed");
+        settings
+            .set_value("write.read_back", Some(api::SettingValueDto::Bool(false)))
+            .expect("set");
+        tell();
+        assert!(
+            sent.lock().expect("sent").is_empty(),
+            "no setting the windows follow"
+        );
+        settings
+            .set_value("popups.tooltip", Some(api::SettingValueDto::Int(100)))
+            .expect("set");
+        tell();
+        tell();
+        let sent = sent.into_inner().expect("sent");
+        assert_eq!(sent.len(), 1, "told once");
+        assert_eq!(sent[0].tooltip_ms, 100);
+    }
+
+    #[test]
+    fn the_last_ui_settings_told_are_the_newest() {
+        let folder = tempfile::tempdir().expect("temp folder");
+        let file = camino::Utf8PathBuf::from_path_buf(folder.path().join("settings.toml"))
+            .expect("UTF-8 path");
+        let first = api::UserSettings::at(file).ui();
+        let older = api::UiSettingsDto {
+            tooltip_ms: 1,
+            ..first.clone()
+        };
+        let newer = api::UiSettingsDto {
+            tooltip_ms: 2,
+            ..first.clone()
+        };
+        let told = Told(Mutex::new(first));
+        let sent = Mutex::new(Vec::new());
+        let (read, heard) = std::sync::mpsc::channel();
+        // Two changes heard at the same time: the older one is read first and is slow to come back.
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                told.tell(
+                    || {
+                        read.send(()).expect("read");
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                        older.clone()
+                    },
+                    |ui| sent.lock().expect("sent").push(ui),
+                );
+            });
+            heard.recv().expect("heard");
+            told.tell(|| newer.clone(), |ui| sent.lock().expect("sent").push(ui));
+        });
+        assert_eq!(sent.into_inner().expect("sent"), vec![older, newer]);
     }
 }

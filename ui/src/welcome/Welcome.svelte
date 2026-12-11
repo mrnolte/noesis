@@ -14,7 +14,7 @@
   import WindowButtons from "../lib/shell/WindowButtons.svelte";
   import { firstOpenable, matching } from "../lib/shell/recent";
   import { ago } from "../lib/time";
-  import { followTheme } from "../lib/theme/theme";
+  import { changeUiSetting, uiSettings } from "../lib/settings.svelte";
   import { shortcutLetter } from "../lib/shell/keys";
 
   type Page = "projects" | "customize";
@@ -25,7 +25,7 @@
   /** Whether a change of the recent projects was heard: newer than an answer still on its way. */
   let recentHeard = false;
   let version = $state("");
-  let theme: Theme = $state("System");
+  const theme: Theme = $derived(uiSettings.current?.theme ?? "System");
   let error = $state("");
   const shown = $derived(matching(recent, query));
   const mac = typeof navigator !== "undefined" && /Mac/.test(navigator.userAgent);
@@ -69,6 +69,14 @@
     }
   }
 
+  async function chooseTheme(chosen: Theme) {
+    try {
+      await changeUiSetting({ theme: chosen });
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    }
+  }
+
   function onsearchkey(event: KeyboardEvent) {
     if (event.key === "Enter") {
       event.preventDefault();
@@ -88,7 +96,6 @@
 
   onMount(() => {
     const window = getCurrentWebviewWindow();
-    const unfollow = followTheme((t) => (theme = t));
     const listening = [
       events.recentChangedEvent(window).listen(({ payload }) => {
         recentHeard = true;
@@ -104,7 +111,6 @@
     void commands.ready().catch(() => {});
     void screenshots();
     return () => {
-      unfollow();
       for (const l of listening) void l.then((stop) => stop()).catch(() => {});
     };
   });
@@ -193,7 +199,7 @@
                 role="radio"
                 aria-checked={theme === t.theme}
                 title="Use {t.title}"
-                onclick={() => void commands.setTheme(t.theme)}
+                onclick={() => void chooseTheme(t.theme)}
               >
                 <span class="thp" class:thp-l={t.light} class:thp-d={!t.light}><i></i><b></b><em></em><u></u></span>
                 <span class="tht">{t.title}</span>
@@ -201,7 +207,7 @@
             {/each}
           </div>
           <label class="sync">
-            <input type="checkbox" checked={theme === "System"} onchange={(e) => void commands.setTheme(e.currentTarget.checked ? "System" : "Dark")} />
+            <input type="checkbox" checked={theme === "System"} onchange={(e) => void chooseTheme(e.currentTarget.checked ? "System" : "Dark")} />
             Sync with System
           </label>
         </div>

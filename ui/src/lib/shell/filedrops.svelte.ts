@@ -12,6 +12,7 @@ import {
 import { call } from "../api/core";
 import { dragging, type Point } from "../drag/drag.svelte";
 import { icons } from "../icons";
+import { changeUiSetting, uiSettings } from "../settings.svelte";
 import { fileName, parentOf } from "../paths";
 import type { ProjectSession } from "./session.svelte";
 import type { TabDrop } from "./tabdrop";
@@ -267,14 +268,10 @@ export class FileDrops {
     return next;
   }
 
-  /** What to do with ontologies and catalogs from outside: the answer kept with „Don't Ask Again“, else asked. */
+  /** What to do with ontologies and catalogs from outside: the answer kept with „Don't Ask Again“, else asked. The
+   *  kept answer comes with the user's settings, a moment after it was given. */
   private async externalChoice(names: string[], addable: boolean): Promise<ExternalDrop | null> {
-    let kept: ExternalDrop | null = null;
-    try {
-      kept = await commands.externalDrop();
-    } catch {
-      // Asked.
-    }
+    const kept = uiSettings.current?.externalDrop ?? null;
     if (kept === "OpenAsProject" || (kept === "CopyIntoProject" && addable)) return kept;
     const answer = await this.ask<{ choice: ExternalDrop | null; remember: boolean }>(
       (resolve) => {
@@ -283,7 +280,7 @@ export class FileDrops {
       },
       () => this.answerExternalQuestion(null, false),
     );
-    if (answer.choice !== null && answer.remember) void call(commands.setExternalDrop(answer.choice)).catch((err) => this.ws.report(err));
+    if (answer.choice !== null && answer.remember) void changeUiSetting({ externalDrop: answer.choice }).catch((err) => this.ws.report(err));
     return answer.choice;
   }
 
