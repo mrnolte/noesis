@@ -956,6 +956,81 @@ fn axiom_with_and_without_annotations_is_rejected_in_rdf() {
     }
 }
 
+/// The components of `doc`.
+fn components_of(writer: &Writer, doc: DocId) -> HashSet<Arc<Comp>> {
+    match writer.snapshot().document(doc) {
+        Some(document) => document
+            .store()
+            .iter()
+            .map(|(_, c)| Arc::new(c.clone()))
+            .collect(),
+        None => panic!("no document {doc}"),
+    }
+}
+
+/// Applies `commands` taking what RDF reads back where it differs.
+fn apply_accepting(writer: &mut Writer, commands: Vec<Command>) -> commands::Applied {
+    let tx = tx(writer, commands);
+    match writer.apply_accepting(tx) {
+        Ok(applied) => applied,
+        Err(rejection) => panic!("{rejection}"),
+    }
+}
+
+/// Accepted, `EquivalentClasses(:A :B :C)` becomes the two equivalences its triples read as, in model and text alike;
+/// undo brings back the text and the model before, redo the two equivalences.
+#[test]
+fn accepted_equivalence_of_three_classes_becomes_two_of_two() {
+    for (format, text) in RDF_TEXTS {
+        let mut writer = Writer::new();
+        let doc = input::read_document(&mut writer, format, text);
+        let before = components_of(&writer, doc);
+        let applied = apply_accepting(
+            &mut writer,
+            vec![Command::AddComponent {
+                doc,
+                component: equivalent(&["A", "B", "C"]),
+            }],
+        );
+        let pairs = [equivalent(&["A", "B"]), equivalent(&["A", "C"])];
+        let mut expected = before.clone();
+        expected.extend(pairs.iter().cloned());
+        assert_eq!(components_of(&writer, doc), expected, "{format:?}");
+        assert_eq!(applied.created.len(), 2, "{format:?}");
+        assert_text_is_model(&writer, doc, format);
+        ok(writer.undo());
+        assert_eq!(text_of(&writer, doc), text, "{format:?}");
+        assert_eq!(components_of(&writer, doc), before, "{format:?}");
+        ok(writer.redo());
+        assert_eq!(components_of(&writer, doc), expected, "{format:?}");
+        assert_text_is_model(&writer, doc, format);
+    }
+}
+
+/// Accepted, an annotated axiom beside the same axiom without annotations is the annotated one alone, as RDF reads
+/// their shared triple.
+#[test]
+fn accepted_axiom_beside_its_annotated_form_reads_back() {
+    let mut annotated = (*sub_class_of("B", "A")).clone();
+    annotated.ann = annotations(&["why"]);
+    let annotated = Arc::new(annotated);
+    for (format, text) in RDF_TEXTS {
+        let mut writer = Writer::new();
+        let doc = input::read_document(&mut writer, format, text);
+        apply_accepting(
+            &mut writer,
+            vec![Command::AddComponent {
+                doc,
+                component: Arc::clone(&annotated),
+            }],
+        );
+        let comps = components_of(&writer, doc);
+        assert!(comps.contains(&annotated), "{format:?}");
+        assert!(!comps.contains(&sub_class_of("B", "A")), "{format:?}");
+        assert_text_is_model(&writer, doc, format);
+    }
+}
+
 fn import(target: &str) -> Arc<Comp> {
     Arc::new(Component::Import(horned_owl::model::Import(iri(target))).into())
 }

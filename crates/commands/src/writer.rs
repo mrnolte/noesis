@@ -467,7 +467,15 @@ impl Writer {
     /// empty change. One that only sets the current ontology is no undo step either, and undo never
     /// changes the current ontology.
     pub fn apply(&mut self, tx: Transaction) -> Result<Applied, Rejection> {
-        self.apply_step(tx, None, None)
+        self.apply_step(tx, None, None, false)
+    }
+
+    /// Like [`apply`](Writer::apply), but where Turtle or RDF/XML would read the changed components back as others
+    /// ([`syntax::NotWritable::ReadsDifferently`]), the model takes those others: the transaction goes on with the
+    /// commands that remove the components the text cannot hold and add what it reads as, in the same undo step.
+    /// A change that would read as nothing stays rejected.
+    pub fn apply_accepting(&mut self, tx: Transaction) -> Result<Applied, Rejection> {
+        self.apply_step(tx, None, None, true)
     }
 
     /// Like [`apply`](Writer::apply), for input in the source view: the undo step merges with the one of the
@@ -477,7 +485,7 @@ impl Writer {
         tx: Transaction,
         coalesce: Coalesce,
     ) -> Result<Applied, Rejection> {
-        self.apply_step(tx, Some(coalesce), None)
+        self.apply_step(tx, Some(coalesce), None, false)
     }
 
     /// Like [`apply_coalesced`](Writer::apply_coalesced), for an input planned with
@@ -488,7 +496,7 @@ impl Writer {
         planned: PlannedInput,
         coalesce: Coalesce,
     ) -> Result<Applied, Rejection> {
-        self.apply_step(planned.transaction, Some(coalesce), planned.hint)
+        self.apply_step(planned.transaction, Some(coalesce), planned.hint, false)
     }
 
     /// Undoes the latest undo step and makes it the next redo step. `Ok(None)` if there is nothing to undo.
@@ -626,8 +634,9 @@ impl Writer {
         tx: Transaction,
         coalesce: Option<Coalesce>,
         hint: Option<InputHint>,
+        accept: bool,
     ) -> Result<Applied, Rejection> {
-        let result = self.try_apply(tx, &Restore::default(), hint);
+        let result = self.try_apply(tx, &Restore::default(), hint, accept);
         match result {
             Ok((applied, restore)) => {
                 tracing::debug!(revision = %applied.revision, label = %applied.inverse.label, "applied");
@@ -681,7 +690,7 @@ impl Writer {
                 expected: self.ws.revision(),
                 ..entry.inverse.clone()
             };
-            match self.try_apply(tx, &entry.restore, None) {
+            match self.try_apply(tx, &entry.restore, None, false) {
                 Err(rejection) => {
                     tracing::debug!(?side, %rejection, label = %entry.inverse.label, "rejected");
                     self.undo.push(side, entry);
@@ -703,12 +712,14 @@ impl Writer {
 
     /// Applies `tx`, writes its changes into the source texts and returns what undoing it restores beyond its
     /// commands. `replay`: what the undo or redo entry being applied restores; its text steps are tried before
-    /// writing anew. `hint`: what planning the input of `tx` found out.
+    /// writing anew. `hint`: what planning the input of `tx` found out. `accept`: as
+    /// [`apply_accepting`](Writer::apply_accepting).
     fn try_apply(
         &mut self,
         tx: Transaction,
         replay: &Restore,
-        hint: Option<InputHint>,
+        mut hint: Option<InputHint>,
+        accept: bool,
     ) -> Result<(Applied, Restore), Rejection> {
         let current = self.ws.revision();
         if tx.expected > current {
@@ -750,63 +761,100 @@ impl Writer {
             apply::apply(&mut change, cmd, &mut progress, &ctx)
                 .map_err(|kind| Rejection::Invalid(vec![Violation { command, kind }]))?;
         }
-        let mut changed = apply::net_changes(&base, &change, &progress);
-        let missing = missing_declarations(&tx, &base, &change, &changed, &inputs, &self.imports);
-        if !missing.is_empty() {
-            return Err(Rejection::Invalid(missing));
-        }
-        if changed.is_empty()
-            && progress.moves.is_empty()
-            && inputs.values().all(|input| input.edit.is_noop())
-        {
-            drop(change);
-            let applied = Applied {
-                revision: current,
-                inverse: Transaction {
-                    label: tx.label,
-                    commands: Vec::new(),
-                    expected: current,
-                },
-                changed,
-                created: Vec::new(),
-                external: None,
+        // The command a document that cannot be written is rejected for.
+        let command_of = |doc: DocId| match inputs.get(&doc) {
+            Some(input) => input.command,
+            None => tx
+                .commands
+                .iter()
+                .position(|cmd| match cmd {
+                    // A move fails on its own text; a model command on the model's.
+                    Command::MoveInText { doc: d, .. } => *d == doc,
+                    _ => false,
+                })
+                .or_else(|| {
+                    tx.commands
+                        .iter()
+                        .position(|cmd| cmd.written_documents().contains(&doc))
+                })
+                .unwrap_or(0),
+        };
+        // What was taken as read back, so that the same refusal again ends the rounds.
+        let mut accepted: Vec<(DocId, Vec<Arc<model::Comp>>)> = Vec::new();
+        let (mut changed, written) = loop {
+            let changed = apply::net_changes(&base, &change, &progress);
+            let missing =
+                missing_declarations(&tx, &base, &change, &changed, &inputs, &self.imports);
+            if !missing.is_empty() {
+                return Err(Rejection::Invalid(missing));
+            }
+            if changed.is_empty()
+                && progress.moves.is_empty()
+                && inputs.values().all(|input| input.edit.is_noop())
+            {
+                drop(change);
+                let applied = Applied {
+                    revision: current,
+                    inverse: Transaction {
+                        label: tx.label.clone(),
+                        commands: Vec::new(),
+                        expected: current,
+                    },
+                    changed,
+                    created: Vec::new(),
+                    external: None,
+                };
+                return Ok((applied, Restore::default()));
+            }
+            // The model first, then the text; a change that cannot be written rejects the transaction. Input:
+            // the text is given, and must carry the model.
+            let reason = match write_sources(
+                &self.sources,
+                &base,
+                &change,
+                (&changed, &progress.moves),
+                replay,
+                &inputs,
+                // Only planned input has a hint, and it is never applied accepting: a second round has none.
+                hint.take(),
+            ) {
+                Ok(written) => break (changed, written),
+                Err((doc, reason)) => (doc, reason),
             };
-            return Ok((applied, Restore::default()));
-        }
-        // The model first, then the text; a change that cannot be written rejects the transaction. Input:
-        // the text is given, and must carry the model.
-        let written = write_sources(
-            &self.sources,
-            &base,
-            &change,
-            (&changed, &progress.moves),
-            replay,
-            &inputs,
-            hint,
-        )
-        .map_err(|(doc, reason)| {
-            let command = match inputs.get(&doc) {
-                Some(input) => input.command,
-                None => tx
-                    .commands
-                    .iter()
-                    .position(|cmd| match cmd {
-                        // A move fails on its own text; a model command on the model's.
-                        Command::MoveInText { doc: d, .. } => *d == doc,
-                        _ => false,
-                    })
-                    .or_else(|| {
-                        tx.commands
-                            .iter()
-                            .position(|cmd| cmd.written_documents().contains(&doc))
-                    })
-                    .unwrap_or(0),
+            let (doc, reason) = reason;
+            let rejected = |reason| {
+                Rejection::Invalid(vec![Violation {
+                    command: command_of(doc),
+                    kind: ViolationKind::NotWritable { doc, reason },
+                }])
             };
-            Rejection::Invalid(vec![Violation {
-                command,
-                kind: ViolationKind::NotWritable { doc, reason },
-            }])
-        })?;
+            let syntax::NotWritable::ReadsDifferently {
+                components,
+                reads_as,
+            } = &reason
+            else {
+                return Err(rejected(reason));
+            };
+            if !accept || inputs.contains_key(&doc) || accepted.contains(&(doc, components.clone()))
+            {
+                return Err(rejected(reason));
+            }
+            let Some(commands) = change
+                .document(doc)
+                .and_then(|after| read_back_commands(after, components, reads_as))
+            else {
+                return Err(rejected(reason));
+            };
+            accepted.push((doc, components.clone()));
+            for cmd in &commands {
+                if let Err(kind) = apply::apply(&mut change, cmd, &mut progress, &ctx) {
+                    return Err(Rejection::Invalid(vec![Violation {
+                        command: command_of(doc),
+                        kind,
+                    }]));
+                }
+            }
+        };
         let mut texts: BTreeMap<DocId, Fingerprint> = BTreeMap::new();
         // Prefixes the text declared on its own (RDF/XML: namespaces of new element names) join the prefix table;
         // undo takes them out again.
@@ -906,8 +954,12 @@ impl Writer {
                 commands: inverse,
                 expected: revision,
             },
+            created: progress
+                .created
+                .into_iter()
+                .filter(|id| changed.added.contains(id))
+                .collect(),
             changed,
-            created: progress.created,
             external: None,
         };
         Ok((applied, restore))
@@ -952,6 +1004,44 @@ impl fmt::Debug for Writer {
             .field("workspace", &self.ws)
             .finish_non_exhaustive()
     }
+}
+
+/// The commands that make `after` hold what its text reads back as: remove the `components` that are not among
+/// `reads_as`, add those of `reads_as` it lacks. `None` if that is nothing or would drop the change unseen (`reads_as`
+/// empty), or if a component is not in `after`.
+fn read_back_commands(
+    after: &Document,
+    components: &[Arc<model::Comp>],
+    reads_as: &[Arc<model::Comp>],
+) -> Option<Vec<Command>> {
+    if reads_as.is_empty() {
+        return None;
+    }
+    let doc = after.id();
+    let mut commands = Vec::new();
+    let mut removed = BTreeSet::new();
+    for comp in components {
+        if reads_as.contains(comp) {
+            continue;
+        }
+        let key = after.store().find(comp)?;
+        if removed.insert(key) {
+            commands.push(Command::RemoveComponent {
+                id: AxiomId { doc, key },
+            });
+        }
+    }
+    let mut added: Vec<&Arc<model::Comp>> = Vec::new();
+    for comp in reads_as {
+        if after.store().find(comp).is_none() && !added.contains(&comp) {
+            added.push(comp);
+            commands.push(Command::AddComponent {
+                doc,
+                component: Arc::clone(comp),
+            });
+        }
+    }
+    (!commands.is_empty()).then_some(commands)
 }
 
 /// For each document `changed` changes, except those with input (their text is what is read), the declarations
@@ -1614,6 +1704,35 @@ mod tests {
 
     use super::*;
     use crate::{Command, ViolationKind};
+
+    /// What RDF reads as nothing is not taken: it would drop the change unseen. Nor is a change that takes
+    /// nothing.
+    #[test]
+    fn reading_back_as_nothing_or_as_the_same_takes_nothing() {
+        let text = "@prefix : <http://example.org/> .\n\
+                    @prefix owl: <http://www.w3.org/2002/07/owl#> .\n\
+                    :A a owl:Class .\n";
+        let (parsed, _) = syntax::read_tolerant(syntax::SyntaxLanguage::Turtle, text, &[]).unwrap();
+        let mut writer = Writer::new();
+        let doc = writer.add_document("o.ttl".into(), Editable::default(), parsed);
+        let snapshot = writer.snapshot();
+        let after = snapshot.document(doc).unwrap();
+        let comps: Vec<Arc<Comp>> = after
+            .store()
+            .iter()
+            .map(|(_, c)| Arc::new(c.clone()))
+            .collect();
+        assert!(!comps.is_empty());
+        assert_eq!(read_back_commands(after, &comps, &[]), None);
+        assert_eq!(read_back_commands(after, &comps, &comps), None);
+        let other: Arc<Comp> = Arc::new(
+            Component::from(DeclareClass(Build::new_arc().class("http://example.org/B"))).into(),
+        );
+        assert_eq!(
+            read_back_commands(after, &comps, std::slice::from_ref(&other)).map(|c| c.len()),
+            Some(comps.len() + 1)
+        );
+    }
 
     #[test]
     fn merged_inputs_hold_one_text_edit() {

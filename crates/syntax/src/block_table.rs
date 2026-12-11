@@ -60,6 +60,8 @@ pub(crate) struct BlockTable {
     head: u64,
     /// For each block, the hash of the text from its start to the next block's start (or the end).
     tiles: Arc<Vec<u64>>,
+    /// For each block, the hash of its own text: equal blocks have equal hashes.
+    hashes: Arc<Vec<u64>>,
 }
 
 /// A fingerprint of a text, to recognize it again without comparing it (dirty flag; undo of a written text
@@ -80,6 +82,20 @@ const BASE_B: u64 = 0x1d27_83c4_a95f_e063 % MODULUS;
 
 fn mul_mod(x: u64, y: u64) -> u64 {
     ((u128::from(x) * u128::from(y)) % u128::from(MODULUS)) as u64
+}
+
+/// The hashes of the tile of `block` (from its start to `end`) and of the block alone, in one pass: the hash of the
+/// block is the state of the hasher at its end.
+fn tile_and_block_hash(text: &Text, block: &Range<usize>, end: usize) -> (u64, u64) {
+    let mut hasher = DefaultHasher::new();
+    for chunk in text.chunks_in(block.clone()) {
+        hasher.write(chunk.as_bytes());
+    }
+    let own = hasher.finish();
+    for chunk in text.chunks_in(block.end..end) {
+        hasher.write(chunk.as_bytes());
+    }
+    (hasher.finish(), own)
 }
 
 /// The hash of one tile.
@@ -125,9 +141,9 @@ impl BlockTable {
             text,
             0..blocks.first().map_or(text.len(), |b| b.range.start),
         );
-        let tiles = (0..blocks.len())
-            .map(|i| tile_hash(text, tile(&blocks, i, text.len())))
-            .collect();
+        let (tiles, hashes) = (0..blocks.len())
+            .map(|i| tile_and_block_hash(text, &blocks[i].range, tile(&blocks, i, text.len()).end))
+            .unzip();
         let serials = blocks.iter().map(|_| BlockSerial::fresh()).collect();
         BlockTable {
             blocks: Arc::new(blocks),
@@ -135,6 +151,7 @@ impl BlockTable {
             serials: Arc::new(serials),
             head,
             tiles: Arc::new(tiles),
+            hashes: Arc::new(hashes),
         }
     }
 
@@ -160,6 +177,11 @@ impl BlockTable {
         self.ids.get(index).copied()
     }
 
+    /// The hash of the text of block `index`: blocks of equal text have equal hashes.
+    pub(crate) fn hash(&self, index: usize) -> Option<u64> {
+        self.hashes.get(index).copied()
+    }
+
     /// The version of block `index`.
     pub(crate) fn serial(&self, index: usize) -> Option<BlockSerial> {
         self.serials.get(index).copied()
@@ -181,7 +203,7 @@ impl BlockTable {
         text: &Text,
     ) -> (BlockTable, BlockDiff) {
         let diff = align(self.blocks(), &new, edits, errors);
-        let (head, tiles) = self.tiles_after(&new, &diff, edits, text);
+        let (head, tiles, hashes) = self.tiles_after(&new, &diff, edits, text);
         // A block that stayed keeps its version, also when the ids are numbered afresh.
         let serials: Arc<Vec<BlockSerial>> = Arc::new(
             diff.new_to_old
@@ -221,6 +243,7 @@ impl BlockTable {
                         serials,
                         head,
                         tiles: Arc::new(tiles),
+                        hashes: Arc::new(hashes),
                     },
                     BlockDiff {
                         renumbered: true,
@@ -239,20 +262,21 @@ impl BlockTable {
                 serials,
                 head,
                 tiles: Arc::new(tiles),
+                hashes: Arc::new(hashes),
             },
             diff,
         )
     }
 
-    /// The tile hashes of `text` with the blocks `new`: a tile whose block and next block stayed and that no edit
-    /// reaches keeps its hash; the others are hashed.
+    /// The tile hashes of `text` with the blocks `new`, and the hashes of the blocks: a tile whose block and next
+    /// block stayed and that no edit reaches keeps its hashes; the others are hashed.
     fn tiles_after(
         &self,
         new: &[Block],
         diff: &BlockDiff,
         edits: &[EditShape],
         text: &Text,
-    ) -> (u64, Vec<u64>) {
+    ) -> (u64, Vec<u64>, Vec<u64>) {
         let regions = new_regions(edits);
         let reached = |tile: &Range<usize>| {
             regions
@@ -266,7 +290,7 @@ impl BlockTable {
         } else {
             tile_hash(text, head_range)
         };
-        let tiles = (0..new.len())
+        let (tiles, hashes) = (0..new.len())
             .map(|i| {
                 let range = tile(new, i, text.len());
                 let kept = diff.new_to_old[i].filter(|&old| {
@@ -278,12 +302,12 @@ impl BlockTable {
                     next_kept && !reached(&range)
                 });
                 match kept {
-                    Some(old) => self.tiles[old],
-                    None => tile_hash(text, range),
+                    Some(old) => (self.tiles[old], self.hashes[old]),
+                    None => tile_and_block_hash(text, &new[i].range, range.end),
                 }
             })
-            .collect();
-        (head, tiles)
+            .unzip();
+        (head, tiles, hashes)
     }
 }
 
