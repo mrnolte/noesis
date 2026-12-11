@@ -211,7 +211,12 @@ fn events_sent_counts_what_a_subscriber_from_the_start_receives() {
     ctl.act(Action::Step("Labels"));
     ctl.finish(1);
     handle.wait();
-    let received = events.try_iter().count();
-    assert!(received >= 2, "queued and finished at least");
-    assert_eq!(manager.events_sent(), u64::try_from(received).unwrap());
+    // Events may still come from other threads; the count read first is what must have arrived.
+    let sent = manager.events_sent();
+    assert!(sent >= 2, "queued and finished at least");
+    for n in 0..sent {
+        if let Err(err) = events.recv_timeout(Duration::from_secs(10)) {
+            panic!("event {n} of {sent} counted, not received: {err}");
+        }
+    }
 }
