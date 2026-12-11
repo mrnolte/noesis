@@ -32,6 +32,7 @@ import { plain } from "../problems/quickfix";
 import type { Reveal } from "../problems/navigate";
 import type { Saving, SourceLeaveAction } from "./saving.svelte";
 import type { MissingDeclarations } from "./declarations.svelte";
+import { uiSettings } from "../settings.svelte";
 import { fileName, isAbsolute, partsOf, shownText, stemOf } from "../paths";
 import type { TextBuffers } from "../text/textbuffers.svelte";
 import { ProjectSession, type SourceInput } from "./session.svelte";
@@ -1636,7 +1637,7 @@ export class Workspace {
   }
 
   /** A single click on a row of Entities or Project: remembered, and the preview tab
-   *  shows it. */
+   *  shows it; without one, it opens if the user's settings say so and no tab shows the selection yet. */
   select(target: TabTarget, title?: string, kind?: TabKind) {
     this.session.selecting.drop();
     if (this.redirectSelect) {
@@ -1658,6 +1659,7 @@ export class Workspace {
     } else {
       this.selection = shown;
       if (mode) this.showFocusedNow(shown, "new");
+      else if (!tab && uiSettings.current?.previewOnSelect && !this.tabs.some((t) => t.key === targetKey(target))) this.openPreview();
     }
   }
 

@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CLOSE_DELAY, Hover, OPEN_DELAY, type HoverTarget } from "./hover.svelte";
+import { Hover, type HoverTarget } from "./hover.svelte";
+import { uiSettings } from "../settings.svelte";
+import { uiSettingsOf } from "../../test/helpers";
+
+/** The user's settings of these tests, with times of their own. */
+const OPEN_DELAY = 300;
+const CLOSE_DELAY = 150;
+beforeEach(() => {
+  uiSettings.current = uiSettingsOf({ hoverOpenMs: OPEN_DELAY, hoverCloseMs: CLOSE_DELAY });
+});
 
 let detach: (() => void) | null = null;
 
@@ -29,7 +38,16 @@ function out(id: string, to?: string) {
 }
 
 describe("context popup", () => {
-  it("popup_opens_after_380ms_closes_after_220ms", () => {
+  it("without_the_settings_no_popup_opens", () => {
+    uiSettings.current = null;
+    const hover = new Hover(() => undefined);
+    detach = hover.attach(document);
+    over("machine");
+    vi.advanceTimersByTime(10_000);
+    expect(hover.target).toBeNull();
+  });
+
+  it("popup_opens_and_closes_after_the_times_of_the_settings", () => {
     const hover = new Hover(() => undefined);
     detach = hover.attach(document);
     over("machine");

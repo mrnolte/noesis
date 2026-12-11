@@ -1,4 +1,5 @@
-<!-- Current editable ontology and root tasks with progress and cancellation; imported ontologies remain read-only. -->
+<!-- Current editable ontology and root tasks with progress and cancellation; imported ontologies remain read-only. In
+     offline mode a notice that goes online on a click. -->
 <script lang="ts">
   import { commands } from "../api/bindings";
   import { call } from "../api/core";
@@ -8,6 +9,7 @@
   import { motion } from "./tabbar";
   import type { Workspace } from "./workspace.svelte";
   import { fileName } from "../paths";
+  import { changeUiSetting, uiSettings } from "../settings.svelte";
 
   let { ws, format }: { ws: Workspace; format: string | null } = $props();
 
@@ -109,6 +111,15 @@
       </Popup>
     {/if}
   {/key}
+  {#if uiSettings.current?.offline}
+    <button
+      type="button"
+      class="offline"
+      title="Go Online"
+      onclick={() => void changeUiSetting({ offline: false }).catch((e) => ws.report(e))}
+      ><span class="oi">{@html icons.globeX}</span>Offline</button
+    >
+  {/if}
   {#if format}<span title="File Format">{format}</span>{/if}
   <span title="Encoding">UTF-8</span>
 </footer>
@@ -178,8 +189,32 @@
     padding: 0 6px;
     border-radius: var(--radius-control);
   }
-  .task:hover {
+  .task:hover,
+  .offline:hover {
     background: var(--bg-ref-hover);
+  }
+  .offline {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border: 0;
+    background: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: var(--size-list);
+    height: 22px;
+    padding: 0 6px;
+    border-radius: var(--radius-control);
+  }
+  .oi {
+    display: inline-flex;
+    width: 14px;
+    height: 14px;
+  }
+  .oi :global(svg) {
+    width: 100%;
+    height: 100%;
+    fill: currentColor;
   }
   .tt {
     max-width: 280px;

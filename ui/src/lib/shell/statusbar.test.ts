@@ -5,9 +5,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { TaskStatusDto } from "../api/bindings";
 import StatusBar from "./StatusBar.svelte";
 import { Workspace } from "./workspace.svelte";
-import { cleanUp, mountTest } from "../../test/helpers";
+import { cleanUp, mountTest, uiSettingsOf, until } from "../../test/helpers";
 import { ProjectSession } from "./session.svelte";
-
+import { uiSettings } from "../settings.svelte";
 
 afterEach(() => cleanUp());
 
@@ -28,6 +28,28 @@ function task(id: number, title: string, parent: number | null, progress: number
 }
 
 describe("status bar", () => {
+  it("offline_shows_a_notice_that_goes_online", async () => {
+    const calls: [string, unknown][] = [];
+    mockIPC((cmd, args) => (calls.push([cmd, args]), null), { shouldMockEvents: true });
+    mockWindows("main");
+    const ws = new Workspace();
+    uiSettings.current = uiSettingsOf({ offline: false });
+    mountTest(StatusBar, { target: document.body, props: { ws, format: null } });
+    flushSync();
+    const notice = () => [...document.querySelectorAll<HTMLButtonElement>(".status button")].find((b) => b.textContent?.trim() === "Offline");
+    expect(notice()).toBeUndefined();
+    uiSettings.current = uiSettingsOf({ offline: true });
+    flushSync();
+    expect(notice()?.getAttribute("title")).toBe("Go Online");
+    notice()?.click();
+    await until(() => calls.some(([cmd]) => cmd === "change_ui_setting"));
+    expect(calls).toContainEqual(["change_ui_setting", { change: { offline: false } }]);
+    uiSettings.current = uiSettingsOf({ offline: false });
+    flushSync();
+    expect(notice()).toBeUndefined();
+  });
+
+
   it("status_bar_while_opening", () => {
     mockIPC(() => null, { shouldMockEvents: true });
     mockWindows("main");

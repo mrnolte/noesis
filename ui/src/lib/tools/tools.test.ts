@@ -8,7 +8,8 @@ import { ToolLayout } from "./layout.svelte";
 import ProjectTool from "./ProjectTool.svelte";
 import ToolArea from "./ToolArea.svelte";
 import ToolWindow from "./ToolWindow.svelte";
-import { cleanUp, mountTest, unmountTest, until } from "../../test/helpers";
+import { uiSettings } from "../settings.svelte";
+import { cleanUp, mountTest, uiSettingsOf, unmountTest, until } from "../../test/helpers";
 
 let component: ReturnType<typeof mount> | null = null;
 
@@ -200,6 +201,42 @@ describe("tool windows", () => {
     flushSync();
     expect(ws.tabs).toEqual([]);
     expect(locate()?.disabled).toBe(true);
+  });
+
+  it("selection_opens_the_preview_tab_when_set", () => {
+    mockEntities();
+    const { ws } = mountEntities();
+    const machine = { type: "entity", iri: "http://e/Machine" } as const;
+    const cnc = { type: "entity", iri: "http://e/CNC" } as const;
+    uiSettings.current = uiSettingsOf({ previewOnSelect: false });
+    ws.select(machine, "Machine", "Class");
+    flushSync();
+    expect(ws.tabs).toEqual([]);
+    uiSettings.current = uiSettingsOf({ previewOnSelect: true });
+    ws.select(cnc, "CNC", "Class");
+    flushSync();
+    expect(ws.previewTab?.target).toEqual(cnc);
+    expect(ws.tab(ws.active)?.preview).toBe(true);
+    // The open preview tab shows the next selection; no second one opens.
+    ws.select(machine, "Machine", "Class");
+    flushSync();
+    expect(ws.tabs.length).toBe(1);
+    expect(ws.previewTab?.target).toEqual(machine);
+    // A selection a tab shows already opens no preview tab.
+    for (const tab of [...ws.tabs]) ws.closeTab(tab.id);
+    ws.openTab(cnc, "CNC", "Class");
+    ws.select(cnc, "CNC", "Class");
+    flushSync();
+    expect(ws.tabs.length).toBe(1);
+    expect(ws.previewTab).toBeUndefined();
+    // In focus mode the focused tab shows it instead.
+    for (const tab of [...ws.tabs]) ws.closeTab(tab.id);
+    ws.openTab(cnc, "CNC", "Class");
+    ws.enterFocus();
+    ws.select(machine, "Machine", "Class");
+    flushSync();
+    expect(ws.previewTab).toBeUndefined();
+    ws.exitFocus();
   });
 
   it("imported_italic_with_lock", async () => {
