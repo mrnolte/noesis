@@ -10,7 +10,7 @@ afterEach(() => cleanUp());
 /** The start window, whose app answers `state` when asked. */
 function splash(state: () => SplashEvent | Promise<SplashEvent>) {
   mockWindows("splash");
-  mockIPC((cmd) => (cmd === "splash_state" ? state() : cmd === "theme" ? "Dark" : null), { shouldMockEvents: true });
+  mockIPC((cmd) => (cmd === "splash_state" ? state() : null), { shouldMockEvents: true });
   mountTest(Splash, { target: document.body });
 }
 

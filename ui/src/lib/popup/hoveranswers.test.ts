@@ -3,17 +3,25 @@
 
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync, tick } from "svelte";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReferenceView } from "../api/bindings";
 import { Workspace } from "../shell/workspace.svelte";
 import { answerFor, cachedAnswer, clearAnswers, invalidateAnswers } from "./answers";
 import ContextPopup from "./ContextPopup.svelte";
-import { CLOSE_DELAY, Hover, OPEN_DELAY, type HoverTarget } from "./hover.svelte";
+import { Hover, type HoverTarget } from "./hover.svelte";
 import { forgetLinks, linkTarget } from "./links";
 import { RevisionCache } from "./revisioned";
 import SidePopup from "./SidePopup.svelte";
-import { cleanUp, mountTest } from "../../test/helpers";
+import { cleanUp, mountTest, uiSettingsOf } from "../../test/helpers";
 import { reactive } from "../../test/state.svelte";
+import { uiSettings } from "../settings.svelte";
+
+/** The user's settings of these tests, with times of their own. */
+const OPEN_DELAY = 300;
+const CLOSE_DELAY = 150;
+beforeEach(() => {
+  uiSettings.current = uiSettingsOf({ hoverOpenMs: OPEN_DELAY, hoverCloseMs: CLOSE_DELAY });
+});
 
 /** The popup of an entity whose shown name is `name`. */
 function reference(iri: string, name: string): ReferenceView {

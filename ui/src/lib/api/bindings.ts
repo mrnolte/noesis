@@ -41,28 +41,25 @@ export const commands = {
 	samePlaces: (place: string, paths: string[]) => __TAURI_INVOKE<boolean[]>("same_places", { place, paths }),
 	/**  Removes `path` from the recent projects (× in the list). */
 	forgetRecent: (path: string) => __TAURI_INVOKE<void>("forget_recent", { path }),
-	/**  The color theme. */
-	theme: () => __TAURI_INVOKE<Theme>("theme"),
-	/**  Sets the color theme of every window: `appearance.theme` in the user's settings, which the windows follow. */
-	setTheme: (theme: Theme) => typedError<null, ErrorDto>(__TAURI_INVOKE("set_theme", { theme })),
+	/**  What the windows follow of the user's settings. */
+	uiSettings: () => __TAURI_INVOKE<UiSettingsDto>("ui_settings"),
+	/**  Changes one of the settings the windows follow; every window and core follows. */
+	changeUiSetting: (change: UiSettingChange) => typedError<null, ErrorDto>(__TAURI_INVOKE("change_ui_setting", { change })),
 	/**
-	 *  The answer kept with „Don't Ask Again“ for ontologies and catalogs from outside dropped on the editor; `None`
-	 *  asks.
+	 *  Sets the option `key` in the user's settings, or removes it there for `None` so that the default counts again;
+	 *  every window and core follows.
 	 */
-	externalDrop: () => __TAURI_INVOKE<
-/**  Copy it into the project folder and open it there. */
-"CopyIntoProject" | 
-/**  Open it as a project of its own. */
-"OpenAsProject" | null>("external_drop"),
-	/**
-	 *  Keeps the answer for ontologies and catalogs from outside dropped on the editor (`editor.external_drop` in the
-	 *  user's settings); `None` asks again.
-	 */
-	setExternalDrop: (answer: 
-/**  Copy it into the project folder and open it there. */
-"CopyIntoProject" | 
-/**  Open it as a project of its own. */
-"OpenAsProject" | null) => typedError<null, ErrorDto>(__TAURI_INVOKE("set_external_drop", { answer })),
+	setUserSetting: (key: string, value: 
+/**  On or off. */
+{ type: "Bool"; value: boolean } | 
+/**  A whole number, also milliseconds. */
+{ type: "Int"; value: number } | 
+/**  A text, also the name of a choice. */
+{ type: "Text"; value: string } | 
+/**  Texts in their order. */
+{ type: "List"; value: string[] } | 
+/**  Texts by name, in their order. */
+{ type: "Map"; value: ([string, string])[] } | null) => typedError<null, ErrorDto>(__TAURI_INVOKE("set_user_setting", { key, value })),
 	/**
 	 *  Shows the native open dialog modal to this window and returns the chosen file or
 	 *  folder, or `None` if the user cancelled. Starts in the folder chosen last, else this window's project folder,
@@ -266,8 +263,6 @@ doc: DocIdDto | null } | null, ErrorDto>(__TAURI_INVOKE("problem_group_of", { pa
 	refreshImport: (iri: string) => typedError<RevisionDto, ErrorDto>(__TAURI_INVOKE("refresh_import", { iri })),
 	/**  The window lost the focus: auto-save if set so. */
 	focusLost: () => typedError<null, ErrorDto>(__TAURI_INVOKE("focus_lost")),
-	/**  Sets when the core of this window saves by itself; there is no settings page for it yet. */
-	setAutoSave: (autoSave: AutoSave) => typedError<null, ErrorDto>(__TAURI_INVOKE("set_auto_save", { autoSave })),
 	/**
 	 *  Asks the windows of this project window's project, as before closing the window, whether the project may close
 	 *  or be replaced; `true` once every one agreed (saved, or its changes may go), `false` on „Cancel“ or while another
@@ -524,8 +519,6 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 	addFiles: (sources: AddSource[], folder: string) => typedError<AddedFile[], ErrorDto>(__TAURI_INVOKE("add_files", { sources, folder })),
 	/**  Tells the app the files of the text tabs of `window` with unsaved changes, which closing it asks about. */
 	setUnsavedText: (files: string[]) => __TAURI_INVOKE<void>("set_unsaved_text", { files }),
-	/**  When the core of this window saves by itself; the text tabs follow it. */
-	autoSave: () => typedError<AutoSave, ErrorDto>(__TAURI_INVOKE("auto_save")),
 	/**  The documents with unsaved changes, for the question before closing the project together with the text tabs. */
 	unsavedDocuments: () => typedError<DocIdDto[], ErrorDto>(__TAURI_INVOKE("unsaved_documents")),
 	/**
@@ -550,10 +543,10 @@ export const events = {
 	splashEvent: makeEvent<SplashEvent>("splash-event"),
 	tabDragEvent: makeEvent<TabDragEvent>("tab-drag-event"),
 	tabDropEvent: makeEvent<TabDropEvent>("tab-drop-event"),
-	themeChangedEvent: makeEvent<ThemeChangedEvent>("theme-changed-event"),
 	toolChangeEvent: makeEvent<ToolChangeEvent>("tool-change-event"),
 	toolOpenEvent: makeEvent<ToolOpenEvent>("tool-open-event"),
 	toolSelectEvent: makeEvent<ToolSelectEvent>("tool-select-event"),
+	uiSettingsChangedEvent: makeEvent<UiSettingsChangedEvent>("ui-settings-changed-event"),
 	welcomeShownEvent: makeEvent<WelcomeShownEvent>("welcome-shown-event"),
 	workspaceNoticeEvent: makeEvent<WorkspaceNoticeEvent>("workspace-notice-event"),
 };
@@ -641,16 +634,13 @@ export type AppliedDto = {
 	created: AxiomIdDto[],
 };
 
-/**  When the core saves by itself; the default is [`AutoSave::OnFocusLoss`]. */
-export type AutoSave = 
-/**  Never. */
-{ mode: "Off" } | 
-/**  When the window loses the focus ([`Core::focus_lost`](crate::Core::focus_lost)). */
-{ mode: "OnFocusLoss" } | 
-/**  When the model has not changed for this many seconds. */
-{ mode: "AfterIdle"; 
-/**  The quiet time. */
-seconds: number };
+/**  When the core saves by itself, as the settings `save.*` say; either, both or neither. */
+export type AutoSave = {
+	/**  When the window loses the focus ([`Core::focus_lost`](crate::Core::focus_lost)). */
+	onFocusLoss: boolean,
+	/**  When the model has not changed for this many seconds. */
+	afterIdle: number | null,
+};
 
 /**
  *  The components a change added, removed or replaced; `replaced` includes those whose stale mark came or went,
@@ -3075,6 +3065,19 @@ export type Segment =
 /**  Code: a keyword, a prefix, an IRI start. */
 { type: "Code"; value: string };
 
+/**  A value of an option, as the UI sends and shows it. */
+export type SettingValueDto = 
+/**  On or off. */
+{ type: "Bool"; value: boolean } | 
+/**  A whole number, also milliseconds. */
+{ type: "Int"; value: number } | 
+/**  A text, also the name of a choice. */
+{ type: "Text"; value: string } | 
+/**  Texts in their order. */
+{ type: "List"; value: string[] } | 
+/**  Texts by name, in their order. */
+{ type: "Map"; value: ([string, string])[] };
+
 /**  Options whose value changed. */
 export type SettingsChanged = {
 	/**  Their keys, in the order of the schema. */
@@ -3553,7 +3556,7 @@ iri: string;
 /**  The text as written. */
 text: string };
 
-/**  The color theme of every window (user-wide). */
+/**  The color theme of every window. */
 export type Theme = 
 /**  As the system says. */
 "System" | 
@@ -3561,9 +3564,6 @@ export type Theme =
 "Dark" | 
 /**  Islands Light. */
 "Light";
-
-/**  The theme changed; every window follows. */
-export type ThemeChangedEvent = Theme;
 
 /**  One token of a row ([`model::Token`]); every token has the text it shows. */
 export type TokenDto = 
@@ -3738,6 +3738,46 @@ export type UiError = {
 	source: string | null,
 	/**  The stack of the error, if it had one. */
 	stack: string | null,
+};
+
+/**
+ *  A change a window makes to what the windows follow, written to the option it belongs to; the option's key and
+ *  the names of its values stay here.
+ */
+export type UiSettingChange = 
+/**  The color theme. */
+({ theme: Theme }) & { externalDrop?: never; offline?: never } | 
+/**  The answer kept for ontologies and catalogs from outside dropped on the editor; `None` asks again. */
+({ externalDrop: ExternalDrop | null }) & { offline?: never; theme?: never } | 
+/**  Whether web imports come from the cache only. */
+({ offline: boolean }) & { externalDrop?: never; theme?: never };
+
+/**  What the windows follow of the user's settings changed; every window gets it anew. */
+export type UiSettingsChangedEvent = UiSettingsDto;
+
+/**
+ *  The user's settings that every window of the app follows, also one without a project: the shell sends them anew
+ *  when they change.
+ */
+export type UiSettingsDto = {
+	/**  The color theme. */
+	theme: Theme,
+	/**  The answer kept for ontologies and catalogs from outside dropped on the editor; `None` asks. */
+	externalDrop: ExternalDrop | null,
+	/**  When the text tabs save by themselves. */
+	autoSave: AutoSave,
+	/**  Whether web imports come from the cache only. */
+	offline: boolean,
+	/**  How long the pointer rests on a reference before its popup opens, in milliseconds. */
+	hoverOpenMs: number,
+	/**  How long a popup stays after the pointer left, in milliseconds. */
+	hoverCloseMs: number,
+	/**  How long the pointer rests before a tooltip shows, in milliseconds. */
+	tooltipMs: number,
+	/**  How long an information notification shows, in milliseconds. */
+	infoMs: number,
+	/**  Whether selecting in a tool window opens the preview tab when none is open. */
+	previewOnSelect: boolean,
 };
 
 /**  What the undo menu shows ([`UndoState`]). */

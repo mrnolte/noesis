@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use api::dto::{CommandDto, RevisionDto, TaskEventDto, TaskKindDto, TransactionDto};
 use api::{
-    AutoSave, Core, DocId, Event, ModelChanged, OpenOptions, ProjectInfo, ReloadOptions,
-    SaveErrorCode, SaveReport, SaveRequest,
+    AutoSave, Core, CoreOptions, DocId, Event, Layer, ModelChanged, OpenOptions, ProjectInfo,
+    ReloadOptions, SaveErrorCode, SaveReport, SaveRequest, SettingValueDto, UserSettings, options,
 };
 use camino::{Utf8Path, Utf8PathBuf};
 
@@ -79,16 +79,27 @@ fn options(folder: &Utf8Path) -> OpenOptions {
     OpenOptions {
         offline: true,
         cache: Some(folder.join(".cache")),
-        timeout: Duration::from_secs(10),
+        timeout: Some(Duration::from_secs(10)),
         ..OpenOptions::default()
     }
 }
 
 /// A core that saves only when asked.
 fn core() -> Core {
-    let core = Core::new().unwrap_or_else(|e| panic!("core: {e}"));
-    core.set_auto_save(AutoSave::Off);
-    core
+    // The default saves by itself only when the window loses the focus, which these tests do not report.
+    Core::new().unwrap_or_else(|e| panic!("core: {e}"))
+}
+
+/// A core whose user settings are `settings`; the folder holds them as long as it lives.
+fn core_with_settings(settings: &str) -> (Core, Folder) {
+    let user = common::folder();
+    let file = user.write("settings.toml", settings);
+    let core = Core::with(CoreOptions {
+        user_settings: UserSettings::at(file),
+        ..CoreOptions::default()
+    })
+    .unwrap_or_else(|e| panic!("core: {e}"));
+    (core, user)
 }
 
 fn open(core: &Core, folder: &Folder) -> ProjectInfo {
@@ -192,6 +203,7 @@ fn save_runs_as_task_and_marks_saved() {
     assert!(!dirty(&core, a));
     assert_eq!(folder.read("a.ttl"), text(&core, a));
     assert!(folder.read("a.ttl").contains("@prefix ex:"));
+    assert!(core.wait_for_task_events(), "task events forwarded");
     let all: Vec<Event> = events.try_iter().collect();
     let task = all.iter().find_map(|event| match event {
         Event::TaskProgress(TaskEventDto::Queued { status })
@@ -480,10 +492,10 @@ fn rdf_xml_with_source_saves_without_confirmation() {
 #[test]
 fn auto_save_after_idle() {
     let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
-    let core = core();
+    let (core, _user) =
+        core_with_settings("[save]\non_focus_loss = false\nafter_idle = true\nidle_seconds = 1\n");
     let info = open(&core, &folder);
     let a = doc(&info, "a.ttl");
-    core.set_auto_save(AutoSave::AfterIdle { seconds: 1 });
     let events = core.subscribe();
     let changed = Instant::now();
     change(&core, a);
@@ -500,13 +512,69 @@ fn auto_save_after_idle() {
 fn auto_save_on_focus_loss() {
     let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
     let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(core.auto_save(), AutoSave::OnFocusLoss, "the default");
+    assert_eq!(
+        core.auto_save(),
+        AutoSave {
+            on_focus_loss: true,
+            after_idle: None
+        },
+        "the default"
+    );
     let info = open(&core, &folder);
     let a = doc(&info, "a.ttl");
     change(&core, a);
     let events = core.subscribe();
     core.focus_lost();
     wait_saved(&events, a);
+    assert!(!dirty(&core, a));
+}
+
+#[test]
+fn focus_loss_and_idle_save_independently() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let (core, _user) = core_with_settings("");
+    let info = open(&core, &folder);
+    let a = doc(&info, "a.ttl");
+    // Turned on while the project is open; saving on focus loss stays.
+    core.set_setting(
+        Layer::User,
+        options::SAVE_AFTER_IDLE.key(),
+        Some(SettingValueDto::Bool(true)),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    core.set_setting(
+        Layer::User,
+        options::SAVE_IDLE_SECONDS.key(),
+        Some(SettingValueDto::Int(1)),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        core.auto_save(),
+        AutoSave {
+            on_focus_loss: true,
+            after_idle: Some(1)
+        }
+    );
+    let events = core.subscribe();
+    change(&core, a);
+    core.focus_lost();
+    wait_saved(&events, a);
+    let changed = Instant::now();
+    core.execute(TransactionDto {
+        label: "Set prefix".to_owned(),
+        commands: vec![CommandDto::SetPrefix {
+            doc: a.into(),
+            prefix: "other".to_owned(),
+            namespace: "http://example.org/other#".to_owned(),
+        }],
+        expected: latest(&core),
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    wait_saved(&events, a);
+    assert!(
+        changed.elapsed() >= Duration::from_secs(1),
+        "after the quiet time, without a loss of focus"
+    );
     assert!(!dirty(&core, a));
 }
 

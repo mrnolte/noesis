@@ -11,6 +11,8 @@ import { expect } from "vitest";
 import { commands, type Locator, page } from "vitest/browser";
 import type { EntityNode, ProjectInfo, Theme } from "./api/bindings";
 import { machineView, mfgView, shownAt } from "./fixtures";
+import { uiSettings } from "./settings.svelte";
+import { uiSettingsOf } from "../test/helpers";
 
 declare module "vitest/browser" {
   interface BrowserCommands {
@@ -36,12 +38,12 @@ function fix() {
   document.head.append(style);
 }
 
-/** Sets the theme as the app does (`theme.ts`). */
+/** Sets the theme as the app does (`applyTheme`). */
 export function setTheme(theme: SceneTheme) {
   document.documentElement.dataset.theme = theme;
 }
 
-/** The app's name of `theme`, for a mocked `theme` command. */
+/** The app's name of `theme`, for the mocked settings of a page. */
 export const themeOf = (theme: SceneTheme): Theme => (theme === "dark" ? "Dark" : "Light");
 
 /** Compares `locator` (or the whole page) with the reference `name`. */
@@ -81,21 +83,22 @@ export async function mounted<P extends Record<string, any>>(component: Componen
   } finally {
     await unmount(instance);
     clearMocks();
+    uiSettings.current = null;
     document.body.innerHTML = "";
   }
 }
 
-/** `mockIPC` with `handler`; a page's `theme` command answers `theme`; unknown commands answer `null`. */
+/** `mockIPC` with `handler`, and the user's settings of the page with the theme `theme`; unknown commands answer `null`. */
 export function mockApp(theme: SceneTheme, handler: (cmd: string, args: Record<string, unknown>) => unknown, window = "main") {
   mockIPC(
     (cmd, args) => {
-      if (cmd === "theme") return themeOf(theme);
       const answer = handler(cmd, (args ?? {}) as Record<string, unknown>);
       return answer === undefined ? null : answer;
     },
     { shouldMockEvents: true },
   );
   mockWindows(window);
+  uiSettings.current = uiSettingsOf({ theme: themeOf(theme) });
 }
 
 /** The project of the page scenes: acme-mfg with its current ontology `mfg`. */

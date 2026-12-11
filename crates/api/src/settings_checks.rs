@@ -8,7 +8,27 @@ pub(crate) const CHECKS: Checks = Checks(&[
     ("rendering.names", names),
     ("diagnostics.rules", rules),
     ("diagnostics.groups", groups),
+    ("cache.folder", absolute_folder),
 ]);
+
+/// The folder that `cache.folder` set to `text` names: only an absolute one, as a relative one would depend on where
+/// Noesis was started.
+pub(crate) fn cache_folder(text: &str) -> Option<camino::Utf8PathBuf> {
+    let folder = camino::Utf8Path::new(text.trim());
+    folder.is_absolute().then(|| folder.to_owned())
+}
+
+/// A `cache.folder` that names no folder by [`cache_folder`]; an empty one leaves the user's.
+fn absolute_folder(value: &Value) -> Vec<(At, String)> {
+    match value {
+        Value::Text(folder) if !folder.trim().is_empty() && cache_folder(folder).is_none() => vec![(
+            At::Whole,
+            "`cache.folder` must be an absolute path; until it is, the cache folder of the user counts."
+                .to_owned(),
+        )],
+        _ => Vec::new(),
+    }
+}
 
 /// Entries of `rendering.names` that name no source.
 fn names(value: &Value) -> Vec<(At, String)> {

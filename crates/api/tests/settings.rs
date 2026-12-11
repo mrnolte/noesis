@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 
 use api::{Core, CoreOptions, Event, Layer, OpenOptions, SettingValueDto, UserSettings, options};
 use camino::{Utf8Path, Utf8PathBuf};
+#[path = "../../resolver/tests/common/mod.rs"]
+mod web_common;
 
 const ONTOLOGY: &str = "@prefix owl: <http://www.w3.org/2002/07/owl#> .
 
@@ -349,8 +351,10 @@ fn settings_of_a_closed_project_do_not_reach_the_next() {
     let (core, _events) = core_with(UserSettings::none());
     open(&core, &f.project, false);
     assert!(!core.settings().get(&options::WRITE_READ_BACK));
-    core.close_project(&api::CloseOptions::default())
-        .unwrap_or_else(|e| panic!("{e}"));
+    core.close_project(&api::CloseOptions {
+        discard_unsaved: true,
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
     assert!(
         core.settings().get(&options::WRITE_READ_BACK),
         "no project: defaults"
@@ -435,4 +439,485 @@ fn schema_export_is_current() {
     let schema =
         serde_json::to_string_pretty(&api::settings_schema()).unwrap_or_else(|e| panic!("{e}"));
     insta::assert_snapshot!(schema);
+}
+
+fn set_user(core: &Core, key: &str, value: Option<SettingValueDto>) {
+    core.set_setting(Layer::User, key, value)
+        .unwrap_or_else(|e| panic!("{key}: {e}"));
+}
+
+fn undo_len(core: &Core) -> usize {
+    core.undo_state().unwrap_or_else(|e| panic!("{e}")).undo_len
+}
+
+#[test]
+fn undo_depth_follows_the_setting() {
+    let f = fixture();
+    let (core, events) = core_with(UserSettings::at(f.user.clone()));
+    // Without a project, too.
+    set_user(
+        &core,
+        options::EDITOR_UNDO_DEPTH.key(),
+        Some(SettingValueDto::Int(2)),
+    );
+    assert_eq!(
+        changed_keys(&events, GUARD),
+        Some(vec!["editor.undo_depth".to_owned()])
+    );
+    open(&core, &f.project, false);
+    for name in ["One", "Two", "Three"] {
+        core.rename_project(Some(name))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    assert_eq!(undo_len(&core), 2);
+    set_user(
+        &core,
+        options::EDITOR_UNDO_DEPTH.key(),
+        Some(SettingValueDto::Int(1)),
+    );
+    assert_eq!(undo_len(&core), 1);
+    set_user(&core, options::EDITOR_UNDO_DEPTH.key(), None);
+    for name in ["Four", "Five"] {
+        core.rename_project(Some(name))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    assert_eq!(undo_len(&core), 3);
+}
+
+#[test]
+fn idle_follows_the_setting() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    assert_eq!(core.task_idle(), options::TASKS_IDLE.default_value());
+    set_user(
+        &core,
+        options::TASKS_IDLE.key(),
+        Some(SettingValueDto::Int(40)),
+    );
+    assert_eq!(core.task_idle(), Duration::from_millis(40));
+    open(&core, &f.project, false);
+    set_user(
+        &core,
+        options::TASKS_IDLE.key(),
+        Some(SettingValueDto::Int(900)),
+    );
+    assert_eq!(core.task_idle(), Duration::from_millis(900));
+    core.close_project(&api::CloseOptions {
+        discard_unsaved: true,
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(core.task_idle(), Duration::from_millis(900));
+}
+
+#[test]
+fn pushed_values_apply_when_the_core_starts() {
+    let f = fixture();
+    write(&f.user, "[tasks]\nidle = 70\n\n[editor]\nundo_depth = 1\n");
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    assert_eq!(core.task_idle(), Duration::from_millis(70));
+    open(&core, &f.project, false);
+    for name in ["One", "Two"] {
+        core.rename_project(Some(name))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    assert_eq!(undo_len(&core), 1);
+}
+
+#[test]
+fn user_change_without_project_sends_settings_changed() {
+    let f = fixture();
+    let (core, events) = core_with(UserSettings::at(f.user.clone()));
+    set_user(
+        &core,
+        options::WRITE_READ_BACK.key(),
+        Some(SettingValueDto::Bool(false)),
+    );
+    assert_eq!(
+        changed_keys(&events, GUARD),
+        Some(vec!["write.read_back".to_owned()])
+    );
+    assert!(!core.settings().get(&options::WRITE_READ_BACK));
+}
+
+#[test]
+fn defaults_of_the_parts_are_the_schema_defaults() {
+    // The parts that do not read settings keep a default of their own for use outside the core.
+    assert_eq!(
+        options::EDITOR_UNDO_DEPTH.default_value() as usize,
+        commands::DEFAULT_UNDO_DEPTH
+    );
+    assert_eq!(options::TASKS_IDLE.default_value(), tasks::DEFAULT_IDLE);
+    assert_eq!(
+        options::CACHE_TIMEOUT.default_value(),
+        resolver::DEFAULT_TIMEOUT
+    );
+    assert_eq!(
+        Duration::from_secs(u64::from(options::CACHE_MAX_AGE_DAYS.default_value()) * 24 * 60 * 60),
+        resolver::DEFAULT_MAX_AGE
+    );
+}
+
+#[test]
+fn closing_leaves_the_user_settings_in_effect() {
+    let f = fixture();
+    write(
+        &project_settings(&f.project),
+        "[write]\nread_back = false\n",
+    );
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    open(&core, &f.project, false);
+    assert!(!core.settings().get(&options::WRITE_READ_BACK));
+    core.close_project(&api::CloseOptions {
+        discard_unsaved: true,
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(core.settings().get(&options::WRITE_READ_BACK));
+    assert!(core.settings().project().is_none());
+}
+
+/// A web server that answers every request with an ontology named by its URL.
+fn ontology_server() -> web_common::Server {
+    web_common::Server::start(|request| {
+        let host = request.headers.get("host").cloned().unwrap_or_default();
+        web_common::Reply::ok(
+            "text/turtle",
+            &web_common::ontology(&format!("http://{host}{}", request.path), &[]),
+        )
+    })
+}
+
+/// The requests `server` had for `path`.
+fn requests(server: &web_common::Server, path: &str) -> usize {
+    server.requests().iter().filter(|r| r.path == path).count()
+}
+
+/// Writes `main.ttl` importing `imports`.
+fn import(project: &Utf8Path, imports: &[&str]) {
+    write(
+        &project.join("main.ttl"),
+        &web_common::ontology("http://e/main", imports),
+    );
+}
+
+/// The user settings of `f` with the cache in its folder and `more` besides. The folder is a TOML literal string:
+/// backslashes stay as they are.
+fn web_user(f: &Fixture, more: &str) {
+    let cache = f.project.with_file_name("web-cache");
+    assert!(!cache.as_str().contains('\''), "{cache}");
+    write(&f.user, &format!("[cache]\nfolder = '{cache}'\n{more}"));
+}
+
+/// Opens `target` as the app does: offline and timeout as the settings say.
+fn open_as_the_app(core: &Core, target: &Utf8Path) {
+    core.open_project(target, &OpenOptions::default())
+        .unwrap_or_else(|e| panic!("{target}: {e}"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+}
+
+fn loaded(core: &Core, iri: &str) -> bool {
+    let info = core.project_info().unwrap_or_else(|e| panic!("{e}"));
+    info.documents
+        .iter()
+        .any(|d| matches!(&d.origin, api::Origin::Web { iri: web, .. } if web == iri))
+}
+
+fn go_online(core: &Core, online: bool) {
+    set_user(
+        core,
+        options::CACHE_OFFLINE.key(),
+        Some(SettingValueDto::Bool(!online)),
+    );
+}
+
+#[test]
+fn offline_setting_makes_no_request() {
+    let f = fixture();
+    let server = ontology_server();
+    let a = server.url("/a");
+    import(&f.project, &[&a]);
+    web_user(&f, "offline = true\n");
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    open_as_the_app(&core, &f.project);
+    assert!(server.requests().is_empty());
+    assert!(!loaded(&core, &a));
+}
+
+#[test]
+fn going_online_loads_only_missing_web_imports() {
+    let f = fixture();
+    let server = ontology_server();
+    let (a, b) = (server.url("/a"), server.url("/b"));
+    // `a` is in the cache, but too old to be used without asking when online.
+    import(&f.project, &[&a]);
+    web_user(&f, "max_age_days = 0\n");
+    {
+        let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+        open_as_the_app(&core, &f.project);
+        assert!(loaded(&core, &a));
+    }
+    import(&f.project, &[&a, &b]);
+    web_user(&f, "max_age_days = 0\noffline = true\n");
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    open_as_the_app(&core, &f.project);
+    let asked_a = requests(&server, "/a");
+    assert!(loaded(&core, &a));
+    assert!(!loaded(&core, &b));
+    assert_eq!(requests(&server, "/b"), 0);
+    go_online(&core, true);
+    assert!(loaded(&core, &b), "loaded once online");
+    assert_eq!(requests(&server, "/a"), asked_a, "the loaded import stays");
+}
+
+#[test]
+fn going_online_while_opening_loads_the_missing_web_imports() {
+    let f = fixture();
+    let server = ontology_server();
+    let b = server.url("/b");
+    import(&f.project, &[&b]);
+    web_user(&f, "offline = true\n");
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    let hold = tasks::pause::hold("load.settings_read");
+    let opening = {
+        let core = core.clone();
+        let target = f.project.clone();
+        std::thread::spawn(move || open_as_the_app(&core, &target))
+    };
+    assert!(hold.reached(GUARD));
+    // The project reads its files under the settings it was opened with: offline.
+    go_online(&core, true);
+    hold.release();
+    opening.join().unwrap_or_else(|_| panic!("opens"));
+    assert!(loaded(&core, &b));
+}
+
+#[test]
+fn going_offline_reloads_nothing() {
+    let f = fixture();
+    let server = ontology_server();
+    let a = server.url("/a");
+    import(&f.project, &[&a]);
+    web_user(&f, "");
+    let (core, events) = core_with(UserSettings::at(f.user.clone()));
+    open_as_the_app(&core, &f.project);
+    assert!(loaded(&core, &a));
+    let asked = server.requests().len();
+    let revision = core
+        .project_info()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .revision;
+    drain(&events);
+    go_online(&core, false);
+    assert_eq!(
+        changed_keys(&events, GUARD),
+        Some(vec!["cache.offline".to_owned()])
+    );
+    // The change took effect before writing it returned: what it would load is loaded by now.
+    assert_eq!(server.requests().len(), asked);
+    assert_eq!(
+        core.project_info()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .revision,
+        revision
+    );
+    assert!(loaded(&core, &a));
+}
+
+#[test]
+fn going_online_probes_the_ontology_iris_again() {
+    let f = fixture();
+    let server = web_common::Server::start(|_| web_common::Reply::status(404));
+    let iri = server.url("/o");
+    write(
+        &f.project.join("main.ttl"),
+        &web_common::ontology(&iri, &[]),
+    );
+    web_user(&f, "offline = true\n");
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    open_as_the_app(&core, &f.project);
+    // The probes run beside a check, which shows their answers once they are in.
+    let not_on_web = |core: &Core| {
+        let deadline = Instant::now() + GUARD;
+        loop {
+            let shown = core
+                .check()
+                .unwrap_or_else(|e| panic!("check: {e}"))
+                .diagnostics
+                .iter()
+                .any(|d| d.rule == api::rules::MODELING_NOT_ON_WEB);
+            if shown || Instant::now() > deadline {
+                return shown;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    core.check().unwrap_or_else(|e| panic!("check: {e}"));
+    let deadline = Instant::now() + GUARD;
+    while core
+        .tasks()
+        .tasks
+        .iter()
+        .any(|task| task.title == "Check Ontology IRIs on the Web")
+    {
+        assert!(Instant::now() < deadline, "the offline probe ends");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let shown = core
+        .check()
+        .unwrap_or_else(|e| panic!("check: {e}"))
+        .diagnostics
+        .iter()
+        .any(|d| d.rule == api::rules::MODELING_NOT_ON_WEB);
+    assert!(!shown, "offline the cache cannot answer");
+    assert!(server.requests().is_empty());
+    go_online(&core, true);
+    assert!(not_on_web(&core), "asked once online");
+}
+
+#[test]
+fn going_online_with_nothing_to_load_still_shows_new_problems() {
+    let f = fixture();
+    web_user(&f, "offline = true\n");
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    open_as_the_app(&core, &f.project);
+    assert!(problems_in(&core, &f.user).is_empty());
+    // One edit: online, and a folder the check refuses.
+    write(&f.user, "[cache]\noffline = false\nfolder = \"relative\"\n");
+    core.set_setting(Layer::User, options::CACHE_MAX_AGE_DAYS.key(), None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        problems_in(&core, &f.user),
+        [("settings.invalid".to_owned(), Some(3))]
+    );
+}
+
+#[test]
+fn changes_at_the_same_time_all_reach_the_user_file() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("temp dir: {e}"));
+    let file = Utf8PathBuf::from_path_buf(dir.path().join("settings.toml"))
+        .unwrap_or_else(|p| panic!("not UTF-8: {}", p.display()));
+    let user = UserSettings::at(file.clone());
+    // Each thread changes its own option, as two windows do at once.
+    let keys = [
+        "popups.hover_open",
+        "popups.hover_close",
+        "popups.tooltip",
+        "notifications.info_duration",
+    ];
+    std::thread::scope(|scope| {
+        for key in keys {
+            let user = &user;
+            scope.spawn(move || {
+                for value in 1000..1020 {
+                    user.set_value(key, Some(SettingValueDto::Int(value)))
+                        .unwrap_or_else(|e| panic!("{key} = {value}: {e}"));
+                }
+            });
+        }
+    });
+    let again = UserSettings::at(file).ui();
+    assert_eq!(
+        (
+            again.hover_open_ms,
+            again.hover_close_ms,
+            again.tooltip_ms,
+            again.info_ms
+        ),
+        (1019, 1019, 1019, 1019)
+    );
+}
+
+#[test]
+fn ui_changes_reach_the_options_they_belong_to() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("temp dir: {e}"));
+    let file = Utf8PathBuf::from_path_buf(dir.path().join("settings.toml"))
+        .unwrap_or_else(|p| panic!("not UTF-8: {}", p.display()));
+    let user = UserSettings::at(file.clone());
+    for theme in [api::Theme::Dark, api::Theme::Light, api::Theme::System] {
+        user.change_ui(api::UiSettingChange::Theme(theme))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(UserSettings::at(file.clone()).ui().theme, theme);
+    }
+    for answer in [
+        Some(api::ExternalDrop::CopyIntoProject),
+        Some(api::ExternalDrop::OpenAsProject),
+        None,
+    ] {
+        user.change_ui(api::UiSettingChange::ExternalDrop(answer))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(UserSettings::at(file.clone()).ui().external_drop, answer);
+    }
+    for offline in [true, false] {
+        user.change_ui(api::UiSettingChange::Offline(offline))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(UserSettings::at(file.clone()).ui().offline, offline);
+    }
+    let text = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        !text.contains("external_drop"),
+        "asking again leaves the default: {text}"
+    );
+}
+
+#[test]
+fn ui_settings_follow_the_user_file() {
+    let f = fixture();
+    let user = UserSettings::at(f.user.clone());
+    let defaults = user.ui();
+    assert_eq!(defaults.theme, api::Theme::System);
+    assert_eq!(defaults.external_drop, None);
+    assert_eq!(
+        defaults.auto_save,
+        api::AutoSave {
+            on_focus_loss: true,
+            after_idle: None
+        }
+    );
+    assert!(!defaults.offline);
+    assert!(!defaults.preview_on_select);
+    assert_eq!(
+        defaults.hover_open_ms,
+        u32::try_from(options::POPUPS_HOVER_OPEN.default_value().as_millis()).unwrap_or(0)
+    );
+    for (key, value) in [
+        ("appearance.theme", SettingValueDto::Text("dark".to_owned())),
+        (
+            "editor.external_drop",
+            SettingValueDto::Text("open_as_project".to_owned()),
+        ),
+        ("save.after_idle", SettingValueDto::Bool(true)),
+        ("cache.offline", SettingValueDto::Bool(true)),
+        ("popups.hover_open", SettingValueDto::Int(100)),
+        ("popups.hover_close", SettingValueDto::Int(200)),
+        ("popups.tooltip", SettingValueDto::Int(300)),
+        ("notifications.info_duration", SettingValueDto::Int(4000)),
+        ("editor.preview_on_select", SettingValueDto::Bool(true)),
+    ] {
+        user.set_value(key, Some(value))
+            .unwrap_or_else(|e| panic!("{key}: {e}"));
+    }
+    let set = user.ui();
+    assert_eq!(set.theme, api::Theme::Dark);
+    assert_eq!(set.external_drop, Some(api::ExternalDrop::OpenAsProject));
+    assert_eq!(set.auto_save.after_idle, Some(15));
+    assert!(set.offline);
+    assert_eq!(
+        (
+            set.hover_open_ms,
+            set.hover_close_ms,
+            set.tooltip_ms,
+            set.info_ms
+        ),
+        (100, 200, 300, 4000)
+    );
+    assert!(set.preview_on_select);
+    // A key of the project's layer only, a value the schema does not allow, an unknown key.
+    assert!(
+        user.set_value("project.name", Some(SettingValueDto::Text("x".to_owned())))
+            .is_err()
+    );
+    assert!(
+        user.set_value("popups.tooltip", Some(SettingValueDto::Int(-1)))
+            .is_err()
+    );
+    assert!(user.set_value("no.such", None).is_err());
 }

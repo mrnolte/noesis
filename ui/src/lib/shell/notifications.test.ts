@@ -3,14 +3,21 @@
 import { shownAt } from "../fixtures";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync } from "svelte";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CoreError } from "../api/core";
 import NotificationsTool from "../tools/NotificationsTool.svelte";
 import { ToolLayout } from "../tools/layout.svelte";
 import Balloons from "./Balloons.svelte";
-import { INFO_SHOWS_MS, Notifications } from "./notifications.svelte";
+import { Notifications } from "./notifications.svelte";
 import { Workspace } from "./workspace.svelte";
-import { cleanUp, mountTest, unmountTest } from "../../test/helpers";
+import { cleanUp, mountTest, uiSettingsOf, unmountTest } from "../../test/helpers";
+import { uiSettings } from "../settings.svelte";
+
+/** The user's settings of these tests, with times of their own. */
+const INFO_SHOWS_MS = 7000;
+beforeEach(() => {
+  uiSettings.current = uiSettingsOf({ infoMs: INFO_SHOWS_MS });
+});
 
 let component: ReturnType<typeof mountTest> | null = null;
 
@@ -27,6 +34,20 @@ function texts(selector: string): string[] {
 }
 
 describe("notifications", () => {
+  it("an_info_closes_after_the_time_of_the_settings_and_stays_without_them", () => {
+    vi.useFakeTimers();
+    const n = new Notifications();
+    const timed = n.add("info", "Timed");
+    vi.advanceTimersByTime(INFO_SHOWS_MS - 1);
+    expect(n.list.find((x) => x.id === timed.id)?.shown).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(n.list.find((x) => x.id === timed.id)?.shown).toBe(false);
+    uiSettings.current = null;
+    const kept = n.add("info", "Kept");
+    vi.advanceTimersByTime(INFO_SHOWS_MS * 10);
+    expect(n.list.find((x) => x.id === kept.id)?.shown).toBe(true);
+  });
+
   it("a_held_popup_pushed_out_by_newer_ones_is_held_no_longer", async () => {
     vi.useFakeTimers();
     const n = new Notifications();

@@ -114,6 +114,10 @@ pub enum Applies {
     OnRead,
     /// Handed to a part that does not read settings; the core does that on every change.
     Push,
+    /// Filters the problems found: the problems shown are built again, nothing is checked anew.
+    Recheck,
+    /// Lets the open project load what it could not: its unresolved imports are resolved again, what is loaded stays.
+    LoadMissing,
     /// Changes what is loaded: the project is loaded again.
     Reload,
     /// Takes effect after a restart of Noesis.
@@ -168,7 +172,7 @@ impl<T> Setting<T> {
     }
 
     /// Its key.
-    pub fn key(&self) -> &'static str {
+    pub const fn key(&self) -> &'static str {
         self.spec.key
     }
 

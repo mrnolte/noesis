@@ -32,6 +32,7 @@ import { plain } from "../problems/quickfix";
 import type { Reveal } from "../problems/navigate";
 import type { Saving, SourceLeaveAction } from "./saving.svelte";
 import type { MissingDeclarations } from "./declarations.svelte";
+import { uiSettings } from "../settings.svelte";
 import { fileName, isAbsolute, partsOf, shownText, stemOf } from "../paths";
 import type { TextBuffers } from "../text/textbuffers.svelte";
 import { ProjectSession, type SourceInput } from "./session.svelte";
@@ -972,7 +973,6 @@ export class Workspace {
         const first = project.current ?? project.documents[0]?.id ?? null;
         if (!restored && first !== null) this.openTab({ type: "ontology", doc: first });
         await this.loadUndo();
-        await this.loadAutoSave();
         outcome = { type: "opened" };
       }
     } catch (err) {
@@ -1637,7 +1637,7 @@ export class Workspace {
   }
 
   /** A single click on a row of Entities or Project: remembered, and the preview tab
-   *  shows it. */
+   *  shows it; without one, it opens if the user's settings say so and no tab shows the selection yet. */
   select(target: TabTarget, title?: string, kind?: TabKind) {
     this.session.selecting.drop();
     if (this.redirectSelect) {
@@ -1659,6 +1659,7 @@ export class Workspace {
     } else {
       this.selection = shown;
       if (mode) this.showFocusedNow(shown, "new");
+      else if (!tab && uiSettings.current?.previewOnSelect && !this.tabs.some((t) => t.key === targetKey(target))) this.openPreview();
     }
   }
 
@@ -1983,16 +1984,6 @@ export class Workspace {
     return this.infos()
       .filter((d) => docs.has(d.id))
       .map((d) => d.path.path);
-  }
-
-  /** When the core saves by itself: the text tabs follow it. */
-  async loadAutoSave() {
-    const session = this.session;
-    try {
-      session.texts.autoSave = await call(commands.autoSave());
-    } catch {
-      // The default stays.
-    }
   }
 
   tab(id: string | null): Tab | undefined {

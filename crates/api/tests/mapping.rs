@@ -56,7 +56,7 @@ fn options(folder: &Utf8Path, offline: bool) -> OpenOptions {
     OpenOptions {
         offline,
         cache: Some(folder.join(".cache")),
-        timeout: Duration::from_secs(10),
+        timeout: Some(Duration::from_secs(10)),
         ..OpenOptions::default()
     }
 }
@@ -452,6 +452,7 @@ fn index_kept_while_source_texts_arrive() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(after.revision > before.revision);
     assert_eq!(after.kinds, before.kinds);
+    assert!(core.wait_for_task_events(), "task events forwarded");
     let built = events
         .try_iter()
         .filter(|event| {
@@ -990,6 +991,7 @@ fn closing_drops_a_mapping_put_off() {
     core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
     assert!(core.view_source(b).is_err());
     until_idle(&core);
+    assert!(core.wait_for_task_events(), "task events forwarded");
     let started = events.try_iter().any(|event| {
         matches!(event, Event::TaskProgress(TaskEventDto::Queued { status }) if status.title == "Map b.ttl")
     });

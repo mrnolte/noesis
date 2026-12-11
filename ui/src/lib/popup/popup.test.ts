@@ -1,12 +1,19 @@
 import { shownAt } from "../fixtures";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { flushSync, tick } from "svelte";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DocumentView, ImportPathsView, NamespaceView, ReferenceView } from "../api/bindings";
 import { clearAnswers } from "./answers";
 import ContextPopup from "./ContextPopup.svelte";
-import { Hover, OPEN_DELAY, type HoverTarget } from "./hover.svelte";
-import { cleanUp, mountTest, unmountTest } from "../../test/helpers";
+import { Hover, type HoverTarget } from "./hover.svelte";
+import { cleanUp, mountTest, uiSettingsOf, unmountTest } from "../../test/helpers";
+import { uiSettings } from "../settings.svelte";
+
+/** The user's settings of these tests, with times of their own. */
+const OPEN_DELAY = 300;
+beforeEach(() => {
+  uiSettings.current = uiSettingsOf({ hoverOpenMs: OPEN_DELAY });
+});
 
 let component: ReturnType<typeof mountTest> | null = null;
 let detach: (() => void) | null = null;

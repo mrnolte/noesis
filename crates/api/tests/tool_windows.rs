@@ -394,8 +394,9 @@ fn remove_row(core: &Core, iri: &str, text: &str) {
     .unwrap_or_else(|e| panic!("{e}"));
 }
 
-/// How many „Index Entities“ tasks were queued among the events so far.
-fn index_builds(events: &Receiver<Event>) -> usize {
+/// How many „Index Entities“ tasks `core` queued among the events so far.
+fn index_builds(core: &Core, events: &Receiver<Event>) -> usize {
+    assert!(core.wait_for_task_events(), "task events forwarded");
     events
         .try_iter()
         .filter(|event| {
@@ -417,14 +418,14 @@ fn index_kept_after_command_it_does_not_read() {
             .total,
         1
     );
-    assert_eq!(index_builds(&events), 1);
+    assert_eq!(index_builds(&core, &events), 1);
     remove_row(&core, "http://e/named#A", "about A");
     remove_row(&core, "http://e/named#B", "disjointWith");
     let kinds = core
         .entity_kinds_in(&api::view::EntityScope::default())
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
-        index_builds(&events),
+        index_builds(&core, &events),
         0,
         "the index holds after the comment and the disjointness went"
     );
@@ -441,7 +442,7 @@ fn index_kept_after_command_it_does_not_read() {
             .total,
         0
     );
-    assert_eq!(index_builds(&events), 1, "a label changes the names");
+    assert_eq!(index_builds(&core, &events), 1, "a label changes the names");
     core.undo().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
         core.entity_filter_in(&api::view::EntityScope::default(), "alpha", 10, None)
@@ -486,6 +487,7 @@ fn one_index_build_at_a_time() {
     core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
     core.entity_kinds_in(&api::view::EntityScope::default())
         .unwrap_or_else(|e| panic!("{e}"));
+    assert!(core.wait_for_task_events(), "task events forwarded");
     let mut running = std::collections::BTreeSet::new();
     let mut most = 0;
     for event in events.try_iter() {

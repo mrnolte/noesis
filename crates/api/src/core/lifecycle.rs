@@ -104,8 +104,10 @@ impl Core {
             label,
             new_history: true,
             reply,
-        })?;
-        Ok(revision.into())
+        });
+        // Without the project, the user's settings alone count, whether or not the writer still answers.
+        self.refresh_settings(false);
+        Ok(revision?.into())
     }
 
     fn lock_opening(&self) -> std::sync::MutexGuard<'_, Opening> {
@@ -131,6 +133,7 @@ impl Core {
             }
         }
         let settings = project::settings_of(self.inner.user_settings.layer(), target);
+        tasks::pause::point("load.settings_read");
         let mut loaded = project::load(target, options, &settings, &group)?;
         let mut state = ProjectState::new(&mut loaded, target, options, settings);
         let current = current_on_open(

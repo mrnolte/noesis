@@ -2,11 +2,10 @@
 
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync } from "svelte";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { OntologyView, ReferenceView } from "../api/bindings";
 import { mfgView, shownAt } from "../fixtures";
 import { clearAnswers } from "../popup/answers";
-import { OPEN_DELAY } from "../popup/hover.svelte";
 import ValueTypeTag from "../row/ValueTypeTag.svelte";
 import OriginLine from "../row/OriginLine.svelte";
 import type { MenuEntry } from "../shell/menu";
@@ -18,7 +17,14 @@ import { arrangeOntology, TYPE_MIN } from "./model";
 import { gapAt, moveStep, moveTo, orderOf, textItem } from "./reorder";
 import { COLUMN_MIN, columnKey, gridColumns, minWidth } from "./tables.svelte";
 import ViewTab from "./ViewTab.svelte";
-import { cleanUp, mountTest, until } from "../../test/helpers";
+import { cleanUp, mountTest, uiSettingsOf, until } from "../../test/helpers";
+import { uiSettings } from "../settings.svelte";
+
+/** The user's settings of these tests, with times of their own. */
+const OPEN_DELAY = 300;
+beforeEach(() => {
+  uiSettings.current = uiSettingsOf({ hoverOpenMs: OPEN_DELAY });
+});
 
 let ws: Workspace | null = null;
 

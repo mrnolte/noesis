@@ -1,5 +1,13 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { DELAY_MS, installTooltips, tipOwner, tipPlace } from "./tooltip";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { installTooltips, tipOwner, tipPlace } from "./tooltip";
+import { uiSettings } from "../settings.svelte";
+import { uiSettingsOf } from "../../test/helpers";
+
+/** The user's settings of these tests, with times of their own. */
+const DELAY_MS = 450;
+beforeEach(() => {
+  uiSettings.current = uiSettingsOf({ tooltipMs: DELAY_MS });
+});
 
 describe("tooltips", () => {
   afterEach(() => {
@@ -42,6 +50,19 @@ describe("tooltips", () => {
     expect(tip?.hidden).toBe(false);
     expect(tip?.textContent).toBe("Expand All");
     button.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    expect(tip?.hidden).toBe(true);
+  });
+
+  it("without_the_settings_no_tooltip_shows", () => {
+    uiSettings.current = null;
+    vi.useFakeTimers();
+    installTooltips(document);
+    const button = document.createElement("button");
+    button.title = "Expand All";
+    document.body.append(button);
+    const tip = [...document.querySelectorAll<HTMLElement>(".tip")].at(-1);
+    button.dispatchEvent(new MouseEvent("pointerover", { bubbles: true, clientX: 10 }));
+    vi.advanceTimersByTime(10_000);
     expect(tip?.hidden).toBe(true);
   });
 

@@ -1,6 +1,7 @@
 //! Every option of Noesis, listed once: the list makes both the typed constants and [`SCHEMA`].
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use crate::diagnostics::RuleSetting;
 use crate::schema::{Applies, Kind, Levels, Setting, Spec};
@@ -265,7 +266,7 @@ options! {
         key: "diagnostics.rules",
         kind: Kind::Rules,
         levels: PROJECT_AND_LOCAL,
-        applies: Applies::OnRead,
+        applies: Applies::Recheck,
         description: "Rules by id: `false` turns one off, `\"Error\"`, `\"Warning\"`, `\"WeakWarning\"` or \
             `\"Info\"` gives it another severity.",
     };
@@ -275,7 +276,7 @@ options! {
         key: "diagnostics.groups",
         kind: Kind::Flags,
         levels: PROJECT_AND_LOCAL,
-        applies: Applies::OnRead,
+        applies: Applies::Recheck,
         description: "Groups of rules by key: `false` turns all rules of the group off.",
     };
 
@@ -284,7 +285,7 @@ options! {
         key: "diagnostics.exclude",
         kind: Kind::TextList,
         levels: PROJECT_AND_LOCAL,
-        applies: Applies::OnRead,
+        applies: Applies::Recheck,
         description: "Folders whose files are not checked, relative to the project folder; a name without `/` \
             matches a folder of that name anywhere.",
     };
@@ -294,7 +295,7 @@ options! {
         key: "language.target",
         kind: Kind::Targets,
         levels: PROJECT,
-        applies: Applies::OnRead,
+        applies: Applies::Recheck,
         description: "What an ontology and its imports closure should stay within: OWL 2 profiles (`EL`, `QL`, \
             `RL`, `DL`) or a description logic name (`ALC`, `SROIQ(D)`), per file.",
     };
@@ -347,6 +348,136 @@ options! {
         levels: USER,
         applies: Applies::OnRead,
         description: "The color theme of every window: `system`, `dark` or `light`.",
+    };
+
+    /// How many steps undo reaches back.
+    pub const EDITOR_UNDO_DEPTH: u32 = 500 => {
+        key: "editor.undo_depth",
+        kind: Kind::Int { min: 0, max: 10_000 },
+        levels: USER,
+        applies: Applies::Push,
+        description: "How many steps undo reaches back; 0 turns undo off. Fewer steps drop the oldest at once.",
+    };
+
+    /// Whether a selection in a tool window opens the preview tab when none is open.
+    pub const EDITOR_PREVIEW_ON_SELECT: bool = false => {
+        key: "editor.preview_on_select",
+        kind: Kind::Bool,
+        levels: USER,
+        applies: Applies::OnRead,
+        description: "A selection in a tool window opens the preview tab when none is open. Off, it opens only on \
+            request.",
+    };
+
+    /// How long work in the background pauses after input.
+    pub const TASKS_IDLE: Duration = Duration::from_millis(500) => {
+        key: "tasks.idle",
+        kind: Kind::Millis { min: 0, max: 10_000 },
+        levels: USER,
+        applies: Applies::Push,
+        description: "How long work in the background (checks, indexes) pauses after input, in milliseconds.",
+    };
+
+    /// Whether web imports come from the cache only.
+    pub const CACHE_OFFLINE: bool = false => {
+        key: "cache.offline",
+        kind: Kind::Bool,
+        levels: USER,
+        applies: Applies::LoadMissing,
+        description: "No network access: web imports come from the cache only. Going online loads the web \
+            imports that are missing.",
+    };
+
+    /// How long a cached web import is used without asking its server again.
+    pub const CACHE_MAX_AGE_DAYS: u32 = 7 => {
+        key: "cache.max_age_days",
+        kind: Kind::Int { min: 0, max: 3650 },
+        levels: USER,
+        applies: Applies::OnRead,
+        description: "How many days a cached web import is used without asking its server again; 0 asks every \
+            time.",
+    };
+
+    /// How long one request to the web may take.
+    pub const CACHE_TIMEOUT: Duration = Duration::from_secs(10) => {
+        key: "cache.timeout",
+        kind: Kind::Millis { min: 1000, max: 600_000 },
+        levels: USER,
+        applies: Applies::OnRead,
+        description: "How long one request to the web may take, redirects included, in milliseconds.",
+    };
+
+    /// The folder of the cache of web imports; unset, the user's.
+    pub const CACHE_FOLDER: Option<String> = None => {
+        key: "cache.folder",
+        kind: Kind::Text,
+        levels: USER,
+        applies: Applies::OnRead,
+        description: "The folder of the cache of web imports. Without one, the cache folder of the user.",
+    };
+
+    /// Whether a document is saved when the window loses the focus.
+    pub const SAVE_ON_FOCUS_LOSS: bool = true => {
+        key: "save.on_focus_loss",
+        kind: Kind::Bool,
+        levels: USER,
+        applies: Applies::OnRead,
+        description: "Changed documents are saved when the window loses the focus.",
+    };
+
+    /// Whether a document is saved after a quiet time.
+    pub const SAVE_AFTER_IDLE: bool = false => {
+        key: "save.after_idle",
+        kind: Kind::Bool,
+        levels: USER,
+        applies: Applies::OnRead,
+        description: "Changed documents are saved once nothing changed for `save.idle_seconds`.",
+    };
+
+    /// The quiet time after which documents are saved.
+    pub const SAVE_IDLE_SECONDS: u32 = 15 => {
+        key: "save.idle_seconds",
+        kind: Kind::Int { min: 1, max: 3600 },
+        levels: USER,
+        applies: Applies::OnRead,
+        when: "save.after_idle",
+        description: "How many seconds without a change pass before changed documents are saved.",
+    };
+
+    /// How long the pointer rests on a reference before its popup opens.
+    pub const POPUPS_HOVER_OPEN: Duration = Duration::from_millis(380) => {
+        key: "popups.hover_open",
+        kind: Kind::Millis { min: 0, max: 5000 },
+        levels: USER,
+        applies: Applies::OnRead,
+        description: "How long the pointer rests on a reference before its popup opens, in milliseconds.",
+    };
+
+    /// How long a popup stays after the pointer left it.
+    pub const POPUPS_HOVER_CLOSE: Duration = Duration::from_millis(220) => {
+        key: "popups.hover_close",
+        kind: Kind::Millis { min: 0, max: 5000 },
+        levels: USER,
+        applies: Applies::OnRead,
+        description: "How long a popup stays after the pointer left it, in milliseconds.",
+    };
+
+    /// How long the pointer rests on a control before its tooltip shows.
+    pub const POPUPS_TOOLTIP: Duration = Duration::from_millis(550) => {
+        key: "popups.tooltip",
+        kind: Kind::Millis { min: 0, max: 5000 },
+        levels: USER,
+        applies: Applies::OnRead,
+        description: "How long the pointer rests on a control before its tooltip shows, in milliseconds.",
+    };
+
+    /// How long a notification that needs nothing stays.
+    pub const NOTIFICATIONS_INFO_DURATION: Duration = Duration::from_secs(10) => {
+        key: "notifications.info_duration",
+        kind: Kind::Millis { min: 1000, max: 60_000 },
+        levels: USER,
+        applies: Applies::OnRead,
+        description: "How long a notification that asks for nothing stays, in milliseconds.",
     };
 
     /// What an ontology or catalog from outside the project does when dropped on the editor.
@@ -433,6 +564,34 @@ mod tests {
         }
         assert!(WRITE_READ_BACK.default_value());
         assert_eq!(APPEARANCE_THEME.default_value(), Theme::System);
+    }
+
+    #[test]
+    fn ui_options_are_user_only() {
+        // They belong to the person or the machine: a project would carry them to others.
+        let ui = [
+            APPEARANCE_THEME.key(),
+            EDITOR_EXTERNAL_DROP.key(),
+            EDITOR_PREVIEW_ON_SELECT.key(),
+            SAVE_ON_FOCUS_LOSS.key(),
+            SAVE_AFTER_IDLE.key(),
+            SAVE_IDLE_SECONDS.key(),
+            POPUPS_HOVER_OPEN.key(),
+            POPUPS_HOVER_CLOSE.key(),
+            POPUPS_TOOLTIP.key(),
+            NOTIFICATIONS_INFO_DURATION.key(),
+            CACHE_OFFLINE.key(),
+            CACHE_MAX_AGE_DAYS.key(),
+            CACHE_TIMEOUT.key(),
+            CACHE_FOLDER.key(),
+        ];
+        for option in SCHEMA {
+            if matches!(option.applies, Applies::Push | Applies::LoadMissing)
+                || ui.contains(&option.key)
+            {
+                assert_eq!(option.levels, Levels::USER, "{}", option.key);
+            }
+        }
     }
 
     #[test]

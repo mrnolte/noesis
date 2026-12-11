@@ -221,6 +221,7 @@ pub(super) fn run_writer(
                 writer.record_external(label, token);
                 let _ = reply.send(());
             }
+            Request::SetUndoDepth(depth) => writer.set_undo_depth(depth),
             Request::UndoState { reply } => {
                 let _ = reply.send((writer.undo_state(), writer.revision()));
             }

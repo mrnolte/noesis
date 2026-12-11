@@ -8,6 +8,7 @@
 // A popup, pinned or not, ends with its element: removed, or hidden with its tab.
 
 import { Requests } from "../async/requests";
+import { uiSettings } from "../settings.svelte";
 import { whileShown } from "../shell/shown";
 
 /** The diagnostics at the element (`data-problems`) come with a target: the popup shows them above its content.
@@ -19,9 +20,6 @@ export type HoverTarget = (
   | { type: "namespace"; doc: number; namespace: string }
   | { type: "problem" }
 ) & { problems?: string[] };
-
-export const OPEN_DELAY = 380;
-export const CLOSE_DELAY = 220;
 
 function reference(target: EventTarget | null): HTMLElement | null {
   if (!(target instanceof Element)) return null;
@@ -247,6 +245,9 @@ export class Hover {
     if (element === this.element || element === this.waiting) return;
     if (this.openTimer) clearTimeout(this.openTimer);
     this.resolutions.drop();
+    // Without the user's settings no popup opens on hover.
+    const delay = uiSettings.current?.hoverOpenMs;
+    if (delay === undefined) return;
     this.waiting = element;
     this.openTimer = setTimeout(() => {
       this.openTimer = null;
@@ -278,7 +279,7 @@ export class Hover {
           this.show(element, found);
         })
         .catch(() => {});
-    }, OPEN_DELAY);
+    }, delay);
   }
 
   /** Pins the popup of what `element` stands for (its reference and its problems, `ids`: only these problems), until Esc
@@ -339,11 +340,13 @@ export class Hover {
 
   private scheduleClose() {
     if (this.closeTimer) clearTimeout(this.closeTimer);
-    if (this.pinned) return;
+    // Without the user's settings no popup opened on hover.
+    const delay = uiSettings.current?.hoverCloseMs;
+    if (this.pinned || delay === undefined) return;
     this.closeTimer = setTimeout(() => {
       this.closeTimer = null;
       if (!this.inPopup) this.hide();
-    }, CLOSE_DELAY);
+    }, delay);
   }
 
   /** The pointer entered the popup: it stays open. */

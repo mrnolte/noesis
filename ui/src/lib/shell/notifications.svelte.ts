@@ -1,6 +1,8 @@
 // Window-local notifications remain in history after their popup closes.
 // Info popups expire unless held; the first action is displayed as the quick fix unless it is secondary.
 
+import { uiSettings } from "../settings.svelte";
+
 type NotificationKind = "error" | "warning" | "info";
 
 export interface NotificationAction {
@@ -25,9 +27,6 @@ export interface Notification {
   /** Whether it was seen in the Notifications tool window. */
   read: boolean;
 }
-
-/** How long an info shows as a popup while the pointer is not on it. */
-export const INFO_SHOWS_MS = 10_000;
 
 /** The most popups shown at once; the others are counted below them. */
 export const MAX_BALLOONS = 3;
@@ -112,13 +111,15 @@ export class Notifications {
     this.list = [];
   }
 
-  /** An info closes after a while; errors and warnings stay. */
+  /** An info closes after the time the user's settings give, while the pointer is not on it; errors and warnings stay,
+   *  and so does an info without the settings. */
   private expire(n: Notification) {
     this.stopTimer(n.id);
-    if (n.kind !== "info" || !n.shown || this.held.has(n.id)) return;
+    const shows = uiSettings.current?.infoMs;
+    if (n.kind !== "info" || !n.shown || this.held.has(n.id) || shows === undefined) return;
     this.timers.set(
       n.id,
-      setTimeout(() => this.dismiss(n.id), INFO_SHOWS_MS),
+      setTimeout(() => this.dismiss(n.id), shows),
     );
   }
 
