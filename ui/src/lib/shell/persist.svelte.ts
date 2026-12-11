@@ -185,10 +185,7 @@ export async function windowPart(ws: Workspace, layout: ToolLayout | null): Prom
     focus_mode: ws.focusMode,
     focus: ws.focusTab ? await tabPart(ws, ws.focusTab, keys) : null,
     pin_iri: ws.pinIri,
-    wide_tables: ws.wideTables,
-    compact_empty: ws.compactEmpty,
     problems: { collapsed: [...ws.problemsUi.collapsed], severities: [...ws.problemsUi.severities], foreground: ws.problemsUi.foreground },
-    mark_origin: ws.markOrigin,
     taxonomy_scope: scopeTo(ws.taxonomyScope, ws.infos()),
     axiom_scope: scopeTo(ws.axiomScope, ws.infos()),
     tool_scopes: Object.fromEntries(Object.entries(ws.toolScopes).map(([id, setting]) => [id, scopeTo(setting, ws.infos())])),
@@ -233,8 +230,6 @@ export function restoreLook(ws: Workspace, layout: ToolLayout | null, part: Wind
     });
   }
   if (part.pin_iri !== null && part.pin_iri !== undefined) ws.pinIri = part.pin_iri;
-  if (part.wide_tables !== null && part.wide_tables !== undefined) ws.wideTables = part.wide_tables;
-  if (part.compact_empty !== null && part.compact_empty !== undefined) ws.compactEmpty = part.compact_empty;
   if (part.problems) {
     const known = ["Error", "Warning", "WeakWarning", "Info"];
     ws.problemsUi = {
@@ -243,7 +238,6 @@ export function restoreLook(ws: Workspace, layout: ToolLayout | null, part: Wind
       foreground: part.problems.foreground ?? false,
     };
   }
-  if (part.mark_origin !== null && part.mark_origin !== undefined) ws.markOrigin = part.mark_origin;
   ws.trees = {};
   for (const [id, tree] of Object.entries(part.trees ?? {})) ws.trees[id] = { open: tree.open ?? [], selected: tree.selected ?? null, selection: tree.selection ?? [] };
   ws.tabScroll = numbers(part.tab_scroll);

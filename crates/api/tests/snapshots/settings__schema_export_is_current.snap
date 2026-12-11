@@ -427,6 +427,58 @@ expression: schema
     "applies": "on-read"
   },
   {
+    "key": "editor.wide_tables",
+    "kind": "choice",
+    "range": null,
+    "choices": [
+      "scroll",
+      "wrap",
+      "whole"
+    ],
+    "default": {
+      "type": "Text",
+      "value": "scroll"
+    },
+    "description": "How tables wider than the view show: `scroll` each table sideways, `wrap` the cells, or scroll the `whole` view sideways.",
+    "levels": [
+      "user"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "editor.compact_empty_sections",
+    "kind": "bool",
+    "range": null,
+    "choices": [],
+    "default": {
+      "type": "Bool",
+      "value": true
+    },
+    "description": "Empty sections of the editor take less room: no imports in one line, empty groups without folding. Off, they show like the others.",
+    "levels": [
+      "user"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "editor.mark_declared",
+    "kind": "bool",
+    "range": null,
+    "choices": [],
+    "default": {
+      "type": "Bool",
+      "value": true
+    },
+    "description": "The entity trees show entities declared in the current ontology in bold, those declared outside its imports closure in italics.",
+    "levels": [
+      "user"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
     "key": "tasks.idle",
     "kind": "millis",
     "range": [

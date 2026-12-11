@@ -5,6 +5,7 @@ import { commands, type EntityKindDto, type Row } from "../api/bindings";
 import { call } from "../api/core";
 import { followLink, openFile, openTarget } from "../popup/links";
 import type { HoverTarget } from "../popup/hover.svelte";
+import { changeUiSetting } from "../settings.svelte";
 import type { TabTarget, Workspace } from "../shell/workspace.svelte";
 import type { Item } from "./flatten";
 import { prefixSelectable, selectable } from "./keys.svelte";
@@ -105,7 +106,7 @@ export function itemTarget(item: Item, element: Element, v: MenuView): MenuTarge
     case "section": {
       const groups = view?.sections.find((s) => s.id === item.id)?.groups;
       const bare =
-        groups && groups.length === 1 && groups[0].bare ? groups[0] : item.id === "imports" && ws.compactEmpty && groups?.every((group) => group.entries.length === 0) ? groups[0] : null;
+        groups && groups.length === 1 && groups[0].bare ? groups[0] : item.id === "imports" && ws.compactEmptySections && groups?.every((group) => group.entries.length === 0) ? groups[0] : null;
       return { type: "title", id: item.id, addId: bare?.id, open: item.open, foldable: item.foldable, add: bare && bare.add !== null && bare.add !== "Characteristic" ? item.title : null };
     }
     case "group":
@@ -277,7 +278,7 @@ export function runMenu(action: MenuAction, h: MenuHost) {
       h.foldAll(action.open);
       break;
     case "wide":
-      ws.wideTables = action.mode;
+      void changeUiSetting({ wideTables: action.mode }).catch((err) => ws.report(err));
       break;
     case "makeCurrent":
       void ws.setCurrent(action.doc);

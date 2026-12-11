@@ -102,9 +102,9 @@ export class ViewState {
     if (!view) return [];
     // A new target brings new folding; the old view keeps its own until the new view comes.
     const folding = untrack(() => this.current.folding);
-    if (!this.parts) return this.withoutRemoving(flatten(this.shownView ?? view, folding, this.ws.compactEmpty));
+    if (!this.parts) return this.withoutRemoving(flatten(this.shownView ?? view, folding, this.ws.compactEmptySections));
     const start = performance.now();
-    const out = flatten(this.shownView ?? view, folding, this.ws.compactEmpty);
+    const out = flatten(this.shownView ?? view, folding, this.ws.compactEmptySections);
     this.parts.flatten += performance.now() - start;
     return this.withoutRemoving(out);
   });

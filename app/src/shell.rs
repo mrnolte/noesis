@@ -524,11 +524,84 @@ fn revealable(path: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// The version of the app, for the start and welcome windows and „About“.
+/// The system the app runs on, as far as the windows name it (Ctrl or ⌘, Explorer or Finder).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum Platform {
+    /// Windows.
+    Windows,
+    /// macOS.
+    Macos,
+    /// Linux and the other Unix systems.
+    Linux,
+}
+
+impl Platform {
+    /// The system named `os` as [`std::env::consts::OS`] names it.
+    pub fn of(os: &str) -> Platform {
+        match os {
+            "windows" => Platform::Windows,
+            "macos" => Platform::Macos,
+            _ => Platform::Linux,
+        }
+    }
+}
+
+/// What the windows know of the app itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct AppInfo {
+    /// The version, for the start and welcome windows and „About“.
+    pub version: String,
+    /// The system it runs on.
+    pub platform: Platform,
+    /// Whether it is a development build, which offers what only its developers need.
+    pub developer: bool,
+}
+
+impl AppInfo {
+    /// The app of version `version` as built.
+    pub fn of(version: String) -> AppInfo {
+        AppInfo {
+            version,
+            platform: Platform::of(std::env::consts::OS),
+            developer: cfg!(debug_assertions),
+        }
+    }
+}
+
+/// The version of the app, its system and its build.
 #[tauri::command]
 #[specta::specta]
-pub fn app_version(app: AppHandle) -> String {
-    app.package_info().version.to_string()
+pub fn app_info(app: AppHandle) -> AppInfo {
+    AppInfo::of(app.package_info().version.to_string())
+}
+
+/// The user's settings file, created empty if it is not there yet, to open as text.
+#[tauri::command]
+#[specta::specta]
+pub fn user_settings_file(shell: State<'_, Shell>) -> Result<String, ErrorDto> {
+    shell
+        .settings
+        .file()
+        .map(Utf8PathBuf::into_string)
+        .map_err(ErrorDto::from)
+}
+
+/// Shows the newest log file in the file manager of the system, or the log folder while it holds none.
+#[tauri::command]
+#[specta::specta]
+pub fn reveal_log(app: AppHandle) -> Result<(), ErrorDto> {
+    let folder = app
+        .try_state::<crate::profile::Dirs>()
+        .and_then(|dirs| dirs.log.clone());
+    let place = log_place(folder).map_err(internal)?;
+    reveal_in_explorer(place.to_string_lossy().into_owned())
+}
+
+/// What „Show Log“ shows of the log folder `folder`: its newest daily file, else the folder itself.
+fn log_place(folder: Option<PathBuf>) -> Result<PathBuf, String> {
+    let folder = folder.ok_or_else(|| "the app has no log folder".to_owned())?;
+    Ok(crate::log::newest(&folder).unwrap_or(folder))
 }
 
 /// The recent projects, newest first.
@@ -814,7 +887,7 @@ pub(crate) fn exiting(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Told, revealable};
+    use super::{AppInfo, Platform, Told, log_place, revealable};
     use std::sync::Mutex;
 
     #[test]
@@ -823,6 +896,44 @@ mod tests {
         assert_eq!(revealable(&here.to_string_lossy()), Ok(here.clone()));
         assert!(revealable("relative/file.ttl").is_err());
         assert!(revealable(&here.join("no-such-file.ttl").to_string_lossy()).is_err());
+    }
+
+    #[test]
+    fn reveal_log_shows_the_newest_file_or_the_folder() {
+        let folder = tempfile::tempdir().expect("temp folder");
+        let dir = folder.path().to_path_buf();
+        assert_eq!(log_place(Some(dir.clone())), Ok(dir.clone()), "no file yet");
+        std::fs::write(dir.join("noesis.2026-12-10.log"), "").expect("write");
+        std::fs::write(dir.join("noesis.2026-12-11.log"), "").expect("write");
+        assert_eq!(
+            log_place(Some(dir.clone())),
+            Ok(dir.join("noesis.2026-12-11.log"))
+        );
+        assert!(log_place(None).is_err(), "without a log folder");
+    }
+
+    #[test]
+    fn app_info_names_platform_and_build() {
+        let info = AppInfo::of("1.2.3".to_owned());
+        assert_eq!(info.version, "1.2.3");
+        assert_eq!(info.developer, cfg!(debug_assertions));
+        let expected = if cfg!(windows) {
+            Platform::Windows
+        } else if cfg!(target_os = "macos") {
+            Platform::Macos
+        } else {
+            Platform::Linux
+        };
+        assert_eq!(info.platform, expected);
+        assert_eq!(Platform::of("freebsd"), Platform::Linux);
+        assert_eq!(
+            serde_json::to_value(&info).expect("json")["platform"],
+            serde_json::json!(match expected {
+                Platform::Windows => "windows",
+                Platform::Macos => "macos",
+                Platform::Linux => "linux",
+            })
+        );
     }
 
     #[test]

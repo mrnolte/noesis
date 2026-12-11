@@ -22,8 +22,12 @@ export const commands = {
 	splashReady: () => __TAURI_INVOKE<void>("splash_ready"),
 	/**  Why the welcome window shows again, once: a failed opening, or `None`. */
 	welcomeError: () => __TAURI_INVOKE<string | null>("welcome_error"),
-	/**  The version of the app, for the start and welcome windows and „About“. */
-	appVersion: () => __TAURI_INVOKE<string>("app_version"),
+	/**  The version of the app, its system and its build. */
+	appInfo: () => __TAURI_INVOKE<AppInfo>("app_info"),
+	/**  The user's settings file, created empty if it is not there yet, to open as text. */
+	userSettingsFile: () => typedError<string, ErrorDto>(__TAURI_INVOKE("user_settings_file")),
+	/**  Shows the newest log file in the file manager of the system, or the log folder while it holds none. */
+	revealLog: () => typedError<null, ErrorDto>(__TAURI_INVOKE("reveal_log")),
 	/**
 	 *  Opens the web link `href` of an annotation value in the system's browser, on Ctrl/Cmd+click.
 	 *  Only `http`, `https` and `mailto` links open: a literal is foreign content and must not start programs or files.
@@ -620,6 +624,16 @@ export type AnnotationCell = {
 	property: TokenDto,
 	/**  The value. */
 	value: ValueCell,
+};
+
+/**  What the windows know of the app itself. */
+export type AppInfo = {
+	/**  The version, for the start and welcome windows and „About“. */
+	version: string,
+	/**  The system it runs on. */
+	platform: Platform,
+	/**  Whether it is a development build, which offers what only its developers need. */
+	developer: boolean,
 };
 
 /**  An applied transaction ([`Applied`]); the details of the change come with the `ModelChanged` event. */
@@ -2487,6 +2501,15 @@ export type PathStep = {
 	name: string,
 };
 
+/**  The system the app runs on, as far as the windows name it (Ctrl or ⌘, Explorer or Finder). */
+export type Platform = 
+/**  Windows. */
+"windows" | 
+/**  macOS. */
+"macos" | 
+/**  Linux and the other Unix systems. */
+"linux";
+
 /**  An axiom of the description in the popup of an entity: its group and what its row shows. */
 export type PopupAxiom = {
 	/**  The title of its group, e.g. „SubClass Of“. */
@@ -3755,11 +3778,17 @@ export type UiError = {
  */
 export type UiSettingChange = 
 /**  The color theme. */
-({ theme: Theme }) & { externalDrop?: never; offline?: never } | 
+({ theme: Theme }) & { compactEmptySections?: never; externalDrop?: never; markDeclared?: never; offline?: never; wideTables?: never } | 
 /**  The answer kept for ontologies and catalogs from outside dropped on the editor; `None` asks again. */
-({ externalDrop: ExternalDrop | null }) & { offline?: never; theme?: never } | 
+({ externalDrop: ExternalDrop | null }) & { compactEmptySections?: never; markDeclared?: never; offline?: never; theme?: never; wideTables?: never } | 
 /**  Whether web imports come from the cache only. */
-({ offline: boolean }) & { externalDrop?: never; theme?: never };
+({ offline: boolean }) & { compactEmptySections?: never; externalDrop?: never; markDeclared?: never; theme?: never; wideTables?: never } | 
+/**  How tables wider than the view show. */
+({ wideTables: WideTables }) & { compactEmptySections?: never; externalDrop?: never; markDeclared?: never; offline?: never; theme?: never } | 
+/**  Whether empty sections of the editor take less room. */
+({ compactEmptySections: boolean }) & { externalDrop?: never; markDeclared?: never; offline?: never; theme?: never; wideTables?: never } | 
+/**  Whether the entity trees mark where an entity is declared. */
+({ markDeclared: boolean }) & { compactEmptySections?: never; externalDrop?: never; offline?: never; theme?: never; wideTables?: never };
 
 /**  What the windows follow of the user's settings changed; every window gets it anew. */
 export type UiSettingsChangedEvent = UiSettingsDto;
@@ -3787,6 +3816,12 @@ export type UiSettingsDto = {
 	infoMs: number,
 	/**  Whether selecting in a tool window opens the preview tab when none is open. */
 	previewOnSelect: boolean,
+	/**  How tables wider than the view show. */
+	wideTables: WideTables,
+	/**  Whether empty sections of the editor take less room. */
+	compactEmptySections: boolean,
+	/**  Whether the entity trees mark where an entity is declared. */
+	markDeclared: boolean,
 };
 
 /**  What the undo menu shows ([`UndoState`]). */
@@ -4014,7 +4049,7 @@ export type WelcomeShownEvent = null;
 
 /**  How tables wider than the view show. */
 export type WideTables = 
-/**  Each table scrolls sideways on its own (the default). */
+/**  Each table scrolls sideways on its own. */
 "Scroll" | 
 /**  Cells wrap; tables take the width of the view. */
 "Wrap" | 
@@ -4043,14 +4078,8 @@ export type WindowPart = {
 	focus?: TabPart | null,
 	/**  Whether the IRI line stays at the top; `None`: as by default. */
 	pin_iri?: boolean | null,
-	/**  How tables wider than the view show (View ▸ Wide Tables); `None`: as by default. */
-	wide_tables?: WideTables | null,
-	/**  Whether empty read-only groups use the compact presentation. */
-	compact_empty?: boolean | null,
 	/**  The Problems tool window: closed groups and the severity filter. */
 	problems?: ProblemsPart | null,
-	/**  Whether the taxonomies mark where an entity is declared; `None`: as by default. */
-	mark_origin?: boolean | null,
 	/**  The filter of the taxonomies of all tool windows without a setting of their own. */
 	taxonomy_scope?: ScopePart | null,
 	/**  The filter of the axioms of all editors. */

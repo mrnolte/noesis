@@ -77,8 +77,8 @@ pub fn appender(dir: &Path) -> Result<RollingFileAppender, InitError> {
     Ok(appender)
 }
 
-/// Removes the daily files in `dir` but the [`KEPT_FILES`] newest. Their names (`noesis.<date>.log`) sort by day.
-fn prune(dir: &Path) {
+/// The names of the daily files in `dir` (`noesis.<date>.log`), newest first: they sort by day.
+fn daily(dir: &Path) -> Vec<String> {
     /// `yyyy-mm-dd`.
     fn is_day(text: &str) -> bool {
         let bytes = text.as_bytes();
@@ -90,7 +90,7 @@ fn prune(dir: &Path) {
     }
 
     let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+        return Vec::new();
     };
     let mut daily: Vec<String> = entries
         .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
@@ -102,7 +102,17 @@ fn prune(dir: &Path) {
         })
         .collect();
     daily.sort_unstable_by(|a, b| b.cmp(a));
-    for name in daily.into_iter().skip(KEPT_FILES) {
+    daily
+}
+
+/// The newest daily file in `dir`; `None` while there is none.
+pub fn newest(dir: &Path) -> Option<std::path::PathBuf> {
+    daily(dir).first().map(|name| dir.join(name))
+}
+
+/// Removes the daily files in `dir` but the [`KEPT_FILES`] newest.
+fn prune(dir: &Path) {
+    for name in daily(dir).into_iter().skip(KEPT_FILES) {
         if let Err(err) = std::fs::remove_file(dir.join(&name)) {
             // Before the subscriber is there: stderr, as the log of a debug build.
             eprintln!("cannot remove the old log file {name}: {err}");
@@ -246,6 +256,25 @@ mod tests {
             text.push_str(&std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}")));
         }
         text
+    }
+
+    #[test]
+    fn newest_log_file_is_the_latest_day() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(newest(dir.path()), None, "no file: the folder shows");
+        for name in [
+            "noesis.2026-12-09.log",
+            "noesis.2026-12-11.log",
+            "noesis.2026-12-10.log",
+            "noesis.2026-12-12.txt",
+            "other.2026-12-13.log",
+        ] {
+            std::fs::write(dir.path().join(name), "").unwrap_or_else(|e| panic!("{e}"));
+        }
+        assert_eq!(
+            newest(dir.path()),
+            Some(dir.path().join("noesis.2026-12-11.log"))
+        );
     }
 
     #[test]

@@ -244,17 +244,6 @@ pub struct TreePart {
     pub places: BTreeMap<String, u32>,
 }
 
-/// How tables wider than the view show.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
-pub enum WideTables {
-    /// Each table scrolls sideways on its own (the default).
-    Scroll,
-    /// Cells wrap; tables take the width of the view.
-    Wrap,
-    /// The whole view scrolls sideways, as wide as its widest table.
-    Whole,
-}
-
 /// One filter setting of the trees or the axioms: what it lists, and for `Chosen` the
 /// ontologies by their path in the project.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -295,18 +284,10 @@ pub struct WindowPart {
     pub focus: Option<TabPart>,
     /// Whether the IRI line stays at the top; `None`: as by default.
     pub pin_iri: Option<bool>,
-    /// How tables wider than the view show (View ▸ Wide Tables); `None`: as by default.
-    #[serde(deserialize_with = "or_default")]
-    #[specta(type = Option<WideTables>)]
-    pub wide_tables: Option<WideTables>,
-    /// Whether empty read-only groups use the compact presentation.
-    pub compact_empty: Option<bool>,
     /// The Problems tool window: closed groups and the severity filter.
     #[serde(deserialize_with = "or_default")]
     #[specta(type = Option<ProblemsPart>)]
     pub problems: Option<ProblemsPart>,
-    /// Whether the taxonomies mark where an entity is declared; `None`: as by default.
-    pub mark_origin: Option<bool>,
     /// The filter of the taxonomies of all tool windows without a setting of their own.
     #[serde(deserialize_with = "or_default")]
     #[specta(type = Option<ScopePart>)]
@@ -1100,6 +1081,29 @@ mod tests {
     }
 
     #[test]
+    fn workspace_without_view_preferences_reads_old_files() {
+        let text = r#"{
+            "version": 1,
+            "main": {
+                "part": {
+                    "pin_iri": true,
+                    "wide_tables": "Whole",
+                    "compact_empty": false,
+                    "mark_origin": false,
+                    "tabs": [{"id": "a", "target": {"type": "Entity", "iri": "http://e/A"}, "title": "A", "kind": "Class"}]
+                }
+            }
+        }"#;
+        let state = parse(text).unwrap_or_else(|| panic!("reads"));
+        assert_eq!(state.main.part.pin_iri, Some(true));
+        assert_eq!(state.main.part.tabs.len(), 1);
+        let written = serde_json::to_string(&state).unwrap_or_else(|e| panic!("{e}"));
+        for gone in ["wide_tables", "compact_empty", "mark_origin"] {
+            assert!(!written.contains(gone), "{gone} in {written}");
+        }
+    }
+
+    #[test]
     fn unknown_fields_and_bad_entries_dropped() {
         let text = r#"{
             "version": 1,
@@ -1109,7 +1113,6 @@ mod tests {
                 "part": {
                     "focus_mode": true,
                     "pin_iri": false,
-                    "wide_tables": "Sideways",
                     "columns": {"imports.direct:1": 320, "annotations:type": 64},
                     "layout": "not a layout",
                     "tabs": [
@@ -1127,7 +1130,6 @@ mod tests {
         let part = &state.main.part;
         assert!(part.focus_mode);
         assert_eq!(part.pin_iri, Some(false));
-        assert_eq!(part.wide_tables, None, "an unknown mode is the default");
         assert_eq!(part.columns.get("imports.direct:1"), Some(&320.0));
         assert_eq!(
             part.layout, None,

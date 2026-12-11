@@ -32,7 +32,7 @@ pub use layers::{At, Check, Checks, LayerFile, Problem, ProblemKind, ProjectLaye
 pub use moved::{FollowedEntries, with_file_moved};
 pub use options::{
     ExternalDrop, IriDisplay, LabelCase, MissingDeclarations, ReadsDifferently, SCHEMA, Separator,
-    Theme, UnsavedOnClose,
+    Theme, UnsavedOnClose, WideTables,
 };
 pub use project::{LOCAL_SETTINGS, PROJECT_SETTINGS, SettingsError, with_excluded_project_file};
 pub use schema::{Applies, Kind, Layer, Levels, Setting, Spec};

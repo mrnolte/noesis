@@ -329,17 +329,25 @@ export class Workspace {
   readonly offBar = new SvelteSet<string>();
   /** Whether the IRI line of a view stays at the top while it is scrolled out of sight. */
   pinIri = $state(true);
-  /** How tables wider than the view show (View ▸ Wide Tables). */
-  wideTables: WideTables = $state("Scroll");
-  compactEmpty = $state(true);
+  /** How tables wider than the view show: the setting `editor.wide_tables`. */
+  get wideTables(): WideTables {
+    return uiSettings.current?.wideTables ?? "Scroll";
+  }
+  /** Whether empty sections take less room: the setting `editor.compact_empty_sections`. */
+  get compactEmptySections(): boolean {
+    return uiSettings.current?.compactEmptySections ?? true;
+  }
   /** The Problems tool window: the groups the user closed and the severities shown, empty: all. */
   problemsUi = $state<{ collapsed: string[]; severities: import("../api/bindings").Severity[]; foreground: boolean }>({
     collapsed: [],
     severities: [],
     foreground: false,
   });
-  /** Whether the taxonomies mark where an entity is declared: bold here, italic outside the closure. */
-  markOrigin = $state(true);
+  /** Whether the taxonomies mark where an entity is declared, bold here, italic outside the closure: the setting
+   *  `editor.mark_declared`. */
+  get markDeclared(): boolean {
+    return uiSettings.current?.markDeclared ?? true;
+  }
   /** The filter of every taxonomy and of every editor's axioms (View ▸ Filter); chosen ones name documents. */
   get taxonomyScope(): ScopeSetting {
     return this.session.filters.taxonomyScope;
