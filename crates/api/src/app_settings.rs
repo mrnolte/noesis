@@ -1,10 +1,133 @@
 //! The user settings that concern the app's own behaviour, for the app, which has no other way to `settings`.
 
-use settings::UnsavedOnClose;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use settings::{Settings, UnsavedOnClose, options};
+use specta::Type;
+
+use crate::save::AutoSave;
 
 /// `windows.unsaved_on_close` in the user settings `settings`.
 pub fn unsaved_on_close(settings: &crate::UserSettings) -> UnsavedOnClose {
     settings
         .settings()
         .get(&settings::options::WINDOWS_UNSAVED_ON_CLOSE)
+}
+
+/// The color theme of every window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum Theme {
+    /// As the system says.
+    #[default]
+    System,
+    /// Islands Dark.
+    Dark,
+    /// Islands Light.
+    Light,
+}
+
+impl Theme {
+    /// The theme the setting `appearance.theme` names.
+    pub fn of(setting: options::Theme) -> Theme {
+        match setting {
+            options::Theme::System => Theme::System,
+            options::Theme::Dark => Theme::Dark,
+            options::Theme::Light => Theme::Light,
+        }
+    }
+
+    /// The setting that names this theme.
+    pub fn setting(self) -> options::Theme {
+        match self {
+            Theme::System => options::Theme::System,
+            Theme::Dark => options::Theme::Dark,
+            Theme::Light => options::Theme::Light,
+        }
+    }
+}
+
+/// What an ontology or catalog from outside the project does when dropped on the editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum ExternalDrop {
+    /// Copy it into the project folder and open it there.
+    CopyIntoProject,
+    /// Open it as a project of its own.
+    OpenAsProject,
+}
+
+impl ExternalDrop {
+    /// The answer the setting `editor.external_drop` keeps; `None`: it asks.
+    pub fn of(setting: options::ExternalDrop) -> Option<ExternalDrop> {
+        match setting {
+            options::ExternalDrop::Ask => None,
+            options::ExternalDrop::CopyIntoProject => Some(ExternalDrop::CopyIntoProject),
+            options::ExternalDrop::OpenAsProject => Some(ExternalDrop::OpenAsProject),
+        }
+    }
+
+    /// The setting that keeps `answer`; `None`: ask.
+    pub fn setting(answer: Option<ExternalDrop>) -> options::ExternalDrop {
+        match answer {
+            None => options::ExternalDrop::Ask,
+            Some(ExternalDrop::CopyIntoProject) => options::ExternalDrop::CopyIntoProject,
+            Some(ExternalDrop::OpenAsProject) => options::ExternalDrop::OpenAsProject,
+        }
+    }
+}
+
+/// A change a window makes to what the windows follow, written to the option it belongs to; the option's key and
+/// the names of its values stay here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum UiSettingChange {
+    /// The color theme.
+    Theme(Theme),
+    /// The answer kept for ontologies and catalogs from outside dropped on the editor; `None` asks again.
+    ExternalDrop(Option<ExternalDrop>),
+    /// Whether web imports come from the cache only.
+    Offline(bool),
+}
+
+/// The user's settings that every window of the app follows, also one without a project: the shell sends them anew
+/// when they change.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UiSettingsDto {
+    /// The color theme.
+    pub theme: Theme,
+    /// The answer kept for ontologies and catalogs from outside dropped on the editor; `None` asks.
+    pub external_drop: Option<ExternalDrop>,
+    /// When the text tabs save by themselves.
+    pub auto_save: AutoSave,
+    /// Whether web imports come from the cache only.
+    pub offline: bool,
+    /// How long the pointer rests on a reference before its popup opens, in milliseconds.
+    pub hover_open_ms: u32,
+    /// How long a popup stays after the pointer left, in milliseconds.
+    pub hover_close_ms: u32,
+    /// How long the pointer rests before a tooltip shows, in milliseconds.
+    pub tooltip_ms: u32,
+    /// How long an information notification shows, in milliseconds.
+    pub info_ms: u32,
+    /// Whether selecting in a tool window opens the preview tab when none is open.
+    pub preview_on_select: bool,
+}
+
+impl UiSettingsDto {
+    /// What `settings` say.
+    pub(crate) fn of(settings: &Settings) -> UiSettingsDto {
+        let millis = |duration: Duration| u32::try_from(duration.as_millis()).unwrap_or(u32::MAX);
+        UiSettingsDto {
+            theme: Theme::of(settings.get(&options::APPEARANCE_THEME)),
+            external_drop: ExternalDrop::of(settings.get(&options::EDITOR_EXTERNAL_DROP)),
+            auto_save: AutoSave::of(settings),
+            offline: settings.get(&options::CACHE_OFFLINE),
+            hover_open_ms: millis(settings.get(&options::POPUPS_HOVER_OPEN)),
+            hover_close_ms: millis(settings.get(&options::POPUPS_HOVER_CLOSE)),
+            tooltip_ms: millis(settings.get(&options::POPUPS_TOOLTIP)),
+            info_ms: millis(settings.get(&options::NOTIFICATIONS_INFO_DURATION)),
+            preview_on_select: settings.get(&options::EDITOR_PREVIEW_ON_SELECT),
+        }
+    }
 }

@@ -84,6 +84,22 @@ pub struct SettingSpecDto {
     pub applies: String,
 }
 
+/// `value` for the option `key` on `layer`, checked against the schema; `None` removes it there.
+pub(crate) fn checked(
+    layer: Layer,
+    key: &str,
+    value: Option<SettingValueDto>,
+) -> Result<Option<Value>, ApiError> {
+    let spec = settings::options::spec(key)
+        .ok_or_else(|| ApiError::Invalid(format!("Noesis has no setting `{key}`")))?;
+    if !spec.levels.allows(layer) || layer == Layer::Default || layer == Layer::Document {
+        return Err(ApiError::Invalid(format!(
+            "`{key}` cannot be set on this layer"
+        )));
+    }
+    value.map(|value| value.into_value(spec)).transpose()
+}
+
 /// Every option, in the order of the schema.
 pub fn settings_schema() -> Vec<SettingSpecDto> {
     settings::SCHEMA.iter().map(spec_dto).collect()

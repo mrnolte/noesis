@@ -30,8 +30,8 @@ use api::view::{
     EntityScope, ImportPathsView, LinkTarget, NamespaceView, OntologyPatch, ReferenceView,
 };
 use api::{
-    ApiError, AutoSave, CloseOptions, Core, Diagnostic, Diagnostics, EntityView, MergeReport,
-    OntologyView, OpenOptions, ProjectInfo, ReloadOptions, SaveReport, SaveRequest,
+    ApiError, CloseOptions, Core, Diagnostic, Diagnostics, EntityView, MergeReport, OntologyView,
+    OpenOptions, ProjectInfo, ReloadOptions, SaveReport, SaveRequest,
 };
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
@@ -99,10 +99,9 @@ pub fn builder() -> Builder<tauri::Wry> {
             shell::recent_projects,
             shell::same_places,
             shell::forget_recent,
-            shell::theme,
-            shell::set_theme,
-            shell::external_drop,
-            shell::set_external_drop,
+            shell::ui_settings,
+            shell::change_ui_setting,
+            shell::set_user_setting,
             shell::choose_project,
             shell::choose_file,
             shell::open_from_welcome,
@@ -224,7 +223,6 @@ pub fn builder() -> Builder<tauri::Wry> {
             files::add_conflicts,
             files::add_files,
             files::set_unsaved_text,
-            project::auto_save,
             project::unsaved_documents,
             tasks::stream_state,
             tasks::cancel_task,
@@ -235,7 +233,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             crate::stream::CoreEvent,
             crate::close::CloseRequestedEvent,
             shell::RecentChangedEvent,
-            shell::ThemeChangedEvent,
+            shell::UiSettingsChangedEvent,
             shell::WelcomeShownEvent,
             shell::SplashEvent,
             crate::tools::ToolOpenEvent,

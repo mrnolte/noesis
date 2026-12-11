@@ -1,23 +1,19 @@
 <!--
   Startup progress window. Native startup events report the ten-second timeout; readiness waits
-  for theme/version or a 300 ms fallback.
+  for the version or a 300 ms fallback (the theme applies before the page mounts).
 -->
 <script lang="ts">
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
   import { onMount, tick } from "svelte";
   import { commands, events, type SplashEvent } from "../lib/api/bindings";
   import Logo from "../lib/shell/Logo.svelte";
-  import { followTheme } from "../lib/theme/theme";
 
   let step = $state("Starting Core…");
   let failed = $state(false);
   let version = $state("");
 
   onMount(() => {
-    // The window shows once its content is drawn in its theme; at the latest after 300 ms.
-    let themed: () => void = () => {};
-    const theme = new Promise<void>((resolve) => (themed = resolve));
-    const unfollow = followTheme(() => themed());
+    // The window shows once its content is drawn; at the latest after 300 ms.
     // The start may have moved on, or given up, before this page was up: it asks once it listens, and an event heard
     // meanwhile is newer still.
     let heard = false;
@@ -40,12 +36,11 @@
       .then((v) => (version = v ?? ""))
       .catch(() => {});
     const late = new Promise((resolve) => setTimeout(resolve, 300));
-    void Promise.race([Promise.all([theme, versioned]), late])
+    void Promise.race([versioned, late])
       .then(() => tick())
       .then(() => commands.splashReady())
       .catch(() => {});
     return () => {
-      unfollow();
       void listening.then((stop) => stop()).catch(() => {});
     };
   });

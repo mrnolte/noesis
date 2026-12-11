@@ -11,7 +11,6 @@
   import { targetOf, toolTargetOf } from "../lib/shell/transfer";
   import ViewHost from "../lib/shell/ViewHost.svelte";
   import { Workspace, type TabKind, type TabTarget } from "../lib/shell/workspace.svelte";
-  import { followTheme } from "../lib/theme/theme";
   import { TOOLS, type ToolId } from "../lib/tools/layout.svelte";
   import { isTool, RemoteLayout } from "../lib/tools/windowed.svelte";
   import ToolView from "../lib/tools/ToolView.svelte";
@@ -37,7 +36,6 @@
     void call(commands.selectFromTool(toolTarget(target, title, kind))).catch((err) => ws.report(err));
 
   onMount(() => {
-    const unfollow = followTheme();
     const window = getCurrentWebviewWindow();
     const active = events.activeTargetEvent(window).listen(({ payload }) => {
       const target = payload.target;
@@ -54,7 +52,6 @@
       void commands.ready().catch(() => {});
     })().catch((err) => ws.report(err));
     return () => {
-      unfollow();
       void active.then((stop) => stop()).catch(() => {});
       ws.stop();
     };

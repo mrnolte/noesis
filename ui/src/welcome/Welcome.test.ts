@@ -1,11 +1,10 @@
-import { emit } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync, tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import type { RecentProject } from "../lib/api/bindings";
 import Welcome from "./Welcome.svelte";
-import { cleanUp, mountTest, until } from "../test/helpers";
-
+import { uiSettings } from "../lib/settings.svelte";
+import { cleanUp, mountTest, uiSettingsOf, until } from "../test/helpers";
 
 afterEach(() => cleanUp());
 
@@ -21,7 +20,6 @@ function welcome(projects: RecentProject[], answers: Record<string, unknown> = {
     (cmd, args) => {
       calls.push([cmd, args]);
       if (cmd === "recent_projects") return projects;
-      if (cmd === "theme") return "System";
       if (cmd === "app_version") return "0.1.0";
       return cmd in answers ? answers[cmd] : null;
     },
@@ -102,9 +100,10 @@ describe("welcome window", () => {
     [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Customize")?.click();
     flushSync();
     [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((b) => b.textContent?.includes("Islands Light"))?.click();
-    await until(() => calls.some(([cmd]) => cmd === "set_theme"));
-    expect(calls).toContainEqual(["set_theme", { theme: "Light" }]);
-    await emit("theme-changed-event", "Light");
-    await until(() => document.documentElement.dataset.theme === "light");
+    await until(() => calls.some(([cmd]) => cmd === "change_ui_setting"));
+    expect(calls).toContainEqual(["change_ui_setting", { change: { theme: "Light" } }]);
+    // The choice shows once the settings come back with it.
+    uiSettings.current = uiSettingsOf({ theme: "Light" });
+    await until(() => document.querySelector('[role="radio"][aria-checked="true"]')?.textContent?.includes("Islands Light") === true);
   });
 });

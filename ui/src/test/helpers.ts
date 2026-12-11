@@ -4,7 +4,8 @@ import { emit } from "@tauri-apps/api/event";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { type Component, type ComponentType, mount, type MountOptions, type SvelteComponent, tick, unmount } from "svelte";
 import { expect } from "vitest";
-import type { CoreEventKind } from "../lib/api/bindings";
+import type { CoreEventKind, UiSettingsDto } from "../lib/api/bindings";
+import { uiSettings } from "../lib/settings.svelte";
 
 type Mounted = Record<string, unknown>;
 
@@ -32,7 +33,8 @@ export async function unmountTest(component: Mounted): Promise<void> {
 
 /**
  * After each test (`afterEach(cleanUp)`): unmounts what `mountTest` mounted, runs `afterUnmount` (e.g. stopping a
- * workspace), lets pending callbacks of the components run out, removes the Tauri mocks and empties the page.
+ * workspace), lets pending callbacks of the components run out, removes the Tauri mocks, forgets the user's settings
+ * and empties the page.
  */
 export async function cleanUp({ afterUnmount }: { afterUnmount?: () => void } = {}): Promise<void> {
   for (const component of [...mounted]) await unmount(component);
@@ -40,6 +42,7 @@ export async function cleanUp({ afterUnmount }: { afterUnmount?: () => void } = 
   afterUnmount?.();
   await new Promise((resolve) => setTimeout(resolve, 10));
   clearMocks();
+  uiSettings.current = null;
   document.body.innerHTML = "";
 }
 
@@ -58,4 +61,20 @@ let coreSeq = 0;
 /** Sends an event of the core to the windows as the app does: the next of the numbered stream. */
 export async function emitCore<K extends CoreEventKind["type"]>(type: K, payload: Extract<CoreEventKind, { type: K }>["payload"]): Promise<void> {
   await emit("core-event", { seq: ++coreSeq, event: { type, payload } });
+}
+
+/** A whole value of the settings the windows follow, with `changes`; the rest need not be the defaults. */
+export function uiSettingsOf(changes: Partial<UiSettingsDto> = {}): UiSettingsDto {
+  return {
+    theme: "System",
+    externalDrop: null,
+    autoSave: { onFocusLoss: true, afterIdle: null },
+    offline: false,
+    hoverOpenMs: 380,
+    hoverCloseMs: 220,
+    tooltipMs: 550,
+    infoMs: 10000,
+    previewOnSelect: false,
+    ...changes,
+  };
 }

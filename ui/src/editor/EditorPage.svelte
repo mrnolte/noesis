@@ -15,7 +15,6 @@
   import WindowButtons from "../lib/shell/WindowButtons.svelte";
   import ViewHost from "../lib/shell/ViewHost.svelte";
   import { Workspace } from "../lib/shell/workspace.svelte";
-  import { followTheme } from "../lib/theme/theme";
 
   const ws = new Workspace();
   /** Files from the Explorer; an editor window opens a project in a new window. */
@@ -37,7 +36,6 @@
   });
 
   onMount(() => {
-    const unfollow = followTheme();
     void (async () => {
       // Its first questions only after it hears the events of the core, from the state it starts with.
       await ws.listen({ focusSave: false });
@@ -65,7 +63,6 @@
     })().catch((err) => ws.report(err));
     return () => {
       persister.stop();
-      unfollow();
       ws.stop();
     };
   });

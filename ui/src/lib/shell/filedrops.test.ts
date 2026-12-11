@@ -7,7 +7,8 @@ import { dragging } from "../drag/drag.svelte";
 import { Workspace } from "./workspace.svelte";
 import { editorItems, FileDrops, folderUnder } from "./filedrops.svelte";
 import type { TabDrop } from "./tabdrop";
-import { cleanUp, until } from "../../test/helpers";
+import { uiSettings } from "../settings.svelte";
+import { cleanUp, uiSettingsOf, until } from "../../test/helpers";
 
 
 afterEach(() =>
@@ -29,7 +30,13 @@ function info(path: string, kind: PathInfo["kind"], relative: string | null, doc
 class Core {
   paths = new Map<string, PathInfo>();
   addable = true;
-  kept: ExternalDrop | null = null;
+  /** The kept answer, as the windows follow it from the user's settings. */
+  get kept(): ExternalDrop | null {
+    return uiSettings.current?.externalDrop ?? null;
+  }
+  set kept(answer: ExternalDrop | null) {
+    uiSettings.current = uiSettingsOf({ externalDrop: answer });
+  }
   copied: { sources: AddSource[]; folder: string }[] = [];
   taken: string[] = [];
   skipped = new Map<string, SkippedEntry[]>();
@@ -43,10 +50,8 @@ class Core {
         switch (cmd) {
           case "inspect_paths":
             return { addable: this.addable, paths: (a.paths as string[]).map((p) => this.paths.get(p) ?? info(p, "Other", null)) };
-          case "external_drop":
-            return this.kept;
-          case "set_external_drop":
-            this.kept = a.answer as ExternalDrop | null;
+          case "change_ui_setting":
+            this.kept = (a.change as { externalDrop: ExternalDrop | null }).externalDrop;
             return null;
           case "add_conflicts":
             return this.taken;

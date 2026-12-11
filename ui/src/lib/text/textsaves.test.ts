@@ -4,9 +4,13 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TextBuffers } from "./textbuffers.svelte";
-import { cleanUp } from "../../test/helpers";
+import { uiSettings } from "../settings.svelte";
+import { cleanUp, uiSettingsOf } from "../../test/helpers";
 
 afterEach(() => cleanUp());
+
+/** The windows follow `autoSave` of the user's settings. */
+const autoSave = (onFocusLoss: boolean, afterIdle: number | null) => (uiSettings.current = uiSettingsOf({ autoSave: { onFocusLoss, afterIdle } }));
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -167,13 +171,17 @@ describe("saving text files", () => {
 
   it("focus_loss_saves_only_with_its_switch_on", async () => {
     const { texts, writes } = buffers();
-    texts.autoSave = { onFocusLoss: false, afterIdle: null };
     await texts.open("a");
     texts.edit("a", "one");
+    // Before the settings are known, nothing saves by itself.
     texts.focusLost();
     await settle();
     expect(writes).toEqual([]);
-    texts.autoSave = { onFocusLoss: true, afterIdle: null };
+    autoSave(false, null);
+    texts.focusLost();
+    await settle();
+    expect(writes).toEqual([]);
+    autoSave(true, null);
     texts.focusLost();
     await settle();
     expect(writes.map((w) => w.text)).toEqual(["one"]);
@@ -183,7 +191,7 @@ describe("saving text files", () => {
     vi.useFakeTimers();
     try {
       const { texts, writes } = buffers();
-      texts.autoSave = { onFocusLoss: false, afterIdle: 2 };
+      autoSave(false, 2);
       await texts.open("a");
       texts.edit("a", "one");
       await vi.advanceTimersByTimeAsync(1000);

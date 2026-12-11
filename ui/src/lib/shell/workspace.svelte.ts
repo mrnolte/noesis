@@ -972,7 +972,6 @@ export class Workspace {
         const first = project.current ?? project.documents[0]?.id ?? null;
         if (!restored && first !== null) this.openTab({ type: "ontology", doc: first });
         await this.loadUndo();
-        await this.loadAutoSave();
         outcome = { type: "opened" };
       }
     } catch (err) {
@@ -1983,16 +1982,6 @@ export class Workspace {
     return this.infos()
       .filter((d) => docs.has(d.id))
       .map((d) => d.path.path);
-  }
-
-  /** When the core saves by itself: the text tabs follow it. */
-  async loadAutoSave() {
-    const session = this.session;
-    try {
-      session.texts.autoSave = await call(commands.autoSave());
-    } catch {
-      // The default stays.
-    }
   }
 
   tab(id: string | null): Tab | undefined {
