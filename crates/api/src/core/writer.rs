@@ -150,8 +150,12 @@ pub(super) fn run_writer(
                 }
                 let _ = reply.send(set.is_some());
             }
-            Request::Apply { tx, reply } => {
-                let result = writer.apply(tx);
+            Request::Apply { tx, accept, reply } => {
+                let result = if accept {
+                    writer.apply_accepting(tx)
+                } else {
+                    writer.apply(tx)
+                };
                 if let Ok(applied) = &result {
                     changed(
                         &writer,

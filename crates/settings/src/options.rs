@@ -60,6 +60,16 @@ choice! {
 }
 
 choice! {
+    /// What to do when RDF would read changed axioms back as other axioms.
+    pub enum ReadsDifferently {
+        /// Refuse the change.
+        Reject = "reject",
+        /// Take the axioms as RDF reads them.
+        Accept = "accept",
+    }
+}
+
+choice! {
     /// Who asks about unsaved text when a project window closes together with its editor windows (closing the
     /// window, closing or replacing its project, „Exit“).
     pub enum UnsavedOnClose {
@@ -308,6 +318,16 @@ options! {
         applies: Applies::OnRead,
         description: "When a document lacks declarations its format needs to keep what is written: `ask` before \
             adding them, or `add` them without asking.",
+    };
+
+    /// What to do when RDF would read changed axioms back as other axioms.
+    pub const WRITE_READS_DIFFERENTLY: ReadsDifferently = ReadsDifferently::Reject => {
+        key: "write.reads_differently",
+        kind: Kind::Choice(<ReadsDifferently as crate::value::Choice>::NAMES),
+        levels: USER_AND_PROJECT,
+        applies: Applies::OnRead,
+        description: "When Turtle or RDF/XML would read changed axioms back as other axioms (an equivalence of \
+            three classes as two of two classes): `reject` the change, or `accept` the axioms as RDF reads them.",
     };
 
     /// Whether a document written anew is read back before it is saved or converted.
@@ -563,6 +583,10 @@ mod tests {
             assert!(fits, "{}: {default:?} is no {:?}", spec.key, spec.kind);
         }
         assert!(WRITE_READ_BACK.default_value());
+        assert_eq!(
+            WRITE_READS_DIFFERENTLY.default_value(),
+            ReadsDifferently::Reject
+        );
         assert_eq!(APPEARANCE_THEME.default_value(), Theme::System);
     }
 

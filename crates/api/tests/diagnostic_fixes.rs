@@ -261,7 +261,7 @@ fn quick_fixes_roundtrip(cases: &[(&str, &str)]) {
         let mut count = 0;
         for (index, fix) in diagnostic.fixes.iter().enumerate() {
             let input = match &fix.kind {
-                QuickFixKind::Navigate { .. } => continue,
+                QuickFixKind::Navigate { .. } | QuickFixKind::AcceptReadBack { .. } => continue,
                 QuickFixKind::Change { .. } => None,
                 QuickFixKind::Input { input, initial, .. } => {
                     Some(if *rule == "project.duplicate-version-iri" {

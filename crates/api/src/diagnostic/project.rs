@@ -64,6 +64,9 @@ impl ProjectState {
                 for broken in source.broken() {
                     out.push(parse_error(info, &file, source, broken));
                 }
+                for duplicate in source.duplicate_statements() {
+                    out.push(duplicate_statement(info, &file, source, duplicate));
+                }
             }
         }
         let locator = crate::diagnostic::locate::Locator { snapshot, sources };
@@ -664,6 +667,53 @@ fn age(time: SystemTime) -> String {
         3600..86_400 => format!("{} h ago", seconds / 3600),
         _ => format!("{} days ago", seconds / 86_400),
     }
+}
+
+fn duplicate_statement(
+    info: &DocumentRecord,
+    file: &Arc<Utf8Path>,
+    source: &SourceText,
+    duplicate: &syntax::DuplicateStatement,
+) -> Diagnostic {
+    let text = source.text();
+    let at = |range: std::ops::Range<usize>| {
+        let mut location = Location::in_source(Arc::clone(file), text, range);
+        location.doc = Some(info.id);
+        location
+    };
+    let first = at(duplicate.first.clone());
+    let mut diagnostic = Diagnostic::new(
+        rules::SYNTAX_DUPLICATE_STATEMENT,
+        Severity::Warning,
+        at(duplicate.range.clone()),
+        RichText::new().text(format!(
+            "This statement is the same as the one in line {}",
+            text.line_number(duplicate.first.start)
+        )),
+        RichText::new().text(
+            "Both read as the same triples; a blank node in them is one anonymous individual, not two.",
+        ),
+    );
+    // Block ids survive moving an unchanged block, unlike line and column.
+    let block = |range: std::ops::Range<usize>| {
+        source.stable_block_id(range.clone()).map_or_else(
+            || text.slice(range).trim().to_owned(),
+            |id| format!("block:{id}"),
+        )
+    };
+    diagnostic.set_stable_key(&format!(
+        "{}|{}|{}",
+        info.path,
+        block(duplicate.range.clone()),
+        block(duplicate.first.clone())
+    ));
+    diagnostic.related.push(first.clone());
+    diagnostic.origin =
+        crate::diagnostic::Origin::Fixed(vec![crate::diagnostic::fixes::Planned::go(
+            "Go to First Statement",
+            first,
+        )]);
+    diagnostic
 }
 
 fn parse_error(

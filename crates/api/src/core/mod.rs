@@ -105,7 +105,7 @@ use diagnostics::{IndexKey, Shown};
 use entities::EntityIndexCache;
 use lifecycle::{open_session, outside};
 use saving::run_auto_save;
-use steps::PendingDeclarations;
+use steps::Waiting;
 use writer::{deliver_to_writer, run_writer};
 
 /// The opened project.
@@ -177,6 +177,7 @@ struct Inner {
     /// The documents of the tasks.
     task_docs: Arc<TaskDocs>,
     /// How many task events reached the subscribers of the core.
+    #[cfg(any(test, feature = "test-hooks"))]
     task_events: Arc<(Mutex<u64>, Condvar)>,
     /// The source texts still being mapped after opening.
     mapping: Arc<Mapping>,
@@ -230,8 +231,9 @@ pub(crate) struct Session {
     externally_changed: Mutex<BTreeSet<DocId>>,
     /// What the user decided about saving documents.
     choices: Mutex<Choices>,
-    /// The last transaction refused for missing declarations, until the user decides ([`Core::add_declarations`]).
-    missing_declarations: Mutex<Option<PendingDeclarations>>,
+    /// The last transaction refused for something the user decides about, until they do
+    /// ([`Core::add_declarations`], [`Core::accept_read_back`]).
+    pending: Mutex<Option<Waiting>>,
     /// The text each source editor has, by document: the base of its next input.
     bases: Mutex<HashMap<DocId, (Revision, Arc<SourceText>)>>,
     /// The declarations of each document as an import for reading input, by document version.
@@ -341,6 +343,8 @@ enum Request {
     },
     Apply {
         tx: Transaction,
+        /// Take what RDF reads back ([`commands::Writer::apply_accepting`]).
+        accept: bool,
         reply: Sender<Result<Applied, Rejection>>,
     },
     /// Input in the source view: coalesced into one undo step per line; the reply has the text
@@ -498,7 +502,9 @@ impl Core {
         let forward = events.clone();
         let task_docs = Arc::new(TaskDocs::default());
         let thread_docs = Arc::clone(&task_docs);
+        #[cfg(any(test, feature = "test-hooks"))]
         let task_events_forwarded = Arc::new((Mutex::new(0_u64), Condvar::new()));
+        #[cfg(any(test, feature = "test-hooks"))]
         let forwarded = Arc::clone(&task_events_forwarded);
         let listened: Arc<Mutex<Weak<Inner>>> = Arc::new(Mutex::new(Weak::new()));
         let user_listener: Arc<dyn Fn() + Send + Sync> = {
@@ -518,9 +524,12 @@ impl Core {
             .spawn(move || {
                 for event in task_events {
                     forward.send(&Event::TaskProgress(thread_docs.event(&event)));
-                    let (count, reached) = &*forwarded;
-                    *count.lock().unwrap_or_else(PoisonError::into_inner) += 1;
-                    reached.notify_all();
+                    #[cfg(any(test, feature = "test-hooks"))]
+                    {
+                        let (count, reached) = &*forwarded;
+                        *count.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+                        reached.notify_all();
+                    }
                 }
             })
             .map_err(ApiError::Tasks)?;
@@ -534,6 +543,7 @@ impl Core {
                 events,
                 tasks,
                 task_docs,
+                #[cfg(any(test, feature = "test-hooks"))]
                 task_events: task_events_forwarded,
                 mapping,
                 reloading: Mutex::new(()),
@@ -632,6 +642,14 @@ impl Core {
             .project()?
             .settings()
             .get(&settings::options::WRITE_MISSING_DECLARATIONS))
+    }
+
+    /// `write.reads_differently` for the open project.
+    fn reads_differently_setting(&self) -> Result<settings::ReadsDifferently, ApiError> {
+        Ok(self
+            .project()?
+            .settings()
+            .get(&settings::options::WRITE_READS_DIFFERENTLY))
     }
 
     /// The state of the open project; [`ApiError::NoProject`] without one.

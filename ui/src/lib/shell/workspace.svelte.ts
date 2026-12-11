@@ -12,7 +12,6 @@ import {
   type Diagnostic,
   type CoreEventKind,
   type DiagnosticsChanged,
-  type Location,
   type ModelChanged,
   type ProjectInfo,
   type TaskStatusDto,
@@ -28,7 +27,7 @@ import type { EditorGroups, Side } from "./groups.svelte";
 import { Notifications, type Notification, type NotificationAction } from "./notifications.svelte";
 import type { DialogRequest } from "./dialogs.svelte";
 import { openLocation } from "../problems/navigate";
-import { plain } from "../problems/quickfix";
+import { plain, runFix } from "../problems/quickfix";
 import type { Reveal } from "../problems/navigate";
 import type { Saving, SourceLeaveAction } from "./saving.svelte";
 import type { MissingDeclarations } from "./declarations.svelte";
@@ -719,16 +718,17 @@ export class Workspace {
   }
 
   /**
-   * Says that something was refused, for `message`: the jumps of the first of `diagnostics` (their Navigate fixes and
-   * `show`, else its first location) as actions, their places marked until the next change, and Copy. A refused
-   * command and refused source input both say it so.
+   * Says that something was refused, for `message`: the fixes of the first of `diagnostics` (its jumps and what the
+   * user may decide about the refused change) and `show`, else its first location, as actions, their places marked
+   * until the next change, and Copy. A refused command and refused source input both say it so.
    */
   rejectedWith(diagnostics: Diagnostic[], message: string, show: NotificationAction | null = null): Notification {
     const first = diagnostics[0];
     this.rejected = diagnostics;
+    // A refusal offers jumps and what the user may decide about the refused change; it has no fixes to preview.
     const navigate: NotificationAction[] = first
-      ? first.fixes.flatMap((fix) =>
-          fix.kind.type === "Navigate" ? [{ label: plain(fix.title), run: () => openLocation(this, (fix.kind as { location: Location }).location, [first.id]) }] : [],
+      ? first.fixes.flatMap((fix, i) =>
+          fix.kind.type === "Navigate" || fix.kind.type === "AcceptReadBack" ? [{ label: plain(fix.title), run: () => void runFix(this, first, i) }] : [],
         )
       : [];
     const place: NotificationAction[] = show

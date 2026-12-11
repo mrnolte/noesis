@@ -37,7 +37,8 @@ pub struct Applied {
     pub inverse: Transaction,
     /// What changed, comparing the state before and after.
     pub changed: ChangeSet,
-    /// The ids of the components added by `AddComponent` and `MoveComponents`, in command order.
+    /// The ids of the components added by `AddComponent` and `MoveComponents` that are there afterwards, in command
+    /// order.
     pub created: Vec<AxiomId>,
     /// The token of an external step that undo or redo moved: its caller does the work, the model did
     /// not change. `None` for a transaction.

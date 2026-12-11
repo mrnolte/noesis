@@ -14,6 +14,7 @@ mod block_table;
 mod blocks;
 mod boundaries;
 mod catalog;
+mod duplicates;
 mod facts;
 mod file_format;
 mod frame_text;
@@ -50,6 +51,7 @@ pub use boundaries::{Boundaries, Provisional};
 pub use catalog::{
     Catalog, CatalogEdit, CatalogEntry, CatalogEntryKind, CatalogError, edit_catalog, read_catalog,
 };
+pub use duplicates::DuplicateStatement;
 pub use file_format::{apply_file_format, load};
 pub use frame_text::{FramePart, FrameText, OTHER_FRAMES, frame_text};
 pub use input::{
