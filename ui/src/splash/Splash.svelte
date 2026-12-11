@@ -32,8 +32,8 @@
       })
       .catch(() => {});
     const versioned = commands
-      .appVersion()
-      .then((v) => (version = v ?? ""))
+      .appInfo()
+      .then((info) => (version = info.version))
       .catch(() => {});
     const late = new Promise((resolve) => setTimeout(resolve, 300));
     void Promise.race([versioned, late])

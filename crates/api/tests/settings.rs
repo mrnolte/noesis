@@ -2,6 +2,8 @@
 //! what a settings file gets wrong shows as a problem in it.
 
 use std::fs;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
@@ -855,6 +857,73 @@ fn ui_changes_reach_the_options_they_belong_to() {
     assert!(
         !text.contains("external_drop"),
         "asking again leaves the default: {text}"
+    );
+}
+
+#[test]
+fn ui_settings_follow_wide_tables_compact_and_marking() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("temp dir: {e}"));
+    let file = Utf8PathBuf::from_path_buf(dir.path().join("settings.toml"))
+        .unwrap_or_else(|p| panic!("not UTF-8: {}", p.display()));
+    let user = UserSettings::at(file.clone());
+    let defaults = user.ui();
+    assert_eq!(defaults.wide_tables, api::WideTables::Scroll);
+    assert!(defaults.compact_empty_sections);
+    assert!(defaults.mark_declared);
+    let heard = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&heard);
+    let _listening = user.on_change(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+    });
+    for mode in [
+        api::WideTables::Wrap,
+        api::WideTables::Whole,
+        api::WideTables::Scroll,
+    ] {
+        user.change_ui(api::UiSettingChange::WideTables(mode))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(UserSettings::at(file.clone()).ui().wide_tables, mode);
+    }
+    user.change_ui(api::UiSettingChange::CompactEmptySections(false))
+        .unwrap_or_else(|e| panic!("{e}"));
+    user.change_ui(api::UiSettingChange::MarkDeclared(false))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let again = UserSettings::at(file.clone()).ui();
+    assert!(!again.compact_empty_sections);
+    assert!(!again.mark_declared);
+    assert_eq!(user.ui(), again, "the handle reads its own change");
+    assert_eq!(heard.load(Ordering::SeqCst), 5, "each change is told once");
+    let text = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        text.contains("wide_tables = \"scroll\"")
+            && text.contains("compact_empty_sections = false")
+            && text.contains("mark_declared = false"),
+        "{text}"
+    );
+}
+
+#[test]
+fn user_settings_file_is_created_empty_once() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("temp dir: {e}"));
+    let file = Utf8PathBuf::from_path_buf(dir.path().join("config").join("settings.toml"))
+        .unwrap_or_else(|p| panic!("not UTF-8: {}", p.display()));
+    let user = UserSettings::at(file.clone());
+    assert_eq!(user.file().unwrap_or_else(|e| panic!("{e}")), file);
+    assert_eq!(
+        fs::read_to_string(&file).unwrap_or_else(|e| panic!("{e}")),
+        "",
+        "a missing file is created empty, with its folder"
+    );
+    fs::write(&file, "[cache]\noffline = true\n").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(user.file().unwrap_or_else(|e| panic!("{e}")), file);
+    assert_eq!(
+        fs::read_to_string(&file).unwrap_or_else(|e| panic!("{e}")),
+        "[cache]\noffline = true\n",
+        "a file that is there stays"
+    );
+    assert!(
+        UserSettings::none().file().is_err(),
+        "without user settings there is no file"
     );
 }
 

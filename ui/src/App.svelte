@@ -150,10 +150,10 @@
       layout.restoreDefault();
       if (ws.focusMode) ws.toggleFocus();
     },
-    setWideTables: (mode) => (ws.wideTables = mode),
-    setCompactEmpty: (on) => (ws.compactEmpty = on),
-    setMarkOrigin: (on) => (ws.markOrigin = on),
-    about: () => void commands.appVersion().then((v) => (about = v)),
+    setWideTables: (mode) => void changeUiSetting({ wideTables: mode }).catch((err) => ws.report(err)),
+    setCompactEmptySections: (on) => void changeUiSetting({ compactEmptySections: on }).catch((err) => ws.report(err)),
+    setMarkDeclared: (on) => void changeUiSetting({ markDeclared: on }).catch((err) => ws.report(err)),
+    about: () => void commands.appInfo().then((info) => (about = info.version)),
     dataViewBench: () => (bench = true),
     newEntity: () => ws.requestNewEntity({ type: "any", kind: ws.lastKind }),
     moveAxioms: () => ws.requestMove(movableNow()),
@@ -181,8 +181,8 @@
       maximized: layout.maximized,
       focusMode: ws.focusMode,
       wideTables: ws.wideTables,
-      compactEmpty: ws.compactEmpty,
-      markOrigin: ws.markOrigin,
+      compactEmptySections: ws.compactEmptySections,
+      markDeclared: ws.markDeclared,
       filterEntries: scopeMenu(
         "Taxonomies and Axioms of All Views",
         ws.taxonomyScope,

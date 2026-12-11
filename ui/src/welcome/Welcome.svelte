@@ -105,8 +105,8 @@
     ];
     void refresh();
     void commands
-      .appVersion()
-      .then((v) => (version = v ?? ""))
+      .appInfo()
+      .then((info) => (version = info.version))
       .catch(() => {});
     void commands.ready().catch(() => {});
     void screenshots();

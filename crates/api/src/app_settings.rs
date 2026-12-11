@@ -47,6 +47,38 @@ impl Theme {
     }
 }
 
+/// How tables wider than the view show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum WideTables {
+    /// Each table scrolls sideways on its own.
+    #[default]
+    Scroll,
+    /// Cells wrap; tables take the width of the view.
+    Wrap,
+    /// The whole view scrolls sideways, as wide as its widest table.
+    Whole,
+}
+
+impl WideTables {
+    /// The mode the setting `editor.wide_tables` names.
+    pub fn of(setting: options::WideTables) -> WideTables {
+        match setting {
+            options::WideTables::Scroll => WideTables::Scroll,
+            options::WideTables::Wrap => WideTables::Wrap,
+            options::WideTables::Whole => WideTables::Whole,
+        }
+    }
+
+    /// The setting that names this mode.
+    pub fn setting(self) -> options::WideTables {
+        match self {
+            WideTables::Scroll => options::WideTables::Scroll,
+            WideTables::Wrap => options::WideTables::Wrap,
+            WideTables::Whole => options::WideTables::Whole,
+        }
+    }
+}
+
 /// What an ontology or catalog from outside the project does when dropped on the editor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub enum ExternalDrop {
@@ -87,6 +119,12 @@ pub enum UiSettingChange {
     ExternalDrop(Option<ExternalDrop>),
     /// Whether web imports come from the cache only.
     Offline(bool),
+    /// How tables wider than the view show.
+    WideTables(WideTables),
+    /// Whether empty sections of the editor take less room.
+    CompactEmptySections(bool),
+    /// Whether the entity trees mark where an entity is declared.
+    MarkDeclared(bool),
 }
 
 /// The user's settings that every window of the app follows, also one without a project: the shell sends them anew
@@ -112,6 +150,12 @@ pub struct UiSettingsDto {
     pub info_ms: u32,
     /// Whether selecting in a tool window opens the preview tab when none is open.
     pub preview_on_select: bool,
+    /// How tables wider than the view show.
+    pub wide_tables: WideTables,
+    /// Whether empty sections of the editor take less room.
+    pub compact_empty_sections: bool,
+    /// Whether the entity trees mark where an entity is declared.
+    pub mark_declared: bool,
 }
 
 impl UiSettingsDto {
@@ -128,6 +172,37 @@ impl UiSettingsDto {
             tooltip_ms: millis(settings.get(&options::POPUPS_TOOLTIP)),
             info_ms: millis(settings.get(&options::NOTIFICATIONS_INFO_DURATION)),
             preview_on_select: settings.get(&options::EDITOR_PREVIEW_ON_SELECT),
+            wide_tables: WideTables::of(settings.get(&options::EDITOR_WIDE_TABLES)),
+            compact_empty_sections: settings.get(&options::EDITOR_COMPACT_EMPTY_SECTIONS),
+            mark_declared: settings.get(&options::EDITOR_MARK_DECLARED),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_values_round_trip_through_their_settings() {
+        for theme in [Theme::System, Theme::Dark, Theme::Light] {
+            assert_eq!(Theme::of(theme.setting()), theme);
+        }
+        for mode in [WideTables::Scroll, WideTables::Wrap, WideTables::Whole] {
+            assert_eq!(WideTables::of(mode.setting()), mode);
+        }
+        for answer in [
+            None,
+            Some(ExternalDrop::CopyIntoProject),
+            Some(ExternalDrop::OpenAsProject),
+        ] {
+            assert_eq!(ExternalDrop::of(ExternalDrop::setting(answer)), answer);
+        }
+        assert_eq!(
+            <options::WideTables as settings::Choice>::NAMES.len(),
+            3,
+            "every setting has its mode"
+        );
+        assert_eq!(<options::Theme as settings::Choice>::NAMES.len(), 3);
     }
 }

@@ -1,6 +1,7 @@
 <!-- Focus-mode navigation and view controls float above the editor content. -->
 <script lang="ts">
   import { icons } from "../icons";
+  import { changeUiSetting } from "../settings.svelte";
   import Popup from "./Popup.svelte";
   import { focusMenu } from "./tabbar";
   import ViewToggle from "./ViewToggle.svelte";
@@ -22,7 +23,7 @@
           if (tab) void ws.copyPath(tab.id);
         },
         maximize: () => ws.shell?.toggleMaximized(),
-        setWideTables: (mode) => (ws.wideTables = mode),
+        setWideTables: (mode) => void changeUiSetting({ wideTables: mode }).catch((err) => ws.report(err)),
       },
     }),
   );

@@ -189,7 +189,42 @@ impl UserSettings {
             crate::UiSettingChange::Offline(offline) => {
                 self.set(&options::CACHE_OFFLINE, Some(&offline))
             }
+            crate::UiSettingChange::WideTables(mode) => {
+                self.set(&options::EDITOR_WIDE_TABLES, Some(&mode.setting()))
+            }
+            crate::UiSettingChange::CompactEmptySections(on) => {
+                self.set(&options::EDITOR_COMPACT_EMPTY_SECTIONS, Some(&on))
+            }
+            crate::UiSettingChange::MarkDeclared(on) => {
+                self.set(&options::EDITOR_MARK_DECLARED, Some(&on))
+            }
         }
+    }
+
+    /// The user's settings file to edit as text; created empty, with its folder, if it is not there yet. A file
+    /// that is there stays as it is.
+    pub fn file(&self) -> Result<Utf8PathBuf, ApiError> {
+        let path = self
+            .path()
+            .ok_or_else(|| ApiError::Invalid("There are no user settings".to_owned()))?;
+        if !path.exists() {
+            let _one = self
+                .inner
+                .writing
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let absent = |now: Option<&[u8]>| if now.is_some() { Err(()) } else { Ok(()) };
+            match atomic_file::write_checked(path, b"", &atomic_file::Policy::PRIVATE, absent) {
+                Ok(_) | Err(atomic_file::Error::Refused(())) => {}
+                Err(atomic_file::Error::Io(source)) => {
+                    return Err(ApiError::Io {
+                        path: path.to_owned(),
+                        source,
+                    });
+                }
+            }
+        }
+        Ok(path.to_owned())
     }
 
     /// The one way to change the user's file: `write` changes it, one change at a time; then the file is read again

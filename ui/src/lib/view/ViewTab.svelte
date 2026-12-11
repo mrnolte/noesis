@@ -263,7 +263,7 @@
   function owner(it: Item): string | null {
     if (it.type === "section") {
       const groups = view?.sections.find((sec) => sec.id === it.id)?.groups;
-      if (it.id === "imports" && ws.compactEmpty && groups?.every((group) => group.entries.length === 0)) return groups[0]?.id ?? null;
+      if (it.id === "imports" && ws.compactEmptySections && groups?.every((group) => group.entries.length === 0)) return groups[0]?.id ?? null;
       return groups && groups.length === 1 && groups[0].bare ? groups[0].id : null;
     }
     return "group" in it ? it.group.id : null;
@@ -508,7 +508,7 @@
             </div>
           {:else if it.type === "section"}
             {@const only = view?.sections.find((s) => s.id === it.id)?.groups}
-            {@const bare = only && only.length === 1 && only[0].bare ? only[0] : it.id === "imports" && ws.compactEmpty && only?.every((group) => group.entries.length === 0) ? only[0] : null}
+            {@const bare = only && only.length === 1 && only[0].bare ? only[0] : it.id === "imports" && ws.compactEmptySections && only?.every((group) => group.entries.length === 0) ? only[0] : null}
             <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (the title button is the keyboard's way) -->
             <div class="sec-h" class:open={it.open} class:static={!it.foldable} onclick={(e) => { if (it.foldable) fromRow(e, it.id); }}>
               <button type="button" class="sec-t" aria-expanded={it.foldable ? it.open : undefined} onclick={() => { if (it.foldable) toggleFold(it.id); }}>

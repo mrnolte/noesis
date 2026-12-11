@@ -68,9 +68,9 @@ export interface MenuActions {
   restoreDefaultLayout(): void;
   /** View ▸ Wide Tables. */
   setWideTables(mode: WideTables): void;
-  setCompactEmpty?(on: boolean): void;
+  setCompactEmptySections?(on: boolean): void;
   /** View ▸ Mark Declared Entities. */
-  setMarkOrigin?(on: boolean): void;
+  setMarkDeclared?(on: boolean): void;
   about(): void;
   dataViewBench(): void;
   /** File ▸ New Entity…. */
@@ -105,8 +105,8 @@ export interface MenuContext {
   focusMode: boolean;
   /** How tables wider than the view show. */
   wideTables: WideTables;
-  compactEmpty?: boolean;
-  markOrigin?: boolean;
+  compactEmptySections?: boolean;
+  markDeclared?: boolean;
   /** View ▸ Filter by Ontology: the entries that set taxonomy and axiom filters of all views. */
   filterEntries?: MenuEntry[];
   /** How many rows of editable axioms the active view would move (its selection or focused row). */
@@ -210,8 +210,8 @@ export function mainMenu(ctx: MenuContext): Menu[] {
         { kind: "item", label: "Focus Mode", checked: ctx.focusMode ? "✓" : "", disabled: !ctx.hasProject, run: a.toggleFocusMode },
         { kind: "item", label: "Restore Default Layout", disabled: !ctx.hasProject, run: a.restoreDefaultLayout },
         wideTablesMenu(ctx.wideTables, a.setWideTables, !ctx.hasProject),
-        { kind: "item", label: "Compact Empty Sections", checked: ctx.compactEmpty ? "✓" : "", disabled: !ctx.hasProject, run: () => a.setCompactEmpty?.(!ctx.compactEmpty) },
-        { kind: "item", label: "Mark Declared Entities", title: "Bold: declared in the current ontology; italic: in none of its import closure", checked: ctx.markOrigin ? "✓" : "", disabled: !ctx.hasProject, run: () => a.setMarkOrigin?.(!ctx.markOrigin) },
+        { kind: "item", label: "Compact Empty Sections", checked: ctx.compactEmptySections ? "✓" : "", disabled: !ctx.hasProject, run: () => a.setCompactEmptySections?.(!ctx.compactEmptySections) },
+        { kind: "item", label: "Mark Declared Entities", title: "Bold: declared in the current ontology; italic: in none of its import closure", checked: ctx.markDeclared ? "✓" : "", disabled: !ctx.hasProject, run: () => a.setMarkDeclared?.(!ctx.markDeclared) },
         { kind: "submenu", label: "Filter by Ontology", disabled: !ctx.hasProject, items: ctx.filterEntries ?? [] },
         separator,
         { kind: "heading", label: "Appearance" },

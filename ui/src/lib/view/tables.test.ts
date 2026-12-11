@@ -6,7 +6,8 @@ import { machineView, mfgView } from "../fixtures";
 import { Workspace } from "../shell/workspace.svelte";
 import { GAP, GUARD, LEAD, RAIL, TABLES, TableScroll, gridColumns, maxOffset, minWidth, sideways, tableBars, widest } from "./tables.svelte";
 import ViewTab from "./ViewTab.svelte";
-import { cleanUp, mountTest, until } from "../../test/helpers";
+import { cleanUp, mountTest, uiSettingsOf, until } from "../../test/helpers";
+import { uiSettings } from "../settings.svelte";
 
 const MACHINE = "https://w3id.org/acme/mfg#Machine";
 
@@ -38,7 +39,7 @@ async function machine(mode: WideTables = "Scroll"): Promise<Workspace> {
   w.listen();
   w.project = { revision: 4, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
   w.current = 3;
-  w.wideTables = mode;
+  uiSettings.current = uiSettingsOf({ wideTables: mode });
   w.openTab({ type: "entity", iri: MACHINE });
   const tab = w.tab(w.active);
   if (!tab) throw new Error("no tab");
@@ -148,7 +149,7 @@ describe("tables", () => {
   });
 
   it("kap9_table_scroll_whole_view_keeps_bars", async () => {
-    const w = await machine("Whole");
+    await machine("Whole");
     const viewport = document.querySelector<HTMLElement>(".viewport");
     expect(viewport?.classList.contains("wide")).toBe(true);
     expect(document.querySelector<HTMLElement>(".spacer")?.style.minWidth).toBe(`${minWidth("usages")}px`);
@@ -159,7 +160,7 @@ describe("tables", () => {
     // No table moves on its own.
     for (const row of usageRows()) expect(row.style.transform).toBe("");
     // Back to Scroll Each Table: the list is as wide as the view again.
-    w.wideTables = "Scroll";
+    uiSettings.current = uiSettingsOf({ wideTables: "Scroll" });
     flushSync();
     expect(document.querySelector(".viewport")?.classList.contains("wide")).toBe(false);
   });

@@ -137,6 +137,18 @@ choice! {
     }
 }
 
+choice! {
+    /// How tables wider than the view show.
+    pub enum WideTables {
+        /// Each table scrolls sideways on its own.
+        Scroll = "scroll",
+        /// Cells wrap; tables take the width of the view.
+        Wrap = "wrap",
+        /// The whole view scrolls sideways, as wide as its widest table.
+        Whole = "whole",
+    }
+}
+
 /// The names of `names` as owned texts.
 fn texts(names: &[&str]) -> Vec<String> {
     names.iter().map(|name| (*name).to_owned()).collect()
@@ -389,6 +401,36 @@ options! {
             request.",
     };
 
+    /// How tables wider than the view show.
+    pub const EDITOR_WIDE_TABLES: WideTables = WideTables::Scroll => {
+        key: "editor.wide_tables",
+        kind: Kind::Choice(<WideTables as crate::value::Choice>::NAMES),
+        levels: USER,
+        applies: Applies::OnRead,
+        description: "How tables wider than the view show: `scroll` each table sideways, `wrap` the cells, or \
+            scroll the `whole` view sideways.",
+    };
+
+    /// Whether empty sections take less room.
+    pub const EDITOR_COMPACT_EMPTY_SECTIONS: bool = true => {
+        key: "editor.compact_empty_sections",
+        kind: Kind::Bool,
+        levels: USER,
+        applies: Applies::OnRead,
+        description: "Empty sections of the editor take less room: no imports in one line, empty groups without \
+            folding. Off, they show like the others.",
+    };
+
+    /// Whether the entity trees mark where an entity is declared.
+    pub const EDITOR_MARK_DECLARED: bool = true => {
+        key: "editor.mark_declared",
+        kind: Kind::Bool,
+        levels: USER,
+        applies: Applies::OnRead,
+        description: "The entity trees show entities declared in the current ontology in bold, those declared \
+            outside its imports closure in italics.",
+    };
+
     /// How long work in the background pauses after input.
     pub const TASKS_IDLE: Duration = Duration::from_millis(500) => {
         key: "tasks.idle",
@@ -597,6 +639,9 @@ mod tests {
             APPEARANCE_THEME.key(),
             EDITOR_EXTERNAL_DROP.key(),
             EDITOR_PREVIEW_ON_SELECT.key(),
+            EDITOR_WIDE_TABLES.key(),
+            EDITOR_COMPACT_EMPTY_SECTIONS.key(),
+            EDITOR_MARK_DECLARED.key(),
             SAVE_ON_FOCUS_LOSS.key(),
             SAVE_AFTER_IDLE.key(),
             SAVE_IDLE_SECONDS.key(),
@@ -616,6 +661,26 @@ mod tests {
                 assert_eq!(option.levels, Levels::USER, "{}", option.key);
             }
         }
+    }
+
+    #[test]
+    fn editor_options_are_user_settings_with_defaults() {
+        assert_eq!(EDITOR_WIDE_TABLES.default_value(), WideTables::Scroll);
+        assert!(EDITOR_COMPACT_EMPTY_SECTIONS.default_value());
+        assert!(EDITOR_MARK_DECLARED.default_value());
+        for key in [
+            EDITOR_WIDE_TABLES.key(),
+            EDITOR_COMPACT_EMPTY_SECTIONS.key(),
+            EDITOR_MARK_DECLARED.key(),
+        ] {
+            let option = spec(key).unwrap_or_else(|| panic!("{key} in the schema"));
+            assert_eq!(option.levels, Levels::USER, "{key}");
+            assert_eq!(option.applies, Applies::OnRead, "{key}");
+        }
+        assert_eq!(
+            <WideTables as crate::value::Choice>::NAMES,
+            ["scroll", "wrap", "whole"]
+        );
     }
 
     #[test]

@@ -20,7 +20,7 @@ function welcome(projects: RecentProject[], answers: Record<string, unknown> = {
     (cmd, args) => {
       calls.push([cmd, args]);
       if (cmd === "recent_projects") return projects;
-      if (cmd === "app_version") return "0.1.0";
+      if (cmd === "app_info") return { version: "0.1.0", platform: "windows", developer: false };
       return cmd in answers ? answers[cmd] : null;
     },
     { shouldMockEvents: true },

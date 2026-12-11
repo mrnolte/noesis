@@ -63,7 +63,7 @@ export class ViewFolding {
     }
     const future = copyFolding(s.current.folding, collapsedOnly);
     change(future);
-    const next = flatten(s.shownView ?? view, future, s.ws.compactEmpty);
+    const next = flatten(s.shownView ?? view, future, s.ws.compactEmptySections);
     const before = s.items;
     // Long parts fold at once: ChEBI's 43 000 general class axioms.
     if (Math.abs(next.length - before.length) > GLIDE_MAX) {

@@ -132,32 +132,6 @@ describe("UI state", () => {
     expect(back.ws.pinIri).toBe(false);
   });
 
-  it("wide_tables_mode_restored", async () => {
-    core();
-    const { ws, layout } = window();
-    expect(ws.wideTables).toBe("Scroll");
-    ws.wideTables = "Wrap";
-    const part = await windowPart(ws, layout);
-    expect(part?.wide_tables).toBe("Wrap");
-    if (!part) throw new Error("no part");
-    const back = await roundtrip(JSON.parse(JSON.stringify(part)) as WindowPart);
-    expect(back.ws.wideTables).toBe("Wrap");
-    // Kept by an older version without the setting: the default.
-    const old = await roundtrip({ ...part, wide_tables: null });
-    expect(old.ws.wideTables).toBe("Scroll");
-  });
-
-  it("compact_empty_sections_default_and_restore", async () => {
-    core();
-    const { ws, layout } = window();
-    expect(ws.compactEmpty).toBe(true);
-    ws.compactEmpty = false;
-    const part = await windowPart(ws, layout);
-    if (!part) throw new Error("no part");
-    expect((await roundtrip(part)).ws.compactEmpty).toBe(false);
-    expect((await roundtrip({ ...part, compact_empty: null })).ws.compactEmpty).toBe(true);
-  });
-
   it("missing_file_tab_dropped", async () => {
     core();
     const { ws, layout } = window();

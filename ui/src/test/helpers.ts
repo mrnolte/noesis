@@ -75,6 +75,9 @@ export function uiSettingsOf(changes: Partial<UiSettingsDto> = {}): UiSettingsDt
     tooltipMs: 550,
     infoMs: 10000,
     previewOnSelect: false,
+    wideTables: "Scroll",
+    compactEmptySections: true,
+    markDeclared: true,
     ...changes,
   };
 }

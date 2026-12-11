@@ -231,14 +231,14 @@ export function segment(group: VGroup, state: Folding): Item[] {
 const HEAD: Item = { type: "head", key: "head" };
 
 /** The items of `view` with `state`; an entity's IRI line comes first, an ontology's is in its header. */
-export function flatten(view: Arranged, state: Folding, compactEmpty = true): Item[] {
+export function flatten(view: Arranged, state: Folding, compactEmptySections = true): Item[] {
   const out: Item[] = view.head.kind === "Ontology" ? [] : [HEAD];
   for (const [at, section] of view.sections.entries()) {
-    const emptyImports = compactEmpty && section.id === "imports" && section.groups.every((g) => g.entries.length === 0);
+    const emptyImports = compactEmptySections && section.id === "imports" && section.groups.every((g) => g.entries.length === 0);
     const groups = emptyImports ? [{ ...section.groups[0], title: "Import", bare: true }] : section.groups;
     // Without content a section is empty: no caret, not to open; its "+" makes the first row, which shows while it is
     // added.
-    const foldable = !compactEmpty || groups.some((g) => g.entries.length > 0);
+    const foldable = !compactEmptySections || groups.some((g) => g.entries.length > 0);
     const open = foldable ? !state.collapsed.has(section.id) : groups.some((g) => state.adding.has(g.id));
     // A section whose only titled group holds all of its rows (the header of an ontology and its annotations) has
     // no count of its own: it would repeat the group's.
@@ -255,7 +255,7 @@ export function flatten(view: Arranged, state: Folding, compactEmpty = true): It
     });
     if (!open) continue;
     for (const group of groups) {
-      const groupFoldable = !compactEmpty || group.entries.length > 0;
+      const groupFoldable = !compactEmptySections || group.entries.length > 0;
       const groupOpen = groupFoldable ? group.bare || !state.collapsed.has(group.id) : state.adding.has(group.id);
       if (!group.bare) {
         out.push({ type: "group", key: `g:${group.id}`, group, count: counted(group) ? count(group) : null, open: groupOpen, foldable: groupFoldable });

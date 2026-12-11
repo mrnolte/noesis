@@ -8,7 +8,7 @@ import type { MenuAction, MenuTarget } from "./menus";
 import { arrangeOntology } from "./model";
 import { menuTargets, referenceOf, runMenu, tabTarget, type MenuHost, type MenuView } from "./targets";
 
-const ws = { current: 3, documents: new Map([[3, { name: "mfg", editable: true }]]), compactEmpty: false, pinIri: true, wideTables: "Scroll" } as unknown as Workspace;
+const ws = { current: 3, documents: new Map([[3, { name: "mfg", editable: true }]]), compactEmptySections: false, pinIri: true, wideTables: "Scroll" } as unknown as Workspace;
 
 function viewOf(items: Item[], selection = new Selection()): MenuView {
   const view = arrangeOntology(mfgView());

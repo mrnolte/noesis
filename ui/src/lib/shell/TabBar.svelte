@@ -8,6 +8,7 @@
   import { commands } from "../api/bindings";
   import { call } from "../api/core";
   import { icons } from "../icons";
+  import { changeUiSetting } from "../settings.svelte";
   import { overlayScroll } from "../scroll/overlay";
   import { wheelPixels } from "../scroll/wheel";
   import type { Group } from "./groups.svelte";
@@ -280,7 +281,7 @@
         maximize: () => ws.shell?.toggleMaximized(),
         openPreview: () => ws.openPreview(),
         keepOpen: () => ws.keepOpen(id),
-        setWideTables: (mode) => (ws.wideTables = mode),
+        setWideTables: (mode) => void changeUiSetting({ wideTables: mode }).catch((err) => ws.report(err)),
       },
     });
   }
