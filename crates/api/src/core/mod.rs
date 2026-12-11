@@ -176,6 +176,8 @@ struct Inner {
     tasks: TaskManager,
     /// The documents of the tasks.
     task_docs: Arc<TaskDocs>,
+    /// How many task events reached the subscribers of the core.
+    task_events: Arc<(Mutex<u64>, Condvar)>,
     /// The source texts still being mapped after opening.
     mapping: Arc<Mapping>,
     /// One reload at a time.
@@ -496,6 +498,8 @@ impl Core {
         let forward = events.clone();
         let task_docs = Arc::new(TaskDocs::default());
         let thread_docs = Arc::clone(&task_docs);
+        let task_events_forwarded = Arc::new((Mutex::new(0_u64), Condvar::new()));
+        let forwarded = Arc::clone(&task_events_forwarded);
         let listened: Arc<Mutex<Weak<Inner>>> = Arc::new(Mutex::new(Weak::new()));
         let user_listener: Arc<dyn Fn() + Send + Sync> = {
             let listened = Arc::clone(&listened);
@@ -514,6 +518,9 @@ impl Core {
             .spawn(move || {
                 for event in task_events {
                     forward.send(&Event::TaskProgress(thread_docs.event(&event)));
+                    let (count, reached) = &*forwarded;
+                    *count.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+                    reached.notify_all();
                 }
             })
             .map_err(ApiError::Tasks)?;
@@ -527,6 +534,7 @@ impl Core {
                 events,
                 tasks,
                 task_docs,
+                task_events: task_events_forwarded,
                 mapping,
                 reloading: Mutex::new(()),
                 own_writes: OwnWrites::default(),
@@ -576,6 +584,21 @@ impl Core {
     /// The trash of the steps on files.
     fn trash(&self) -> Option<Arc<dyn crate::trash::Trash>> {
         self.inner.trash.clone()
+    }
+
+    /// Waits until the subscribers got every task event sent so far, which reach them through a thread of their own:
+    /// for tests that look at the task events after a call. `false` if they did not within ten seconds.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn wait_for_task_events(&self) -> bool {
+        let sent = self.inner.tasks.events_sent();
+        let (count, reached) = &*self.inner.task_events;
+        let count = count.lock().unwrap_or_else(PoisonError::into_inner);
+        let (_forwarded, waited) = reached
+            .wait_timeout_while(count, Duration::from_secs(10), |forwarded| {
+                *forwarded < sent
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        !waited.timed_out()
     }
 
     /// How long low-priority tasks pause after input, for tests.

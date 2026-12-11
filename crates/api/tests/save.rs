@@ -203,6 +203,7 @@ fn save_runs_as_task_and_marks_saved() {
     assert!(!dirty(&core, a));
     assert_eq!(folder.read("a.ttl"), text(&core, a));
     assert!(folder.read("a.ttl").contains("@prefix ex:"));
+    assert!(core.wait_for_task_events(), "task events forwarded");
     let all: Vec<Event> = events.try_iter().collect();
     let task = all.iter().find_map(|event| match event {
         Event::TaskProgress(TaskEventDto::Queued { status })

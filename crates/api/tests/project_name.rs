@@ -180,7 +180,8 @@ fn external_rename_emits_event() {
 fn open_task_is_named_after_the_project_setting() {
     let f = fixture();
     write_settings(&f.project, "[project]\nname = \"Acme Manufacturing\"\n");
-    let (_core, _, events) = open(&f.project, false);
+    let (core, _, events) = open(&f.project, false);
+    assert!(core.wait_for_task_events(), "task events forwarded");
     let titles: Vec<String> = events
         .try_iter()
         .filter_map(|event| match event {

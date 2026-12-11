@@ -199,3 +199,19 @@ fn dropped_subscriber_does_not_disturb_others() {
             }
     });
 }
+
+#[test]
+fn events_sent_counts_what_a_subscriber_from_the_start_receives() {
+    let (manager, _clock) = manager(1, 1);
+    let events = manager.subscribe();
+    assert_eq!(manager.events_sent(), 0);
+    let (task, ctl) = scripted("Index Entities", TaskKind::Index);
+    let handle = manager.submit(task);
+    ctl.started();
+    ctl.act(Action::Step("Labels"));
+    ctl.finish(1);
+    handle.wait();
+    let received = events.try_iter().count();
+    assert!(received >= 2, "queued and finished at least");
+    assert_eq!(manager.events_sent(), u64::try_from(received).unwrap());
+}

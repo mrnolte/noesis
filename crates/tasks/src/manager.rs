@@ -81,6 +81,7 @@ impl TaskManager {
                 idle: config.idle,
                 shutdown: false,
                 subscribers: Vec::new(),
+                emitted: 0,
             }),
             work: [Condvar::new(), Condvar::new()],
             pause: Condvar::new(),
@@ -174,6 +175,12 @@ impl TaskManager {
     /// UI). Returns `false` if the task is not cancellable, already cancelled, has ended or never existed.
     pub fn cancel(&self, id: TaskId) -> bool {
         self.inner.cancel(id)
+    }
+
+    /// How many events the manager sent so far; a subscriber from the start receives them all, in this order, as long
+    /// as it lives.
+    pub fn events_sent(&self) -> u64 {
+        lock(&self.inner.state).emitted
     }
 
     /// Subscribes to the events of all tasks. Dropping the receiver ends the subscription.
@@ -284,6 +291,8 @@ struct State {
     idle: Duration,
     shutdown: bool,
     subscribers: Vec<Sender<TaskEvent>>,
+    /// The events sent so far.
+    emitted: u64,
 }
 
 struct Record {
@@ -444,6 +453,7 @@ impl State {
     }
 
     fn emit(&mut self, event: TaskEvent) {
+        self.emitted += 1;
         self.subscribers
             .retain(|subscriber| subscriber.send(event.clone()).is_ok());
     }
