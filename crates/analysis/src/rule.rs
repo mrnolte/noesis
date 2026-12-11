@@ -139,6 +139,8 @@ pub struct RuleInfo {
 pub mod ids {
     /// A broken block, or a file that does not load.
     pub const SYNTAX_PARSE_ERROR: &str = "syntax.parse-error";
+    /// A statement with the same text as an earlier one: both read as the same triples.
+    pub const SYNTAX_DUPLICATE_STATEMENT: &str = "syntax.duplicate-statement";
     /// An import that does not resolve.
     pub const IMPORT_UNRESOLVED: &str = "import.unresolved";
     /// An import none of whose entities the document uses.
@@ -308,6 +310,15 @@ pub const RULES: &[RuleInfo] = &[
         S::Error,
         "Syntax error",
         "A block of a source text that does not parse, or a file that does not load.",
+        None,
+    ),
+    rule(
+        ids::SYNTAX_DUPLICATE_STATEMENT,
+        G::Syntax,
+        S::Warning,
+        "Duplicate statement",
+        "A Turtle statement or RDF/XML node element with the same text as an earlier one: both read as the same \
+         triples, and a blank node in them is one anonymous individual, not two.",
         None,
     ),
     rule(

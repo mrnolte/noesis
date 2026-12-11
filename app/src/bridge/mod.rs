@@ -143,6 +143,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             crate::close::answer_close,
             edit::execute,
             edit::add_declarations,
+            edit::accept_read_back,
             edit::discard_declarations,
             edit::undo,
             edit::redo,

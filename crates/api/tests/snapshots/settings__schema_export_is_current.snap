@@ -299,6 +299,26 @@ expression: schema
     "applies": "on-read"
   },
   {
+    "key": "write.reads_differently",
+    "kind": "choice",
+    "range": null,
+    "choices": [
+      "reject",
+      "accept"
+    ],
+    "default": {
+      "type": "Text",
+      "value": "reject"
+    },
+    "description": "When Turtle or RDF/XML would read changed axioms back as other axioms (an equivalence of three classes as two of two classes): `reject` the change, or `accept` the axioms as RDF reads them.",
+    "levels": [
+      "user",
+      "project"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
     "key": "write.read_back",
     "kind": "bool",
     "range": null,

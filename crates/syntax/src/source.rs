@@ -402,6 +402,7 @@ impl LoadedSource {
             stale: BTreeMap::new(),
             rejected: self.rejected,
             problems: self.problems,
+            duplicates: std::sync::OnceLock::new(),
         }
     }
 }
@@ -885,9 +886,25 @@ pub struct SourceText {
     /// Turtle, RDF/XML: the blocks that do not evaluate (see `triples::Evaluated::problems`); kept, so that an
     /// input evaluates only the blocks it changed.
     problems: Vec<Range<usize>>,
+    /// The statements written again, found when first asked for.
+    duplicates: std::sync::OnceLock<Vec<crate::DuplicateStatement>>,
 }
 
 impl SourceText {
+    /// The statements written again: Turtle statements and RDF/XML node elements with the same text as an earlier
+    /// one under the same prefixes and base, outside broken regions, in text order.
+    pub fn duplicate_statements(&self) -> &[crate::DuplicateStatement] {
+        self.duplicates.get_or_init(|| {
+            let broken: Vec<Range<usize>> = self.broken.iter().map(|b| b.range.clone()).collect();
+            crate::duplicates::duplicate_statements(
+                self.tree.text(),
+                self.blocks(),
+                |index| self.table.hash(index).unwrap_or_default(),
+                &broken,
+            )
+        })
+    }
+
     /// Whether the text writes the blank node label `label` (`_:x`, `rdf:nodeID="x"`), as an anonymous individual or
     /// as structure; a node without label in the text has none.
     pub fn writes_blank_label(&self, label: &str) -> bool {
@@ -1597,6 +1614,7 @@ impl NextSource<'_> {
             stale: regions.stale,
             rejected: regions.rejected,
             problems: regions.problems,
+            duplicates: std::sync::OnceLock::new(),
         }
     }
 }

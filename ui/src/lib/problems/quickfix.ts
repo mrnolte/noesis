@@ -54,7 +54,8 @@ function stale(err: unknown): boolean {
 
 /**
  * Runs fix `index` of `d`. Returns whether something was done: `false` after Cancel or an error (which is reported).
- * A fix that only jumps (`Navigate`) opens its place.
+ * A fix that only jumps (`Navigate`) opens its place; one at a refusal (`AcceptReadBack`) applies the refused change
+ * as RDF reads it back.
  */
 export async function runFix(ws: Workspace, d: Diagnostic, index: number): Promise<boolean> {
   const fix = d.fixes[index];
@@ -65,6 +66,11 @@ export async function runFix(ws: Workspace, d: Diagnostic, index: number): Promi
   try {
     if (fix.kind.type === "Navigate") {
       openLocation(ws, fix.kind.location, [d.id]);
+      return true;
+    }
+    if (fix.kind.type === "AcceptReadBack") {
+      await call(commands.acceptReadBack(fix.kind.token));
+      if (current()) await ws.loadUndo();
       return true;
     }
     let input: string | null = null;

@@ -278,6 +278,8 @@ doc: DocIdDto | null } | null, ErrorDto>(__TAURI_INVOKE("problem_group_of", { pa
 	 *  asking from now on.
 	 */
 	addDeclarations: (token: number, remember: boolean) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("add_declarations", { token, remember })),
+	/**  Applies the change refused under `token` because RDF reads it back as other components, with those components. */
+	acceptReadBack: (token: number) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("accept_read_back", { token })),
 	/**  Drops the change that waited for missing declarations under `token`. */
 	discardDeclarations: (token: number) => typedError<null, ErrorDto>(__TAURI_INVOKE("discard_declarations", { token })),
 	/**  Undoes the latest step. */
@@ -2700,7 +2702,14 @@ input: InputKind;
 /**  What the field starts with. */
 initial: string; 
 /**  The label of the field. */
-prompt: string };
+prompt: string } | 
+/**
+ *  Applies the refused change the core keeps under `token`, with the components RDF reads back
+ *  (`Core::accept_read_back`). Only at the diagnostics of a refusal.
+ */
+{ type: "AcceptReadBack"; 
+/**  The change. */
+token: number };
 
 /**  What a quick fix would change. */
 export type QuickFixPreview = {

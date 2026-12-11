@@ -1948,3 +1948,49 @@ fn a_tab_group_lists_each_counted_problem_once_under_the_severity_filter() {
     assert!(only.items.iter().all(|d| d.severity == Severity::Warning));
     assert_eq!(only.counts.warning, only.items.len());
 }
+
+/// The second of two equal statements is warned about, pointing back at the first; the rule can be turned off.
+#[test]
+fn duplicate_statement_is_warned_at_the_second_and_can_be_turned_off() {
+    let f = fixture();
+    let text = format!("{ONTOLOGY}\n:x :p [ rdf:type :A ] .\n\n:x :p [ rdf:type :A ] .\n");
+    fs::write(f.project.join("main.ttl"), &text).unwrap_or_else(|e| panic!("{e}"));
+    let line_of = |needle: &str, nth: usize| {
+        text.lines()
+            .enumerate()
+            .filter(|(_, l)| l.contains(needle))
+            .nth(nth)
+            .map(|(i, _)| i + 1)
+            .unwrap_or_else(|| panic!("no {needle}"))
+    };
+    let (first, second) = (line_of(":x :p", 0), line_of(":x :p", 1));
+    let (core, _) = open(&f.project);
+    let duplicate = find(&core, rules::SYNTAX_DUPLICATE_STATEMENT)
+        .unwrap_or_else(|| panic!("no warning about the duplicate statement"));
+    assert_eq!(duplicate.severity, Severity::Warning);
+    assert_eq!(
+        duplicate.message.plain(|p| p.to_string()),
+        format!("This statement is the same as the one in line {first}")
+    );
+    assert_eq!(duplicate.location().and_then(|l| l.line), Some(second));
+    assert_eq!(duplicate.related.first().and_then(|l| l.line), Some(first));
+    let fix = duplicate
+        .fixes
+        .first()
+        .unwrap_or_else(|| panic!("no quick fix"));
+    assert_eq!(fix.title.plain(|p| p.to_string()), "Go to First Statement");
+    match &fix.kind {
+        QuickFixKind::Navigate { location } => assert_eq!(location.line, Some(first)),
+        other => panic!("{other:?}"),
+    }
+    drop(core);
+
+    fs::create_dir_all(f.project.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        f.project.join(".noesis/settings.toml"),
+        "[diagnostics.rules]\n\"syntax.duplicate-statement\" = false\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let (core, _) = open(&f.project);
+    assert!(find(&core, rules::SYNTAX_DUPLICATE_STATEMENT).is_none());
+}

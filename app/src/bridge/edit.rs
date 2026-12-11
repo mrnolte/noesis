@@ -27,6 +27,17 @@ pub async fn add_declarations(
     .await
 }
 
+/// Applies the change refused under `token` because RDF reads it back as other components, with those components.
+#[tauri::command]
+#[specta::specta]
+pub async fn accept_read_back(
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    token: u64,
+) -> Result<AppliedDto, ErrorDto> {
+    blocking(&windows, &window, move |core| core.accept_read_back(token)).await
+}
+
 /// Drops the change that waited for missing declarations under `token`.
 #[tauri::command]
 #[specta::specta]

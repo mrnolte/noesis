@@ -196,6 +196,16 @@ impl Refused {
         &self.diagnostics
     }
 
+    /// Offers `fix` first at the first diagnostic: what the user may decide about the refused change. `false` if
+    /// there is no diagnostic to offer it at.
+    pub(crate) fn offer(&mut self, fix: crate::diagnostic::QuickFix) -> bool {
+        let Some(first) = self.diagnostics.first_mut() else {
+            return false;
+        };
+        first.fixes.insert(0, fix);
+        true
+    }
+
     /// The diagnostics, leaving none.
     pub(crate) fn take_diagnostics(&mut self) -> Vec<crate::diagnostic::Diagnostic> {
         std::mem::take(&mut self.diagnostics)

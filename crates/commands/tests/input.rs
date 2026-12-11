@@ -853,3 +853,54 @@ fn prefix_keyword_glued_to_its_name_reads_alike_on_load_and_input() {
         assert!(broken.iter().any(|b| b.contains(&at)), "{broken:?}");
     }
 }
+
+/// The statements written again, as (start, start of the first).
+fn duplicates_of(source: &syntax::SourceText) -> Vec<(usize, usize)> {
+    source
+        .duplicate_statements()
+        .iter()
+        .map(|d| (d.range.start, d.first.start))
+        .collect()
+}
+
+/// After input, the statements written again are those a fresh reading of the text finds: typing one statement
+/// equal to another, and back.
+#[test]
+fn duplicate_statements_follow_input() {
+    let mut writer = Writer::new();
+    let doc = read_document(&mut writer, Format::Turtle, TURTLE);
+    let fresh = |writer: &Writer| {
+        let (parsed, loaded) = read_text(Format::Turtle, &text_of(writer, doc));
+        let (store, _) = model::ComponentStore::from_components(parsed.components.iter().cloned());
+        duplicates_of(&loaded.into_source_text(&parsed.components, |c| store.find(c)))
+    };
+    let current = |writer: &Writer| match writer.sources().get(doc) {
+        Some(source) => duplicates_of(source),
+        None => panic!("no source text"),
+    };
+    assert_eq!(current(&writer), []);
+    type_over(&mut writer, doc, ":C a owl:Class .", ":A a owl:Class .");
+    assert_eq!(current(&writer).len(), 1);
+    assert_eq!(current(&writer), fresh(&writer));
+    type_over(
+        &mut writer,
+        doc,
+        "# B is special.",
+        "# B is special, A too.",
+    );
+    assert_eq!(current(&writer), fresh(&writer));
+    let text = text_of(&writer, doc);
+    let last = text
+        .rfind(":A a owl:Class .")
+        .unwrap_or_else(|| panic!("{text}"));
+    input(
+        &mut writer,
+        doc,
+        TextEdit {
+            range: last..last + ":A a owl:Class .".len(),
+            text: ":D a owl:Class .".to_owned(),
+        },
+    );
+    assert_eq!(current(&writer), []);
+    assert_eq!(current(&writer), fresh(&writer));
+}

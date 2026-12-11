@@ -49,6 +49,12 @@ pub enum QuickFixKind {
         /// The label of the field.
         prompt: String,
     },
+    /// Applies the refused change the core keeps under `token`, with the components RDF reads back
+    /// (`Core::accept_read_back`). Only at the diagnostics of a refusal.
+    AcceptReadBack {
+        /// The change.
+        token: u64,
+    },
 }
 
 /// A quick fix as the UI offers it.

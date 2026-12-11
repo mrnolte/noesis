@@ -48,19 +48,7 @@ impl Core {
     /// Applies the transaction that was refused for missing declarations under `token`, with the declarations
     /// added in the same undo step; `remember` makes adding them the user's setting.
     pub fn add_declarations(&self, token: u64, remember: bool) -> Result<AppliedDto, ApiError> {
-        let gone = || ApiError::Invalid("The change waiting for declarations is gone".into());
-        let waiting = |take: bool| {
-            let session = self.session();
-            let mut pending = session
-                .missing_declarations
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            match pending.as_ref() {
-                Some(p) if p.token == token => Ok(if take { pending.take() } else { None }),
-                _ => Err(gone()),
-            }
-        };
-        waiting(false)?;
+        self.waiting(token, Waits::Declarations, false)?;
         // The decision is kept before the change goes: if it cannot be kept, the change still waits.
         if remember {
             self.user_settings().set(
@@ -68,17 +56,43 @@ impl Core {
                 Some(&settings::MissingDeclarations::Add),
             )?;
         }
-        let pending = waiting(true)?.ok_or_else(gone)?;
-        self.apply_once(pending.with_declarations())
+        let pending = self
+            .waiting(token, Waits::Declarations, true)?
+            .ok_or_else(gone)?;
+        self.apply_once(pending.decided(), false)
     }
 
-    /// Drops the change waiting for declarations under `token`, if it still waits.
+    /// Applies the transaction that was refused under `token` because RDF would read it back as other components,
+    /// with the components RDF reads ([`commands::Writer::apply_accepting`]), in one undo step.
+    pub fn accept_read_back(&self, token: u64) -> Result<AppliedDto, ApiError> {
+        let pending = self
+            .waiting(token, Waits::ReadBack, true)?
+            .ok_or_else(gone)?;
+        self.apply_once(pending.decided(), true)
+    }
+
+    /// Drops the change waiting under `token`, if it still waits.
     pub fn discard_declarations(&self, token: u64) {
         self.session()
-            .missing_declarations
+            .pending
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take_if(|pending| pending.token == token);
+    }
+
+    /// The change waiting under `token` for a decision of `kind`, taken with `take`; an error if none waits.
+    fn waiting(&self, token: u64, kind: Waits, take: bool) -> Result<Option<Waiting>, ApiError> {
+        let session = self.session();
+        let mut pending = session
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match pending.as_ref() {
+            Some(p) if p.token == token && p.waits() == kind => {
+                Ok(if take { pending.take() } else { None })
+            }
+            _ => Err(gone()),
+        }
     }
 
     /// The labels and sizes of the undo and redo stacks, for the menu.
@@ -87,17 +101,19 @@ impl Core {
         Ok(UndoStateDto::of(state, revision))
     }
 
-    /// Applies `tx` once the source texts of the documents it changes are there.
+    /// Applies `tx` once the source texts of the documents it changes are there. A refusal for missing declarations
+    /// or for components RDF reads back as others waits for the user's decision, as the settings say.
     pub(super) fn apply(&self, tx: Transaction) -> Result<AppliedDto, ApiError> {
-        self.apply_with(tx, true)
+        self.apply_with(tx, true, false)
     }
 
-    /// [`Core::apply`] of a transaction that has its declarations already: refused again, it is not asked about.
-    fn apply_once(&self, tx: Transaction) -> Result<AppliedDto, ApiError> {
-        self.apply_with(tx, false)
+    /// [`Core::apply`] of a transaction the user decided about: refused again for missing declarations, it is not
+    /// asked about; `accept`: it takes what RDF reads back.
+    fn apply_once(&self, tx: Transaction, accept: bool) -> Result<AppliedDto, ApiError> {
+        self.apply_with(tx, false, accept)
     }
 
-    fn apply_with(&self, tx: Transaction, ask: bool) -> Result<AppliedDto, ApiError> {
+    fn apply_with(&self, tx: Transaction, ask: bool, accept: bool) -> Result<AppliedDto, ApiError> {
         // Spans for measuring where a command waits.
         tracing::info_span!("wait_for_mapping")
             .in_scope(|| self.inner.mapping.wait(&tx.documents()))?;
@@ -106,43 +122,71 @@ impl Core {
             .iter()
             .map(crate::diagnostic::rejection::targets)
             .collect();
+        let accept =
+            accept || self.reads_differently_setting()? == settings::ReadsDifferently::Accept;
         let sent = tx.clone();
-        let result = tracing::info_span!("writer")
-            .in_scope(|| self.request(|reply| Request::Apply { tx: sent, reply }))?;
+        let result = tracing::info_span!("writer").in_scope(|| {
+            self.request(|reply| Request::Apply {
+                tx: sent,
+                accept,
+                reply,
+            })
+        })?;
         let applied = match result {
             Ok(applied) => applied,
             Err(Rejection::Invalid(violations))
-                if ask && let Some(pending) = PendingDeclarations::of(&tx, &violations) =>
+                if ask && let Some(pending) = Waiting::declarations(&tx, &violations) =>
             {
                 return self.missing_declarations(pending);
             }
-            Err(rejection) => return Err(self.rejected(rejection, &targets)),
+            Err(rejection) => {
+                let reads_back = !accept && Waiting::reads_back(&rejection);
+                let mut error = self.rejected(rejection, &targets);
+                if reads_back && let ApiError::Rejected(refused) = &mut error {
+                    let token = self.keep(Waiting::read_back(tx))?;
+                    // Without a place to offer it, nobody can decide: the change does not wait.
+                    if !refused.offer(crate::diagnostic::QuickFix {
+                        title: crate::diagnostic::RichText::new().text("Keep What RDF Reads"),
+                        kind: crate::diagnostic::QuickFixKind::AcceptReadBack { token },
+                    }) {
+                        self.discard_declarations(token);
+                    }
+                }
+                return Err(error);
+            }
         };
         self.applied(&applied);
         Ok(AppliedDto::of(&applied))
     }
 
     /// Adds the declarations of `pending` as the setting says, or keeps it for the user to decide.
-    pub(super) fn missing_declarations(
-        &self,
-        mut pending: PendingDeclarations,
-    ) -> Result<AppliedDto, ApiError> {
+    pub(super) fn missing_declarations(&self, pending: Waiting) -> Result<AppliedDto, ApiError> {
         if self.missing_declarations_setting()? == settings::MissingDeclarations::Add {
-            return self.apply_once(pending.with_declarations());
+            return self.apply_once(pending.decided(), false);
         }
-        pending.token = NEXT_PENDING.fetch_add(1, Ordering::Relaxed);
-        let error = ApiError::MissingDeclarations {
-            format: pending.format,
-            iris: pending.iris(),
-            token: Some(pending.token),
+        let Decision::Declarations { format, .. } = &pending.decision else {
+            return Err(gone());
         };
+        let (format, iris) = (*format, pending.iris());
+        let token = self.keep(pending)?;
+        Err(ApiError::MissingDeclarations {
+            format,
+            iris,
+            token: Some(token),
+        })
+    }
+
+    /// Keeps `pending` for the user's decision, in place of the change that waited before, and returns its token.
+    fn keep(&self, mut pending: Waiting) -> Result<u64, ApiError> {
+        pending.token = NEXT_PENDING.fetch_add(1, Ordering::Relaxed);
+        let token = pending.token;
         *self
             .project()?
             .session
-            .missing_declarations
+            .pending
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(pending);
-        Err(error)
+        Ok(token)
     }
 
     /// The declarations of the documents `doc` imports, directly or not, for reading input in it (the RDF
@@ -270,22 +314,45 @@ impl Task for Planning {
     }
 }
 
-/// The source of the tokens of [`PendingDeclarations`].
+/// The source of the tokens of [`Waiting`].
 static NEXT_PENDING: AtomicU64 = AtomicU64::new(1);
 
-/// A transaction the writer refused because the formats of its documents need declarations it lacks.
-pub(super) struct PendingDeclarations {
-    token: u64,
-    tx: Transaction,
-    /// The commands that add the declarations, document by document.
-    additions: Vec<Command>,
-    /// The format of the first document that needs them, for the message.
-    format: model::Format,
+/// The answer when the change a decision is for no longer waits.
+fn gone() -> ApiError {
+    ApiError::Invalid("The change waiting for a decision is gone".into())
 }
 
-impl PendingDeclarations {
+/// A transaction the writer refused, kept until the user decides about it. One waits at a time, in the session of the
+/// project, and goes with it.
+pub(super) struct Waiting {
+    token: u64,
+    tx: Transaction,
+    decision: Decision,
+}
+
+/// What the user decides about a [`Waiting`] transaction.
+pub(super) enum Decision {
+    /// Whether to add the declarations its documents' formats need.
+    Declarations {
+        /// The commands that add the declarations, document by document.
+        additions: Vec<Command>,
+        /// The format of the first document that needs them, for the message.
+        format: model::Format,
+    },
+    /// Whether to take the components RDF reads back instead of those it cannot hold.
+    ReadBack,
+}
+
+/// The kind of a [`Decision`], which a token is valid for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Waits {
+    Declarations,
+    ReadBack,
+}
+
+impl Waiting {
     /// The pending transaction for `tx`, if missing declarations are all the writer refused it for.
-    fn of(tx: &Transaction, violations: &[commands::Violation]) -> Option<PendingDeclarations> {
+    fn declarations(tx: &Transaction, violations: &[commands::Violation]) -> Option<Waiting> {
         let mut additions = Vec::new();
         let mut format = None;
         for violation in violations {
@@ -307,17 +374,56 @@ impl PendingDeclarations {
                     }),
             );
         }
-        Some(PendingDeclarations {
+        Some(Waiting {
             token: 0,
             tx: tx.clone(),
-            additions,
-            format: format?,
+            decision: Decision::Declarations {
+                additions,
+                format: format?,
+            },
         })
+    }
+
+    /// `tx`, refused because RDF reads it back as other components.
+    fn read_back(tx: Transaction) -> Waiting {
+        Waiting {
+            token: 0,
+            tx,
+            decision: Decision::ReadBack,
+        }
+    }
+
+    /// Whether `rejection` is only that RDF would read components back as others that it can take: not nothing,
+    /// which would drop the change unseen.
+    fn reads_back(rejection: &Rejection) -> bool {
+        let Rejection::Invalid(violations) = rejection else {
+            return false;
+        };
+        !violations.is_empty()
+            && violations.iter().all(|v| {
+                matches!(
+                    &v.kind,
+                    commands::ViolationKind::NotWritable {
+                        reason: syntax::NotWritable::ReadsDifferently { reads_as, .. },
+                        ..
+                    } if !reads_as.is_empty()
+                )
+            })
+    }
+
+    fn waits(&self) -> Waits {
+        match self.decision {
+            Decision::Declarations { .. } => Waits::Declarations,
+            Decision::ReadBack => Waits::ReadBack,
+        }
     }
 
     /// The declared IRIs, each once, sorted, for the question.
     fn iris(&self) -> Vec<String> {
-        self.additions
+        let Decision::Declarations { additions, .. } = &self.decision else {
+            return Vec::new();
+        };
+        additions
             .iter()
             .filter_map(|cmd| match cmd {
                 Command::AddComponent { component, .. } => {
@@ -330,10 +436,13 @@ impl PendingDeclarations {
             .collect()
     }
 
-    /// The transaction with the declarations added: one undo step, model and text alike.
-    fn with_declarations(self) -> Transaction {
+    /// The transaction to apply now that the user decided: with the declarations added, one undo step, model and
+    /// text alike; or as it was, for the writer to take what RDF reads back.
+    fn decided(self) -> Transaction {
         let mut tx = self.tx;
-        tx.commands.extend(self.additions);
+        if let Decision::Declarations { additions, .. } = self.decision {
+            tx.commands.extend(additions);
+        }
         tx
     }
 }
