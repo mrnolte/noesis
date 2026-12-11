@@ -3,10 +3,9 @@
 // text from the `title` of the element under the pointer (moving it to `data-tip`, which the WebView ignores) and
 // shows it after a short delay. A line break in the text starts a new line.
 
+import { uiSettings } from "../settings.svelte";
 import { whileShown } from "../shell/shown";
 
-/** How long the pointer rests before a tooltip shows, in ms. */
-export const DELAY_MS = 550;
 /** Moving on to another element within this time after a tooltip hid shows the next one at once, in ms. */
 const SWITCH_MS = 300;
 /** The distance between the element and its tooltip, and to the window's edges, in px. */
@@ -108,8 +107,11 @@ export function installTooltips(doc: Document = document) {
       if (next === null) return;
       owner = next;
       pointer = event.clientX;
+      // Without the user's settings no tooltip shows.
+      const delay = uiSettings.current?.tooltipMs;
+      if (delay === undefined) return;
       if (quick) show();
-      else timer = window.setTimeout(show, DELAY_MS);
+      else timer = window.setTimeout(show, delay);
     },
     true,
   );

@@ -2,7 +2,7 @@
 
 import { getContext, setContext } from "svelte";
 import type { HoverTarget } from "./hover.svelte";
-import { OPEN_DELAY } from "./hover.svelte";
+import { uiSettings } from "../settings.svelte";
 import { whileShown } from "../shell/shown";
 
 interface PopupContext {
@@ -24,8 +24,8 @@ export function popupContext(): PopupContext {
   return getContext<PopupContext | undefined>(KEY) ?? { revision: () => 0, tagClass: () => "", showAt: () => undefined, pin: () => undefined };
 }
 
-/** Which entry of a list shows its popup: the one the pointer rested on for `OPEN_DELAY`, or the one the keyboard is on
- *  at once. */
+/** Which entry of a list shows its popup: the one the pointer rested on as long as the user's settings say, or the one
+ *  the keyboard is on at once. */
 export class Dwell {
   target: HoverTarget | null = $state(null);
   row: HTMLElement | null = $state(null);
@@ -37,10 +37,13 @@ export class Dwell {
   over(target: HoverTarget, row: HTMLElement) {
     this.stop();
     if (this.row === row) return;
+    // Without the user's settings no popup opens on hover.
+    const delay = uiSettings.current?.hoverOpenMs;
+    if (delay === undefined) return;
     this.timer = setTimeout(() => {
       this.timer = null;
       this.show(target, row);
-    }, OPEN_DELAY);
+    }, delay);
   }
 
   /** The keyboard is on `row`. */

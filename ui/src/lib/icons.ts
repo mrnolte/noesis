@@ -42,6 +42,7 @@ import folderFill from "@phosphor-icons/core/assets/fill/folder-simple-fill.svg?
 import warningCircle from "@phosphor-icons/core/assets/regular/warning-circle.svg?raw";
 import bell from "@phosphor-icons/core/assets/regular/bell.svg?raw";
 import globe from "@phosphor-icons/core/assets/regular/globe.svg?raw";
+import globeX from "@phosphor-icons/core/assets/regular/globe-x.svg?raw";
 import hardDrives from "@phosphor-icons/core/assets/regular/hard-drives.svg?raw";
 import fileFill from "@phosphor-icons/core/assets/fill/file-fill.svg?raw";
 import fileTextFill from "@phosphor-icons/core/assets/fill/file-text-fill.svg?raw";
@@ -100,6 +101,7 @@ export const icons = {
   folderFill,
   fileFill,
   globe,
+  globeX,
   bell,
   warningCircle,
   hardDrives,
