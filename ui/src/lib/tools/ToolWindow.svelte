@@ -3,13 +3,16 @@
   Focus leaving the pane delegates dismissal to the layout; menu focus and application deactivation are exempt.
 -->
 <script lang="ts">
-  import { tick, untrack, type Snippet } from "svelte";
+  import { onDestroy, tick, untrack, type Snippet } from "svelte";
+  import type { Place } from "../actions/context";
+  import { find as findAction } from "../actions/edit";
+  import { actionFor } from "../actions/keymap";
+  import { enterPlace, leavePlace } from "../actions/place.svelte";
   import { icons } from "../icons";
   import type { MenuEntry } from "../shell/menu";
   import FilterChip from "../shell/FilterChip.svelte";
   import Popup from "../shell/Popup.svelte";
   import { MODES, SLOTS, type ToolId, type ToolLayout } from "./layout.svelte";
-  import { shortcutLetter } from "../shell/keys";
 
   /** A filter in force: what it shows, the menu that changes it, × to clear it (none without `onclear`). */
   type Filtered = { label: string; detail?: string; title: string; entries?: MenuEntry[]; onclear?: (() => void) | null };
@@ -131,19 +134,27 @@
     focus?.()?.focus();
   }
 
+  /** Edit › Find… (Ctrl+F) opens its filter while it had the focus last. */
+  const place: Place = {
+    get find() {
+      return filterable ? () => void openFilter() : undefined;
+    },
+  };
+  onDestroy(() => leavePlace(place));
+
   function onkeydown(event: KeyboardEvent) {
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && shortcutLetter(event) === "f" && filterable) {
-      event.preventDefault();
-      event.stopPropagation();
-      void openFilter();
-    } else if (event.key === "Escape" && event.shiftKey) {
+    if (event.key === "Escape" && event.shiftKey) {
       event.preventDefault();
       layout.hide(id);
     }
   }
 
   function filterKey(event: KeyboardEvent) {
-    if (event.key === "Escape" && !event.shiftKey) {
+    // Find… leaves its key to text fields; in the filter field it selects what is typed.
+    if (actionFor(event, "app", [findAction]) !== undefined) {
+      event.preventDefault();
+      input?.select();
+    } else if (event.key === "Escape" && !event.shiftKey) {
       event.preventDefault();
       event.stopPropagation();
       closeFilter();
@@ -183,7 +194,7 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<section class="pane" aria-label={title} tabindex="-1" data-tool={id} bind:this={section} {onkeydown} {onfocusout}>
+<section class="pane" aria-label={title} tabindex="-1" data-tool={id} bind:this={section} {onkeydown} onfocusin={(e) => enterPlace(place, e.currentTarget)} {onfocusout}>
   <div class="pane-h" class:tabbed={barInHead}>
     <!-- The title has all the room there is; the buttons that show on hover lie over its end instead of taking room. -->
     <div class="th">

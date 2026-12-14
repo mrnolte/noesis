@@ -40,7 +40,7 @@ test("flow_tabs", async () => {
   await until(b, async () => (await tabTitles(b)).length === 1, "one tab after Ctrl+F4");
   await leaveFocusMode(b);
   await contextMenu(b, await b.$('[role="tab"]'));
-  await choose(b, "Close");
+  await choose(b, "Close Tab");
   await until(b, async () => (await tabTitles(b)).length === 0, "no tab after Close");
   // M: the closed tab comes back.
   await mainMenu(b, "Window", "Reopen Closed Tab");

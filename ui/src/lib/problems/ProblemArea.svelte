@@ -7,6 +7,9 @@
   import { commands, type Diagnostic, type QuickFixPreview } from "../api/bindings";
   import { call } from "../api/core";
   import { Requests } from "../async/requests";
+  import { applyFirstFix, quickFixes } from "../actions/edit";
+  import { actionKey } from "../actions/menus";
+  import { nextProblem } from "../actions/view";
   import { icons } from "../icons";
   import Tokens from "../row/Tokens.svelte";
   import type { Workspace } from "../shell/workspace.svelte";
@@ -157,7 +160,7 @@
               <li>
                 <button type="button" class="fix" class:sel={pinned && at === chosen} onclick={() => void apply(d, fi)} onpointerenter={() => (chosen = at)}>
                   <span class="bulb">{@html icons.lightbulb}</span><span class="ft"><Message text={fix.title} /></span>
-                  {#if di === 0 && fi === 0}<span class="key">Alt+Shift+Enter</span>{/if}
+                  {#if di === 0 && fi === 0}<span class="key">{actionKey(applyFirstFix)}</span>{/if}
                 </button>
                 {#if pinned && at === chosen && side && (side.added.length > 0 || side.removed.length > 0)}
                   <div class="pv">
@@ -190,7 +193,7 @@
           {/if}
         </span>
       {/if}
-      <span class="keys">{#if position}Problem {position.n} of {position.of} · F2 Next{:else}Alt+Enter · F2 Next Problem{/if}</span>
+      <span class="keys">{#if position}Problem {position.n} of {position.of} · {actionKey(nextProblem)} Next{:else}{actionKey(quickFixes)} · {actionKey(nextProblem)} Next Problem{/if}</span>
     </div>
   </div>
 {/if}

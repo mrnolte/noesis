@@ -1,12 +1,14 @@
 import { shownAt } from "../fixtures";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync } from "svelte";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import EditorArea from "./EditorArea.svelte";
-import { mainMenu, type MenuContext, type MenuEntry } from "./menu";
-import { focusMenu, tabMenu } from "./tabbar";
+import { entries } from "../actions/menus";
+import { mainMenu, windowContext } from "../actions/registry";
+import { FOCUS_MENU, TAB_MENU, barContext } from "../actions/tab";
+import type { MenuEntry } from "./menu";
 import { FOCUS, Workspace } from "./workspace.svelte";
-import { cleanUp, mountTest } from "../../test/helpers";
+import { cleanUp, projectShell, mountTest } from "../../test/helpers";
 
 
 // jsdom has no Web Animations; Svelte asks an element for its running ones when it goes.
@@ -116,29 +118,12 @@ describe("focus mode", () => {
     expect(ws.focusTab?.key).toBe("iri:http://e/Asset");
     expect(ws.tabs.length).toBe(2);
     // The menus: only View ▸ Focus Mode enters and leaves it; neither ⋮ menu has it.
-    const ctx = { hasProject: true, focusMode: true, tools: [], recent: [], actions: { toggleFocusMode: vi.fn() } } as unknown as MenuContext;
-    const view = mainMenu(ctx).find((m) => m.label === "View")?.items ?? [];
+    const view = mainMenu(windowContext(ws, null)).find((m) => m.label === "View")?.items ?? [];
     expect(view.find((e) => e.kind === "item" && e.label === "Focus Mode")).toMatchObject({ checked: "✓" });
     const labels = (entries: MenuEntry[]) => entries.filter((e) => e.kind === "item").map((e) => (e.kind === "item" ? e.label : ""));
-    const bar = focusMenu({
-      shows: "entity",
-      maximized: false,
-      wideTables: "Scroll",
-      actions: { copyIri: vi.fn(), copyPath: vi.fn(), maximize: vi.fn(), setWideTables: vi.fn() },
-    });
-    expect(labels(bar)).toEqual(["Copy IRI", "Maximize Editor"]);
-    const menu = tabMenu({
-      tab: "doc:1",
-      tabs: [],
-      reopenable: false,
-      preview: false,
-      twoGroups: false,
-      ontology: true,
-      projectWindow: true,
-      maximized: false,
-      wideTables: "Scroll",
-      actions: {} as never,
-    });
+    ws.shell = projectShell();
+    expect(labels(entries(FOCUS_MENU, barContext(ws, ws.focusTab ?? undefined)))).toEqual(["Copy IRI", "Maximize Editor"]);
+    const menu = entries(TAB_MENU, { ...barContext(ws, ws.tab("doc:1")), tabs: [], group: ws.editors.focused });
     expect(labels(menu).some((l) => l.includes("Focus"))).toBe(false);
     // Its bar lies over the content, not in a row of its own.
     expect(document.querySelector("[data-focus-surface] > .fbar")).not.toBeNull();

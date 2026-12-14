@@ -5,7 +5,7 @@ import type { Diagnostic } from "../api/bindings";
 import { Workspace } from "../shell/workspace.svelte";
 import { ToolLayout } from "./layout.svelte";
 import ProblemsTool from "./ProblemsTool.svelte";
-import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, pressAt, until, windowKeys } from "../../test/helpers";
 
 let ws: Workspace | null = null;
 
@@ -80,6 +80,7 @@ async function mountTool(partial: boolean, calls: string[] = []) {
   ws.listen();
   ws.project = { revision: 4, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
   mountTest(ProblemsTool, { target: document.body, props: { ws, layout: new ToolLayout() } });
+  windowKeys(ws);
   await until(() => document.querySelector(".grp") !== null);
 }
 
@@ -186,7 +187,7 @@ describe("problems tool", () => {
   it("ctrl_f_searches_the_problems", async () => {
     await mountTool(false);
     // Ctrl+F in the window opens the search line; what is typed goes to the core once typing pauses.
-    document.querySelector(".tree")?.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true }));
+    pressAt(document.querySelector(".tree"), { key: "f", ctrlKey: true, bubbles: true });
     await until(() => document.querySelector<HTMLInputElement>('input[placeholder="Filter Problems"]') !== null);
     const input = document.querySelector<HTMLInputElement>('input[placeholder="Filter Problems"]');
     if (!input) throw new Error("no search line");
@@ -202,7 +203,7 @@ describe("problems tool", () => {
     ws.openTab({ type: "entity", iri: "http://e/Machine" }, "Machine", "Class");
     ws.problemsUi.foreground = true;
     await until(() => document.querySelectorAll(".pr > .msg").length === 2);
-    document.querySelector(".tree")?.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true }));
+    pressAt(document.querySelector(".tree"), { key: "f", ctrlKey: true, bubbles: true });
     await until(() => document.querySelector<HTMLInputElement>('input[placeholder="Filter Problems"]') !== null);
     const input = document.querySelector<HTMLInputElement>('input[placeholder="Filter Problems"]');
     if (!input) throw new Error("no search line");
@@ -259,7 +260,7 @@ describe("keys between the filter and the list", () => {
     await mountTool(false);
     const list = document.querySelector<HTMLElement>('[data-tool="problems"] .tree');
     if (!list) throw new Error("no list");
-    list.dispatchEvent(new KeyboardEvent("keydown", { key: "f", code: "KeyF", ctrlKey: true, bubbles: true }));
+    pressAt(list, { key: "f", code: "KeyF", ctrlKey: true, bubbles: true });
     await until(() => document.activeElement?.tagName === "INPUT");
     const input = document.activeElement as HTMLInputElement;
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
@@ -316,6 +317,7 @@ describe("pages of the problems as the content changes", () => {
     ws.listen();
     ws.project = { revision: 4, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
     mountTest(ProblemsTool, { target: document.body, props: { ws, layout: new ToolLayout() } });
+    windowKeys(ws);
   }
 
   const shown = () => [...document.querySelectorAll('[data-tool="problems"] .pr > .msg')].map((m) => m.textContent);
@@ -331,7 +333,7 @@ describe("pages of the problems as the content changes", () => {
     });
     await until(() => shown().includes("old problem"));
     const tool = document.querySelector<HTMLElement>('[data-tool="problems"] .tree');
-    tool?.dispatchEvent(new KeyboardEvent("keydown", { key: "f", code: "KeyF", ctrlKey: true, bubbles: true }));
+    pressAt(tool, { key: "f", code: "KeyF", ctrlKey: true, bubbles: true });
     await until(() => document.querySelector('[data-tool="problems"] input') !== null);
     const input = document.querySelector<HTMLInputElement>('[data-tool="problems"] input');
     if (!input) throw new Error("no field");

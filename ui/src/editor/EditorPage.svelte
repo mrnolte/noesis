@@ -3,6 +3,7 @@
   persists its window part and closes after its last tab.
 -->
 <script lang="ts">
+  import { app } from "../lib/actions/platform.svelte";
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
   import { onMount } from "svelte";
   import { commands } from "../lib/api/bindings";
@@ -19,7 +20,7 @@
   const ws = new Workspace();
   /** Files from the Explorer; an editor window opens a project in a new window. */
   const drops = new FileDrops(ws, (path) => void call(commands.openInNewWindow(path)).catch((err) => ws.report(err)));
-  const mac = typeof navigator !== "undefined" && /Mac/.test(navigator.userAgent);
+  const mac = $derived(app.info.platform === "macos");
   /** Whether its first tabs are open: from then on the window closes with its last tab. */
   let started = $state(false);
   /** Its part of the UI state of the project: sent to the app when it changes. */

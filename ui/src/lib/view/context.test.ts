@@ -17,7 +17,7 @@ import { arrangeOntology, TYPE_MIN } from "./model";
 import { gapAt, moveStep, moveTo, orderOf, textItem } from "./reorder";
 import { COLUMN_MIN, columnKey, gridColumns, minWidth } from "./tables.svelte";
 import ViewTab from "./ViewTab.svelte";
-import { cleanUp, mountTest, uiSettingsOf, until } from "../../test/helpers";
+import { cleanUp, mountTest, stubClipboard, uiSettingsOf, until } from "../../test/helpers";
 import { uiSettings } from "../settings.svelte";
 
 /** The user's settings of these tests, with times of their own. */
@@ -553,11 +553,10 @@ describe("the source box of an ontology", () => {
     // The catalog's name in monospace.
     expect(document.querySelector('[data-menu="catalog"]')?.classList.contains("mono")).toBe(true);
     // Copy Path copies the full path.
-    let copied = "";
-    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t: string) => void (copied = t) }, configurable: true });
+    const copied = stubClipboard();
     document.querySelector<HTMLButtonElement>('[aria-label="Copy Path"]')?.click();
-    await until(() => copied !== "");
-    expect(copied).toBe("/p/imports/bfo.owl");
+    await until(() => copied.length > 0);
+    expect(copied).toEqual(["/p/imports/bfo.owl"]);
     // Outside the project: as it is.
     document.body.innerHTML = "";
     mountTest(OriginLine, {

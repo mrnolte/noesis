@@ -1,51 +1,33 @@
 <!-- Project title, menus, switcher and window controls. macOS reserves space for native traffic lights. -->
 <script lang="ts">
-  import type { RecentProject } from "../api/bindings";
+  import { app } from "../actions/platform.svelte";
   import { icons } from "../icons";
   import Avatar from "./Avatar.svelte";
   import Logo from "./Logo.svelte";
   import Popup from "./Popup.svelte";
   import WindowButtons from "./WindowButtons.svelte";
-  import { recentEntries, type Menu, type MenuEntry } from "./menu";
+  import type { Menu, MenuEntry } from "./menu";
   import { fileName } from "../paths";
 
   let {
     menus,
+    switcher,
     project,
-    current,
     name: shown,
-    recent,
-    onopen,
-    onrecent,
-    onforget,
-    onclose,
   }: {
     menus: Menu[];
+    /** The entries of the project switcher. */
+    switcher: MenuEntry[];
     /** The project of the window, as it was opened. */
     project: string | null;
-    /** The entry of `recent` that is this project. */
-    current: string | null;
     /** Its display name, once it is open. */
     name: string | null;
-    recent: RecentProject[];
-    onopen: () => void;
-    onrecent: (path: string) => void;
-    onforget: (path: string) => void;
-    onclose: () => void;
   } = $props();
 
-  const mac = typeof navigator !== "undefined" && /Mac/.test(navigator.userAgent);
+  const mac = $derived(app.info.platform === "macos");
   const name = $derived(shown ?? (project === null ? "Noesis" : fileName(project)));
 
   const main = $derived<MenuEntry[]>(menus.map((m) => ({ kind: "submenu", label: m.label, items: m.items })));
-  const switcher = $derived<MenuEntry[]>([
-    { kind: "heading", label: "Recent Projects" },
-    ...recentEntries(recent, current, onrecent, onforget),
-    { kind: "separator" },
-    { kind: "item", label: "Open…", shortcut: "Ctrl+O", run: onopen },
-    { kind: "separator" },
-    { kind: "item", label: "Close Project", disabled: project === null, run: onclose },
-  ]);
 </script>
 
 <header class="top" class:mac data-tauri-drag-region>

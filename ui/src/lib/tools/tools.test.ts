@@ -9,7 +9,7 @@ import ProjectTool from "./ProjectTool.svelte";
 import ToolArea from "./ToolArea.svelte";
 import ToolWindow from "./ToolWindow.svelte";
 import { uiSettings } from "../settings.svelte";
-import { cleanUp, mountTest, uiSettingsOf, unmountTest, until } from "../../test/helpers";
+import { cleanUp, mountTest, pressAt, uiSettingsOf, unmountTest, until, windowKeys } from "../../test/helpers";
 
 let component: ReturnType<typeof mount> | null = null;
 
@@ -565,6 +565,7 @@ describe("locating files in the project", () => {
     const ws = new Workspace();
     ws.project = { revision: 1, root: "/p", documents: [], current: null, name: "p", has_settings: true };
     component = mountTest(ProjectTool, { target: document.body, props: { ws, layout: new ToolLayout() } });
+    windowKeys(ws);
     return ws;
   }
 
@@ -588,7 +589,7 @@ describe("locating files in the project", () => {
     const ws = mockProject();
     await until(() => row("README.md") !== undefined);
     const tool = document.querySelector<HTMLElement>('[data-tool="project"]');
-    tool?.dispatchEvent(new KeyboardEvent("keydown", { key: "f", code: "KeyF", ctrlKey: true, bubbles: true }));
+    pressAt(tool, { key: "f", code: "KeyF", ctrlKey: true, bubbles: true });
     const field = await (async () => {
       await until(() => tool?.querySelector("input") !== null);
       return tool?.querySelector<HTMLInputElement>("input");

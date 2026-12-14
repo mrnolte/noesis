@@ -40,8 +40,7 @@
 
   async function copy() {
     if (!report) return;
-    await navigator.clipboard.writeText(markdown(report));
-    copied = true;
+    copied = await ws.copyText(markdown(report));
   }
 
   onMount(() => {

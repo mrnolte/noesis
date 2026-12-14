@@ -10,7 +10,6 @@
   import Dialog from "./lib/shell/Dialog.svelte";
   import EditorArea from "./lib/shell/EditorArea.svelte";
   import { FileDrops } from "./lib/shell/filedrops.svelte";
-  import { mainMenu, type MenuActions } from "./lib/shell/menu";
   import OpenQuestion from "./lib/shell/OpenQuestion.svelte";
   import { Opening } from "./lib/shell/opening.svelte";
   import OpeningArea from "./lib/shell/OpeningArea.svelte";
@@ -22,15 +21,18 @@
   import { targetOf } from "./lib/shell/transfer";
   import ViewHost from "./lib/shell/ViewHost.svelte";
   import { Workspace } from "./lib/shell/workspace.svelte";
-  import { changeUiSetting, uiSettings } from "./lib/settings.svelte";
+  import { uiSettings } from "./lib/settings.svelte";
   import { ToolLayout, TOOLS, type ToolId } from "./lib/tools/layout.svelte";
   import ToolArea from "./lib/tools/ToolArea.svelte";
   import ToolView from "./lib/tools/ToolView.svelte";
   import ToolWindow from "./lib/tools/ToolWindow.svelte";
-  import { scopeMenu } from "./lib/shell/scope";
   import { applyChange, targetOfTab, windowsToSync } from "./lib/tools/windowed.svelte";
   import Skeleton from "./lib/view/Skeleton.svelte";
-  import { shortcutLetter } from "./lib/shell/keys";
+  import type { ProjectWindow } from "./lib/actions/context";
+  import { app } from "./lib/actions/platform.svelte";
+  import { entries } from "./lib/actions/menus";
+  import { mainMenu, PROJECT_SWITCHER, windowContext } from "./lib/actions/registry";
+  import ShortcutsDialog from "./lib/actions/ShortcutsDialog.svelte";
 
   const ws = new Workspace();
   /** Where the tool windows are; kept for the session and saved with the UI state. */
@@ -46,8 +48,10 @@
   let path: string | null = $state(null);
   let bench = $state(false);
   let auto = $state(false);
-  /** The version for „About“, while it shows. */
-  let about: string | null = $state(null);
+  /** Whether „About“ shows. */
+  let about = $state(false);
+  /** Whether „Keyboard Shortcuts“ shows. */
+  let shortcuts = $state(false);
   let recent: RecentProject[] = $state([]);
   /** Whether a change of the recent projects was heard: newer than the answer to the first question. */
   let recentHeard = false;
@@ -100,7 +104,6 @@
 
   const active = $derived(ws.tab(ws.active));
   const activeDoc = $derived(active?.target.type === "ontology" ? active.target.doc : null);
-  const activeFile = $derived(active?.target.type === "file" ? active.target.path : null);
   const project = $derived(ws.project?.root ?? ws.openingPath ?? path);
   /** The entry of the recent projects that is this window's project. */
   let current: string | null = $state(null);
@@ -120,79 +123,25 @@
   });
   const format = $derived(activeDoc === null ? null : ws.infos().find((d) => d.id === activeDoc)?.format || null);
 
-  const actions: MenuActions = {
-    open: () => void opening.choose(),
-    openRecent: (p) => void opening.pick(p, recent.find((r) => r.path === p)?.name),
-    forgetRecent: (p) => void commands.forgetRecent(p),
-    closeProject: () => void opening.closeProject(),
-    renameProject: () => ws.dialog.replace({ type: "renameProject" }),
-    save: () => {
-      if (activeDoc !== null) void ws.saving.save([activeDoc]);
-      else if (activeFile !== null) void ws.texts.save(activeFile);
+  const own: ProjectWindow = {
+    layout,
+    opening,
+    get recent() {
+      return recent;
     },
-    saveAll: () => void ws.saving.saveAll(),
-    exit: () => void commands.exit(),
-    undo: () => void ws.step("undo"),
-    redo: () => void ws.step("redo"),
-    setTheme: (t) => void changeUiSetting({ theme: t }).catch((err) => ws.report(err)),
-    nextProblem: () => void ws.stepProblem(true),
-    previousProblem: () => void ws.stepProblem(false),
-    nextTab: () => ws.cycleTab(1),
-    previousTab: () => ws.cycleTab(-1),
-    reopenClosedTab: () => ws.reopenClosed(),
-    maximizeEditor: () => layout.toggleMaximized(),
-    openPreviewTab: () => ws.openPreview(),
-    toggleFocusMode: () => ws.toggleFocus(),
-    toggleTool: (id) => toggleTool(id as ToolId),
-    hideAllTools: () => layout.hideAll(),
-    // Tabs, groups and editor windows stay.
-    restoreDefaultLayout: () => {
-      layout.restoreDefault();
-      if (ws.focusMode) ws.toggleFocus();
+    get current() {
+      return current;
     },
-    setWideTables: (mode) => void changeUiSetting({ wideTables: mode }).catch((err) => ws.report(err)),
-    setCompactEmptySections: (on) => void changeUiSetting({ compactEmptySections: on }).catch((err) => ws.report(err)),
-    setMarkDeclared: (on) => void changeUiSetting({ markDeclared: on }).catch((err) => ws.report(err)),
-    about: () => void commands.appInfo().then((info) => (about = info.version)),
-    dataViewBench: () => (bench = true),
-    newEntity: () => ws.requestNewEntity({ type: "any", kind: ws.lastKind }),
-    moveAxioms: () => ws.requestMove(movableNow()),
+    toggleTool,
+    show: (dialog) => {
+      if (dialog === "about") about = true;
+      else if (dialog === "bench") bench = true;
+      else shortcuts = true;
+    },
   };
-
-  /** The rows of axioms the active view would move. */
-  function movableNow() {
-    const id = ws.active;
-    return id === null ? [] : (ws.movable.get(id)?.() ?? []);
-  }
-  const menus = $derived(
-    mainMenu({
-      hasProject: ws.project !== null,
-      hasSettings: ws.project?.has_settings ?? false,
-      activeDoc,
-      activeFile,
-      undo: ws.undoState?.undo ?? null,
-      redo: ws.undoState?.redo ?? null,
-      theme,
-      recent,
-      current,
-      tools: TOOLS.map((t) => ({ ...t, visible: layout.tools[t.id].visible })),
-      movable: movableNow().length,
-      reopenable: ws.reopenable,
-      maximized: layout.maximized,
-      focusMode: ws.focusMode,
-      wideTables: ws.wideTables,
-      compactEmptySections: ws.compactEmptySections,
-      markDeclared: ws.markDeclared,
-      filterEntries: scopeMenu(
-        "Taxonomies and Axioms of All Views",
-        ws.taxonomyScope,
-        (next) => ws.setAllScopes(next),
-        () => ws.chooseOntologies("Show Entities and Axioms of", () => ws.taxonomyScope, (next) => ws.setAllScopes(next)),
-        ws.infos().length === 0,
-      ),
-      actions,
-    }),
-  );
+  const context = $derived(windowContext(ws, own));
+  const menus = $derived(mainMenu(context));
+  const switcher = $derived(entries(PROJECT_SWITCHER, context));
 
   /** Alt+n, the menu: a tool window in a window of its own comes to the front; any other shows, gets the focus
    *  or hides (ToolArea). */
@@ -235,28 +184,6 @@
     const target = targetOfTab(ws.tab(ws.active));
     if (layout.windowed().length > 0) void commands.setActiveTarget(target);
   });
-
-  /** The keys of the project window besides those of the views; `true` if it handled the event. */
-  function onkeydown(event: KeyboardEvent): boolean {
-    const mod = event.ctrlKey || event.metaKey;
-    // By code, not key: Ctrl+Alt is AltGr on many layouts, where E gives „€“.
-    const tool = event.altKey && !mod && !event.shiftKey ? TOOLS.find((t) => t.shortcut === `Alt+${event.code.replace("Digit", "")}`) : undefined;
-    if (tool && ws.project !== null) {
-      // Alt+1 Entities, Alt+2 Project.
-      event.preventDefault();
-      toggleTool(tool.id);
-    } else if (event.ctrlKey && event.shiftKey && event.key === "F12" && ws.project !== null) {
-      // Maximize Editor / Restore Layout.
-      event.preventDefault();
-      layout.toggleMaximized();
-    } else if (mod && !event.altKey && !event.shiftKey && shortcutLetter(event) === "o") {
-      event.preventDefault();
-      void opening.choose();
-    } else {
-      return false;
-    }
-    return true;
-  }
 
   async function loadRecent() {
     try {
@@ -349,9 +276,9 @@
   });
 </script>
 
-<ViewHost {ws} {drops} keys={onkeydown} onmore={() => layout.show("notifications")}>
+<ViewHost {ws} {drops} projectWindow={own} onmore={() => layout.show("notifications")}>
   <div class="win">
-    <TitleBar {menus} {project} {current} name={ws.project?.name ?? null} {recent} onopen={actions.open} onrecent={actions.openRecent} onforget={actions.forgetRecent} onclose={actions.closeProject} />
+    <TitleBar {menus} {switcher} {project} name={ws.project?.name ?? null} />
     {#if ws.project === null && ws.opening && (ws.openingPath ?? path) !== null}
       <!-- The final structure at once: tool windows and editor with quiet skeletons until the project is there;
            also when it replaces the project of this window. -->
@@ -389,12 +316,13 @@
 </ViewHost>
 {#if bench}<DataViewBench {ws} {auto} onclose={() => (bench = false)} />{/if}
 <OpenQuestion {opening} />
-{#if about !== null}
-  <Dialog title="About Noesis" onclose={() => (about = null)}>
-    <p>Noesis {about}</p>
+{#if shortcuts}<ShortcutsDialog onclose={() => (shortcuts = false)} />{/if}
+{#if about}
+  <Dialog title="About Noesis" onclose={() => (about = false)}>
+    <p>Noesis{app.info.version ? ` ${app.info.version}` : ""}</p>
     <p class="hint">A desktop IDE for OWL 2 ontologies. GPL-3.0-or-later.</p>
     {#snippet footer()}
-      <button type="button" class="btn pri" onclick={() => (about = null)}>OK</button>
+      <button type="button" class="btn pri" onclick={() => (about = false)}>OK</button>
     {/snippet}
   </Dialog>
 {/if}

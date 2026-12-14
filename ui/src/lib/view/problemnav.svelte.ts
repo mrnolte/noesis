@@ -165,8 +165,10 @@ export class ProblemNav {
       this.popups.pin(marked[0], ids, null);
       return;
     }
-    void call(commands.diagnosticsById([ids[0]])).then((found) => {
-      if (found[0]) void runFix(s.ws, found[0], 0);
-    });
+    void call(commands.diagnosticsById([ids[0]]))
+      .then((found) => {
+        if (found[0]) void runFix(s.ws, found[0], 0);
+      })
+      .catch((err) => s.ws.report(err));
   };
 }

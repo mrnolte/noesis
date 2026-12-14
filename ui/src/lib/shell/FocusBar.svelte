@@ -1,32 +1,16 @@
 <!-- Focus-mode navigation and view controls float above the editor content. -->
 <script lang="ts">
   import { icons } from "../icons";
-  import { changeUiSetting } from "../settings.svelte";
+  import { entries as menuEntries } from "../actions/menus";
+  import { FOCUS_MENU, barContext } from "../actions/tab";
   import Popup from "./Popup.svelte";
-  import { focusMenu } from "./tabbar";
   import ViewToggle from "./ViewToggle.svelte";
   import type { Workspace } from "./workspace.svelte";
 
   let { ws }: { ws: Workspace } = $props();
 
   const tab = $derived(ws.focusTab);
-  const entries = $derived(
-    focusMenu({
-      shows: tab === null ? null : tab.target.type,
-      maximized: ws.shell?.maximized() ?? null,
-      wideTables: ws.wideTables,
-      actions: {
-        copyIri: () => {
-          if (tab) void ws.copyIri(tab.id);
-        },
-        copyPath: () => {
-          if (tab) void ws.copyPath(tab.id);
-        },
-        maximize: () => ws.shell?.toggleMaximized(),
-        setWideTables: (mode) => void changeUiSetting({ wideTables: mode }).catch((err) => ws.report(err)),
-      },
-    }),
-  );
+  const entries = $derived(menuEntries(FOCUS_MENU, barContext(ws, tab ?? undefined)));
 </script>
 
 {#if (tab && tab.target.type !== "file") || entries.length > 0 || ws.focusBack.length > 0 || ws.focusForward.length > 0}

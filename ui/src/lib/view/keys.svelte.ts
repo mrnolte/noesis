@@ -30,8 +30,6 @@ export interface KeyActions {
   openMenu(element: HTMLElement | null, point: { x: number; y: number } | null): void;
   /** Moves the row `key` one step in the text. */
   moveRow(key: string, step: -1 | 1): void;
-  /** The problems of the row in focus (Alt+Enter). */
-  problemsHere(first: boolean): void;
   /** Opens or shuts the section or group `id`. */
   toggleFold(id: string): void;
 }
@@ -196,11 +194,7 @@ export class ViewKeys {
           break;
         }
       }
-    } else if (event.key === "Enter" && event.altKey && index >= 0) {
-      // The problems of the row: Alt+Enter shows them with their fixes, Alt+Shift+Enter applies the first fix.
-      event.preventDefault();
-      this.act.problemsHere(event.shiftKey);
-    } else if (event.key === "Enter" && index >= 0) {
+    } else if (event.key === "Enter" && !event.altKey && index >= 0) {
       const item = items[index];
       if (item.type === "section" && item.foldable) this.act.toggleFold(item.id);
       else if (item.type === "group" && item.foldable) this.act.toggleFold(item.group.id);

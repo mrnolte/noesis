@@ -27,7 +27,6 @@ function keysAt(focus: (items: ReturnType<typeof flatten>) => string) {
     run: async (label) => (done.push(`run ${label}`), true),
     openMenu: () => done.push("menu"),
     moveRow: (key, step) => done.push(`move ${key} ${step}`),
-    problemsHere: (first) => done.push(`problems ${first}`),
     toggleFold: (id) => done.push(`fold ${id}`),
   };
   const press = (key: string, more: KeyboardEventInit = {}) => new ViewKeys(state, act).onkeydown(new KeyboardEvent("keydown", { key, ...more }));
@@ -35,14 +34,15 @@ function keysAt(focus: (items: ReturnType<typeof flatten>) => string) {
 }
 
 describe("keys of a view", () => {
-  it("alt_arrows_move_the_row_enter_edits_it_alt_enter_shows_its_problems", () => {
+  it("alt_arrows_move_the_row_enter_edits_it_alt_enter_is_left_to_the_window", () => {
     const { done, press, current } = keysAt((items) => items.find(prefixSelectable)?.key ?? "");
     press("ArrowDown", { altKey: true });
     press("Enter");
+    // Show Quick Fixes is a key of the window, which acts on the row in focus.
     press("Enter", { altKey: true });
     press("Enter", { altKey: true, shiftKey: true });
     press("F10", { shiftKey: true });
-    expect(done).toEqual([`move ${current.focus} 1`, "act edit", "problems false", "problems true", "menu"]);
+    expect(done).toEqual([`move ${current.focus} 1`, "act edit", "menu"]);
   });
 
   it("enter_on_a_foldable_title_folds_it", () => {

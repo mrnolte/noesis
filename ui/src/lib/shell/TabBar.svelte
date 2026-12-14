@@ -5,10 +5,9 @@
 -->
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { commands } from "../api/bindings";
-  import { call } from "../api/core";
   import { icons } from "../icons";
-  import { changeUiSetting } from "../settings.svelte";
+  import { entries } from "../actions/menus";
+  import { TAB_MENU, barContext } from "../actions/tab";
   import { overlayScroll } from "../scroll/overlay";
   import { wheelPixels } from "../scroll/wheel";
   import type { Group } from "./groups.svelte";
@@ -25,7 +24,6 @@
     revealScroll,
     SHADE,
     TAB_GAP,
-    tabMenu,
     type BarTab,
   } from "./tabbar";
   import type { MenuEntry } from "./menu";
@@ -241,49 +239,7 @@
 
   /** The tab menu for tab `id`: the ⋮ menu for the active tab, the context menu for the clicked one. */
   function menuFor(id: string) {
-    const tab = ws.tab(id);
-    const opposite = ws.editors.opposite(group.id);
-    return tabMenu({
-      tab: id,
-      tabs: barTabs(),
-      reopenable: ws.reopenable,
-      preview: tab?.preview ?? false,
-      twoGroups: opposite !== null,
-      ontology: tab?.target.type === "ontology",
-      file: tab?.target.type === "file",
-      entity: tab?.target.type === "entity",
-      projectWindow: ws.shell !== null,
-      maximized: ws.shell?.maximized() ?? null,
-      wideTables: ws.wideTables,
-      actions: {
-        close: (ids) => ws.closeTabs(ids),
-        reopen: () => ws.reopenClosed(),
-        pin: (on) => ws.editors.pin(id, on),
-        split: (side) => ws.duplicateSplit(id, side),
-        moveToOpposite: () => {
-          const to = ws.editors.opposite(group.id);
-          if (to === null) return;
-          ws.dropTabHere(id, { type: "move", group: to, index: Number.MAX_SAFE_INTEGER });
-        },
-        moveToNewWindow: () => {
-          const moved = ws.tab(id);
-          if (!moved) return;
-          void ws.transfer(moved, (sent) => call(commands.openEditorWindow([sent], null)));
-        },
-        copyIri: () => void ws.copyIri(id),
-        copyPath: () => void ws.copyPath(id),
-        selectInProject: () => {
-          if (tab?.target.type === "ontology") ws.shell?.selectInProject(tab.target.doc);
-        },
-        selectInEntities: () => {
-          if (tab?.target.type === "entity") ws.shell?.selectInEntities(tab.target.iri);
-        },
-        maximize: () => ws.shell?.toggleMaximized(),
-        openPreview: () => ws.openPreview(),
-        keepOpen: () => ws.keepOpen(id),
-        setWideTables: (mode) => void changeUiSetting({ wideTables: mode }).catch((err) => ws.report(err)),
-      },
-    });
+    return entries(TAB_MENU, { ...barContext(ws, ws.tab(id)), tabs: barTabs(), group: group.id });
   }
 
   const listed = (ids: string[]) =>

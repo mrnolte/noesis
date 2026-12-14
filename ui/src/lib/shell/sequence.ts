@@ -84,7 +84,7 @@ export async function projectSequence({ ws, layout, theme }: SequenceContext) {
   const rename = ws.dialog.replace({ type: "renameProject" });
   await shoot("rename-project");
   ws.dialog.close(rename);
-  dragTo('[aria-label="Project (Alt+2)"]', window.innerWidth - 120, 160);
+  dragTo('[aria-label^="Project ("]', window.innerWidth - 120, 160);
   await shoot("drag-tool");
   escape();
   // The tab bar: more tabs than fit, the list of the hidden ones, the gap while a tab is dragged

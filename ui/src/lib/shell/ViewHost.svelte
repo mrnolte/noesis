@@ -18,14 +18,14 @@
   import MissingDeclarationsDialog from "./MissingDeclarations.svelte";
   import ActionDialog from "./ActionDialog.svelte";
   import SaveDialogs from "./SaveDialogs.svelte";
-  import { modalOpen } from "./modal";
-  import { viewKeys } from "./viewkeys";
+  import type { ProjectWindow } from "../actions/context";
+  import { windowKeydown } from "../actions/registry";
   import type { Workspace } from "./workspace.svelte";
 
   let {
     ws,
     drops = null,
-    keys,
+    projectWindow = null,
     tabs = true,
     onmore,
     children,
@@ -33,8 +33,8 @@
     ws: Workspace;
     /** Files from the Explorer, where the window takes them. */
     drops?: FileDrops | null;
-    /** The window's own keys, before those of the views; `true` if it handled the event. */
-    keys?: (event: KeyboardEvent) => boolean;
+    /** The project window's own: its tool windows, its project and its dialogs. */
+    projectWindow?: ProjectWindow | null;
     /** Whether the window has tabs of its own; a tool window only mirrors those of its project window. */
     tabs?: boolean;
     /** „More“ of a message: the Notifications tool window, where the window has it. */
@@ -61,12 +61,7 @@
 
   onMount(() => hover.attach(document));
 
-  function onkeydown(event: KeyboardEvent) {
-    // A modal dialog has the keys.
-    if (modalOpen()) return;
-    if (keys?.(event)) return;
-    viewKeys(ws, event, { tabs });
-  }
+  const onkeydown = (event: KeyboardEvent) => windowKeydown(event, ws, tabs, projectWindow);
 </script>
 
 <svelte:window {onkeydown} />

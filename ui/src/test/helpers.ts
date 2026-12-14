@@ -3,14 +3,57 @@
 import { emit } from "@tauri-apps/api/event";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { type Component, type ComponentType, mount, type MountOptions, type SvelteComponent, tick, unmount } from "svelte";
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
+import type { ProjectWindow } from "../lib/actions/context";
+import { windowKeydown } from "../lib/actions/registry";
 import type { CoreEventKind, UiSettingsDto } from "../lib/api/bindings";
 import { uiSettings } from "../lib/settings.svelte";
+import type { Workspace } from "../lib/shell/workspace.svelte";
 
 type Mounted = Record<string, unknown>;
 
 /** Components mounted by `mountTest` and not yet unmounted. */
 const mounted = new Set<Mounted>();
+/** What `windowKeys` installed, to remove after the test. */
+const listeners: (() => void)[] = [];
+
+/** The keys of the window of `ws`, as a window with views runs them, for a test that mounts a part of it only: until
+ *  `cleanUp`. */
+export function windowKeys(ws: Workspace, projectWindow: ProjectWindow | null = null): void {
+  const listener = (event: KeyboardEvent) => windowKeydown(event, ws, true, projectWindow);
+  window.addEventListener("keydown", listener);
+  listeners.push(() => window.removeEventListener("keydown", listener));
+}
+
+/** The tool windows of a project window around a workspace, with Maximize Editor in state `maximized`: what
+ *  `Workspace.shell` is in a project window. */
+export function projectShell(maximized = false): NonNullable<Workspace["shell"]> {
+  return { maximized: () => maximized, toggleMaximized: vi.fn(), selectInProject: vi.fn(), selectFileInProject: vi.fn(), selectInEntities: vi.fn() };
+}
+
+/** A clipboard for the test, until `cleanUp`: it takes text, or with `refused` refuses it. Returns what it took. */
+export function stubClipboard(refused?: Error): string[] {
+  const copied: string[] = [];
+  const before = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  const writeText = async (text: string) => {
+    if (refused) throw refused;
+    copied.push(text);
+  };
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  listeners.push(() => {
+    if (before) Object.defineProperty(navigator, "clipboard", before);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  });
+  return copied;
+}
+
+/** Presses a key at `element` as a user does: the focus comes in first, then the key. */
+export function pressAt(element: Element | null, init: KeyboardEventInit): KeyboardEvent {
+  const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+  element?.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+  element?.dispatchEvent(event);
+  return event;
+}
 
 /**
  * `mount`, remembered so that `cleanUp` unmounts the component after the test. The signature is that of `mount`, so
@@ -39,6 +82,7 @@ export async function unmountTest(component: Mounted): Promise<void> {
 export async function cleanUp({ afterUnmount }: { afterUnmount?: () => void } = {}): Promise<void> {
   for (const component of [...mounted]) await unmount(component);
   mounted.clear();
+  for (const remove of listeners.splice(0)) remove();
   afterUnmount?.();
   await new Promise((resolve) => setTimeout(resolve, 10));
   clearMocks();

@@ -176,14 +176,6 @@ export function tabTarget(ref: HoverTarget): TabTarget | null {
   return null;
 }
 
-async function copyText(ws: Workspace, text: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch (err) {
-    ws.report(err);
-  }
-}
-
 /** Does what the menu entry `action` says. */
 export function runMenu(action: MenuAction, h: MenuHost) {
   const { ws } = h;
@@ -225,15 +217,12 @@ export function runMenu(action: MenuAction, h: MenuHost) {
       h.moveRow(action.key, action.step);
       break;
     case "copy":
-      void copyText(ws, action.text);
+      void ws.copyText(action.text);
       break;
     case "copyIri": {
       const ref = action.target;
-      if (ref.type === "entity") void copyText(ws, ref.iri);
-      else if (ref.type === "doc")
-        void call(commands.viewDocument(ref.doc))
-          .then((doc) => (doc.ontology_iri === null ? ws.notify({ kind: "info", text: "No Ontology IRI" }) : copyText(ws, doc.ontology_iri)))
-          .catch((err) => ws.report(err));
+      if (ref.type === "entity") void ws.copyText(ref.iri);
+      else if (ref.type === "doc") void ws.copyOntologyIri(ref.doc);
       break;
     }
     case "open":

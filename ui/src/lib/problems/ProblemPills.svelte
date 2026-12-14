@@ -8,6 +8,8 @@
   import { commands, type Diagnostic, type Severity } from "../api/bindings";
   import { call } from "../api/core";
   import { Requests } from "../async/requests";
+  import { actionTip } from "../actions/menus";
+  import { nextProblem, previousProblem } from "../actions/view";
   import { icons } from "../icons";
   import Message from "./Message.svelte";
   import type { TabProblems } from "./problems.svelte";
@@ -113,8 +115,8 @@
   {/if}
   {#if problems.checking}<span class="busy" role="status" aria-label="Still Checking" title="Still Checking the Project…"></span>{/if}
   {#if counts.length > 0 || !problems.pending}
-    <button type="button" class="ib sm" disabled={!anywhere} title="Previous Problem (Shift+F2)" aria-label="Previous Problem" onclick={() => onstep(false)}>{@html icons.caretUp}</button>
-    <button type="button" class="ib sm" disabled={!anywhere} title="Next Problem (F2)" aria-label="Next Problem" onclick={() => onstep(true)}>{@html icons.caretDown}</button>
+    <button type="button" class="ib sm" disabled={!anywhere} title={actionTip(previousProblem)} aria-label="Previous Problem" onclick={() => onstep(false)}>{@html icons.caretUp}</button>
+    <button type="button" class="ib sm" disabled={!anywhere} title={actionTip(nextProblem)} aria-label="Next Problem" onclick={() => onstep(true)}>{@html icons.caretDown}</button>
   {/if}
 </span>
 {/if}

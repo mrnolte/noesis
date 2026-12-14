@@ -1,6 +1,8 @@
 // Tool visibility, slot order and geometry. Components render this state; persistence stores it.
 
 import type { EntityKindDto } from "../api/bindings";
+import { keyText } from "../actions/action";
+import { app } from "../actions/platform.svelte";
 import { KINDS } from "../kinds";
 
 /** Tool IDs shared by layout, persistence, stripes and native tool windows. */
@@ -62,7 +64,7 @@ export const TOOLS: ToolInfo[] = [
 
 /** The title of a tool window with its shortcut, for tooltips. */
 function toolTitle(tool: ToolInfo): string {
-  return tool.shortcut ? `${tool.title} (${tool.shortcut})` : tool.title;
+  return tool.shortcut ? `${tool.title} (${keyText(tool.shortcut, app.info.platform)})` : tool.title;
 }
 
 export const SLOTS: [Slot, string][] = [
