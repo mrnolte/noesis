@@ -11,6 +11,7 @@ import * as file from "./file";
 import * as help from "./help";
 import { dispatch } from "./keymap";
 import { type LayoutItem, type MenuLayout, entries, layoutActions } from "./menus";
+import * as problem from "./problem";
 import * as row from "./row";
 import * as tab from "./tab";
 import { type ShowsContext, tabContext } from "./tab";
@@ -200,6 +201,7 @@ export const ALL_ACTIONS: readonly AnyAction[] = [
     ...layoutActions(tree.FILE_MENU),
     ...layoutActions(tree.NEW_FILE_MENU),
     ...layoutActions(tree.TOOL_MENU),
+    ...layoutActions(problem.PROBLEM_MENU),
   ]),
 ] as AnyAction[];
 

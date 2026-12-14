@@ -4,7 +4,9 @@
   Retargeting keeps the old text until the new source arrives.
 -->
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
+  import type { Place } from "../actions/context";
+  import { enterPlace, leavePlace } from "../actions/place.svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import { Annotation, Compartment, EditorState, RangeSetBuilder, type Extension } from "@codemirror/state";
   import {
     Decoration,
@@ -30,7 +32,8 @@
   import { setUntaken, untaken, untakenRanges } from "./untaken";
   import "./highlight.css";
   import { popupContext } from "../popup/side.svelte";
-  import { plain, problemMenu, runFix } from "../problems/quickfix";
+  import { problemMenu } from "../actions/problem";
+  import { fixesAt, plain } from "../problems/quickfix";
   import ContextMenu, { menuAt, type OpenMenu } from "../shell/ContextMenu.svelte";
   import Skeleton from "../view/Skeleton.svelte";
 
@@ -103,24 +106,16 @@
     });
   }
 
-  /** Alt+Enter at the caret: the popup of its problems with their fixes, pinned; Alt+Shift+Enter: the first fix of the
-   *  first problem; without one a note (as in the view). */
-  function problemsHere(first: boolean): boolean {
-    const marked = markedAtCaret();
-    const ids = [...new Set(marked.flatMap((m) => m.dataset.problems?.split(" ") ?? []))];
-    if (ids.length === 0) {
-      ws.notify({ kind: "info", text: "No Problems Here" });
-      return true;
-    }
-    if (!first) {
-      popups.pin(marked[0], ids, null);
-      return true;
-    }
-    void call(commands.diagnosticsById([ids[0]])).then((found) => {
-      if (found[0]) void runFix(ws, found[0], 0);
-    });
-    return true;
+  /** Alt+Enter at the caret: its problems with their fixes; Alt+Shift+Enter: the first fix. The editor keeps these
+   *  keys as its own, since keys in a text field stay with it; Edit › Show Quick Fixes reaches the same through the
+   *  place. */
+  function problemsHere(first: boolean): void {
+    fixesAt(ws, markedAtCaret(), first, (element, ids) => popups.pin(element, ids, null));
   }
+
+  /** Edit › Show Quick Fixes acts on the problems at the caret while the editor has the focus. */
+  const place: Place = { quickFixes: { enabled: () => true, run: problemsHere } };
+  onDestroy(() => leavePlace(place));
 
   /** The context menu on a marked range: the fixes and the rest of the problems' menu. */
   let menu: OpenMenu | null = $state(null);
@@ -171,8 +166,8 @@
         { key: "Mod-z", run: () => (void ws.step("undo"), true) },
         { key: "Mod-y", run: () => (void ws.step("redo"), true) },
         { key: "Mod-Shift-z", run: () => (void ws.step("redo"), true) },
-        { key: "Alt-Enter", run: () => problemsHere(false) },
-        { key: "Alt-Shift-Enter", run: () => problemsHere(true) },
+        { key: "Alt-Enter", run: () => (problemsHere(false), true) },
+        { key: "Alt-Shift-Enter", run: () => (problemsHere(true), true) },
         ...foldKeymap,
         ...defaultKeymap,
       ]),
@@ -536,7 +531,7 @@
   });
 </script>
 
-<div class="src">
+<div class="src" role="presentation" onfocusin={(e) => enterPlace(place, e.currentTarget)}>
   {#if reason}
     <div class="src-bar" role="note"><span class="note">{@html icons.lock}</span>{reason}</div>
   {/if}

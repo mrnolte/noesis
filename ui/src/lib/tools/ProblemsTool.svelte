@@ -22,7 +22,9 @@
   import Message from "../problems/Message.svelte";
   import { openLocation } from "../problems/navigate";
   import { alsoAt, placeOf } from "../problems/place";
-  import { plain, problemMenu, runFix } from "../problems/quickfix";
+  import { entries } from "../actions/menus";
+  import { FIXES_MENU, problemMenu } from "../actions/problem";
+  import { runFix } from "../problems/quickfix";
   import ContextMenu, { menuAt, type OpenMenu } from "../shell/ContextMenu.svelte";
   import type { MenuEntry } from "../shell/menu";
   import type { Tab, Workspace } from "../shell/workspace.svelte";
@@ -426,19 +428,34 @@
     if (d) open(d);
   }
 
+  /** The element of the row `key`. */
+  const rowElement = (key: string) => listRoot?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) ?? null;
+
+  /** Edit › Show Quick Fixes (Alt+Enter) on the selected problem, as it is now: its fixes in a menu below it, or with
+   *  `first` the first fix. */
+  const quickFixes = {
+    enabled: () => {
+      const row = problemRows.find((r) => r.key === selected);
+      if (!row) return "No Problem Selected";
+      return row.d.fixes.length > 0 ? true : "No Quick Fixes";
+    },
+    run: (first: boolean) => {
+      const row = problemRows.find((r) => r.key === selected);
+      if (!row) return;
+      void current(row).then((d) => {
+        if (!d) return;
+        if (first) {
+          void runFix(ws, d, 0);
+          return;
+        }
+        const element = rowElement(row.key);
+        const box = element?.getBoundingClientRect();
+        if (element && box) menu = { entries: entries(FIXES_MENU, { ws, d }), ...menuAt({ x: box.left, y: box.bottom }, element), label: "Fixes" };
+      });
+    },
+  };
+
   function onkeydown(event: KeyboardEvent) {
-    const row = problemRows.find((r) => r.key === selected);
-    const rowElement = (key: string) => (event.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`);
-    if (event.key === "Enter" && event.altKey && row) {
-      event.preventDefault();
-      const element = rowElement(row.key);
-      menu = {
-        entries: row.d.fixes.map((fix, i): MenuEntry => ({ kind: "item", label: plain(fix.title), run: () => void runFix(ws, row.d, i) })),
-        ...menuAt({ x: element?.getBoundingClientRect().left ?? 0, y: element?.getBoundingClientRect().bottom ?? 0 }, element ?? (event.currentTarget as HTMLElement)),
-        label: "Fixes",
-      };
-      return;
-    }
     const intent = treeKey(event, keyRows, keyRows.findIndex((r) => r.key === selected));
     if (!intent) return;
     event.preventDefault();
@@ -458,6 +475,7 @@
 </script>
 
 <ToolWindow
+  {quickFixes}
   id="problems"
   title="Problems"
   {layout}

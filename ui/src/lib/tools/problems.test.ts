@@ -17,7 +17,9 @@ afterEach(() => cleanUp({ afterUnmount: () => {
 const place = (file: string, line: number) => ({ file, line, column: 1, range: null, doc: 3, axiom: null, anchor: null, view: null });
 
 function diagnostic(n: number, severity: Diagnostic["severity"] = "Warning"): Diagnostic {
-  return { id: `d${n}`, rule: "r", severity, locations: [place("/p/a.ttl", n)], message: [{ type: "Text", value: `Problem ${n}` }], detail: [], related: [], fixes: [], suppressible: true };
+  // Problem 1 has a quick fix, the others none.
+  const fixes = n === 1 ? [{ title: [{ type: "Text" as const, value: "Fix It" }], kind: { type: "Change" as const, components: 1 } }] : [];
+  return { id: `d${n}`, rule: "r", severity, locations: [place("/p/a.ttl", n)], message: [{ type: "Text", value: `Problem ${n}` }], detail: [], related: [], fixes, suppressible: true };
 }
 
 /** Groups beyond the one of a.ttl: file, document, warnings. */
@@ -252,6 +254,30 @@ describe("keys of the tree", () => {
     await tick();
     press(list, "F10", true);
     await until(() => document.querySelector('.menu-pop[aria-label="Problem"]') !== null);
+  });
+
+  it("alt_enter_on_the_selected_problem_is_show_quick_fixes", async () => {
+    await mountTool(false);
+    await until(() => document.querySelectorAll(".pr > .msg").length === 3);
+    const list = document.querySelector<HTMLElement>('[data-tool="problems"] .tree')!;
+    // Nothing selected: Show Quick Fixes has nothing to act on, and the key stays with the page.
+    expect(pressAt(list, { key: "Enter", altKey: true }).defaultPrevented).toBe(false);
+    // Each problem in turn: one without a fix keeps the key too; the one with its fix shows it.
+    press(list, "Home");
+    let shown = false;
+    for (let i = 0; i < 3 && !shown; i++) {
+      press(list, "ArrowDown");
+      await tick();
+      const selected = document.querySelector('[data-tool="problems"] .sel')?.textContent ?? "";
+      const taken = pressAt(list, { key: "Enter", altKey: true }).defaultPrevented;
+      expect(taken).toBe(selected.includes("Problem 1"));
+      if (taken) {
+        await until(() => document.querySelector('.menu-pop[aria-label="Fixes"]') !== null);
+        expect(document.querySelector('.menu-pop[aria-label="Fixes"]')?.textContent).toContain("Fix It");
+        shown = true;
+      }
+    }
+    expect(shown).toBe(true);
   });
 });
 

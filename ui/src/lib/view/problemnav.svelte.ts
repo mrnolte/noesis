@@ -1,12 +1,11 @@
 // The problems of a view tab: marks along the scroll bar, F2 from one to the next, a place shown with its popup.
 
 import { tick } from "svelte";
-import { commands, type Anchor, type ViewProblem } from "../api/bindings";
-import { call } from "../api/core";
+import type { Anchor, ViewProblem } from "../api/bindings";
 import type { popupContext } from "../popup/side.svelte";
 import { locateInView } from "../problems/locate";
 import { anchorKey as problemKey, nextProblem } from "../problems/navigate";
-import { runFix } from "../problems/quickfix";
+import { fixesAt } from "../problems/quickfix";
 import { stripeMarks } from "../problems/stripe";
 import type { RailMark } from "../scroll/overlay";
 import { everything, filters } from "../shell/scope";
@@ -150,25 +149,11 @@ export class ProblemNav {
     if (problem) await this.show(problem, null);
   };
 
-  /** Alt+Enter: the popup of all problems of the row in focus, pinned; Alt+Shift+Enter (`first`) applies the first fix
-   *  of the first; without one a note. */
+  /** Alt+Enter: the problems of the row in focus with their fixes; Alt+Shift+Enter (`first`) applies the first fix. */
   readonly here = (first: boolean) => {
     const s = this.s;
     const cell = s.list?.element()?.querySelector<HTMLElement>(`[data-focus="${CSS.escape(s.current.focus ?? "")}"]`);
     const marked = [...(cell?.querySelectorAll<HTMLElement>("[data-problems]") ?? [])];
-    const ids = [...new Set(marked.flatMap((m) => m.dataset.problems?.split(" ") ?? []))];
-    if (ids.length === 0) {
-      s.ws.notify({ kind: "info", text: "No Problems Here" });
-      return;
-    }
-    if (!first) {
-      this.popups.pin(marked[0], ids, null);
-      return;
-    }
-    void call(commands.diagnosticsById([ids[0]]))
-      .then((found) => {
-        if (found[0]) void runFix(s.ws, found[0], 0);
-      })
-      .catch((err) => s.ws.report(err));
+    fixesAt(s.ws, marked, first, (element, ids) => this.popups.pin(element, ids, null));
   };
 }

@@ -2,7 +2,8 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Diagnostic, QuickFix, QuickFixPreview } from "../api/bindings";
 import { Workspace } from "../shell/workspace.svelte";
-import { disableRule, problemMenu, runFix } from "./quickfix";
+import { problemMenu } from "../actions/problem";
+import { disableRule, fixesAt, runFix } from "./quickfix";
 import ViewHost from "../shell/ViewHost.svelte";
 import { ProjectSession } from "../shell/session.svelte";
 import { createRawSnippet, flushSync } from "svelte";
@@ -214,10 +215,40 @@ describe("quick fixes", () => {
   it("problem_menu_hides_settings_actions_for_a_single_file", () => {
     setup(() => undefined);
     const d = diagnostic({ title: title("Remove Import"), kind: { type: "Change", components: 1 } });
-    const labels = () => problemMenu(ws!, [d]).flatMap((e) => (e.kind === "item" ? [e.label] : []));
+    const shown = (list: ReturnType<typeof problemMenu>) => list.map((e) => (e.kind === "separator" ? "—" : e.kind === "heading" ? `# ${e.label}` : e.label));
     ws!.project = { revision: 4, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
-    expect(labels()).toEqual(["Remove Import", "Suppress Here", "Suppress in File", "Disable Rule r", "Copy Message"]);
+    expect(shown(problemMenu(ws!, [d]))).toEqual(["Remove Import", "—", "Suppress Here", "Suppress in File", "Disable Rule r", "—", "Copy Message"]);
+    // Several problems: each under a heading of its message.
+    expect(shown(problemMenu(ws!, [d, { ...d, id: "d2", fixes: [], suppressible: false }])).filter((l) => l.startsWith("#") || l === "Suppress Here")).toEqual([
+      expect.stringMatching(/^# /),
+      "Suppress Here",
+      expect.stringMatching(/^# /),
+      "Suppress Here",
+    ]);
+    const off = problemMenu(ws!, [{ ...d, suppressible: false }]).find((e) => e.kind === "item" && e.label === "Suppress Here");
+    expect(off).toMatchObject({ disabled: true, title: "Can Only Be Suppressed in the Whole File" });
     ws!.project = { revision: 4, root: "/p/a.ttl", documents: [], current: 3, name: "a.ttl", has_settings: false };
-    expect(labels()).toEqual(["Remove Import", "Copy Message"]);
+    expect(shown(problemMenu(ws!, [d]))).toEqual(["Remove Import", "—", "Copy Message"]);
   });
-});
+
+  it("fixes_at_marks_show_them_apply_the_first_or_say_why_not", async () => {
+    setup((cmd) => {
+      if (cmd === "diagnostics_by_id") throw new Error("Problem Gone");
+      return undefined;
+    });
+    const mark = (ids: string) => {
+      const span = document.createElement("span");
+      span.dataset.problems = ids;
+      return span;
+    };
+    const pinned: string[][] = [];
+    // No mark, or one without ids: a note.
+    fixesAt(ws!, [mark("")], false, (_, ids) => pinned.push(ids));
+    expect(ws!.notice?.text).toBe("No Problems Here");
+    // Their problems pinned, each once.
+    fixesAt(ws!, [mark("d1 d2"), mark("d2")], false, (_, ids) => pinned.push(ids));
+    expect(pinned).toEqual([["d1", "d2"]]);
+    // The first fix: a failing lookup is reported.
+    fixesAt(ws!, [mark("d1")], true, () => {});
+    await until(() => ws!.error === "Problem Gone");
+  });});

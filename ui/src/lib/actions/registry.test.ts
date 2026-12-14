@@ -306,7 +306,7 @@ describe("one register for every place", () => {
 
   it("every_action_is_in_the_register", async () => {
     // Each action of each area, as its module exports it.
-    const modules = await Promise.all([import("./edit"), import("./file"), import("./help"), import("./row"), import("./tab"), import("./tree"), import("./view")]);
+    const modules = await Promise.all([import("./edit"), import("./file"), import("./help"), import("./problem"), import("./row"), import("./tab"), import("./tree"), import("./view")]);
     const exported = modules.flatMap((m) => Object.values(m)).flatMap((v) => (Array.isArray(v) ? v : [v]));
     const actions = exported.filter((v): v is AnyAction => typeof v === "object" && v !== null && "id" in v && "group" in v);
     const missing = actions.filter((a) => !ALL_ACTIONS.includes(a)).map((a) => a.id);
