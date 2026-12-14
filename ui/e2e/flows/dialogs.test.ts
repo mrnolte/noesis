@@ -19,7 +19,7 @@ afterAll(async () => {
 test("flow_new_entity", async () => {
   const b = app.browser;
   await switchTo(b, "main");
-  await mainMenu(b, "File", "New Entity…");
+  await mainMenu(b, "File", "New", "Entity…");
   await (await byLabel(b, "Name")).click();
   await type(b, "Flow Test Class");
   await (await dialogButton(b, "Create")).click();

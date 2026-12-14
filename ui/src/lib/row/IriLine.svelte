@@ -1,5 +1,7 @@
 <!-- Editable IRI with copy and optional pin controls. The flat variant is the floating, truncated header; imported entities retain their provenance tag. -->
 <script lang="ts">
+  import { onDestroy } from "svelte";
+  import { CopiedMark } from "./copied.svelte";
   import LockMark from "./LockMark.svelte";
   import type { FieldError } from "../api/bindings";
   import { icons } from "../icons";
@@ -37,19 +39,13 @@
     mark?: Mark | null;
   } = $props();
 
-  let copied = $state(false);
+  const copied = new CopiedMark();
+  onDestroy(() => copied.stop());
   /** One button is 22 px, 1 px between them. */
   const toolsWidth = $derived((value ? 23 : 0) + (pinned !== null ? 23 : 0));
 
-  async function copy() {
-    if (!value) return;
-    try {
-      await navigator.clipboard.writeText(value);
-      copied = true;
-      setTimeout(() => (copied = false), 1200);
-    } catch {
-      copied = false;
-    }
+  function copy() {
+    if (value) void copied.copy(value);
   }
 </script>
 
@@ -71,7 +67,7 @@
     {/snippet}
     {#snippet tools()}
       {#if value}
-        <button type="button" class="ib sm" title={copied ? "Copied" : `Copy ${label}`} aria-label="Copy {label}" onclick={copy}>{@html icons.copy}</button>
+        <button type="button" class="ib sm" title={copied.shown ? "Copied" : `Copy ${label}`} aria-label="Copy {label}" onclick={copy}>{@html copied.shown ? icons.check : icons.copy}</button>
       {/if}
       {#if pinned !== null}
         <button

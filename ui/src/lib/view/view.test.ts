@@ -7,7 +7,7 @@ import { entity, expr, machineView, mfgView, patchOf, row, shownAt, withIds } fr
 import { Workspace } from "../shell/workspace.svelte";
 import { folding as freshFolding } from "./flatten";
 import ViewTab from "./ViewTab.svelte";
-import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, pressAt, until, windowKeys } from "../../test/helpers";
 
 const MACHINE = "https://w3id.org/acme/mfg#Machine";
 
@@ -818,15 +818,39 @@ describe("entity tab", () => {
     await until(() => document.querySelector('[data-row="r:3:86"]') === null);
     expect(document.querySelector(".fchip")?.textContent).toContain("1 Hidden");
     await until(() => document.querySelector(".pp .pill.w") !== null);
-    expect(ws?.stepProblem(true)).toBe(true);
+    ws?.stepProblem(true);
     await until(() => document.querySelector('[data-focus="r:3:86"]')?.classList.contains("focused") === true);
     expect(ws!.axiomsScope(tab.id).mode).toBe("All");
+  });
+
+  it("alt_shift_enter_looks_up_the_first_fix_of_the_row_in_focus", async () => {
+    const calls = await mountMachine({ current: machineView(4) }, (cmd) => (cmd === "diagnostics_by_id" ? [] : withProblems([problem("a", 86)])(cmd)));
+    windowKeys(ws!);
+    await until(() => document.querySelector(".pp .pill.w") !== null);
+    // Without a row in focus the key stays with the page.
+    const early = pressAt(document.querySelector(".pp"), { key: "Enter", code: "Enter", altKey: true, shiftKey: true });
+    expect(early.defaultPrevented).toBe(false);
+    const row = document.querySelector('[data-focus="r:3:86"]');
+    const applied = pressAt(row, { key: "Enter", code: "Enter", altKey: true, shiftKey: true });
+    expect(applied.defaultPrevented).toBe(true);
+    await until(() => calls.names.includes("diagnostics_by_id"));
+  });
+
+  it("a_failing_fix_lookup_is_reported", async () => {
+    await mountMachine({ current: machineView(4) }, (cmd) => {
+      if (cmd === "diagnostics_by_id") throw new Error("Problem Gone");
+      return withProblems([problem("a", 86)])(cmd);
+    });
+    windowKeys(ws!);
+    await until(() => document.querySelector(".pp .pill.w") !== null);
+    pressAt(document.querySelector('[data-focus="r:3:86"]'), { key: "Enter", code: "Enter", altKey: true, shiftKey: true });
+    await until(() => ws!.error === "Problem Gone");
   });
 
   it("f2_jumps_to_the_next_problem", async () => {
     await mountMachine({ current: machineView(4) }, withProblems([problem("a", 86)]));
     await until(() => document.querySelector(".pp .pill.w") !== null);
-    expect(ws?.stepProblem(true)).toBe(true);
+    ws?.stepProblem(true);
     await until(() => document.querySelector('[data-focus="r:3:86"]')?.classList.contains("focused") === true);
   });
 });

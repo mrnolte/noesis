@@ -175,7 +175,7 @@ export function problemMenu(ws: Workspace, diagnostics: Diagnostic[]): MenuEntry
       ...fixes,
       ...(fixes.length > 0 ? [{ kind: "separator" } as MenuEntry] : []),
       ...kept,
-      { kind: "item", label: "Copy Message", run: () => void navigator.clipboard?.writeText(plain(d.message)).catch(() => {}) },
+      { kind: "item", label: "Copy Message", run: () => void ws.copyText(plain(d.message)) },
     );
   }
   return out;

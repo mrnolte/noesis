@@ -1,21 +1,15 @@
 <!-- Core-supplied ontology origin with catalog/file references and full-path copying. The ontology view disables its own file link; displayed paths are project-relative when possible. -->
 <script lang="ts">
+  import { onDestroy } from "svelte";
+  import { CopiedMark } from "./copied.svelte";
   import { icons } from "../icons";
   import { fileName, shownText } from "../paths";
   import type { Origin } from "./resolution";
 
   let { origin, compact = false, fileLink = true }: { origin: Origin; compact?: boolean; fileLink?: boolean } = $props();
 
-  let copied = $state(false);
-  async function copyPath(path: string) {
-    try {
-      await navigator.clipboard.writeText(path);
-      copied = true;
-      setTimeout(() => (copied = false), 1200);
-    } catch {
-      // No clipboard (tests, denied): nothing to copy to.
-    }
-  }
+  const copied = new CopiedMark();
+  onDestroy(() => copied.stop());
 </script>
 
 <div class="org" class:compact>
@@ -32,10 +26,10 @@
         >{:else}<span class="mono" data-menu="path" data-path={file.path} data-relative={file.relative} title={file.path}>{shownText(file)}</span>{/if}<button
         type="button"
         class="cp"
-        class:done={copied}
-        title={copied ? "Copied" : "Copy Path"}
+        class:done={copied.shown}
+        title={copied.shown ? "Copied" : "Copy Path"}
         aria-label="Copy Path"
-        onclick={() => void copyPath(file.path)}>{@html copied ? icons.check : icons.copy}</button
+        onclick={() => void copied.copy(file.path)}>{@html copied.shown ? icons.check : icons.copy}</button
       ></span
     >
   {:else if origin.reason}

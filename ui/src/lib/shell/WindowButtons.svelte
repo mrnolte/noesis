@@ -1,12 +1,13 @@
 <!-- Custom window controls; macOS keeps native traffic lights. -->
 <script lang="ts">
+  import { app } from "../actions/platform.svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { onMount } from "svelte";
   import { icons } from "../icons";
 
   let { maximize = true }: { maximize?: boolean } = $props();
   let maximized = $state(false);
-  const mac = typeof navigator !== "undefined" && /Mac/.test(navigator.userAgent);
+  const mac = $derived(app.info.platform === "macos");
 
   onMount(() => {
     if (mac || !maximize) return;

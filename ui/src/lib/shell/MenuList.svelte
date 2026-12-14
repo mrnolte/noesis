@@ -126,6 +126,7 @@
         aria-haspopup="menu"
         aria-expanded={open?.index === index}
         aria-disabled={entry.disabled ? "true" : undefined}
+        title={entry.title}
         data-index={index}
         onmouseenter={(e) => openSub(index, e.currentTarget, false)}
         onclick={(e) => openSub(index, e.currentTarget, true)}

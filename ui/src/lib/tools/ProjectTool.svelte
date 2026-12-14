@@ -217,7 +217,7 @@
         }
         break;
       case "copyPaths":
-        void navigator.clipboard.writeText(entries.map((e) => ws.absolute(e.path)).join("\n")).catch(report);
+        void ws.copyText(entries.map((e) => ws.absolute(e.path)).join("\n"));
         break;
       case "reveal":
         if (entries[0]) void call(commands.revealInExplorer(ws.absolute(entries[0].path))).catch(report);

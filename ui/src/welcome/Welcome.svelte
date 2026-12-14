@@ -3,6 +3,9 @@
   Opening creates a project window; the native shell hides Welcome when that window is ready.
 -->
 <script lang="ts">
+  import { open as openAction } from "../lib/actions/file";
+  import { actionTip } from "../lib/actions/menus";
+  import { app } from "../lib/actions/platform.svelte";
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
   import { onMount } from "svelte";
   import { commands, events, type RecentProject, type Theme } from "../lib/api/bindings";
@@ -28,7 +31,7 @@
   const theme: Theme = $derived(uiSettings.current?.theme ?? "System");
   let error = $state("");
   const shown = $derived(matching(recent, query));
-  const mac = typeof navigator !== "undefined" && /Mac/.test(navigator.userAgent);
+  const mac = $derived(app.info.platform === "macos");
 
   const themes: { theme: Theme; title: string; light: boolean }[] = [
     { theme: "Dark", title: "Islands Dark", light: false },
@@ -151,7 +154,7 @@
             <!-- svelte-ignore a11y_autofocus -->
             <input class="in" placeholder="Search Projects" bind:value={query} onkeydown={onsearchkey} autofocus />
           </label>
-          <button type="button" class="btn" title="Open a Folder or Ontology File (Ctrl+O)" onclick={() => void choose()}>Open</button>
+          <button type="button" class="btn" title={actionTip(openAction, "Open a Folder or Ontology File")} onclick={() => void choose()}>Open</button>
         </div>
         {#if error}
           <div class="err" role="alert">

@@ -3,6 +3,8 @@
   an absolute file's folder beside the title; preview/read-only labels are italic. Only the active tab is tabbable.
 -->
 <script lang="ts">
+  import { actionTip } from "../actions/menus";
+  import { closeTab } from "../actions/tab";
   import { icons } from "../icons";
   import { badgeLetter } from "../kinds";
   import FramedTab from "./FramedTab.svelte";
@@ -58,7 +60,7 @@
   {#if pinned}
     <button type="button" class="tx tx-pin" tabindex="-1" title="Unpin Tab" aria-label="Unpin {tab.title}" onclick={onunpin}>{@html icons.pin}</button>
   {:else}
-    <button type="button" class="tx tx-x" tabindex="-1" title="Close (Ctrl+F4)" aria-label="Close {tab.title}" onclick={onclose}>{@html icons.x}</button>
+    <button type="button" class="tx tx-x" tabindex="-1" title={actionTip(closeTab)} aria-label="Close {tab.title}" onclick={onclose}>{@html icons.x}</button>
   {/if}
 </FramedTab>
 

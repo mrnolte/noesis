@@ -5,7 +5,7 @@ import type { LanguageDetails, LanguagePage } from "../api/bindings";
 import { Workspace } from "../shell/workspace.svelte";
 import LanguageTool from "./LanguageTool.svelte";
 import { ToolLayout } from "./layout.svelte";
-import { cleanUp, mountTest, until } from "../../test/helpers";
+import { cleanUp, mountTest, pressAt, until, windowKeys } from "../../test/helpers";
 
 
 afterEach(() => cleanUp());
@@ -67,6 +67,7 @@ function mountTool(ui: Partial<Workspace["languageUi"]> = {}): { ws: Workspace; 
   ws.current = 5;
   ws.languageUi = { ...ws.languageUi, ...ui };
   mountTest(LanguageTool, { target: document.body, props: { ws, layout: new ToolLayout() } });
+  windowKeys(ws);
   flushSync();
   return { ws, asked, paged };
 }
@@ -157,7 +158,7 @@ describe("language tool window, follow-up", () => {
   it("search_field_asks_the_core", async () => {
     const { asked } = mountTool({ doc: 3, tab: "EL" });
     await until(() => qa(".it > .msg").length === 2);
-    document.querySelector<HTMLElement>('[data-tool="language"]')?.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true }));
+    pressAt(document.querySelector<HTMLElement>('[data-tool="language"]'), { key: "f", ctrlKey: true, bubbles: true });
     await until(() => q('input[aria-label="Filter Language"]') !== null);
     const input = q('input[aria-label="Filter Language"]') as HTMLInputElement;
     input.value = "inverse";
@@ -205,7 +206,7 @@ describe("keys between the filter and the list of the language window", () => {
     await until(() => document.querySelector('[data-tool="language"] .tree') !== null);
     const list = document.querySelector<HTMLElement>('[data-tool="language"] .tree');
     if (!list) throw new Error("no list");
-    list.dispatchEvent(new KeyboardEvent("keydown", { key: "f", code: "KeyF", ctrlKey: true, bubbles: true }));
+    pressAt(list, { key: "f", code: "KeyF", ctrlKey: true, bubbles: true });
     await until(() => document.activeElement?.tagName === "INPUT");
     const input = document.activeElement as HTMLInputElement;
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));

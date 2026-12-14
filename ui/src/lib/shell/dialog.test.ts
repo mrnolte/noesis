@@ -121,11 +121,13 @@ describe("dialog focus", () => {
 
 describe("dialogs and the keys of the window", () => {
   it("the_keys_of_the_window_wait_while_a_dialog_is_open", async () => {
-    mockIPC(() => null, { shouldMockEvents: true });
+    const keys = vi.fn();
+    mockIPC((cmd) => (cmd === "undo" ? keys() : null), { shouldMockEvents: true });
     mockWindows("main");
     const ws = new Workspace();
-    const keys = vi.fn(() => true);
-    mountTest(ViewHost, { target: document.body, props: { ws, keys, children: html("<main></main>") } });
+    // Something to undo, as the core reports it.
+    ws.undoState = { revision: 0, undo: "Edit", redo: null, undo_len: 1, redo_len: 0 };
+    mountTest(ViewHost, { target: document.body, props: { ws, children: html("<main></main>") } });
     flushSync();
     const shown = dialog('<span><button type="button" class="btn">Cancel</button></span>');
     flushSync();
@@ -133,6 +135,6 @@ describe("dialogs and the keys of the window", () => {
     expect(keys).not.toHaveBeenCalled();
     await unmountTest(shown);
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", ctrlKey: true }));
-    expect(keys).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(keys).toHaveBeenCalledOnce());
   });
 });

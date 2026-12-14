@@ -3,8 +3,7 @@
 import { cubicOut } from "svelte/easing";
 import { flip } from "svelte/animate";
 import { badgeLetter } from "../kinds";
-import type { WideTables } from "../api/bindings";
-import { wideTablesMenu, type MenuEntry } from "./menu";
+import type { MenuEntry } from "./menu";
 import type { TabKind } from "./workspace.svelte";
 
 /** The px between two tabs: none, the room between them belongs to the tabs, so a click there opens one. */
@@ -112,7 +111,7 @@ export interface BarTab {
   readOnly: boolean;
 }
 
-type CloseWhich = "others" | "left" | "right" | "unmodified" | "readOnly" | "all";
+export type CloseWhich = "others" | "left" | "right" | "unmodified" | "readOnly" | "all";
 
 /** The tabs of the bar `tabs` that „Close …“ closes for `tab`: only in this bar, pinned ones only with „all“. */
 export function tabsToClose(tabs: BarTab[], tab: string, which: CloseWhich): string[] {
@@ -132,122 +131,6 @@ export function tabsToClose(tabs: BarTab[], tab: string, which: CloseWhich): str
     case "all":
       return tabs.map((t) => t.id);
   }
-}
-
-/** What the entries of the tab menu do, for the tab it acts on. */
-interface TabMenuActions {
-  close(ids: string[]): void;
-  reopen(): void;
-  pin(on: boolean): void;
-  /** A copy of the tab in a new group. */
-  split(side: "right" | "bottom"): void;
-  moveToOpposite(): void;
-  moveToNewWindow(): void;
-  copyIri(): void;
-  copyPath(): void;
-  selectInProject(): void;
-  /** „Select in Entities Window“. */
-  selectInEntities(): void;
-  maximize(): void;
-  openPreview(): void;
-  keepOpen(): void;
-  /** Wide Tables. */
-  setWideTables(mode: WideTables): void;
-}
-
-/** The state the tab menu shows. */
-export interface TabMenuContext {
-  /** The tab it acts on: the clicked one (context menu) or the active one (⋮). */
-  tab: string;
-  /** The tabs of its bar, in order. */
-  tabs: BarTab[];
-  /** Whether a closed tab can open again. */
-  reopenable: boolean;
-  /** Whether the tab is the preview tab (Keep Tab Open). */
-  preview: boolean;
-  /** Whether there are exactly two groups. */
-  twoGroups: boolean;
-  /** Whether it shows an ontology (Copy Path, Select in Project Window). */
-  ontology: boolean;
-  /** Whether it is a text tab (Copy Path, no Copy IRI). */
-  file?: boolean;
-  /** Whether it shows an entity (Select in Entities Window). */
-  entity?: boolean;
-  /** Whether this window has a Project tool window (and an Entities tool window). */
-  projectWindow: boolean;
-  /** Whether the editor is maximized (Restore Layout), or `null` where this window has no tool windows. */
-  maximized: boolean | null;
-  /** How tables wider than the view show, in this window. */
-  wideTables: WideTables;
-  actions: TabMenuActions;
-}
-
-const separator: MenuEntry = { kind: "separator" };
-
-/** The entries of the ⋮ menu and the context menu of a tab; without effect, disabled. */
-export function tabMenu(ctx: TabMenuContext): MenuEntry[] {
-  const a = ctx.actions;
-  const pinned = ctx.tabs.find((t) => t.id === ctx.tab)?.pinned ?? false;
-  const close = (label: string, which: CloseWhich): MenuEntry => {
-    const ids = tabsToClose(ctx.tabs, ctx.tab, which);
-    return { kind: "item", label, disabled: ids.length === 0, run: () => a.close(ids) };
-  };
-  const entries: MenuEntry[] = [
-    { kind: "item", label: "Close", shortcut: "Ctrl+F4", run: () => a.close([ctx.tab]) },
-    close("Close Other Tabs", "others"),
-    close("Close Tabs to the Left", "left"),
-    close("Close Tabs to the Right", "right"),
-    close("Close Unmodified Tabs", "unmodified"),
-    close("Close Read-Only Tabs", "readOnly"),
-    close("Close All Tabs", "all"),
-    separator,
-    { kind: "item", label: "Reopen Closed Tab", shortcut: "Ctrl+Shift+T", disabled: !ctx.reopenable, run: a.reopen },
-    pinned ? { kind: "item", label: "Unpin Tab", run: () => a.pin(false) } : { kind: "item", label: "Pin Tab", run: () => a.pin(true) },
-    ctx.preview
-      ? { kind: "item", label: "Keep Tab Open", run: a.keepOpen }
-      : { kind: "item", label: "Open Preview Tab", run: a.openPreview },
-    separator,
-    { kind: "item", label: "Split Right", run: () => a.split("right") },
-    { kind: "item", label: "Split Down", run: () => a.split("bottom") },
-    ...(ctx.twoGroups ? [{ kind: "item", label: "Move to Opposite Group", run: a.moveToOpposite } as MenuEntry] : []),
-    { kind: "item", label: "Move to New Window", run: a.moveToNewWindow },
-    separator,
-  ];
-  if (!ctx.file) entries.push({ kind: "item", label: "Copy IRI", run: a.copyIri });
-  if (ctx.ontology || ctx.file) entries.push({ kind: "item", label: "Copy Path", run: a.copyPath });
-  if (ctx.ontology && ctx.projectWindow) entries.push({ kind: "item", label: "Select in Project Window", run: a.selectInProject });
-  if (ctx.entity && ctx.projectWindow) entries.push({ kind: "item", label: "Select in Entities Window", run: a.selectInEntities });
-  if (ctx.ontology || ctx.entity) entries.push(separator, wideTablesMenu(ctx.wideTables, a.setWideTables));
-  if (ctx.maximized !== null) {
-    entries.push(separator, { kind: "item", label: ctx.maximized ? "Restore Layout" : "Maximize Editor", shortcut: "Ctrl+Shift+F12", run: a.maximize });
-  }
-  return entries;
-}
-
-/** What the ⋮ menu of the focus mode shows and does. */
-interface FocusMenuContext {
-  /** What the focus mode shows: an entity, an ontology, a text file, or nothing. */
-  shows: "entity" | "ontology" | "file" | null;
-  /** Whether the editor is maximized, or `null` where this window has no tool windows. */
-  maximized: boolean | null;
-  /** How tables wider than the view show, in this window. */
-  wideTables: WideTables;
-  actions: { copyIri(): void; copyPath(): void; maximize(): void; setWideTables(mode: WideTables): void };
-}
-
-/** The ⋮ menu of the focus mode: Copy IRI / Copy Path, Maximize Editor; no tab commands. The focus mode itself is in
- *  the main menu only (View ▸ Focus Mode). */
-export function focusMenu(ctx: FocusMenuContext): MenuEntry[] {
-  const a = ctx.actions;
-  const entries: MenuEntry[] = [];
-  if (ctx.shows === "entity" || ctx.shows === "ontology") entries.push({ kind: "item", label: "Copy IRI", run: a.copyIri });
-  if (ctx.shows === "ontology" || ctx.shows === "file") entries.push({ kind: "item", label: "Copy Path", run: a.copyPath });
-  if (ctx.shows === "entity" || ctx.shows === "ontology") entries.push(separator, wideTablesMenu(ctx.wideTables, a.setWideTables));
-  if (ctx.maximized !== null) {
-    if (entries.length > 0) entries.push(separator);
-    entries.push({ kind: "item", label: ctx.maximized ? "Restore Layout" : "Maximize Editor", shortcut: "Ctrl+Shift+F12", run: a.maximize });
-  }
-  return entries;
 }
 
 /** A tab as the list of hidden tabs shows it. */

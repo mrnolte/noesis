@@ -4,10 +4,13 @@ import { flushSync, tick } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProjectInfo } from "../api/bindings";
 import type { MenuEntry } from "./menu";
-import { grow, hiddenTabs, motion, overflowMenu, revealScroll, tabMenu, tabsToClose, toggleCorners, type BarTab, type TabMenuContext } from "./tabbar";
+import { entries } from "../actions/menus";
+import { app } from "../actions/platform.svelte";
+import { copyPath, TAB_MENU, barContext } from "../actions/tab";
+import { grow, hiddenTabs, motion, overflowMenu, revealScroll, tabsToClose, toggleCorners, type BarTab } from "./tabbar";
 import TabBar from "./TabBar.svelte";
 import { PREVIEW, Workspace } from "./workspace.svelte";
-import { cleanUp, mountTest } from "../../test/helpers";
+import { cleanUp, mountTest, projectShell, stubClipboard } from "../../test/helpers";
 
 const restore: (() => void)[] = [];
 
@@ -36,7 +39,7 @@ function project(docs: number[]): ProjectInfo {
   return {
     revision: 1,
     root: "/p",
-    documents: docs.map((id) => ({ id, path: shownAt(`/p/o${id}.ttl`), key: `o${id}.ttl`, name: "", format: "Turtle", origin: { type: "Project" } })),
+    documents: docs.map((id) => ({ id, path: shownAt(`/p/o${id}.ttl`, "/p"), key: `o${id}.ttl`, name: "", format: "Turtle", origin: { type: "Project" } })),
     current: docs[0] ?? null,
     name: "p",
     has_settings: true,
@@ -76,36 +79,13 @@ function menuItem(label: string): HTMLButtonElement {
 
 const tabsOf = (ws: Workspace, group = ws.editors.focused) => ws.editors.group(group)?.tabs ?? [];
 
-function context(parts: Partial<TabMenuContext> = {}): TabMenuContext {
-  return {
-    tab: "b",
-    tabs: ["a", "b", "c"].map((id) => ({ id, pinned: false, dirty: false, readOnly: false })),
-    reopenable: true,
-    preview: false,
-    twoGroups: false,
-    ontology: true,
-    projectWindow: true,
-    maximized: false,
-    wideTables: "Scroll",
-    actions: {
-      close: vi.fn(),
-      reopen: vi.fn(),
-      pin: vi.fn(),
-      split: vi.fn(),
-      moveToOpposite: vi.fn(),
-      moveToNewWindow: vi.fn(),
-      copyIri: vi.fn(),
-      copyPath: vi.fn(),
-      selectInProject: vi.fn(),
-      selectInEntities: vi.fn(),
-      maximize: vi.fn(),
-      openPreview: vi.fn(),
-      keepOpen: vi.fn(),
-      setWideTables: vi.fn(),
-    },
-    ...parts,
-  };
+/** The tab menu of `ws` for its tab `id`, with `tabs` as its bar (by default the focused group). */
+function tabMenu(ws: Workspace, id: string, tabs?: BarTab[]): MenuEntry[] {
+  const bar = tabs ?? tabsOf(ws).map((t) => ({ id: t, pinned: ws.editors.isPinned(t), dirty: false, readOnly: false }));
+  return entries(TAB_MENU, { ...barContext(ws, ws.tab(id)), tabs: bar, group: ws.editors.focused });
 }
+
+const labels = (menu: MenuEntry[]) => menu.flatMap((e) => (e.kind === "item" ? [e.label] : []));
 
 describe("tab bar", () => {
   it("tab_shows_badge_lock_dirty_and_close", () => {
@@ -307,27 +287,38 @@ describe("tab bar", () => {
   it("menu_disables_entries_without_effect", () => {
     // At the last tab nothing is to the right; with nothing closed, Reopen does nothing. Split copies the tab, so it
     // works always, also for a group's only tab.
-    const last = tabMenu(context({ tab: "c", reopenable: false, tabs: [{ id: "c", pinned: false, dirty: false, readOnly: false }] }));
+    app.info = { version: "", platform: "windows", developer: false };
+    mockIPC(() => null);
+    const ws = workspace(4);
+    // Not remembered: nothing to reopen yet.
+    ws.closeTab("doc:3", false);
+    const last = tabMenu(ws, "doc:2", [{ id: "doc:2", pinned: false, dirty: false, readOnly: false }]);
     expect(item(last, "Close Tabs to the Right").disabled).toBe(true);
     expect(item(last, "Close Tabs to the Left").disabled).toBe(true);
     expect(item(last, "Reopen Closed Tab").disabled).toBe(true);
-    expect(item(last, "Split Right").disabled).toBeUndefined();
-    expect(item(last, "Split Down").disabled).toBeUndefined();
+    expect(item(last, "Split Right").disabled).toBe(false);
+    expect(item(last, "Split Down").disabled).toBe(false);
     expect(item(last, "Close Read-Only Tabs").disabled).toBe(true);
-    expect(item(last, "Close").shortcut).toBe("Ctrl+F4");
-    expect(item(tabMenu(context({ tab: "c" })), "Close Tabs to the Left").disabled).toBe(false);
-    const first = tabMenu(context({ tab: "a" }));
+    expect(item(last, "Close Tab").shortcut).toBe("Ctrl+F4");
+    expect(item(tabMenu(ws, "doc:2"), "Close Tabs to the Left").disabled).toBe(false);
+    ws.openTab({ type: "ontology", doc: 3 }, "o3", "Ontology");
+    ws.closeTab("doc:3");
+    const first = tabMenu(ws, "doc:0", tabsOf(ws).map((id) => ({ id, pinned: false, dirty: false, readOnly: false })));
     expect(item(first, "Close Tabs to the Left").disabled).toBe(true);
     expect(item(first, "Reopen Closed Tab").disabled).toBe(false);
     // An entity tab: no path and no file to select; an editor window: no tool windows to hide.
-    const entity = tabMenu(context({ ontology: false, entity: true, maximized: null }));
-    expect(entity.some((e) => e.kind === "item" && ["Copy Path", "Select in Project Window", "Maximize Editor"].includes(e.label))).toBe(false);
-    expect(item(entity, "Copy IRI").disabled).toBeUndefined();
-    // It selects its entity in the Entities tool window; an ontology tab does not.
-    expect(item(entity, "Select in Entities Window").disabled).toBeUndefined();
-    expect(tabMenu(context({})).some((e) => e.kind === "item" && e.label === "Select in Entities Window")).toBe(false);
-    expect(tabMenu(context({ ontology: false, entity: true, projectWindow: false })).some((e) => e.kind === "item" && e.label === "Select in Entities Window")).toBe(false);
-    expect(item(tabMenu(context({ maximized: true })), "Restore Layout").shortcut).toBe("Ctrl+Shift+F12");
+    ws.openTab({ type: "entity", iri: "http://e/A" }, "A", "Class");
+    const entity = tabMenu(ws, "iri:http://e/A");
+    expect(labels(entity).filter((l) => ["Copy Path", "Select in Project Window", "Maximize Editor"].includes(l))).toEqual([]);
+    expect(item(entity, "Copy IRI").disabled).toBe(false);
+    // Only a project window selects in its tool windows: the entity of an entity tab, the file of an ontology tab.
+    expect(labels(entity)).not.toContain("Select in Entities Window");
+    ws.shell = projectShell();
+    expect(item(tabMenu(ws, "iri:http://e/A"), "Select in Entities Window").disabled).toBe(false);
+    expect(labels(tabMenu(ws, "doc:0"))).not.toContain("Select in Entities Window");
+    expect(item(tabMenu(ws, "doc:0"), "Select in Project Window").disabled).toBe(false);
+    ws.shell = projectShell(true);
+    expect(item(tabMenu(ws, "doc:0"), "Restore Layout").shortcut).toBe("Ctrl+Shift+F12");
   });
 
   it("context_menu_acts_on_clicked_tab", () => {
@@ -500,9 +491,9 @@ describe("tab bar", () => {
     expect(tabsOf(ws).indexOf(preview()?.id ?? "")).toBe(place);
     // Opening again only activates it; it does not go on the Reopen stack.
     expect(ws.openPreview()).toBe(preview()?.id);
-    const menu = tabMenu(context({ preview: true }));
-    expect(menu.some((e) => e.kind === "item" && e.label === "Keep Tab Open")).toBe(true);
-    expect(menu.some((e) => e.kind === "item" && e.label === "Open Preview Tab")).toBe(false);
+    const menu = labels(tabMenu(ws, preview()?.id ?? ""));
+    expect(menu).toContain("Keep Tab Open");
+    expect(menu).not.toContain("Open Preview Tab");
     // Keep Tab Open: the group shows doc:0 already, so that one becomes active and the preview goes.
     const id = preview()?.id ?? "";
     ws.keepOpen(id);
@@ -590,13 +581,9 @@ describe("tab bar", () => {
   });
 
   it("move_to_opposite_group_only_with_two_groups", () => {
-    expect(tabMenu(context()).some((e) => e.kind === "item" && e.label === "Move to Opposite Group")).toBe(false);
-    const two = context({ twoGroups: true });
-    item(tabMenu(two), "Move to Opposite Group").run();
-    expect(two.actions.moveToOpposite).toHaveBeenCalledOnce();
-
     mockIPC(() => null);
     const ws = workspace(3);
+    expect(labels(tabMenu(ws, "doc:0"))).not.toContain("Move to Opposite Group");
     ws.editors.split("doc:2", "g1", "right");
     const left = bar(ws, "g1");
     left.querySelector('[data-tab="doc:0"]')?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 20 }));
@@ -632,7 +619,8 @@ describe("tab bar", () => {
     expect(ws.editors.isPinned("doc:1")).toBe(false);
     expect(target.querySelector('[aria-label="Close o1"]')).not.toBeNull();
     // The menu says Unpin for a pinned tab.
-    expect(item(tabMenu(context({ tabs: [{ id: "b", pinned: true, dirty: false, readOnly: false }] })), "Unpin Tab").kind).toBe("item");
+    ws.editors.pin("doc:1", true);
+    expect(item(tabMenu(ws, "doc:1"), "Unpin Tab").kind).toBe("item");
   });
 
   it("pinned_tabs_stay_in_front_and_reopen_pinned", () => {
@@ -663,21 +651,29 @@ describe("tab bar", () => {
   });
 
   it("copy_iri_and_path", async () => {
-    const copied: string[] = [];
-    stub(navigator, "clipboard", { value: { writeText: async (text: string) => void copied.push(text) } });
+    const copied = stubClipboard();
     let iri: string | null = "https://w3id.org/acme/mfg";
     mockIPC((cmd) => (cmd === "view_document" ? { revision: 1, doc: { id: 0, name: "o0", path: "/p/o0.ttl", editable: true, dirty: false }, ontology_iri: iri, version_iri: null, format: "Turtle", components: 1 } : null));
     const ws = workspace(1);
     ws.openTab({ type: "entity", iri: "https://w3id.org/acme/mfg#Machine" }, "Machine", "Class");
     await ws.copyIri("iri:https://w3id.org/acme/mfg#Machine");
     await ws.copyIri("doc:0");
-    await ws.copyPath("doc:0");
+    copyPath.run?.(barContext(ws, ws.tab("doc:0")));
+    await vi.waitFor(() => expect(copied.length).toBe(3));
     expect(copied).toEqual(["https://w3id.org/acme/mfg#Machine", "https://w3id.org/acme/mfg", "/p/o0.ttl"]);
     // An ontology without an IRI: the status bar says so.
     iri = null;
     await ws.copyIri("doc:0");
     expect(copied.length).toBe(3);
     expect(ws.notice?.text).toBe("No Ontology IRI");
+  });
+
+  it("a_refused_copy_is_reported", async () => {
+    mockIPC(() => null);
+    const ws = workspace(1);
+    stubClipboard(new Error("Denied"));
+    expect(await ws.copyText("a")).toBe(false);
+    expect(ws.error).toBe("Denied");
   });
 
   it("middle_click_closes_double_click_maximizes", () => {

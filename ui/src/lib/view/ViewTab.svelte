@@ -6,7 +6,9 @@
 -->
 <script lang="ts">
   import Plus from "../row/icons/Plus.svelte";
-  import { onMount, tick, untrack } from "svelte";
+  import { onDestroy, onMount, tick, untrack } from "svelte";
+  import type { Place } from "../actions/context";
+  import { enterPlace, leavePlace } from "../actions/place.svelte";
   import { commands } from "../api/bindings";
   import { call } from "../api/core";
   import VirtualList from "../list/VirtualList.svelte";
@@ -57,7 +59,6 @@
     run: actions.run,
     openMenu: (element, point) => openMenu(element, point),
     moveRow: (key, step) => moves.moveRow(key, step),
-    problemsHere: nav.here,
     toggleFold: folds.toggleFold,
   });
   const moves = new RowMoves(s, keys, (action) => runMenu(action));
@@ -229,9 +230,20 @@
   // At once, not after the event: the keys read the focused row right after. A focus that comes in is no removal in
   // the middle of an update.
   function onfocusin(event: FocusEvent) {
+    enterPlace(place, event.currentTarget as Element);
     const node = (event.target as HTMLElement).closest<HTMLElement>("[data-focus]");
     if (node?.dataset.focus) current.focus = node.dataset.focus;
   }
+
+  /** Edit › Show Quick Fixes (Alt+Enter) acts on the row in focus of the view that has the focus (or had it before a
+   *  menu opened). */
+  const place: Place = {
+    quickFixes: {
+      enabled: () => (current.mode !== "source" && current.focus !== null && rows.has(current.focus) ? true : "No Row in Focus"),
+      run: (first) => nav.here(first),
+    },
+  };
+  onDestroy(() => leavePlace(place));
 
   function register(node: HTMLElement, key: string) {
     void node;

@@ -9,6 +9,10 @@
   import { commands, events, type TabDropAnswer, type TabDropEvent, type ScreenPoint } from "../api/bindings";
   import { call } from "../api/core";
   import { dragging, followPress, startDrag, type Point } from "../drag/drag.svelte";
+  import { find } from "../actions/edit";
+  import { actionKey } from "../actions/menus";
+  import { reopenClosedTab } from "../actions/tab";
+  import { toolAction } from "../actions/view";
   import { icons } from "../icons";
   import SourceEditor from "../source/SourceEditor.svelte";
   import TextEditor from "../text/TextEditor.svelte";
@@ -405,15 +409,15 @@
   <dl class="hints">
     {#if ws.shell}
       <dt>Entities</dt>
-      <dd><kbd>Alt+1</kbd></dd>
+      <dd><kbd>{actionKey(toolAction("entities"))}</kbd></dd>
       <dt>Project</dt>
-      <dd><kbd>Alt+2</kbd></dd>
+      <dd><kbd>{actionKey(toolAction("project"))}</kbd></dd>
       <dt>Filter a Tool Window</dt>
-      <dd><kbd>Ctrl+F</kbd></dd>
+      <dd><kbd>{actionKey(find)}</kbd></dd>
     {/if}
     {#if !ws.focusMode}
       <dt>Reopen Closed Tab</dt>
-      <dd><kbd>Ctrl+Shift+T</kbd></dd>
+      <dd><kbd>{actionKey(reopenClosedTab)}</kbd></dd>
     {/if}
   </dl>
   <p class="drop">Drag Entities or Files Here to Open Them</p>

@@ -1,6 +1,7 @@
 // The state of the window: the open project, the tabs with their mode and folding, and the
 // documents for tags. Views live in their tabs; this only routes events and opens tabs. No ontology logic.
 
+import { copyText } from "../clipboard";
 import type { TreeSnapshot } from "../tools/tree.svelte";
 import {
   commands,
@@ -744,7 +745,8 @@ export class Workspace {
       : first?.locations[0]
         ? [{ label: "Show", run: () => openLocation(this, first.locations[0], [first.id]) }]
         : [];
-    const copy: NotificationAction = { label: "Copy", secondary: true, run: () => void navigator.clipboard?.writeText(message).catch(() => {}) };
+    // A failed copy of an error message adds no second error.
+    const copy: NotificationAction = { label: "Copy", secondary: true, run: () => void copyText(message, () => {}) };
     return this.notifications.add("error", message, show ? [...place, ...navigate, copy] : [...navigate, ...place, copy]);
   }
 
@@ -800,10 +802,9 @@ export class Workspace {
 
   /** Walks to the next (or previous) problem of the active editor tab, a view or a source text. */
   steppers = new Map<string, (forward: boolean) => void>();
-  stepProblem(forward: boolean): boolean {
+  stepProblem(forward: boolean): void {
     const step = this.active === null ? undefined : this.steppers.get(this.active);
     step?.(forward);
-    return step !== undefined;
   }
 
   /** Opens the tab of `reveal.view` and has it show the place. */
@@ -1868,26 +1869,24 @@ export class Workspace {
   /** Copy IRI: an entity's IRI, an ontology's IRI; without one the status bar says so. */
   async copyIri(id: string) {
     const target = this.tab(id)?.target;
-    if (!target || target.type === "file") return;
+    if (target?.type === "entity") await this.copyText(target.iri);
+    else if (target?.type === "ontology") await this.copyOntologyIri(target.doc);
+  }
+
+  /** Copies the IRI of the ontology of document `doc`; one without says so. */
+  async copyOntologyIri(doc: number) {
     try {
-      const iri = target.type === "entity" ? target.iri : (await call(commands.viewDocument(target.doc))).ontology_iri;
+      const iri = (await call(commands.viewDocument(doc))).ontology_iri;
       if (iri === null) this.notify({ kind: "info", text: "No Ontology IRI" });
-      else await navigator.clipboard.writeText(iri);
+      else await this.copyText(iri);
     } catch (err) {
       this.report(err);
     }
   }
 
-  /** Copy Path: the file of an ontology tab or a text tab, absolute. */
-  async copyPath(id: string) {
-    const target = this.tab(id)?.target;
-    if (target?.type !== "ontology" && target?.type !== "file") return;
-    const path = target.type === "file" ? this.absolute(target.path) : (this.infos().find((d) => d.id === target.doc)?.path.path ?? this.documents.get(target.doc)?.path.path);
-    try {
-      if (path) await navigator.clipboard.writeText(path);
-    } catch (err) {
-      this.report(err);
-    }
+  /** Puts `text` on the clipboard; `true` if it is there, else the failure shows as a message. */
+  copyText(text: string): Promise<boolean> {
+    return copyText(text, (err) => this.report(err));
   }
 
   /** The absolute path of `path` (relative to the project folder, or absolute), with the separator of the folder. */

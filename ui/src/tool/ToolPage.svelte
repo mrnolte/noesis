@@ -3,6 +3,7 @@
   the native close action docks the tool again.
 -->
 <script lang="ts">
+  import { app } from "../lib/actions/platform.svelte";
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
   import { onMount } from "svelte";
   import { commands, events, type ToolStartup, type ToolTarget } from "../lib/api/bindings";
@@ -18,7 +19,7 @@
   const ws = new Workspace();
   let startup: ToolStartup | null = $state(null);
   let layout: RemoteLayout | null = $state(null);
-  const mac = typeof navigator !== "undefined" && /Mac/.test(navigator.userAgent);
+  const mac = $derived(app.info.platform === "macos");
 
   const title = $derived(TOOLS.find((t) => t.id === startup?.id)?.title ?? "");
   const project = $derived(ws.project?.name ?? "");

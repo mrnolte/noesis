@@ -150,7 +150,7 @@
         if (nodes[0]) ws.openToTheRight({ type: "entity", iri: nodes[0].iri });
         break;
       case "copyIris":
-        void navigator.clipboard.writeText(nodes.map((n) => n.iri).join("\n")).catch(report);
+        void ws.copyText(nodes.map((n) => n.iri).join("\n"));
         break;
       case "newBelow":
         if (nodes[0]) ws.requestNewEntity({ type: "below", kind: action.kind, parent: nodes[0].iri, name: shownName(nodes[0]) });
