@@ -14,7 +14,7 @@
 
 <div class="org" class:compact>
   <span class="txt" class:bad={origin.reason !== null && origin.file === null}
-    >{origin.text}{#if origin.catalog}{" ("}<span class="ref k-File mono" data-file={origin.catalog.path} data-menu="catalog" data-path={origin.catalog.path} title={origin.catalog.path}
+    >{origin.text}{#if origin.catalog}{" ("}<span class="ref k-File mono" data-file={origin.catalog.path} data-menu="catalog" data-path={origin.catalog.path} data-relative={origin.catalog.relative} title={origin.catalog.path}
         >{fileName(origin.catalog.path)}</span
       >{")"}{/if}</span
   >

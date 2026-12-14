@@ -5,11 +5,10 @@ import { commands, type EntityKindDto, type Row } from "../api/bindings";
 import { call } from "../api/core";
 import { followLink, openFile, openTarget } from "../popup/links";
 import type { HoverTarget } from "../popup/hover.svelte";
-import { changeUiSetting } from "../settings.svelte";
 import type { TabTarget, Workspace } from "../shell/workspace.svelte";
 import type { Item } from "./flatten";
 import { prefixSelectable, selectable } from "./keys.svelte";
-import type { MenuAction, MenuTarget, Order, RowInfo } from "./menus";
+import { rowNoun, type MenuAction, type MenuTarget, type Order, type RowInfo } from "./menus";
 import type { Arranged } from "./model";
 
 /** What a view shows, as the menu needs it. */
@@ -39,17 +38,14 @@ export interface MenuHost {
   moveRow(key: string, step: -1 | 1): void;
   addTo(id: string): void;
   toggleFold(id: string): void;
-  foldAll(open: boolean): void;
   /** Shows the popup of `target` beside `node`. */
   popupAt(node: HTMLElement, target: HoverTarget): void;
   /** The element of the list, to find rows in. */
   listElement(): HTMLElement | undefined;
 }
 
-/** The menu of the empty room of the view. */
-export function emptyTarget(ws: Workspace): MenuTarget {
-  return { type: "empty", wide: ws.wideTables };
-}
+/** The empty room of the view, as a target of its menu. */
+export const EMPTY_TARGET: MenuTarget = { type: "empty" };
 
 /** What `element` is part of, most specific first: a file path, a reference or an ontology pill, then its row. A row
  *  outside the selection is selected alone. */
@@ -60,7 +56,7 @@ export function menuTargets(element: Element, v: MenuView): MenuTarget[] {
   const out: MenuTarget[] = [];
   const part = element.closest<HTMLElement>("[data-menu]");
   const path = part?.dataset.path;
-  if (part?.dataset.menu === "catalog" && path) out.push({ type: "catalog", path });
+  if (part?.dataset.menu === "catalog" && path) out.push({ type: "catalog", path, relative: part.dataset.relative || null });
   if (part?.dataset.menu === "path" && path) {
     out.push({ type: "path", path, relative: part.dataset.relative || null, doc: v.target.type === "ontology" ? v.target.doc : null });
   }
@@ -81,6 +77,19 @@ export function menuTargets(element: Element, v: MenuView): MenuTarget[] {
     return out;
   }
   if ((selectable(item) || prefixSelectable(item)) && !v.selection.has(item.key)) v.selection.only(item.key);
+  const own = itemTarget(item, element, v);
+  if (own) out.push(own);
+  return out;
+}
+
+/** What a key at `element` acts on: the selection of several rows it is in, then its row itself. Unlike the menu it
+ *  selects nothing. */
+export function keyTargets(element: Element, v: MenuView): MenuTarget[] {
+  const cell = element.closest<HTMLElement>(".cell[data-key]");
+  const item = cell ? v.items.find((it) => it.key === cell.dataset.key) : undefined;
+  if (!item) return [];
+  const out: MenuTarget[] = [];
+  if ((selectable(item) || prefixSelectable(item)) && v.selection.many && v.selection.has(item.key)) out.push(v.selectionTarget());
   const own = itemTarget(item, element, v);
   if (own) out.push(own);
   return out;
@@ -125,13 +134,14 @@ export function itemTarget(item: Item, element: Element, v: MenuView): MenuTarge
         : null;
     case "nested": {
       const info = v.rowInfo(item.key);
-      return info ? { type: "row", key: item.key, info, order: null } : null;
+      return info ? { type: "row", key: item.key, info, order: null, noun: rowNoun({ gca: false, annotation: true }) } : null;
     }
     case "entry": {
       const entry = item.entry;
       if (entry.type === "row") {
         const info = v.rowInfo(item.key);
-        return info ? { type: "row", key: item.key, info, order: v.orderFor(item) } : null;
+        const noun = rowNoun({ gca: item.group.id === "gca", annotation: entry.row.annotation !== null });
+        return info ? { type: "row", key: item.key, info, order: v.orderFor(item), noun } : null;
       }
       if (entry.type === "import") {
         const source = entry.imp.source;
@@ -250,24 +260,11 @@ export function runMenu(action: MenuAction, h: MenuHost) {
     case "pin":
       ws.pinIri = action.on;
       break;
-    case "focusProject":
-      if (action.doc !== null) ws.shell?.selectInProject(action.doc);
-      else ws.shell?.selectFileInProject(action.path);
-      break;
-    case "reveal":
-      void call(commands.revealInExplorer(action.path)).catch((err) => ws.report(err));
-      break;
     case "add":
       h.addTo(action.id);
       break;
     case "fold":
       h.toggleFold(action.id);
-      break;
-    case "foldAll":
-      h.foldAll(action.open);
-      break;
-    case "wide":
-      void changeUiSetting({ wideTables: action.mode }).catch((err) => ws.report(err));
       break;
     case "makeCurrent":
       void ws.setCurrent(action.doc);

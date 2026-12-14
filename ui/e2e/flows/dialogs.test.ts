@@ -36,7 +36,7 @@ test("flow_move_and_delete", async () => {
   const row = await viewRow(b, "rdfs:label machine");
   expect(await textOf(row)).toContain("mfg");
   await contextMenu(b, row);
-  await choose(b, "Move to Ontology…");
+  await choose(b, "Move Axiom to Ontology…");
   await (await byText(b, '[role="listbox"][aria-label="Target Ontology"] [role="option"]', "mfg-de")).click();
   await (await dialogButton(b, "Move")).click();
   await until(b, async () => (await textOf(await viewRow(b, "rdfs:label machine"))).includes("mfg-de"), "row moved to mfg-de");

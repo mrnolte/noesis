@@ -1,10 +1,13 @@
 // Selection and keys of a view tab: which rows can be selected, presses with Ctrl/Shift, the arrow keys, Delete.
 
+import { offered } from "../actions/action";
+import { actionFor, dispatch, inText } from "../actions/keymap";
+import { VIEW_KEY_ACTIONS, type ViewMenuContext } from "../actions/row";
 import type { AxiomIdDto, Row } from "../api/bindings";
 import { shortcutLetter } from "../shell/keys";
 import type { coreActions } from "./context";
 import { focusable, type Item } from "./flatten";
-import type { MenuTarget } from "./menus";
+import { nounOf, type MenuTarget } from "./menus";
 import { pending } from "./model";
 import type { ViewState } from "./state.svelte";
 
@@ -28,10 +31,10 @@ export interface KeyActions {
   run(label: string, list: Commands): Promise<boolean>;
   /** Opens the context menu of `element` (`null`: the view's), at `point` or beside the element. */
   openMenu(element: HTMLElement | null, point: { x: number; y: number } | null): void;
-  /** Moves the row `key` one step in the text. */
-  moveRow(key: string, step: -1 | 1): void;
   /** Opens or shuts the section or group `id`. */
   toggleFold(id: string): void;
+  /** What a key at `element` acts on: its targets, the selection first, each with its view. */
+  keyContexts(element: Element): ViewMenuContext[];
 }
 
 export class ViewKeys {
@@ -134,8 +137,9 @@ export class ViewKeys {
       };
     const list = this.selectedRows();
     const editable = list.filter((row) => row.provenance.editable).length;
-    const selected = items.filter((it) => selectable(it) && selection.has(it.key));
-    const noun = selected.every((it) => it.type === "entry" && it.group.id === "gca") ? "GCAs" : list.every((row) => row.annotation !== null) ? "Annotations" : "Axioms";
+    const noun = nounOf(
+      items.flatMap((it) => (it.type === "entry" && it.entry.type === "row" && selection.has(it.key) ? [{ gca: it.group.id === "gca", annotation: it.entry.row.annotation !== null }] : [])),
+    );
     return {
       type: "selection",
       keys: [...selection.keys],
@@ -146,7 +150,7 @@ export class ViewKeys {
     };
   };
 
-  /** The keys of the view: menus, the selection, moving rows and the focus, Enter and Delete. */
+  /** The keys of the view: menus, the selection, the focus, the actions on rows, and Enter on a section or group. */
   readonly onkeydown = (event: KeyboardEvent) => {
     const s = this.s;
     const { selection, current, items } = s;
@@ -170,7 +174,7 @@ export class ViewKeys {
       return;
     }
     if (shortcutLetter(event) === "a" && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
-      if ((event.target as Element).closest("input, textarea, [contenteditable]")) return;
+      if (inText(event.target)) return;
       event.preventDefault();
       selection.all(this.keysFor(items[index]));
       return;
@@ -180,10 +184,22 @@ export class ViewKeys {
       selection.collapse();
       return;
     }
-    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && event.altKey) {
-      event.preventDefault();
-      if (index >= 0) this.act.moveRow(items[index].key, event.key === "ArrowDown" ? 1 : -1);
-    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    // The keys of the actions on rows: Edit, Copy, Move Up/Down, Delete. The first target that offers the action has
+    // the key, also where it is off (a selection with read-only rows deletes none, not the row in focus). Text
+    // selected with the pointer copies as the browser copies it.
+    // The field check comes before: there a key that is off stays with the field instead of being taken.
+    const action = event.defaultPrevented ? undefined : actionFor(event, "view", VIEW_KEY_ACTIONS);
+    const selected = window.getSelection();
+    const copiesText =
+      action?.id === "row.copy" && selected?.isCollapsed === false && event.currentTarget instanceof Node && event.currentTarget.contains(selected.anchorNode);
+    if (action && !copiesText && event.target instanceof Element && !(action.inText === "skip" && inText(event.target))) {
+      const ctx = this.act.keyContexts(event.target).find((c) => offered(action, c));
+      if (ctx) {
+        if (!dispatch(event, "view", () => ctx, [action])) event.preventDefault();
+        return;
+      }
+    }
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
       for (let i = index + step; i >= 0 && i < items.length; i += step) {
@@ -194,18 +210,14 @@ export class ViewKeys {
           break;
         }
       }
-    } else if (event.key === "Enter" && !event.altKey && index >= 0) {
+    } else if (event.key === "Enter" && !event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey && index >= 0) {
+      // Enter on a section or group opens or shuts it, as on a branch of a tree.
       const item = items[index];
-      if (item.type === "section" && item.foldable) this.act.toggleFold(item.id);
-      else if (item.type === "group" && item.foldable) this.act.toggleFold(item.group.id);
-      else s.rows.get(item.key)?.act("edit");
-      event.preventDefault();
-    } else if (event.key === "Delete" && selection.many) {
-      this.deleteSelected();
-      event.preventDefault();
-    } else if (event.key === "Delete" && index >= 0) {
-      s.rows.get(items[index].key)?.act("delete");
-      event.preventDefault();
+      const id = item.type === "section" && item.foldable ? item.id : item.type === "group" && item.foldable ? item.group.id : null;
+      if (id !== null) {
+        this.act.toggleFold(id);
+        event.preventDefault();
+      }
     }
   };
 }

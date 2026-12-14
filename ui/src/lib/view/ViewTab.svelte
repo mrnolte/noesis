@@ -36,13 +36,14 @@
   import type { MenuEntry } from "../shell/menu";
   import PickPopup from "../shell/PickPopup.svelte";
   import { popupContext } from "../popup/side.svelte";
-  import { menuEntries, type MenuAction } from "./menus";
+  import { targetEntries, viewMenuContext } from "../actions/row";
+  import type { MenuAction } from "./menus";
   import { STALE_MS, ViewState } from "./state.svelte";
   import { ViewFolding } from "./folding.svelte";
   import { ProblemNav } from "./problemnav.svelte";
   import { ViewKeys } from "./keys.svelte";
   import { RowMoves } from "./rowmove.svelte";
-  import { emptyTarget, menuTargets, runMenu as run, type MenuView } from "./targets";
+  import { EMPTY_TARGET, keyTargets, menuTargets, runMenu as run, type MenuView } from "./targets";
   import type { VGroup } from "./model";
 
   let { ws, tab: current }: { ws: Workspace; tab: Tab } = $props();
@@ -58,8 +59,8 @@
   const keys = new ViewKeys(s, {
     run: actions.run,
     openMenu: (element, point) => openMenu(element, point),
-    moveRow: (key, step) => moves.moveRow(key, step),
     toggleFold: folds.toggleFold,
+    keyContexts: (element) => keyTargets(element, menuView).map((t) => viewMenuContext(ws, current, t, runMenu)),
   });
   const moves = new RowMoves(s, keys, (action) => runMenu(action));
 
@@ -324,7 +325,7 @@
 
   function openMenu(element: Element | null, point: { x: number; y: number } | null) {
     const targets = element ? menuTargets(element, menuView) : [];
-    const parts = (targets.length > 0 ? targets : [emptyTarget(ws)]).map((t) => menuEntries(t, runMenu));
+    const parts = (targets.length > 0 ? targets : [EMPTY_TARGET]).map((t) => targetEntries(viewMenuContext(ws, current, t, runMenu)));
     const entries = parts.flatMap((part, i) => (i === 0 ? part : [{ kind: "separator" as const }, ...part]));
     menu = { entries, ...menuAt(point, element), label: "Context Menu" };
   }
@@ -341,7 +342,6 @@
       moveRow: moves.moveRow,
       addTo: folds.addTo,
       toggleFold: folds.toggleFold,
-      foldAll: folds.foldAll,
       popupAt: (node, at) => popups.showAt(node, at),
       listElement: () => s.list?.element(),
     });

@@ -26,7 +26,7 @@ export const RESERVED: Record<Scope, readonly string[]> = {
 };
 
 /** Whether `target` takes text: there a key acts only for actions that run in text. */
-function inText(target: EventTarget | null): boolean {
+export function inText(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest("[contenteditable], input, textarea, select, .cm-editor") !== null;
 }
 

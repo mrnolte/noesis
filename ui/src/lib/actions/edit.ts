@@ -76,6 +76,7 @@ export const moveAxioms = defineAction<MoveContext>({
   },
   group: "Refactor",
   scope: "app",
-  enabled: (c) => (c.moving.count === 0 ? "Select Rows of Editable Axioms" : true),
+  shown: (c) => c.moving.shown !== false,
+  enabled: (c) => (c.moving.count === 0 ? "Select Rows of Editable Axioms" : (c.moving.blocked ?? true)),
   run: (c) => c.moving.run(),
 });

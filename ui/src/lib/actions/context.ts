@@ -18,6 +18,10 @@ export interface Moving {
   count: number;
   /** What they are, for one and for more: `Axiom`/`Axioms`, `Annotation`/`Annotations`, `GCA`/`GCAs`. */
   noun: { one: string; many: string };
+  /** Whether the place offers a move at all (a row of an axiom of an editable document does); by default it does. */
+  shown?: boolean;
+  /** Why the rows cannot move, where they cannot. */
+  blocked?: string;
   /** Moves the rows the place has when it runs. */
   run(): void;
 }
