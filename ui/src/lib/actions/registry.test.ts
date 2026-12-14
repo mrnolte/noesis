@@ -329,6 +329,34 @@ describe("one register for every place", () => {
     expect(acted).toEqual([]);
   });
 
+  it("catalog_functions_are_reachable", () => {
+    // Each function of the app reached by a menu or a key, with its actions. Drags, popups, filters, the switch of
+    // the Language window and settings without a menu are reached otherwise.
+    const catalog: [string, string[]][] = [
+      ["open a project or file", ["file.open", "file.recent"]],
+      ["rename and close the project, exit", ["file.renameProject", "file.closeProject", "file.exit"]],
+      ["theme, about, measurement", ["view.theme", "help.about", "dev.dataViewBench"]],
+      ["save, undo, redo", ["file.save", "file.saveAll", "edit.undo", "edit.redo"]],
+      ["close tabs", ["tab.close", "tab.closeOthers", "tab.closeLeft", "tab.closeRight", "tab.closeUnmodified", "tab.closeReadOnly", "tab.closeAll"]],
+      ["reopen, next and previous tab", ["tab.reopenClosed", "tab.next", "tab.previous"]],
+      ["pin, preview, split, move tabs", ["tab.pin", "tab.openPreview", "tab.keepOpen", "tab.splitRight", "tab.splitDown", "tab.moveToOpposite", "tab.moveToNewWindow"]],
+      ["copy the IRI or path of a tab, select it in a tool window", ["tab.copyIri", "file.copyPath", "file.selectInProject", "entity.selectInEntities"]],
+      ["layout of the window", ["window.maximizeEditor", "tab.toggleSource", "window.hideAllTools", "view.restoreLayout", "view.focusMode"]],
+      ["tool windows", ["view.tool.entities", "view.tool.project", "view.tool.problems", "tool.viewMode", "tool.moveTo", "tool.hide", "edit.find"]],
+      ["rows of a view", ["row.edit", "row.annotate", "row.valueType", "row.copy", "row.copyValue", "row.copyToCurrent", "axioms.move", "row.moveUp", "row.moveDown", "row.delete"]],
+      ["sections and tables", ["section.add", "section.fold", "view.expandAll", "view.collapseAll", "view.wideTables", "view.compactEmptySections", "view.markDeclared", "view.filterByOntology"]],
+      ["references and IRIs", ["reference.open", "entity.openRight", "iri.copy", "reference.copyShortName", "iri.pin", "iri.openInBrowser"]],
+      ["imports and ontologies", ["ontology.open", "catalog.open", "import.showPaths", "import.refresh", "ontology.makeCurrent", "file.reveal"]],
+      ["entities", ["file.newEntity", "entity.newBelow", "entity.newOfKind", "tree.open", "tree.copyIris", "tree.delete"]],
+      ["files", ["file.newOntology", "file.newFolder", "file.newTextFile", "file.newCatalog", "file.copyRelativePath"]],
+      ["problems", ["nav.nextProblem", "nav.previousProblem", "edit.quickFixes", "edit.applyFirstFix", "problem.suppressHere", "problem.suppressInFile", "problem.disableRule", "problem.copyMessage"]],
+      ["settings, help, offline", ["file.settings", "help.documentation", "help.shortcuts", "help.showLog", "cache.offline"]],
+    ];
+    const ids = new Set(ALL_ACTIONS.map((a) => a.id));
+    const missing = catalog.flatMap(([what, list]) => list.filter((id) => !ids.has(id)).map((id) => `${what}: ${id}`));
+    expect(missing).toEqual([]);
+  });
+
   it("every_action_id_is_its_own", () => {
     const ids = ALL_ACTIONS.map((a) => a.id);
     expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
