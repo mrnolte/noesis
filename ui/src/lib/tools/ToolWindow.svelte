@@ -35,6 +35,7 @@
     onfilter,
     query = "",
     menuTop = [],
+    quickFixes,
     filtered = null,
     filterBar,
     bar,
@@ -53,6 +54,8 @@
     query?: string;
     /** Entries of the tool window itself, above the layout entries of the ⋮ menu (e.g. the filter of the taxonomy). */
     menuTop?: MenuEntry[];
+    /** What Show Quick Fixes (Alt+Enter) does on its content, where it has problems. */
+    quickFixes?: Place["quickFixes"];
     /** What filters of the tool window leave out: a sign in its head each, with × to show everything; `entries` of
      *  its own, else the window's menu. */
     filtered?: Filtered | Filtered[] | null;
@@ -117,10 +120,13 @@
     focus?.()?.focus();
   }
 
-  /** Edit › Find… (Ctrl+F) opens its filter while it had the focus last. */
+  /** Edit › Find… (Ctrl+F) opens its filter and Show Quick Fixes acts on its content while it has the focus. */
   const place: Place = {
     get find() {
       return filterable ? () => void openFilter() : undefined;
+    },
+    get quickFixes() {
+      return quickFixes;
     },
   };
   onDestroy(() => leavePlace(place));

@@ -3,7 +3,6 @@
 
 import { commands, type Diagnostic, type QuickFixPreview, type RichText } from "../api/bindings";
 import { call, CoreError } from "../api/core";
-import type { MenuEntry } from "../shell/menu";
 import type { Workspace } from "../shell/workspace.svelte";
 import type { FixDialog } from "./dialogs";
 import type { DialogRequests, QuickfixRequest } from "../shell/dialogs.svelte";
@@ -153,30 +152,21 @@ export async function disableRule(ws: Workspace, d: Diagnostic): Promise<boolean
   }
 }
 
-/** The context menu of problems: the fixes, „Suppress Here“, „Suppress in File“, „Disable Rule“ (only with project
- *  settings to keep them: not for a single file) and „Copy Message“; with several problems a heading for each.
- *  Problems window and source text use the same. */
-export function problemMenu(ws: Workspace, diagnostics: Diagnostic[]): MenuEntry[] {
-  const out: MenuEntry[] = [];
-  const settings = ws.project?.has_settings ?? false;
-  for (const d of diagnostics) {
-    if (out.length > 0) out.push({ kind: "separator" });
-    if (diagnostics.length > 1) out.push({ kind: "heading", label: plain(d.message) });
-    const fixes: MenuEntry[] = d.fixes.map((fix, i) => ({ kind: "item", label: plain(fix.title), run: () => void runFix(ws, d, i) }));
-    const kept: MenuEntry[] = settings
-      ? [
-          { kind: "item", label: "Suppress Here", disabled: !d.suppressible, run: () => void suppress(ws, d, "Here") },
-          { kind: "item", label: "Suppress in File", run: () => void suppress(ws, d, "File") },
-          { kind: "item", label: `Disable Rule ${d.rule}`, run: () => void disableRule(ws, d) },
-          { kind: "separator" },
-        ]
-      : [];
-    out.push(
-      ...fixes,
-      ...(fixes.length > 0 ? [{ kind: "separator" } as MenuEntry] : []),
-      ...kept,
-      { kind: "item", label: "Copy Message", run: () => void ws.copyText(plain(d.message)) },
-    );
+/** Alt+Enter on the marks of problems `marked` (of a row or at the caret): the popup of their problems with their
+ *  fixes, pinned by `pin`; with `first` (Alt+Shift+Enter) the first fix of the first problem; without any a note. */
+export function fixesAt(ws: Workspace, marked: HTMLElement[], first: boolean, pin: (element: HTMLElement, ids: string[]) => void): void {
+  const ids = [...new Set(marked.flatMap((m) => m.dataset.problems?.split(" ").filter(Boolean) ?? []))];
+  if (ids.length === 0) {
+    ws.notify({ kind: "info", text: "No Problems Here" });
+    return;
   }
-  return out;
+  if (!first) {
+    pin(marked[0], ids);
+    return;
+  }
+  void call(commands.diagnosticsById([ids[0]]))
+    .then((found) => {
+      if (found[0]) void runFix(ws, found[0], 0);
+    })
+    .catch((err) => ws.report(err));
 }

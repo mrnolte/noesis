@@ -7,7 +7,8 @@
   the caller's menu (`onmenu`). The row content is the caller's.
 -->
 <script lang="ts" generics="N">
-  import { dispatch } from "../actions/keymap";
+  import { eventKey } from "../actions/action";
+  import { dispatch, inText } from "../actions/keymap";
   import { TREE_KEY_ACTIONS, type TreeContext } from "../actions/tree";
   import { onMount, untrack, type Snippet } from "svelte";
   import { icons } from "../icons";
@@ -18,7 +19,6 @@
   import { holdFocus } from "./focus";
   import type { TreeModel, TreeRow } from "./tree.svelte";
   import { treeKey } from "./treekeys";
-  import { shortcutLetter } from "../shell/keys";
 
   let {
     model,
@@ -124,7 +124,7 @@
       model.selected = next;
       const index = rows.findIndex((r) => r.key === next);
       if (index >= 0) scrollIntoView(index);
-    } else if (shortcutLetter(event) === "a" && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) model.selection.all(model.nodeKeys());
+    } else if (eventKey(event) === "Mod+A" && !inText(event.target)) model.selection.all(model.nodeKeys());
     else if (event.key === "Escape" && model.selection.many) model.selection.collapse();
     else if (row?.node && keyContext && dispatch(event, "tree", keyContext, TREE_KEY_ACTIONS)) return;
     else {

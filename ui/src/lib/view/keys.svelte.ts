@@ -1,10 +1,9 @@
 // Selection and keys of a view tab: which rows can be selected, presses with Ctrl/Shift, the arrow keys, Delete.
 
-import { offered } from "../actions/action";
+import { eventKey, offered } from "../actions/action";
 import { actionFor, dispatch, inText } from "../actions/keymap";
 import { VIEW_KEY_ACTIONS, type ViewMenuContext } from "../actions/row";
 import type { AxiomIdDto, Row } from "../api/bindings";
-import { shortcutLetter } from "../shell/keys";
 import type { coreActions } from "./context";
 import { focusable, type Item } from "./flatten";
 import { nounOf, type MenuTarget } from "./menus";
@@ -173,7 +172,7 @@ export class ViewKeys {
       if (at >= 0) void s.focusAt(at);
       return;
     }
-    if (shortcutLetter(event) === "a" && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
+    if (eventKey(event) === "Mod+A") {
       if (inText(event.target)) return;
       event.preventDefault();
       selection.all(this.keysFor(items[index]));
