@@ -24,7 +24,10 @@
   import TreeView from "./TreeView.svelte";
   import { TreeModel, type TreeRow } from "./tree.svelte";
   import ContextMenu, { menuAt, type OpenMenu } from "../shell/ContextMenu.svelte";
-  import { fileMenu, newFileMenu, type FileMenuAction } from "./menus";
+  import type { NewFileContext } from "../actions/file";
+  import { entries } from "../actions/menus";
+  import { FILE_MENU, NEW_FILE_MENU, type TreeContext } from "../actions/tree";
+  import { filesContext } from "./treecontext";
 
   let {
     ws,
@@ -191,41 +194,20 @@
     return model.selectedRows().flatMap((row) => (row.node?.type === "file" ? [row.node.entry] : []));
   }
 
-  /** „New …“ in the folder of the focused row. */
-  function newFile(kind: import("../api/bindings").NewFileKind) {
+  /** The folder „New …“ makes files in: that of the focused row. */
+  function newFileContext(): NewFileContext {
     const item = model.selected === null ? null : model.nodeOf(model.selected);
-    const folder = item?.type === "file" ? item.entry.new_file_folder : "";
-    ws.dialog.replace({ type: "newFile", value: { kind, folder } });
+    return { ws, folder: item?.type === "file" ? item.entry.new_file_folder : "" };
+  }
+
+  /** The selection of the tree, as its menu and its keys see it. */
+  function treeContext(): TreeContext {
+    return filesContext(ws, selectedEntries(), model.selected !== null && model.nodeOf(model.selected)?.type === "root");
   }
 
   function openMenu(_row: TreeRow<Item>, point: { x: number; y: number } | null, element: HTMLElement) {
-    const entries = fileMenu(
-      selectedEntries().map((e) => ({ path: e.path, folder: e.kind === "Folder" })),
-      runMenu,
-    );
-    if (entries.length > 0) menu = { entries, ...menuAt(point, element), label: "Project" };
-  }
-
-  function runMenu(action: FileMenuAction) {
-    const entries = selectedEntries();
-    switch (action.type) {
-      case "open":
-        for (const entry of entries) {
-          if (entry.kind === "Folder") continue;
-          if (entry.doc !== null) ws.openTab({ type: "ontology", doc: entry.doc });
-          else void ws.openFile(entry.path);
-        }
-        break;
-      case "copyPaths":
-        void ws.copyText(entries.map((e) => ws.absolute(e.path)).join("\n"));
-        break;
-      case "reveal":
-        if (entries[0]) void call(commands.revealInExplorer(ws.absolute(entries[0].path))).catch(report);
-        break;
-      case "delete":
-        if (entries.length > 0) ws.dialog.replace({ type: "deleteFiles", value: entries.map((e) => e.path) });
-        break;
-    }
+    const list = entries(FILE_MENU, treeContext());
+    if (list.length > 0) menu = { entries: list, ...menuAt(point, element), label: "Project" };
   }
 
   /** The others of a selection of several that `row` is part of, for a drag of all of them. */
@@ -315,7 +297,7 @@
       disabled={ws.project === null || ws.project.has_settings === false}
       onclick={(e) => {
         const at = e.currentTarget;
-        menu = { entries: newFileMenu(newFile), ...menuAt(null, at), label: "New" };
+        menu = { entries: entries(NEW_FILE_MENU, newFileContext()), ...menuAt(null, at), label: "New" };
       }}>{@html icons.plus}</button
     >
     <button
@@ -345,13 +327,7 @@
       if (shown) dragToEditor(event, ws, shown, othersOf(row));
     }}
     onmenu={openMenu}
-    ondelete={() => {
-      const entries = selectedEntries();
-      if (entries.length > 0) ws.dialog.replace({ type: "deleteFiles", value: entries.map((e) => e.path) });
-    }}
-    onrename={(row) => {
-      if (row.node?.type === "root" && ws.project?.has_settings) ws.dialog.replace({ type: "renameProject" });
-    }}
+    keyContext={treeContext}
     current={(item) =>
       (item.type === "external" && active?.type === "ontology" && active.doc === item.entry.doc) ||
       (item.type === "file" &&

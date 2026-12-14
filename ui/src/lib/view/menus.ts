@@ -117,5 +117,4 @@ export type MenuAction =
   | { type: "makeCurrent"; doc: number }
   | { type: "deleteRows" }
   | { type: "copyRows" }
-  | { type: "moveRows"; keys: string[] }
-  | { type: "newBelow"; iri: string; kind: EntityKindDto; name: string };
+  | { type: "moveRows"; keys: string[] };

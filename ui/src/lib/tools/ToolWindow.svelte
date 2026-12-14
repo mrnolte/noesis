@@ -6,13 +6,15 @@
   import { onDestroy, tick, untrack, type Snippet } from "svelte";
   import type { Place } from "../actions/context";
   import { find as findAction } from "../actions/edit";
-  import { actionFor } from "../actions/keymap";
+  import { actionFor, dispatch } from "../actions/keymap";
+  import { actionTip, entries } from "../actions/menus";
   import { enterPlace, leavePlace } from "../actions/place.svelte";
+  import { hide, TOOL_KEY_ACTIONS, TOOL_MENU } from "../actions/tree";
   import { icons } from "../icons";
   import type { MenuEntry } from "../shell/menu";
   import FilterChip from "../shell/FilterChip.svelte";
   import Popup from "../shell/Popup.svelte";
-  import { MODES, SLOTS, type ToolId, type ToolLayout } from "./layout.svelte";
+  import type { ToolId, ToolLayout } from "./layout.svelte";
 
   /** A filter in force: what it shows, the menu that changes it, × to clear it (none without `onclear`). */
   type Filtered = { label: string; detail?: string; title: string; entries?: MenuEntry[]; onclear?: (() => void) | null };
@@ -98,27 +100,8 @@
     };
   });
 
-  const placed = $derived(layout.tools[id]);
-  const menu: MenuEntry[] = $derived([
-    ...(menuTop.length > 0 ? [...menuTop, { kind: "separator" } as MenuEntry] : []),
-    { kind: "heading", label: "View Mode" },
-    ...MODES.map(([mode, label]): MenuEntry => ({
-      kind: "item",
-      label,
-      checked: placed.mode === mode ? "●" : "",
-      run: () => layout.setMode(id, mode),
-    })),
-    { kind: "separator" },
-    { kind: "heading", label: "Move To" },
-    ...SLOTS.map(([slot, label]): MenuEntry => ({
-      kind: "item",
-      label,
-      checked: placed.slot === slot && placed.mode !== "float" && placed.mode !== "window" ? "●" : "",
-      run: () => layout.moveTo(id, slot),
-    })),
-    { kind: "separator" },
-    { kind: "item", label: "Hide", shortcut: "Shift+Esc", run: () => layout.hide(id) },
-  ]);
+  const tool = $derived({ layout, id });
+  const menu: MenuEntry[] = $derived([...(menuTop.length > 0 ? [...menuTop, { kind: "separator" } as MenuEntry] : []), ...entries(TOOL_MENU, tool)]);
 
   async function openFilter() {
     filtering = true;
@@ -143,10 +126,7 @@
   onDestroy(() => leavePlace(place));
 
   function onkeydown(event: KeyboardEvent) {
-    if (event.key === "Escape" && event.shiftKey) {
-      event.preventDefault();
-      layout.hide(id);
-    }
+    dispatch(event, "tool", () => tool, TOOL_KEY_ACTIONS);
   }
 
   function filterKey(event: KeyboardEvent) {
@@ -215,7 +195,7 @@
         >
       {/snippet}
     </Popup>
-    <button type="button" class="ib sm" aria-label="Hide {title}" title="Hide (Shift+Esc)" onclick={() => layout.hide(id)}
+    <button type="button" class="ib sm" aria-label="Hide {title}" title={actionTip(hide)} onclick={() => hide.run?.(tool)}
       >{@html icons.minus}</button
     >
   </div>

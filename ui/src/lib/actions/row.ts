@@ -3,7 +3,6 @@
 
 import type { MenuEntry } from "../shell/menu";
 import type { Tab, Workspace } from "../shell/workspace.svelte";
-import { belowLabel } from "../tools/menus";
 import { NOUNS, type MenuAction, type MenuTarget } from "../view/menus";
 import { type Action, type Enabled, defineAction } from "./action";
 import type { MoveContext, Moving, TabContext } from "./context";
@@ -12,10 +11,12 @@ import * as files from "./file";
 import { type LayoutItem, type MenuLayout, entries } from "./menus";
 import * as tab from "./tab";
 import type { ShowsContext } from "./tab";
+import * as trees from "./tree";
+import type { Below, BelowContext, OpenRightContext } from "./tree";
 import * as view from "./view";
 
 /** A target of a view and the view that shows it. */
-export interface ViewMenuContext<T extends MenuTarget = MenuTarget> extends TabContext, ShowsContext, MoveContext {
+export interface ViewMenuContext<T extends MenuTarget = MenuTarget> extends TabContext, ShowsContext, MoveContext, BelowContext, OpenRightContext {
   target: T;
   /** Has the view do `action`. */
   act(action: MenuAction): void;
@@ -275,39 +276,11 @@ export const pinIri = onTargets(["iri"], {
   run: (t, c) => c.act({ type: "pin", on: !t.pinned }),
 });
 
-/** The entity below which New Subclass (or Subproperty) makes one, and the title of the entry. */
-function below(t: Target<"iri" | "reference">) {
-  const kind = t.type === "iri" ? t.entity?.kind : t.kind;
-  const iri = t.type === "iri" ? t.value : t.iri;
-  const title = kind ? belowLabel(kind) : null;
-  if (!kind || iri === null || title === null) return null;
-  return { iri, kind, name: t.type === "iri" ? (t.entity?.name ?? iri) : t.name, title };
-}
-
-export const newBelow = onTargets(["iri", "reference"], {
-  id: "entity.newBelow",
-  name: "New Subclass or Subproperty…",
-  group: "File",
-  title: (t) => below(t)?.title ?? "",
-  shown: (t) => below(t) !== null,
-  run: (t, c) => {
-    const b = below(t);
-    if (b) c.act({ type: "newBelow", iri: b.iri, kind: b.kind, name: b.name });
-  },
-});
-
 export const openReference = onTargets(["reference"], {
   id: "reference.open",
   name: "Open",
   group: "Navigate",
   run: (t, c) => c.act({ type: "open", target: t.target }),
-});
-
-export const openToTheRight = onTargets(["reference"], {
-  id: "reference.openRight",
-  name: "Open to the Right",
-  group: "Navigate",
-  run: (t, c) => c.act({ type: "openRight", target: t.target }),
 });
 
 export const copyShortName = onTargets(["reference"], {
@@ -349,7 +322,25 @@ export function viewMenuContext(ws: Workspace, on: Tab | undefined, target: Menu
     target.type === "path" || target.type === "catalog"
       ? { path: target.path, doc: target.type === "path" ? target.doc : null, relative: target.relative }
       : null;
-  return { ws, on, target, act, file: shown, entity: null, moving: movingOf(target, act) };
+  return {
+    ws,
+    on,
+    target,
+    act,
+    file: shown,
+    entity: null,
+    moving: movingOf(target, act),
+    below: belowOf(target),
+    openRight: target.type === "reference" ? () => act({ type: "openRight", target: target.target }) : null,
+  };
+}
+
+/** The entity of `target` below which New Subclass (or Subproperty) makes one: a reference, the IRI of an entity
+ *  view. */
+function belowOf(target: MenuTarget): Below | null {
+  if (target.type === "iri" && target.entity && target.value !== null) return { iri: target.value, kind: target.entity.kind, name: target.entity.name };
+  if (target.type === "reference" && target.kind && target.iri) return { iri: target.iri, kind: target.kind, name: target.name };
+  return null;
 }
 
 /** The rows of `target` a move to another ontology takes: the selected ones, or the row itself. */
@@ -379,11 +370,11 @@ export const VIEW_MENUS: { [K in Kind]: MenuLayout<ViewMenuContext> } = {
   import: menu(openOntology, openCatalog, openInBrowser, refresh, "-", edit, copyIri, "-", moveUp, moveDown, "-", remove),
   indirect: menu(openOntology, importPaths, "-", copyIri),
   prefix: menu(edit, "-", copyName, copyNamespace, "-", moveUp, moveDown, "-", remove),
-  iri: menu(copy, edit, pinIri, "-", openInBrowser, "-", newBelow),
+  iri: menu(copy, edit, pinIri, "-", openInBrowser, "-", trees.newBelow),
   path: menu(tab.selectInProject, files.reveal, "-", tab.copyPath, tab.copyRelativePath),
   catalog: menu(openCatalog, tab.selectInProject, files.reveal),
   title: menu(addToSection, "-", fold, view.expandAll, view.collapseAll),
-  reference: menu(openReference, openToTheRight, "-", newBelow, "-", copyIri, copyShortName),
+  reference: menu(openReference, trees.openToTheRight, "-", trees.newBelow, "-", copyIri, copyShortName),
   pill: menu(openOntology, makeCurrent),
   selection: menu(copy, copyToCurrent, editActions.moveAxioms, "-", remove),
   prefixSelection: menu(copy, remove),

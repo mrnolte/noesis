@@ -36,6 +36,12 @@ export function subName(kind: EntityKindDto): string {
   return KINDS[kind].sub ?? KINDS[kind].name;
 }
 
+/** "New Subclass…" for a class, "New Subproperty…" for a property; nothing for individuals and datatypes. */
+export function belowLabel(kind: EntityKindDto): string | null {
+  const sub = KINDS[kind].sub;
+  return sub === null ? null : `New ${sub}…`;
+}
+
 /** The letter of a kind badge; an ontology and a file draw an icon instead (`.kb-Ontology`, the file icon). */
 export function badgeLetter(kind: EntityKindDto | "Ontology" | "Iri" | "File"): string {
   if (kind === "Ontology" || kind === "File") return "";

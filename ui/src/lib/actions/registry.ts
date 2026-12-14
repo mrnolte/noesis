@@ -14,6 +14,7 @@ import { type LayoutItem, type MenuLayout, entries, layoutActions } from "./menu
 import * as row from "./row";
 import * as tab from "./tab";
 import { type ShowsContext, tabContext } from "./tab";
+import * as tree from "./tree";
 import * as view from "./view";
 
 /** What the main menu and the keys of a window act on: the window, its active tab and what it shows, the rows a move
@@ -194,6 +195,11 @@ export const ALL_ACTIONS: readonly AnyAction[] = [
     ...layoutActions(tab.FOCUS_MENU),
     ...layoutActions(PROJECT_SWITCHER),
     ...Object.values(row.VIEW_MENUS).flatMap((layout) => layoutActions(layout)),
+    ...layoutActions(tree.ENTITY_MENU),
+    ...layoutActions(tree.KIND_MENU),
+    ...layoutActions(tree.FILE_MENU),
+    ...layoutActions(tree.NEW_FILE_MENU),
+    ...layoutActions(tree.TOOL_MENU),
   ]),
 ] as AnyAction[];
 

@@ -1,7 +1,10 @@
+import { mockIPC } from "@tauri-apps/api/mocks";
 import { describe, expect, it } from "vitest";
-import { badgeLetter, KIND_ORDER, KINDS, kindLabel } from "./kinds";
+import { Workspace } from "./shell/workspace.svelte";
+import { badgeLetter, belowLabel, KIND_ORDER, KINDS, kindLabel } from "./kinds";
 import { TOOLS } from "./tools/layout.svelte";
-import { belowLabel, kindMenu, newEntityTitle } from "./tools/menus";
+import { newOfKind } from "./actions/tree";
+import { newEntityTitle } from "./tools/menus";
 
 describe("kinds", () => {
   it("every_kind_is_listed_exactly_once", () => {
@@ -10,15 +13,16 @@ describe("kinds", () => {
   });
 
   it("menus_dialog_titles_and_tool_windows_name_kinds_from_one_table", () => {
+    mockIPC(() => null);
+    const ws = new Workspace();
     for (const kind of KIND_ORDER) {
-      const labels = kindMenu(kind, () => {}).flatMap((entry) => (entry.kind === "item" ? [entry.label] : []));
-      expect(labels).toEqual([`New ${KINDS[kind].name}…`]);
+      expect(newOfKind.title?.({ ws, kind }, "windows")).toBe(`New ${KINDS[kind].name}…`);
       expect(newEntityTitle({ type: "kind", kind })).toBe(`New ${KINDS[kind].name}`);
       expect(belowLabel(kind)).toBe(KINDS[kind].sub === null ? null : `New ${KINDS[kind].sub}…`);
       expect(TOOLS.find((tool) => tool.kind === kind)?.title).toBe(KINDS[kind].plural);
       expect(kindLabel(kind)).toBe(KINDS[kind].name);
     }
-    expect(kindMenu("ObjectProperty", () => {}).map((entry) => (entry.kind === "item" ? entry.label : ""))).toEqual(["New Object Property…"]);
+    expect(newOfKind.title?.({ ws, kind: "ObjectProperty" }, "windows")).toBe("New Object Property…");
     expect(belowLabel("DataProperty")).toBe("New Subproperty…");
     expect(belowLabel("NamedIndividual")).toBeNull();
     expect(newEntityTitle({ type: "below", kind: "Class", parent: "http://e/A", name: "A" })).toBe("New Subclass of A");

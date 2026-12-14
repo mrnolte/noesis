@@ -26,6 +26,8 @@ export interface ShowsContext {
   file: ShownFile | null;
   /** The IRI of the entity it shows. */
   entity: string | null;
+  /** The absolute paths of several selected files, where there are several. */
+  paths?: string[];
 }
 
 /** The file tab `tab` shows. */
@@ -85,15 +87,17 @@ export const selectInEntities = defineAction<ShowsContext>({
   },
 });
 
-/** Copies the absolute path of the file. */
+/** Copies the absolute path of the file, or of the selected files one per line. */
 export const copyPath = defineAction<ShowsContext>({
   id: "file.copyPath",
   name: "Copy Path",
+  title: (c) => ((c.paths?.length ?? 0) > 1 ? `Copy ${c.paths?.length} Paths` : "Copy Path"),
   group: "Edit",
   scope: "app",
-  shown: (c) => c.file !== null,
+  shown: (c) => c.file !== null || (c.paths?.length ?? 0) > 0,
   run: (c) => {
-    if (c.file) void c.ws.copyText(c.file.path);
+    const paths = c.paths ?? (c.file ? [c.file.path] : []);
+    if (paths.length > 0) void c.ws.copyText(paths.join("\n"));
   },
 });
 
