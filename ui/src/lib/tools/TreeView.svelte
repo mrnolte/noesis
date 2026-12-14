@@ -7,6 +7,8 @@
   the caller's menu (`onmenu`). The row content is the caller's.
 -->
 <script lang="ts" generics="N">
+  import { dispatch } from "../actions/keymap";
+  import { TREE_KEY_ACTIONS, type TreeContext } from "../actions/tree";
   import { onMount, untrack, type Snippet } from "svelte";
   import { icons } from "../icons";
   import { overlayScroll } from "../scroll/overlay";
@@ -25,9 +27,8 @@
     onactivate,
     onselect,
     ondragrow,
-    onrename,
     onmenu,
-    ondelete,
+    keyContext,
     current = () => false,
     target = () => false,
     empty = "",
@@ -41,13 +42,11 @@
     onselect?: (row: TreeRow<N>) => void;
     /** A press on a row, which may become a drag into the editor. */
     ondragrow?: (event: PointerEvent, row: TreeRow<N>) => void;
-    /** Shift+F6 on a row: rename what it shows (spec keymap „Rename“). */
-    onrename?: (row: TreeRow<N>) => void;
     /** A right click on a row, or Shift+F10 / the menu key on the focused one: its context menu at `point` (the
      *  pointer) or at the row. The row is selected first. */
     onmenu?: (row: TreeRow<N>, point: { x: number; y: number } | null, element: HTMLElement) => void;
-    /** Delete on the selection. */
-    ondelete?: () => void;
+    /** The selection as the keys of the tree act on it (Delete, Shift+F6). */
+    keyContext?: () => TreeContext;
     /** Rows of what the active editor tab shows, marked. */
     current?: (node: N) => boolean;
     /** The row files dragged from the Explorer would be copied into. */
@@ -127,8 +126,7 @@
       if (index >= 0) scrollIntoView(index);
     } else if (shortcutLetter(event) === "a" && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) model.selection.all(model.nodeKeys());
     else if (event.key === "Escape" && model.selection.many) model.selection.collapse();
-    else if (event.key === "F6" && event.shiftKey && row?.node && onrename) onrename(row);
-    else if (event.key === "Delete" && row?.node && ondelete) ondelete();
+    else if (row?.node && keyContext && dispatch(event, "tree", keyContext, TREE_KEY_ACTIONS)) return;
     else {
       const intent = treeKey(event, rows, at);
       if (!intent) return;

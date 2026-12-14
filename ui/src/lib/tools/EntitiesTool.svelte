@@ -18,7 +18,10 @@
   import TreeView from "./TreeView.svelte";
   import { TreeModel, type TreeRow } from "./tree.svelte";
   import ContextMenu, { menuAt, type OpenMenu } from "../shell/ContextMenu.svelte";
-  import { entityMenu, kindMenu, newEntityContext, newEntityTitle, type EntityMenuAction } from "./menus";
+  import { entries } from "../actions/menus";
+  import { ENTITY_MENU, KIND_MENU, type TreeContext } from "../actions/tree";
+  import { entitiesContext } from "./treecontext";
+  import { newEntityContext, newEntityTitle } from "./menus";
   import { startDrag, type DropTarget, type Point } from "../drag/drag.svelte";
   import type { TabDrop } from "../shell/tabdrop";
   import { treeDrop, type DraggedEntity, type TreeDrop, type TreeOver } from "./treedrop";
@@ -132,39 +135,20 @@
     return model.selectedRows().flatMap((row) => (row.node?.type === "entity" ? [row.node.node] : []));
   }
 
+  /** The selection of the tree, as its menu and its keys see it. */
+  function treeContext(): TreeContext {
+    return entitiesContext(
+      ws,
+      selectedNodes().map((n) => ({ iri: n.iri, kind: n.kind, name: shownName(n) })),
+    );
+  }
+
   /** The context menu of `row`: of its kind, or of the selected entities. */
   function openMenu(row: TreeRow<Item>, point: { x: number; y: number } | null, element: HTMLElement) {
     const item = row.node;
     if (!item) return;
-    const entries = item.type === "kind" ? kindMenu(item.kind, runMenu) : entityMenu(selectedNodes(), (action) => runMenu(action));
-    menu = { entries, ...menuAt(point, element), label: "Entities" };
-  }
-
-  function runMenu(action: EntityMenuAction) {
-    const nodes = selectedNodes();
-    switch (action.type) {
-      case "open":
-        for (const node of nodes) ws.openTab({ type: "entity", iri: node.iri }, shownName(node), node.kind);
-        break;
-      case "openRight":
-        if (nodes[0]) ws.openToTheRight({ type: "entity", iri: nodes[0].iri });
-        break;
-      case "copyIris":
-        void ws.copyText(nodes.map((n) => n.iri).join("\n"));
-        break;
-      case "newBelow":
-        if (nodes[0]) ws.requestNewEntity({ type: "below", kind: action.kind, parent: nodes[0].iri, name: shownName(nodes[0]) });
-        break;
-      case "newOfKind":
-        ws.requestNewEntity({ type: "kind", kind: action.kind });
-        break;
-      case "delete":
-        ws.requestDelete(
-          nodes.map((n) => n.iri),
-          nodes.map((n) => shownName(n)),
-        );
-        break;
-    }
+    const list = item.type === "kind" ? entries(KIND_MENU, { ws, kind: item.kind }) : entries(ENTITY_MENU, treeContext());
+    menu = { entries: list, ...menuAt(point, element), label: "Entities" };
   }
 
   /** The others of a selection of several that `row` is part of, for a drag of all of them. */
@@ -357,9 +341,7 @@
     }}
     ondragrow={drag}
     onmenu={openMenu}
-    ondelete={() => {
-      if (selectedNodes().length > 0) runMenu({ type: "delete" });
-    }}
+    keyContext={treeContext}
     current={(item) => item.type === "entity" && active?.type === "entity" && active.iri === item.node.iri}
   >
     {#snippet content(item)}

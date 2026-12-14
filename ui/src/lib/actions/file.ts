@@ -72,11 +72,14 @@ function recentProjects(own: ProjectWindow, report: (err: unknown) => void): Men
   );
 }
 
-export const renameProject = defineAction<{ ws: Workspace }>({
+/** Renames the project: from the main menu, and with Shift+F6 or the menu at the root of the Project tool window. */
+export const renameProject = defineAction<{ ws: Workspace; root?: boolean }>({
   id: "file.renameProject",
   name: "Rename Project…",
   group: "File",
-  scope: "app",
+  keys: ["Shift+F6"],
+  scope: "tree",
+  shown: (c) => c.root !== false,
   enabled: (c) => (c.ws.project === null ? hasProject(c) : c.ws.project.has_settings ? true : "A Single File Has No Project Settings"),
   run: (c) => c.ws.dialog.replace({ type: "renameProject" }),
 });

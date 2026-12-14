@@ -197,9 +197,6 @@ export function runMenu(action: MenuAction, h: MenuHost) {
     case "deleteRows":
       h.deleteSelected();
       break;
-    case "newBelow":
-      ws.requestNewEntity({ type: "below", kind: action.kind, parent: action.iri, name: action.name });
-      break;
     case "copyRows": {
       const ids = h
         .selectedRows()

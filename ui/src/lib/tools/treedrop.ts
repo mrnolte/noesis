@@ -2,7 +2,7 @@
 // command, which validates descendants, declarations and editable axioms.
 
 import type { EntityKindDto } from "../api/bindings";
-import { belowLabel } from "./menus";
+import { belowLabel } from "../kinds";
 
 /** An entity being dragged, with the parent it is shown under (`null`: the top level). */
 export interface DraggedEntity {
