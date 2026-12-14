@@ -64,7 +64,7 @@ test("editor_window_move_dialog", async () => {
   const b = app.browser;
   await editorOf(b, MACHINE);
   await contextMenu(b, await b.$(`${view(MACHINE)} [role="group"][aria-label^="rdfs:label"]`));
-  await choose(b, "Move to Ontology…");
+  await choose(b, "Move Axiom to Ontology…");
   await dialog(b, "Move");
 });
 

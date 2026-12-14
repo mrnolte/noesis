@@ -10,7 +10,8 @@ import * as edit from "./edit";
 import * as file from "./file";
 import * as help from "./help";
 import { dispatch } from "./keymap";
-import { type LayoutItem, type MenuLayout, entries } from "./menus";
+import { type LayoutItem, type MenuLayout, entries, layoutActions } from "./menus";
+import * as row from "./row";
 import * as tab from "./tab";
 import { type ShowsContext, tabContext } from "./tab";
 import * as view from "./view";
@@ -187,22 +188,13 @@ export function appActions(tabs: boolean): readonly Action<MainContext>[] {
 
 /** Every action of the app: those of the main menu, then those of the other menus. */
 export const ALL_ACTIONS: readonly AnyAction[] = [
-  ...menuActions(),
-  file.reveal,
-  tab.copyPath,
-  tab.copyRelativePath,
-  tab.copyTabIri,
-  tab.closeOthers,
-  tab.closeLeft,
-  tab.closeRight,
-  tab.closeUnmodified,
-  tab.closeReadOnly,
-  tab.closeAll,
-  tab.pinTab,
-  tab.splitRight,
-  tab.splitDown,
-  tab.moveToOpposite,
-  tab.moveToNewWindow,
+  ...new Set([
+    ...menuActions(),
+    ...layoutActions(tab.TAB_MENU),
+    ...layoutActions(tab.FOCUS_MENU),
+    ...layoutActions(PROJECT_SWITCHER),
+    ...Object.values(row.VIEW_MENUS).flatMap((layout) => layoutActions(layout)),
+  ]),
 ] as AnyAction[];
 
 /** An action with keys, as the list of shortcuts shows it. */

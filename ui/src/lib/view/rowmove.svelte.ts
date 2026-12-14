@@ -8,7 +8,8 @@ import type { MenuEntry } from "../shell/menu";
 import type { PickItem } from "../shell/PickPopup.svelte";
 import type { Item } from "./flatten";
 import type { ViewKeys } from "./keys.svelte";
-import { menuEntries, type MenuAction, type Order } from "./menus";
+import { targetEntries, viewMenuContext } from "../actions/row";
+import type { MenuAction, Order } from "./menus";
 import { gapAt, moveStep, moveTo, ORDERED_GROUPS, orderOf, textItem } from "./reorder";
 import type { ViewState } from "./state.svelte";
 
@@ -134,7 +135,7 @@ export class RowMoves {
       heading: `Move ${count}to`,
       targets: infos.map((info) => ({ id: info.id, name: name(info.id), tag: ws.tagClass(info.id), pending: true }) as PickItem),
       previews: new Map(),
-      extra: menuEntries({ type: "pill", doc, current: ws.current === doc }, this.runMenu),
+      extra: targetEntries(viewMenuContext(ws, this.s.current, { type: "pill", doc, current: ws.current === doc }, this.runMenu)),
       anchor: element,
       ids,
     };

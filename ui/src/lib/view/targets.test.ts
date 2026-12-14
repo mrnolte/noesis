@@ -4,7 +4,7 @@ import { Selection } from "../select/selection.svelte";
 import type { Workspace } from "../shell/workspace.svelte";
 import { flatten, folding, type Item } from "./flatten";
 import { prefixSelectable, selectable } from "./keys.svelte";
-import type { MenuAction, MenuTarget } from "./menus";
+import { NOUNS, nounOf, rowNoun, type MenuAction, type MenuTarget } from "./menus";
 import { arrangeOntology } from "./model";
 import { menuTargets, referenceOf, runMenu, tabTarget, type MenuHost, type MenuView } from "./targets";
 
@@ -20,7 +20,7 @@ function viewOf(items: Item[], selection = new Selection()): MenuView {
     rowInfo: () => undefined,
     orderFor: () => null,
     selection,
-    selectionTarget: (): MenuTarget => ({ type: "selection", keys: [...selection.keys], count: selection.size, editable: 0, noun: "Axioms", text: "" }),
+    selectionTarget: (): MenuTarget => ({ type: "selection", keys: [...selection.keys], count: selection.size, editable: 0, noun: NOUNS.axiom, text: "" }),
   };
 }
 
@@ -85,7 +85,6 @@ describe("targets of the context menu", () => {
       moveRow: (key, step) => done.push(`move ${key} ${step}`),
       addTo: (id) => done.push(`add ${id}`),
       toggleFold: (id) => done.push(`fold ${id}`),
-      foldAll: (open) => done.push(`all ${open}`),
       popupAt: () => done.push("popup"),
       listElement: () => undefined,
     };
@@ -96,10 +95,9 @@ describe("targets of the context menu", () => {
       { type: "move", key: "k", step: -1 },
       { type: "add", id: "prefixes" },
       { type: "fold", id: "header", open: true },
-      { type: "foldAll", open: false },
     ];
     for (const action of actions) runMenu(action, host);
-    expect(done).toEqual(["act k version", "act k delete", "delete", "move k -1", "add prefixes", "fold header", "all false"]);
+    expect(done).toEqual(["act k version", "act k delete", "delete", "move k -1", "add prefixes", "fold header"]);
   });
 });
 
@@ -112,5 +110,19 @@ describe("selectable rows", () => {
     expect(prefixes.length).toBeGreaterThan(0);
     expect(rows.some((it) => prefixSelectable(it))).toBe(false);
     expect(items.filter((it) => it.type !== "entry").some((it) => selectable(it) || prefixSelectable(it))).toBe(false);
+  });
+});
+
+describe("names of rows", () => {
+  it("rows_are_named_by_their_kind", () => {
+    const axiom = { gca: false, annotation: false };
+    const annotation = { gca: false, annotation: true };
+    const gca = { gca: true, annotation: false };
+    expect(nounOf([gca, gca])).toBe(NOUNS.gca);
+    expect(nounOf([annotation, annotation])).toBe(NOUNS.annotation);
+    expect(nounOf([gca, annotation])).toBe(NOUNS.axiom);
+    expect(nounOf([axiom])).toBe(NOUNS.axiom);
+    expect(nounOf([])).toBe(NOUNS.axiom);
+    expect(rowNoun(gca)).toBe(NOUNS.gca);
   });
 });

@@ -8,7 +8,7 @@ import { mfgView } from "../fixtures";
 import { clearAnswers } from "../popup/answers";
 import { Workspace } from "../shell/workspace.svelte";
 import ViewTab from "./ViewTab.svelte";
-import { cleanUp, mountTest, until } from "../../test/helpers";
+import { cleanUp, mountTest, stubClipboard, until } from "../../test/helpers";
 
 let ws: Workspace | null = null;
 
@@ -94,7 +94,7 @@ describe("multiple selection in views", () => {
     flushSync();
     const labels = [...document.querySelectorAll(".menu-pop .mi")].map((b) => b.textContent?.trim() ?? "");
     expect(labels.some((l) => l.startsWith("Delete Selected 2 Axioms"))).toBe(true);
-    expect(labels.some((l) => l.startsWith("Move Selected 2 Axioms to Ontology…"))).toBe(true);
+    expect(labels.some((l) => l.startsWith("Move 2 Axioms to Ontology…"))).toBe(true);
     [...document.querySelectorAll<HTMLButtonElement>(".menu-pop .mi")].find((b) => b.textContent?.startsWith("Delete Selected 2 Axioms"))?.click();
     await until(() => executed.length === 1);
     expect(executed[0].label).toBe("Delete 2 Rows");
@@ -119,8 +119,85 @@ describe("multiple selection in views", () => {
     press(cells[1], { ctrlKey: true });
     cells[0].querySelector(".row")?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
     flushSync();
-    [...document.querySelectorAll<HTMLButtonElement>(".menu-pop .mi")].find((b) => b.textContent?.startsWith("Move Selected 2 Axioms"))?.click();
+    [...document.querySelectorAll<HTMLButtonElement>(".menu-pop .mi")].find((b) => b.textContent?.startsWith("Move 2 Axioms"))?.click();
     flushSync();
     expect(ws?.dialog.find("moveAxioms")?.value.ids.length).toBe(2);
+  });
+});
+
+describe("keys of the rows", () => {
+  /** Presses a key at the row of `cell`, as the view gets it. */
+  function key(cell: Element, init: KeyboardEventInit): KeyboardEvent {
+    const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+    cell.querySelector(".row")?.dispatchEvent(event);
+    flushSync();
+    return event;
+  }
+
+  it("delete_removes_the_selected_rows_as_one_step", async () => {
+    const executed = await mountMfg();
+    const [first, second] = rowCells();
+    // Two selected rows go as one step.
+    press(first, { ctrlKey: true });
+    press(second, { ctrlKey: true });
+    expect(key(second, { key: "Delete" }).defaultPrevented).toBe(true);
+    await until(() => executed.length === 1);
+    expect(executed[0].commands).toHaveLength(2);
+  });
+
+  it("a_key_on_a_row_outside_the_selection_leaves_the_selection", async () => {
+    await mountMfg();
+    const cells = rowCells();
+    const prefixes = [...document.querySelectorAll<HTMLElement>('.tr[data-table="prefixes"]:not(.th)')];
+    prefixes.forEach((row) => row.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true })));
+    flushSync();
+    expect(document.querySelectorAll(".cell.selected").length).toBe(2);
+    // Alt+↓ on a row of axioms acts on that row only, and the prefixes stay selected.
+    key(cells[0], { key: "ArrowDown", altKey: true });
+    expect(document.querySelectorAll(".cell.selected").length).toBe(2);
+  });
+
+  it("delete_removes_the_row_in_focus", async () => {
+    const executed = await mountMfg();
+    const [first] = rowCells();
+    press(first, {});
+    expect(key(first, { key: "Delete" }).defaultPrevented).toBe(true);
+    await until(() => executed.length === 1);
+    expect(executed[0].commands).toHaveLength(1);
+  });
+
+  it("ctrl_c_copies_the_row_or_the_selection_unless_text_is_selected", async () => {
+    await mountMfg();
+    const copied = stubClipboard();
+    const [first, second] = rowCells();
+    press(first, {});
+    window.getSelection()?.removeAllRanges();
+    expect(key(first, { key: "c", code: "KeyC", ctrlKey: true }).defaultPrevented).toBe(true);
+    await until(() => copied.length === 1);
+    expect(copied[0].split("\n")).toHaveLength(1);
+    // Both selected rows, one per line.
+    press(second, { ctrlKey: true });
+    window.getSelection()?.removeAllRanges();
+    key(second, { key: "c", code: "KeyC", ctrlKey: true });
+    await until(() => copied.length === 2);
+    expect(copied[1].split("\n")).toHaveLength(2);
+    // Text selected with the pointer: the browser copies that.
+    const range = document.createRange();
+    range.selectNodeContents(first.querySelector(".row") as Node);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+    expect(key(first, { key: "c", code: "KeyC", ctrlKey: true }).defaultPrevented).toBe(false);
+    window.getSelection()?.removeAllRanges();
+  });
+
+  it("a_key_in_a_field_belongs_to_the_field", async () => {
+    const executed = await mountMfg();
+    const [first] = rowCells();
+    press(first, {});
+    const field = first.appendChild(document.createElement("input"));
+    const event = new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true });
+    field.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(executed).toEqual([]);
   });
 });

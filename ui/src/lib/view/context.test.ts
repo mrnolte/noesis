@@ -12,18 +12,21 @@ import type { MenuEntry } from "../shell/menu";
 import { Workspace } from "../shell/workspace.svelte";
 import { restoreLook, windowPart } from "../shell/persist.svelte";
 import { annotationColumns, PROPERTY_COLUMN, TYPE_COLUMN } from "./columns";
-import { menuEntries, type MenuAction, type MenuTarget, type RowInfo } from "./menus";
+import { targetEntries, viewMenuContext } from "../actions/row";
+import { NOUNS, type MenuAction, type MenuTarget, type RowInfo } from "./menus";
 import { arrangeOntology, TYPE_MIN } from "./model";
 import { gapAt, moveStep, moveTo, orderOf, textItem } from "./reorder";
 import { COLUMN_MIN, columnKey, gridColumns, minWidth } from "./tables.svelte";
 import ViewTab from "./ViewTab.svelte";
-import { cleanUp, mountTest, stubClipboard, uiSettingsOf, until } from "../../test/helpers";
+import { cleanUp, mountTest, projectShell, stubClipboard, uiSettingsOf, until } from "../../test/helpers";
+import { app } from "../actions/platform.svelte";
 import { uiSettings } from "../settings.svelte";
 
 /** The user's settings of these tests, with times of their own. */
 const OPEN_DELAY = 300;
 beforeEach(() => {
   uiSettings.current = uiSettingsOf({ hoverOpenMs: OPEN_DELAY });
+  app.info = { version: "", platform: "windows", developer: false };
 });
 
 let ws: Workspace | null = null;
@@ -131,6 +134,18 @@ describe("value type popup", () => {
   });
 });
 
+/** The entries of the context menu of `target` in a project window; an entry runs `act`. */
+function viewMenu(target: MenuTarget, act: (action: MenuAction) => void): MenuEntry[] {
+  mockIPC(() => null);
+  const ws = new Workspace();
+  ws.shell = projectShell();
+  // The view whose menu it is.
+  ws.openTab({ type: "entity", iri: "http://e/Shown" });
+  const on = ws.tab(ws.active);
+  if (on) ws.views.set(on.id, { foldAll: () => {} } as never);
+  return targetEntries(viewMenuContext(ws, on, target, act));
+}
+
 /** The labels of `entries`, „—“ for a separator, disabled ones with their reason. */
 function labels(entries: MenuEntry[]): string[] {
   return entries.map((e) =>
@@ -144,10 +159,10 @@ describe("context menus", () => {
   it("menu_entries", () => {
     const acts: MenuAction[] = [];
     const act = (a: MenuAction) => acts.push(a);
-    const of = (target: MenuTarget) => labels(menuEntries(target, act));
-    expect(of({ type: "row", key: "r", info, order: null })).toEqual(["Edit", "Add Annotation", "Change Value Type…", "—", "Copy", "Copy Value", "—", "Delete"]);
+    const of = (target: MenuTarget) => labels(viewMenu(target, act));
+    expect(of({ type: "row", key: "r", info, order: null, noun: NOUNS.axiom })).toEqual(["Edit", "Add Annotation", "Change Value Type…", "—", "Copy", "Copy Value", "—", "Delete"]);
     expect(
-      of({ type: "row", key: "r", info: { ...info, value: null, canEdit: false, canAnnotate: false, canDelete: false, canCopyTo: true }, order: null }),
+      of({ type: "row", key: "r", info: { ...info, value: null, canEdit: false, canAnnotate: false, canDelete: false, canCopyTo: true }, order: null, noun: NOUNS.axiom }),
     ).toEqual(["(Edit: Read-Only)", "—", "Copy", "Copy to Current Ontology"]);
     expect(
       of({ type: "import", key: "i", iri: "http://e/a", doc: 2, catalog: "/p/catalog-v001.xml", web: false, cached: false, editable: true, order: null }),
@@ -190,13 +205,13 @@ describe("context menus", () => {
     ]);
     expect(of({ type: "iri", key: "head", which: "IRI", value: "http://e/A", editable: false, pinned: true })).toEqual(["Copy", "Unpin", "—", "Open in Browser"]);
     expect(of({ type: "path", path: "C:/p/o.ttl", relative: "o.ttl", doc: 3 })).toEqual([
-      "Focus in Project View",
+      "Select in Project Window",
       "Reveal in Explorer",
       "—",
       "Copy Path",
       "Copy Relative Path",
     ]);
-    expect(of({ type: "catalog", path: "C:/p/catalog-v001.xml" })).toEqual(["Open Catalog", "Focus in Project View", "Reveal in Explorer"]);
+    expect(of({ type: "catalog", path: "C:/p/catalog-v001.xml", relative: "catalog-v001.xml" })).toEqual(["Open Catalog", "Select in Project Window", "Reveal in Explorer"]);
     expect(of({ type: "title", id: "header.annotations", open: true, add: "Annotations" })).toEqual([
       "Add Annotations",
       "—",
@@ -212,14 +227,14 @@ describe("context menus", () => {
       "Copy Short Name",
     ]);
     expect(of({ type: "pill", doc: 3, current: true })).toEqual(["Open Ontology", "(Make Current Ontology: It Is the Current Ontology)"]);
-    expect(of({ type: "empty", wide: "Scroll" })).toEqual(["Expand All", "Collapse All", "—", "Wide Tables"]);
+    expect(of({ type: "empty" })).toEqual(["Expand All", "Collapse All", "—", "Wide Tables"]);
     // Building menus runs nothing.
     expect(acts).toEqual([]);
   });
 
   it("disabled_entry_reason", () => {
     const acts: MenuAction[] = [];
-    const entries = menuEntries({ type: "row", key: "r", info, order: { up: false, down: true, reason: "Reordering Needs Turtle or RDF/XML" } }, (a) => acts.push(a));
+    const entries = viewMenu({ type: "row", key: "r", info, order: { up: false, down: true, reason: "Reordering Needs Turtle or RDF/XML" }, noun: NOUNS.axiom }, (a) => acts.push(a));
     const up = entries.find((e) => e.kind === "item" && e.label === "Move Up");
     const down = entries.find((e) => e.kind === "item" && e.label === "Move Down");
     expect(up).toMatchObject({ disabled: true, title: "Reordering Needs Turtle or RDF/XML", shortcut: "Alt+↑" });
@@ -253,6 +268,7 @@ async function mountMfg(view: OntologyView = mfgView()): Promise<string[]> {
   const w = new Workspace();
   ws = w;
   w.listen();
+  w.shell = projectShell();
   w.project = { revision: 4, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
   w.current = 3;
   w.openTab({ type: "ontology", doc: 3 });
@@ -303,7 +319,7 @@ describe("context menus in the view", () => {
     expect(document.querySelector(".menu-pop")).toBeNull();
     // The file of the ontology in its source box.
     rightClick(document.querySelector('.obox [data-menu="path"]'));
-    expect(menuLabels()).toEqual(["Focus in Project View", "Reveal in Explorer", "—", "Copy Path", "Copy Relative Path"]);
+    expect(menuLabels()).toEqual(["Select in Project Window", "Reveal in Explorer", "—", "Copy Path", "Copy Relative Path"]);
     menuItem("Reveal in Explorer")?.click();
     await until(() => asked.includes("reveal_in_explorer"));
     expect(asked.at(-1)).toBe("/p/ontologies/mfg.ttl");
@@ -321,7 +337,7 @@ describe("context menus in the view", () => {
       await until(() => document.querySelector('.obox [data-menu="path"]') !== null);
       rightClick(document.querySelector('.obox [data-menu="path"]'));
       expect(menuItem("Copy Relative Path")?.getAttribute("aria-disabled") === "true").toBe(!inside);
-      expect(menuItem("Focus in Project View")?.getAttribute("aria-disabled") === "true").toBe(!inside);
+      expect(menuItem("Select in Project Window")?.getAttribute("aria-disabled") === "true").toBe(!inside);
       document.querySelector(".menu-pop")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
       flushSync();
     }
@@ -473,7 +489,7 @@ describe("reordering in the text", () => {
     const order = orderOf(g, 1, { type: "Canonical", format: "Manchester Syntax" }, true);
     expect(order).toEqual({ up: false, down: false, reason: "Reordering Needs Turtle or RDF/XML: Manchester Syntax Writes in Canonical Order" });
     // The menu greys Move Up / Move Down out and says why.
-    const entries = menuEntries({ type: "prefix", key: "p", name: "x", namespace: "http://x#", editable: true, builtIn: false, order }, () => {});
+    const entries = viewMenu({ type: "prefix", key: "p", name: "x", namespace: "http://x#", editable: true, builtIn: false, order }, () => {});
     const up = entries.find((e) => e.kind === "item" && e.label === "Move Up");
     expect(up?.kind === "item" && up.disabled).toBe(true);
     expect(up?.kind === "item" ? up.title : undefined).toBe(order?.reason);

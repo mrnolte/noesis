@@ -15,6 +15,8 @@ import { type LayoutItem, entries } from "./menus";
 import { enterPlace, leavePlace } from "./place.svelte";
 import { app } from "./platform.svelte";
 import { ALL_ACTIONS, APP_ACTIONS, appActions, mainMenu, windowContext, shortcutList } from "./registry";
+import { NOUNS, type MenuTarget } from "../view/menus";
+import { VIEW_KEY_ACTIONS, VIEW_MENUS, targetEntries, viewMenuContext } from "./row";
 import ShortcutsDialog from "./ShortcutsDialog.svelte";
 import { FOCUS_MENU, TAB_MENU, barContext } from "./tab";
 
@@ -81,6 +83,25 @@ function item(list: MenuEntry[], label: string): Extract<MenuEntry, { kind: "ite
 const labels = (list: MenuEntry[]) => list.map((e) => (e.kind === "separator" ? "-" : e.label));
 
 const key = (init: KeyboardEventInit) => new KeyboardEvent("keydown", { cancelable: true, ...init });
+
+const order = { up: true, down: false, reason: "At the End" };
+const info = { canEdit: true, canAnnotate: true, canDelete: true, canCopyTo: true, canMove: true, text: "t", value: "v", canChangeType: true };
+/** One target of each kind a view has, with all it can offer. */
+const TARGETS: MenuTarget[] = [
+  { type: "row", key: "r", info, order, noun: NOUNS.axiom },
+  { type: "import", key: "i", iri: "http://e/i", doc: 1, catalog: "/p/c.xml", web: true, cached: true, editable: true, order },
+  { type: "indirect", key: "x", iri: "http://e/x", doc: 1, importDoc: 0 },
+  { type: "prefix", key: "p", name: "e", namespace: "http://e/", editable: true, builtIn: false, order },
+  { type: "iri", key: "ids", which: "Ontology IRI", value: "http://e/o", editable: true, pinned: false, entity: { kind: "Class", name: "O" } },
+  { type: "path", path: "/p/o0.ttl", relative: "o0.ttl", doc: 0 },
+  { type: "catalog", path: "/p/c.xml", relative: "c.xml" },
+  { type: "title", id: "s", open: true, add: "Annotations" },
+  { type: "reference", target: { type: "entity", iri: "http://e/A" }, iri: "http://e/A", name: "e:A", kind: "Class" },
+  { type: "pill", doc: 0, current: false },
+  { type: "selection", keys: ["r"], count: 2, editable: 1, text: "t", noun: NOUNS.axiom },
+  { type: "prefixSelection", count: 2, editable: true, text: "t" },
+  { type: "empty" },
+];
 
 describe("main menu", () => {
   it("lists_the_menus_of_the_app", () => {
@@ -274,6 +295,38 @@ describe("one register for every place", () => {
       check(entries(TAB_MENU, { ...barContext(ws, ws.tab(id)), tabs: [], group: ws.editors.focused }));
       check(entries(FOCUS_MENU, barContext(ws, ws.tab(id))));
     }
+    // Every kind of target of a view, with all it can offer.
+    expect(new Set(TARGETS.map((t) => t.type))).toEqual(new Set(Object.keys(VIEW_MENUS)));
+    for (const target of TARGETS) {
+      const list = targetEntries(viewMenuContext(ws, ws.tab("doc:1"), target, () => {}));
+      expect(list.length, target.type).toBeGreaterThan(0);
+      check(list);
+    }
+  });
+
+  it("every_action_is_in_the_register", async () => {
+    // Each action of each area, as its module exports it.
+    const modules = await Promise.all([import("./edit"), import("./file"), import("./help"), import("./row"), import("./tab"), import("./view")]);
+    const exported = modules.flatMap((m) => Object.values(m)).flatMap((v) => (Array.isArray(v) ? v : [v]));
+    const actions = exported.filter((v): v is AnyAction => typeof v === "object" && v !== null && "id" in v && "group" in v);
+    const missing = actions.filter((a) => !ALL_ACTIONS.includes(a)).map((a) => a.id);
+    expect(missing).toEqual([]);
+  });
+
+  it("the_keys_of_rows_leave_other_targets_alone", () => {
+    const { ws } = setup();
+    const acted: unknown[] = [];
+    for (const target of TARGETS) {
+      const kind = target.type;
+      const ctx = viewMenuContext(ws, ws.tab("doc:1"), target, (a) => acted.push(a));
+      for (const action of VIEW_KEY_ACTIONS) {
+        if (VIEW_MENUS[kind].items.includes(action)) continue;
+        expect(action.shown?.(ctx), `${action.id} on ${kind}`).toBe(false);
+        expect(action.title?.(ctx, "windows") ?? action.name).toBe(action.name);
+        action.run?.(ctx);
+      }
+    }
+    expect(acted).toEqual([]);
   });
 
   it("every_action_id_is_its_own", () => {
@@ -310,6 +363,12 @@ describe("one register for every place", () => {
     expect(navigate).toContain("Select in Project Window");
     ws.openTab({ type: "entity", iri: "http://e/A" }, "A", "Class");
     expect(labels(menu(ws, own, "Navigate"))).toContain("Select in Entities Window");
+    // The menus of a view name them the same.
+    const view = (target: MenuTarget) => labels(targetEntries(viewMenuContext(ws, ws.tab("doc:1"), target, () => {})));
+    expect(view({ type: "path", path: "/p/o0.ttl", relative: "o0.ttl", doc: 0 })).toContain("Select in Project Window");
+    const canMove = { canEdit: true, canAnnotate: false, canDelete: false, canCopyTo: false, canMove: true, text: "t", value: null, canChangeType: false };
+    expect(view({ type: "row", key: "r", info: canMove, order: null, noun: NOUNS.axiom })).toContain("Move Axiom to Ontology…");
+    expect(view({ type: "selection", keys: ["a", "b"], count: 2, editable: 2, text: "t", noun: NOUNS.annotation })).toContain("Move 2 Annotations to Ontology…");
     // One move, three counts.
     const move = (count: number) => labels(menu(ws, own, "Refactor", { ...none, count }))[0];
     expect([move(0), move(1), move(3)]).toEqual(["Move Axioms to Ontology…", "Move Axiom to Ontology…", "Move 3 Axioms to Ontology…"]);

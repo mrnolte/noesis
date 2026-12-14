@@ -82,6 +82,11 @@ export function entries<C>(layout: MenuLayout<C>, ctx: C): MenuEntry[] {
   return out;
 }
 
+/** The actions `layout` lists, inline lists included. */
+export function layoutActions<C>(layout: MenuLayout<C>): Action<C>[] {
+  return layout.items.flatMap((item) => (item === "-" ? [] : isAction(item) ? [item] : "inline" in item ? [item.inline] : []));
+}
+
 /** The key of `action` as it shows on this system, or `""` without one. */
 export function actionKey(action: AnyAction): string {
   return shortcutOf(action, app.info.platform) ?? "";
