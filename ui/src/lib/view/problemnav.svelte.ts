@@ -1,12 +1,11 @@
 // The problems of a view tab: marks along the scroll bar, F2 from one to the next, a place shown with its popup.
 
 import { tick } from "svelte";
-import { NOTHING_IN_FOCUS } from "../actions/context";
 import type { Anchor, ViewProblem } from "../api/bindings";
 import type { popupContext } from "../popup/side.svelte";
 import { locateInView } from "../problems/locate";
 import { anchorKey as problemKey, nextProblem } from "../problems/navigate";
-import { fixesAt } from "../problems/quickfix";
+import { NO_PROBLEMS_HERE, applyFirstFixAt, problemIds, showFixesAt } from "../problems/quickfix";
 import { stripeMarks } from "../problems/stripe";
 import type { RailMark } from "../scroll/overlay";
 import { everything, filters } from "../shell/scope";
@@ -154,18 +153,20 @@ export class ProblemNav {
     if (problem) await this.show(problem, null);
   };
 
-  /** Whether `here` has an item to act on: any item of the shown view in focus (a row, the declarations, a title);
-   *  else why not. */
-  readonly canActHere = (): true | string => {
+  /** The marks of problems in the item in focus; none without a focus or in the source. */
+  private marksHere(): HTMLElement[] {
     const s = this.s;
-    return s.current.mode !== "source" && s.indexOf(s.current.focus) >= 0 ? true : NOTHING_IN_FOCUS;
-  };
+    if (s.current.mode === "source" || s.current.focus === null) return [];
+    const cell = s.list?.element()?.querySelector<HTMLElement>(`[data-focus="${CSS.escape(s.current.focus)}"]`);
+    return [...(cell?.querySelectorAll<HTMLElement>("[data-problems]") ?? [])];
+  }
 
-  /** Alt+Enter: the problems of the item in focus with their fixes; Alt+Shift+Enter (`first`) applies the first fix. */
-  readonly here = (first: boolean) => {
-    const s = this.s;
-    const cell = s.list?.element()?.querySelector<HTMLElement>(`[data-focus="${CSS.escape(s.current.focus ?? "")}"]`);
-    const marked = [...(cell?.querySelectorAll<HTMLElement>("[data-problems]") ?? [])];
-    fixesAt(s.ws, marked, first, (element, ids) => this.popups.pin(element, ids, null));
-  };
+  /** Whether the item in focus has problems; else why not. */
+  readonly problemsHere = (): true | string => (problemIds(this.marksHere()).length > 0 ? true : NO_PROBLEMS_HERE);
+
+  /** Alt+Enter: the problems of the item in focus with their fixes, pinned. */
+  readonly showFixesHere = () => showFixesAt(this.marksHere(), (element, ids) => this.popups.pin(element, ids, null));
+
+  /** Alt+Shift+Enter: the first fix of the problems of the item in focus. */
+  readonly applyFirstFixHere = () => void applyFirstFixAt(this.s.ws, this.marksHere());
 }

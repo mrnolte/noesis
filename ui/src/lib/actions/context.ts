@@ -61,12 +61,18 @@ export interface AppContext extends TabContext, MoveContext, OpenContext {
 export interface Place {
   /** Opens the filter field. */
   find?: () => void;
-  /** The problems of the row in focus: shows them with their fixes, or with `first` applies the first fix. */
-  quickFixes?: { enabled(): true | string; run(first: boolean): void };
+  /** The problems where the focus is: whether there are any (else why not), showing them with their fixes, applying
+   *  the first fix. */
+  quickFixes?: { enabled(): true | string; show(): void; applyFirst(): void };
 }
 
 /** Why an action on the item in focus (its quick fixes) does nothing. */
 export const NOTHING_IN_FOCUS = "Nothing in Focus";
+
+/** Whether the project keeps settings (suppressions, rules, its name): a folder does, a single file does not. */
+export function hasProjectSettings(ws: Workspace): boolean {
+  return ws.project?.has_settings ?? false;
+}
 
 /** Why an action that needs a project does nothing. */
 export const NO_PROJECT = "No Project";

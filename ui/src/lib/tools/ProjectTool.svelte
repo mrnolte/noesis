@@ -8,6 +8,7 @@
   loaded files outside it: „External Files“ and „Online Resources“, each only when not empty, read-only.
 -->
 <script lang="ts">
+  import { hasProjectSettings } from "../actions/context";
   import { onMount } from "svelte";
   import { commands, type ExternalEntry, type ExternalFiles, type FileEntry } from "../api/bindings";
   import { call } from "../api/core";
@@ -294,7 +295,7 @@
       aria-label="New…"
       title="New…"
       aria-haspopup="menu"
-      disabled={ws.project === null || ws.project.has_settings === false}
+      disabled={!hasProjectSettings(ws)}
       onclick={(e) => {
         const at = e.currentTarget;
         menu = { entries: entries(NEW_FILE_MENU, newFileContext()), ...menuAt(null, at), label: "New" };

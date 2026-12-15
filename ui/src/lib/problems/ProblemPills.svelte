@@ -70,6 +70,7 @@
     const have = untrack(() => listed);
     if (have !== null && same(have.wanted, asked)) return;
     const ticket = lists.next();
+    // A list that follows its ids, not an action: a failure is no message, the next opening asks again.
     call(commands.diagnosticsById(asked.ids)).then(
       (items) => {
         if (ticket.current) listed = { wanted: asked, items };

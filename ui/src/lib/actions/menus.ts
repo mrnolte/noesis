@@ -98,3 +98,15 @@ export function actionTip(action: AnyAction, title = nameOf(action, app.info.pla
   const key = actionKey(action);
   return key ? `${title} (${key})` : title;
 }
+
+/** One menu of the menus of several things: the entries of each, under its heading where there are several, parted
+ *  by separators. */
+export function sectionsOf(parts: { heading: string; entries: MenuEntry[] }[]): MenuEntry[] {
+  const out: MenuEntry[] = [];
+  for (const part of parts) {
+    if (out.length > 0) out.push({ kind: "separator" });
+    if (parts.length > 1) out.push({ kind: "heading", label: part.heading });
+    out.push(...part.entries);
+  }
+  return out;
+}

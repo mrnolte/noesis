@@ -1,5 +1,8 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
+import { EditorView } from "@codemirror/view";
+import { applyFirstFix, quickFixes } from "../actions/edit";
 import type { ModelChanged, SourceView } from "../api/bindings";
 import { Workspace } from "../shell/workspace.svelte";
 import SourceEditor from "./SourceEditor.svelte";
@@ -83,28 +86,18 @@ describe("source editor", () => {
     expect(document.querySelector(".cm-content")?.getAttribute("contenteditable")).toBe("true");
   });
 
-  it("source_offers_the_actions_of_its_problems", async () => {
-    // `:A` in line 2 is marked with one problem that has a fix.
+  /** The source of the tab with `:A` in line 2 marked by the problem d1 (with a fix); `lookUp` answers its
+   *  lookup. */
+  async function markedSource(lookUp: () => unknown, other: (cmd: string, args: unknown) => unknown = () => null) {
     const from = TEXT.indexOf(":A a");
-    const diagnostic = {
-      id: "d1",
-      rule: "owl.undeclared-entity",
-      severity: "Warning",
-      locations: [],
-      message: [{ type: "Text", value: "A is not declared" }],
-      detail: [],
-      related: [],
-      fixes: [{ title: [{ type: "Text", value: "Declare A" }], kind: { type: "Change", components: 1 } }],
-      suppressible: true,
-    };
     mockIPC(
-      (cmd) => {
+      (cmd, args) => {
         if (cmd === "view_source") return source(false);
         if (cmd === "source_decorations") {
           return { revision: 5, highlights: [], folds: [], broken: [], problems: [{ from, to: from + 2, severity: "Warning", ids: ["d1"] }] };
         }
-        if (cmd === "diagnostics_by_id") return [diagnostic];
-        return null;
+        if (cmd === "diagnostics_by_id") return lookUp();
+        return other(cmd, args);
       },
       { shouldMockEvents: true },
     );
@@ -118,18 +111,82 @@ describe("source editor", () => {
     tab.mode = "source";
     mountTest(SourceEditor, { target: document.body, props: { ws, tab } });
     await until(() => document.querySelector("[data-problems]") !== null);
+    return document.querySelector<HTMLElement>("[data-problems]")!;
+  }
+
+  const rightClick = (element: HTMLElement) =>
+    element.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+
+  const declare = (fix: string) => ({
+    id: "d1",
+    rule: "owl.undeclared-entity",
+    severity: "Warning",
+    locations: [],
+    message: [{ type: "Text", value: "A is not declared" }],
+    detail: [],
+    related: [],
+    fixes: [{ title: [{ type: "Text", value: fix }], kind: { type: "Change", components: 1 } }],
+    suppressible: true,
+  });
+
+  it("source_offers_the_actions_of_its_problems", async () => {
+    const mark = await markedSource(() => [declare("Declare A")]);
 
     // Right click on the mark: its fixes and the rest of the menu.
-    const mark = document.querySelector<HTMLElement>("[data-problems]");
-    mark?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+    rightClick(mark);
     await until(() => (document.body.textContent ?? "").includes("Declare A"));
     expect(document.body.textContent).toContain("Suppress Here");
     expect(document.body.textContent).toContain("Disable Rule owl.undeclared-entity");
 
-    // Alt+Enter where there is none: a note, nothing else.
-    const content = document.querySelector<HTMLElement>(".cm-content");
-    content?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", altKey: true, bubbles: true, cancelable: true }));
-    await until(() => (ws?.notifications.balloons ?? []).some((n) => n.text === "No Problems Here"));
+    // The caret where there is no problem: Show Quick Fixes is off and says why, Alt+Enter does nothing.
+    const content = document.querySelector<HTMLElement>(".cm-content")!;
+    content.focus();
+    expect(quickFixes.enabled?.(null)).toBe("No Problems Here");
+    content.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", altKey: true, bubbles: true, cancelable: true }));
+    await tick();
+    expect(ws?.notifications.balloons ?? []).toEqual([]);
+  });
+
+  it("the_caret_on_a_mark_applies_the_first_fix_of_its_problem", async () => {
+    const applied: unknown[] = [];
+    await markedSource(
+      () => [declare("Declare A")],
+      (cmd, args) => {
+        if (cmd === "preview_quick_fix") return { files: [], revision: 5, label: "Fix", added: [], removed: [], other: [], confirm: false };
+        if (cmd === "apply_quick_fix") applied.push(args);
+        return null;
+      },
+    );
+    const content = document.querySelector<HTMLElement>(".cm-content")!;
+    content.focus();
+    EditorView.findFromDOM(content)!.dispatch({ selection: { anchor: TEXT.indexOf(":A a") + 1 } });
+    expect(quickFixes.enabled?.(null)).toBe(true);
+    // Edit › Apply First Quick Fix: the place the key also reaches (jsdom lays out no text for the editor's keys).
+    applyFirstFix.run?.(null);
+    await until(() => applied.length === 1);
+    expect(applied[0]).toMatchObject({ id: "d1", index: 0 });
+  });
+
+  it("the_menu_of_a_mark_asked_for_last_wins", async () => {
+    // The first lookup answers after the second.
+    let release: (value: unknown) => void = () => {};
+    const answers = [new Promise((resolve) => (release = resolve)), Promise.resolve([declare("Newer Fix")])];
+    const mark = await markedSource(() => answers.shift());
+    rightClick(mark);
+    rightClick(mark);
+    await until(() => (document.body.textContent ?? "").includes("Newer Fix"));
+    release([declare("Older Fix")]);
+    await tick();
+    await tick();
+    expect(document.body.textContent).not.toContain("Older Fix");
+  });
+
+  it("a_failing_lookup_for_the_menu_of_a_mark_is_reported", async () => {
+    const mark = await markedSource(() => {
+      throw new Error("Problem Gone");
+    });
+    rightClick(mark);
+    await until(() => ws?.error === "Problem Gone");
   });
 
   it("text_being_mapped_asks_for_its_colors_again_once_they_can_be_had", async () => {

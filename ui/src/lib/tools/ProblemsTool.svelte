@@ -22,9 +22,9 @@
   import Message from "../problems/Message.svelte";
   import { openLocation } from "../problems/navigate";
   import { alsoAt, placeOf } from "../problems/place";
-  import { entries } from "../actions/menus";
-  import { FIXES_MENU, problemMenu } from "../actions/problem";
-  import { runFix } from "../problems/quickfix";
+  import { problemMenu } from "../actions/problem";
+  import { NO_PROBLEM_SELECTED, PROBLEM_GONE, applyFirstFixOf, problemsNow } from "../problems/quickfix";
+  import type { Place } from "../actions/context";
   import ContextMenu, { menuAt, type OpenMenu } from "../shell/ContextMenu.svelte";
   import type { MenuEntry } from "../shell/menu";
   import type { Tab, Workspace } from "../shell/workspace.svelte";
@@ -341,17 +341,13 @@
     }
   }
 
-  /** The problem of `row` as it is now: the row's own if its page is current (a tab's group comes whole with each
-   *  answer, never stale), else the core's (the same id), or `null` with a message if it is gone. */
+  /** The problem of `row` as it is now. A row of a current page is used as it is; a stale one (its page is of an
+   *  older check) is looked up again by its id. `null` with a message if it is gone or the lookup failed. */
   async function current(row: Extract<Row, { type: "problem" }>): Promise<Diagnostic | null> {
     if (!row.stale) return row.d;
-    try {
-      const [now] = await call(commands.diagnosticsById([row.d.id]));
-      if (now) return now;
-      ws.notify({ kind: "info", text: "Problem No Longer Exists" });
-    } catch (err) {
-      ws.report(err);
-    }
+    const found = await problemsNow(ws, [row.d.id]);
+    if (found?.[0]) return found[0];
+    if (found) ws.notify({ kind: "info", text: PROBLEM_GONE });
     return null;
   }
 
@@ -420,10 +416,6 @@
 
   /** Opens the problem of `row`, as it is now. */
   async function openRow(row: Extract<Row, { type: "problem" }>) {
-    if (!row.stale) {
-      open(row.d);
-      return;
-    }
     const d = await current(row);
     if (d) open(d);
   }
@@ -431,26 +423,25 @@
   /** The element of the row `key`. */
   const rowElement = (key: string) => listRoot?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) ?? null;
 
-  /** Edit › Show Quick Fixes (Alt+Enter) on the selected problem, as it is now: its fixes in a menu below it, or with
-   *  `first` the first fix. */
-  const quickFixes = {
-    enabled: () => {
-      const row = problemRows.find((r) => r.key === selected);
-      if (!row) return "No Problem Selected";
-      return row.d.fixes.length > 0 ? true : "No Quick Fixes";
+  /** The selected problem's row, if a problem is selected. */
+  const selectedRow = () => problemRows.find((r) => r.key === selected) ?? null;
+
+  /** Edit › Show Quick Fixes (Alt+Enter) and Apply First Quick Fix (Alt+Shift+Enter) on the selected problem, as it is
+   *  now: its menu below it, or its first fix. */
+  const quickFixes: NonNullable<Place["quickFixes"]> = {
+    enabled: () => (selectedRow() ? true : NO_PROBLEM_SELECTED),
+    show: () => {
+      const row = selectedRow();
+      const element = row && rowElement(row.key);
+      if (row && element) void menuFor(row, null, element);
     },
-    run: (first: boolean) => {
-      const row = problemRows.find((r) => r.key === selected);
+    applyFirst: () => {
+      const row = selectedRow();
       if (!row) return;
+      // A slow lookup for an earlier request (the selection moved on, a menu opened) does not act after a newer one.
+      const ticket = menus.next();
       void current(row).then((d) => {
-        if (!d) return;
-        if (first) {
-          void runFix(ws, d, 0);
-          return;
-        }
-        const element = rowElement(row.key);
-        const box = element?.getBoundingClientRect();
-        if (element && box) menu = { entries: entries(FIXES_MENU, { ws, d }), ...menuAt({ x: box.left, y: box.bottom }, element), label: "Fixes" };
+        if (d && ticket.current) void applyFirstFixOf(ws, [d]);
       });
     },
   };

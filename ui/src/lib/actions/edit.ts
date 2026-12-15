@@ -28,7 +28,7 @@ export const redo = defineAction<{ ws: Workspace }>({
   run: (c) => void c.ws.step("redo"),
 });
 
-/** Whether the place in focus has an item whose problems show; else why not. */
+/** Whether the place in focus has problems where its focus is; else why not. */
 const fixable = () => lastPlace()?.quickFixes?.enabled() ?? NOTHING_IN_FOCUS;
 
 export const quickFixes = defineAction<unknown>({
@@ -39,7 +39,7 @@ export const quickFixes = defineAction<unknown>({
   scope: "app",
   inText: "skip",
   enabled: fixable,
-  run: () => lastPlace()?.quickFixes?.run(false),
+  run: () => lastPlace()?.quickFixes?.show(),
 });
 
 export const applyFirstFix = defineAction<unknown>({
@@ -50,7 +50,7 @@ export const applyFirstFix = defineAction<unknown>({
   scope: "app",
   inText: "skip",
   enabled: fixable,
-  run: () => lastPlace()?.quickFixes?.run(true),
+  run: () => lastPlace()?.quickFixes?.applyFirst(),
 });
 
 export const find = defineAction<unknown>({

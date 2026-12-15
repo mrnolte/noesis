@@ -33,7 +33,7 @@
   import "./highlight.css";
   import { popupContext } from "../popup/side.svelte";
   import { problemMenu } from "../actions/problem";
-  import { fixesAt, plain } from "../problems/quickfix";
+  import { NO_PROBLEMS_HERE, applyFirstFixAt, plain, problemIds, problemsNow, showFixesAt } from "../problems/quickfix";
   import ContextMenu, { menuAt, type OpenMenu } from "../shell/ContextMenu.svelte";
   import Skeleton from "../view/Skeleton.svelte";
 
@@ -106,27 +106,31 @@
     });
   }
 
-  /** Alt+Enter at the caret: its problems with their fixes; Alt+Shift+Enter: the first fix. The editor keeps these
-   *  keys as its own, since keys in a text field stay with it; Edit › Show Quick Fixes reaches the same through the
-   *  place. */
-  function problemsHere(first: boolean): void {
-    fixesAt(ws, markedAtCaret(), first, (element, ids) => popups.pin(element, ids, null));
-  }
-
-  /** Edit › Show Quick Fixes acts on the problems at the caret while the editor has the focus. */
-  const place: Place = { quickFixes: { enabled: () => true, run: problemsHere } };
+  /** Edit › Show Quick Fixes (Alt+Enter) and Apply First Quick Fix (Alt+Shift+Enter) on the problems at the caret.
+   *  The editor keeps these keys as its own, since keys in a text field stay with it; the menu reaches the same
+   *  through the place. */
+  const place: Place = {
+    quickFixes: {
+      enabled: () => (problemIds(markedAtCaret()).length > 0 ? true : NO_PROBLEMS_HERE),
+      show: () => showFixesAt(markedAtCaret(), (element, ids) => popups.pin(element, ids, null)),
+      applyFirst: () => void applyFirstFixAt(ws, markedAtCaret()),
+    },
+  };
   onDestroy(() => leavePlace(place));
 
-  /** The context menu on a marked range: the fixes and the rest of the problems' menu. */
+  /** The context menu on a marked range: the fixes and the rest of the problems' menu; one asked for later wins. */
   let menu: OpenMenu | null = $state(null);
+  const menus = new Requests();
+  onDestroy(() => menus.end());
   function onContextMenu(event: MouseEvent): boolean {
     const marked = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-problems]");
-    const ids = [...new Set(marked?.dataset.problems?.split(" ") ?? [])];
+    const ids = problemIds(marked ? [marked] : []);
     if (!marked || ids.length === 0) return false;
     event.preventDefault();
     const point = { x: event.clientX, y: event.clientY };
-    void call(commands.diagnosticsById(ids)).then((found) => {
-      if (found.length > 0) menu = { entries: problemMenu(ws, found), ...menuAt(point, marked), label: "Problems" };
+    const ticket = menus.next();
+    void problemsNow(ws, ids).then((found) => {
+      if (found && found.length > 0 && ticket.current) menu = { entries: problemMenu(ws, found), ...menuAt(point, marked), label: "Problems" };
     });
     return true;
   }
@@ -166,8 +170,8 @@
         { key: "Mod-z", run: () => (void ws.step("undo"), true) },
         { key: "Mod-y", run: () => (void ws.step("redo"), true) },
         { key: "Mod-Shift-z", run: () => (void ws.step("redo"), true) },
-        { key: "Alt-Enter", run: () => (problemsHere(false), true) },
-        { key: "Alt-Shift-Enter", run: () => (problemsHere(true), true) },
+        { key: "Alt-Enter", run: () => (place.quickFixes?.show(), true) },
+        { key: "Alt-Shift-Enter", run: () => (place.quickFixes?.applyFirst(), true) },
         ...foldKeymap,
         ...defaultKeymap,
       ]),
