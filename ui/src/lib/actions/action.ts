@@ -11,7 +11,7 @@ import { app } from "./platform.svelte";
 export type Platform = AppInfo["platform"];
 
 /** Where the keys of an action work: every window with views (`app`), the focused row of a view (`view`), the tree
- *  of a tool window (`tree`), a tool window with the focus (`tool`). */
+ *  of a tool window (`tree`), a tool window with the focus (`tool`). It means nothing for an action without keys. */
 export type Scope = "app" | "view" | "tree" | "tool";
 
 /** `true`, or why the action does nothing now (Title Case; the tooltip of its grey entry). */

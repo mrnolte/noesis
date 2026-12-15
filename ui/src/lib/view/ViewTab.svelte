@@ -236,14 +236,9 @@
     if (node?.dataset.focus) current.focus = node.dataset.focus;
   }
 
-  /** Edit › Show Quick Fixes (Alt+Enter) acts on the row in focus of the view that has the focus (or had it before a
-   *  menu opened). */
-  const place: Place = {
-    quickFixes: {
-      enabled: nav.canActHere,
-      run: (first) => nav.here(first),
-    },
-  };
+  /** Edit › Show Quick Fixes (Alt+Enter) and Apply First Quick Fix act on the problems of the item in focus of the view
+   *  that has the focus (or had it before a menu opened). */
+  const place: Place = { quickFixes: { enabled: nav.problemsHere, show: nav.showFixesHere, applyFirst: nav.applyFirstFixHere } };
   onDestroy(() => leavePlace(place));
 
   function register(node: HTMLElement, key: string) {

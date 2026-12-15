@@ -1,12 +1,14 @@
-// The actions on a problem: its fixes, suppressing it, disabling its rule and copying its message. The Problems tool
-// window and the source text offer the same.
+// The actions on a problem: its fixes, suppressing it, disabling its rule and copying its message, as the menu of a
+// problem in the Problems tool window and in the source text lists them. The pinned popup of a view or the source
+// shows the same fixes and suppressions in its own form.
 
 import type { Diagnostic } from "../api/bindings";
-import { disableRule, plain, runFix, suppress } from "../problems/quickfix";
+import { NO_QUICK_FIXES, plain, runFix, suppress, switchRuleOff } from "../problems/quickfix";
 import type { MenuEntry } from "../shell/menu";
 import type { Workspace } from "../shell/workspace.svelte";
 import { defineAction } from "./action";
-import { type MenuLayout, entries } from "./menus";
+import { hasProjectSettings } from "./context";
+import { type MenuLayout, entries, sectionsOf } from "./menus";
 
 /** A problem and the window that shows it. */
 export interface ProblemContext {
@@ -15,14 +17,18 @@ export interface ProblemContext {
 }
 
 /** Settings of the project keep suppressions and rules; a single file has none. */
-const hasSettings = (c: ProblemContext) => c.ws.project?.has_settings ?? false;
+const hasSettings = (c: ProblemContext) => hasProjectSettings(c.ws);
 
 export const fixesList = defineAction<ProblemContext>({
   id: "problem.fixes",
-  name: "Quick Fixes",
+  name: "Fixes of the Problem",
   group: "Problems",
   scope: "app",
-  items: (c) => c.d.fixes.map((fix, i): MenuEntry => ({ kind: "item", label: plain(fix.title), run: () => void runFix(c.ws, c.d, i) })),
+  // A problem without a fix says so, greyed out.
+  items: (c) =>
+    c.d.fixes.length === 0
+      ? [{ kind: "item", label: NO_QUICK_FIXES, disabled: true, run: () => {} }]
+      : c.d.fixes.map((fix, i): MenuEntry => ({ kind: "item", label: plain(fix.title), run: () => void runFix(c.ws, c.d, i) })),
 });
 
 export const suppressHere = defineAction<ProblemContext>({
@@ -44,14 +50,14 @@ export const suppressInFile = defineAction<ProblemContext>({
   run: (c) => void suppress(c.ws, c.d, "File"),
 });
 
-export const disableRuleAction = defineAction<ProblemContext>({
+export const disableRule = defineAction<ProblemContext>({
   id: "problem.disableRule",
   name: "Disable Rule",
   title: (c) => `Disable Rule ${c.d.rule}`,
   group: "Problems",
   scope: "app",
   shown: hasSettings,
-  run: (c) => void disableRule(c.ws, c.d),
+  run: (c) => void switchRuleOff(c.ws, c.d),
 });
 
 export const copyMessage = defineAction<ProblemContext>({
@@ -62,23 +68,14 @@ export const copyMessage = defineAction<ProblemContext>({
   run: (c) => void c.ws.copyText(plain(c.d.message)),
 });
 
-/** The quick fixes of one problem, as Alt+Enter shows them. */
-export const FIXES_MENU: MenuLayout<ProblemContext> = { keys: [], items: [{ inline: fixesList }] };
-
 /** The menu of one problem. */
 export const PROBLEM_MENU: MenuLayout<ProblemContext> = {
   keys: [],
-  items: [{ inline: fixesList }, "-", suppressHere, suppressInFile, disableRuleAction, "-", copyMessage],
+  items: [{ inline: fixesList }, "-", suppressHere, suppressInFile, disableRule, "-", copyMessage],
 };
 
 /** The context menu of problems `diagnostics`: the menu of each, under a heading of its message where there are
- *  several. The Problems tool window and the source text show the same. */
+ *  several. */
 export function problemMenu(ws: Workspace, diagnostics: Diagnostic[]): MenuEntry[] {
-  const out: MenuEntry[] = [];
-  for (const d of diagnostics) {
-    if (out.length > 0) out.push({ kind: "separator" });
-    if (diagnostics.length > 1) out.push({ kind: "heading", label: plain(d.message) });
-    out.push(...entries(PROBLEM_MENU, { ws, d }));
-  }
-  return out;
+  return sectionsOf(diagnostics.map((d) => ({ heading: plain(d.message), entries: entries(PROBLEM_MENU, { ws, d }) })));
 }

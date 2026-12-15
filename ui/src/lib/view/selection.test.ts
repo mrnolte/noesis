@@ -191,13 +191,19 @@ describe("keys of the rows", () => {
     window.getSelection()?.removeAllRanges();
   });
 
-  it("quick_fix_keys_are_enabled_on_any_item_in_focus", async () => {
+  it("quick_fixes_are_on_only_where_the_item_in_focus_has_problems", async () => {
     await mountMfg();
     // An item that is no row of axioms: the declarations or a section title carry problems too.
     const other = [...document.querySelectorAll<HTMLElement>(".cell[data-focus]")].find((c) => !c.dataset.focus?.startsWith("r:"));
     if (!other) throw new Error("no item other than rows");
     other.focus();
     flushSync();
+    expect(quickFixes.enabled?.(null)).toBe("No Problems Here");
+    expect(applyFirstFix.enabled?.(null)).toBe("No Problems Here");
+    // A mark of a problem in it, as the view draws one (the mocked core reports no problems).
+    const mark = document.createElement("span");
+    mark.dataset.problems = "d1";
+    other.append(mark);
     expect(quickFixes.enabled?.(null)).toBe(true);
     expect(applyFirstFix.enabled?.(null)).toBe(true);
   });

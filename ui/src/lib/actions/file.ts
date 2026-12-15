@@ -5,7 +5,7 @@ import { call } from "../api/core";
 import { type MenuEntry, recentEntries } from "../shell/menu";
 import type { Workspace } from "../shell/workspace.svelte";
 import { type Platform, defineAction } from "./action";
-import { type AppContext, hasProject, type OpenContext, type ProjectWindow } from "./context";
+import { type AppContext, hasProject, hasProjectSettings, type OpenContext, type ProjectWindow } from "./context";
 import type { ShowsContext } from "./tab";
 
 /** A place that makes new files: the folder they go to, relative to the project folder (`""` for the project
@@ -80,7 +80,7 @@ export const renameProject = defineAction<{ ws: Workspace; root?: boolean }>({
   keys: ["Shift+F6"],
   scope: "tree",
   shown: (c) => c.root !== false,
-  enabled: (c) => (c.ws.project === null ? hasProject(c) : c.ws.project.has_settings ? true : "A Single File Has No Project Settings"),
+  enabled: (c) => (c.ws.project === null ? hasProject(c) : hasProjectSettings(c.ws) ? true : "A Single File Has No Project Settings"),
   run: (c) => c.ws.dialog.replace({ type: "renameProject" }),
 });
 

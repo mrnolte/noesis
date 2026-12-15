@@ -1,6 +1,7 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
+import { quickFixes } from "../actions/edit";
 import type { Diagnostic } from "../api/bindings";
 import { Workspace } from "../shell/workspace.svelte";
 import { ToolLayout } from "./layout.svelte";
@@ -256,28 +257,54 @@ describe("keys of the tree", () => {
     await until(() => document.querySelector('.menu-pop[aria-label="Problem"]') !== null);
   });
 
-  it("alt_enter_on_the_selected_problem_is_show_quick_fixes", async () => {
+  /** Selects the problem `n` of a.ttl with the keys. */
+  async function selectProblem(list: HTMLElement, n: number) {
+    press(list, "Home");
+    for (let i = 0; i < n; i++) press(list, "ArrowDown");
+    await tick();
+    expect(document.querySelector('[data-tool="problems"] .sel')?.textContent).toContain(`Problem ${n}`);
+  }
+
+  it("alt_enter_without_a_selected_problem_leaves_the_key", async () => {
     await mountTool(false);
     await until(() => document.querySelectorAll(".pr > .msg").length === 3);
     const list = document.querySelector<HTMLElement>('[data-tool="problems"] .tree')!;
-    // Nothing selected: Show Quick Fixes has nothing to act on, and the key stays with the page.
+    list.focus();
+    expect(quickFixes.enabled?.(null)).toBe("No Problem Selected");
     expect(pressAt(list, { key: "Enter", altKey: true }).defaultPrevented).toBe(false);
-    // Each problem in turn: one without a fix keeps the key too; the one with its fix shows it.
-    press(list, "Home");
-    let shown = false;
-    for (let i = 0; i < 3 && !shown; i++) {
-      press(list, "ArrowDown");
-      await tick();
-      const selected = document.querySelector('[data-tool="problems"] .sel')?.textContent ?? "";
-      const taken = pressAt(list, { key: "Enter", altKey: true }).defaultPrevented;
-      expect(taken).toBe(selected.includes("Problem 1"));
-      if (taken) {
-        await until(() => document.querySelector('.menu-pop[aria-label="Fixes"]') !== null);
-        expect(document.querySelector('.menu-pop[aria-label="Fixes"]')?.textContent).toContain("Fix It");
-        shown = true;
-      }
-    }
-    expect(shown).toBe(true);
+    await tick();
+    expect(document.querySelector(".menu-pop")).toBeNull();
+  });
+
+  it("alt_enter_shows_the_menu_of_the_selected_problem_with_its_fixes", async () => {
+    await mountTool(false);
+    await until(() => document.querySelectorAll(".pr > .msg").length === 3);
+    const list = document.querySelector<HTMLElement>('[data-tool="problems"] .tree')!;
+    await selectProblem(list, 1);
+    expect(pressAt(list, { key: "Enter", altKey: true }).defaultPrevented).toBe(true);
+    await until(() => document.querySelector('.menu-pop[aria-label="Problem"]') !== null);
+    expect(document.querySelector('.menu-pop[aria-label="Problem"]')?.textContent).toContain("Fix It");
+  });
+
+  it("alt_enter_on_a_problem_without_fixes_says_so_in_its_menu", async () => {
+    await mountTool(false);
+    await until(() => document.querySelectorAll(".pr > .msg").length === 3);
+    const list = document.querySelector<HTMLElement>('[data-tool="problems"] .tree')!;
+    await selectProblem(list, 2);
+    expect(pressAt(list, { key: "Enter", altKey: true }).defaultPrevented).toBe(true);
+    await until(() => document.querySelector('.menu-pop[aria-label="Problem"]') !== null);
+    const menu = document.querySelector('.menu-pop[aria-label="Problem"]')?.textContent ?? "";
+    expect(menu).toContain("No Quick Fixes");
+    expect(menu).toContain("Suppress Here");
+  });
+
+  it("alt_shift_enter_on_a_problem_without_fixes_says_so", async () => {
+    await mountTool(false);
+    await until(() => document.querySelectorAll(".pr > .msg").length === 3);
+    const list = document.querySelector<HTMLElement>('[data-tool="problems"] .tree')!;
+    await selectProblem(list, 2);
+    expect(pressAt(list, { key: "Enter", altKey: true, shiftKey: true }).defaultPrevented).toBe(true);
+    await until(() => ws!.notice?.text === "No Quick Fixes");
   });
 });
 
@@ -383,6 +410,30 @@ describe("pages of the problems as the content changes", () => {
     expect(shown()).toEqual(["before"]);
     later.resolve({ revision: 5, total: 1, items: [problem("d1", "after")] });
     await until(() => shown().includes("after"));
+  });
+
+  it("alt_enter_on_a_stale_row_shows_its_problem_as_it_is_now", async () => {
+    const later = deferred<unknown>();
+    // Before the new check the problem had no fix; now it has one.
+    const core = {
+      revision: 4,
+      text: null,
+      page: (_: string | null): unknown => ({ revision: 4, total: 1, items: [{ ...problem("d1", "the problem"), fixes: [] }] }),
+      byId: () => [problem("d1", "the problem")],
+    };
+    mountPages(core);
+    await until(() => shown().includes("the problem"));
+    core.revision = 5;
+    core.page = () => later.promise;
+    await emitCore("DiagnosticsChanged", { revision: 5, added: [], removed: [], changed: [], all: true });
+    await new Promise((r) => setTimeout(r, 300));
+    const list = document.querySelector<HTMLElement>('[data-tool="problems"] .tree')!;
+    pressAt(list, { key: "Home" });
+    pressAt(list, { key: "ArrowDown" });
+    await tick();
+    expect(pressAt(list, { key: "Enter", altKey: true }).defaultPrevented).toBe(true);
+    await until(() => document.querySelector('.menu-pop[aria-label="Problem"]') !== null);
+    expect(document.querySelector('.menu-pop[aria-label="Problem"]')?.textContent).toContain("Fix It");
   });
 
   it("pages_come_again_when_the_check_places_its_problems_at_the_same_revision", async () => {

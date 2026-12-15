@@ -7,6 +7,7 @@
   import { commands, type Diagnostic, type QuickFixPreview } from "../api/bindings";
   import { call } from "../api/core";
   import { Requests } from "../async/requests";
+  import { hasProjectSettings } from "../actions/context";
   import { applyFirstFix, quickFixes } from "../actions/edit";
   import { actionKey } from "../actions/menus";
   import { nextProblem } from "../actions/view";
@@ -14,7 +15,7 @@
   import Tokens from "../row/Tokens.svelte";
   import type { Workspace } from "../shell/workspace.svelte";
   import Message from "./Message.svelte";
-  import { disableRule, runFix, suppress } from "./quickfix";
+  import { NO_QUICK_FIXES, switchRuleOff, runFix, suppress } from "./quickfix";
 
   let {
     ws,
@@ -58,6 +59,7 @@
     const wanted = ids;
     void revision;
     const ticket = loads.next();
+    // A list that follows its ids: a failure keeps what showed, and the next revision asks again.
     void call(commands.diagnosticsById(wanted))
       .then((found) => {
         if (ticket.current) diagnostics = found;
@@ -171,6 +173,9 @@
               </li>
             {/each}
           </ul>
+        {:else if pinned}
+          <!-- Asked for with Show Quick Fixes: it says there is none; a hover shows the problem alone. -->
+          <div class="nofix">{NO_QUICK_FIXES}</div>
         {/if}
       </div>
     {/each}
@@ -179,7 +184,7 @@
     {/if}
     <div class="pf">
       <!-- Suppressions and rules live in the project settings; a single file has none. -->
-      {#if ws.project?.has_settings}
+      {#if hasProjectSettings(ws)}
         <span class="sup">
           <button type="button" class="sbtn" aria-expanded={menu} onclick={() => (menu = !menu)}>Suppress ▸</button>
           {#if menu && first}
@@ -188,7 +193,7 @@
                 <button type="button" role="menuitem" onclick={() => { menu = false; onclose?.(); void suppress(ws, first, "Here"); }}>Suppress Here</button>
               {/if}
               <button type="button" role="menuitem" onclick={() => { menu = false; onclose?.(); void suppress(ws, first, "File"); }}>Suppress in File</button>
-              <button type="button" role="menuitem" onclick={() => { menu = false; onclose?.(); void disableRule(ws, first); }}>Disable Rule {first.rule}</button>
+              <button type="button" role="menuitem" onclick={() => { menu = false; onclose?.(); void switchRuleOff(ws, first); }}>Disable Rule {first.rule}</button>
             </div>
           {/if}
         </span>
@@ -239,6 +244,10 @@
     margin-top: 3px;
     color: var(--text-muted);
     font-size: var(--size-list);
+  }
+  .nofix {
+    margin-top: 6px;
+    color: var(--text-faint);
   }
   .fixes {
     margin: 6px 0 0;

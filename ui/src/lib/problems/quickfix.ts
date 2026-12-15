@@ -136,7 +136,7 @@ async function switchRule(ws: Workspace, d: Diagnostic, enabled: boolean): Promi
 
 /** Switches the rule of `d` off in the project settings: one undoable step, and the notification switches it on
  *  again (another step). */
-export async function disableRule(ws: Workspace, d: Diagnostic): Promise<boolean> {
+export async function switchRuleOff(ws: Workspace, d: Diagnostic): Promise<boolean> {
   try {
     await switchRule(ws, d, false);
     ws.notify({
@@ -152,21 +152,52 @@ export async function disableRule(ws: Workspace, d: Diagnostic): Promise<boolean
   }
 }
 
-/** Alt+Enter on the marks of problems `marked` (of a row or at the caret): the popup of their problems with their
- *  fixes, pinned by `pin`; with `first` (Alt+Shift+Enter) the first fix of the first problem; without any a note. */
-export function fixesAt(ws: Workspace, marked: HTMLElement[], first: boolean, pin: (element: HTMLElement, ids: string[]) => void): void {
-  const ids = [...new Set(marked.flatMap((m) => m.dataset.problems?.split(" ").filter(Boolean) ?? []))];
-  if (ids.length === 0) {
-    ws.notify({ kind: "info", text: "No Problems Here" });
-    return;
+/** Why Show Quick Fixes does nothing where no problem is marked. */
+export const NO_PROBLEMS_HERE = "No Problems Here";
+
+/** Why Show Quick Fixes does nothing in the Problems tool window without a selected problem. */
+export const NO_PROBLEM_SELECTED = "No Problem Selected";
+
+/** What a problem without a fix says: in its menu and popup, and when its first fix is asked for. */
+export const NO_QUICK_FIXES = "No Quick Fixes";
+
+/** What a problem says that was fixed or went away since it was shown. */
+export const PROBLEM_GONE = "Problem No Longer Exists";
+
+/** The ids of the problems the marks `marked` carry (`data-problems`), each once, in order. */
+export function problemIds(marked: HTMLElement[]): string[] {
+  return [...new Set(marked.flatMap((m) => m.dataset.problems?.split(" ").filter(Boolean) ?? []))];
+}
+
+/** The problems `ids` as they are now, with their fixes; `null` if the lookup failed, which is reported. */
+export async function problemsNow(ws: Workspace, ids: string[]): Promise<Diagnostic[] | null> {
+  try {
+    return await call(commands.diagnosticsById(ids));
+  } catch (err) {
+    ws.report(err);
+    return null;
   }
-  if (!first) {
-    pin(marked[0], ids);
-    return;
-  }
-  void call(commands.diagnosticsById([ids[0]]))
-    .then((found) => {
-      if (found[0]) void runFix(ws, found[0], 0);
-    })
-    .catch((err) => ws.report(err));
+}
+
+/** Applies the first fix of the first of `diagnostics` that has one; without any, says so. */
+export async function applyFirstFixOf(ws: Workspace, diagnostics: Diagnostic[]): Promise<void> {
+  const d = diagnostics.find((x) => x.fixes.length > 0);
+  if (d) await runFix(ws, d, 0);
+  else ws.notify({ kind: "info", text: NO_QUICK_FIXES });
+}
+
+/** Show Quick Fixes on the marks `marked` (of an item or at the caret): their problems with their fixes, pinned by
+ *  `pin` at the first mark; nothing without problems. */
+export function showFixesAt(marked: HTMLElement[], pin: (element: HTMLElement, ids: string[]) => void): void {
+  const ids = problemIds(marked);
+  if (ids.length > 0) pin(marked[0], ids);
+}
+
+/** Apply First Quick Fix on the marks `marked`: the first fix of their first problem that has one. */
+export async function applyFirstFixAt(ws: Workspace, marked: HTMLElement[]): Promise<void> {
+  const ids = problemIds(marked);
+  if (ids.length === 0) return;
+  const found = await problemsNow(ws, ids);
+  if (found?.length === 0) ws.notify({ kind: "info", text: PROBLEM_GONE });
+  else if (found) await applyFirstFixOf(ws, found);
 }

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Diagnostic, QuickFix, QuickFixPreview } from "../api/bindings";
 import { Workspace } from "../shell/workspace.svelte";
 import { problemMenu } from "../actions/problem";
-import { disableRule, fixesAt, runFix } from "./quickfix";
+import { applyFirstFixAt, switchRuleOff, problemIds, runFix, showFixesAt } from "./quickfix";
 import ViewHost from "../shell/ViewHost.svelte";
 import { ProjectSession } from "../shell/session.svelte";
 import { createRawSnippet, flushSync } from "svelte";
@@ -206,49 +206,89 @@ describe("quick fixes", () => {
   it("disabling_a_rule_is_one_undoable_step", async () => {
     const calls = setup(() => undefined);
     ws!.project = { revision: 4, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
-    const done = await disableRule(ws!, diagnostic({ title: title("Remove Import"), kind: { type: "Change", components: 1 } }));
+    const done = await switchRuleOff(ws!, diagnostic({ title: title("Remove Import"), kind: { type: "Change", components: 1 } }));
     expect(done).toBe(true);
     expect(calls).toContain("set_diagnostic_rule");
     expect(calls.indexOf("undo_state")).toBeGreaterThan(calls.indexOf("set_diagnostic_rule"));
   });
 
-  it("problem_menu_hides_settings_actions_for_a_single_file", () => {
+  it("problem_menu_lists_fixes_and_settings_actions", () => {
     setup(() => undefined);
     const d = diagnostic({ title: title("Remove Import"), kind: { type: "Change", components: 1 } });
+    // Separators as "—", headings as "# " and their text.
     const shown = (list: ReturnType<typeof problemMenu>) => list.map((e) => (e.kind === "separator" ? "—" : e.kind === "heading" ? `# ${e.label}` : e.label));
     ws!.project = { revision: 4, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
     expect(shown(problemMenu(ws!, [d]))).toEqual(["Remove Import", "—", "Suppress Here", "Suppress in File", "Disable Rule r", "—", "Copy Message"]);
-    // Several problems: each under a heading of its message.
-    expect(shown(problemMenu(ws!, [d, { ...d, id: "d2", fixes: [], suppressible: false }])).filter((l) => l.startsWith("#") || l === "Suppress Here")).toEqual([
+    // Several problems: each under a heading of its message; one without a fix says so.
+    const two = problemMenu(ws!, [d, { ...d, id: "d2", fixes: [], suppressible: false }]);
+    expect(shown(two).filter((l) => l.startsWith("#") || l === "Suppress Here" || l === "No Quick Fixes")).toEqual([
       expect.stringMatching(/^# /),
       "Suppress Here",
       expect.stringMatching(/^# /),
+      "No Quick Fixes",
       "Suppress Here",
     ]);
+    expect(two.find((e) => e.kind === "item" && e.label === "No Quick Fixes")).toMatchObject({ disabled: true });
     const off = problemMenu(ws!, [{ ...d, suppressible: false }]).find((e) => e.kind === "item" && e.label === "Suppress Here");
     expect(off).toMatchObject({ disabled: true, title: "Can Only Be Suppressed in the Whole File" });
     ws!.project = { revision: 4, root: "/p/a.ttl", documents: [], current: 3, name: "a.ttl", has_settings: false };
     expect(shown(problemMenu(ws!, [d]))).toEqual(["Remove Import", "—", "Copy Message"]);
   });
+});
 
-  it("fixes_at_marks_show_them_apply_the_first_or_say_why_not", async () => {
+describe("quick fixes at marks", () => {
+  const mark = (ids: string) => {
+    const span = document.createElement("span");
+    if (ids !== "") span.dataset.problems = ids;
+    return span;
+  };
+  const withFix = (id: string): Diagnostic => ({ ...diagnostic({ title: title("Remove Import"), kind: { type: "Change", components: 1 } }), id });
+  const withoutFix = (id: string): Diagnostic => ({ ...withFix(id), fixes: [] });
+
+  it("the_ids_of_marks_are_read_once_each", () => {
+    expect(problemIds([mark("d1 d2"), mark("d2"), mark("")])).toEqual(["d1", "d2"]);
+    expect(problemIds([])).toEqual([]);
+  });
+
+  it("show_pins_the_problems_of_the_marks", () => {
+    setup(() => undefined);
+    const pinned: string[][] = [];
+    showFixesAt([mark("d1 d2"), mark("d2")], (_, ids) => pinned.push(ids));
+    showFixesAt([mark("")], (_, ids) => pinned.push(ids));
+    expect(pinned).toEqual([["d1", "d2"]]);
+  });
+
+  it("apply_first_runs_the_first_fix_of_the_first_problem_that_has_one", async () => {
+    const applied: unknown[] = [];
+    setup((cmd, args) => {
+      if (cmd === "diagnostics_by_id") return [withoutFix("d1"), withFix("d2")];
+      if (cmd === "preview_quick_fix") return preview();
+      if (cmd === "apply_quick_fix") applied.push(args);
+      return undefined;
+    });
+    await applyFirstFixAt(ws!, [mark("d1 d2")]);
+    await until(() => applied.length === 1);
+    expect(applied[0]).toMatchObject({ id: "d2", index: 0 });
+  });
+
+  it("apply_first_without_a_fix_says_so", async () => {
+    setup((cmd) => (cmd === "diagnostics_by_id" ? [withoutFix("d1")] : undefined));
+    await applyFirstFixAt(ws!, [mark("d1")]);
+    expect(ws!.notice?.text).toBe("No Quick Fixes");
+  });
+
+  it("apply_first_on_problems_that_are_gone_says_so", async () => {
+    setup((cmd) => (cmd === "diagnostics_by_id" ? [] : undefined));
+    await applyFirstFixAt(ws!, [mark("d1")]);
+    expect(ws!.notice?.text).toBe("Problem No Longer Exists");
+  });
+
+  it("a_failing_lookup_is_reported", async () => {
     setup((cmd) => {
       if (cmd === "diagnostics_by_id") throw new Error("Problem Gone");
       return undefined;
     });
-    const mark = (ids: string) => {
-      const span = document.createElement("span");
-      span.dataset.problems = ids;
-      return span;
-    };
-    const pinned: string[][] = [];
-    // No mark, or one without ids: a note.
-    fixesAt(ws!, [mark("")], false, (_, ids) => pinned.push(ids));
-    expect(ws!.notice?.text).toBe("No Problems Here");
-    // Their problems pinned, each once.
-    fixesAt(ws!, [mark("d1 d2"), mark("d2")], false, (_, ids) => pinned.push(ids));
-    expect(pinned).toEqual([["d1", "d2"]]);
-    // The first fix: a failing lookup is reported.
-    fixesAt(ws!, [mark("d1")], true, () => {});
-    await until(() => ws!.error === "Problem Gone");
-  });});
+    await applyFirstFixAt(ws!, [mark("d1")]);
+    expect(ws!.error).toBe("Problem Gone");
+  });
+});
