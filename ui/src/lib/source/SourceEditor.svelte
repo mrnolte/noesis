@@ -47,7 +47,10 @@
   let queue: InputQueue | null = null;
   /** The tab `queue` is registered for in `ws.sourceInputs`. */
   let queueTab: string | null = null;
-  let textRevision = 0;
+  /** The version of the text shown: of the document's text, or the revision of an entity's source. */
+  let textVersion = 0;
+  /** The core's editor of the document shown; its input has a base of its own. */
+  let editor: number | null = null;
   let stale = false;
   /** The text shows as it was read, its mapping still runs: read-only, loaded anew once it is mapped. */
   let partial = false;
@@ -221,9 +224,9 @@
     const { from, to } = requestRange(view.viewport, view.state.doc.length);
     try {
       const part = await call(commands.sourceDecorations(target.doc, from, to));
-      // Only an answer for the text the editor has: of its target, no input open, the revision of the editor's text.
+      // Only an answer for the text the editor has: of its target, no input open, the version of the editor's text.
       if (!ticket.current) return;
-      if (view && part.revision === (queue?.base ?? textRevision) && !(queue && queue.busy())) {
+      if (view && part.version === (queue?.base ?? textVersion) && !(queue && queue.busy())) {
         view.dispatch({ effects: setPart.of({ ...part, from, to }) });
       }
     } catch {
@@ -240,6 +243,8 @@
     const session = ws.session;
     if (old) {
       old.release((all) => {
+        // Its input is answered: unless the editor shows its document again, the core's editor ends.
+        if (old.editor !== editor) closeEditor(old.editor);
         if (!session.inputs.delete(old)) return;
         if (!session.alive) return;
         if (!all) ws.notify({ kind: "warning", text: `Input Not Taken Discarded: ${ws.fileName(old.doc)}` });
@@ -260,16 +265,17 @@
     }
   }
 
-  /** The input of `doc`, from the text at `revision`. What the core does not take stays in the editor, marked, and is
-   *  said as a refused command is; it goes out again with the next change. */
-  function inputOf(doc: number, revision: number): InputQueue {
+  /** The input of `doc` through the core's editor `id`, from the text at `version`. What the core does not take
+   *  stays in the editor, marked, and is said as a refused command is; it goes out again with the next change. */
+  function inputOf(doc: number, id: number, version: number): InputQueue {
     const session = ws.session;
     const tab = current;
     const made: InputQueue = new InputQueue(
       doc,
-      revision,
+      id,
+      version,
       (input) => call(commands.inputText(input)),
-      (text, revision) => take(text, revision),
+      (text, version) => take(text, version),
       {
         busyChanged: (busy) => {
           if (session.alive && queue === made) tab.sourceBusy = busy;
@@ -322,18 +328,37 @@
     view.focus();
   }
 
+  /** Ends the core's editor `id`, which no queue and no text of this editor needs any more. */
+  function closeEditor(id: number) {
+    // Without a project or a window the core's editor has ended with it.
+    void call(commands.closeSource(id)).catch(() => {});
+  }
+
+  /** The core's editor is `next` now; the one before ends once its queue is answered, or now without one. */
+  function adopt(next: number | null) {
+    const old = editor;
+    editor = next;
+    if (old !== null && old !== next && queue?.editor !== old) closeEditor(old);
+  }
+
   async function loadDocument(doc: number, ticket: Ticket) {
     const key = loading;
     try {
-      const source = await call(commands.viewSource(doc));
-      if (!ticket.current) return;
+      // Each load has a core editor of its own, so that the numbers of its input name it alone.
+      const opened = await call(commands.openSource(doc, null));
+      if (!ticket.current) {
+        closeEditor(opened.editor);
+        return;
+      }
+      adopt(opened.editor);
+      const source = opened.view;
       reason = source.reason;
       language = source.language;
-      textRevision = source.revision;
+      textVersion = source.version;
       partial = source.partial;
       // Loaded anew for the same target (its text was mapped): the editor stays where it was.
       const scroll = shown === key ? (view?.scrollDOM.scrollTop ?? 0) : 0;
-      replaceQueue(source.editable ? inputOf(doc, source.revision) : null);
+      replaceQueue(source.editable ? inputOf(doc, opened.editor, source.version) : null);
       mount(source.text, editorExtensions(!source.editable), ticket);
       if (view && scroll > 0) view.scrollDOM.scrollTop = scroll;
       requestDecorations();
@@ -343,9 +368,9 @@
   }
 
   /** Takes the core's text as the smallest change: cursor and scroll position map through it. */
-  function take(text: string, revision: number) {
-    textRevision = revision;
-    queue?.rebase(revision);
+  function take(text: string, version: number) {
+    textVersion = version;
+    queue?.rebase(version);
     if (!view) return;
     const spec = external(view.state, text);
     if (spec) view.dispatch({ ...spec, annotations: fromCore.of(true) });
@@ -361,9 +386,16 @@
     }
     stale = false;
     try {
-      const source = await call(commands.viewSource(doc));
+      const opened = await call(commands.openSource(doc, editor));
       if (!ticket.current) return;
-      if (source.revision >= textRevision && !queue?.busy()) take(source.text, source.revision);
+      if (opened.editor !== editor) {
+        // The core's editor ended (its document went, or it was closed): load anew.
+        closeEditor(opened.editor);
+        void loadDocument(doc, ticket);
+        return;
+      }
+      const source = opened.view;
+      if (source.version >= textVersion && !queue?.busy()) take(source.text, source.version);
       else if (queue?.busy()) stale = true;
     } catch {
       // The next event tries again.
@@ -445,12 +477,13 @@
       if (!ticket.current) return;
       reason = "The source of an entity is read-only in this version; edit it in the structured editor";
       language = "manchester";
-      textRevision = source.revision;
+      textVersion = source.revision;
+      adopt(null);
       replaceQueue(null);
       const scroll = shown === key ? (view?.scrollDOM.scrollTop ?? 0) : 0;
       mount(source.text, editorExtensions(true, entityExtensions(source)), ticket);
       view?.dispatch({
-        effects: setPart.of({ revision: source.revision, highlights: source.highlights, folds: source.folds, broken: [] }),
+        effects: setPart.of({ version: source.revision, highlights: source.highlights, folds: source.folds, broken: [] }),
       });
       if (view) view.scrollDOM.scrollTop = scroll;
       colored = true;
@@ -493,9 +526,8 @@
       void loadDocument(doc, shownTicket ?? loads.next());
       return;
     }
-    if (event.input !== null && queue && event.input <= queue.last()) {
-      // Our own input: its answer moved the base already; the decorations follow.
-      textRevision = Math.max(textRevision, event.revision);
+    if (event.input !== null && queue && event.input.editor === queue.editor && event.input.seq <= queue.last()) {
+      // Our own input: its answer moves the base; the decorations follow.
       if (!queue.busy() && stale) void refresh(doc);
       else requestDecorations();
       return;
@@ -528,6 +560,7 @@
       ws.steppers.delete(current.id);
       // No answer acts on this editor any more, nor makes a queue; what was typed still goes out.
       loads.end();
+      adopt(null);
       replaceQueue(null);
       if (decorationTimer) clearTimeout(decorationTimer);
       if (uncolored) clearTimeout(uncolored);

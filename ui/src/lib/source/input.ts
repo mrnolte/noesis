@@ -81,10 +81,12 @@ function rangesOf(changes: ChangeSet, later: ChangeSet | null): Untaken[] {
 }
 
 export class InputQueue {
-  /** The revision of the text the next input is based on. */
+  /** The version of the text the next input is based on. */
   base: number;
   /** The ontology document the input is for. */
   readonly doc: number;
+  /** The core's editor the input is for. */
+  readonly editor: number;
   private seq = 0;
   private mark: object = {};
   /** Changes typed since the last input went out. */
@@ -104,18 +106,20 @@ export class InputQueue {
   private settling = false;
 
   private send: (input: InputDto) => Promise<InputResult>;
-  private resync: (text: string, revision: number) => void;
+  private resync: (text: string, version: number) => void;
   private hooks: InputHooks;
   private delay: number;
 
   constructor(
     doc: number,
+    editor: number,
     base: number,
     send: (input: InputDto) => Promise<InputResult>,
-    resync: (text: string, revision: number) => void,
+    resync: (text: string, version: number) => void,
     hooks: InputHooks = {},
   ) {
     this.doc = doc;
+    this.editor = editor;
     this.send = send;
     this.resync = resync;
     this.hooks = hooks;
@@ -185,7 +189,7 @@ export class InputQueue {
     this.notTaken = null;
     this.resending = old !== null;
     this.seq += 1;
-    const input: InputDto = { doc: this.doc, seq: this.seq, base: this.base, edits: editsOf(changes) };
+    const input: InputDto = { editor: this.editor, seq: this.seq, base: this.base, edits: editsOf(changes) };
     this.flight = (async () => {
       try {
         const result = await this.send(input);
@@ -197,15 +201,15 @@ export class InputQueue {
           this.pending = null;
           if (this.timer) clearTimeout(this.timer);
           this.timer = null;
-          this.base = result.revision;
-          if (!this.released) this.resync(result.resync, result.revision);
+          this.base = result.version;
+          if (!this.released) this.resync(result.resync, result.version);
           this.hooks.reset?.(result.message ?? "");
         } else if (!result.applied) {
           // Refused for what it says: the base stays, the text stays the editor's.
           this.notTaken = changes;
           this.hooks.refused?.(result, rangesOf(changes, this.pending));
         } else {
-          this.base = result.revision;
+          this.base = result.version;
           if (result.joined.length > 0 && !this.released) this.hooks.joined?.(result.joined);
           this.hooks.taken?.();
         }
@@ -258,9 +262,9 @@ export class InputQueue {
     );
   }
 
-  /** The editor took a new text of the core at `revision`. */
-  rebase(revision: number) {
-    this.base = revision;
+  /** The editor took a new text of the core at `version`. */
+  rebase(version: number) {
+    this.base = version;
   }
 
   /** End the queue after its session ends or its local edits are discarded. */

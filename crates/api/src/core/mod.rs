@@ -74,8 +74,8 @@ use crate::save::{
     SaveReport, SaveRequest,
 };
 use crate::source::{
-    EntitySourceView, InputDto, InputResult, LineOrigin, SourceDecorations, SourceView,
-    decorations, view_source, whole_text,
+    EditorId, EntitySourceView, InputDto, InputRef, InputResult, LineOrigin, OpenedSource,
+    SourceDecorations, SourceView, decorations, view_source, whole_text,
 };
 use crate::view::{
     DerivedCache, DocRef, DocumentView, EntityIndex, EntityKindDto, EntityKinds, EntityMatches,
@@ -96,6 +96,7 @@ mod quick_fix;
 mod reloading;
 mod saving;
 mod settings_flow;
+mod source_editors;
 mod steps;
 mod task_list;
 mod views;
@@ -234,8 +235,8 @@ pub(crate) struct Session {
     /// The last transaction refused for something the user decides about, until they do
     /// ([`Core::add_declarations`], [`Core::accept_read_back`]).
     pending: Mutex<Option<Waiting>>,
-    /// The text each source editor has, by document: the base of its next input.
-    bases: Mutex<HashMap<DocId, (Revision, Arc<SourceText>)>>,
+    /// The source editors, each with the base of its next input.
+    editors: Mutex<source_editors::SourceEditors>,
     /// The declarations of each document as an import for reading input, by document version.
     import_cache: Mutex<HashMap<DocId, CachedImport>>,
     /// The places of the components of recent entity views, for patches.
@@ -291,8 +292,8 @@ impl Session {
         Arc::clone(&self.settings.read().unwrap_or_else(PoisonError::into_inner))
     }
 
-    fn lock_bases(&self) -> std::sync::MutexGuard<'_, HashMap<DocId, (Revision, Arc<SourceText>)>> {
-        self.bases.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock_editors(&self) -> std::sync::MutexGuard<'_, source_editors::SourceEditors> {
+        self.editors.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn lock_choices(&self) -> std::sync::MutexGuard<'_, Choices> {
@@ -353,7 +354,7 @@ enum Request {
         planned: Box<PlannedInput>,
         coalesce: Coalesce,
         doc: DocId,
-        seq: u64,
+        input: InputRef,
         reply: Sender<InputReply>,
     },
     Undo {

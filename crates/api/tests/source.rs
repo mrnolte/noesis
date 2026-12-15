@@ -5,9 +5,9 @@ mod common;
 use std::fs;
 
 use api::SaveRequest;
-use api::dto::RevisionDto;
-use api::source::{InputDto, InputResult, SourceView, TextEditDto};
-use api::{Core, DocId, OpenOptions, ProjectInfo};
+use api::dto::{CommandDto, RevisionDto, TransactionDto};
+use api::source::{EditorId, InputDto, InputResult, OpenedSource, SourceView, TextEditDto};
+use api::{Core, DocId, Event, OpenOptions, ProjectInfo};
 use camino::Utf8PathBuf;
 use common::{Folder, folder};
 
@@ -73,20 +73,28 @@ impl Project {
             .unwrap_or_else(|| panic!("{file} not loaded"))
     }
 
+    /// The source of `doc` to read.
     fn source(&self, doc: DocId) -> SourceView {
         self.core.view_source(doc).unwrap_or_else(|e| panic!("{e}"))
     }
 
+    /// The source of `doc` for a new editor of the window `main`.
+    fn editor(&self, doc: DocId) -> OpenedSource {
+        self.core
+            .open_source(doc, "main", None)
+            .unwrap_or_else(|e| panic!("{e}"))
+    }
+
     fn input(
         &self,
-        doc: DocId,
+        editor: EditorId,
         seq: u64,
         base: RevisionDto,
         edits: &[(usize, usize, &str)],
     ) -> InputResult {
         self.core
             .input_text(InputDto {
-                doc: doc.into(),
+                editor,
                 seq,
                 base,
                 edits: edits
@@ -99,6 +107,26 @@ impl Project {
                     .collect(),
             })
             .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// Sets a prefix in `doc` as the structured editor does: its text changes elsewhere than any input.
+    fn set_prefix(&self, doc: DocId, prefix: &str) {
+        let expected = self
+            .core
+            .view_ontology(doc)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .revision;
+        self.core
+            .execute(TransactionDto {
+                label: "Set Prefix".to_owned(),
+                expected,
+                commands: vec![CommandDto::SetPrefix {
+                    doc: doc.into(),
+                    prefix: prefix.to_owned(),
+                    namespace: format!("http://example.org/{prefix}#"),
+                }],
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
     }
 
     fn file(&self, name: &str) -> String {
@@ -121,11 +149,12 @@ const CRLF: &str = "@prefix ex: <urn:x:> .\r\n@prefix owl: <http://www.w3.org/20
 fn input_on_crlf_text_lands_where_typed() {
     let project = Project::of(&[("main.ttl", CRLF)]);
     let main = project.doc("main.ttl");
-    let source = project.source(main);
+    let opened = project.editor(main);
+    let source = &opened.view;
     assert_eq!(source.text, CRLF, "the view keeps the line breaks");
     // `X` between `A` and `B`, after an emoji and four CRLFs.
     let at = editor_at(&source.text, "B a owl:Class");
-    let typed = project.input(main, 1, source.revision, &[(at, at, "X")]);
+    let typed = project.input(opened.editor, 1, source.version, &[(at, at, "X")]);
     assert!(typed.applied, "{typed:?}");
     assert!(
         project
@@ -139,9 +168,9 @@ fn input_on_crlf_text_lands_where_typed() {
     let text = project.source(main).text;
     let end = editor_at(&text, "ex:AXB a owl:Class .") + "ex:AXB a owl:Class .".len();
     let line = project.input(
-        main,
+        opened.editor,
         2,
-        typed.revision,
+        typed.version,
         &[(end, end, "\nex:C a owl:Class .")],
     );
     assert!(line.applied, "{line:?}");
@@ -185,12 +214,13 @@ fn typed_line_break_follows_the_document() {
         );
         let project = Project::of(&[("main.ttl", &text)]);
         let main = project.doc("main.ttl");
-        let source = project.source(main);
+        let opened = project.editor(main);
+        let source = &opened.view;
         let end = editor_at(&source.text, "Ontology .") + "Ontology .".len();
         let typed = project.input(
-            main,
+            opened.editor,
             1,
-            source.revision,
+            source.version,
             &[(end, end, "\n<urn:x:C> a owl:Class .")],
         );
         assert!(typed.applied, "{typed:?}");
@@ -212,9 +242,10 @@ fn joining_two_line_breaks_says_where() {
     let text = "@prefix owl: <http://www.w3.org/2002/07/owl#> .\r# x\n<urn:x:o> a owl:Ontology .\n";
     let project = Project::of(&[("main.ttl", text)]);
     let main = project.doc("main.ttl");
-    let source = project.source(main);
+    let opened = project.editor(main);
+    let source = &opened.view;
     let from = editor_at(&source.text, "# x");
-    let joined = project.input(main, 1, source.revision, &[(from, from + 3, "")]);
+    let joined = project.input(opened.editor, 1, source.version, &[(from, from + 3, "")]);
     assert!(joined.applied && joined.resync.is_none(), "{joined:?}");
     let core = project.source(main).text;
     assert!(core.contains(".\r\n<urn:x:o>"), "{core:?}");
@@ -224,7 +255,7 @@ fn joining_two_line_breaks_says_where() {
         "the carriage return's line break"
     );
     let end = editor_at(&core, "Ontology .") + "Ontology .".len();
-    let typed = project.input(main, 2, joined.revision, &[(end, end, " ")]);
+    let typed = project.input(opened.editor, 2, joined.version, &[(end, end, " ")]);
     assert!(typed.applied && typed.joined.is_empty(), "{typed:?}");
     assert!(project.source(main).text.ends_with("Ontology . \n"));
 }
@@ -233,7 +264,8 @@ fn joining_two_line_breaks_says_where() {
 fn decorations_count_crlf_as_one_unit() {
     let project = Project::of(&[("main.ttl", CRLF)]);
     let main = project.doc("main.ttl");
-    let source = project.source(main);
+    let opened = project.editor(main);
+    let source = &opened.view;
     let decorations = project
         .core
         .source_decorations(main, 0, usize::MAX)
@@ -249,4 +281,181 @@ fn decorations_count_crlf_as_one_unit() {
         "the last name is colored where the editor shows it: {colored:?}"
     );
     assert!(colored.iter().any(|c| c == "# 😀 ü"), "{colored:?}");
+}
+
+const MAIN: &str = "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n\n<urn:x:o> a owl:Ontology .\n\n<urn:x:A> a owl:Class .\n";
+
+#[test]
+fn reading_a_view_keeps_the_base_of_other_editors() {
+    let project = Project::of(&[("main.ttl", MAIN)]);
+    let main = project.doc("main.ttl");
+    let a = project.editor(main);
+    // The text changes elsewhere; then another editor opens and a view reads the new text.
+    project.set_prefix(main, "ex");
+    let b = project.editor(main);
+    assert_ne!(b.view.version, a.view.version);
+    project.source(main);
+    // A still types on the text it has: its input moves onto the new text instead of being thrown back.
+    let at = editor_at(&a.view.text, "<urn:x:A>");
+    let typed = project.input(
+        a.editor,
+        1,
+        a.view.version,
+        &[(at, at, "<urn:x:B> a owl:Class .\n")],
+    );
+    assert!(typed.applied && typed.resync.is_none(), "{typed:?}");
+    assert!(
+        project
+            .source(main)
+            .text
+            .contains("<urn:x:B> a owl:Class .\n<urn:x:A>")
+    );
+}
+
+#[test]
+fn inputs_of_two_editors_are_told_apart() {
+    let project = Project::of(&[("main.ttl", MAIN)]);
+    let events = project.core.subscribe();
+    let main = project.doc("main.ttl");
+    let a = project.editor(main);
+    let b = project.editor(main);
+    assert_ne!(a.editor, b.editor);
+    let end = editor_at(&a.view.text, "<urn:x:A>");
+    let first = project.input(
+        a.editor,
+        1,
+        a.view.version,
+        &[(end, end, "<urn:x:B> a owl:Class .\n")],
+    );
+    assert!(first.applied, "{first:?}");
+    // B types with the same number, on the text it had: its own input, moved past A's.
+    let second = project.input(b.editor, 1, b.view.version, &[(0, 0, "# b\n")]);
+    assert!(second.applied && second.resync.is_none(), "{second:?}");
+    // A again, on the text after its own input, at its end.
+    let mut mine = a.view.text.clone();
+    mine.insert_str(end, "<urn:x:B> a owl:Class .\n");
+    let third = project.input(
+        a.editor,
+        2,
+        first.version,
+        &[(mine.len(), mine.len(), "# a\n")],
+    );
+    assert!(third.applied && third.resync.is_none(), "{third:?}");
+    let text = project.source(main).text;
+    assert!(
+        text.starts_with("# b\n") && text.ends_with("# a\n"),
+        "{text:?}"
+    );
+    let inputs: Vec<_> = std::iter::from_fn(|| {
+        events
+            .recv_timeout(std::time::Duration::from_millis(200))
+            .ok()
+    })
+    .filter_map(|event| match event {
+        Event::ModelChanged(changed) => changed.input,
+        _ => None,
+    })
+    .map(|input| (input.editor, input.seq))
+    .collect();
+    assert_eq!(inputs, vec![(a.editor, 1), (b.editor, 1), (a.editor, 2)]);
+}
+
+#[test]
+fn text_version_stays_when_another_document_changes() {
+    let project = Project::of(&[
+        ("main.ttl", MAIN),
+        ("other.ttl", &MAIN.replace("urn:x:", "urn:y:")),
+    ]);
+    let main = project.doc("main.ttl");
+    let other = project.doc("other.ttl");
+    let a = project.editor(main);
+    project.set_prefix(other, "ex");
+    let decorations = project
+        .core
+        .source_decorations(main, 0, usize::MAX)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        decorations.version, a.view.version,
+        "the colors still belong to the text A has"
+    );
+    assert_eq!(project.source(main).version, a.view.version);
+    project.set_prefix(main, "ex");
+    assert_ne!(
+        project.source(main).version,
+        a.view.version,
+        "its own text changed"
+    );
+    // A text an input made has the version its answer named, also for the decorations.
+    let fresh = project.editor(main);
+    let typed = project.input(fresh.editor, 1, fresh.view.version, &[(0, 0, "# x\n")]);
+    assert!(typed.applied, "{typed:?}");
+    assert_eq!(project.source(main).version, typed.version);
+    let decorations = project
+        .core
+        .source_decorations(main, 0, usize::MAX)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(decorations.version, typed.version);
+}
+
+#[test]
+fn closed_editors_take_no_input() {
+    let project = Project::of(&[("main.ttl", MAIN)]);
+    let main = project.doc("main.ttl");
+    let a = project.editor(main);
+    let b = project
+        .core
+        .open_source(main, "detached", None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    project.core.close_source(b.editor, "main");
+    assert!(
+        project
+            .input(b.editor, 1, b.view.version, &[(0, 0, "")])
+            .applied,
+        "another window cannot close it"
+    );
+    project.core.close_source(a.editor, "main");
+    project.core.close_sources_of("detached");
+    for (editor, version) in [(a.editor, a.view.version), (b.editor, b.view.version)] {
+        let input = project.core.input_text(InputDto {
+            editor,
+            seq: 1,
+            base: version,
+            edits: vec![TextEditDto {
+                from: 0,
+                to: 0,
+                text: "# x\n".to_owned(),
+            }],
+        });
+        assert!(input.is_err(), "{input:?}");
+    }
+    // A late answer to the closed window opens no editor.
+    assert!(project.core.open_source(main, "detached", None).is_err());
+    // Opened again under its old id, an editor of another window gets a new one.
+    let again = project
+        .core
+        .open_source(main, "main", Some(b.editor))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_ne!(again.editor, b.editor);
+}
+
+#[test]
+fn input_on_a_text_the_editor_was_handed_before_is_taken() {
+    let project = Project::of(&[("main.ttl", MAIN)]);
+    let main = project.doc("main.ttl");
+    let a = project.editor(main);
+    // The text changes elsewhere and the editor reads it anew, while its input on the older text is under way.
+    project.set_prefix(main, "ex");
+    let again = project
+        .core
+        .open_source(main, "main", Some(a.editor))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(again.editor, a.editor, "the same editor");
+    let at = editor_at(&a.view.text, "<urn:x:A>");
+    let typed = project.input(
+        a.editor,
+        1,
+        a.view.version,
+        &[(at, at, "<urn:x:B> a owl:Class .\n")],
+    );
+    assert!(typed.applied && typed.resync.is_none(), "{typed:?}");
 }

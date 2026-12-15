@@ -20,11 +20,36 @@ use crate::edit::RangeDto;
 use crate::error::ApiError;
 use crate::view::DocRef;
 
+/// A source editor, for its session: its input has a base of its own.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type,
+)]
+#[serde(transparent)]
+pub struct EditorId(pub u64);
+
+/// An input of a source editor: the editor and the number it gave the input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct InputRef {
+    /// The editor.
+    pub editor: EditorId,
+    /// The number of the input in that editor.
+    pub seq: u64,
+}
+
+/// The source text of a document for an editor, which bases its input on it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct OpenedSource {
+    /// The editor.
+    pub editor: EditorId,
+    /// The text.
+    pub view: SourceView,
+}
+
 /// The source text of a document.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct SourceView {
-    /// The revision of the text; input names it as its base.
-    pub revision: RevisionDto,
+    /// The version of the text: it changes when the text of this document changes, not when another one does.
+    pub version: RevisionDto,
     /// Whether source mapping is pending. The original text can already be shown, but source order,
     /// stale marks and source lines are missing until a `ModelChanged` names its mapped text.
     pub partial: bool,
@@ -69,8 +94,8 @@ pub struct BrokenDto {
 /// Highlighting, folding and broken regions of a part of a source text.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct SourceDecorations {
-    /// The revision of the text they belong to.
-    pub revision: RevisionDto,
+    /// The version of the text they belong to ([`SourceView::version`]).
+    pub version: RevisionDto,
     /// The document.
     pub doc: DocIdDto,
     /// Highlighted ranges overlapping the part, in text order; later ones are more specific.
@@ -97,14 +122,14 @@ pub struct TextEditDto {
     pub text: String,
 }
 
-/// Input in the source view: debounced by the editor, numbered, based on a revision of the text.
+/// Input in the source view: debounced by the editor, numbered, based on a version of the text.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct InputDto {
-    /// The document.
-    pub doc: DocIdDto,
-    /// The number of the input; the answer and the event name it.
+    /// The editor; its document is the one it was opened on.
+    pub editor: EditorId,
+    /// The number of the input in the editor; the answer and the event name it.
     pub seq: u64,
-    /// The revision of the text the edits refer to: the last text the core sent the editor.
+    /// The version of the text the edits refer to: the last text the core sent the editor.
     pub base: RevisionDto,
     /// The edits, sorted and not overlapping, in the text of `base`.
     pub edits: Vec<TextEditDto>,
@@ -117,8 +142,8 @@ pub struct InputResult {
     pub diagnostics: Vec<crate::Diagnostic>,
     /// The number of the input.
     pub seq: u64,
-    /// The revision of the text after it; the base of the next input. Input not taken leaves the base as it was.
-    pub revision: RevisionDto,
+    /// The version of the text after it; the base of the next input. Input not taken leaves the base as it was.
+    pub version: RevisionDto,
     /// Whether the input was taken.
     pub applied: bool,
     /// The text of the core when the editor must take it: editor and core no longer mean the same text (an older
@@ -192,7 +217,7 @@ pub(crate) fn view_source(
         && let Some((text, language)) = pending
     {
         return Ok(SourceView {
-            revision: snapshot.revision().into(),
+            version: snapshot.revision().into(),
             partial: true,
             doc: doc_ref,
             reason: Some(if language == SyntaxLanguage::RdfXml {
@@ -208,7 +233,7 @@ pub(crate) fn view_source(
     }
     let Some(source) = sources.get(doc) else {
         return Ok(SourceView {
-            revision: snapshot.revision().into(),
+            version: snapshot.revision().into(),
             partial: false,
             doc: doc_ref,
             reason: Some(format!(
@@ -229,7 +254,7 @@ pub(crate) fn view_source(
         None
     };
     Ok(SourceView {
-        revision: snapshot.revision().into(),
+        version: snapshot.revision().into(),
         partial: false,
         editable: reason.is_none(),
         reason,
@@ -242,7 +267,7 @@ pub(crate) fn view_source(
 
 /// The decorations of the editor range `from..to` of the text of `doc`.
 pub(crate) fn decorations(
-    revision: model::Revision,
+    version: model::Revision,
     doc: DocId,
     source: &SourceText,
     from: usize,
@@ -279,7 +304,7 @@ pub(crate) fn decorations(
         })
         .collect();
     SourceDecorations {
-        revision: revision.into(),
+        version: version.into(),
         doc: doc.into(),
         highlights,
         folds,
@@ -292,13 +317,13 @@ pub(crate) fn decorations(
 /// The provisional decorations of the editor range `from..to` of `text`, the pending text of `doc` (see
 /// [`SourceDecorations::provisional`]).
 pub(crate) fn provisional_decorations(
-    revision: model::Revision,
+    version: model::Revision,
     doc: DocId,
     text: &Text,
     provisional: &syntax::Provisional,
 ) -> SourceDecorations {
     SourceDecorations {
-        revision: revision.into(),
+        version: version.into(),
         doc: doc.into(),
         highlights: provisional
             .highlights

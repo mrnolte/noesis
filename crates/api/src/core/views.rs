@@ -190,25 +190,72 @@ impl Core {
         value_types(&snapshot, doc, &closure, &state.languages)
     }
 
-    /// The source text of document `doc`; its revision is the base of the editor's next input. While the
-    /// text is still being mapped after opening, the view is partial and its mapping goes first.
+    /// The source text of document `doc`, to read: it hands out no base for input ([`Core::open_source`]). While
+    /// the text is still being mapped after opening, the view is partial and its mapping goes first.
     pub fn view_source(&self, doc: DocId) -> Result<SourceView, ApiError> {
         let state = self.project()?;
+        Ok(self.source_view(&state, doc)?.0)
+    }
+
+    /// The source text of document `doc` for the editor `editor` of the window `owner`, or for a new editor if
+    /// `editor` is `None`, unknown, or on another document: the text its next input is based on. The editor ends with
+    /// [`Core::close_source`], [`Core::close_sources_of`] or the project.
+    pub fn open_source(
+        &self,
+        doc: DocId,
+        owner: &str,
+        editor: Option<EditorId>,
+    ) -> Result<OpenedSource, ApiError> {
+        let state = self.project()?;
+        let (view, source) = self.source_view(&state, doc)?;
+        let mut editors = state.session.lock_editors();
+        let editor = editors
+            .open(owner, doc, editor)
+            .ok_or_else(|| ApiError::SourceReadOnly("The window is closed".to_owned()))?;
+        if let Some(source) = source {
+            editors.set_base(editor, view.version.into(), source);
+        }
+        Ok(OpenedSource { editor, view })
+    }
+
+    /// Ends the source editor `editor` of the window `owner`; its input is no longer taken. Another window's editor
+    /// stays.
+    pub fn close_source(&self, editor: EditorId, owner: &str) {
+        if let Ok(state) = self.project() {
+            state.session.lock_editors().close(editor, owner);
+        }
+    }
+
+    /// Ends the source editors of the window `owner`, which closed.
+    pub fn close_sources_of(&self, owner: &str) {
+        if let Ok(state) = self.project() {
+            state.session.lock_editors().close_owner(owner);
+        }
+    }
+
+    /// The source view of `doc` with its version, and its source text once it is mapped.
+    fn source_view(
+        &self,
+        state: &ProjectState,
+        doc: DocId,
+    ) -> Result<(SourceView, Option<Arc<SourceText>>), ApiError> {
         self.inner.mapping.raise(&BTreeSet::from([doc]));
         let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
         let pending = self.inner.mapping.pending_text(doc);
-        let mut view = view_source(&state, &snapshot, &sources, doc, pending)?;
+        let mut view = view_source(state, &snapshot, &sources, doc, pending)?;
         view.partial = self.partial(&sources, [doc]);
         if view.partial && view.text.is_empty() {
             view.reason = Some("The source text is being prepared".to_owned());
         }
-        if let Some(source) = sources.get(doc) {
-            state
-                .session
-                .lock_bases()
-                .insert(doc, (snapshot.revision(), Arc::clone(source)));
+        let source = sources.get(doc).cloned();
+        let mut editors = state.session.lock_editors();
+        view.version = match &source {
+            Some(source) => editors.version(doc, source, snapshot.revision()),
+            None if view.partial => editors.pending_version(doc, snapshot.revision()),
+            None => snapshot.revision(),
         }
-        Ok(view)
+        .into();
+        Ok((view, source))
     }
 
     /// Highlighting, folding and broken regions of the editor range `from..to` of the latest text of `doc`.
@@ -218,7 +265,7 @@ impl Core {
         from: usize,
         to: usize,
     ) -> Result<SourceDecorations, ApiError> {
-        self.project()?;
+        let state = self.project()?;
         self.inner.mapping.raise(&BTreeSet::from([doc]));
         let (mut snapshot, mut sources) = self.inner.snapshots.latest_with_sources();
         if sources.get(doc).is_none() {
@@ -240,8 +287,12 @@ impl Core {
                         }),
                     ));
                 }
+                let version = state
+                    .session
+                    .lock_editors()
+                    .pending_version(doc, snapshot.revision());
                 return Ok(crate::source::provisional_decorations(
-                    snapshot.revision(),
+                    version,
                     doc,
                     &text,
                     &provisional,
@@ -254,7 +305,11 @@ impl Core {
             .get(doc)
             .ok_or(ApiError::UnknownDocument(doc))?
             .clone();
-        let mut decorated = decorations(snapshot.revision(), doc, &source, from, to);
+        let version = state
+            .session
+            .lock_editors()
+            .version(doc, &source, snapshot.revision());
+        let mut decorated = decorations(version, doc, &source, from, to);
         decorated.problems = self
             .diagnostic_index_soon()
             .map(|(_, _, index)| crate::source::problem_marks(&index, doc, &source, from, to))
@@ -309,20 +364,31 @@ impl Core {
     pub fn input_text(&self, input: InputDto) -> Result<InputResult, ApiError> {
         self.inner.tasks.user_input();
         let state = self.project()?;
-        let doc = DocId::from(input.doc);
+        let editor = input.editor;
+        let found = state.session.lock_editors().get(editor, input.base.into());
+        let Some((doc, base)) = found else {
+            return Err(ApiError::SourceReadOnly(
+                "The source editor is closed".to_owned(),
+            ));
+        };
+        let this = InputRef {
+            editor,
+            seq: input.seq,
+        };
+        // The core's text for the editor, which takes it as its new base.
         let resync = |core: &Core, message: &str| -> Result<InputResult, ApiError> {
             let (snapshot, sources) = core.inner.snapshots.latest_with_sources();
             let source = sources.get(doc).cloned();
+            let mut version = snapshot.revision();
             if let Some(source) = &source {
-                state
-                    .session
-                    .lock_bases()
-                    .insert(doc, (snapshot.revision(), Arc::clone(source)));
+                let mut editors = state.session.lock_editors();
+                version = editors.version(doc, source, snapshot.revision());
+                editors.set_base(editor, version, Arc::clone(source));
             }
             Ok(InputResult {
                 diagnostics: Vec::new(),
                 seq: input.seq,
-                revision: snapshot.revision().into(),
+                version: version.into(),
                 applied: false,
                 resync: Some(source.map(|s| s.text().to_string()).unwrap_or_default()),
                 joined: Vec::new(),
@@ -334,18 +400,12 @@ impl Core {
         let not_taken = |message: String, diagnostics: Vec<Diagnostic>| InputResult {
             diagnostics,
             seq: input.seq,
-            revision: input.base,
+            version: input.base,
             applied: false,
             resync: None,
             joined: Vec::new(),
             message: Some(message),
         };
-        let base = state
-            .session
-            .lock_bases()
-            .get(&doc)
-            .filter(|(revision, _)| RevisionDto::from(*revision) == input.base)
-            .map(|(_, source)| Arc::clone(source));
         let Some(mut old) = base else {
             return resync(self, "The editor text is older than the core's");
         };
@@ -392,13 +452,12 @@ impl Core {
                 planned: Box::new(planned),
                 coalesce,
                 doc,
-                seq: input.seq,
+                input: this,
                 reply,
             })?;
             match result {
                 Ok(applied) => {
                     self.applied(&applied);
-                    let revision = applied.revision;
                     // Moved onto changes the editor does not have yet, the editor takes the whole new text when it
                     // hears of them; that also brings its line breaks.
                     let joined = text
@@ -406,13 +465,16 @@ impl Core {
                         .filter(|_| !rebased)
                         .map(|new| latest.text().editor_joins(&edits, new.text()))
                         .unwrap_or_default();
+                    let mut version = applied.revision;
                     if let Some(text) = text {
-                        state.session.lock_bases().insert(doc, (revision, text));
+                        let mut editors = state.session.lock_editors();
+                        version = editors.version(doc, &text, applied.revision);
+                        editors.set_base(editor, version, text);
                     }
                     return Ok(InputResult {
                         diagnostics: Vec::new(),
                         seq: input.seq,
-                        revision: revision.into(),
+                        version: version.into(),
                         applied: true,
                         resync: None,
                         joined,

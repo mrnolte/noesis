@@ -24,7 +24,9 @@ use api::files::{
 use api::refactor::{
     DeletePreview, MovePreview, NewEntityApplied, NewEntityDto, NewEntityPreview, ReparentDto,
 };
-use api::source::{EntitySourceView, InputDto, InputResult, SourceDecorations, SourceView};
+use api::source::{
+    EditorId, EntitySourceView, InputDto, InputResult, OpenedSource, SourceDecorations,
+};
 use api::view::{
     DocumentView, EntityKindDto, EntityKinds, EntityMatches, EntityPage, EntityPatch, EntityPath,
     EntityScope, ImportPathsView, LinkTarget, NamespaceView, OntologyPatch, ReferenceView,
@@ -183,7 +185,8 @@ pub fn builder() -> Builder<tauri::Wry> {
             files::delete_files,
             edit::move_in_text,
             views::value_types,
-            source::view_source,
+            source::open_source,
+            source::close_source,
             source::source_decorations,
             source::input_text,
             source::view_entity_source,

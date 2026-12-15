@@ -276,7 +276,7 @@ fn attaching_a_source_sends_an_event() {
     let a = core
         .view_source(doc(&info, "a.ttl"))
         .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(Some(a.revision), last);
+    assert_eq!(Some(a.version), last);
 }
 
 #[test]
@@ -561,12 +561,15 @@ fn close_releases_documents() {
     // Fill the caches of the core: entity places, source bases, imports for input; and the undo stack.
     core.view_entity("http://example.org/a#B")
         .unwrap_or_else(|e| panic!("{e}"));
-    let source = core.view_source(a).unwrap_or_else(|e| panic!("{e}"));
+    let opened = core
+        .open_source(a, "main", None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let source = &opened.view;
     let input = core
         .input_text(api::source::InputDto {
-            doc: a.into(),
+            editor: opened.editor,
             seq: 1,
-            base: source.revision,
+            base: source.version,
             edits: vec![api::source::TextEditDto {
                 from: 0,
                 to: 0,

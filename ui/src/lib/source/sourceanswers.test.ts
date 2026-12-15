@@ -27,7 +27,7 @@ function deferred<T>() {
 
 function source(doc: number, text = "abcdef") {
   return {
-    revision: 5,
+    version: 5,
     partial: false,
     doc: { id: doc, name: "a", path: "/p/a.ttl", editable: true, dirty: false },
     format: "Turtle",
@@ -57,16 +57,16 @@ describe("source editor answers", () => {
     let asked3 = false;
     let read4 = false;
     const { w, tab } = workspace((cmd, a) => {
-      if (cmd === "view_source") {
+      if (cmd === "open_source") {
         if (a.doc === 4) read4 = true;
-        return source(a.doc as number);
+        return { editor: a.doc, view: source(a.doc as number) };
       }
       if (cmd === "source_decorations") {
         if (a.doc === 3) {
           asked3 = true;
           return old.promise;
         }
-        return { revision: 5, doc: a.doc, highlights: [], folds: [], broken: [] };
+        return { version: 5, doc: a.doc, highlights: [], folds: [], broken: [] };
       }
       return null;
     });
@@ -78,7 +78,7 @@ describe("source editor answers", () => {
     await until(() => read4);
     await new Promise((resolve) => setTimeout(resolve, 80));
     // Same revision, other document: not its colors.
-    old.resolve({ revision: 5, doc: 3, highlights: [{ from: 0, to: 3, capture: "keyword" }], folds: [], broken: [] });
+    old.resolve({ version: 5, doc: 3, highlights: [{ from: 0, to: 3, capture: "keyword" }], folds: [], broken: [] });
     await new Promise((resolve) => setTimeout(resolve, 30));
     await tick();
     expect(document.querySelector(".cm-kw")).toBeNull();
@@ -87,7 +87,7 @@ describe("source editor answers", () => {
   it("joined_line_breaks_leave_the_editor_with_the_core_line_breaks", async () => {
     const answer = deferred<unknown>();
     const { w, tab } = workspace((cmd) => {
-      if (cmd === "view_source") return source(3, "a\rx\nb");
+      if (cmd === "open_source") return { editor: 1, view: source(3, "a\rx\nb") };
       if (cmd === "input_text") return answer.promise;
       return null;
     });
@@ -99,14 +99,49 @@ describe("source editor answers", () => {
     await new Promise((resolve) => setTimeout(resolve, 200));
     // Typed while the core answers.
     view.dispatch({ changes: { from: 4, insert: "c" } });
-    answer.resolve({ diagnostics: [], seq: 1, revision: 6, applied: true, resync: null, joined: [1], message: null });
+    answer.resolve({ diagnostics: [], seq: 1, version: 6, applied: true, resync: null, joined: [1], message: null });
     await until(() => view.state.doc.lines === 2);
     expect(view.state.doc.toString()).toBe("a\nbc");
   });
 
+  it("core_editors_end_with_their_target_and_the_editor", async () => {
+    let editors = 0;
+    const closed: number[] = [];
+    const late = deferred<unknown>();
+    const { w, tab } = workspace((cmd, a) => {
+      if (cmd === "open_source") {
+        editors++;
+        // The third load answers only after the target changed again.
+        if (editors === 3) return late.promise;
+        return { editor: editors, view: source(a.doc as number) };
+      }
+      if (cmd === "close_source") closed.push(a.editor as number);
+      return null;
+    });
+    const editor = mountTest(SourceEditor, { target: document.body, props: { ws: w, tab } });
+    await until(() => w.sources.size === 1);
+    tab.target = { type: "ontology", doc: 4 };
+    tab.key = "ontology:4";
+    flushSync();
+    await until(() => closed.includes(1));
+    tab.target = { type: "ontology", doc: 5 };
+    tab.key = "ontology:5";
+    flushSync();
+    await until(() => editors === 3);
+    tab.target = { type: "ontology", doc: 6 };
+    tab.key = "ontology:6";
+    flushSync();
+    late.resolve({ editor: 3, view: source(5) });
+    await until(() => closed.includes(3));
+    await until(() => editors === 4);
+    await unmountTest(editor);
+    await until(() => closed.includes(4));
+    expect(closed.sort()).toEqual([1, 2, 3, 4]);
+  });
+
   it("a_text_that_comes_after_the_editor_went_makes_no_queue", async () => {
     const read = deferred<unknown>();
-    const { w, tab } = workspace((cmd) => (cmd === "view_source" ? read.promise : null));
+    const { w, tab } = workspace((cmd) => (cmd === "open_source" ? read.promise.then((view) => ({ editor: 1, view })) : null));
     const editor = mountTest(SourceEditor, { target: document.body, props: { ws: w, tab } });
     await tick();
     await unmountTest(editor);
@@ -119,7 +154,7 @@ describe("source editor answers", () => {
     const sent: InputDto[] = [];
     const answer = deferred<unknown>();
     const { w, tab } = workspace((cmd, a) => {
-      if (cmd === "view_source") return source(3, "abc");
+      if (cmd === "open_source") return { editor: 1, view: source(3, "abc") };
       if (cmd === "input_text") {
         sent.push(a.input as InputDto);
         return answer.promise;
@@ -137,7 +172,7 @@ describe("source editor answers", () => {
     expect(sent[0].edits).toEqual([{ from: 3, to: 3, text: "d" }]);
     // Saving and closing wait for it until the core answered.
     expect(w.inputs.size).toBe(1);
-    answer.resolve({ diagnostics: [], seq: 1, revision: 6, applied: true, resync: null, joined: [], message: null });
+    answer.resolve({ diagnostics: [], seq: 1, version: 6, applied: true, resync: null, joined: [], message: null });
     await until(() => w.inputs.size === 0);
   });
 
@@ -145,7 +180,7 @@ describe("source editor answers", () => {
     const sent: InputDto[] = [];
     const answer = deferred<unknown>();
     const { w, tab } = workspace((cmd, a) => {
-      if (cmd === "view_source") return source(3, "abc");
+      if (cmd === "open_source") return { editor: 1, view: source(3, "abc") };
       if (cmd === "input_text") {
         sent.push(a.input as InputDto);
         return answer.promise;

@@ -380,8 +380,10 @@ id: AxiomIdDto } |
 name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("move_in_text", { doc, item, before, expected })),
 	/**  The value types for annotations in document `doc`. */
 	valueTypes: (doc: DocIdDto) => typedError<ValueTypes, ErrorDto>(__TAURI_INVOKE("value_types", { doc })),
-	/**  The source text of document `doc`. */
-	viewSource: (doc: DocIdDto) => typedError<SourceView, ErrorDto>(__TAURI_INVOKE("view_source", { doc })),
+	/**  The source text of document `doc` for a source editor of this window: `editor` again, or a new one. */
+	openSource: (doc: DocIdDto, editor: number | null) => typedError<OpenedSource, ErrorDto>(__TAURI_INVOKE("open_source", { doc, editor })),
+	/**  The source editor `editor` is gone; its input is no longer taken. */
+	closeSource: (editor: EditorId) => typedError<null, ErrorDto>(__TAURI_INVOKE("close_source", { editor })),
 	/**  Highlighting, folding and broken regions of a part of a source text. */
 	sourceDecorations: (doc: DocIdDto, from: number, to: number) => typedError<SourceDecorations, ErrorDto>(__TAURI_INVOKE("source_decorations", { doc, from, to })),
 	/**  Input in the source view. */
@@ -1057,6 +1059,9 @@ export type DragOver = {
 	/**  The pointer on the screen. */
 	at: ScreenPoint,
 };
+
+/**  A source editor, for its session: its input has a base of its own. */
+export type EditorId = number;
 
 /**  How an editor window starts: its project window and the tabs to open, or what it showed last time. */
 export type EditorStartup = {
@@ -1824,13 +1829,13 @@ export type IndirectImport = {
 	info: ImportInfo,
 };
 
-/**  Input in the source view: debounced by the editor, numbered, based on a revision of the text. */
+/**  Input in the source view: debounced by the editor, numbered, based on a version of the text. */
 export type InputDto = {
-	/**  The document. */
-	doc: DocIdDto,
-	/**  The number of the input; the answer and the event name it. */
+	/**  The editor; its document is the one it was opened on. */
+	editor: EditorId,
+	/**  The number of the input in the editor; the answer and the event name it. */
 	seq: number,
-	/**  The revision of the text the edits refer to: the last text the core sent the editor. */
+	/**  The version of the text the edits refer to: the last text the core sent the editor. */
 	base: RevisionDto,
 	/**  The edits, sorted and not overlapping, in the text of `base`. */
 	edits: TextEditDto[],
@@ -1845,14 +1850,22 @@ export type InputKind =
 /**  A text. */
 "Text";
 
+/**  An input of a source editor: the editor and the number it gave the input. */
+export type InputRef = {
+	/**  The editor. */
+	editor: EditorId,
+	/**  The number of the input in that editor. */
+	seq: number,
+};
+
 /**  The answer to an input. */
 export type InputResult = {
 	/**  Response-only diagnostics for input the writer rejected. */
 	diagnostics: Diagnostic[],
 	/**  The number of the input. */
 	seq: number,
-	/**  The revision of the text after it; the base of the next input. Input not taken leaves the base as it was. */
-	revision: RevisionDto,
+	/**  The version of the text after it; the base of the next input. Input not taken leaves the base as it was. */
+	version: RevisionDto,
 	/**  Whether the input was taken. */
 	applied: boolean,
 	/**
@@ -2140,8 +2153,8 @@ export type ModelChanged = {
 	 *  ontology): the UI loads its views anew instead of patching them. The core decides.
 	 */
 	rerender: boolean,
-	/**  The number of the source input that made the change, if any. */
-	input: number | null,
+	/**  The source input that made the change, if any. */
+	input: InputRef | null,
 };
 
 /**  What moving axioms would do. */
@@ -2442,6 +2455,14 @@ export type OntologyView = {
 	source: ImportSource | null,
 	/**  For a web cache entry: when it was last checked, in ms since 1970. */
 	cached_ms: number | null,
+};
+
+/**  The source text of a document for an editor, which bases its input on it. */
+export type OpenedSource = {
+	/**  The editor. */
+	editor: EditorId,
+	/**  The text. */
+	view: SourceView,
 };
 
 /**  Where a document comes from. */
@@ -3180,8 +3201,8 @@ export type SkippedEntry = {
 
 /**  Highlighting, folding and broken regions of a part of a source text. */
 export type SourceDecorations = {
-	/**  The revision of the text they belong to. */
-	revision: RevisionDto,
+	/**  The version of the text they belong to ([`SourceView::version`]). */
+	version: RevisionDto,
 	/**  The document. */
 	doc: DocIdDto,
 	/**  Highlighted ranges overlapping the part, in text order; later ones are more specific. */
@@ -3201,8 +3222,8 @@ export type SourceDecorations = {
 
 /**  The source text of a document. */
 export type SourceView = {
-	/**  The revision of the text; input names it as its base. */
-	revision: RevisionDto,
+	/**  The version of the text: it changes when the text of this document changes, not when another one does. */
+	version: RevisionDto,
 	/**
 	 *  Whether source mapping is pending. The original text can already be shown, but source order,
 	 *  stale marks and source lines are missing until a `ModelChanged` names its mapped text.

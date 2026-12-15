@@ -36,7 +36,7 @@ const TEXT = "Class: A\n";
 
 function source(doc: number) {
   return {
-    revision: 5,
+    version: 5,
     partial: false,
     doc: { id: doc, name: "a", path: "/p/a.omn", editable: true, dirty: false },
     format: "Manchester",
@@ -50,7 +50,7 @@ function source(doc: number) {
 const refused = (input: InputDto, message: string): InputResult => ({
   diagnostics: [],
   seq: input.seq,
-  revision: input.base,
+  version: input.base,
   applied: false,
   resync: null,
   joined: [],
@@ -60,7 +60,7 @@ const refused = (input: InputDto, message: string): InputResult => ({
 const taken = (input: InputDto): InputResult => ({
   diagnostics: [],
   seq: input.seq,
-  revision: input.base + 1,
+  version: input.base + 1,
   applied: true,
   resync: null,
   joined: [],
@@ -79,7 +79,7 @@ async function editor(input: (input: InputDto) => unknown, area = false, readFil
       const a = (args ?? {}) as Record<string, unknown>;
       if (cmd === "open_editor_window" || cmd === "drop_tab") windowCommands.push(cmd);
       if (cmd === "set_unsaved_text") unsaved.push(a.files as string[]);
-      if (cmd === "view_source") return source(3);
+      if (cmd === "open_source") return { editor: 1, view: source(3) };
       if (cmd === "read_file" && readFile) return readFile();
       if (cmd === "input_text") {
         sent.push(a.input as InputDto);

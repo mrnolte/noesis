@@ -40,7 +40,7 @@ pub(super) fn run_writer(
                    before: (&model::Snapshot, &Sources),
                    label: &str,
                    set: &ChangeSet,
-                   input: Option<u64>,
+                   input: Option<InputRef>,
                    how: Follow| {
         if !set.is_empty() {
             let after = (writer.snapshot(), writer.sources());
@@ -172,7 +172,7 @@ pub(super) fn run_writer(
                 planned,
                 coalesce,
                 doc,
-                seq,
+                input,
                 reply,
             } => {
                 let result = writer.apply_planned(*planned, coalesce);
@@ -182,7 +182,7 @@ pub(super) fn run_writer(
                         before,
                         &applied.inverse.label,
                         &applied.changed,
-                        Some(seq),
+                        Some(input),
                         Follow::Carry,
                     );
                 }
