@@ -4,14 +4,14 @@
 import { shownAt } from "../fixtures";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import type { EditorView } from "@codemirror/view";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import type { InputDto, InputResult } from "../api/bindings";
 import { flushSync } from "svelte";
 import EditorArea from "../shell/EditorArea.svelte";
 import { Workspace, type Tab } from "../shell/workspace.svelte";
 import SourceEditor from "./SourceEditor.svelte";
 import { untakenRanges } from "./untaken";
-import { cleanUp, mountTest, until } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
 
 // The editor measures text when it scrolls to a selection; jsdom lays nothing out.
 beforeAll(() => {
@@ -28,11 +28,15 @@ afterEach(() =>
     afterUnmount: () => {
       ws?.stop();
       ws = null;
+      editorId = 1;
     },
   }),
 );
 
 const TEXT = "Class: A\n";
+
+/** The id the core gives the editor; a test changes it to have the editor loaded anew. */
+let editorId = 1;
 
 function source(doc: number) {
   return {
@@ -54,6 +58,7 @@ const refused = (input: InputDto, message: string): InputResult => ({
   applied: false,
   resync: null,
   joined: [],
+  drafts: [],
   message,
 });
 
@@ -64,6 +69,7 @@ const taken = (input: InputDto): InputResult => ({
   applied: true,
   resync: null,
   joined: [],
+  drafts: [],
   message: null,
 });
 
@@ -79,8 +85,9 @@ async function editor(input: (input: InputDto) => unknown, area = false, readFil
       const a = (args ?? {}) as Record<string, unknown>;
       if (cmd === "open_editor_window" || cmd === "drop_tab") windowCommands.push(cmd);
       if (cmd === "set_unsaved_text") unsaved.push(a.files as string[]);
-      if (cmd === "open_source") return { editor: 1, view: source(3) };
+      if (cmd === "open_source") return { editor: editorId, view: source(3) };
       if (cmd === "read_file" && readFile) return readFile();
+      if (cmd === "save_all") return { revision: 6, saved: [], failed: [] };
       if (cmd === "input_text") {
         sent.push(a.input as InputDto);
         return input(a.input as InputDto);
@@ -406,5 +413,105 @@ describe("source input the core does not take", () => {
     await until(() => w.inputs.size === 0);
     expect(w.notifications.list.map((n) => n.text)).toContain("Input Not Taken Discarded: a.omn");
     expect(w.untakenPaths()).toEqual([]);
+  });
+});
+
+describe("drafts of the source editor", () => {
+  it("draft_actions_apply_copy_discard", async () => {
+    let answer = 0;
+    // The core took nothing: the class name collided with another change; it returns its text and the draft.
+    const { w, view, sent } = await editor((input) =>
+      ++answer === 1
+        ? { ...refused(input, "The text changed where you typed"), resync: "Class: B\n", drafts: [{ at: 8, text: "AX", deleted: "A" }, { at: 0, text: "", deleted: "Class" }] }
+        : taken(input),
+    );
+    const copied: string[] = [];
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text: string) => void copied.push(text) }, configurable: true });
+    onTestFinished(() => {
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    });
+    view.dispatch({ changes: { from: 7, to: 8, insert: "AX" } });
+    await until(() => document.querySelectorAll(".cm-draft").length === 2);
+    // The editor shows the core's text; the drafts stand where they go, and count as input not taken.
+    expect(view.state.doc.toString()).toBe("Class: B\n");
+    expect([...document.querySelectorAll(".cm-draft-label")].map((l) => l.textContent)).toEqual(["Deleted: Class", "Your Input: AX"]);
+    expect(w.untakenPaths()).toEqual(["/p/a.omn"]);
+    const draftOf = (label: string) => [...document.querySelectorAll(".cm-draft")].find((d) => d.textContent?.startsWith(label)) as HTMLElement;
+    const button = (label: string, action: string) =>
+      [...draftOf(label).querySelectorAll("button")].find((b) => b.textContent === action) as HTMLButtonElement;
+    expect([...draftOf("Your Input").querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Apply Again", "Copy", "Discard"]);
+    button("Your Input", "Copy").click();
+    await until(() => copied.length === 1);
+    expect(copied).toEqual(["AX"]);
+    // Applied again: typed anew at its place, it goes out like any input.
+    button("Your Input", "Apply Again").click();
+    expect(view.state.doc.toString()).toBe("Class: BAX\n");
+    await until(() => sent.length === 2);
+    expect(sent[1].edits).toEqual([{ from: 8, to: 8, text: "AX" }]);
+    // The deleted text is still there, at the start: it could go; discarding ends the last draft.
+    expect(button("Deleted", "Apply Again").disabled).toBe(false);
+    button("Deleted", "Discard").click();
+    await until(() => document.querySelectorAll(".cm-draft").length === 0);
+    await until(() => w.untakenPaths().length === 0);
+  });
+
+  it("text_typed_while_the_core_answers_becomes_a_draft", async () => {
+    let release: (result: unknown) => void = () => undefined;
+    const { view } = await editor(
+      (input) => new Promise((resolve) => (release = () => resolve({ ...refused(input, "The text changed where you typed"), resync: "Class: B\n", drafts: [] }))),
+    );
+    view.dispatch({ changes: { from: 7, to: 8, insert: "C" } });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    // Typed while the input is out: it does not get lost when the editor takes the core's text.
+    view.dispatch({ changes: { from: 0, to: 5, insert: "Individual" } });
+    release(null);
+    await until(() => document.querySelectorAll(".cm-draft").length === 1);
+    expect(view.state.doc.toString()).toBe("Class: B\n");
+    expect(document.querySelector(".cm-draft-label")?.textContent).toBe("Your Input: Individual");
+  });
+
+  it("save_all_reports_incomplete_when_the_core_resyncs_the_input", async () => {
+    // Saved right after typing: the input goes first, and the core cannot place it.
+    const { w, view } = await editor((input) => ({ ...refused(input, "The text changed where you typed"), resync: "Class: B\n", drafts: [{ at: 8, text: "X", deleted: "" }] }));
+    view.dispatch({ changes: { from: 8, insert: "X" } });
+    expect(await w.saving.saveAll()).toBe(false);
+    expect(document.querySelectorAll(".cm-draft").length).toBe(1);
+    expect(w.untakenPaths()).toEqual(["/p/a.omn"]);
+  });
+
+  it("where_the_core_placed_nothing_the_difference_becomes_the_draft", async () => {
+    const { view } = await editor((input) => ({ ...refused(input, "The editor text is older than the core's"), resync: "Class: B\n", drafts: null }));
+    view.dispatch({ changes: { from: 7, to: 8, insert: "Car" } });
+    await until(() => document.querySelectorAll(".cm-draft").length === 1);
+    expect(view.state.doc.toString()).toBe("Class: B\n");
+    expect(document.querySelector(".cm-draft-label")?.textContent).toBe("Your Input: Car");
+    // Applied again, it takes the place of what the core has there.
+    (document.querySelector(".cm-draft button") as HTMLButtonElement).click();
+    expect(view.state.doc.toString()).toBe("Class: Car\n");
+  });
+
+  it("drafts_stay_when_the_editor_loads_its_text_anew", async () => {
+    const { w, view } = await editor((input) => ({ ...refused(input, "The text changed where you typed"), resync: "Class: B\n", drafts: [{ at: 8, text: "X", deleted: "" }] }));
+    w.listen();
+    view.dispatch({ changes: { from: 8, insert: "X" } });
+    await until(() => document.querySelectorAll(".cm-draft").length === 1);
+    // The core no longer has the editor: it loads its text anew, and the draft comes along.
+    editorId = 2;
+    await emitCore("ModelChanged", {
+      revision: 7, label: "External Change", changed_docs: [3], changed_iris: [], headers: [], prefixes: [], texts: [3], saved: [],
+      current_ontology: false, current: null, documents_added: [], documents_removed: [], documents_moved: [], undo_forgotten: [],
+      axioms: { added: [], removed: [], replaced: [] }, rerender: false, input: null,
+    });
+    const tabId = w.active ?? "";
+    await until(() => (w.sources.get(tabId) ?? view) !== view);
+    const next = w.sources.get(tabId) as EditorView;
+    await until(() => document.querySelectorAll(".cm-draft").length === 1);
+    expect(next.state.doc.toString()).toBe(TEXT);
+    expect(w.untakenPaths()).toEqual(["/p/a.omn"]);
+    // Carried over, nothing was discarded.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(w.notifications.balloons.map((b) => b.text).filter((t) => t.includes("Discarded"))).toEqual([]);
   });
 });

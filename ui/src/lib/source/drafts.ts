@@ -1,0 +1,128 @@
+// Drafts: what was typed that the core did not place in its text. Each stays at its place in the editor, moved along
+// with further typing, until it is applied again, copied or discarded; it never goes out by itself.
+
+import { StateEffect, StateField, type EditorState, type Extension, type Text } from "@codemirror/state";
+import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
+import type { MenuEntry } from "../shell/menu";
+
+/** A draft: where it would go in the editor's text, what was typed, and what it deleted. */
+export interface Draft {
+  readonly id: number;
+  readonly at: number;
+  readonly text: string;
+  readonly deleted: string;
+}
+
+/** New drafts, without their ids. */
+export const addDrafts = StateEffect.define<Omit<Draft, "id">[]>();
+/** The draft `id` is gone: applied again or discarded. */
+export const removeDraft = StateEffect.define<number>();
+
+/** The last draft id given; ids only tell drafts of one editor apart. */
+let lastDraftId = 0;
+
+/** The range a draft replaces in `doc` when applied again: what it deleted, if that is still right at its place; else
+ *  its place, where what was typed goes in; `null` for a deletion whose text is no longer there. */
+export function draftRange(draft: Draft, doc: Text): { from: number; to: number } | null {
+  const { at, text, deleted } = draft;
+  if (deleted !== "" && doc.sliceString(at, at + deleted.length) === deleted) return { from: at, to: at + deleted.length };
+  if (deleted !== "" && at >= deleted.length && doc.sliceString(at - deleted.length, at) === deleted) {
+    return { from: at - deleted.length, to: at };
+  }
+  return text !== "" ? { from: at, to: at } : null;
+}
+
+const draftField = StateField.define<readonly Draft[]>({
+  create: () => [],
+  update(value, tr) {
+    let next = tr.docChanged ? value.map((d) => ({ ...d, at: tr.changes.mapPos(d.at, -1) })) : value;
+    for (const effect of tr.effects) {
+      if (effect.is(addDrafts)) {
+        const length = tr.state.doc.length;
+        const added = effect.value.map((d) => ({ ...d, id: ++lastDraftId, at: Math.min(Math.max(d.at, 0), length) }));
+        next = [...next, ...added].sort((a, b) => a.at - b.at);
+      } else if (effect.is(removeDraft)) {
+        next = next.filter((d) => d.id !== effect.value);
+      }
+    }
+    return next;
+  },
+});
+
+/** The drafts of `state`, in text order. */
+export function draftsOf(state: EditorState): readonly Draft[] {
+  return state.field(draftField, false) ?? [];
+}
+
+/** What a draft says of itself: what was typed, or what was deleted where nothing was typed. */
+export function draftLabel(draft: Draft): string {
+  const short = (text: string) => {
+    const chars = Array.from(text.replace(/\s+/g, " ").trim());
+    if (chars.length === 0) return "Whitespace";
+    return chars.length > 40 ? `${chars.slice(0, 40).join("")}…` : chars.join("");
+  };
+  return draft.text !== "" ? `Your Input: ${short(draft.text)}` : `Deleted: ${short(draft.deleted)}`;
+}
+
+/** The buttons of a draft in `view`. */
+export type DraftMenu = (view: EditorView, draft: Draft) => MenuEntry[];
+
+class DraftWidget extends WidgetType {
+  constructor(
+    readonly draft: Draft,
+    /** Whether it can be applied again in the text now; the buttons follow it. */
+    readonly applicable: boolean,
+    readonly menu: DraftMenu,
+  ) {
+    super();
+  }
+  // Id and text name a draft; `deleted` never changes, the menu is the editor's.
+  eq(other: DraftWidget) {
+    return other.draft.id === this.draft.id && other.draft.text === this.draft.text && other.applicable === this.applicable;
+  }
+  toDOM(view: EditorView) {
+    const box = document.createElement("span");
+    box.className = "cm-draft";
+    box.dataset.draft = String(this.draft.id);
+    box.setAttribute("role", "group");
+    const label = document.createElement("span");
+    label.className = "cm-draft-label";
+    label.id = `cm-draft-${this.draft.id}`;
+    box.setAttribute("aria-labelledby", label.id);
+    label.textContent = draftLabel(this.draft);
+    box.append(label);
+    for (const entry of this.menu(view, this.draft)) {
+      if (entry.kind !== "item") continue;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "cm-draft-action";
+      button.textContent = entry.label;
+      button.disabled = entry.disabled === true;
+      if (entry.title) button.title = entry.title;
+      button.onmousedown = (event) => event.preventDefault();
+      button.onclick = () => entry.run();
+      box.append(button);
+    }
+    return box;
+  }
+  ignoreEvent() {
+    return true;
+  }
+}
+
+/** The drafts and their marks, with the buttons `menu` gives each. */
+export function drafts(menu: DraftMenu): Extension {
+  return [
+    draftField,
+    EditorView.decorations.compute([draftField, "doc"], (state): DecorationSet =>
+      Decoration.set(
+        state
+          .field(draftField)
+          .map((draft) =>
+            Decoration.widget({ widget: new DraftWidget(draft, draftRange(draft, state.doc) !== null, menu), side: 1 }).range(draft.at),
+          ),
+        true,
+      ),
+    ),
+  ];
+}

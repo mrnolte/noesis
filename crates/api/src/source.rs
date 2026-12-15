@@ -144,17 +144,32 @@ pub struct InputResult {
     pub seq: u64,
     /// The version of the text after it; the base of the next input. Input not taken leaves the base as it was.
     pub version: RevisionDto,
-    /// Whether the input was taken.
+    /// Whether the input was taken, all of it or all but its drafts.
     pub applied: bool,
-    /// The text of the core when the editor must take it: editor and core no longer mean the same text (an older
-    /// base, edits that do not fit or cannot be moved, RDF/XML). Input refused for what it says comes without: the
-    /// editor keeps its text.
+    /// The text of the core when the editor must take it: editor and core no longer mean the same text (drafts, an
+    /// older base, edits that do not fit, RDF/XML). Input refused for what it says comes without: the editor keeps its
+    /// text.
     pub resync: Option<String>,
+    /// What was typed that the core did not place in its text, as drafts at their place in `resync`'s text, in
+    /// order; `None` with a resync if nothing could be placed: the editor keeps its whole text as a draft.
+    pub drafts: Option<Vec<DraftDto>>,
     /// Where input taken joined a carriage return and a line feed into one `\r\n`: editor positions of the editor's
     /// text after the input, ascending, at each of which the editor has one line break the core has not.
     pub joined: Vec<usize>,
     /// Why the input was not taken.
     pub message: Option<String>,
+}
+
+/// Typed input the core did not place in its text: it stays with the editor until applied again, copied or
+/// discarded, and never goes out by itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct DraftDto {
+    /// Where it would go, in editor positions.
+    pub at: usize,
+    /// What was typed.
+    pub text: String,
+    /// What it deleted.
+    pub deleted: String,
 }
 
 /// The source of an entity tab: the virtual Manchester frame, currently read-only.

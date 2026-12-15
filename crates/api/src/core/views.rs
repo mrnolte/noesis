@@ -357,10 +357,11 @@ impl Core {
 
     /// Input in the source view: plans it as a task on the latest snapshot and applies it as one undo
     /// step per line. If the text changed since the input's base, the edits are moved onto the new text
-    /// and planned again. Input the planning or the writer refuses for what it says is not taken: the answer says why
-    /// (with diagnostics), the base stays, and the editor keeps its text. Only where editor and core no longer mean the
-    /// same text (older base, edits that do not fit, edits that cannot be moved, RDF/XML) the answer carries the
-    /// core's text for the editor to take. A planning task that fails or stops is an error.
+    /// and planned again; those that touch the change come back as drafts, the rest is applied. Input the planning or
+    /// the writer refuses for what it says is not taken: the answer says why (with diagnostics), the base stays, and
+    /// the editor keeps its text. Where editor and core no longer mean the same text (drafts, older base, edits that do
+    /// not fit, RDF/XML) the answer carries the core's text for the editor to take. A planning task that fails or stops
+    /// is an error.
     pub fn input_text(&self, input: InputDto) -> Result<InputResult, ApiError> {
         self.inner.tasks.user_input();
         let state = self.project()?;
@@ -375,25 +376,49 @@ impl Core {
             editor,
             seq: input.seq,
         };
-        // The core's text for the editor, which takes it as its new base.
-        let resync = |core: &Core, message: &str| -> Result<InputResult, ApiError> {
-            let (snapshot, sources) = core.inner.snapshots.latest_with_sources();
-            let source = sources.get(doc).cloned();
-            let mut version = snapshot.revision();
+        // The core's text `source` (at `revision`) for the editor, which takes it as its new base; `drafts` is what
+        // the editor typed that is not in it, at its place there, or `None` if it could not be placed.
+        let take = |source: Option<Arc<SourceText>>,
+                    revision: model::Revision,
+                    applied: bool,
+                    message: &str,
+                    drafts: Option<&[Draft]>| {
+            let mut version = revision;
             if let Some(source) = &source {
                 let mut editors = state.session.lock_editors();
-                version = editors.version(doc, source, snapshot.revision());
+                version = editors.version(doc, source, revision);
                 editors.set_base(editor, version, Arc::clone(source));
             }
-            Ok(InputResult {
+            let drafts = drafts.map(|drafts| {
+                drafts
+                    .iter()
+                    .map(|draft| DraftDto {
+                        at: source.as_ref().map_or(0, |s| s.text().to_editor(draft.at)),
+                        text: syntax::editor_text(&draft.text),
+                        deleted: syntax::editor_text(&draft.deleted),
+                    })
+                    .collect()
+            });
+            InputResult {
                 diagnostics: Vec::new(),
                 seq: input.seq,
                 version: version.into(),
-                applied: false,
+                applied,
                 resync: Some(source.map(|s| s.text().to_string()).unwrap_or_default()),
                 joined: Vec::new(),
+                drafts,
                 message: Some(message.to_owned()),
-            })
+            }
+        };
+        let latest_take = |core: &Core, message: &str| {
+            let (snapshot, sources) = core.inner.snapshots.latest_with_sources();
+            Ok(take(
+                sources.get(doc).cloned(),
+                snapshot.revision(),
+                false,
+                message,
+                None,
+            ))
         };
         // Refused for what it says: the editor keeps its text and sends it again with its next change, on the same
         // base, which stays as it was.
@@ -404,15 +429,19 @@ impl Core {
             applied: false,
             resync: None,
             joined: Vec::new(),
+            drafts: Some(Vec::new()),
             message: Some(message),
         };
         let Some(mut old) = base else {
-            return resync(self, "The editor text is older than the core's");
+            return latest_take(self, "The editor text is older than the core's");
         };
         let edits = input.edits.iter().map(|e| (e.from, e.to, e.text.as_str()));
         let Some(mut edits) = old.text().editor_edits(edits) else {
-            return resync(self, "The edits do not fit the text");
+            return latest_take(self, "The edits do not fit the text");
         };
+        // What collided with a change of the core, in the text of `old`: it stays with the editor as a draft.
+        let mut drafts: Vec<Draft> = Vec::new();
+        let mut last = (Arc::clone(&old), model::Revision::default());
         for _ in 0..5 {
             let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
             let Some(latest) = sources.get(doc).cloned() else {
@@ -420,20 +449,35 @@ impl Core {
                     "The document has no source text".to_owned(),
                 ));
             };
-            if latest.tree().language() == syntax::SyntaxLanguage::RdfXml {
-                return resync(self, "RDF/XML is read-only in the source view");
-            }
-            // The editor typed on the latest text, as a rule; else its edits move onto it.
+            // The editor typed on the latest text, as a rule; else its edits and drafts move onto it, and those
+            // that touch the change become drafts.
             let rebased = !Arc::ptr_eq(&old, &latest);
-            let moved = if !rebased {
-                Some(edits.clone())
-            } else {
-                syntax::TextEdit::rebase_all(old.text(), latest.text(), &edits)
-            };
-            let Some(moved) = moved else {
-                return resync(self, "The text changed where you typed");
-            };
-            edits = moved;
+            if rebased {
+                (edits, drafts) = rebase(old.text(), latest.text(), &edits, &drafts);
+            }
+            last = (Arc::clone(&latest), snapshot.revision());
+            if latest.tree().language() == syntax::SyntaxLanguage::RdfXml {
+                drafts.extend(edits.drain(..).map(Draft::of(latest.text())));
+                drafts.sort_by_key(|draft| draft.at);
+                let message = "RDF/XML is read-only in the source view";
+                return Ok(take(
+                    Some(latest),
+                    snapshot.revision(),
+                    false,
+                    message,
+                    Some(&drafts),
+                ));
+            }
+            if edits.is_empty() && !drafts.is_empty() {
+                let message = "The text changed where you typed";
+                return Ok(take(
+                    Some(latest),
+                    snapshot.revision(),
+                    false,
+                    message,
+                    Some(&drafts),
+                ));
+            }
             let imports = self.imports(&state, &snapshot, &sources, doc);
             // The undo key: an input on a new line starts a new step.
             let line = edits
@@ -458,6 +502,28 @@ impl Core {
             match result {
                 Ok(applied) => {
                     self.applied(&applied);
+                    if !drafts.is_empty() {
+                        // The editor takes the new text, which also brings its line breaks; the drafts move onto it.
+                        let new = text
+                            .or_else(|| {
+                                self.inner
+                                    .snapshots
+                                    .latest_with_sources()
+                                    .1
+                                    .get(doc)
+                                    .cloned()
+                            })
+                            .unwrap_or_else(|| Arc::clone(&latest));
+                        let drafts = moved_by(&drafts, &edits);
+                        let message = "The text changed where you typed";
+                        return Ok(take(
+                            Some(new),
+                            applied.revision,
+                            true,
+                            message,
+                            Some(&drafts),
+                        ));
+                    }
                     // Moved onto changes the editor does not have yet, the editor takes the whole new text when it
                     // hears of them; that also brings its line breaks.
                     let joined = text
@@ -478,6 +544,7 @@ impl Core {
                         applied: true,
                         resync: None,
                         joined,
+                        drafts: Some(Vec::new()),
                         message: None,
                     });
                 }
@@ -497,7 +564,17 @@ impl Core {
                 }
             }
         }
-        resync(self, "The text keeps changing")
+        // The text keeps changing: what was typed stays with the editor, as drafts on the text last seen.
+        let (latest, revision) = last;
+        drafts.extend(edits.drain(..).map(Draft::of(latest.text())));
+        drafts.sort_by_key(|draft| draft.at);
+        Ok(take(
+            Some(latest),
+            revision,
+            false,
+            "The text keeps changing",
+            Some(&drafts),
+        ))
     }
 
     /// The source of the entity tab `iri`: its Manchester frame over the closure, read-only.
@@ -573,4 +650,83 @@ impl Core {
                 .collect(),
         })
     }
+}
+
+/// Typed input the core did not place in its text: where it would go there, what it writes, what it deleted.
+#[derive(Clone, Debug)]
+struct Draft {
+    at: usize,
+    text: String,
+    deleted: String,
+}
+
+impl Draft {
+    /// The draft of `edit` of `text`.
+    fn of(text: &syntax::Text) -> impl Fn(syntax::TextEdit) -> Draft + '_ {
+        move |edit| Draft {
+            at: edit.range.start,
+            deleted: text.slice(edit.range.clone()).into_owned(),
+            text: edit.text,
+        }
+    }
+}
+
+/// `edits` and `drafts` of `old` moved onto `new`, which differs from `old` by one change ([`syntax::TextEdit::rebase_each`]):
+/// the edits that touch it become drafts.
+fn rebase(
+    old: &syntax::Text,
+    new: &syntax::Text,
+    edits: &[syntax::TextEdit],
+    drafts: &[Draft],
+) -> (Vec<syntax::TextEdit>, Vec<Draft>) {
+    let mut moved = Vec::new();
+    let markers: Vec<syntax::TextEdit> = drafts
+        .iter()
+        .map(|draft| syntax::TextEdit {
+            range: draft.at..draft.at,
+            text: String::new(),
+        })
+        .collect();
+    let mut out: Vec<Draft> = syntax::TextEdit::rebase_each(old, new, &markers)
+        .into_iter()
+        .zip(drafts)
+        .map(|(marker, draft)| Draft {
+            at: match marker {
+                syntax::Rebased::Moved(edit) => edit.range.start,
+                syntax::Rebased::Colliding { at, .. } => at,
+            },
+            ..draft.clone()
+        })
+        .collect();
+    for rebased in syntax::TextEdit::rebase_each(old, new, edits) {
+        match rebased {
+            syntax::Rebased::Moved(edit) => moved.push(edit),
+            syntax::Rebased::Colliding { at, text, deleted } => {
+                out.push(Draft { at, text, deleted });
+            }
+        }
+    }
+    out.sort_by_key(|draft| draft.at);
+    (moved, out)
+}
+
+/// `drafts` moved past `edits` (sorted, of the same text, apart from the drafts): the text the writer made of an
+/// input is the text with exactly its edits.
+fn moved_by(drafts: &[Draft], edits: &[syntax::TextEdit]) -> Vec<Draft> {
+    drafts
+        .iter()
+        .map(|draft| {
+            let (grow, shrink) = edits
+                .iter()
+                .filter(|edit| edit.range.end <= draft.at)
+                .fold((0, 0), |(grow, shrink), edit| {
+                    (grow + edit.text.len(), shrink + edit.range.len())
+                });
+            // The edits before it lie wholly before it: they shrink it by at most its own offset.
+            Draft {
+                at: draft.at + grow - shrink,
+                ..draft.clone()
+            }
+        })
+        .collect()
 }

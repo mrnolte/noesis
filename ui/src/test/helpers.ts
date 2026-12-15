@@ -1,5 +1,6 @@
 // Helpers of the unit tests (jsdom): mounting with cleanup after each test, and waiting for a state. The scenes
 // (`lib/scene.ts`) and the screenshot sequence wait in their own way, with named failures and fixed pauses.
+import { Text } from "@codemirror/state";
 import { emit } from "@tauri-apps/api/event";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { type Component, type ComponentType, mount, type MountOptions, type SvelteComponent, tick, unmount } from "svelte";
@@ -124,4 +125,9 @@ export function uiSettingsOf(changes: Partial<UiSettingsDto> = {}): UiSettingsDt
     markDeclared: true,
     ...changes,
   };
+}
+
+/** A text of `length` characters: the text before changes a test makes, where only its length matters. */
+export function textOf(length: number): Text {
+  return Text.of(["x".repeat(length)]);
 }

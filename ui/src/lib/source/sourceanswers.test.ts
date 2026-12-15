@@ -99,7 +99,7 @@ describe("source editor answers", () => {
     await new Promise((resolve) => setTimeout(resolve, 200));
     // Typed while the core answers.
     view.dispatch({ changes: { from: 4, insert: "c" } });
-    answer.resolve({ diagnostics: [], seq: 1, version: 6, applied: true, resync: null, joined: [1], message: null });
+    answer.resolve({ diagnostics: [], seq: 1, version: 6, applied: true, resync: null, joined: [1], drafts: [], message: null });
     await until(() => view.state.doc.lines === 2);
     expect(view.state.doc.toString()).toBe("a\nbc");
   });
@@ -172,7 +172,7 @@ describe("source editor answers", () => {
     expect(sent[0].edits).toEqual([{ from: 3, to: 3, text: "d" }]);
     // Saving and closing wait for it until the core answered.
     expect(w.inputs.size).toBe(1);
-    answer.resolve({ diagnostics: [], seq: 1, version: 6, applied: true, resync: null, joined: [], message: null });
+    answer.resolve({ diagnostics: [], seq: 1, version: 6, applied: true, resync: null, joined: [], drafts: [], message: null });
     await until(() => w.inputs.size === 0);
   });
 

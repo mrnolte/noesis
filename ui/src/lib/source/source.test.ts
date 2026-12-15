@@ -105,7 +105,7 @@ describe("source editor", () => {
           for (const e of [...input.edits].reverse()) text = text.slice(0, e.from) + e.text + text.slice(e.to);
           version++;
           void emitCore("ModelChanged", { ...mapped(), revision: version, texts: [3], changed_docs: [3], rerender: false, input: { editor: input.editor, seq: input.seq } });
-          return { diagnostics: [], seq: input.seq, version, applied: true, resync: null, joined: [], message: null };
+          return { diagnostics: [], seq: input.seq, version, applied: true, resync: null, joined: [], drafts: [], message: null };
         }
         if (cmd === "source_decorations") return { version, highlights: [], folds: [], broken: [], problems: [], provisional: false };
         return null;

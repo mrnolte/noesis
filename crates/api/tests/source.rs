@@ -459,3 +459,109 @@ fn input_on_a_text_the_editor_was_handed_before_is_taken() {
     );
     assert!(typed.applied && typed.resync.is_none(), "{typed:?}");
 }
+
+#[test]
+fn colliding_input_comes_back_as_draft() {
+    let project = Project::of(&[("main.ttl", MAIN)]);
+    let main = project.doc("main.ttl");
+    let a = project.editor(main);
+    let b = project.editor(main);
+    // B changes the class line first.
+    let class = editor_at(&b.view.text, "<urn:x:A>");
+    let first = project.input(b.editor, 1, b.view.version, &[(class + 7, class + 8, "C")]);
+    assert!(first.applied, "{first:?}");
+    // A, on the older text, types into the same name and adds a comment at the start: the comment is taken, the
+    // name comes back as a draft where it was, in the core's text.
+    let typed = project.input(
+        a.editor,
+        1,
+        a.view.version,
+        &[(0, 0, "# a\n"), (class + 7, class + 8, "D")],
+    );
+    assert!(typed.applied, "{typed:?}");
+    let core = project.source(main).text;
+    assert!(
+        core.starts_with("# a\n") && core.contains("<urn:x:C>"),
+        "{core:?}"
+    );
+    assert_eq!(
+        typed.resync.as_deref(),
+        Some(core.as_str()),
+        "the editor takes the core's text"
+    );
+    let drafts = typed.drafts.unwrap_or_else(|| panic!("placed"));
+    assert_eq!(drafts.len(), 1, "{drafts:?}");
+    assert_eq!(
+        (drafts[0].text.as_str(), drafts[0].deleted.as_str()),
+        ("D", "A")
+    );
+    assert_eq!(
+        drafts[0].at,
+        editor_at(&core, "C>") + 1,
+        "after what B wrote"
+    );
+    // Nothing of A's fits: not taken, all of it a draft.
+    let again = project.input(a.editor, 2, a.view.version, &[(class + 7, class + 8, "E")]);
+    assert!(!again.applied, "{again:?}");
+    assert_eq!(again.drafts.map(|d| d.len()), Some(1));
+}
+
+#[test]
+fn input_into_rdf_xml_comes_back_as_drafts() {
+    let rdf = r#"<?xml version="1.0"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:owl="http://www.w3.org/2002/07/owl#">
+  <owl:Ontology rdf:about="urn:x:o"/>
+</rdf:RDF>
+"#;
+    let project = Project::of(&[("main.owl", rdf)]);
+    let main = project.doc("main.owl");
+    let a = project.editor(main);
+    assert!(!a.view.editable);
+    // Typed anyway (the lock came while typing): nothing is lost, all of it comes back as drafts in place.
+    let at = editor_at(&a.view.text, "</rdf:RDF>");
+    let typed = project.input(a.editor, 1, a.view.version, &[(at, at, "<!-- x -->\r\n")]);
+    assert!(!typed.applied, "{typed:?}");
+    assert_eq!(typed.resync.as_deref(), Some(rdf));
+    let drafts = typed.drafts.unwrap_or_else(|| panic!("placed"));
+    assert_eq!(drafts.len(), 1, "{drafts:?}");
+    assert_eq!(
+        (drafts[0].at, drafts[0].text.as_str()),
+        (at, "<!-- x -->\n"),
+        "line breaks as the editor has them"
+    );
+}
+
+#[test]
+fn a_draft_between_two_taken_edits_stays_between_them() {
+    let text = "# 1\n# 2\n# 3\n# 4\n# 5\n";
+    let project = Project::of(&[("main.ttl", &format!("{MAIN}{text}"))]);
+    let main = project.doc("main.ttl");
+    let a = project.editor(main);
+    let b = project.editor(main);
+    let third = editor_at(&b.view.text, "# 3");
+    let first = project.input(b.editor, 1, b.view.version, &[(third + 2, third + 3, "C")]);
+    assert!(first.applied, "{first:?}");
+    // A's edits at the first and the last comment are taken; the one at the third collides and stays a draft.
+    let one = editor_at(&a.view.text, "# 1");
+    let five = editor_at(&a.view.text, "# 5");
+    let typed = project.input(
+        a.editor,
+        1,
+        a.view.version,
+        &[
+            (one + 2, one + 3, "one"),
+            (third + 2, third + 3, "three"),
+            (five + 2, five + 3, "five"),
+        ],
+    );
+    assert!(typed.applied, "{typed:?}");
+    let core = project.source(main).text;
+    assert!(core.ends_with("# one\n# 2\n# C\n# 4\n# five\n"), "{core:?}");
+    let drafts = typed.drafts.unwrap_or_else(|| panic!("placed"));
+    assert_eq!(drafts.len(), 1, "{drafts:?}");
+    assert_eq!(
+        drafts[0].at,
+        editor_at(&core, "# C") + 3,
+        "right after what B wrote, before the fifth"
+    );
+}

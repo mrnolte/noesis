@@ -1050,6 +1050,19 @@ export type DocumentView = {
 	annotations: ReferenceAnnotation[],
 };
 
+/**
+ *  Typed input the core did not place in its text: it stays with the editor until applied again, copied or
+ *  discarded, and never goes out by itself.
+ */
+export type DraftDto = {
+	/**  Where it would go, in editor positions. */
+	at: number,
+	/**  What was typed. */
+	text: string,
+	/**  What it deleted. */
+	deleted: string,
+};
+
 /**  A tab dragged over a window from another one: what it is and where the pointer is on the screen (logical px). */
 export type DragOver = {
 	/**  The title of the tab, for the picture at the pointer. */
@@ -1866,14 +1879,19 @@ export type InputResult = {
 	seq: number,
 	/**  The version of the text after it; the base of the next input. Input not taken leaves the base as it was. */
 	version: RevisionDto,
-	/**  Whether the input was taken. */
+	/**  Whether the input was taken, all of it or all but its drafts. */
 	applied: boolean,
 	/**
-	 *  The text of the core when the editor must take it: editor and core no longer mean the same text (an older
-	 *  base, edits that do not fit or cannot be moved, RDF/XML). Input refused for what it says comes without: the
-	 *  editor keeps its text.
+	 *  The text of the core when the editor must take it: editor and core no longer mean the same text (drafts, an
+	 *  older base, edits that do not fit, RDF/XML). Input refused for what it says comes without: the editor keeps its
+	 *  text.
 	 */
 	resync: string | null,
+	/**
+	 *  What was typed that the core did not place in its text, as drafts at their place in `resync`'s text, in
+	 *  order; `None` with a resync if nothing could be placed: the editor keeps its whole text as a draft.
+	 */
+	drafts: DraftDto[] | null,
 	/**
 	 *  Where input taken joined a carriage return and a line feed into one `\r\n`: editor positions of the editor's
 	 *  text after the input, ascending, at each of which the editor has one line break the core has not.

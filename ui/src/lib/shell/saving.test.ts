@@ -9,7 +9,7 @@ import App from "../../App.svelte";
 import { InputQueue } from "../source/input";
 import SaveDialogs from "./SaveDialogs.svelte";
 import { Workspace } from "./workspace.svelte";
-import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, until, textOf } from "../../test/helpers";
 
 let ws: Workspace | null = null;
 
@@ -100,22 +100,40 @@ describe("saving", () => {
     const w = opened();
     const send = async (): Promise<InputResult> => {
       calls.push("input_text");
-      return { diagnostics: [], seq: 1, version: 6, applied: true, resync: null, joined: [], message: null };
+      return { diagnostics: [], seq: 1, version: 6, applied: true, resync: null, joined: [], drafts: [], message: null };
     };
-    const queue = new InputQueue(1, 1, 4, send, () => {});
+    const queue = new InputQueue(1, 1, 4, send, () => false);
     w.inputs.add(queue);
     // Typed, and saved before the pause of 150 ms is over.
-    queue.push(ChangeSet.of({ from: 3, insert: "d" }, 3));
+    queue.push(ChangeSet.of({ from: 3, insert: "d" }, 3), textOf(3));
     expect(await w.saving.saveAll()).toBe(true);
     expect(calls).toEqual(["input_text", "save_all"]);
   });
 
+  it("save_all_fails_with_draft_left", async () => {
+    // The core resynced the editor: its input stays as a draft, which no save writes.
+    const calls: string[] = [];
+    mockIPC((cmd) => {
+      calls.push(cmd);
+      return cmd === "save_all" ? report([], [1]) : null;
+    });
+    const w = opened();
+    const queue = new InputQueue(1, 1, 4, async () => {
+      throw new Error("nothing goes out");
+    }, () => false);
+    w.inputs.add(queue);
+    queue.setDrafts(1);
+    expect(await w.saving.saveAll()).toBe(false);
+    expect(calls).toContain("save_all");
+    expect(calls).not.toContain("input_text");
+  });
+
   /** A queue of document 1 whose input the core refuses, with "d" typed. */
   function refusedInput(w: Workspace): InputQueue {
-    const refuse = async (): Promise<InputResult> => ({ diagnostics: [], seq: 1, version: 4, applied: false, resync: null, joined: [], message: "Unknown class" });
-    const queue = new InputQueue(1, 1, 4, refuse, () => {});
+    const refuse = async (): Promise<InputResult> => ({ diagnostics: [], seq: 1, version: 4, applied: false, resync: null, joined: [], drafts: [], message: "Unknown class" });
+    const queue = new InputQueue(1, 1, 4, refuse, () => false);
     w.inputs.add(queue);
-    queue.push(ChangeSet.of({ from: 3, insert: "d" }, 3));
+    queue.push(ChangeSet.of({ from: 3, insert: "d" }, 3), textOf(3));
     return queue;
   }
 
@@ -181,8 +199,8 @@ describe("saving", () => {
     const w = opened();
     const held = refusedInput(w);
     await held.settle().catch(() => {});
-    const other = new InputQueue(2, 1, 4, async () => ({ diagnostics: [], seq: 1, version: 4, applied: false, resync: null, joined: [], message: "No" }), () => {});
-    other.push(ChangeSet.of({ from: 0, insert: "x" }, 3));
+    const other = new InputQueue(2, 1, 4, async () => ({ diagnostics: [], seq: 1, version: 4, applied: false, resync: null, joined: [], drafts: [], message: "No" }), () => false);
+    other.push(ChangeSet.of({ from: 0, insert: "x" }, 3), textOf(3));
     await other.settle().catch(() => {});
     w.openTab({ type: "ontology", doc: 1 }, "a", "Ontology");
     w.openTab({ type: "ontology", doc: 2 }, "o", "Ontology");

@@ -64,13 +64,14 @@ pub use iri_path::{file_iri, file_path};
 pub use language::SyntaxLanguage;
 pub use queries::{Highlight, Queries, QueryError, QueryKind, queries};
 pub use segments::{set_segmenting, set_tree_budget};
+pub use shift::Rebased;
 pub use snippet::{Snippet, SnippetHint, highlight_snippet};
 pub use source::{
     Broken, LoadedSource, PendingSource, ResidualTriple, SourceText, Sources, StaleMarks,
     TextOrderKey,
 };
 pub use spans::{Location, Span, SpanMap, SpanQuality, map_spans};
-pub use text::Text;
+pub use text::{Text, editor_text};
 pub use tree::{
     EditError, Header, ParseError, Position, SyntaxError, SyntaxErrorKind, SyntaxTree, parse,
     parse_for_loading,

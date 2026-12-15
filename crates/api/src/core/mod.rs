@@ -74,8 +74,8 @@ use crate::save::{
     SaveReport, SaveRequest,
 };
 use crate::source::{
-    EditorId, EntitySourceView, InputDto, InputRef, InputResult, LineOrigin, OpenedSource,
-    SourceDecorations, SourceView, decorations, view_source, whole_text,
+    DraftDto, EditorId, EntitySourceView, InputDto, InputRef, InputResult, LineOrigin,
+    OpenedSource, SourceDecorations, SourceView, decorations, view_source, whole_text,
 };
 use crate::view::{
     DerivedCache, DocRef, DocumentView, EntityIndex, EntityKindDto, EntityKinds, EntityMatches,

@@ -7,7 +7,7 @@
   import type { Place } from "../actions/context";
   import { enterPlace, leavePlace } from "../actions/place.svelte";
   import { onDestroy, onMount, untrack } from "svelte";
-  import { Annotation, Compartment, EditorState, RangeSetBuilder, type Extension } from "@codemirror/state";
+  import { Annotation, ChangeSet, Compartment, EditorState, RangeSetBuilder, type Extension } from "@codemirror/state";
   import {
     Decoration,
     EditorView,
@@ -27,7 +27,10 @@
   import { icons } from "../icons";
   import type { Tab, Workspace } from "../shell/workspace.svelte";
   import { brokenTooltips, decorationField, folds, requestRange, setPart } from "./decorations";
-  import { external, InputQueue, type Untaken } from "./input";
+  import { external, InputQueue, typedDrafts, type Kept, type Untaken } from "./input";
+  import { addDrafts, drafts, draftsOf } from "./drafts";
+  import { DRAFT_MENU } from "../actions/draft";
+  import { entries } from "../actions/menus";
   import { editorTheme, setStripe } from "./theme";
   import { setUntaken, untaken, untakenRanges } from "./untaken";
   import "./highlight.css";
@@ -169,6 +172,7 @@
       folds(),
       brokenTooltips(),
       untaken(),
+      drafts((view, draft) => entries(DRAFT_MENU, { ws, view, draft })),
       keymap.of([
         { key: "Mod-z", run: () => (void ws.step("undo"), true) },
         { key: "Mod-y", run: () => (void ws.step("redo"), true) },
@@ -184,8 +188,14 @@
       EditorView.updateListener.of((update) => {
         if (update.docChanged && queue) {
           for (const tr of update.transactions) {
-            if (tr.docChanged && !tr.annotation(fromCore)) queue.push(tr.changes);
+            if (tr.docChanged && !tr.annotation(fromCore)) queue.push(tr.changes, tr.startState.doc);
           }
+        }
+        // Drafts count as input not taken: saving and closing see them, and the tab is marked.
+        const count = draftsOf(update.state).length;
+        if (queue && count !== draftsOf(update.startState).length) {
+          queue.setDrafts(count);
+          ws.textsChanged();
         }
         if (update.viewportChanged || update.docChanged) requestDecorations();
       }),
@@ -275,7 +285,7 @@
       id,
       version,
       (input) => call(commands.inputText(input)),
-      (text, version) => take(text, version),
+      (text, version, kept) => take(text, version, kept),
       {
         busyChanged: (busy) => {
           if (session.alive && queue === made) tab.sourceBusy = busy;
@@ -289,6 +299,12 @@
         taken: () => {
           if (made === queue) view?.dispatch({ effects: setUntaken.of(null) });
           if (session.alive) ws.textsChanged();
+        },
+        kept: (message) => {
+          if (made === queue) view?.dispatch({ effects: setUntaken.of(null) });
+          if (!session.alive) return;
+          ws.notify({ kind: "warning", text: `Input Kept as Draft: ${message}` });
+          ws.textsChanged();
         },
         reset: (message) => {
           if (made === queue) view?.dispatch({ effects: setUntaken.of(null) });
@@ -328,6 +344,13 @@
     view.focus();
   }
 
+  /** The drafts of `state` moved onto `text`, the text the editor shows next. */
+  function carryDrafts(state: EditorState, text: string) {
+    const spec = external(state, text);
+    const change = spec ? ChangeSet.of(spec.changes, state.doc.length) : null;
+    return draftsOf(state).map(({ at, text, deleted }) => ({ at: change ? change.mapPos(at, -1) : at, text, deleted }));
+  }
+
   /** Ends the core's editor `id`, which no queue and no text of this editor needs any more. */
   function closeEditor(id: number) {
     // Without a project or a window the core's editor has ended with it.
@@ -356,10 +379,15 @@
       language = source.language;
       textVersion = source.version;
       partial = source.partial;
-      // Loaded anew for the same target (its text was mapped): the editor stays where it was.
+      // Loaded anew for the same target (its text was mapped): the editor stays where it was, its drafts with it.
       const scroll = shown === key ? (view?.scrollDOM.scrollTop ?? 0) : 0;
+      // Only an editable editor takes them: applied again, they go out as input.
+      const carried = shown === key && view && source.editable ? carryDrafts(view.state, source.text) : [];
+      // Carried, they are no longer the old queue's: its release has nothing to report.
+      if (carried.length > 0) queue?.setDrafts(0);
       replaceQueue(source.editable ? inputOf(doc, opened.editor, source.version) : null);
       mount(source.text, editorExtensions(!source.editable), ticket);
+      if (view && carried.length > 0) view.dispatch({ effects: addDrafts.of(carried) });
       if (view && scroll > 0) view.scrollDOM.scrollTop = scroll;
       requestDecorations();
     } catch (err) {
@@ -367,14 +395,29 @@
     }
   }
 
-  /** Takes the core's text as the smallest change: cursor and scroll position map through it. */
-  function take(text: string, version: number) {
+  /** Takes the core's text as the smallest change: cursor and scroll position map through it. What the editor
+   *  `kept` stays as drafts at its place. */
+  function take(text: string, version: number, kept: Kept | null = null): boolean {
     textVersion = version;
     queue?.rebase(version);
-    if (!view) return;
-    const spec = external(view.state, text);
-    if (spec) view.dispatch({ ...spec, annotations: fromCore.of(true) });
+    if (!view) return false;
+    const state = view.state;
+    const spec = external(state, text);
+    // The editor's own drafts, in its text now: where the core placed nothing, what differs from the core's text
+    // (with what the core has there); else what was typed meanwhile.
+    const whole = (): { at: number; text: string; deleted: string }[] => {
+      if (!spec) return [];
+      const { from, to, insert } = spec.changes;
+      return [{ at: from, text: state.doc.sliceString(from, to), deleted: insert }];
+    };
+    const own = kept?.drafts === null ? whole() : kept?.typed ? typedDrafts(kept.typed, state.doc) : [];
+    const change = spec ? ChangeSet.of(spec.changes, state.doc.length) : null;
+    const placed = [...own.map((d) => ({ ...d, at: change ? change.mapPos(d.at, -1) : d.at })), ...(kept?.drafts ?? [])];
+    if (spec || placed.length > 0) {
+      view.dispatch({ ...(spec ?? {}), effects: placed.length > 0 ? addDrafts.of(placed) : [], annotations: fromCore.of(true) });
+    }
     requestDecorations();
+    return placed.length > 0;
   }
 
   async function refresh(doc: number) {
@@ -666,6 +709,34 @@
   .host :global(.cm-not-taken-gap) {
     border-left: 2px solid var(--squiggle-error);
     margin-left: -1px;
+  }
+  /* A draft: typed input the core did not place, beside the text, with its actions. */
+  .host :global(.cm-draft) {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin: 0 4px;
+    padding: 0 4px;
+    border: 1px dashed var(--squiggle-error);
+    border-radius: var(--radius-small);
+    background: var(--bg-error);
+    font-family: var(--font-ui);
+    font-size: 0.85em;
+  }
+  .host :global(.cm-draft-label) {
+    white-space: pre;
+  }
+  .host :global(.cm-draft-action) {
+    border: none;
+    background: none;
+    color: var(--link);
+    font: inherit;
+    padding: 0 2px;
+    cursor: pointer;
+  }
+  .host :global(.cm-draft-action:disabled) {
+    color: var(--text-faint);
+    cursor: default;
   }
   .host :global(.cm-ro-line) {
     background: var(--bg-child);

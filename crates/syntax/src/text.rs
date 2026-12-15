@@ -748,6 +748,11 @@ pub(crate) fn line_number_in(text: &str, offset: usize) -> usize {
         + 1
 }
 
+/// `text` as the editor holds it: each line break a line feed.
+pub fn editor_text(text: &str) -> String {
+    with_line_breaks(text, "\n")
+}
+
 /// `text` with each line break (`\r\n`, `\r`, `\n`) written as `line_break`.
 fn with_line_breaks(text: &str, line_break: &str) -> String {
     if !text.contains(['\r', '\n']) {
