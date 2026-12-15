@@ -3,7 +3,7 @@
 
 import { type CloseAnswer, type CloseRequestedEvent, commands, type ExternallyChanged, type SaveErrorDto, type SaveReport } from "../api/bindings";
 import { call } from "../api/core";
-import type { ProjectSession } from "./session.svelte";
+import type { ProjectSession, SourceInput } from "./session.svelte";
 import type { Workspace } from "./workspace.svelte";
 
 /** A question or notice about saving; one shows at a time, the rest wait. */
@@ -115,8 +115,7 @@ export class Saving {
     this.running++;
     try {
       const inputs = [...this.session.inputs].filter((input) => docs === null || docs.includes(input.doc));
-      // Each input says by itself why it was not taken.
-      await Promise.all(inputs.map((input) => input.settle().catch(() => {})));
+      await settleAll(inputs, true);
       const saved = this.handle(await save(), true);
       const untaken = [...new Set(inputs.filter((input) => input.holdsUntaken()).map((input) => input.doc))];
       if (untaken.length > 0 && this.session.alive) {
@@ -275,15 +274,24 @@ export class Saving {
     });
   }
 
-  /** The window lost the focus: the core saves if auto-save says so. */
-  focusLost() {
-    void commands.focusLost();
+  /** The window lost the focus: what was typed just before goes to the core first, then the core saves if auto-save
+   *  says so; input the core refused stays as it is. A slow answer delays the saving, which then still comes. */
+  async focusLost() {
+    await settleAll([...this.session.inputs], false);
+    // Saving by itself reports its own failures as an event.
+    if (this.session.alive) void commands.focusLost();
   }
 
   private settled(docs: number[]) {
     const done = new Set(docs);
     this.session.externallyChanged = this.session.externallyChanged.filter((doc) => !done.has(doc));
   }
+}
+
+/** Waits for what was typed in `inputs`, retrying refused input with `retry`; each input says by itself why it was
+ *  not taken. */
+async function settleAll(inputs: SourceInput[], retry: boolean): Promise<void> {
+  await Promise.all(inputs.map((input) => input.settle(retry).catch(() => {})));
 }
 
 /** Tells the app the answer to its question `attempt` about closing; a window that cannot answer stays open. */

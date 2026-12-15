@@ -181,6 +181,15 @@ fn wait_for<T>(events: &Receiver<Event>, mut pick: impl FnMut(Event) -> Option<T
 }
 
 /// Waits until the writer recorded that `doc` was saved.
+/// Waits until `file` of `folder` no longer reads `old`: written, though the writer may not know yet.
+fn wait_written(folder: &Folder, file: &str, old: &str) {
+    let end = Instant::now() + GUARD;
+    while folder.read(file) == old {
+        assert!(Instant::now() < end, "{file} never written");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
 fn wait_saved(events: &Receiver<Event>, doc: DocId) -> ModelChanged {
     wait_for(events, |event| match event {
         Event::ModelChanged(changed) if changed.saved.contains(&doc.into()) => Some(changed),
@@ -388,11 +397,7 @@ fn reload_between_write_and_mark_saved_is_no_external_change() {
         let core = core.clone();
         thread::spawn(move || core.save(&[a], &SaveRequest::default()))
     };
-    let end = Instant::now() + GUARD;
-    while folder.read("a.ttl") == A_TTL {
-        assert!(Instant::now() < end, "never written");
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_written(&folder, "a.ttl", A_TTL);
     // The file is written, the writer does not know yet: the document is still dirty with the old file state.
     let path = folder.path.join("a.ttl");
     let report = core
@@ -697,4 +702,31 @@ fn merge_reports_a_base_changed_while_reading() {
     );
     // Nothing of the old reading went in: the file holds what was saved.
     assert!(!folder.read("a.ttl").contains(":D a owl:Class"));
+}
+
+#[test]
+fn focus_loss_during_auto_save_saves_later_changes() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let (core, _user) = core_with_settings("");
+    let info = open(&core, &folder);
+    let (a, b) = (doc(&info, "a.ttl"), doc(&info, "b.ttl"));
+    let events = core.subscribe();
+    // The first save writes A and is held before it records the write.
+    let hold = core.hold_saving();
+    change(&core, a);
+    core.focus_lost();
+    wait_written(&folder, "a.ttl", A_TTL);
+    // Back in Noesis, B changes, and the focus goes again while the first save runs.
+    change(&core, b);
+    core.focus_lost();
+    let end = Instant::now() + GUARD;
+    while core.auto_saves_asked() < 2 {
+        assert!(Instant::now() < end, "never asked");
+        thread::sleep(Duration::from_millis(5));
+    }
+    drop(hold);
+    wait_saved(&events, a);
+    wait_saved(&events, b);
+    assert!(!dirty(&core, a) && !dirty(&core, b));
+    assert_ne!(folder.read("b.ttl"), B_TTL, "B is written too");
 }

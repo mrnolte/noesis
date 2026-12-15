@@ -44,7 +44,7 @@
     });
     void (async () => {
       // Its first questions only after it hears the events of the core, from the state it starts with.
-      await ws.listen({ focusSave: false });
+      await ws.listen();
       const started = await commands.toolStartup();
       if (!started || !isTool(started.id)) return;
       ws.adopt(await call(commands.projectInfo()));

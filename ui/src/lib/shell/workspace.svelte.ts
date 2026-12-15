@@ -481,13 +481,12 @@ export class Workspace {
   private unlisten: (() => void)[] = [];
 
   /** Starts listening to the events of this window's core (each window has its own) and takes the state they start
-   *  from; resolves when both are there, so that what the window asks next is not older than its events. A tool
-   *  window in its own window (`focusSave` false) leaves auto-save to its project window. */
-  async listen({ focusSave = true }: { focusSave?: boolean } = {}): Promise<void> {
-    // The window lost the focus to another application: auto-save.
+   *  from; resolves when both are there, so that what the window asks next is not older than its events. */
+  async listen(): Promise<void> {
+    // The window lost the focus: its own text files and, as the core decides, the documents are saved by themselves,
+    // in every window alike.
     const blur = () => {
-      if (!focusSave) return;
-      this.saving.focusLost();
+      void this.saving.focusLost();
       this.texts.focusLost();
     };
     globalThis.addEventListener("blur", blur);

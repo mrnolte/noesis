@@ -196,6 +196,11 @@ struct Inner {
     in_effect: Mutex<Option<Arc<settings::Settings>>>,
     /// One auto-save at a time.
     auto_saving: Mutex<()>,
+    /// A save by itself was asked for: the one running, or the next, saves again with the documents unsaved then.
+    auto_save_again: AtomicBool,
+    /// How often a save by itself was asked for, for tests.
+    #[cfg(any(test, feature = "test-hooks"))]
+    auto_saves_asked: AtomicU64,
     /// Holds on saving, for tests.
     save_hold: Arc<Hold>,
     /// Holds on copying files into the project after its first file, for tests.
@@ -553,6 +558,9 @@ impl Core {
                 _user_listener: Arc::clone(&user_listener),
                 in_effect: Mutex::new(None),
                 auto_saving: Mutex::new(()),
+                auto_save_again: AtomicBool::new(false),
+                #[cfg(any(test, feature = "test-hooks"))]
+                auto_saves_asked: AtomicU64::new(0),
                 save_hold: Arc::default(),
                 copy_hold: Arc::default(),
                 diagnostic_generation: AtomicU64::new(0),

@@ -246,6 +246,70 @@ describe("saving", () => {
     await until(() => calls.includes("focus_lost"));
   });
 
+  it("focus_loss_settles_input_before_saving", async () => {
+    const calls: string[] = [];
+    mockIPC((cmd) => {
+      calls.push(cmd);
+      return null;
+    });
+    mockWindows("main");
+    const w = opened();
+    w.listen();
+    const queue = new InputQueue(1, 1, 4, async () => {
+      calls.push("input_text");
+      return { diagnostics: [], seq: 1, version: 5, applied: true, resync: null, joined: [], drafts: [], message: null };
+    }, () => false);
+    w.inputs.add(queue);
+    // Typed, and the focus goes before the pause of 150 ms is over.
+    queue.push(ChangeSet.of({ from: 3, insert: "d" }, 3), textOf(3));
+    window.dispatchEvent(new Event("blur"));
+    await until(() => calls.includes("focus_lost"));
+    expect(calls.filter((c) => c === "input_text" || c === "focus_lost")).toEqual(["input_text", "focus_lost"]);
+  });
+
+  it("every_window_saves_its_own_text_files_on_focus_loss", async () => {
+    mockIPC(() => null);
+    mockWindows("editor-main-1");
+    const w = new Workspace();
+    ws = w;
+    let saved = 0;
+    w.texts.focusLost = () => void saved++;
+    await w.listen();
+    window.dispatchEvent(new Event("blur"));
+    expect(saved).toBe(1);
+  });
+
+  it("focus_loss_with_a_draft_still_lets_the_core_save", async () => {
+    const calls: string[] = [];
+    mockIPC((cmd) => {
+      calls.push(cmd);
+      return null;
+    });
+    mockWindows("main");
+    const w = opened();
+    await w.listen();
+    const queue = new InputQueue(1, 1, 4, async () => {
+      throw new Error("nothing goes out");
+    }, () => false);
+    queue.setDrafts(1);
+    w.inputs.add(queue);
+    window.dispatchEvent(new Event("blur"));
+    await until(() => calls.includes("focus_lost"));
+    expect(calls).not.toContain("input_text");
+  });
+
+  it("focus_loss_after_the_session_ended_saves_nothing", async () => {
+    const calls: string[] = [];
+    mockIPC((cmd) => {
+      calls.push(cmd);
+      return null;
+    });
+    const w = opened();
+    w.session.end();
+    await w.saving.focusLost();
+    expect(calls).not.toContain("focus_lost");
+  });
+
   it("refused_save_opens_rel_03_dialog", async () => {
     mockIPC((cmd) => (cmd === "save_all" ? report([failure(1, "ExternallyChanged")]) : null));
     const w = opened();

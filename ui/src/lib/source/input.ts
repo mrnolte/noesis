@@ -121,8 +121,8 @@ export class InputQueue {
   private released = false;
   /** The session ended: nothing goes out any more. */
   private over = false;
-  /** `settle` sends: what is typed meanwhile waits for it, not for the pause. */
-  private settling = false;
+  /** How many `settle` calls send: what is typed meanwhile waits for them, not for the pause. */
+  private settling = 0;
 
   /** The number of drafts the editor holds: typed input the core did not place, which never goes out by itself. */
   private drafts = 0;
@@ -260,7 +260,7 @@ export class InputQueue {
         this.notTaken = changes;
         this.hooks.failed?.(err, rangesOf(changes, this.pending));
         // Typed meanwhile goes out after the pause, with it; while settling, right after.
-        if (!this.settling && this.pending !== null && this.timer === null) this.schedule();
+        if (this.settling === 0 && this.pending !== null && this.timer === null) this.schedule();
         throw err;
       } finally {
         this.resending = false;
@@ -277,7 +277,7 @@ export class InputQueue {
   async settle(retryUntaken = true): Promise<void> {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    this.settling = true;
+    this.settling++;
     try {
       while (!this.over && this.busy()) {
         if (this.flight) {
@@ -291,7 +291,7 @@ export class InputQueue {
       // Drafts never go out by themselves: what is settled is incomplete while there are any.
       if (!this.over && (this.drafts > 0 || this.lost)) throw new NotTaken();
     } finally {
-      this.settling = false;
+      this.settling--;
     }
   }
 

@@ -195,18 +195,44 @@ impl Core {
         }
     }
 
+    /// How many times saving by itself was requested; tests wait on it to know a request arrived.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn auto_saves_asked(&self) -> u64 {
+        self.inner.auto_saves_asked.load(Ordering::SeqCst)
+    }
+
     /// Keeps saving from recording its writes while the hold lives: for tests of what happens in between.
     #[cfg(any(test, feature = "test-hooks"))]
     pub fn hold_saving(&self) -> crate::save::SaveHold {
         self.inner.save_hold.hold()
     }
 
-    /// Saves the documents with unsaved changes that need no question: not those whose files changed on
-    /// disk, nor those that need a confirmation first. Reports other failures as an event.
+    /// Saves the documents with unsaved changes that need no question, as often as asked: a request while a save
+    /// runs leaves one more round to it, which finds the documents unsaved by then.
     fn save_by_itself(&self) {
-        let Ok(_one) = self.inner.auto_saving.try_lock() else {
-            return;
-        };
+        let again = &self.inner.auto_save_again;
+        // Sequentially consistent: a request that finds the lock taken, and the holder that unlocks and then looks for
+        // requests, cannot both miss each other.
+        again.store(true, Ordering::SeqCst);
+        #[cfg(any(test, feature = "test-hooks"))]
+        self.inner.auto_saves_asked.fetch_add(1, Ordering::SeqCst);
+        while again.load(Ordering::SeqCst) {
+            let one = match self.inner.auto_saving.try_lock() {
+                Ok(one) => one,
+                // A round that panicked must not end saving by itself for good.
+                Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => return,
+            };
+            while again.swap(false, Ordering::SeqCst) {
+                self.save_round();
+            }
+            drop(one);
+        }
+    }
+
+    /// One round of saving by itself: the documents with unsaved changes that need no question, not those whose
+    /// files changed on disk, nor those that need a confirmation first. Reports other failures as an event.
+    fn save_round(&self) {
         let Ok(docs) = self.unsaved() else {
             return;
         };

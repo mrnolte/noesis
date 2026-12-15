@@ -39,7 +39,7 @@
   onMount(() => {
     void (async () => {
       // Its first questions only after it hears the events of the core, from the state it starts with.
-      await ws.listen({ focusSave: false });
+      await ws.listen();
       const startup = await commands.editorStartup();
       if (!startup) return;
       ws.adopt(await call(commands.projectInfo()));
