@@ -3,16 +3,22 @@
 //! editor windows (closing the window, closing or replacing its project, „Exit“) asks every one of them that holds
 //! some, or the project window for all of them (`windows.unsaved_on_close`).
 //!
+//! An attempt first has every window it closes settle its input: what was typed just before and is still on its way
+//! to the core is either taken or kept as unsaved input. Only once every one of them answered, or went, or could not
+//! be reached, is it decided what is unsaved; a window that does not answer in time keeps everything open, as a
+//! „Cancel“ does. What becomes unsaved after an agreement is asked about without settling again.
+//!
 //! One attempt runs at a time. Its windows are asked one after the other, and nothing closes before every one agreed:
-//! „Cancel“, a window that cannot be asked and a window that goes meanwhile end the attempt, and every window stays
-//! as it is, with its changes. An agreement is about what was unsaved when the attempt started: a file or document
+//! „Cancel“, a window that cannot be asked and a window asked that goes meanwhile end the attempt, and every window
+//! stays as it is, with its changes. An agreement is about what was unsaved when the attempt started: a file or document
 //! that became unsaved meanwhile, also again after „Save“, is asked about before anything closes. Typing on in a
 //! text that was unsaved already is not seen (the page reports which files are unsaved, not each change). Whatever
-//! the app sets for closing („Exit“ keeps the open projects) is set only then. A window that never answers (its page
-//! broke) holds the attempt until it goes.
+//! the app sets for closing („Exit“ keeps the open projects) is set only then. A window that never answers a question
+//! (its page broke) holds the attempt until it goes.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
+use std::time::Duration;
 
 use api::dto::{DocIdDto, ErrorDto};
 use api::{DocId, UnsavedOnClose};
@@ -210,9 +216,26 @@ pub struct Ended {
     reply: Option<mpsc::Sender<bool>>,
 }
 
-/// What follows from a start, an answer or a window going.
+/// How long the windows of an attempt have to settle their input; one that takes longer keeps everything open.
+const SETTLE_WAIT: Duration = Duration::from_secs(10);
+
+/// What follows from a start, a settled window, an answer, a window going or the time for settling running out.
 #[derive(Debug)]
 pub enum Next {
+    /// Have the windows `labels` settle their input.
+    Settle {
+        /// The attempt, which their answers name.
+        attempt: u64,
+        /// The windows.
+        labels: Vec<String>,
+    },
+    /// Every window settled: decide what is unsaved now and ask about it ([`Closing::decide`]).
+    Decide {
+        /// The attempt.
+        attempt: u64,
+        /// What it is for.
+        purpose: Purpose,
+    },
     /// Ask the window of `step`.
     Ask {
         /// The attempt, which its answer names.
@@ -226,13 +249,36 @@ pub enum Next {
     Wait,
 }
 
+/// Where an attempt stands.
+#[derive(Debug)]
+enum Phase {
+    /// The windows that have not settled their input yet.
+    Settling(BTreeSet<String>),
+    /// Every window settled; what is unsaved is being decided ([`Closing::decide`]).
+    Deciding,
+    /// The window of this step is asked.
+    Asking(Step),
+}
+
 struct Attempt {
     id: u64,
     purpose: Purpose,
-    asking: Step,
+    phase: Phase,
     queue: VecDeque<Step>,
     held: Held,
     reply: Option<mpsc::Sender<bool>>,
+}
+
+impl Attempt {
+    /// It ended, not agreed: every window stays as it is.
+    fn cancelled(self) -> Next {
+        Next::Ended(Ended {
+            purpose: self.purpose,
+            agreed: false,
+            held: self.held,
+            reply: self.reply,
+        })
+    }
 }
 
 #[derive(Default)]
@@ -252,10 +298,21 @@ impl Closing {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Starts the attempt for `purpose` about what the windows `held` at its start, asking the windows of `steps` in
-    /// order; `reply` hears whether it ends agreed. While another attempt runs, its window is asked again instead and
-    /// `reply` hears `false`.
-    pub fn start(
+    /// While an attempt runs: its open question asked again, or nothing while it settles or decides.
+    fn running_again(running: &Attempt) -> Next {
+        match &running.phase {
+            Phase::Asking(step) => Next::Ask {
+                attempt: running.id,
+                step: step.clone(),
+            },
+            Phase::Settling(_) | Phase::Deciding => Next::Wait,
+        }
+    }
+
+    /// Asks the windows of `steps` in order about what they `held`, without settling first: for what became unsaved
+    /// after an agreement, whose windows settled already. `reply` hears whether it ends agreed; while another attempt
+    /// runs, its open question is asked again and `reply` hears `false`.
+    pub fn ask_again(
         &self,
         purpose: Purpose,
         steps: Vec<Step>,
@@ -264,16 +321,13 @@ impl Closing {
     ) -> Next {
         let mut state = self.lock();
         if let Some(running) = &state.attempt {
-            return Next::Ask {
-                attempt: running.id,
-                step: running.asking.clone(),
-            };
+            return Closing::running_again(running);
         }
         state.last += 1;
         let attempt = Attempt {
             id: state.last,
             purpose,
-            asking: Step::asking(""),
+            phase: Phase::Deciding,
             queue: steps.into(),
             held,
             reply,
@@ -281,30 +335,117 @@ impl Closing {
         advance(&mut state, attempt)
     }
 
-    /// The window `label` answered the question of the attempt `attempt`; an answer to another question does nothing.
-    pub fn answer(&self, label: &str, attempt: u64, answer: CloseAnswer) -> Next {
+    /// Starts the attempt for `purpose` by having the windows `labels` settle their input; `reply` hears whether it
+    /// ends agreed. While another attempt runs, its open question is asked again, or nothing happens while it settles
+    /// or decides, and `reply` hears `false`.
+    pub fn settle(
+        &self,
+        purpose: Purpose,
+        labels: Vec<String>,
+        reply: Option<mpsc::Sender<bool>>,
+    ) -> Next {
         let mut state = self.lock();
-        let Some(running) = state
+        if let Some(running) = &state.attempt {
+            return Closing::running_again(running);
+        }
+        state.last += 1;
+        let id = state.last;
+        let settling: BTreeSet<String> = labels.into_iter().collect();
+        let (phase, next) = if settling.is_empty() {
+            let next = Next::Decide {
+                attempt: id,
+                purpose: purpose.clone(),
+            };
+            (Phase::Deciding, next)
+        } else {
+            let next = Next::Settle {
+                attempt: id,
+                labels: settling.iter().cloned().collect(),
+            };
+            (Phase::Settling(settling), next)
+        };
+        state.attempt = Some(Attempt {
+            id,
+            purpose,
+            phase,
+            queue: VecDeque::new(),
+            held: Held::default(),
+            reply,
+        });
+        next
+    }
+
+    /// Whether the attempt `attempt` waits for the window `label` to settle.
+    pub fn waits_for(&self, label: &str, attempt: u64) -> bool {
+        self.lock().attempt.as_ref().is_some_and(|running| {
+            running.id == attempt
+                && matches!(&running.phase, Phase::Settling(labels) if labels.contains(label))
+        })
+    }
+
+    /// The window `label` settled its input for the attempt `attempt`; once every window did, it is decided.
+    pub fn settled(&self, label: &str, attempt: u64) -> Next {
+        let mut state = self.lock();
+        let Some(running) = state.attempt.as_mut().filter(|a| a.id == attempt) else {
+            return Next::Wait;
+        };
+        settle_one(running, label)
+    }
+
+    /// The time for settling the attempt `attempt` is over: if a window has not answered, it ends, and every window
+    /// stays as it is.
+    pub fn expired(&self, attempt: u64) -> Next {
+        let mut state = self.lock();
+        match state
             .attempt
-            .take_if(|a| a.id == attempt && a.asking.label == label)
+            .take_if(|a| a.id == attempt && matches!(a.phase, Phase::Settling(_)))
+        {
+            Some(running) => {
+                if let Phase::Settling(labels) = &running.phase {
+                    tracing::warn!(
+                        ?labels,
+                        "windows did not settle their input in time; nothing closes"
+                    );
+                }
+                running.cancelled()
+            }
+            None => Next::Wait,
+        }
+    }
+
+    /// Asks the windows of `steps` about what they `held` once the attempt `attempt` settled.
+    pub fn decide(&self, attempt: u64, steps: Vec<Step>, held: Held) -> Next {
+        let mut state = self.lock();
+        let Some(mut running) = state
+            .attempt
+            .take_if(|a| a.id == attempt && matches!(a.phase, Phase::Deciding))
         else {
             return Next::Wait;
         };
-        let mut running = running;
+        running.queue = steps.into();
+        running.held = held;
+        advance(&mut state, running)
+    }
+
+    /// The window `label` answered the question of the attempt `attempt`; an answer to another question does nothing.
+    pub fn answer(&self, label: &str, attempt: u64, answer: CloseAnswer) -> Next {
+        let mut state = self.lock();
+        let Some(mut running) = state.attempt.take_if(|a| {
+            a.id == attempt && matches!(&a.phase, Phase::Asking(step) if step.label == label)
+        }) else {
+            return Next::Wait;
+        };
         match answer {
-            CloseAnswer::Cancel => Next::Ended(Ended {
-                purpose: running.purpose,
-                agreed: false,
-                held: running.held,
-                reply: running.reply,
-            }),
+            CloseAnswer::Cancel => running.cancelled(),
             CloseAnswer::Save => {
-                let then_save = std::mem::take(&mut running.asking.then_save);
-                for label in then_save.iter().rev() {
-                    running.queue.push_front(Step {
-                        ask: false,
-                        ..Step::asking(label)
-                    });
+                if let Phase::Asking(step) = &mut running.phase {
+                    let then_save = std::mem::take(&mut step.then_save);
+                    for label in then_save.iter().rev() {
+                        running.queue.push_front(Step {
+                            ask: false,
+                            ..Step::asking(label)
+                        });
+                    }
                 }
                 advance(&mut state, running)
             }
@@ -312,28 +453,26 @@ impl Closing {
         }
     }
 
-    /// The window `label` is gone. The attempt for it, or one waiting for its answer, ends; otherwise it is not asked.
+    /// The window `label` is gone. The attempt for it, or one waiting for its answer, ends; otherwise it is neither
+    /// asked nor waited for while the others settle.
     pub fn gone(&self, label: &str) -> Next {
         let mut state = self.lock();
         let Some(running) = state.attempt.as_mut() else {
             return Next::Wait;
         };
-        if running.asking.label == label || running.purpose.window() == Some(label) {
-            let Some(running) = state.attempt.take() else {
-                return Next::Wait;
-            };
-            return Next::Ended(Ended {
-                purpose: running.purpose,
-                agreed: false,
-                held: running.held,
-                reply: running.reply,
-            });
+        let asked = matches!(&running.phase, Phase::Asking(step) if step.label == label);
+        if asked || running.purpose.window() == Some(label) {
+            return state.attempt.take().map_or(Next::Wait, Attempt::cancelled);
         }
         running.queue.retain(|step| step.label != label);
-        for step in std::iter::once(&mut running.asking).chain(running.queue.iter_mut()) {
+        if let Phase::Asking(step) = &mut running.phase {
             step.then_save.retain(|other| other != label);
         }
-        Next::Wait
+        for step in &mut running.queue {
+            step.then_save.retain(|other| other != label);
+        }
+        // A window that goes while the others settle has nothing left to settle.
+        settle_one(running, label)
     }
 
     /// Whether an attempt runs.
@@ -342,12 +481,27 @@ impl Closing {
     }
 }
 
+/// The window `label` of `running` settled, or went: once none is left to settle, it is decided.
+fn settle_one(running: &mut Attempt, label: &str) -> Next {
+    let Phase::Settling(labels) = &mut running.phase else {
+        return Next::Wait;
+    };
+    if !labels.remove(label) || !labels.is_empty() {
+        return Next::Wait;
+    }
+    running.phase = Phase::Deciding;
+    Next::Decide {
+        attempt: running.id,
+        purpose: running.purpose.clone(),
+    }
+}
+
 /// Asks the next window of `attempt`, or ends it agreed if none is left.
 fn advance(state: &mut State, mut attempt: Attempt) -> Next {
     match attempt.queue.pop_front() {
         Some(step) => {
             let id = attempt.id;
-            attempt.asking = step.clone();
+            attempt.phase = Phase::Asking(step.clone());
             state.attempt = Some(attempt);
             Next::Ask { attempt: id, step }
         }
@@ -371,6 +525,31 @@ pub struct CloseRequestedEvent {
     pub texts: Vec<String>,
     /// Whether it asks; otherwise it saves its text and answers `Save`, or `Cancel` if that fails.
     pub ask: bool,
+}
+
+/// To a window: settle the input of the attempt `attempt` (what was typed just before goes to the core, or stays as
+/// input not taken) and answer with `answer_settle`.
+#[derive(Clone, Debug, Serialize, Type, Event)]
+pub struct SettleRequestedEvent {
+    /// The attempt, which the answer names.
+    pub attempt: u64,
+}
+
+/// The windows whose input settles before `purpose` is decided: those it closes, with their editor windows.
+fn settling(app: &AppHandle, purpose: &Purpose) -> Vec<String> {
+    let windows = app.state::<Windows>();
+    let owners = match purpose {
+        Purpose::Window(label) if !windows.is_project_window(label) => return vec![label.clone()],
+        Purpose::Window(label) | Purpose::Project(label) => vec![label.clone()],
+        Purpose::Exit => windows.labels(),
+    };
+    owners
+        .into_iter()
+        .flat_map(|owner| {
+            let editors = windows.editors_of(&owner);
+            std::iter::once(owner).chain(editors)
+        })
+        .collect()
 }
 
 /// `windows.unsaved_on_close` from the user settings now.
@@ -449,10 +628,10 @@ fn scope(app: &AppHandle, purpose: &Purpose) -> (Vec<Step>, Held) {
     (steps, held)
 }
 
-/// Starts the attempt for `purpose`; `reply` hears whether it ends agreed.
+/// Starts the attempt for `purpose`, its windows settling their input first; `reply` hears whether it ends agreed.
 fn start(app: &AppHandle, purpose: Purpose, reply: Option<mpsc::Sender<bool>>) {
-    let (steps, held) = scope(app, &purpose);
-    let next = app.state::<Closing>().start(purpose, steps, held, reply);
+    let labels = settling(app, &purpose);
+    let next = app.state::<Closing>().settle(purpose, labels, reply);
     follow(app, next);
 }
 
@@ -476,6 +655,42 @@ pub(crate) fn gone(app: &AppHandle, label: &str) {
 fn follow(app: &AppHandle, next: Next) {
     match next {
         Next::Wait => {}
+        Next::Settle { attempt, labels } => {
+            for label in labels {
+                // A window without a page, or one that cannot be asked, has no input on its way: what it reported
+                // last counts.
+                let asked = app.get_webview_window(&label).is_some() && (SettleRequestedEvent {
+                    attempt,
+                })
+                .emit_to(app, label.as_str())
+                .inspect_err(
+                    |err| tracing::warn!(%err, label, "cannot have the window settle its input"),
+                )
+                .is_ok();
+                if !asked {
+                    let next = app.state::<Closing>().settled(&label, attempt);
+                    follow(app, next);
+                }
+            }
+            let timer = app.clone();
+            let waited = std::thread::Builder::new()
+                .name("close-settle-wait".to_owned())
+                .spawn(move || {
+                    std::thread::sleep(SETTLE_WAIT);
+                    let next = timer.state::<Closing>().expired(attempt);
+                    follow(&timer, next);
+                });
+            if let Err(err) = waited {
+                tracing::warn!(%err, "cannot time the settling; it ends now");
+                let next = app.state::<Closing>().expired(attempt);
+                follow(app, next);
+            }
+        }
+        Next::Decide { attempt, purpose } => {
+            let (steps, held) = scope(app, &purpose);
+            let next = app.state::<Closing>().decide(attempt, steps, held);
+            follow(app, next);
+        }
         Next::Ask { attempt, step } => {
             focus(app, &step.label);
             let event = CloseRequestedEvent {
@@ -499,9 +714,9 @@ fn follow(app: &AppHandle, next: Next) {
                 let ask = again(&ended.held, &now, fresh);
                 if !ask.is_empty() {
                     // Unsaved since the agreement: asked about before anything closes.
-                    let next = app
-                        .state::<Closing>()
-                        .start(ended.purpose, ask, now, ended.reply);
+                    let next =
+                        app.state::<Closing>()
+                            .ask_again(ended.purpose, ask, now, ended.reply);
                     follow(app, next);
                     return;
                 }
@@ -566,6 +781,27 @@ pub async fn request_close(app: AppHandle, window: WebviewWindow) -> Result<bool
         .map_err(|err| internal(err.to_string()))
 }
 
+/// This window settled its input for the attempt `attempt`; `files` are the files it holds unsaved now, also typed
+/// input the core did not take.
+#[tauri::command]
+#[specta::specta]
+pub fn answer_settle(
+    app: AppHandle,
+    window: WebviewWindow,
+    windows: tauri::State<'_, Windows>,
+    attempt: u64,
+    files: Vec<String>,
+) {
+    let closing = app.state::<Closing>();
+    // A late answer, to an attempt that ended, changes nothing: the page reports its files on its own.
+    if !closing.waits_for(window.label(), attempt) {
+        return;
+    }
+    windows.set_unsaved_texts(window.label(), files);
+    let next = closing.settled(window.label(), attempt);
+    follow(&app, next);
+}
+
 /// This window answers the question `attempt` about closing.
 #[tauri::command]
 #[specta::specta]
@@ -619,6 +855,149 @@ mod tests {
         }
     }
 
+    fn decided(next: Next) -> (u64, Purpose) {
+        match next {
+            Next::Decide { attempt, purpose } => (attempt, purpose),
+            other => panic!("not decided: {other:?}"),
+        }
+    }
+
+    /// The attempt that settles `labels` before closing `purpose`.
+    fn settle_attempt(closing: &Closing, purpose: Purpose, labels: &[&str]) -> u64 {
+        let labels = labels.iter().map(|l| (*l).to_owned()).collect();
+        match closing.settle(purpose, labels, None) {
+            Next::Settle { attempt, .. } => attempt,
+            other => panic!("not settling: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn close_settles_windows_before_deciding() {
+        let closing = Closing::default();
+        let purpose = Purpose::Window("main".to_owned());
+        let attempt = settle_attempt(&closing, purpose.clone(), &["main", "editor-main-1"]);
+        assert!(closing.waits_for("main", attempt));
+        assert!(matches!(closing.settled("main", attempt), Next::Wait));
+        assert!(!closing.waits_for("main", attempt), "settled once");
+        assert_eq!(
+            decided(closing.settled("editor-main-1", attempt)),
+            (attempt, purpose)
+        );
+        let (asked_in, step) = asked(closing.decide(
+            attempt,
+            steps(UnsavedOnClose::EachWindow, unsaved()),
+            Held::default(),
+        ));
+        assert_eq!((asked_in, step.label.as_str()), (attempt, "editor-main-1"));
+    }
+
+    #[test]
+    fn nothing_is_asked_until_deciding_is_done() {
+        let closing = Closing::default();
+        let purpose = Purpose::Window("main".to_owned());
+        let attempt = settle_attempt(&closing, purpose.clone(), &["main"]);
+        assert!(matches!(
+            closing.answer("main", attempt, CloseAnswer::Save),
+            Next::Wait
+        ));
+        assert!(matches!(
+            closing.decide(attempt, Vec::new(), Held::default()),
+            Next::Wait
+        ));
+        assert!(
+            matches!(closing.settled("main", attempt + 1), Next::Wait),
+            "another attempt"
+        );
+        decided(closing.settled("main", attempt));
+        // A second close between settling and deciding waits; it does not end this one.
+        assert!(matches!(
+            closing.settle(purpose.clone(), vec!["main".to_owned()], None),
+            Next::Wait
+        ));
+        assert!(matches!(
+            closing.ask_again(purpose, Vec::new(), Held::default(), None),
+            Next::Wait
+        ));
+        assert!(matches!(
+            closing.answer("", attempt, CloseAnswer::Cancel),
+            Next::Wait
+        ));
+        assert!(closing.running());
+        // The time running out after it settled changes nothing.
+        assert!(matches!(closing.expired(attempt), Next::Wait));
+    }
+
+    #[test]
+    fn close_stays_open_without_settle_answer() {
+        let closing = Closing::default();
+        let (reply, outcome) = mpsc::channel();
+        let next = closing.settle(Purpose::Exit, vec!["main".to_owned()], Some(reply));
+        let Next::Settle { attempt, .. } = next else {
+            panic!("not settling: {next:?}");
+        };
+        assert!(
+            matches!(closing.expired(attempt + 1), Next::Wait),
+            "another attempt's time"
+        );
+        let Next::Ended(ended) = closing.expired(attempt) else {
+            panic!("not ended");
+        };
+        assert!(!ended.agreed);
+        if let Some(reply) = ended.reply {
+            let _ = reply.send(ended.agreed);
+        }
+        assert_eq!(outcome.recv().ok(), Some(false));
+        assert!(!closing.running());
+        assert!(
+            matches!(closing.settled("main", attempt), Next::Wait),
+            "too late"
+        );
+    }
+
+    #[test]
+    fn a_window_going_while_settling_is_not_waited_for() {
+        let closing = Closing::default();
+        let attempt = settle_attempt(&closing, Purpose::Exit, &["main", "editor-main-1"]);
+        assert!(matches!(closing.gone("editor-main-1"), Next::Wait));
+        decided(closing.settled("main", attempt));
+        // The window the attempt is for going ends it.
+        let closing = Closing::default();
+        settle_attempt(
+            &closing,
+            Purpose::Window("main".to_owned()),
+            &["main", "editor-main-1"],
+        );
+        assert_eq!(
+            ended(closing.gone("main")),
+            (Purpose::Window("main".to_owned()), false)
+        );
+    }
+
+    #[test]
+    fn exit_asks_for_input_taken_while_settling() {
+        // Settled, the input of the window made a document unsaved: deciding only then, the question includes it.
+        let closing = Closing::default();
+        let attempt = settle_attempt(&closing, Purpose::Exit, &["main"]);
+        let (attempt, _) = decided(closing.settled("main", attempt));
+        let after = Unsaved {
+            owner: "main".to_owned(),
+            docs: vec![doc(2)],
+            ..Unsaved::default()
+        };
+        let (_, step) = asked(closing.decide(
+            attempt,
+            steps(UnsavedOnClose::EachWindow, after.clone()),
+            held(&[after]),
+        ));
+        assert_eq!(step.unsaved, [doc(2)]);
+    }
+
+    #[test]
+    fn without_windows_to_settle_it_is_decided_at_once() {
+        let closing = Closing::default();
+        decided(closing.settle(Purpose::Exit, Vec::new(), None));
+    }
+
     #[test]
     fn each_window_asks_its_editors_then_the_project_window() {
         let steps = steps(UnsavedOnClose::EachWindow, unsaved());
@@ -649,7 +1028,7 @@ mod tests {
     #[test]
     fn nothing_closes_before_every_window_agreed() {
         let closing = Closing::default();
-        let (attempt, step) = asked(closing.start(
+        let (attempt, step) = asked(closing.ask_again(
             Purpose::Window("main".to_owned()),
             steps(UnsavedOnClose::EachWindow, unsaved()),
             Held::default(),
@@ -679,7 +1058,7 @@ mod tests {
     #[test]
     fn cancel_ends_the_attempt_and_the_next_one_starts_anew() {
         let closing = Closing::default();
-        let (attempt, _) = asked(closing.start(
+        let (attempt, _) = asked(closing.ask_again(
             Purpose::Exit,
             steps(UnsavedOnClose::EachWindow, unsaved()),
             Held::default(),
@@ -695,7 +1074,7 @@ mod tests {
             closing.answer("editor-main-2", attempt, CloseAnswer::Discard),
             Next::Wait
         ));
-        let (again, step) = asked(closing.start(
+        let (again, step) = asked(closing.ask_again(
             Purpose::Exit,
             steps(UnsavedOnClose::EachWindow, unsaved()),
             Held::default(),
@@ -716,7 +1095,7 @@ mod tests {
         };
         let mut all = steps(UnsavedOnClose::ProjectWindow, unsaved());
         all.extend(steps(UnsavedOnClose::ProjectWindow, second));
-        let (attempt, step) = asked(closing.start(Purpose::Exit, all, Held::default(), None));
+        let (attempt, step) = asked(closing.ask_again(Purpose::Exit, all, Held::default(), None));
         assert_eq!(step.label, "main");
         // „Save All“ in the project window: its editor windows save without asking, then the next project window.
         let (_, step) = asked(closing.answer("main", attempt, CloseAnswer::Save));
@@ -734,7 +1113,7 @@ mod tests {
     #[test]
     fn dont_save_in_the_project_window_leaves_its_editors_unasked() {
         let closing = Closing::default();
-        let (attempt, _) = asked(closing.start(
+        let (attempt, _) = asked(closing.ask_again(
             Purpose::Project("main".to_owned()),
             steps(UnsavedOnClose::ProjectWindow, unsaved()),
             Held::default(),
@@ -749,7 +1128,7 @@ mod tests {
     #[test]
     fn a_second_attempt_asks_the_open_question_again() {
         let closing = Closing::default();
-        let (attempt, _) = asked(closing.start(
+        let (attempt, _) = asked(closing.ask_again(
             Purpose::Window("main".to_owned()),
             steps(UnsavedOnClose::EachWindow, unsaved()),
             Held::default(),
@@ -757,7 +1136,7 @@ mod tests {
         ));
         let (reply, outcome) = mpsc::channel();
         let (again, step) =
-            asked(closing.start(Purpose::Exit, Vec::new(), Held::default(), Some(reply)));
+            asked(closing.ask_again(Purpose::Exit, Vec::new(), Held::default(), Some(reply)));
         assert_eq!((again, step.label.as_str()), (attempt, "editor-main-1"));
         // The refused one hears no.
         assert_eq!(outcome.recv().ok(), None);
@@ -766,7 +1145,7 @@ mod tests {
     #[test]
     fn a_window_going_meanwhile_ends_or_shortens_the_attempt() {
         let closing = Closing::default();
-        let (attempt, _) = asked(closing.start(
+        let (attempt, _) = asked(closing.ask_again(
             Purpose::Window("main".to_owned()),
             steps(UnsavedOnClose::EachWindow, unsaved()),
             Held::default(),
@@ -783,7 +1162,7 @@ mod tests {
         );
         // Nothing to ask: agreed at once.
         assert_eq!(
-            ended(closing.start(
+            ended(closing.ask_again(
                 Purpose::Project("main".to_owned()),
                 Vec::new(),
                 Held::default(),
@@ -856,7 +1235,7 @@ mod tests {
     fn an_ended_attempt_keeps_what_it_was_about() {
         let closing = Closing::default();
         let agreed = held(&[unsaved()]);
-        let (attempt, _) = asked(closing.start(
+        let (attempt, _) = asked(closing.ask_again(
             Purpose::Window("editor-main-1".to_owned()),
             vec![Step::asking("editor-main-1")],
             agreed.clone(),

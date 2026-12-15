@@ -275,6 +275,11 @@ doc: DocIdDto | null } | null, ErrorDto>(__TAURI_INVOKE("problem_group_of", { pa
 	requestClose: () => typedError<boolean, ErrorDto>(__TAURI_INVOKE("request_close")),
 	/**  This window answers the question `attempt` about closing. */
 	answerClose: (attempt: number, answer: CloseAnswer) => __TAURI_INVOKE<void>("answer_close", { attempt, answer }),
+	/**
+	 *  This window settled its input for the attempt `attempt`; `files` are the files it holds unsaved now, also typed
+	 *  input the core did not take.
+	 */
+	answerSettle: (attempt: number, files: string[]) => __TAURI_INVOKE<void>("answer_settle", { attempt, files }),
 	/**  Applies a transaction. */
 	execute: (tx: TransactionDto) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("execute", { tx })),
 	/**
@@ -548,6 +553,7 @@ export const events = {
 	closeRequestedEvent: makeEvent<CloseRequestedEvent>("close-requested-event"),
 	coreEvent: makeEvent<CoreEvent>("core-event"),
 	recentChangedEvent: makeEvent<RecentChangedEvent>("recent-changed-event"),
+	settleRequestedEvent: makeEvent<SettleRequestedEvent>("settle-requested-event"),
 	splashEvent: makeEvent<SplashEvent>("splash-event"),
 	tabDragEvent: makeEvent<TabDragEvent>("tab-drag-event"),
 	tabDropEvent: makeEvent<TabDropEvent>("tab-drop-event"),
@@ -3161,6 +3167,15 @@ export type SettingValueDto =
 export type SettingsChanged = {
 	/**  Their keys, in the order of the schema. */
 	keys: string[],
+};
+
+/**
+ *  To a window: settle the input of the attempt `attempt` (what was typed just before goes to the core, or stays as
+ *  input not taken) and answer with `answer_settle`.
+ */
+export type SettleRequestedEvent = {
+	/**  The attempt, which the answer names. */
+	attempt: number,
 };
 
 /**  How severe a problem is. */

@@ -145,6 +145,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             project::focus_lost,
             crate::close::request_close,
             crate::close::answer_close,
+            crate::close::answer_settle,
             edit::execute,
             edit::add_declarations,
             edit::accept_read_back,
@@ -238,6 +239,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         .events(collect_events![
             crate::stream::CoreEvent,
             crate::close::CloseRequestedEvent,
+            crate::close::SettleRequestedEvent,
             shell::RecentChangedEvent,
             shell::UiSettingsChangedEvent,
             shell::WelcomeShownEvent,

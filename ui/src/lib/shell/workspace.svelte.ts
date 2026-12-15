@@ -493,6 +493,8 @@ export class Workspace {
     this.unlisten.push(() => globalThis.removeEventListener("blur", blur));
     const closing = events.closeRequestedEvent(getCurrentWebviewWindow()).listen(({ payload }) => this.saving.closeRequested(payload));
     this.unlisten.push(() => void closing.then((stop) => stop()));
+    const settling = events.settleRequestedEvent(getCurrentWebviewWindow()).listen(({ payload }) => void this.saving.settleRequested(payload.attempt));
+    this.unlisten.push(() => void settling.then((stop) => stop()));
     const stream = new EventStream({
       event: (event) => this.coreEvent(event),
       state: (state, resync) => {

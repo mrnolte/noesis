@@ -310,6 +310,62 @@ describe("saving", () => {
     expect(calls).not.toContain("focus_lost");
   });
 
+  it("a_settle_request_sends_typed_input_then_names_what_is_not_taken", async () => {
+    const calls: string[] = [];
+    let files: string[] | null = null;
+    mockIPC((cmd, args) => {
+      calls.push(cmd);
+      if (cmd === "answer_settle") files = (args as { files: string[] }).files;
+      return null;
+    });
+    mockWindows("main");
+    const w = opened();
+    await w.listen();
+    const queue = new InputQueue(1, 1, 4, async () => {
+      calls.push("input_text");
+      return { diagnostics: [], seq: 1, version: 5, applied: false, resync: null, joined: [], drafts: [], message: "Unknown class" };
+    }, () => false);
+    w.inputs.add(queue);
+    // Typed right before closing; the core refuses it.
+    queue.push(ChangeSet.of({ from: 3, insert: "d" }, 3), textOf(3));
+    await w.saving.settleRequested(7);
+    expect(calls.indexOf("input_text")).toBeLessThan(calls.indexOf("answer_settle"));
+    expect(files).toEqual(["/p/a.ttl"]);
+  });
+
+  it("a_settle_request_after_the_session_ended_answers_with_nothing_unsaved", async () => {
+    let files: string[] | null = null;
+    mockIPC((cmd, args) => {
+      if (cmd === "answer_settle") files = (args as { files: string[] }).files;
+      if (cmd === "set_unsaved_text") throw new Error("not sent once the session ended");
+      return null;
+    });
+    const w = opened();
+    w.session.end();
+    await w.saving.settleRequested(4);
+    expect(files).toEqual([]);
+  });
+
+  it("save_without_asking_fails_with_draft", async () => {
+    // Another window asked and the user chose Save: this window has no text files unsaved, but a draft.
+    const answers: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "answer_close") answers.push(args);
+      return null;
+    });
+    mockWindows("main");
+    const w = opened();
+    const queue = new InputQueue(1, 1, 4, async () => {
+      throw new Error("nothing goes out");
+    }, () => false);
+    queue.setDrafts(1);
+    w.inputs.add(queue);
+    w.saving.closeRequested({ attempt: 3, unsaved: [], texts: [], ask: false });
+    await until(() => answers.length === 1);
+    expect(answers).toEqual([{ attempt: 3, answer: "Cancel" }]);
+    expect(w.notifications.balloons.map((b) => b.text)).toContain("Input Not Taken Is Not Saved: a.ttl");
+  });
+
   it("refused_save_opens_rel_03_dialog", async () => {
     mockIPC((cmd) => (cmd === "save_all" ? report([failure(1, "ExternallyChanged")]) : null));
     const w = opened();

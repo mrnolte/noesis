@@ -117,12 +117,7 @@ export class Saving {
       const inputs = [...this.session.inputs].filter((input) => docs === null || docs.includes(input.doc));
       await settleAll(inputs, true);
       const saved = this.handle(await save(), true);
-      const untaken = [...new Set(inputs.filter((input) => input.holdsUntaken()).map((input) => input.doc))];
-      if (untaken.length > 0 && this.session.alive) {
-        const names = untaken.map((doc) => this.ws.fileName(doc)).join(", ");
-        this.ws.notify({ kind: "warning", text: `Input Not Taken Is Not Saved: ${names}` });
-      }
-      return saved && untaken.length === 0;
+      return !this.warnUntaken(inputs) && saved;
     } catch (err) {
       this.report(err);
       return false;
@@ -249,18 +244,16 @@ export class Saving {
   }
 
   /** The app asks whether the window may close: about its unsaved changes and those it names of other windows, or
-   *  (`ask` false, another window asked) it saves its text without asking. */
+   *  (`ask` false, another window asked) it saves its text without asking, and keeps the window open while typed
+   *  input is left that the core did not take. */
   closeRequested(request: CloseRequestedEvent) {
     if (!request.ask) {
       if (this.savingFor.has(request.attempt)) return;
       this.savingFor.add(request.attempt);
-      void this.session.texts
-        .saveAll()
-        .catch(() => false)
-        .then((saved) => {
-          this.savingFor.delete(request.attempt);
-          answerClose(request.attempt, saved ? "Save" : "Cancel");
-        });
+      void this.saveWithoutAsking().then((saved) => {
+        this.savingFor.delete(request.attempt);
+        answerClose(request.attempt, saved ? "Save" : "Cancel");
+      });
       return;
     }
     // Asked again (another close while the question waits): it shows already.
@@ -272,6 +265,36 @@ export class Saving {
       files: [...this.session.texts.unsaved(), ...this.ws.untakenPaths(), ...request.texts],
       subject: this.ws.projectName(),
     });
+  }
+
+  /** Saves this window's text files for a close another window agreed to; `false` while typed input is left that the
+   *  core did not take (refused, or a draft), which no save writes: it says so, and the window stays open. */
+  private async saveWithoutAsking(): Promise<boolean> {
+    const inputs = [...this.session.inputs];
+    await settleAll(inputs, true);
+    const saved = await this.session.texts.saveAll().catch(() => false);
+    return !this.warnUntaken(inputs) && saved;
+  }
+
+  /** Whether `inputs` hold typed input the core did not take (refused, or drafts), which no save writes; says so. */
+  private warnUntaken(inputs: SourceInput[]): boolean {
+    const untaken = [...new Set(inputs.filter((input) => input.holdsUntaken()).map((input) => input.doc))];
+    if (untaken.length > 0 && this.session.alive) {
+      const names = untaken.map((doc) => this.ws.fileName(doc)).join(", ");
+      this.ws.notify({ kind: "warning", text: `Input Not Taken Is Not Saved: ${names}` });
+    }
+    return untaken.length > 0;
+  }
+
+  /** Before the app decides what closing would lose: what was typed just before goes to the core first, then the
+   *  window tells the app which files it holds unsaved now, typed input the core did not take among them. */
+  async settleRequested(attempt: number) {
+    await settleAll([...this.session.inputs], false);
+    // The list the page last sent goes first, so that the answer is the newest one the app has.
+    await this.ws.textsChanged().catch(() => {});
+    const files = this.session.alive ? [...this.session.texts.unsaved(), ...this.ws.untakenPaths()] : [];
+    // Without an answer the attempt ends when its time is over; nothing closes.
+    await Promise.resolve(commands.answerSettle(attempt, files)).catch(() => {});
   }
 
   /** The window lost the focus: what was typed just before goes to the core first, then the core saves if auto-save
