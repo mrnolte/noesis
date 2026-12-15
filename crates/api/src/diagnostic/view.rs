@@ -220,7 +220,7 @@ pub struct ProblemPage {
     pub stand: u64,
 }
 
-/// A range of a source text with problems, in UTF-16 units.
+/// A range of a source text with problems, in editor positions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct ProblemMark {
     /// From.

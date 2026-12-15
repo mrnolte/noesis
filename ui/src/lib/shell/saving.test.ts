@@ -100,9 +100,9 @@ describe("saving", () => {
     const w = opened();
     const send = async (): Promise<InputResult> => {
       calls.push("input_text");
-      return { diagnostics: [], seq: 1, revision: 6, applied: true, resync: null, message: null };
+      return { diagnostics: [], seq: 1, revision: 6, applied: true, resync: null, joined: [], message: null };
     };
-    const queue = new InputQueue(1, 4, "abc", send, () => {});
+    const queue = new InputQueue(1, 4, send, () => {});
     w.inputs.add(queue);
     // Typed, and saved before the pause of 150 ms is over.
     queue.push(ChangeSet.of({ from: 3, insert: "d" }, 3));
@@ -112,8 +112,8 @@ describe("saving", () => {
 
   /** A queue of document 1 whose input the core refuses, with "d" typed. */
   function refusedInput(w: Workspace): InputQueue {
-    const refuse = async (): Promise<InputResult> => ({ diagnostics: [], seq: 1, revision: 4, applied: false, resync: null, message: "Unknown class" });
-    const queue = new InputQueue(1, 4, "abc", refuse, () => {});
+    const refuse = async (): Promise<InputResult> => ({ diagnostics: [], seq: 1, revision: 4, applied: false, resync: null, joined: [], message: "Unknown class" });
+    const queue = new InputQueue(1, 4, refuse, () => {});
     w.inputs.add(queue);
     queue.push(ChangeSet.of({ from: 3, insert: "d" }, 3));
     return queue;
@@ -181,7 +181,7 @@ describe("saving", () => {
     const w = opened();
     const held = refusedInput(w);
     await held.settle().catch(() => {});
-    const other = new InputQueue(2, 4, "abc", async () => ({ diagnostics: [], seq: 1, revision: 4, applied: false, resync: null, message: "No" }), () => {});
+    const other = new InputQueue(2, 4, async () => ({ diagnostics: [], seq: 1, revision: 4, applied: false, resync: null, joined: [], message: "No" }), () => {});
     other.push(ChangeSet.of({ from: 0, insert: "x" }, 3));
     await other.settle().catch(() => {});
     w.openTab({ type: "ontology", doc: 1 }, "a", "Ontology");

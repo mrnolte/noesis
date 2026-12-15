@@ -1,6 +1,7 @@
 //! The source view: the text of a document, highlighting, folding and
-//! broken regions of its visible part, and input. Positions cross the bridge in UTF-16 code units (JavaScript
-//! strings); the source text converts them ([`syntax::Text::to_byte`], [`syntax::Text::to_utf16`]).
+//! broken regions of its visible part, and input. Positions cross the bridge as editor positions (UTF-16 code
+//! units, each line break one); only the source text converts them ([`syntax::Text::to_editor`],
+//! [`syntax::Text::from_editor`]).
 //!
 //! The source of an entity tab is a virtual Manchester frame over the closure, currently read-only (it spans several
 //! documents).
@@ -10,7 +11,7 @@ use std::ops::Range;
 use model::{DocId, Snapshot};
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use syntax::{Broken, Highlight, SourceText, Sources, SyntaxLanguage, Text, TextEdit};
+use syntax::{Broken, Highlight, SourceText, Sources, SyntaxLanguage, Text};
 
 use crate::diagnostic::Severity;
 use crate::diagnostic::view::{DiagnosticIndex, MAX_STRIPE_MARKS, ProblemMark, StripeMark};
@@ -44,9 +45,9 @@ pub struct SourceView {
 /// One highlighted range.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct HighlightDto {
-    /// From, in UTF-16 units.
+    /// From, in editor positions.
     pub from: usize,
-    /// To, in UTF-16 units.
+    /// To, in editor positions.
     pub to: usize,
     /// The capture name of the highlighting query, e.g. `keyword` or `string.special.url`.
     pub capture: String,
@@ -55,9 +56,9 @@ pub struct HighlightDto {
 /// A region that does not read, underlined in the source view.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct BrokenDto {
-    /// The range of the first error in it, in UTF-16 units.
+    /// The range of the first error in it, in editor positions.
     pub range: RangeDto,
-    /// The whole region, in UTF-16 units.
+    /// The whole region, in editor positions.
     pub region: RangeDto,
     /// The line of the first error, from 1.
     pub line: usize,
@@ -85,7 +86,7 @@ pub struct SourceDecorations {
     pub provisional: bool,
 }
 
-/// One edit of the editor text, in UTF-16 units of the text before the edits.
+/// One edit of the editor text, in editor positions of the text before the edits.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct TextEditDto {
     /// From.
@@ -124,6 +125,9 @@ pub struct InputResult {
     /// base, edits that do not fit or cannot be moved, RDF/XML). Input refused for what it says comes without: the
     /// editor keeps its text.
     pub resync: Option<String>,
+    /// Where input taken joined a carriage return and a line feed into one `\r\n`: editor positions of the editor's
+    /// text after the input, ascending, at each of which the editor has one line break the core has not.
+    pub joined: Vec<usize>,
     /// Why the input was not taken.
     pub message: Option<String>,
 }
@@ -236,7 +240,7 @@ pub(crate) fn view_source(
     })
 }
 
-/// The decorations of the UTF-16 range `from..to` of the text of `doc`.
+/// The decorations of the editor range `from..to` of the text of `doc`.
 pub(crate) fn decorations(
     revision: model::Revision,
     doc: DocId,
@@ -245,11 +249,8 @@ pub(crate) fn decorations(
     to: usize,
 ) -> SourceDecorations {
     let text = source.text();
-    let Range { start, end } = byte_range(text, from, to);
-    let range = |r: &Range<usize>| RangeDto {
-        from: text.to_utf16(r.start),
-        to: text.to_utf16(r.end),
-    };
+    let Range { start, end } = text.editor_range(from, to);
+    let range = |r: &Range<usize>| RangeDto::of(text, r);
     let tree = source.tree();
     let highlights = tree
         .highlights_in(start..end)
@@ -288,7 +289,7 @@ pub(crate) fn decorations(
     }
 }
 
-/// The provisional decorations of the UTF-16 range `from..to` of `text`, the pending text of `doc` (see
+/// The provisional decorations of the editor range `from..to` of `text`, the pending text of `doc` (see
 /// [`SourceDecorations::provisional`]).
 pub(crate) fn provisional_decorations(
     revision: model::Revision,
@@ -307,10 +308,7 @@ pub(crate) fn provisional_decorations(
         folds: provisional
             .folds
             .iter()
-            .map(|r| RangeDto {
-                from: text.to_utf16(r.start),
-                to: text.to_utf16(r.end),
-            })
+            .map(|r| RangeDto::of(text, r))
             .collect(),
         broken: Vec::new(),
         problems: Vec::new(),
@@ -318,17 +316,7 @@ pub(crate) fn provisional_decorations(
     }
 }
 
-/// The byte range of the UTF-16 range `from..to` of `text`, clamped to it.
-pub(crate) fn byte_range(text: &Text, from: usize, to: usize) -> Range<usize> {
-    let start = text.to_byte(from.min(text.len_utf16())).unwrap_or(0);
-    let end = text
-        .to_byte(to.min(text.len_utf16()))
-        .unwrap_or(text.len())
-        .max(start);
-    start..end
-}
-
-/// The ranges with problems overlapping the UTF-16 range `from..to` of `source`, in text order.
+/// The ranges with problems overlapping the editor range `from..to` of `source`, in text order.
 pub(crate) fn problem_marks(
     index: &DiagnosticIndex,
     doc: DocId,
@@ -337,14 +325,14 @@ pub(crate) fn problem_marks(
     to: usize,
 ) -> Vec<ProblemMark> {
     let text = source.text();
-    let Range { start, end } = byte_range(text, from, to);
+    let Range { start, end } = text.editor_range(from, to);
     let within = (from != 0 || to != usize::MAX).then_some((start, end));
     index
         .marks(doc, within)
         .into_iter()
         .map(|m| ProblemMark {
-            from: text.to_utf16(m.start.min(text.len())),
-            to: text.to_utf16(m.end.min(text.len())),
+            from: text.to_editor(m.start),
+            to: text.to_editor(m.end),
             severity: m.severity,
             ids: m.ids,
         })
@@ -381,8 +369,8 @@ pub(crate) fn stripe_marks(
 
 fn highlight(text: &Text, h: &Highlight) -> HighlightDto {
     HighlightDto {
-        from: text.to_utf16(h.range.start),
-        to: text.to_utf16(h.range.end),
+        from: text.to_editor(h.range.start),
+        to: text.to_editor(h.range.end),
         capture: h.capture.to_owned(),
     }
 }
@@ -412,23 +400,6 @@ pub(crate) fn broken_message(source: &SourceText, broken: &Broken) -> (Range<usi
     }
 }
 
-/// The byte edits of `edits` (UTF-16 units of `text`), sorted; `None` if one does not fit.
-pub(crate) fn byte_edits(text: &Text, edits: &[TextEditDto]) -> Option<Vec<TextEdit>> {
-    let mut out: Vec<TextEdit> = Vec::with_capacity(edits.len());
-    for edit in edits {
-        let start = text.to_byte(edit.from)?;
-        let end = text.to_byte(edit.to)?;
-        if end < start || out.last().is_some_and(|last| last.range.end > start) {
-            return None;
-        }
-        out.push(TextEdit {
-            range: start..end,
-            text: edit.text.clone(),
-        });
-    }
-    Some(out)
-}
-
 /// The highlighting and folds of a whole text, for the entity source.
 pub(crate) fn whole_text(
     text: &str,
@@ -448,45 +419,7 @@ pub(crate) fn whole_text(
         .folds()
         .unwrap_or_default()
         .iter()
-        .map(|r| RangeDto {
-            from: text.to_utf16(r.start),
-            to: text.to_utf16(r.end),
-        })
+        .map(|r| RangeDto::of(text, r))
         .collect();
     (highlights, folds)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn edit(range: Range<usize>, text: &str) -> TextEdit {
-        TextEdit {
-            range,
-            text: text.to_owned(),
-        }
-    }
-
-    #[test]
-    fn utf16_edits_become_byte_edits() {
-        let text = &Text::new("ä😀b");
-        let edits = byte_edits(
-            text,
-            &[TextEditDto {
-                from: 3,
-                to: 4,
-                text: "c".to_owned(),
-            }],
-        );
-        assert_eq!(edits, Some(vec![edit(6..7, "c")]));
-        let inside = byte_edits(
-            text,
-            &[TextEditDto {
-                from: 2,
-                to: 2,
-                text: String::new(),
-            }],
-        );
-        assert_eq!(inside, None, "inside a surrogate pair");
-    }
 }

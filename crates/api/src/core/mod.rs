@@ -74,7 +74,7 @@ use crate::save::{
     SaveReport, SaveRequest,
 };
 use crate::source::{
-    EntitySourceView, InputDto, InputResult, LineOrigin, SourceDecorations, SourceView, byte_edits,
+    EntitySourceView, InputDto, InputResult, LineOrigin, SourceDecorations, SourceView,
     decorations, view_source, whole_text,
 };
 use crate::view::{

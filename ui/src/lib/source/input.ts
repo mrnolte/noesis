@@ -1,12 +1,13 @@
 // Source input composes UTF-16 changes with a 150 ms debounce and at most one request in flight.
 // External text uses one replacement between the common prefix and suffix to preserve selection.
 
-import { ChangeSet, type EditorState, type Text } from "@codemirror/state";
+import { ChangeSet, type EditorState } from "@codemirror/state";
 import type { InputDto, InputResult, TextEditDto } from "../api/bindings";
+import { editorText } from "../text/lineBreaks";
 
 const DEBOUNCE = 150;
 
-/** The edits of `changes`, in positions of the text before them (UTF-16, as JavaScript strings count). */
+/** The edits of `changes`, in editor positions of the text before them (UTF-16, each line break one unit). */
 export function editsOf(changes: ChangeSet): TextEditDto[] {
   const edits: TextEditDto[] = [];
   changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
@@ -33,7 +34,7 @@ export function smallestChange(old: string, next: string): { from: number; to: n
 
 /** The transaction spec that turns the text of `state` into `next` as the smallest change; the selection maps. */
 export function external(state: EditorState, next: string) {
-  const change = smallestChange(state.doc.toString(), next);
+  const change = smallestChange(state.doc.toString(), editorText(next));
   return change === null ? null : { changes: change };
 }
 
@@ -57,6 +58,8 @@ interface InputHooks {
   failed?: (err: unknown, ranges: Untaken[]) => void;
   /** The core refused the input for what it says: it stays as not taken. */
   refused?: (result: InputResult, ranges: Untaken[]) => void;
+  /** The core took the input and joined line breaks at these positions ([`InputQueue.joinChange`]). */
+  joined?: (positions: number[]) => void;
   /** The core took the input, with all that was not taken before. */
   taken?: () => void;
   /** The core's text replaced what was typed (it no longer fits the core's text), for `message`. */
@@ -91,7 +94,6 @@ export class InputQueue {
   private notTaken: ChangeSet | null = null;
   /** The input in flight holds changes not taken before. */
   private resending = false;
-  private length: number;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private flight: Promise<void> | null = null;
   /** No editor shows the text any more: what is collected still goes out, the core's text goes to nobody. */
@@ -109,7 +111,6 @@ export class InputQueue {
   constructor(
     doc: number,
     base: number,
-    text: Text | string,
     send: (input: InputDto) => Promise<InputResult>,
     resync: (text: string, revision: number) => void,
     hooks: InputHooks = {},
@@ -120,7 +121,6 @@ export class InputQueue {
     this.hooks = hooks;
     this.delay = hooks.delay ?? DEBOUNCE;
     this.base = base;
-    this.length = typeof text === "string" ? text.length : text.length;
   }
 
   /** Whether input is open: collected, in flight, or not taken. Until changes not taken go out again, the editor's
@@ -159,7 +159,6 @@ export class InputQueue {
     if (this.over) return;
     this.mark = {};
     this.pending = this.pending === null ? changes : this.pending.compose(changes);
-    this.length = changes.newLength;
     this.hooks.busyChanged?.(true);
     this.schedule();
   }
@@ -207,6 +206,7 @@ export class InputQueue {
           this.hooks.refused?.(result, rangesOf(changes, this.pending));
         } else {
           this.base = result.revision;
+          if (result.joined.length > 0 && !this.released) this.hooks.joined?.(result.joined);
           this.hooks.taken?.();
         }
       } catch (err) {
@@ -259,9 +259,8 @@ export class InputQueue {
   }
 
   /** The editor took a new text of the core at `revision`. */
-  rebase(revision: number, length: number) {
+  rebase(revision: number) {
     this.base = revision;
-    this.length = length;
   }
 
   /** End the queue after its session ends or its local edits are discarded. */
@@ -273,8 +272,18 @@ export class InputQueue {
     this.notTaken = null;
   }
 
-  /** The length of the editor text after the collected changes. */
-  textLength(): number {
-    return this.length;
+  /** The core took the input and its text has one line break less at each of `positions` (editor positions of the
+   *  text after the input, ascending), where it joined two into one `\r\n`: the change that makes the editor's text,
+   *  now `length` long, follow; what was typed since moves past it. */
+  joinChange(positions: readonly number[], length: number): ChangeSet {
+    const before = this.pending ? this.pending.length : length;
+    const join = ChangeSet.of(
+      positions.map((at) => ({ from: at, to: at + 1 })),
+      before,
+    );
+    if (!this.pending) return join;
+    const now = join.map(this.pending);
+    this.pending = this.pending.map(join);
+    return now;
   }
 }

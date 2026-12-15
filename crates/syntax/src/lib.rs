@@ -14,6 +14,7 @@ mod block_table;
 mod blocks;
 mod boundaries;
 mod catalog;
+mod crlf;
 mod duplicates;
 mod facts;
 mod file_format;

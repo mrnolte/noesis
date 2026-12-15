@@ -196,11 +196,11 @@ impl Mapping {
             .map(|t| (t.text.clone(), t.language))
     }
 
-    /// The colors and folds of the UTF-16 range `from..to` of the pending `doc`, from the blocks around it parsed alone,
-    /// with its text; `None` once it is mapped or gone. Runs on the caller's thread, not under the lock of the mapping,
-    /// and never long: if more than [`SCAN_INLINE`] bytes before the range are not scanned for block starts yet, it
-    /// answers without colors and gives the [`Scan`] to run as a task, once per text (`None` if one was given); a
-    /// request while the scan runs gets no colors either.
+    /// The colors and folds of the editor range `from..to` of the pending `doc`, from the blocks around it parsed
+    /// alone, with its text; `None` once it is mapped or gone. Runs on the caller's thread, not under the lock of the
+    /// mapping, and never long: if more than [`SCAN_INLINE`] bytes before the range are not scanned for block starts
+    /// yet, it answers without colors and gives the [`Scan`] to run as a task, once per text (`None` if one was given);
+    /// a request while the scan runs gets no colors either.
     pub(crate) fn provisional(
         &self,
         doc: DocId,
@@ -216,7 +216,7 @@ impl Mapping {
                 state.generations.get(&doc).copied().unwrap_or_default(),
             )
         };
-        let range = crate::source::byte_range(&text, from, to);
+        let range = text.editor_range(from, to);
         let stop = || self.scan_stopped(doc, generation);
         let mut starts = match boundaries.try_lock() {
             Ok(starts) => starts,

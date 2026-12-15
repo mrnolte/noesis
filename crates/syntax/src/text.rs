@@ -1,6 +1,9 @@
 //! The text of a source document as a rope: an edit makes a new text that shares everything
 //! but the edited chunks with the old one, so neither edit nor snapshot copies the text. Positions are byte
 //! offsets as everywhere in this crate; lines end at a line feed only, as in [`crate::Position`].
+//!
+//! The editor counts differently: UTF-16 code units, with every line break (`\r\n`, `\r`, `\n`) one unit. Only the
+//! `editor_*` methods and [`Text::to_editor`] and [`Text::from_editor`] cross between the two.
 
 use std::borrow::Cow;
 use std::fmt;
@@ -8,21 +11,39 @@ use std::ops::Range;
 
 use ropey::Rope;
 
+use crate::crlf::CrLf;
+use crate::shift::Delta;
 use crate::tree::Position;
+use crate::write::TextEdit;
 
-/// A text, cheap to clone and to edit.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct Text(Rope);
+/// A text, cheap to clone and to edit. Besides the rope it knows where it has `\r\n`, which the editor counts as one
+/// position.
+#[derive(Clone, Default)]
+pub struct Text {
+    rope: Rope,
+    crlf: CrLf,
+}
+
+impl PartialEq for Text {
+    fn eq(&self, other: &Text) -> bool {
+        self.rope == other.rope
+    }
+}
+
+impl Eq for Text {}
 
 impl Text {
     /// The text of `text`.
     pub fn new(text: &str) -> Text {
-        Text(Rope::from_str(text))
+        Text {
+            rope: Rope::from_str(text),
+            crlf: CrLf::of(text),
+        }
     }
 
     /// Its length in bytes.
     pub fn len(&self) -> usize {
-        self.0.len_bytes()
+        self.rope.len_bytes()
     }
 
     /// Whether it is empty.
@@ -39,7 +60,7 @@ impl Text {
         if !self.is_char_boundary(range.end) {
             return None;
         }
-        self.0.get_byte_slice(range).map(Cow::from)
+        self.rope.get_byte_slice(range).map(Cow::from)
     }
 
     /// The bytes in `range`, like [`Text::get`]; empty if `range` does not fit (callers pass ranges of the text's
@@ -50,7 +71,7 @@ impl Text {
 
     /// The byte at `offset`, if there is one.
     pub fn byte(&self, offset: usize) -> Option<u8> {
-        self.0.get_byte(offset)
+        self.rope.get_byte(offset)
     }
 
     /// Whether `offset` is the start or end of a character (or the end of the text).
@@ -58,7 +79,7 @@ impl Text {
         if offset == self.len() {
             return true;
         }
-        match self.0.get_chunk_at_byte(offset) {
+        match self.rope.get_chunk_at_byte(offset) {
             Some((chunk, start, _, _)) => chunk.is_char_boundary(offset - start),
             None => false,
         }
@@ -69,19 +90,19 @@ impl Text {
         if offset >= self.len() {
             return None;
         }
-        self.0
+        self.rope
             .get_chunk_at_byte(offset)
             .map(|(chunk, start, _, _)| (chunk, start))
     }
 
     /// The chunks, in order.
     pub fn chunks(&self) -> impl Iterator<Item = &str> {
-        self.0.chunks()
+        self.rope.chunks()
     }
 
     /// The chunks of `range` (which must fit), in order.
     pub fn chunks_in(&self, range: Range<usize>) -> impl Iterator<Item = &str> {
-        self.0
+        self.rope
             .get_byte_slice(range)
             .into_iter()
             .flat_map(|slice| slice.chunks())
@@ -90,48 +111,153 @@ impl Text {
     /// The zero-based line and byte column of `offset`, clamped to the end of the text.
     pub fn position(&self, offset: usize) -> Position {
         let offset = offset.min(self.len());
-        let line = self.0.byte_to_line(offset);
+        let line = self.rope.byte_to_line(offset);
         Position {
             line,
-            column: offset - self.0.line_to_byte(line),
+            column: offset - self.rope.line_to_byte(line),
         }
     }
 
     /// The start of the line that holds `offset`.
     pub fn line_start(&self, offset: usize) -> usize {
         let offset = offset.min(self.len());
-        self.0.line_to_byte(self.0.byte_to_line(offset))
+        self.rope.line_to_byte(self.rope.byte_to_line(offset))
     }
 
     /// The end of the line that holds `offset`: the offset of its line feed, or the end of the text.
     pub fn line_end(&self, offset: usize) -> usize {
         let line = self.line_of(offset);
-        if line + 1 < self.0.len_lines() {
-            self.0.line_to_byte(line + 1) - 1
+        if line + 1 < self.rope.len_lines() {
+            self.rope.line_to_byte(line + 1) - 1
         } else {
             self.len()
         }
     }
 
-    /// Its length in UTF-16 code units, as JavaScript strings count them (the bridge sends UTF-16 positions).
-    pub fn len_utf16(&self) -> usize {
-        self.0.len_utf16_cu()
+    /// Its length in UTF-16 code units, as JavaScript strings count them.
+    fn len_utf16(&self) -> usize {
+        self.rope.len_utf16_cu()
     }
 
     /// The UTF-16 offset of byte `byte`; a byte inside a character counts as the start of that character, a byte
     /// beyond the end as the end. The rope keeps the counts, so this takes no scan.
-    pub fn to_utf16(&self, byte: usize) -> usize {
-        self.0
-            .char_to_utf16_cu(self.0.byte_to_char(byte.min(self.len())))
+    fn to_utf16(&self, byte: usize) -> usize {
+        self.rope
+            .char_to_utf16_cu(self.rope.byte_to_char(byte.min(self.len())))
     }
 
     /// The byte offset of UTF-16 offset `unit`; `None` inside a surrogate pair or beyond the end.
-    pub fn to_byte(&self, unit: usize) -> Option<usize> {
+    fn to_byte(&self, unit: usize) -> Option<usize> {
         if unit > self.len_utf16() {
             return None;
         }
-        let char = self.0.utf16_cu_to_char(unit);
-        (self.0.char_to_utf16_cu(char) == unit).then(|| self.0.char_to_byte(char))
+        let char = self.rope.utf16_cu_to_char(unit);
+        (self.rope.char_to_utf16_cu(char) == unit).then(|| self.rope.char_to_byte(char))
+    }
+
+    /// Its length in editor positions.
+    pub fn editor_len(&self) -> usize {
+        self.len_utf16() - self.crlf.len()
+    }
+
+    /// The editor position of byte `byte`: UTF-16 units with every line break one unit. A byte inside a character
+    /// or between the two bytes of a `\r\n` counts as their start, a byte beyond the end as the end.
+    pub fn to_editor(&self, byte: usize) -> usize {
+        self.to_utf16(byte) - self.crlf.before(byte)
+    }
+
+    /// The byte offset of editor position `unit`; `None` inside a surrogate pair or beyond the end.
+    pub fn from_editor(&self, unit: usize) -> Option<usize> {
+        // The pairs whose line break starts before `unit`, each one more UTF-16 unit; pair `n` starts at editor
+        // position `to_utf16(r) - n`, which grows with `n`.
+        let (mut low, mut high) = (0, self.crlf.len());
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if self.to_utf16(self.crlf.nth(mid)) - mid < unit {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        self.to_byte(unit + low)
+    }
+
+    /// The byte range of editor range `from..to`, clamped to the text; a bound inside a character goes outwards.
+    pub fn editor_range(&self, from: usize, to: usize) -> Range<usize> {
+        let len = self.editor_len();
+        let start = (0..=from.min(len))
+            .rev()
+            .find_map(|unit| self.from_editor(unit))
+            .unwrap_or(0);
+        let end = (to.min(len)..=len)
+            .find_map(|unit| self.from_editor(unit))
+            .unwrap_or(self.len());
+        start..end.max(start)
+    }
+
+    /// The line break the text uses: its first one, a line feed if it has none. New lines take it.
+    pub fn line_break(&self) -> &'static str {
+        let mut at = 0;
+        for chunk in self.chunks() {
+            if let Some(i) = chunk.find(['\r', '\n']) {
+                return match (chunk.as_bytes()[i], self.rope.get_byte(at + i + 1)) {
+                    (b'\r', Some(b'\n')) => "\r\n",
+                    (b'\r', _) => "\r",
+                    _ => "\n",
+                };
+            }
+            at += chunk.len();
+        }
+        "\n"
+    }
+
+    /// The surplus line break of each `\r\n` that `edits` (sorted, apart, of this text) make of a carriage return
+    /// and a line feed the editor counts as two: its editor position in the editor's text after the edits, ascending.
+    /// `new` is the text the edits make.
+    pub fn editor_joins(&self, edits: &[TextEdit], new: &Text) -> Vec<usize> {
+        // A pair is new where an edit border lies between its bytes; one that was there before has no border inside.
+        let pair =
+            |at: usize| at > 0 && new.byte(at - 1) == Some(b'\r') && new.byte(at) == Some(b'\n');
+        let mut out: Vec<usize> = Vec::new();
+        let mut delta = Delta::default();
+        for edit in edits {
+            let start = delta.apply(edit.range.start);
+            let end = start + edit.text.len();
+            for border in [start, end] {
+                if pair(border) && out.last() != Some(&(border - 1)) {
+                    out.push(border - 1);
+                }
+            }
+            delta += edit.delta();
+        }
+        // Each join before one counts one line break more in the editor than in `new`.
+        out.iter()
+            .enumerate()
+            .map(|(k, &r)| new.to_editor(r) + k)
+            .collect()
+    }
+
+    /// The byte edits of `edits`, each `(from, to, text)` in editor positions of this text; line breaks in their
+    /// text become [`Text::line_break`], as the editor sends every one as a line feed. `None` if one does not fit or
+    /// they are not sorted and apart.
+    pub fn editor_edits<'a>(
+        &self,
+        edits: impl IntoIterator<Item = (usize, usize, &'a str)>,
+    ) -> Option<Vec<TextEdit>> {
+        let line_break = self.line_break();
+        let mut out: Vec<TextEdit> = Vec::new();
+        for (from, to, text) in edits {
+            let start = self.from_editor(from)?;
+            let end = self.from_editor(to)?;
+            if end < start || out.last().is_some_and(|last| last.range.end > start) {
+                return None;
+            }
+            out.push(TextEdit {
+                range: start..end,
+                text: with_line_breaks(text, line_break),
+            });
+        }
+        Some(out)
     }
 
     /// The tree-sitter input of the text: the bytes from `offset` to the end of their chunk.
@@ -144,7 +270,7 @@ impl Text {
 
     /// The number of line feeds before `offset`.
     pub fn line_of(&self, offset: usize) -> usize {
-        self.0.byte_to_line(offset.min(self.len()))
+        self.rope.byte_to_line(offset.min(self.len()))
     }
 
     /// The line of `offset` counted from 1, as messages name it; an offset inside a character counts as its start.
@@ -155,12 +281,13 @@ impl Text {
     /// The text with `range` replaced by `new`; the old text stays. The range must fit and lie on character
     /// boundaries; [`crate::SyntaxTree::edited`] validates untrusted edits before calling this.
     pub fn edited(&self, range: Range<usize>, new: &str) -> Text {
-        let mut rope = self.0.clone();
+        let mut rope = self.rope.clone();
         let start = rope.byte_to_char(range.start);
         let end = rope.byte_to_char(range.end);
         rope.remove(start..end);
         rope.insert(start, new);
-        Text(rope)
+        let crlf = self.crlf.edited(&rope, range, new.len());
+        Text { rope, crlf }
     }
 
     /// The largest character boundary at or before `offset`, at most the length.
@@ -252,7 +379,7 @@ impl Text {
     /// looking each line up in the rope; a head is borrowed unless it crosses a chunk border.
     pub(crate) fn line_heads(&self, from: usize, max: usize) -> LineHeads<'_> {
         let from = from.min(self.len());
-        let (mut chunks, chunk_start, _, _) = self.0.chunks_at_byte(from);
+        let (mut chunks, chunk_start, _, _) = self.rope.chunks_at_byte(from);
         let chunk = chunks.next().unwrap_or_default();
         let starts_line = from == 0 || self.byte(from - 1) == Some(b'\n');
         LineHeads {
@@ -268,7 +395,7 @@ impl Text {
 
     /// The whole text as one string; borrowed if it fits in one chunk, copied otherwise.
     pub fn to_contiguous(&self) -> Cow<'_, str> {
-        Cow::from(self.0.slice(..))
+        Cow::from(self.rope.slice(..))
     }
 }
 
@@ -584,19 +711,19 @@ impl fmt::Debug for Text {
 
 impl PartialEq<str> for Text {
     fn eq(&self, other: &str) -> bool {
-        self.0 == other
+        self.rope == other
     }
 }
 
 impl PartialEq<&str> for Text {
     fn eq(&self, other: &&str) -> bool {
-        self.0 == *other
+        self.rope == *other
     }
 }
 
 impl PartialEq<String> for Text {
     fn eq(&self, other: &String) -> bool {
-        self.0 == other.as_str()
+        self.rope == other.as_str()
     }
 }
 
@@ -619,6 +746,23 @@ pub(crate) fn line_number_in(text: &str, offset: usize) -> usize {
         .filter(|&&b| b == b'\n')
         .count()
         + 1
+}
+
+/// `text` with each line break (`\r\n`, `\r`, `\n`) written as `line_break`.
+fn with_line_breaks(text: &str, line_break: &str) -> String {
+    if !text.contains(['\r', '\n']) {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find(['\r', '\n']) {
+        out.push_str(&rest[..i]);
+        out.push_str(line_break);
+        let width = if rest[i..].starts_with("\r\n") { 2 } else { 1 };
+        rest = &rest[i + width..];
+    }
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]
@@ -713,6 +857,205 @@ mod tests {
         #[test]
         fn utf16_offsets_from_rope_match_string_any(text in "[a-zäöüß😀🧪\r\n \"<>:]{0,1500}") {
             check_utf16(&text);
+        }
+    }
+
+    /// The editor positions of `text` by counting: UTF-16 units, each line break one; a byte inside a character or a
+    /// `\r\n` maps to its start.
+    fn editor_positions(text: &str) -> Vec<usize> {
+        let mut out = Vec::with_capacity(text.len() + 1);
+        let mut unit = 0;
+        let mut chars = text.char_indices().peekable();
+        while let Some((at, c)) = chars.next() {
+            let width = if c == '\r' && chars.peek().is_some_and(|&(_, next)| next == '\n') {
+                chars.next();
+                2
+            } else {
+                c.len_utf8()
+            };
+            out.extend(std::iter::repeat_n(unit, at + width - out.len()));
+            unit += if width == 2 && c == '\r' {
+                1
+            } else {
+                c.len_utf16()
+            };
+        }
+        out.push(unit);
+        out
+    }
+
+    fn check_editor(text: &Text, raw: &str) {
+        let expected = editor_positions(raw);
+        assert_eq!(text.editor_len(), expected[raw.len()], "length of {raw:?}");
+        for (byte, &unit) in expected.iter().enumerate() {
+            assert_eq!(text.to_editor(byte), unit, "byte {byte} of {raw:?}");
+            let starts = byte == 0 || expected[byte - 1] != unit;
+            if starts {
+                assert_eq!(text.from_editor(unit), Some(byte), "unit {unit} of {raw:?}");
+            }
+        }
+        assert_eq!(text.from_editor(text.editor_len() + 1), None);
+    }
+
+    #[test]
+    fn editor_positions_count_each_line_break_once() {
+        for raw in ["", "\r\n", "\r", "a\r\nb", "😀\r\n\r\rx\n", "\u{feff}a\r\n"] {
+            check_editor(&Text::new(raw), raw);
+        }
+        let text = Text::new("😀\r\nx");
+        assert_eq!(text.from_editor(1), None, "inside a surrogate pair");
+        assert_eq!(
+            text.to_editor(5),
+            2,
+            "inside the pair goes to the start of the break"
+        );
+    }
+
+    #[test]
+    fn editor_edits_become_byte_edits() {
+        let text = Text::new("ä😀\r\nb");
+        let edit = |range: Range<usize>, text: &str| TextEdit {
+            range,
+            text: text.to_owned(),
+        };
+        assert_eq!(
+            text.editor_edits([(4, 5, "c")]),
+            Some(vec![edit(8..9, "c")])
+        );
+        assert_eq!(
+            text.editor_edits([(2, 2, "")]),
+            None,
+            "inside a surrogate pair"
+        );
+        assert_eq!(
+            text.editor_edits([(3, 4, ""), (0, 1, "")]),
+            None,
+            "not sorted"
+        );
+    }
+
+    #[test]
+    fn editor_range_goes_outwards_from_inside_a_character() {
+        let text = Text::new("a😀\r\nb");
+        assert_eq!(
+            text.editor_range(2, 2),
+            1..5,
+            "both bounds inside the emoji"
+        );
+        assert_eq!(text.editor_range(0, usize::MAX), 0..text.len());
+        assert_eq!(text.editor_range(4, 3), 7..7);
+    }
+
+    #[test]
+    fn joining_a_lone_carriage_return_and_line_feed_is_seen() {
+        let joins = |raw: &str, edits: &[(Range<usize>, &str)]| {
+            let old = Text::new(raw);
+            let edits: Vec<TextEdit> = edits
+                .iter()
+                .map(|(range, text)| TextEdit {
+                    range: range.clone(),
+                    text: (*text).to_owned(),
+                })
+                .collect();
+            let mut new = old.clone();
+            for edit in edits.iter().rev() {
+                new = new.edited(edit.range.clone(), &edit.text);
+            }
+            old.editor_joins(&edits, &new)
+        };
+        assert_eq!(
+            joins("a\rx\nb", &[(2..3, "")]),
+            vec![1],
+            "deleting between them"
+        );
+        assert_eq!(
+            joins("a\r", &[(2..2, "\n")]),
+            vec![1],
+            "a line feed after a carriage return"
+        );
+        assert_eq!(
+            joins("ä\n", &[(2..2, "\r")]),
+            vec![1],
+            "a carriage return before a line feed"
+        );
+        assert_eq!(
+            joins("\rx\n\ry\n", &[(1..2, ""), (4..5, "")]),
+            vec![0, 2],
+            "two joins: the second counts the first's line break"
+        );
+        assert!(
+            joins("a\r\nb", &[(3..4, "")]).is_empty(),
+            "a pair stays a pair"
+        );
+        assert!(joins("a\rb", &[(2..3, "c")]).is_empty(), "nothing joined");
+    }
+
+    proptest::proptest! {
+        /// The editor's text after the edits, less one line break at each join, is the editor text of the core's.
+        #[test]
+        fn editor_joins_make_the_editor_text_of_the_core(
+            raw in "[a\r\n]{0,40}",
+            edits in proptest::collection::vec((0usize..50, 0usize..4, "[b\n]{0,3}"), 0..4),
+        ) {
+            let editor = |text: &str| text.replace("\r\n", "\n").replace('\r', "\n");
+            let old = Text::new(&raw);
+            // Sorted edits that may touch, in editor positions.
+            let mut at = 0;
+            let mut positions = Vec::new();
+            for (gap, len, text) in &edits {
+                let from = (at + gap % 4).min(old.editor_len());
+                let to = (from + len).min(old.editor_len());
+                positions.push((from, to, text.as_str()));
+                at = to;
+            }
+            let bytes = old.editor_edits(positions.iter().copied()).expect("editor positions fit");
+            let mut new = raw.clone();
+            for edit in bytes.iter().rev() {
+                new.replace_range(edit.range.clone(), &edit.text);
+            }
+            let new = Text::new(&new);
+            let mut shown: Vec<char> = editor(&raw).chars().collect();
+            for &(from, to, text) in positions.iter().rev() {
+                shown.splice(from..to, text.chars());
+            }
+            for &q in old.editor_joins(&bytes, &new).iter().rev() {
+                proptest::prop_assert_eq!(shown[q], '\n');
+                shown.remove(q);
+            }
+            proptest::prop_assert_eq!(shown.into_iter().collect::<String>(), editor(&new.to_string()));
+        }
+    }
+
+    #[test]
+    fn line_break_is_the_first_one() {
+        for (raw, expected) in [
+            ("", "\n"),
+            ("ab", "\n"),
+            ("a\nb\r\n", "\n"),
+            ("a\r\nb\n", "\r\n"),
+            ("a\rb\r\n", "\r"),
+        ] {
+            assert_eq!(Text::new(raw).line_break(), expected, "{raw:?}");
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn editor_positions_count_each_line_break_once_any(
+            raw in "[aä😀\r\n]{0,300}",
+            edits in proptest::collection::vec((0usize..400, 0usize..20, "[b😀\r\n]{0,6}"), 0..6),
+        ) {
+            let mut text = Text::new(&raw);
+            let mut raw = raw;
+            check_editor(&text, &raw);
+            for (at, len, new) in edits {
+                let start = text.floor_char_boundary(at);
+                let end = text.floor_char_boundary(start + len);
+                raw.replace_range(start..end, &new);
+                text = text.edited(start..end, &new);
+                check_editor(&text, &raw);
+                proptest::prop_assert_eq!(&text, &Text::new(&raw), "index as if read anew");
+            }
         }
     }
 

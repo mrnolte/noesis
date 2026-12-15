@@ -211,7 +211,7 @@ impl Core {
         Ok(view)
     }
 
-    /// Highlighting, folding and broken regions of the UTF-16 range `from..to` of the latest text of `doc`.
+    /// Highlighting, folding and broken regions of the editor range `from..to` of the latest text of `doc`.
     pub fn source_decorations(
         &self,
         doc: DocId,
@@ -274,8 +274,8 @@ impl Core {
         Ok(crate::source::stripe_marks(&index, doc, source))
     }
 
-    /// The next (or previous) range with a problem after UTF-16 `offset` in the source text of `doc`, wrapping at
-    /// the end of the file; information is skipped.
+    /// The next (or previous) range with a problem after editor position `offset` in the source text of `doc`,
+    /// wrapping at the end of the file; information is skipped.
     pub fn source_next_problem(
         &self,
         doc: DocId,
@@ -325,17 +325,19 @@ impl Core {
                 revision: snapshot.revision().into(),
                 applied: false,
                 resync: Some(source.map(|s| s.text().to_string()).unwrap_or_default()),
+                joined: Vec::new(),
                 message: Some(message.to_owned()),
             })
         };
-        // Refused for what it says: the editor keeps its text and sends it again with its next change, on the same base,
-        // which stays as it was.
+        // Refused for what it says: the editor keeps its text and sends it again with its next change, on the same
+        // base, which stays as it was.
         let not_taken = |message: String, diagnostics: Vec<Diagnostic>| InputResult {
             diagnostics,
             seq: input.seq,
             revision: input.base,
             applied: false,
             resync: None,
+            joined: Vec::new(),
             message: Some(message),
         };
         let base = state
@@ -347,7 +349,8 @@ impl Core {
         let Some(mut old) = base else {
             return resync(self, "The editor text is older than the core's");
         };
-        let Some(mut edits) = byte_edits(old.text(), &input.edits) else {
+        let edits = input.edits.iter().map(|e| (e.from, e.to, e.text.as_str()));
+        let Some(mut edits) = old.text().editor_edits(edits) else {
             return resync(self, "The edits do not fit the text");
         };
         for _ in 0..5 {
@@ -361,7 +364,8 @@ impl Core {
                 return resync(self, "RDF/XML is read-only in the source view");
             }
             // The editor typed on the latest text, as a rule; else its edits move onto it.
-            let moved = if Arc::ptr_eq(&old, &latest) {
+            let rebased = !Arc::ptr_eq(&old, &latest);
+            let moved = if !rebased {
                 Some(edits.clone())
             } else {
                 syntax::TextEdit::rebase_all(old.text(), latest.text(), &edits)
@@ -395,6 +399,13 @@ impl Core {
                 Ok(applied) => {
                     self.applied(&applied);
                     let revision = applied.revision;
+                    // Moved onto changes the editor does not have yet, the editor takes the whole new text when it
+                    // hears of them; that also brings its line breaks.
+                    let joined = text
+                        .as_ref()
+                        .filter(|_| !rebased)
+                        .map(|new| latest.text().editor_joins(&edits, new.text()))
+                        .unwrap_or_default();
                     if let Some(text) = text {
                         state.session.lock_bases().insert(doc, (revision, text));
                     }
@@ -404,6 +415,7 @@ impl Core {
                         revision: revision.into(),
                         applied: true,
                         resync: None,
+                        joined,
                         message: None,
                     });
                 }

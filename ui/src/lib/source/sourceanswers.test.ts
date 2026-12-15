@@ -84,6 +84,26 @@ describe("source editor answers", () => {
     expect(document.querySelector(".cm-kw")).toBeNull();
   });
 
+  it("joined_line_breaks_leave_the_editor_with_the_core_line_breaks", async () => {
+    const answer = deferred<unknown>();
+    const { w, tab } = workspace((cmd) => {
+      if (cmd === "view_source") return source(3, "a\rx\nb");
+      if (cmd === "input_text") return answer.promise;
+      return null;
+    });
+    mountTest(SourceEditor, { target: document.body, props: { ws: w, tab } });
+    await until(() => w.sources.size === 1);
+    const view = w.sources.get(tab.id);
+    if (!view) throw new Error("no editor");
+    view.dispatch({ changes: { from: 2, to: 3 } });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    // Typed while the core answers.
+    view.dispatch({ changes: { from: 4, insert: "c" } });
+    answer.resolve({ diagnostics: [], seq: 1, revision: 6, applied: true, resync: null, joined: [1], message: null });
+    await until(() => view.state.doc.lines === 2);
+    expect(view.state.doc.toString()).toBe("a\nbc");
+  });
+
   it("a_text_that_comes_after_the_editor_went_makes_no_queue", async () => {
     const read = deferred<unknown>();
     const { w, tab } = workspace((cmd) => (cmd === "view_source" ? read.promise : null));
@@ -117,7 +137,7 @@ describe("source editor answers", () => {
     expect(sent[0].edits).toEqual([{ from: 3, to: 3, text: "d" }]);
     // Saving and closing wait for it until the core answered.
     expect(w.inputs.size).toBe(1);
-    answer.resolve({ diagnostics: [], seq: 1, revision: 6, applied: true, resync: null, message: null });
+    answer.resolve({ diagnostics: [], seq: 1, revision: 6, applied: true, resync: null, joined: [], message: null });
     await until(() => w.inputs.size === 0);
   });
 

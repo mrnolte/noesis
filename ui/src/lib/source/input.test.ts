@@ -1,4 +1,4 @@
-import { ChangeSet, EditorSelection, EditorState } from "@codemirror/state";
+import { ChangeSet, EditorSelection, EditorState, Text } from "@codemirror/state";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InputDto, InputResult } from "../api/bindings";
 import { editsOf, external, InputQueue, NotTaken, smallestChange, type Untaken } from "./input";
@@ -11,17 +11,46 @@ function insert(length: number, at: number, text: string): ChangeSet {
 }
 
 describe("source input", () => {
+  it("joined_line_breaks_follow_with_what_was_typed_meanwhile", async () => {
+    let answer: (result: InputResult) => void = () => undefined;
+    const sent: InputDto[] = [];
+    const joined: number[][] = [];
+    const queue = new InputQueue(
+      3,
+      1,
+      (input) => (sent.push(input), new Promise<InputResult>((resolve) => (answer = resolve))),
+      () => undefined,
+      { joined: (positions) => joined.push(positions) },
+    );
+    // "x␍q␊y" without q: the core has one `\r\n`, the editor two line breaks.
+    queue.push(ChangeSet.of({ from: 2, to: 3, insert: "" }, 5));
+    await vi.advanceTimersByTimeAsync(150);
+    queue.push(ChangeSet.of({ from: 4, insert: "Z" }, 4));
+    answer({ diagnostics: [], seq: 1, revision: 2, applied: true, resync: null, joined: [1], message: null });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(joined).toEqual([[1]]);
+    const change = queue.joinChange([1], 5);
+    expect(change.apply(Text.of(["x", "", "yZ"])).toString()).toBe("x\nyZ");
+    await vi.advanceTimersByTimeAsync(150);
+    expect(sent[1].edits).toEqual([{ from: 3, to: 3, text: "Z" }]);
+  });
+
+  it("core_text_with_crlf_changes_only_what_differs", () => {
+    const state = EditorState.create({ doc: "a\r\nb" });
+    expect(external(state, "a\r\nbc")).toEqual({ changes: { from: 3, to: 3, insert: "c" } });
+    expect(external(state, "a\r\nb")).toBeNull();
+  });
+
   it("input_is_debounced_150ms", async () => {
     const sent: InputDto[] = [];
     let revision = 10;
     const queue = new InputQueue(
       3,
       revision,
-      "abc",
       async (input) => {
         sent.push(input);
         revision += 1;
-        return { diagnostics: [], seq: input.seq, revision, applied: true, resync: null, message: null } satisfies InputResult;
+        return { diagnostics: [], seq: input.seq, revision, applied: true, resync: null, joined: [], message: null } satisfies InputResult;
       },
       () => undefined,
     );
@@ -46,8 +75,7 @@ describe("source input", () => {
     const queue = new InputQueue(
       3,
       1,
-      "abc",
-      async (input) => ({ diagnostics: [], seq: input.seq, revision: 5, applied: false, resync: "core text", message: "changed" }),
+      async (input) => ({ diagnostics: [], seq: input.seq, revision: 5, applied: false, resync: "core text", joined: [], message: "changed" }),
       (text, revision) => taken.push([text, revision]),
       { reset: (message) => reset.push(message) },
     );
@@ -91,7 +119,7 @@ describe("source input", () => {
 });
 
 /** A queue over "abc" at revision 1 whose sends answer as `answer` says; what went out is in `sent`. */
-function queueOf(answer: (input: InputDto) => Promise<InputResult>, text = "abc") {
+function queueOf(answer: (input: InputDto) => Promise<InputResult>) {
   const sent: InputDto[] = [];
   const failed: unknown[] = [];
   const refused: { reason: string; ranges: Untaken[] }[] = [];
@@ -100,7 +128,6 @@ function queueOf(answer: (input: InputDto) => Promise<InputResult>, text = "abc"
   const queue = new InputQueue(
     3,
     1,
-    text,
     (input) => (sent.push(input), answer(input)),
     (text) => resynced.push(text),
     {
@@ -113,10 +140,10 @@ function queueOf(answer: (input: InputDto) => Promise<InputResult>, text = "abc"
 }
 
 const taken = (input: InputDto): Promise<InputResult> =>
-  Promise.resolve({ diagnostics: [], seq: input.seq, revision: input.base + 1, applied: true, resync: null, message: null });
+  Promise.resolve({ diagnostics: [], seq: input.seq, revision: input.base + 1, applied: true, resync: null, joined: [], message: null });
 
 const refusing = (input: InputDto): Promise<InputResult> =>
-  Promise.resolve({ diagnostics: [], seq: input.seq, revision: input.base, applied: false, resync: null, message: "Unknown class" });
+  Promise.resolve({ diagnostics: [], seq: input.seq, revision: input.base, applied: false, resync: null, joined: [], message: "Unknown class" });
 
 describe("source input the core refuses for what it says", () => {
   it("refused_input_stays_with_its_reason_and_goes_out_with_the_next_change", async () => {
@@ -144,17 +171,16 @@ describe("source input the core refuses for what it says", () => {
 
   it("the_refused_range_is_in_the_text_the_editor_has_after_what_was_typed_meanwhile", async () => {
     const answer = { resolve: (_: InputResult) => {} };
-    // Over U+FFFF and a CRLF: the ranges are the editor's own UTF-16 positions.
-    const text = "\u{1F600}\r\nab";
+    // Over U+FFFF and a line break: the ranges are the editor's own positions.
+    const text = "\u{1F600}\nab";
     const { queue, refused } = queueOf(
       (input) => new Promise<InputResult>((resolve) => (answer.resolve = (r) => resolve({ ...r, seq: input.seq }))),
-      text,
     );
     queue.push(insert(text.length, text.length, "X"));
     await vi.advanceTimersByTimeAsync(150);
     // Typed in front while the input is out.
     queue.push(insert(text.length + 1, 0, "\u{1F431}"));
-    answer.resolve({ diagnostics: [], seq: 0, revision: 1, applied: false, resync: null, message: "No" });
+    answer.resolve({ diagnostics: [], seq: 0, revision: 1, applied: false, resync: null, joined: [], message: "No" });
     await vi.advanceTimersByTimeAsync(0);
     const after = text.length + 2;
     expect(refused[0].ranges).toEqual([{ from: after, to: after + 1 }]);
@@ -197,7 +223,7 @@ describe("source input the core refuses for what it says", () => {
     await vi.advanceTimersByTimeAsync(150);
     expect(n).toBe(2);
     expect(queue.holdsUntaken()).toBe(true);
-    answer.resolve({ diagnostics: [], seq: 0, revision: 2, applied: true, resync: null, message: null });
+    answer.resolve({ diagnostics: [], seq: 0, revision: 2, applied: true, resync: null, joined: [], message: null });
     await vi.advanceTimersByTimeAsync(0);
     expect(queue.holdsUntaken()).toBe(false);
   });
@@ -265,7 +291,7 @@ describe("source input that does not arrive", () => {
     expect(sent).toHaveLength(1);
     expect(done).toBe(false);
     // The core takes the editor's text back: no editor is there to take it.
-    answer.resolve({ diagnostics: [], seq: 0, revision: 9, applied: false, resync: "abc", message: null });
+    answer.resolve({ diagnostics: [], seq: 0, revision: 9, applied: false, resync: "abc", joined: [], message: null });
     await vi.advanceTimersByTimeAsync(0);
     expect(done).toBe(true);
     expect(resynced).toEqual([]);

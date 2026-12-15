@@ -53,6 +53,7 @@ const refused = (input: InputDto, message: string): InputResult => ({
   revision: input.base,
   applied: false,
   resync: null,
+  joined: [],
   message,
 });
 
@@ -62,6 +63,7 @@ const taken = (input: InputDto): InputResult => ({
   revision: input.base + 1,
   applied: true,
   resync: null,
+  joined: [],
   message: null,
 });
 

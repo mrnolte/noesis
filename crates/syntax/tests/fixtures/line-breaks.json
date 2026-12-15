@@ -1,0 +1,86 @@
+{
+  "about": "Editor edits (UTF-16 positions, each line break one unit, typed line breaks as line feeds), the text they make of the original, and where they join a carriage return and a line feed into one CRLF: the editor position of the surplus line break in the editor text after the edits (none if absent). Read by the Rust and the UI tests.",
+  "cases": [
+    {
+      "name": "typing between two letters after a CRLF",
+      "text": "@prefix ex: <urn:> .\r\nex:AB a <http://www.w3.org/2002/07/owl#Class> .\r\n",
+      "edits": [{ "from": 25, "to": 25, "text": "X" }],
+      "result": "@prefix ex: <urn:> .\r\nex:AXB a <http://www.w3.org/2002/07/owl#Class> .\r\n"
+    },
+    {
+      "name": "a typed line break follows CRLF",
+      "text": "a\r\nb",
+      "edits": [{ "from": 3, "to": 3, "text": "\nc" }],
+      "result": "a\r\nb\r\nc"
+    },
+    {
+      "name": "a typed line break follows LF",
+      "text": "a\nb",
+      "edits": [{ "from": 1, "to": 1, "text": "\n" }],
+      "result": "a\n\nb"
+    },
+    {
+      "name": "without a line break a typed one is LF",
+      "text": "ab",
+      "edits": [{ "from": 1, "to": 1, "text": "\n" }],
+      "result": "a\nb"
+    },
+    {
+      "name": "mixed line breaks stay; deleting one removes it whole",
+      "text": "a\nb\r\nc\r\nd",
+      "edits": [{ "from": 3, "to": 4, "text": "" }, { "from": 5, "to": 5, "text": "\n" }],
+      "result": "a\nbc\n\r\nd"
+    },
+    {
+      "name": "a lone carriage return is one line break",
+      "text": "a\rb",
+      "edits": [{ "from": 3, "to": 3, "text": "\n" }],
+      "result": "a\rb\r"
+    },
+    {
+      "name": "characters over U+FFFF right before CRLF",
+      "text": "😀\r\nx",
+      "edits": [{ "from": 3, "to": 4, "text": "y" }],
+      "result": "😀\r\ny"
+    },
+    {
+      "name": "pasted CRLF takes the line break of the text",
+      "text": "a\nb",
+      "edits": [{ "from": 1, "to": 1, "text": "x\r\ny\rz" }],
+      "result": "ax\ny\nz\nb"
+    },
+    {
+      "name": "byte order mark",
+      "text": "\ufeffa\r\nb",
+      "edits": [{ "from": 4, "to": 4, "text": "c" }],
+      "result": "\ufeffa\r\nbc"
+    },
+    {
+      "name": "empty text",
+      "text": "",
+      "edits": [{ "from": 0, "to": 0, "text": "x\ny" }],
+      "result": "x\ny"
+    },
+    {
+      "name": "several edits, replacing a line break",
+      "text": "a\r\nb\r\nc",
+      "edits": [{ "from": 0, "to": 1, "text": "A" }, { "from": 1, "to": 2, "text": " " }, { "from": 4, "to": 5, "text": "C" }],
+      "result": "A b\r\nC"
+    }
+,
+    {
+      "name": "deleting between a lone carriage return and a line feed joins them",
+      "text": "a\rx\nb",
+      "edits": [{ "from": 2, "to": 3, "text": "" }],
+      "result": "a\r\nb",
+      "joined": [1]
+    },
+    {
+      "name": "adjacent edits join a new carriage return and an old line feed",
+      "text": "a\rx\nb",
+      "edits": [{ "from": 1, "to": 2, "text": "" }, { "from": 2, "to": 3, "text": "\n" }],
+      "result": "a\r\nb",
+      "joined": [1]
+    }
+  ]
+}

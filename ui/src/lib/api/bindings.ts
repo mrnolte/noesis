@@ -693,9 +693,9 @@ export type BoxPart = {
 
 /**  A region that does not read, underlined in the source view. */
 export type BrokenDto = {
-	/**  The range of the first error in it, in UTF-16 units. */
+	/**  The range of the first error in it, in editor positions. */
 	range: RangeDto,
-	/**  The whole region, in UTF-16 units. */
+	/**  The whole region, in editor positions. */
 	region: RangeDto,
 	/**  The line of the first error, from 1. */
 	line: number,
@@ -1695,9 +1695,9 @@ export type HeaderField =
 
 /**  One highlighted range. */
 export type HighlightDto = {
-	/**  From, in UTF-16 units. */
+	/**  From, in editor positions. */
 	from: number,
-	/**  To, in UTF-16 units. */
+	/**  To, in editor positions. */
 	to: number,
 	/**  The capture name of the highlighting query, e.g. `keyword` or `string.special.url`. */
 	capture: string,
@@ -1861,6 +1861,11 @@ export type InputResult = {
 	 *  editor keeps its text.
 	 */
 	resync: string | null,
+	/**
+	 *  Where input taken joined a carriage return and a line feed into one `\r\n`: editor positions of the editor's
+	 *  text after the input, ascending, at each of which the editor has one line break the core has not.
+	 */
+	joined: number[],
 	/**  Why the input was not taken. */
 	message: string | null,
 };
@@ -2584,7 +2589,7 @@ path: string;
 /**  The document, if the file is a loaded one. */
 doc: DocIdDto | null };
 
-/**  A range of a source text with problems, in UTF-16 units. */
+/**  A range of a source text with problems, in editor positions. */
 export type ProblemMark = {
 	/**  From. */
 	from: number,
@@ -2757,7 +2762,10 @@ export type Range<T> = {
 	end: T,
 };
 
-/**  A range of UTF-16 code units (JavaScript string positions). */
+/**
+ *  A range of UTF-16 code units (JavaScript string positions); in a source text editor positions, which count each
+ *  line break as one unit.
+ */
 export type RangeDto = {
 	/**  The first unit. */
 	from: number,
@@ -3529,7 +3537,7 @@ items: TextBlock[][] } |
 /**  Its blocks. */
 blocks: TextBlock[] };
 
-/**  One edit of the editor text, in UTF-16 units of the text before the edits. */
+/**  One edit of the editor text, in editor positions of the text before the edits. */
 export type TextEditDto = {
 	/**  From. */
 	from: number,

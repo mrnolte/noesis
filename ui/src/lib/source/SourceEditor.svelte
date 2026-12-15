@@ -262,13 +262,12 @@
 
   /** The input of `doc`, from the text at `revision`. What the core does not take stays in the editor, marked, and is
    *  said as a refused command is; it goes out again with the next change. */
-  function inputOf(doc: number, revision: number, text: string): InputQueue {
+  function inputOf(doc: number, revision: number): InputQueue {
     const session = ws.session;
     const tab = current;
     const made: InputQueue = new InputQueue(
       doc,
       revision,
-      text,
       (input) => call(commands.inputText(input)),
       (text, revision) => take(text, revision),
       {
@@ -277,6 +276,10 @@
         },
         refused: (result, ranges) => notTaken(made, reasonOf(result), result.diagnostics, ranges),
         failed: (err, ranges) => notTaken(made, err instanceof Error ? err.message : String(err), [], ranges),
+        joined: (positions) => {
+          if (made !== queue || !view) return;
+          view.dispatch({ changes: made.joinChange(positions, view.state.doc.length), annotations: fromCore.of(true) });
+        },
         taken: () => {
           if (made === queue) view?.dispatch({ effects: setUntaken.of(null) });
           if (session.alive) ws.textsChanged();
@@ -330,7 +333,7 @@
       partial = source.partial;
       // Loaded anew for the same target (its text was mapped): the editor stays where it was.
       const scroll = shown === key ? (view?.scrollDOM.scrollTop ?? 0) : 0;
-      replaceQueue(source.editable ? inputOf(doc, source.revision, source.text) : null);
+      replaceQueue(source.editable ? inputOf(doc, source.revision) : null);
       mount(source.text, editorExtensions(!source.editable), ticket);
       if (view && scroll > 0) view.scrollDOM.scrollTop = scroll;
       requestDecorations();
@@ -342,7 +345,7 @@
   /** Takes the core's text as the smallest change: cursor and scroll position map through it. */
   function take(text: string, revision: number) {
     textRevision = revision;
-    queue?.rebase(revision, text.length);
+    queue?.rebase(revision);
     if (!view) return;
     const spec = external(view.state, text);
     if (spec) view.dispatch({ ...spec, annotations: fromCore.of(true) });
