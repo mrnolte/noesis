@@ -23,7 +23,7 @@ test("flow_edit_ontology", async () => {
 
   // An annotation on the annotation `owl:versionInfo`, over the row's context menu.
   await contextMenu(b, await byLabel(b, "owl:versionInfo 2.3.0", "group"));
-  await choose(b, "Add Annotation");
+  await choose(b, "row.annotate");
   await until(b, async () => (await b.execute(() => document.activeElement?.getAttribute("aria-label"))) === "Annotation Property", "property field focused");
   await type(b, "rdfs:comment");
   await shortcut(b, [Key.Enter]);
@@ -43,7 +43,7 @@ test("flow_edit_ontology", async () => {
   // Undo takes the field back, Redo brings it again.
   await shortcut(b, [Key.Ctrl, "z"]);
   await byLabel(b, "owl:versionInfo 2.3.0", "group");
-  await mainMenu(b, "Edit", "Redo");
+  await mainMenu(b, "Edit", "edit.redo");
   await byLabel(b, "owl:versionInfo 2.3.1", "group");
 
   await shortcut(b, [Key.Ctrl, "s"]);

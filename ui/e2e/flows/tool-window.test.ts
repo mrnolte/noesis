@@ -3,7 +3,7 @@
 import { afterAll, afterEach, beforeAll, test } from "vitest";
 import { type App, startApp } from "../support/app";
 import { toolButton, treeRow } from "../support/project";
-import { byText, choose, contextMenu, dialogClosed, dismiss, switchTo, switchToShowing, windowsOf } from "../support/ui";
+import { byText, choose, chooseIn, contextMenu, dialogClosed, dismiss, switchTo, switchToShowing, windowsOf } from "../support/ui";
 
 let app: App;
 beforeAll(async () => {
@@ -29,7 +29,7 @@ async function inOwnWindow(b: WebdriverIO.Browser, title: string) {
   await switchTo(b, "main");
   const before = new Set(await windowsOf(b, "tool"));
   await (await toolButton(b, title, `${title} Options`)).click();
-  await choose(b, "Window");
+  await chooseIn(b, "tool.viewMode", "Window");
   let added: string | undefined;
   await b.waitUntil(async () => (added = (await windowsOf(b, "tool")).find((handle) => !before.has(handle))) !== undefined, {
     timeout: 15_000,
@@ -46,7 +46,7 @@ test("tool_window_project_new_file_dialog", async () => {
   const b = app.browser;
   await inOwnWindow(b, "Project");
   await (await toolButton(b, "Project", "New…")).click();
-  await choose(b, "Ontology…");
+  await choose(b, "file.newOntology");
   await dialog(b, "New");
 });
 
@@ -54,7 +54,7 @@ test("tool_window_project_delete_dialog", async () => {
   const b = app.browser;
   await switchToShowing(b, "tool", 'section[aria-label="Project"]');
   await contextMenu(b, await treeRow(b, "Project", "README", "README.md"));
-  await choose(b, "Delete…");
+  await choose(b, "tree.delete");
   await dialog(b, "Delete");
 });
 
@@ -62,7 +62,7 @@ test("tool_window_entities_new_subclass_dialog", async () => {
   const b = app.browser;
   await inOwnWindow(b, "Classes");
   await contextMenu(b, await treeRow(b, "Classes", "Machine", "Maschine"));
-  await choose(b, "New Subclass…");
+  await choose(b, "entity.newBelow");
   await dialog(b, "New");
 });
 

@@ -117,7 +117,7 @@
 
   /** Whether the IRI line went beneath the top of the list or the bar there. */
   function restick() {
-    const at = items.findIndex((it) => it.key === anchorKey);
+    const at = s.indexOf(anchorKey);
     const top = list?.element()?.scrollTop ?? 0;
     const next = ws.pinIri && view !== null && (at < 0 || (list !== undefined && list.offset(at) + 2 < top + reserve));
     if (next !== stuck) stuck = next;
@@ -137,7 +137,7 @@
       await tick();
     }
     await tick();
-    const at = items.findIndex((it) => it.key === anchorKey);
+    const at = s.indexOf(anchorKey);
     if (at < 0 || !list) return;
     list.scrollTo(Math.max(0, list.offset(at) - reserve));
     restick();
@@ -240,7 +240,7 @@
    *  menu opened). */
   const place: Place = {
     quickFixes: {
-      enabled: () => (current.mode !== "source" && current.focus !== null && rows.has(current.focus) ? true : "No Row in Focus"),
+      enabled: nav.canActHere,
       run: (first) => nav.here(first),
     },
   };

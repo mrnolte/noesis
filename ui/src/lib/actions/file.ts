@@ -5,7 +5,7 @@ import { call } from "../api/core";
 import { type MenuEntry, recentEntries } from "../shell/menu";
 import type { Workspace } from "../shell/workspace.svelte";
 import { type Platform, defineAction } from "./action";
-import { type AppContext, hasProject, type ProjectWindow } from "./context";
+import { type AppContext, hasProject, type OpenContext, type ProjectWindow } from "./context";
 import type { ShowsContext } from "./tab";
 
 /** A place that makes new files: the folder they go to, relative to the project folder (`""` for the project
@@ -42,14 +42,14 @@ export const newEntity = defineAction<{ ws: Workspace }>({
   run: (c) => c.ws.requestNewEntity({ type: "any", kind: c.ws.lastKind }),
 });
 
-export const open = defineAction<AppContext>({
+export const open = defineAction<OpenContext>({
   id: "file.open",
   name: "Open…",
   group: "File",
   keys: ["Mod+O"],
   scope: "app",
-  shown: (c) => c.projectWindow !== null,
-  run: (c) => void c.projectWindow?.opening.choose(),
+  shown: (c) => c.open !== null,
+  run: (c) => c.open?.(),
 });
 
 export const recent = defineAction<AppContext>({

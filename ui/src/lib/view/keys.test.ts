@@ -16,6 +16,7 @@ function keysAt(focus: (items: ReturnType<typeof flatten>) => string, targets?: 
   const done: string[] = [];
   const state = {
     items,
+    indexOf: (key: string | null) => items.findIndex((it) => it.key === key),
     selection,
     current,
     editing: { key: null, outside: false },

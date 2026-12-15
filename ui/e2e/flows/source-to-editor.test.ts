@@ -65,7 +65,7 @@ test("cancelling_a_window_transfer_keeps_the_refused_source_text", async () => {
     await b.$(".cm-not-taken").waitForDisplayed({ timeout: 10_000 });
 
     await (await byLabel(b, "Tab Actions")).click();
-    await choose(b, "Move to New Window");
+    await choose(b, "tab.moveToNewWindow");
     await (await byText(b, '[role="dialog"] button', "Cancel")).click();
     await dialogClosed(b);
     await until(b, async () =>

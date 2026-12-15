@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { type App, startApp } from "../support/app";
 import { openFromProject, toolButton, treeRow } from "../support/project";
-import { byText, choose, contextMenu, dialogButton, Key, shortcut, switchTo, textOf, until } from "../support/ui";
+import { byText, chooseIn, contextMenu, dialogButton, Key, shortcut, switchTo, textOf, until } from "../support/ui";
 
 let app: App;
 beforeAll(async () => {
@@ -49,7 +49,7 @@ test("flow_quickfix", async () => {
   // problem of an entity, not of the ontology header in the foreground: all problems again, narrowed by the filter.
   await (await toolButton(b, "Problems", "Automatically Filter by the Foreground Tabs")).click();
   await contextMenu(b, await problemRow(b, "controls", NO_INVERSE));
-  await choose(b, "Create Inverse");
+  await chooseIn(b, "problem.fixes", "Create Inverse");
   const dialog = b.$('[role="dialog"]');
   await dialog.waitForDisplayed({ timeout: 10_000, timeoutMsg: "no preview dialog" });
   await (await dialogButton(b, "Apply")).click();

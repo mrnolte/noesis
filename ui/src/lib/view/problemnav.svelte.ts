@@ -1,6 +1,7 @@
 // The problems of a view tab: marks along the scroll bar, F2 from one to the next, a place shown with its popup.
 
 import { tick } from "svelte";
+import { NOTHING_IN_FOCUS } from "../actions/context";
 import type { Anchor, ViewProblem } from "../api/bindings";
 import type { popupContext } from "../popup/side.svelte";
 import { locateInView } from "../problems/locate";
@@ -23,16 +24,16 @@ export class ProblemNav {
 
   /** The marks along the scroll bar for the items and problems now: a part folded away shows at its header's place. */
   readonly mark = () => {
-    const { list, view, items } = this.s;
+    const { list, view } = this.s;
     if (!list || !view) return;
-    const keys = new Map(items.map((it, i) => [it.key, i] as const));
+    const at = (key: string) => this.at(key) ?? undefined;
     const header = (place: ReturnType<typeof locateInView>): number | null => {
       if (place === null) return null;
-      const own = keys.get(place.key);
+      const own = at(place.key);
       if (own !== undefined) return own;
-      const folded = [place.group, place.section].find((id) => id !== null && (keys.get(`g:${id}`) ?? keys.get(`s:${id}`)) !== undefined);
+      const folded = [place.group, place.section].find((id) => id !== null && (at(`g:${id}`) ?? at(`s:${id}`)) !== undefined);
       if (folded === undefined || folded === null) return null;
-      return keys.get(`g:${folded}`) ?? keys.get(`s:${folded}`) ?? null;
+      return at(`g:${folded}`) ?? at(`s:${folded}`) ?? null;
     };
     this.stripe = stripeMarks(
       this.s.problems.counted,
@@ -43,11 +44,17 @@ export class ProblemNav {
     );
   };
 
+  /** The place of the item `key` in the list, if it is there. */
+  private at(key: string): number | null {
+    const i = this.s.indexOf(key);
+    return i < 0 ? null : i;
+  }
+
   /** The item of the problem, if it is in the list. */
-  private itemOf(problem: { anchor: Anchor }, keys: Map<string, number>): number | null {
+  private itemOf(problem: { anchor: Anchor }): number | null {
     if (!this.s.view) return null;
     const place = locateInView(this.s.view, problem.anchor);
-    return place === null ? null : (keys.get(place.key) ?? null);
+    return place === null ? null : this.at(place.key);
   }
 
   /** The item index of the place of `anchor`, with the folds that hide it opened; -1 if it is not in the view. */
@@ -63,12 +70,12 @@ export class ProblemNav {
       s.foldVersion++;
       await tick();
     }
-    const index = s.items.findIndex((it) => it.key === place.key);
+    const index = s.indexOf(place.key);
     // The axiom filter hides the row: the filter goes, a place asked for is never swallowed.
     if (index < 0 && s.shownView !== s.view && filters(s.ws.axiomsScope(s.current.id))) {
       s.ws.setTabScope(s.current.id, everything());
       await tick();
-      return s.items.findIndex((it) => it.key === place.key);
+      return s.indexOf(place.key);
     }
     return index;
   }
@@ -116,13 +123,11 @@ export class ProblemNav {
     const all = s.problems.all;
     const counted = s.problems.counted;
     if (counted.length === 0) return;
-    const items = s.items;
-    const keys = new Map(items.map((it, i) => [it.key, i] as const));
-    const at = items.findIndex((it) => it.key === s.current.focus);
+    const at = s.indexOf(s.current.focus);
     // `from`: an index into `all`; the row in focus decides, else the top of the view.
     let from: number | null = null;
     if (at >= 0) {
-      const positions = all.map((p, i) => ({ i, item: this.itemOf(p, keys) })).filter((x) => x.item !== null && all[x.i].counted);
+      const positions = all.map((p, i) => ({ i, item: this.itemOf(p) })).filter((x) => x.item !== null && all[x.i].counted);
       const same = positions.filter((x) => x.item === at);
       if (same.length > 0) from = forward ? same[same.length - 1].i : same[0].i;
       else {
@@ -149,7 +154,14 @@ export class ProblemNav {
     if (problem) await this.show(problem, null);
   };
 
-  /** Alt+Enter: the problems of the row in focus with their fixes; Alt+Shift+Enter (`first`) applies the first fix. */
+  /** Whether `here` has an item to act on: any item of the shown view in focus (a row, the declarations, a title);
+   *  else why not. */
+  readonly canActHere = (): true | string => {
+    const s = this.s;
+    return s.current.mode !== "source" && s.indexOf(s.current.focus) >= 0 ? true : NOTHING_IN_FOCUS;
+  };
+
+  /** Alt+Enter: the problems of the item in focus with their fixes; Alt+Shift+Enter (`first`) applies the first fix. */
   readonly here = (first: boolean) => {
     const s = this.s;
     const cell = s.list?.element()?.querySelector<HTMLElement>(`[data-focus="${CSS.escape(s.current.focus ?? "")}"]`);

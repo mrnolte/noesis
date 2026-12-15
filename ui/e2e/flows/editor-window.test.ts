@@ -25,7 +25,7 @@ beforeAll(async () => {
     await openEntity(b, e.tool, e.text, e.label);
     await leaveFocusMode(b);
     await (await byLabel(b, "Tab Actions")).click();
-    await choose(b, "Move to New Window");
+    await choose(b, "tab.moveToNewWindow");
     await switchToShowing(b, "editor", view(e));
     await byText(b, `${view(e)} *`, e.iri);
   }
@@ -56,7 +56,7 @@ test("editor_window_new_subclass_dialog", async () => {
   const b = app.browser;
   await editorOf(b, MACHINE);
   await contextMenu(b, await byText(b, `${view(MACHINE)} *`, MACHINE.iri));
-  await choose(b, "New Subclass…");
+  await choose(b, "entity.newBelow");
   await dialog(b, "New");
 });
 
@@ -64,7 +64,7 @@ test("editor_window_move_dialog", async () => {
   const b = app.browser;
   await editorOf(b, MACHINE);
   await contextMenu(b, await b.$(`${view(MACHINE)} [role="group"][aria-label^="rdfs:label"]`));
-  await choose(b, "Move Axiom to Ontology…");
+  await choose(b, "axioms.move");
   await dialog(b, "Move");
 });
 

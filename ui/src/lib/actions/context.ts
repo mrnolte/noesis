@@ -44,8 +44,14 @@ export interface ProjectWindow {
   show(dialog: "about" | "bench" | "shortcuts"): void;
 }
 
+/** How a window opens a project folder or an ontology file: the project and the welcome window ask with the native
+ *  dialog; `null` in editor and tool windows. */
+export interface OpenContext {
+  open: (() => void) | null;
+}
+
 /** A window with views: its keys and its main menu. */
-export interface AppContext extends TabContext, MoveContext {
+export interface AppContext extends TabContext, MoveContext, OpenContext {
   /** The project window's own; `null` in editor and tool windows. */
   projectWindow: ProjectWindow | null;
 }
@@ -58,6 +64,9 @@ export interface Place {
   /** The problems of the row in focus: shows them with their fixes, or with `first` applies the first fix. */
   quickFixes?: { enabled(): true | string; run(first: boolean): void };
 }
+
+/** Why an action on the item in focus (its quick fixes) does nothing. */
+export const NOTHING_IN_FOCUS = "Nothing in Focus";
 
 /** Why an action that needs a project does nothing. */
 export const NO_PROJECT = "No Project";

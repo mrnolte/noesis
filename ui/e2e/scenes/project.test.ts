@@ -73,7 +73,7 @@ for (const theme of THEMES) {
     test(`scene_new_subclass_dialog_${theme}`, async () => {
       const b = app.browser;
       await contextMenu(b, await treeRow(b, "Classes", MACHINE.text, MACHINE.label));
-      await choose(b, "New Subclass…");
+      await choose(b, "entity.newBelow");
       await b.$('[role="dialog"][aria-label^="New"]').waitForDisplayed({ timeout: 5_000 });
       await shoot(b, `dialog-${theme}`);
       await closeAll(b);
@@ -135,7 +135,7 @@ for (const theme of THEMES) {
       const b = app.browser;
       // The window follows the ontology of the foreground tab: mfg, not the text tab.
       await (await byText(b, '[role="tab"]', "mfg")).click();
-      await mainMenu(b, "View", "Language");
+      await mainMenu(b, "View", "view.tool.language");
       await b.$('section[aria-label="Language"]').waitForDisplayed({ timeout: 10_000 });
       await until(b, async () => (await b.$$('section[aria-label="Language"] .grp').length) > 0, "language groups");
       await shoot(b, `language-${theme}`);

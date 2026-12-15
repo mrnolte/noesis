@@ -1,7 +1,8 @@
-<!-- One menu level with keyboard navigation and recursive submenus. Initial placement shifts or flips at window edges. -->
+<!-- One menu level with keyboard navigation and recursive submenus. It shifts or flips at the window edges. -->
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import { icons } from "../icons";
+  import { placeMenu } from "../popup/layout";
   import Avatar from "./Avatar.svelte";
   import { arrowFocus } from "./keynav";
   import MenuList from "./MenuList.svelte";
@@ -35,25 +36,33 @@
   } = $props();
 
   let box: HTMLDivElement | undefined = $state();
-  let x = $state(0);
-  let y = $state(0);
+  // Its size, measured whenever its entries change, and the window's: the place follows from them and the props, so
+  // that new props (a submenu opened again) never undo a shift.
+  let width = $state(0);
+  let height = $state(0);
+  /** Transparent until measured, so that it never shows at a place it leaves at once; it can take the focus already. */
+  let measured = $state(false);
+  let windowWidth = $state(window.innerWidth);
+  let windowHeight = $state(window.innerHeight);
+  const at = $derived(placeMenu({ left, top, flipLeft }, { width, height }, { width: windowWidth, height: windowHeight }));
   let open: { index: number; left: number; top: number; flip: number; focusRequests: number } | null = $state(null);
 
-  $effect.pre(() => {
-    x = left;
-    y = top;
+  function measure() {
+    if (!box) return;
+    const rect = box.getBoundingClientRect();
+    width = rect.width;
+    height = rect.height;
+    measured = true;
+  }
+
+  $effect(() => {
+    void entries;
+    void tick().then(measure);
   });
 
   onMount(() => {
     // Read now: a menu closed at once (an entry run) has no props left after the tick.
-    const first = focusFirst;
-    void tick().then(() => {
-      if (!box) return;
-      const rect = box.getBoundingClientRect();
-      if (rect.right > window.innerWidth - 4) x = flipLeft !== null ? flipLeft - rect.width : window.innerWidth - rect.width - 4;
-      if (rect.bottom > window.innerHeight - 4) y = Math.max(4, window.innerHeight - rect.height - 4);
-      if (first) items()[0]?.focus();
-    });
+    if (focusFirst) void tick().then(() => items()[0]?.focus());
   });
 
   $effect(() => {
@@ -110,8 +119,10 @@
   }
 </script>
 
+<svelte:window bind:innerWidth={windowWidth} bind:innerHeight={windowHeight} />
+
 <!-- svelte-ignore a11y_interactive_supports_focus -->
-<div class="menu-pop" role="menu" aria-label={label} bind:this={box} style:left="{x}px" style:top="{y}px" {onkeydown}>
+<div class="menu-pop" role="menu" aria-label={label} bind:this={box} style:left="{at.left}px" style:top="{at.top}px" style:opacity={measured ? undefined : "0"} {onkeydown}>
   {#each entries as entry, index (index)}
     {#if entry.kind === "separator"}
       <div class="msep"></div>
@@ -128,6 +139,7 @@
         aria-disabled={entry.disabled ? "true" : undefined}
         title={entry.title}
         data-index={index}
+        data-action={entry.action}
         onmouseenter={(e) => openSub(index, e.currentTarget, false)}
         onclick={(e) => openSub(index, e.currentTarget, true)}
         ><span class="chk"></span>{entry.label}<span class="kbd">{@html icons.caretRight}</span></button
@@ -164,6 +176,7 @@
         aria-disabled={entry.disabled ? "true" : undefined}
         title={entry.title}
         data-index={index}
+        data-action={entry.action}
         onmouseenter={() => (open = null)}
         onclick={() => run(entry)}
         ><span class="chk">{entry.checked ?? ""}</span>{#if entry.avatar}<Avatar name={entry.avatar} size="sm" />{/if}{#if entry.badge}<span

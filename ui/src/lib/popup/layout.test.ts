@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ReferenceAnnotation, TextBlock } from "../api/bindings";
-import { annotationLines, inside, MAX_HEIGHT, place, placeSide, placeSwapped } from "./layout";
+import { annotationLines, inside, MAX_HEIGHT, place, placeMenu, placeSide, placeSwapped } from "./layout";
 
 /** The text of the first run of a paragraph value. */
 const firstText = (blocks: TextBlock[]) => { const b = blocks[0]; return b?.type === "Paragraph" && b.runs[0]?.type === "Text" && b.runs[0].text; };
@@ -115,6 +115,29 @@ function annotation(property: string, type: string, text: string, iri = `http://
     },
   };
 }
+
+describe("place of menus", () => {
+  const window = { width: 900, height: 680 };
+
+  it("a_menu_stays_where_it_fits", () => {
+    expect(placeMenu({ left: 100, top: 50, flipLeft: null }, { width: 200, height: 300 }, window)).toEqual({ left: 100, top: 50 });
+  });
+
+  it("a_submenu_flips_to_the_left_of_its_parent_and_moves_up_at_the_edges", () => {
+    // Right of a parent menu whose left edge is at 600, low in the window.
+    expect(placeMenu({ left: 898, top: 650, flipLeft: 600 }, { width: 230, height: 100 }, window)).toEqual({ left: 370, top: 576 });
+  });
+
+  it("a_menu_without_a_parent_shifts_into_the_window_and_never_above_it", () => {
+    expect(placeMenu({ left: 800, top: 10, flipLeft: null }, { width: 200, height: 900 }, window)).toEqual({ left: 696, top: 4 });
+  });
+
+  it("a_menu_never_goes_past_the_left_edge", () => {
+    // Flipped left of a parent near the left edge, and wider than the window.
+    expect(placeMenu({ left: 300, top: 10, flipLeft: 100 }, { width: 700, height: 100 }, window)).toEqual({ left: 4, top: 10 });
+    expect(placeMenu({ left: 10, top: 10, flipLeft: null }, { width: 1000, height: 100 }, window)).toEqual({ left: 4, top: 10 });
+  });
+});
 
 describe("annotations in a popup", () => {
   it("annotations_merged", () => {

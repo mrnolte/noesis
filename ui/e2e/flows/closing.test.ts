@@ -30,7 +30,7 @@ async function twoWindowsWithText(app: App) {
   await leaveFocusMode(b);
   await append(b, " Editor window.");
   await (await byLabel(b, "Tab Actions")).click();
-  await choose(b, "Move to New Window");
+  await choose(b, "tab.moveToNewWindow");
   await switchToShowing(b, "editor", ".cm-content");
   await until(b, async () => (await textOf(await b.$(".cm-content").getElement())).includes(" Editor window."), "text moved along");
   await switchTo(b, "main");
@@ -88,13 +88,13 @@ describe("each window asks", () => {
     const glossary = readFileSync(file(app, "glossary.md"), "utf8");
     // The editor window asks first; „Cancel“ there keeps everything open.
     await switchTo(b, "main");
-    await mainMenu(b, "File", "Exit");
+    await mainMenu(b, "File", "file.exit");
     expect(await question(b, "editor")).toContain("glossary.md");
     await answer(b, "Cancel");
     await nothingClosed(b);
     // Again: „Don't Save“ in the editor window, then the project window asks about its own text.
     await switchTo(b, "main");
-    await mainMenu(b, "File", "Exit");
+    await mainMenu(b, "File", "file.exit");
     await question(b, "editor");
     await answer(b, "Don't Save");
     expect(await question(b, "main")).toContain("safety-rules.md");
@@ -118,7 +118,7 @@ describe("the project window asks", () => {
     const b = app.browser;
     // One question in the project window, naming the editor window's text too; „Cancel“ keeps everything open.
     await switchTo(b, "main");
-    await mainMenu(b, "File", "Exit");
+    await mainMenu(b, "File", "file.exit");
     const asked = await question(b, "main");
     expect(asked).toContain("glossary.md");
     expect(asked).toContain("safety-rules.md");
@@ -126,7 +126,7 @@ describe("the project window asks", () => {
     await nothingClosed(b);
     // „Save All“: the editor window saves its text without asking, then the app ends.
     await switchTo(b, "main");
-    await mainMenu(b, "File", "Exit");
+    await mainMenu(b, "File", "file.exit");
     await question(b, "main");
     await answer(b, "Save All", true);
     await fileHolds(b, file(app, "safety-rules.md"), (text) => text.includes(" Project window."), "the project window's text");

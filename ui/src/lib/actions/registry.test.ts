@@ -8,7 +8,7 @@ import { uiSettings } from "../settings.svelte";
 import type { MenuEntry } from "../shell/menu";
 import { Workspace } from "../shell/workspace.svelte";
 import { ToolLayout } from "../tools/layout.svelte";
-import { type AnyAction, defineAction, keyText, nameOf, normalKey } from "./action";
+import { type AnyAction, defineAction, definedActions, keyText, nameOf, normalKey } from "./action";
 import type { Moving, ProjectWindow } from "./context";
 import { RESERVED, dispatch } from "./keymap";
 import { type LayoutItem, entries } from "./menus";
@@ -19,6 +19,9 @@ import { NOUNS, type MenuTarget } from "../view/menus";
 import { VIEW_KEY_ACTIONS, VIEW_MENUS, targetEntries, viewMenuContext } from "./row";
 import ShortcutsDialog from "./ShortcutsDialog.svelte";
 import { FOCUS_MENU, TAB_MENU, barContext } from "./tab";
+
+/** The actions of the app: those defined before any test defines its own. */
+const APP_DEFINED = [...definedActions()];
 
 beforeEach(() => {
   app.info = { version: "1.2.3", platform: "windows", developer: false };
@@ -163,7 +166,7 @@ describe("main menu", () => {
     expect(item(menu(ws, own, "Edit"), "Undo")).toMatchObject({ disabled: true, title: "Nothing to Undo", shortcut: "Ctrl+Z" });
     expect(item(menu(ws, own, "Edit"), "Redo")).toMatchObject({ disabled: true, shortcut: "Ctrl+Y" });
     expect(item(menu(ws, own, "Edit"), "Find…")).toMatchObject({ disabled: true, title: "No Filterable Tool Window" });
-    expect(item(menu(ws, own, "Edit"), "Show Quick Fixes")).toMatchObject({ disabled: true, title: "No Row in Focus" });
+    expect(item(menu(ws, own, "Edit"), "Show Quick Fixes")).toMatchObject({ disabled: true, title: "Nothing in Focus" });
     expect(item(menu(ws, own, "View"), "Expand All").disabled).toBe(true);
   });
 
@@ -304,13 +307,16 @@ describe("one register for every place", () => {
     }
   });
 
-  it("every_action_is_in_the_register", async () => {
-    // Each action of each area, as its module exports it.
-    const modules = await Promise.all([import("./edit"), import("./file"), import("./help"), import("./problem"), import("./row"), import("./tab"), import("./tree"), import("./view")]);
-    const exported = modules.flatMap((m) => Object.values(m)).flatMap((v) => (Array.isArray(v) ? v : [v]));
-    const actions = exported.filter((v): v is AnyAction => typeof v === "object" && v !== null && "id" in v && "group" in v);
-    const missing = actions.filter((a) => !ALL_ACTIONS.includes(a)).map((a) => a.id);
-    expect(missing).toEqual([]);
+  it("every_action_has_a_place", () => {
+    // Each action the app defines stands in a menu layout, and the layouts name no other: keys and buttons reach only
+    // actions that a menu also reaches.
+    const placeless = APP_DEFINED.filter((a) => !ALL_ACTIONS.includes(a)).map((a) => a.id);
+    expect(placeless).toEqual([]);
+    const undefinedInLayouts = ALL_ACTIONS.filter((a) => !APP_DEFINED.includes(a)).map((a) => a.id);
+    expect(undefinedInLayouts).toEqual([]);
+    // Only the benchmark belongs to the development build alone.
+    const developer = ALL_ACTIONS.filter((a) => a.developer).map((a) => a.id);
+    expect(developer).toEqual(["dev.dataViewBench"]);
   });
 
   it("the_keys_of_rows_leave_other_targets_alone", () => {
