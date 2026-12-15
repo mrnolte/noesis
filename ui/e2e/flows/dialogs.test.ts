@@ -19,7 +19,7 @@ afterAll(async () => {
 test("flow_new_entity", async () => {
   const b = app.browser;
   await switchTo(b, "main");
-  await mainMenu(b, "File", "New", "Entity…");
+  await mainMenu(b, "File", "file.new", "file.newEntity");
   await (await byLabel(b, "Name")).click();
   await type(b, "Flow Test Class");
   await (await dialogButton(b, "Create")).click();
@@ -36,7 +36,7 @@ test("flow_move_and_delete", async () => {
   const row = await viewRow(b, "rdfs:label machine");
   expect(await textOf(row)).toContain("mfg");
   await contextMenu(b, row);
-  await choose(b, "Move Axiom to Ontology…");
+  await choose(b, "axioms.move");
   await (await byText(b, '[role="listbox"][aria-label="Target Ontology"] [role="option"]', "mfg-de")).click();
   await (await dialogButton(b, "Move")).click();
   await until(b, async () => (await textOf(await viewRow(b, "rdfs:label machine"))).includes("mfg-de"), "row moved to mfg-de");
@@ -54,7 +54,7 @@ test("flow_new_and_delete_file", async () => {
   const file = join(app.project as string, "flow-test.ttl");
 
   await (await toolButton(b, "Project", "New…")).click();
-  await choose(b, "Ontology…");
+  await choose(b, "file.newOntology");
   await (await byLabel(b, "Name")).click();
   await type(b, "flow-test");
   await (await dialogButton(b, "Create")).click();
@@ -63,7 +63,7 @@ test("flow_new_and_delete_file", async () => {
 
   const row = await treeRow(b, "Project", "flow-test", "flow-test.ttl");
   await contextMenu(b, row);
-  await choose(b, "Delete…");
+  await choose(b, "tree.delete");
   await (await dialogButton(b, "Delete")).click();
   await until(b, () => !existsSync(file), "file deleted");
 });

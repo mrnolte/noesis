@@ -25,7 +25,8 @@ export type MainContext = AppContext & ShowsContext & { folder: string };
 /** The context of the main menu and the keys of the window of `ws`, with the project window's own part where it is
  *  one. */
 export function windowContext(ws: Workspace, projectWindow: ProjectWindow | null): MainContext {
-  return { ...tabContext(ws, ws.tab(ws.active)), projectWindow, moving: movingOf(ws), folder: "" };
+  const open = projectWindow ? () => void projectWindow.opening.choose() : null;
+  return { ...tabContext(ws, ws.tab(ws.active)), projectWindow, open, moving: movingOf(ws), folder: "" };
 }
 
 /** Runs the action whose key `event` is in the window of `ws` (see `windowContext`); without tabs of its own (`tabs`)

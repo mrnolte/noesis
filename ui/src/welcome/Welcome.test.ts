@@ -1,11 +1,15 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync, tick } from "svelte";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { RecentProject } from "../lib/api/bindings";
 import Welcome from "./Welcome.svelte";
+import { app } from "../lib/actions/platform.svelte";
 import { uiSettings } from "../lib/settings.svelte";
 import { cleanUp, mountTest, uiSettingsOf, until } from "../test/helpers";
 
+beforeEach(() => {
+  app.info = { version: "0.1.0", platform: "windows", developer: false };
+});
 afterEach(() => cleanUp());
 
 function recent(path: string, missing = false): RecentProject {
@@ -20,7 +24,6 @@ function welcome(projects: RecentProject[], answers: Record<string, unknown> = {
     (cmd, args) => {
       calls.push([cmd, args]);
       if (cmd === "recent_projects") return projects;
-      if (cmd === "app_info") return { version: "0.1.0", platform: "windows", developer: false };
       return cmd in answers ? answers[cmd] : null;
     },
     { shouldMockEvents: true },
@@ -86,6 +89,22 @@ describe("welcome window", () => {
     [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Open")?.click();
     await until(() => calls.some(([cmd]) => cmd === "open_from_welcome"));
     expect(calls).toContainEqual(["open_from_welcome", { path: "/data/pizza.owl" }]);
+  });
+
+  it("ctrl_o_or_command_o_opens_by_system", async () => {
+    const press = (init: KeyboardEventInit) => window.dispatchEvent(new KeyboardEvent("keydown", { key: "o", code: "KeyO", cancelable: true, ...init }));
+    const opened = (calls: [string, unknown][]) => calls.filter(([cmd]) => cmd === "choose_project").length;
+    const calls = welcome([]);
+    await tick();
+    press({ ctrlKey: true });
+    await until(() => opened(calls) === 1);
+    // On macOS ⌘O; Ctrl+O is another key there.
+    app.info = { ...app.info, platform: "macos" };
+    press({ ctrlKey: true });
+    press({ metaKey: true });
+    await until(() => opened(calls) === 2);
+    await tick();
+    expect(opened(calls)).toBe(2);
   });
 
   it("failed_opening_says_why", async () => {

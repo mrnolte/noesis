@@ -3,6 +3,7 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
+import { applyFirstFix, quickFixes } from "../actions/edit";
 import type { TransactionDto } from "../api/bindings";
 import { mfgView } from "../fixtures";
 import { clearAnswers } from "../popup/answers";
@@ -188,6 +189,17 @@ describe("keys of the rows", () => {
     window.getSelection()?.addRange(range);
     expect(key(first, { key: "c", code: "KeyC", ctrlKey: true }).defaultPrevented).toBe(false);
     window.getSelection()?.removeAllRanges();
+  });
+
+  it("quick_fix_keys_are_enabled_on_any_item_in_focus", async () => {
+    await mountMfg();
+    // An item that is no row of axioms: the declarations or a section title carry problems too.
+    const other = [...document.querySelectorAll<HTMLElement>(".cell[data-focus]")].find((c) => !c.dataset.focus?.startsWith("r:"));
+    if (!other) throw new Error("no item other than rows");
+    other.focus();
+    flushSync();
+    expect(quickFixes.enabled?.(null)).toBe(true);
+    expect(applyFirstFix.enabled?.(null)).toBe(true);
   });
 
   it("a_key_in_a_field_belongs_to_the_field", async () => {

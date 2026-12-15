@@ -109,6 +109,12 @@ export class ViewState {
     return this.withoutRemoving(out);
   });
 
+  /** The place of each item in `items` by its key; keys are unique in the list. */
+  private readonly itemIndex = $derived(new Map(this.items.map((it, i) => [it.key, i] as const)));
+
+  /** The place of the item `key` in `items`, `-1` if the view does not show it. */
+  readonly indexOf = (key: string | null): number => (key === null ? -1 : (this.itemIndex.get(key) ?? -1));
+
   /**
    * The progress of the task a partial view waits for: its fraction, `null` if it cannot tell or the core has
    * not named the task yet, `undefined` while the view is complete. Of the tasks that name a document of the view, the

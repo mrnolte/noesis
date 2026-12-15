@@ -53,9 +53,17 @@ export interface Action<C> {
 /** Any action, whatever its context. */
 export type AnyAction = Action<never>;
 
+const DEFINED: AnyAction[] = [];
+
 /** An action, typed by its context. */
 export function defineAction<C>(action: Action<C>): Action<C> {
+  DEFINED.push(action as AnyAction);
   return action;
+}
+
+/** Every action defined so far, in the order of definition. */
+export function definedActions(): readonly AnyAction[] {
+  return DEFINED;
 }
 
 /** Whether `action` is there in this build: one of the development build only in one. */

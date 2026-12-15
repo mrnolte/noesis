@@ -3,7 +3,7 @@
 
 import { afterAll, afterEach, beforeAll, test } from "vitest";
 import { type App, startApp } from "../support/app";
-import { byLabel, byText, dismiss, mainMenu, menuItem, switchTo, windowsOf } from "../support/ui";
+import { actionItem, byLabel, byText, choose, dismiss, mainMenu, menuItem, switchTo, windowsOf } from "../support/ui";
 
 let app: App;
 beforeAll(async () => {
@@ -27,15 +27,15 @@ test("flow_open_project", async () => {
   // M: File › Recent Projects lists it.
   await (await byLabel(b, "Main Menu")).click();
   await (await menuItem(b, "File")).click();
-  await (await menuItem(b, "Recent Projects")).click();
-  await menuItem(b, "recent");
+  await choose(b, "file.recent");
+  await actionItem(b, "file.recent", "recent");
 });
 
 // The project window goes and the welcome window shows.
 test("flow_close_project", async () => {
   const b = app.browser;
   await switchTo(b, "main");
-  await mainMenu(b, "File", "Close Project");
+  await mainMenu(b, "File", "file.closeProject");
   await switchTo(b, "welcome", { ms: 20_000 });
   await b.waitUntil(async () => (await windowsOf(b, "main")).length === 0, { timeout: 10_000, timeoutMsg: "the project window stays" });
 });

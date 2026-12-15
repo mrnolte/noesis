@@ -60,7 +60,7 @@ export async function viewRow(browser: Browser, label: string) {
 /** Leaves the focus mode of a single tab, so that the tab bar with its ⋮ menu shows. */
 export async function leaveFocusMode(browser: Browser) {
   if (await browser.$('[aria-label="Focus Mode Actions"]').isExisting()) {
-    await mainMenu(browser, "View", "Focus Mode");
+    await mainMenu(browser, "View", "view.focusMode");
     await until(browser, () => browser.$('[aria-label="Tab Actions"]').isExisting(), "tab bar shows");
   } else {
     await dismiss(browser);

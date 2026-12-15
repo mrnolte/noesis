@@ -3,7 +3,7 @@
 
 import type { Workspace } from "../shell/workspace.svelte";
 import { defineAction } from "./action";
-import type { MoveContext } from "./context";
+import { type MoveContext, NOTHING_IN_FOCUS } from "./context";
 import { lastPlace } from "./place.svelte";
 
 export const undo = defineAction<{ ws: Workspace }>({
@@ -28,8 +28,8 @@ export const redo = defineAction<{ ws: Workspace }>({
   run: (c) => void c.ws.step("redo"),
 });
 
-/** Whether the place in focus has a row whose problems show; else why not. */
-const fixable = () => lastPlace()?.quickFixes?.enabled() ?? "No Row in Focus";
+/** Whether the place in focus has an item whose problems show; else why not. */
+const fixable = () => lastPlace()?.quickFixes?.enabled() ?? NOTHING_IN_FOCUS;
 
 export const quickFixes = defineAction<unknown>({
   id: "edit.quickFixes",

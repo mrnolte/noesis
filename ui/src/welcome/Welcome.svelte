@@ -4,6 +4,7 @@
 -->
 <script lang="ts">
   import { open as openAction } from "../lib/actions/file";
+  import { dispatch } from "../lib/actions/keymap";
   import { actionTip } from "../lib/actions/menus";
   import { app } from "../lib/actions/platform.svelte";
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -18,7 +19,6 @@
   import { firstOpenable, matching } from "../lib/shell/recent";
   import { ago } from "../lib/time";
   import { changeUiSetting, uiSettings } from "../lib/settings.svelte";
-  import { shortcutLetter } from "../lib/shell/keys";
 
   type Page = "projects" | "customize";
 
@@ -27,7 +27,6 @@
   let recent: RecentProject[] = $state([]);
   /** Whether a change of the recent projects was heard: newer than an answer still on its way. */
   let recentHeard = false;
-  let version = $state("");
   const theme: Theme = $derived(uiSettings.current?.theme ?? "System");
   let error = $state("");
   const shown = $derived(matching(recent, query));
@@ -107,10 +106,6 @@
       events.welcomeShownEvent(window).listen(() => void refresh()),
     ];
     void refresh();
-    void commands
-      .appInfo()
-      .then((info) => (version = info.version))
-      .catch(() => {});
     void commands.ready().catch(() => {});
     void screenshots();
     return () => {
@@ -120,12 +115,7 @@
 </script>
 
 <svelte:window
-  onkeydown={(event) => {
-    if ((event.ctrlKey || event.metaKey) && shortcutLetter(event) === "o") {
-      event.preventDefault();
-      void choose();
-    }
-  }}
+  onkeydown={(event) => dispatch(event, "app", () => ({ open: () => void choose() }), [openAction])}
 />
 
 <div class="wwin" role="dialog" aria-label="Welcome">
@@ -138,7 +128,7 @@
     <nav class="wnav" aria-label="Welcome Sections">
       <div class="wapp">
         <Logo size={36} />
-        <span><span class="wname">Noesis</span><span class="wver">{version}</span></span>
+        <span><span class="wname">Noesis</span><span class="wver">{app.info.version}</span></span>
       </div>
       <button type="button" class="wn" class:on={page === "projects"} onclick={() => (page = "projects")}>Projects</button>
       <button type="button" class="wn" class:on={page === "customize"} onclick={() => (page = "customize")}>Customize</button>

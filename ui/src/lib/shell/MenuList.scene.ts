@@ -1,6 +1,6 @@
 // The menu: every kind of entry, in both themes.
 
-import { test } from "vitest";
+import { expect, test } from "vitest";
 import { page } from "vitest/browser";
 import MenuList from "./MenuList.svelte";
 import type { MenuEntry } from "./menu";
@@ -27,3 +27,23 @@ for (const theme of THEMES) {
     });
   });
 }
+
+test("a_submenu_at_the_window_edge_stays_inside_after_a_click", async () => {
+  const items: MenuEntry[] = ["Scroll Each Table", "Wrap to View Width", "Scroll Whole View"].map((label) => ({ kind: "item", label, run: () => {} }));
+  const wide: MenuEntry[] = [{ kind: "submenu", label: "Wide Tables", items }];
+  // The menu in the bottom right corner: its submenu would open right of the window and below it.
+  await mounted(MenuList, { entries: wide, left: window.innerWidth - 240, top: window.innerHeight - 40, label: "Tab Actions", onclose: () => {} }, async () => {
+    await settled();
+    const parent = document.querySelector<HTMLButtonElement>('[aria-label="Tab Actions"] button.mi');
+    if (!parent) throw new Error("no submenu entry");
+    // The pointer comes over the entry, then clicks it.
+    parent.dispatchEvent(new MouseEvent("mouseenter"));
+    await settled();
+    parent.click();
+    await settled();
+    const sub = document.querySelector('[aria-label="Wide Tables"]')?.getBoundingClientRect();
+    if (!sub) throw new Error("no submenu");
+    expect(sub.right).toBeLessThanOrEqual(window.innerWidth);
+    expect(sub.bottom).toBeLessThanOrEqual(window.innerHeight);
+  });
+});

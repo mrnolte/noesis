@@ -150,17 +150,34 @@ export async function menuItem(browser: Browser, label: string) {
   return byText(browser, '[role="menu"] [role="menuitem"], [role="menu"] [role="menuitemradio"]', label);
 }
 
-/** Clicks through a path of open menus, e.g. `["View Mode", "Window"]`. */
-export async function choose(browser: Browser, ...path: string[]) {
-  for (const label of path) {
-    await (await menuItem(browser, label)).click();
+/** The entry of the action `id` in an open menu; for an entry of a list (a quick fix, a tool window, a choice) the one
+ *  with the text `label`. */
+export async function actionItem(browser: Browser, id: string, label?: string) {
+  const selector = `[role="menu"] [data-action=${JSON.stringify(id)}]`;
+  if (label !== undefined) return byText(browser, selector, label);
+  const element = browser.$(selector);
+  await element.waitForDisplayed({ timeout: 30_000, timeoutMsg: `no menu entry of the action ${id}` });
+  return element;
+}
+
+/** Clicks the entries of the actions `ids` through open menus, e.g. `["file.new", "file.newOntology"]`. */
+export async function choose(browser: Browser, ...ids: string[]) {
+  for (const id of ids) {
+    await (await actionItem(browser, id)).click();
   }
 }
 
-/** Opens the main menu and follows `path`, e.g. `["File", "Save All"]`. */
-export async function mainMenu(browser: Browser, ...path: string[]) {
+/** Clicks the entry `label` of the list the action `id` shows in an open menu. */
+export async function chooseIn(browser: Browser, id: string, label: string) {
+  await (await actionItem(browser, id, label)).click();
+}
+
+/** Opens the menu `menu` of the main menu and follows the actions `ids`, e.g. `("File", "file.saveAll")`. The menus of
+ *  the main menu are no actions: they go by their name. */
+export async function mainMenu(browser: Browser, menu: string, ...ids: string[]) {
   await (await byLabel(browser, "Main Menu")).click();
-  await choose(browser, ...path);
+  await (await menuItem(browser, menu)).click();
+  await choose(browser, ...ids);
 }
 
 /** Opens the context menu of `element` with a right click. */

@@ -162,13 +162,13 @@ export class ViewKeys {
       this.act.openMenu(active instanceof HTMLElement && s.list?.element()?.contains(active) ? active : null, null);
       return;
     }
-    const index = items.findIndex((it) => it.key === current.focus);
+    const index = s.indexOf(current.focus);
     if ((event.key === "ArrowDown" || event.key === "ArrowUp") && event.shiftKey && !event.altKey) {
       // Shift+↑/↓ widens the selection over the rows of axioms.
       event.preventDefault();
       if (selection.focus !== current.focus && (selectable(items[index]) || prefixSelectable(items[index]))) selection.only(items[index].key);
       const next = selection.extend(event.key === "ArrowDown" ? 1 : -1, this.keysFor(items[index]));
-      const at = items.findIndex((it) => it.key === next);
+      const at = s.indexOf(next);
       if (at >= 0) void s.focusAt(at);
       return;
     }

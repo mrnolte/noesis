@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { type App, startApp } from "../support/app";
 import { leaveFocusMode, openEntity, openFromProject, tabTitles, toolButton } from "../support/project";
-import { byLabel, byText, choose, contextMenu, drag, Key, mainMenu, shortcut, switchTo, switchToShowing, textOf, type, until, windowsOf } from "../support/ui";
+import { byLabel, byText, choose, chooseIn, contextMenu, drag, Key, mainMenu, shortcut, switchTo, switchToShowing, textOf, type, until, windowsOf } from "../support/ui";
 
 let app: App;
 beforeAll(async () => {
@@ -26,7 +26,7 @@ test("flow_tabs", async () => {
 
   // ⋮: Split Right makes a second group.
   await (await byLabel(b, "Tab Actions")).click();
-  await choose(b, "Split Right");
+  await choose(b, "tab.splitRight");
   await until(b, async () => (await b.$$(TABLIST).length) === 2, "two groups");
 
   // Z: the tab dragged back onto the first group's tab bar joins it.
@@ -40,10 +40,10 @@ test("flow_tabs", async () => {
   await until(b, async () => (await tabTitles(b)).length === 1, "one tab after Ctrl+F4");
   await leaveFocusMode(b);
   await contextMenu(b, await b.$('[role="tab"]'));
-  await choose(b, "Close Tab");
+  await choose(b, "tab.close");
   await until(b, async () => (await tabTitles(b)).length === 0, "no tab after Close");
   // M: the closed tab comes back.
-  await mainMenu(b, "Window", "Reopen Closed Tab");
+  await mainMenu(b, "Window", "tab.reopenClosed");
   await until(b, async () => (await tabTitles(b)).length === 1, "reopened");
 });
 
@@ -62,7 +62,7 @@ test("a_remote_drop_reports_conflicting_text_and_preserves_both_drafts", async (
   await openFromProject(b, "glossary.md");
   await leaveFocusMode(b);
   await (await byLabel(b, "Tab Actions")).click();
-  await choose(b, "Move to New Window");
+  await choose(b, "tab.moveToNewWindow");
   await switchToShowing(b, "editor", ".cm-content");
   await draft(" Destination draft.");
   const destination = await b.execute(() => {
@@ -118,15 +118,15 @@ test("flow_tool_windows", async () => {
   // M: View › Language shows the Language tool window, which is hidden by default; ⋮ › Hide hides it again.
   const language = 'section[aria-label="Language"]';
   expect(await b.$(language).isDisplayed().catch(() => false)).toBe(false);
-  await mainMenu(b, "View", "Language");
+  await mainMenu(b, "View", "view.tool.language");
   await until(b, () => b.$(language).isDisplayed().catch(() => false), "View › Language shows it");
   await (await toolButton(b, "Language", "Language Options")).click();
-  await choose(b, "Hide");
+  await choose(b, "tool.hide");
   await until(b, async () => !(await b.$(language).isDisplayed().catch(() => false)), "⋮ › Hide hides it");
 
   // ⋮: View Mode „Window“ opens the tool window in a window of its own.
   await (await toolButton(b, "Project", "Project Options")).click();
-  await choose(b, "Window");
+  await chooseIn(b, "tool.viewMode", "Window");
   await switchTo(b, "tool");
   await byText(b, '[role="tree"][aria-label="Project"] [role="treeitem"]', "ontologies");
   await switchTo(b, "main");

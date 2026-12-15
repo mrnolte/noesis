@@ -1,4 +1,4 @@
-// Context-popup placement and annotation grouping.
+// Placement of context popups and menus, and annotation grouping.
 
 import type { LiteralText, ReferenceAnnotation } from "../api/bindings";
 
@@ -65,6 +65,24 @@ export function place(rect: Box, area: Box, width: number, height: number, limit
   const w = Math.min(Math.max(width, minWidth), maxWidth);
   const left = Math.max(area.left, Math.min(limits.end ? rect.right - w : rect.left, area.right - w));
   return { left, top, maxHeight, maxWidth, minWidth };
+}
+
+/** The distance of a menu to the edge of the window. */
+const MENU_MARGIN = 4;
+
+/** A menu of `size` asked for at `at` in a window of `window`: there while it fits; past the right edge a submenu
+ *  goes left of its parent (`flipLeft`, the parent's left edge), another menu moves left; past the bottom it moves
+ *  up. Never past the left or top edge: a menu bigger than the window shows its start. */
+export function placeMenu(
+  at: { left: number; top: number; flipLeft: number | null },
+  size: { width: number; height: number },
+  window: { width: number; height: number },
+): { left: number; top: number } {
+  const right = window.width - MENU_MARGIN;
+  const bottom = window.height - MENU_MARGIN;
+  const left = at.left + size.width > right ? Math.max(MENU_MARGIN, (at.flipLeft ?? right) - size.width) : at.left;
+  const top = at.top + size.height > bottom ? Math.max(MENU_MARGIN, bottom - size.height) : at.top;
+  return { left, top };
 }
 
 /** A popup that shows a target clicked in it: at the place of the one before and exactly as big. Bigger content
