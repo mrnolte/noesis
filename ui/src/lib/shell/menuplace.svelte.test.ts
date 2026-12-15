@@ -17,9 +17,9 @@ beforeEach(() => {
   });
   resize(1000, 800);
 });
-afterEach(() => {
+afterEach(async () => {
+  await cleanUp();
   vi.restoreAllMocks();
-  cleanUp();
 });
 
 function resize(width: number, height: number) {
