@@ -137,6 +137,29 @@ describe("saving", () => {
     return queue;
   }
 
+  it("save_all_rechecks_drafts_after_the_last_text_write", async () => {
+    const w = opened();
+    let finish!: (hash: string) => void;
+    const writing = new Promise<string>((resolve) => { finish = resolve; });
+    let documentsSaved = false;
+    mockIPC((cmd) => {
+      if (cmd === "write_file") return writing;
+      if (cmd !== "save_all") return null;
+      documentsSaved = true;
+      return report([], [1]);
+    });
+    w.texts.seed("a", { text: "one", saved: "zero", hash: "h0" });
+    const saving = w.saving.saveAll();
+    await until(() => documentsSaved);
+    await tick();
+    const input = new InputQueue(1, 1, 4, async () => { throw new Error("unexpected input"); }, () => false);
+    input.setDrafts(1);
+    w.inputs.add(input);
+    finish("h1");
+    expect(await saving).toBe(false);
+    expect(w.notice?.text).toBe("Input Not Taken Is Not Saved: a.ttl");
+  });
+
   it("save_all_reports_a_new_draft_created_while_writing", async () => {
     const w = opened();
     mockIPC((cmd) => {

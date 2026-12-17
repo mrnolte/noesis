@@ -4,7 +4,7 @@
 import { commands, type UnsavedText } from "../api/bindings";
 import { call, CoreError } from "../api/core";
 import { isAbsolute, parentOf } from "../paths";
-import { Requests } from "../async/requests";
+import { Requests, type Ticket } from "../async/requests";
 import { uiSettings } from "../settings.svelte";
 
 /** What the status bar says when a file does not open as text, by the core's error code. */
@@ -26,6 +26,13 @@ class TextBuffer {
   /** Identity of the latest local edit, including edits while already dirty. */
   inputMark: object = {};
   readonly reads = new Requests();
+  /** A newer disk read inherits the user's decision for this local edit only. */
+  reloadMark: object | null = null;
+
+  cancelReads() {
+    this.reads.drop();
+    this.reloadMark = null;
+  }
   /** The text of the file as last read or written. */
   saved = $state("");
   /** The hash of the file as last read or written; `null` if the file is gone. */
@@ -112,7 +119,7 @@ export class TextBuffers {
   /** A text that came with a tab from another window, with its unsaved changes. */
   seed(path: string, unsaved: UnsavedText) {
     const buffer = this.buffers[path] ?? new TextBuffer(path);
-    buffer.reads.drop();
+    buffer.cancelReads();
     buffer.text = unsaved.text;
     buffer.inputMark = {};
     buffer.saved = unsaved.saved;
@@ -209,11 +216,11 @@ export class TextBuffers {
       return false;
     }
     const text = buffer.text;
-    buffer.reads.drop();
+    buffer.cancelReads();
     try {
       // A file gone meanwhile is written anew.
       const hash = await call(commands.writeFile(path, text, overwrite ? null : buffer.hash));
-      buffer.reads.drop();
+      buffer.cancelReads();
       buffer.saved = text;
       buffer.hash = hash;
       buffer.external = false;
@@ -247,15 +254,28 @@ export class TextBuffers {
   async reload(path: string) {
     const buffer = this.buffers[path];
     if (!buffer) return;
-    const mark = buffer.inputMark;
-    const ticket = buffer.reads.next();
+    buffer.reloadMark = buffer.inputMark;
+    await this.readDisk(buffer, buffer.reads.next());
+  }
+
+  private async readDisk(buffer: TextBuffer, ticket: Ticket) {
+    const path = buffer.path;
     const current = () => this.get(path) === buffer && ticket.current;
+    if (!current()) return;
     try {
       const file = await call(commands.readFile(path));
       if (!current()) return;
-      if (mark !== buffer.inputMark || buffer.writing) {
-        this.host.askConflict(path);
-        return;
+      if (buffer.reloadMark !== null) {
+        if (buffer.reloadMark !== buffer.inputMark || buffer.writing) {
+          this.host.askConflict(path);
+          return;
+        }
+      } else {
+        if (file.hash === buffer.hash) return;
+        if (buffer.dirty) {
+          buffer.external = true;
+          return;
+        }
       }
       buffer.text = file.text;
       buffer.saved = file.text;
@@ -263,7 +283,14 @@ export class TextBuffers {
       buffer.external = false;
       this.host.changed();
     } catch (err) {
-      if (current()) this.host.report(err);
+      if (!current()) return;
+      if (buffer.reloadMark !== null) this.host.report(err);
+      else if (err instanceof CoreError && err.error.code === "NotFound") {
+        buffer.hash = null;
+        buffer.external = false;
+      }
+    } finally {
+      if (current()) buffer.reloadMark = null;
     }
   }
 
@@ -277,28 +304,7 @@ export class TextBuffers {
     });
     // Order reads by the event, even when a preceding file takes longer to read.
     const reads = affected.map((buffer) => ({ buffer, ticket: buffer.reads.next() }));
-    for (const { buffer, ticket } of reads) {
-      const current = () => ticket.current && this.get(buffer.path) === buffer;
-      if (!current()) continue;
-      try {
-        const file = await call(commands.readFile(buffer.path));
-        if (!current() || file.hash === buffer.hash) continue;
-        if (buffer.dirty) {
-          buffer.external = true;
-        } else {
-          buffer.text = file.text;
-          buffer.saved = file.text;
-          buffer.hash = file.hash;
-          buffer.external = false;
-        }
-      } catch (err) {
-        if (current() && err instanceof CoreError && err.error.code === "NotFound") {
-          // Saving writes it anew, without asking.
-          buffer.hash = null;
-          buffer.external = false;
-        }
-      }
-    }
+    for (const { buffer, ticket } of reads) await this.readDisk(buffer, ticket);
   }
 
   /** Forgets the text of `path`: its last tab closed. */

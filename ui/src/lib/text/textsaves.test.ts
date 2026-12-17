@@ -106,6 +106,20 @@ describe("saving text files", () => {
     }
   });
 
+  it("a_watcher_refresh_preserves_the_pending_reload_decision", async () => {
+    const first = deferred<{ path: string; text: string; hash: string }>();
+    let reads = 0;
+    mockIPC(() => ++reads === 1 ? first.promise : { path: "a", text: "latest", hash: "h2" });
+    const texts = new TextBuffers(host());
+    texts.seed("a", { text: "mine", saved: "zero", hash: "h0" });
+    const loading = texts.reload("a");
+    await texts.filesChanged([""]);
+    first.resolve({ path: "a", text: "older", hash: "h1" });
+    await loading;
+    expect(texts.get("a")?.text).toBe("latest");
+    expect(texts.unsaved()).toEqual([]);
+  });
+
   it("reload_preserves_input_typed_while_reading", async () => {
     const read = deferred<{ path: string; text: string; hash: string }>();
     mockIPC(() => read.promise);

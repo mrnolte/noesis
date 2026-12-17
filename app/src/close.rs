@@ -958,6 +958,23 @@ mod tests {
     }
 
     #[test]
+    fn project_pages_stay_held_until_the_command_finishes() {
+        let closing = Closing::default();
+        let id = settle_attempt(&closing, Purpose::Project("main".into()), &["main"]);
+        let (page, released) = mpsc::channel();
+        closing.lock().attempt.as_mut().unwrap().pages.push(page);
+        decided(closing.settled("main", id));
+        let Next::Ended(outcome) = closing.decide(id, vec![], Held::default()) else {
+            panic!("expected agreement");
+        };
+        closing.lock().projects.insert("main".into(), outcome.pages);
+        let held = closing.take_pages("main").unwrap();
+        assert_eq!(released.try_recv(), Err(mpsc::TryRecvError::Empty));
+        drop(held);
+        assert_eq!(released.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    }
+
+    #[test]
     fn close_settles_windows_before_deciding() {
         let closing = Closing::default();
         let purpose = Purpose::Window("main".to_owned());
