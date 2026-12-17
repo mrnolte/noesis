@@ -31,6 +31,8 @@
   });
 
   const blocked = $derived(preview === null || preview.checks.some((c) => c.blocker));
+  /** Neither undo nor the trash brings them back. */
+  const forGood = $derived(preview !== null && !preview.undoable && !preview.trash);
   const title = $derived(paths.length === 1 ? `Delete ${fileName(paths[0])}` : `Delete ${paths.length} Files`);
 
   async function run() {
@@ -72,16 +74,22 @@
         </div>
       {/each}
       {#each preview.checks as check, i (i)}<div class="chk" class:block={check.blocker}>{check.message}</div>{/each}
-      <!-- Undo storage depends on native trash support. -->
-      <div class="muted">
-        {#if preview.trash}Moves {paths.length === 1 ? "it" : "them"} to the trash; Edit ▸ Undo brings {paths.length === 1 ? "it" : "them"} back.{:else}Kept
-          in memory until Noesis closes; Edit ▸ Undo brings {paths.length === 1 ? "it" : "them"} back.{/if}
-      </div>
+      {@const them = paths.length === 1 ? "it" : "them"}
+      {#if !preview.undoable}
+        <div class="muted">
+          Undo is turned off: Edit ▸ Undo cannot bring {them} back.{#if forGood} {paths.length === 1 ? "It is" : "They are"}
+            deleted for good.{:else} {paths.length === 1 ? "It goes" : "They go"} to the trash.{/if}
+        </div>
+      {:else if preview.trash}
+        <div class="muted">Moves {them} to the trash; Edit ▸ Undo brings {them} back.</div>
+      {:else}
+        <div class="muted">Kept in memory until Noesis closes; Edit ▸ Undo brings {them} back.</div>
+      {/if}
     {/if}
   </div>
   {#snippet footer()}
     <button type="button" class="btn" onclick={onclose}>Cancel</button>
-    <button type="button" class="btn pri" disabled={blocked || action.busy} onclick={() => void run()}>Delete</button>
+    <button type="button" class="btn pri" disabled={blocked || action.busy} onclick={() => void run()}>{forGood ? "Delete for Good" : "Delete"}</button>
   {/snippet}
 </Dialog>
 

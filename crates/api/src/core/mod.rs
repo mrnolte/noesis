@@ -275,8 +275,10 @@ pub(crate) struct Session {
     language_details: Arc<crate::language_details::DetailsCache>,
     /// The keyed components of documents, for finding saved axioms.
     keys: KeyCache,
-    /// The steps on files of the undo and redo stacks, by token, and the last token.
-    file_steps: Mutex<(u64, HashMap<u64, crate::fileops::FileStep>)>,
+    /// The steps on files of the undo and redo stacks, by token; freed when the writer drops their entries.
+    file_steps: Mutex<HashMap<u64, crate::fileops::FileStep>>,
+    /// Held while undo or redo moves through the history, or a step on files is made: one at a time.
+    history: Mutex<()>,
     /// The settings entries that followed moved files, by token, until taken back, and the last token.
     followed: Mutex<(u64, HashMap<u64, crate::fileops::FileStep>)>,
 }
@@ -288,6 +290,17 @@ impl std::fmt::Debug for Session {
 }
 
 impl Session {
+    /// Lets go of the steps on files `tokens`, whose entries the writer dropped.
+    pub(crate) fn forget_file_steps(&self, tokens: &[u64]) {
+        let mut steps = self
+            .file_steps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        for token in tokens {
+            steps.remove(token);
+        }
+    }
+
     /// A session whose settings are `settings`.
     pub(crate) fn with_settings(settings: settings::Settings) -> Session {
         Session {
@@ -379,6 +392,20 @@ enum Request {
     RecordExternal {
         label: String,
         token: u64,
+        undoable: bool,
+        reply: Sender<()>,
+    },
+    /// Reserves the external step on top of a stack: its token and label.
+    ReserveExternal {
+        side: commands::Side,
+        reply: Sender<Option<(u64, String)>>,
+    },
+    /// Ends the reservation of an external step; `done` if the core did its work.
+    FinishExternal {
+        side: commands::Side,
+        token: u64,
+        label: String,
+        done: bool,
         reply: Sender<()>,
     },
     /// Applies files changed on disk: `build` makes the change on the writer's latest snapshot.

@@ -157,6 +157,8 @@ pub struct DeleteFilesPreview {
     pub checks: Vec<Check>,
     /// Whether the files go to the trash; else they are kept in memory for undo.
     pub trash: bool,
+    /// Whether Edit ▸ Undo can bring them back: off with an undo depth of 0, which the trash does not change.
+    pub undoable: bool,
 }
 
 /// What a path holds.
@@ -339,11 +341,13 @@ impl FileStep {
     /// kept as the other side (in `trash` if there is one); a path to hold something must be empty, else
     /// nothing changes ([`ApiError::Conflict`]). All paths or none: a path that fails leaves nothing behind, the
     /// paths before it are put back, with the folders made for them; what cannot be put back is reported
-    /// ([`ApiError::RollbackFailed`]). Returns the paths to reload.
+    /// ([`ApiError::RollbackFailed`]). Without `keep` (undo is off) nothing taken is kept: it goes to the trash or
+    /// for good. Returns the paths to reload.
     pub(crate) fn apply(
         &mut self,
         undo: bool,
         trash: Option<&dyn Trash>,
+        keep: bool,
     ) -> Result<Vec<Utf8PathBuf>, ApiError> {
         for change in &self.changes {
             let want = if undo { &change.before } else { &change.after };
@@ -363,7 +367,7 @@ impl FileStep {
         }
         let mut made: Vec<Vec<Utf8PathBuf>> = Vec::with_capacity(self.changes.len());
         for at in 0..self.changes.len() {
-            match put(&mut self.changes[at], undo, trash) {
+            match put(&mut self.changes[at], undo, trash, keep) {
                 Ok(parents) => made.push(parents),
                 Err(err) => {
                     let mut left = Vec::new();
@@ -374,7 +378,7 @@ impl FileStep {
                         let back_out = if made_here.is_some() {
                             remove(&change.path).map(|()| Vec::new())
                         } else {
-                            put(change, !undo, trash)
+                            put(change, !undo, trash, keep)
                         };
                         match back_out {
                             Ok(_) => left.extend(remove_parents(&made[back])),
@@ -405,6 +409,7 @@ fn put(
     change: &mut Change,
     undo: bool,
     trash: Option<&dyn Trash>,
+    keep: bool,
 ) -> Result<Vec<Utf8PathBuf>, ApiError> {
     let Change {
         path,
@@ -444,7 +449,7 @@ fn put(
             }
         }
         None => {
-            if let Some(now) = take(path, trash)? {
+            if let Some(now) = take(path, trash, keep)? {
                 *other = Some(now);
             }
             Ok(Vec::new())
@@ -453,8 +458,8 @@ fn put(
 }
 
 /// Empties `path` and returns what it held: in `trash` unless it is an empty file or folder or the trash refuses,
-/// else in memory up to [`KEEP_LIMIT`]. `None` if nothing was there.
-fn take(path: &Utf8Path, trash: Option<&dyn Trash>) -> Result<Option<Node>, ApiError> {
+/// else in memory up to [`KEEP_LIMIT`]; without `keep` not at all. `None` if nothing was there or nothing is kept.
+fn take(path: &Utf8Path, trash: Option<&dyn Trash>, keep: bool) -> Result<Option<Node>, ApiError> {
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -468,14 +473,26 @@ fn take(path: &Utf8Path, trash: Option<&dyn Trash>) -> Result<Option<Node>, ApiE
     if !empty && let Some(trash) = trash {
         match trash.trash(path) {
             Ok(item) => return Ok(Some(Node::Trashed(item))),
-            Err(err) => tracing::warn!(%path, %err, "the trash refused; kept in memory"),
+            Err(err) => tracing::warn!(%path, %err, "the trash refused"),
         }
+    }
+    if !keep {
+        remove(path)?;
+        return Ok(None);
+    }
+    let too_large = || {
+        ApiError::Invalid(match trash {
+            Some(_) => format!("{path}: the trash refused, and it is too large to keep for undo"),
+            None => format!("{path} is too large to keep for undo"),
+        })
+    };
+    // Measured before it is read: what is too large to keep is never held.
+    if size_below(path) > KEEP_LIMIT {
+        return Err(too_large());
     }
     let now = capture(path)?;
     if now.as_ref().map_or(0, Node::size) > KEEP_LIMIT {
-        return Err(ApiError::Invalid(format!(
-            "{path}: the trash refused, and it is too large to keep for undo"
-        )));
+        return Err(too_large());
     }
     remove(path)?;
     Ok(now)
@@ -748,6 +765,15 @@ fn files_below(path: &Utf8Path) -> Vec<Utf8PathBuf> {
     out
 }
 
+/// The bytes of the files below `path` (itself if a file).
+fn size_below(path: &Utf8Path) -> u64 {
+    files_below(path)
+        .iter()
+        .filter_map(|f| fs::metadata(f).ok())
+        .map(|m| m.len())
+        .sum()
+}
+
 /// What deleting the one file `file` would mean, given the files `gone` that go with it.
 fn notes_of(
     state: &ProjectState,
@@ -860,6 +886,7 @@ pub(crate) fn preview_delete_files(
     snapshot: &Snapshot,
     paths: &[String],
     trash: bool,
+    undoable: bool,
 ) -> DeleteFilesPreview {
     let (targets, mut checks) = delete_targets(state, paths);
     let gone: BTreeSet<Utf8PathBuf> = targets.iter().flat_map(|(_, p)| files_below(p)).collect();
@@ -889,11 +916,7 @@ pub(crate) fn preview_delete_files(
         if notes.is_empty() {
             notes.push("No other file depends on it.".to_owned());
         }
-        size += files_below(path)
-            .iter()
-            .filter_map(|f| fs::metadata(f).ok())
-            .map(|m| m.len())
-            .sum::<u64>();
+        size += size_below(path);
         let kind = if folder {
             FileEntryKind::Folder
         } else if state.documents.iter().any(|d| &d.path == path) {
@@ -920,6 +943,7 @@ pub(crate) fn preview_delete_files(
         files: files_out,
         checks,
         trash,
+        undoable,
     }
 }
 
@@ -930,7 +954,7 @@ pub(crate) fn plan_delete_files(
     paths: &[String],
     trash: bool,
 ) -> Result<FileStep, ApiError> {
-    let preview = preview_delete_files(state, snapshot, paths, trash);
+    let preview = preview_delete_files(state, snapshot, paths, trash, true);
     if let Some(blocker) = preview.checks.iter().find(|c| c.blocker) {
         return Err(ApiError::Invalid(blocker.message.clone()));
     }
@@ -1009,7 +1033,8 @@ mod tests {
                 )])),
             }],
         };
-        step.apply(false, None).unwrap_or_else(|e| panic!("{e}"));
+        step.apply(false, None, true)
+            .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(entries(&root), vec![name]);
     }
 
@@ -1035,7 +1060,7 @@ mod tests {
                 },
             ],
         };
-        assert!(step.apply(false, None).is_err());
+        assert!(step.apply(false, None, true).is_err());
         assert_eq!(entries(&root), Vec::<String>::new());
     }
 }

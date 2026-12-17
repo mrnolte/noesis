@@ -159,29 +159,32 @@ impl Core {
     }
 
     /// Undoes (`undo`) or redoes the step on files `token`; returns the paths to reload.
-    pub(super) fn file_step(&self, token: u64, undo: bool) -> Result<Vec<Utf8PathBuf>, ApiError> {
-        let session = Arc::clone(&self.project()?.session);
-        let gone = || ApiError::Invalid("The step on files is gone".to_owned());
-        let paths: Vec<Utf8PathBuf> = {
-            let steps = session
-                .file_steps
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            let step = steps.1.get(&token).ok_or_else(gone)?;
-            step.changes.iter().map(|c| c.path.clone()).collect()
-        };
-        // Before the steps: a slow write of one of the paths keeps no other step waiting.
-        let _turn = self
-            .inner
-            .turns
-            .take(paths.iter().map(Utf8PathBuf::as_path));
-        let mut steps = session
+    pub(super) fn file_step(
+        &self,
+        session: &Session,
+        token: u64,
+        undo: bool,
+    ) -> Result<Vec<Utf8PathBuf>, ApiError> {
+        // Out of the map while it works: the files take as long as they take, and the writer frees steps meanwhile.
+        let mut step = session
             .file_steps
             .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let step = steps.1.get_mut(&token).ok_or_else(gone)?;
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&token)
+            .ok_or_else(|| ApiError::Invalid("The step on files is gone".to_owned()))?;
+        let turn = self
+            .inner
+            .turns
+            .take(step.changes.iter().map(|c| c.path.as_path()));
         let trash = self.trash();
-        step.apply(undo, trash.as_deref())
+        let done = step.apply(undo, trash.as_deref(), true);
+        drop(turn);
+        session
+            .file_steps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(token, step);
+        done
     }
 
     /// Reloads `paths` after a step on files and tells the file tree.
@@ -230,30 +233,40 @@ impl Core {
         mut step: crate::fileops::FileStep,
     ) -> Result<String, ApiError> {
         let session = Arc::clone(&self.project()?.session);
+        let _one = session
+            .history
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let trash = self.trash();
         let turn = self
             .inner
             .turns
             .take(step.changes.iter().map(|c| c.path.as_path()));
-        let paths = step.apply(false, trash.as_deref())?;
+        // With undo off, the step is dropped once recorded: nothing it takes is kept.
+        let keep = self.request(|reply| Request::UndoState { reply })?.0.depth > 0;
+        let paths = step.apply(false, trash.as_deref(), keep)?;
         drop(turn);
         let label = step.label.clone();
-        let token = {
-            let mut steps = session
-                .file_steps
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            let token = steps.0;
-            steps.0 += 1;
-            steps.1.insert(token, step);
-            token
-        };
-        self.request(|reply| Request::RecordExternal {
+        // Unique beyond the session: a token the writer drops late never names a step of the next project.
+        let token = NEXT_FILE_STEP.fetch_add(1, Ordering::Relaxed);
+        session
+            .file_steps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(token, step);
+        let recorded = self.request(|reply| Request::RecordExternal {
             label: label.clone(),
             token,
+            undoable: keep,
             reply,
-        })?;
-        self.after_files(&paths)?;
+        });
+        if recorded.is_err() {
+            session.forget_file_steps(&[token]);
+        }
+        // The step is done on disk: the project follows it either way.
+        let reloaded = self.after_files(&paths);
+        recorded?;
+        reloaded?;
         Ok(label)
     }
 
@@ -315,7 +328,21 @@ impl Core {
             &self.inner.snapshots.latest(),
             paths,
             self.trash().is_some(),
+            self.request(|reply| Request::UndoState { reply })?.0.depth > 0,
         ))
+    }
+
+    /// How many steps on files the session keeps for undo and redo, for tests: as many as the stacks hold.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn kept_file_steps(&self) -> Result<usize, ApiError> {
+        // After a round trip the writer has handed over what it dropped before.
+        self.request(|reply| Request::UndoState { reply })?;
+        let session = Arc::clone(&self.project()?.session);
+        let steps = session
+            .file_steps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        Ok(steps.len())
     }
 
     /// Deletes `paths` as one undo step: they go to the trash, their documents leave the
@@ -370,6 +397,9 @@ impl Core {
         })
     }
 }
+
+/// The source of the tokens of steps on files.
+static NEXT_FILE_STEP: AtomicU64 = AtomicU64::new(1);
 
 /// Fetching a web import anew into the cache: the file of its cache entry.
 struct Refreshing {

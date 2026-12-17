@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 
 use camino::Utf8PathBuf;
 use commands::{
-    Applied, COALESCE_PAUSE, Coalesce, Command, DEFAULT_UNDO_DEPTH, Transaction, UndoState, Writer,
+    Applied, COALESCE_PAUSE, Coalesce, Command, DEFAULT_UNDO_DEPTH, Side, Transaction, UndoState,
+    Writer,
 };
 use model::{AxiomId, DocId, Editable, Revision};
 use proptest::prelude::*;
@@ -384,7 +385,13 @@ fn undo_after_rebased_task_change() {
 fn nothing_to_undo_returns_none() {
     let (mut writer, _, _, _) = writer();
     let revision = writer.revision();
-    assert_eq!(writer.undo_state(), UndoState::default());
+    assert_eq!(
+        writer.undo_state(),
+        UndoState {
+            depth: DEFAULT_UNDO_DEPTH,
+            ..UndoState::default()
+        }
+    );
     assert_nothing_to_undo(&mut writer);
     assert_nothing_to_redo(&mut writer);
     assert_eq!(writer.revision(), revision);
@@ -412,6 +419,7 @@ fn label_survives_undo_and_redo() {
             redo: None,
             undo_len: 1,
             redo_len: 0,
+            depth: DEFAULT_UNDO_DEPTH,
             undo_external: None,
             redo_external: None,
         }
@@ -424,6 +432,7 @@ fn label_survives_undo_and_redo() {
             redo: Some(label.to_owned()),
             undo_len: 0,
             redo_len: 1,
+            depth: DEFAULT_UNDO_DEPTH,
             undo_external: None,
             redo_external: None,
         }
@@ -568,6 +577,7 @@ fn inputs_within_pause_merge() {
             redo: None,
             undo_len: 1,
             redo_len: 0,
+            depth: DEFAULT_UNDO_DEPTH,
             undo_external: None,
             redo_external: None,
         }
@@ -970,24 +980,112 @@ proptest! {
 
 #[test]
 fn external_step_keeps_order() {
-    // An external step sits between transactions; undo and redo move it and say so.
+    // An external step sits between transactions; undo and redo leave it to its caller, who reserves it, does its work
+    // and ends the reservation.
     let (mut writer, doc, _, _) = writer();
     add(&mut writer, doc, "First");
-    writer.record_external("Delete x.ttl".to_owned(), 7);
+    writer.record_external("Delete x.ttl".to_owned(), 7, true);
     add(&mut writer, doc, "Second");
-    assert_eq!(writer.undo_state().undo_external, None);
+    assert_eq!(writer.reserve_external(Side::Undo), None);
     assert_eq!(undo(&mut writer).inverse.label, "Add Second");
     assert_eq!(writer.undo_state().undo_external, Some(7));
-    assert_eq!(writer.undo_state().undo.as_deref(), Some("Delete x.ttl"));
     let revision = writer.snapshot().revision();
-    let step = undo(&mut writer);
-    assert_eq!(step.external, Some(7));
-    assert_eq!(step.revision, revision, "the model did not change");
+    assert!(
+        writer.undo().unwrap_or_else(|e| panic!("{e}")).is_none(),
+        "its work is the caller's"
+    );
+    let reserved = writer.reserve_external(Side::Undo);
+    assert_eq!(reserved, Some((7, "Delete x.ttl".to_owned())));
+    assert_eq!(
+        writer.reserve_external(Side::Undo),
+        None,
+        "reserved already"
+    );
+    writer.finish_external(Side::Undo, 7, "Delete x.ttl", true);
+    assert_eq!(
+        writer.snapshot().revision(),
+        revision,
+        "the model did not change"
+    );
     assert_eq!(writer.undo_state().redo_external, Some(7));
     assert_eq!(undo(&mut writer).inverse.label, "Add First");
     assert_eq!(redo(&mut writer).inverse.label, "Add First");
-    assert_eq!(redo(&mut writer).external, Some(7));
+    assert_eq!(writer.reserve_external(Side::Redo).map(|(t, _)| t), Some(7));
+    writer.finish_external(Side::Redo, 7, "Delete x.ttl", true);
+    assert_eq!(writer.undo_state().undo_external, Some(7));
     // Forgetting the document keeps the external step.
     writer.forget_undo(&BTreeSet::from([doc]));
     assert_eq!(writer.undo_state().undo_external, Some(7));
+    assert!(writer.take_dropped_external().is_empty());
+}
+
+#[test]
+fn a_reserved_external_step_is_placed_by_its_end() {
+    let (mut writer, doc, _, _) = writer();
+    writer.record_external("Delete a".to_owned(), 1, true);
+    // Undone while a new step came: it goes, for that step came after its work.
+    writer.reserve_external(Side::Undo);
+    add(&mut writer, doc, "New");
+    writer.finish_external(Side::Undo, 1, "Delete a", true);
+    assert_eq!(writer.undo_state().undo_len, 1);
+    assert_eq!(writer.undo_state().redo_len, 0);
+    assert_eq!(writer.take_dropped_external(), vec![1]);
+    // Redone while a new step cleared the redo stack: kept as a step that can be undone, not dropped meanwhile.
+    writer.record_external("Delete b".to_owned(), 2, true);
+    writer.reserve_external(Side::Undo);
+    writer.finish_external(Side::Undo, 2, "Delete b", true);
+    writer.reserve_external(Side::Redo);
+    add(&mut writer, doc, "Newer");
+    assert!(writer.take_dropped_external().is_empty());
+    writer.finish_external(Side::Redo, 2, "Delete b", true);
+    assert_eq!(writer.undo_state().undo_external, Some(2));
+    assert!(writer.take_dropped_external().is_empty());
+    // Failed: it stays; failed after it was dropped: it goes then.
+    writer.reserve_external(Side::Undo);
+    writer.finish_external(Side::Undo, 2, "Delete b", false);
+    assert_eq!(writer.undo_state().undo_external, Some(2));
+    writer.reserve_external(Side::Undo);
+    writer.set_undo_depth(0);
+    assert!(writer.take_dropped_external().is_empty());
+    writer.finish_external(Side::Undo, 2, "Delete b", false);
+    assert_eq!(writer.take_dropped_external(), vec![2]);
+}
+
+#[test]
+fn dropped_external_steps_are_reported() {
+    let (mut writer, doc, _, _) = writer();
+    writer.set_undo_depth(1);
+    writer.record_external("Delete a".to_owned(), 1, true);
+    writer.record_external("Delete b".to_owned(), 2, true);
+    assert_eq!(writer.take_dropped_external(), vec![1], "trimmed");
+    writer.reserve_external(Side::Undo);
+    writer.finish_external(Side::Undo, 2, "Delete b", true);
+    add(&mut writer, doc, "New");
+    assert_eq!(writer.take_dropped_external(), vec![2], "redo cleared");
+    writer.set_undo_depth(0);
+    writer.record_external("Delete c".to_owned(), 3, true);
+    assert_eq!(writer.take_dropped_external(), vec![3], "undo off");
+    // Undo turned on after the step kept nothing: it is not recorded.
+    writer.set_undo_depth(5);
+    writer.record_external("Delete d".to_owned(), 4, false);
+    assert_eq!(writer.take_dropped_external(), vec![4]);
+    assert_eq!(writer.undo_state().undo_len, 0);
+}
+
+#[test]
+fn a_new_history_ends_a_reservation() {
+    let (mut writer, _, _, _) = writer();
+    writer.record_external("Delete a".to_owned(), 1, true);
+    writer.reserve_external(Side::Undo);
+    writer.finish_external(Side::Undo, 1, "Delete a", true);
+    assert!(writer.reserve_external(Side::Redo).is_some());
+    // The project closes while the step is redone: the next project gets nothing of it.
+    writer.new_history();
+    assert!(writer.take_dropped_external().is_empty());
+    writer.finish_external(Side::Redo, 1, "Delete a", true);
+    assert_eq!(writer.take_dropped_external(), vec![1]);
+    assert_eq!(writer.undo_state().undo_len, 0);
+    // A new reservation is possible.
+    writer.record_external("Delete b".to_owned(), 2, true);
+    assert!(writer.reserve_external(Side::Undo).is_some());
 }

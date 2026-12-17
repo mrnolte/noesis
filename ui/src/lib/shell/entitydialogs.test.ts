@@ -452,6 +452,7 @@ describe("files of the Project tool window", () => {
           files: [{ path: "mfg.ttl", kind: "Ontology", notes: ["mfg-de.ttl imports it (http://e/mfg); the import will be resolved anew."] }],
           checks: [],
           trash: true,
+          undoable: true,
         };
       if (cmd === "delete_files") {
         deleted.push((args as { paths: string[] }).paths);
@@ -471,5 +472,22 @@ describe("files of the Project tool window", () => {
     await until10(() => closed);
     expect(deleted).toEqual([["mfg.ttl"]]);
     expect(w.undoState?.undo).toBe("Delete mfg.ttl");
+  });
+
+  it("delete_files_dialog_says_when_undo_cannot_bring_them_back", async () => {
+    mockIPC((cmd) =>
+      cmd === "preview_delete_files"
+        ? { revision: 4, files: [{ path: "a.md", kind: "Other", notes: [] }], checks: [], trash: false, undoable: false }
+        : null,
+    );
+    const w = workspace();
+    const DeleteFiles = (await import("./DeleteFiles.svelte")).default;
+    component = mountTest(DeleteFiles, { target: document.body, props: { ws: w, paths: ["a.md"], onclose: () => {} } });
+    await until10(() => document.querySelector(".df")?.textContent?.includes("Undo is turned off") ?? false);
+    const text = document.querySelector(".df")?.textContent ?? "";
+    expect(text).toContain("Undo is turned off");
+    expect(text).toContain("deleted for good");
+    expect(text).not.toContain("brings it back");
+    expect([...document.querySelectorAll(".dlg-f .btn")].map((b) => b.textContent)).toContain("Delete for Good");
   });
 });

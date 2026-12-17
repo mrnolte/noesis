@@ -3,6 +3,8 @@
 
 use std::fs;
 use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
 
 use api::dto::{CommandDto, TransactionDto};
 use api::fileops::{NewFileDto, NewFileFormat, NewFileKind};
@@ -10,6 +12,8 @@ use api::refactor::CheckCode;
 use api::trash::FolderTrash;
 use api::{Core, CoreOptions, OpenOptions};
 use camino::Utf8PathBuf;
+
+const GUARD: Duration = Duration::from_secs(20);
 
 const O_TTL: &str = r#"@prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
@@ -46,6 +50,11 @@ fn open(files: &[(&str, &str)]) -> Open {
 /// A project of `files`, opened by a core whose steps on files delete into a trash folder of the test, or with
 /// `trash` false into memory.
 fn open_with(files: &[(&str, &str)], trash: bool) -> Open {
+    open_as(files, trash, "")
+}
+
+/// [`open_with`] for a user whose settings file holds `user`.
+fn open_as(files: &[(&str, &str)], trash: bool, user: &str) -> Open {
     let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
     let root = Utf8PathBuf::from_path_buf(dir.path().to_owned())
         .unwrap_or_else(|p| panic!("{}", p.display()));
@@ -62,9 +71,12 @@ fn open_with(files: &[(&str, &str)], trash: bool) -> Open {
         Utf8PathBuf::from_path_buf(cache.path().join("trash"))
             .unwrap_or_else(|p| panic!("{}", p.display())),
     ));
+    let user_file = Utf8PathBuf::from_path_buf(cache.path().join("settings.toml"))
+        .unwrap_or_else(|p| panic!("{}", p.display()));
+    fs::write(&user_file, user).unwrap_or_else(|e| panic!("{e}"));
     let core = Core::with(CoreOptions {
         trash: trash.then(|| Arc::clone(&folder_trash) as Arc<dyn api::trash::Trash>),
-        ..CoreOptions::default()
+        user_settings: api::UserSettings::at(user_file),
     })
     .unwrap_or_else(|e| panic!("{e}"));
     core.open_project(
@@ -457,6 +469,137 @@ fn files_removed_by_a_step_go_to_the_trash_given_at_creation() {
     open.core.undo().unwrap_or_else(|e| panic!("{e}"));
     assert!(open.trash.items().is_empty());
     assert!(open.root.join("notes.md").exists());
+}
+
+/// Deletes `name` as one step.
+fn delete(open: &Open, name: &str) {
+    open.core
+        .delete_files(&[name.to_owned()])
+        .unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// How many steps on files the core keeps.
+fn kept(open: &Open) -> usize {
+    open.core
+        .kept_file_steps()
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// A user setting for the undo depth.
+fn depth(depth: u32) -> String {
+    format!("[editor]\nundo_depth = {depth}\n")
+}
+
+#[test]
+fn a_trimmed_step_on_files_lets_go_of_what_it_kept() {
+    let open = open_as(&[("a.md", "a"), ("b.md", "b")], false, &depth(1));
+    delete(&open, "a.md");
+    assert_eq!(kept(&open), 1);
+    delete(&open, "b.md");
+    assert_eq!(kept(&open), 1);
+}
+
+#[test]
+fn a_cleared_redo_lets_go_of_what_its_steps_on_files_kept() {
+    let open = open_as(&[("a.md", "a"), ("b.md", "b")], false, "");
+    delete(&open, "a.md");
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(open.root.join("a.md").exists());
+    assert_eq!(kept(&open), 1, "the redo step keeps it");
+    delete(&open, "b.md");
+    assert_eq!(kept(&open), 1, "only the new step");
+}
+
+#[test]
+fn with_undo_off_deleting_keeps_nothing_and_says_so() {
+    let open = open_as(&[("a.md", "a")], false, &depth(0));
+    let preview = open
+        .core
+        .preview_delete_files(&["a.md".to_owned()])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!preview.undoable && !preview.trash);
+    delete(&open, "a.md");
+    assert!(!open.root.join("a.md").exists());
+    assert_eq!(kept(&open), 0);
+    assert_eq!(
+        open.core
+            .undo_state()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .undo_len,
+        0
+    );
+    let on = open_as(&[("a.md", "a")], false, "");
+    assert!(
+        on.core
+            .preview_delete_files(&["a.md".to_owned()])
+            .is_ok_and(|p| p.undoable)
+    );
+}
+
+#[test]
+fn two_undos_at_once_each_take_their_own_step() {
+    let open = open(&[("o.ttl", O_TTL), ("a.md", "a"), ("b.md", "b")]);
+    delete(&open, "a.md");
+    delete(&open, "b.md");
+    let hold = tasks::pause::hold("history.file_step");
+    let undo = || {
+        let core = open.core.clone();
+        thread::spawn(move || core.undo())
+    };
+    let first = undo();
+    assert!(hold.reached(GUARD));
+    let second = undo();
+    thread::sleep(Duration::from_millis(200));
+    assert!(!second.is_finished(), "the second undo went ahead");
+    hold.release();
+    for undoing in [first, second] {
+        undoing
+            .join()
+            .unwrap_or_else(|_| panic!("panicked"))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    assert!(open.root.join("a.md").exists() && open.root.join("b.md").exists());
+    let state = open.core.undo_state().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((state.undo_len, state.redo_len), (0, 2));
+}
+
+#[test]
+fn a_model_step_made_while_files_are_put_back_stays_on_top() {
+    let open = open(&[("o.ttl", O_TTL), ("a.md", "a")]);
+    let doc = open
+        .core
+        .project_info()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .documents[0]
+        .id;
+    delete(&open, "a.md");
+    let hold = tasks::pause::hold("history.file_step");
+    let undoing = {
+        let core = open.core.clone();
+        thread::spawn(move || core.undo())
+    };
+    assert!(hold.reached(GUARD));
+    open.core
+        .execute(TransactionDto {
+            label: "Prefix x".to_owned(),
+            commands: vec![CommandDto::SetPrefix {
+                doc: doc.into(),
+                prefix: "x".to_owned(),
+                namespace: "http://example.org/x#".to_owned(),
+            }],
+            expected: open.core.snapshots().latest().revision().into(),
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    hold.release();
+    undoing
+        .join()
+        .unwrap_or_else(|_| panic!("panicked"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(open.root.join("a.md").exists());
+    let state = open.core.undo_state().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(state.undo.as_deref(), Some("Prefix x"));
+    assert_eq!((state.undo_len, state.redo_len), (1, 0));
+    assert_eq!(kept(&open), 0);
 }
 
 #[test]

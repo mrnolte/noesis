@@ -518,7 +518,7 @@ impl Core {
             label: "Settings Follow Moved Files".to_owned(),
             changes,
         };
-        let paths = match step.apply(false, None) {
+        let paths = match step.apply(false, None, true) {
             Ok(paths) => paths,
             Err(err) => {
                 tracing::warn!(%err, "the settings cannot follow moved files");
@@ -563,7 +563,7 @@ impl Core {
             .get_mut(&token)
             .ok_or_else(|| ApiError::Invalid("The change of the settings is gone".to_owned()))?;
         // A failed attempt keeps the step: the user may try again once the cause is gone.
-        let paths = step.apply(true, None)?;
+        let paths = step.apply(true, None, true)?;
         followed.1.remove(&token);
         drop(followed);
         self.settings_written(&state, &paths);

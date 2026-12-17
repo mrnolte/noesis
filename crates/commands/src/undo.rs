@@ -43,6 +43,8 @@ pub struct UndoState {
     pub undo_len: usize,
     /// How many steps are on the redo stack.
     pub redo_len: usize,
+    /// How many steps undo reaches back; 0: undo is off.
+    pub depth: usize,
     /// The token of the step undo would take next, if it is an external one: its caller does the work
     /// first, then undoes.
     pub undo_external: Option<u64>,
@@ -52,8 +54,10 @@ pub struct UndoState {
 
 /// Which stack an operation takes its entry from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Side {
+pub enum Side {
+    /// The undo stack: the step is undone.
     Undo,
+    /// The redo stack: the step is redone.
     Redo,
 }
 
@@ -150,6 +154,11 @@ pub(crate) struct UndoStack {
     depth: usize,
     /// The group of the top undo entry while it is open.
     open: Option<Group>,
+    /// The tokens of the external steps dropped since they were last taken: their owner lets go of what it keeps
+    /// for them, and takes them after each change of the stacks.
+    dropped: Vec<u64>,
+    /// The external step whose caller is doing its work: never dropped meanwhile, its end decides.
+    reserved: Option<u64>,
 }
 
 impl Default for UndoStack {
@@ -159,6 +168,8 @@ impl Default for UndoStack {
             redo: VecDeque::new(),
             depth: DEFAULT_UNDO_DEPTH,
             open: None,
+            dropped: Vec::new(),
+            reserved: None,
         }
     }
 }
@@ -172,9 +183,11 @@ impl UndoStack {
         coalesce: Option<Coalesce>,
         compact: impl FnOnce(&mut Vec<Command>),
     ) {
-        self.redo.clear();
+        let redo = std::mem::take(&mut self.redo);
+        self.forget_entries(redo);
         if self.depth == 0 {
             self.open = None;
+            self.forget_entries([entry]);
             return;
         }
         if let Some(input) = &coalesce
@@ -203,6 +216,13 @@ impl UndoStack {
         });
     }
 
+    /// Whether the top entry of `side` is an external step.
+    pub(crate) fn top_is_external(&self, side: Side) -> bool {
+        self.stack(side)
+            .back()
+            .is_some_and(|entry| entry.external.is_some())
+    }
+
     /// Takes the top entry of `side`, closing the open group.
     pub(crate) fn pop(&mut self, side: Side) -> Option<Entry> {
         self.open = None;
@@ -214,16 +234,87 @@ impl UndoStack {
         let depth = self.depth;
         let stack = self.stack_mut(side);
         stack.push_back(entry);
-        while stack.len() > depth {
-            stack.pop_front();
-        }
+        let excess = stack.len().saturating_sub(depth);
+        let trimmed: Vec<Entry> = stack.drain(..excess).collect();
+        self.forget_entries(trimmed);
     }
 
     /// Empties both stacks; the depth stays.
+    /// A reservation ends with the history: its end then only lets go of the step.
     pub(crate) fn clear(&mut self) {
-        self.undo.clear();
-        self.redo.clear();
+        let undo = std::mem::take(&mut self.undo);
+        let redo = std::mem::take(&mut self.redo);
+        self.forget_entries(undo.into_iter().chain(redo));
+        self.reserved = None;
         self.open = None;
+    }
+
+    /// Notes the external steps among `entries`, which go; the reserved one is noted when its work ends.
+    pub(crate) fn forget_entries(&mut self, entries: impl IntoIterator<Item = Entry>) {
+        let reserved = self.reserved;
+        self.dropped.extend(
+            entries
+                .into_iter()
+                .filter_map(|entry| entry.external)
+                .filter(|token| Some(*token) != reserved),
+        );
+    }
+
+    /// Reserves the top entry of `side` if it is an external step and none is reserved: its token and label.
+    pub(crate) fn reserve_external(&mut self, side: Side) -> Option<(u64, String)> {
+        if self.reserved.is_some() {
+            return None;
+        }
+        let top = self.stack_mut(side).back()?;
+        let token = top.external?;
+        let label = top.inverse.label.clone();
+        self.reserved = Some(token);
+        Some((token, label))
+    }
+
+    /// The tokens of the external steps dropped since the last call.
+    pub(crate) fn take_dropped(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.dropped)
+    }
+
+    /// Ends the reservation of the external step `token` from `side`. `done`: its caller did its work, and it moves to
+    /// the other side, only from the top: below a newer step it goes, for that step came after its work. Gone from
+    /// the redo side (a new step cleared it while its work was redone), it goes onto the undo side as `label`: its
+    /// work is done and can be undone. Not done, it stays where it is; dropped meanwhile, it goes now.
+    pub(crate) fn finish_external(&mut self, side: Side, token: u64, label: &str, done: bool) {
+        // A history started anew meanwhile has nothing of it.
+        if self.reserved != Some(token) {
+            self.dropped.push(token);
+            return;
+        }
+        self.reserved = None;
+        let held = |stack: &VecDeque<Entry>| stack.iter().any(|e| e.external == Some(token));
+        if !done {
+            if !held(&self.undo) && !held(&self.redo) {
+                self.dropped.push(token);
+            }
+            return;
+        }
+        self.open = None;
+        let stack = self.stack_mut(side);
+        let at = stack.iter().position(|entry| entry.external == Some(token));
+        let top = stack.len().checked_sub(1);
+        match at {
+            Some(at) if Some(at) == top => {
+                if let Some(entry) = stack.pop_back() {
+                    self.push(side.other(), entry);
+                }
+            }
+            Some(at) => {
+                if let Some(entry) = stack.remove(at) {
+                    self.forget_entries([entry]);
+                }
+            }
+            None if side == Side::Redo => {
+                self.push(Side::Undo, Entry::external(label.to_owned(), token));
+            }
+            None => self.dropped.push(token),
+        }
     }
 
     pub(crate) fn depth(&self) -> usize {
@@ -233,10 +324,12 @@ impl UndoStack {
     /// Sets the depth; each stack keeps the `depth` entries nearest to the present.
     pub(crate) fn set_depth(&mut self, depth: usize) {
         self.depth = depth;
+        let mut trimmed = Vec::new();
         for stack in [&mut self.undo, &mut self.redo] {
             let excess = stack.len().saturating_sub(depth);
-            stack.drain(..excess);
+            trimmed.extend(stack.drain(..excess));
         }
+        self.forget_entries(trimmed);
         if self.undo.is_empty() {
             self.open = None;
         }
@@ -286,8 +379,16 @@ impl UndoStack {
             redo: label(&self.redo),
             undo_len: self.undo.len(),
             redo_len: self.redo.len(),
+            depth: self.depth,
             undo_external: self.undo.back().and_then(|entry| entry.external),
             redo_external: self.redo.back().and_then(|entry| entry.external),
+        }
+    }
+
+    fn stack(&self, side: Side) -> &VecDeque<Entry> {
+        match side {
+            Side::Undo => &self.undo,
+            Side::Redo => &self.redo,
         }
     }
 

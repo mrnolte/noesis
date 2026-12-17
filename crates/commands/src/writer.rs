@@ -667,25 +667,45 @@ impl Writer {
     /// Records an external step: work outside the model, e.g. on files, that its caller did and can undo.
     /// It goes on the undo stack like a transaction, with `label`, and clears the redo stack. Undo and redo move it
     /// between the stacks without changing the model and return `token` in [`Applied::external`].
-    pub fn record_external(&mut self, label: String, token: u64) {
-        self.undo
-            .record(Entry::external(label, token), None, |_| {});
+    ///
+    /// Without `undoable` its caller kept nothing to undo it with, as undo was off: if undo is on by now, the step
+    /// goes all the same.
+    pub fn record_external(&mut self, label: String, token: u64, undoable: bool) {
+        let entry = Entry::external(label, token);
+        if undoable {
+            self.undo.record(entry, None, |_| {});
+        } else {
+            self.undo.forget_entries([entry]);
+        }
     }
 
-    /// Applies the top entry of `side` on the latest revision and moves it to the other stack.
+    /// Reserves the external step on top of `side` for its caller, who then does its work: its token and label;
+    /// `None` if the top is no external step or one is reserved already. A reserved step is never dropped while its
+    /// work runs; [`finish_external`](Writer::finish_external) ends the reservation.
+    pub fn reserve_external(&mut self, side: Side) -> Option<(u64, String)> {
+        self.undo.reserve_external(side)
+    }
+
+    /// Ends the reservation of the external step `token` from `side`; `done` if its caller did its work. Done, it
+    /// moves to the other stack if it is still the latest step of `side`, else it goes; redone after a new step
+    /// cleared the redo stack, it goes onto the undo stack as `label`. Not done, it stays.
+    pub fn finish_external(&mut self, side: Side, token: u64, label: &str, done: bool) {
+        self.undo.finish_external(side, token, label, done);
+    }
+
+    /// The tokens of the external steps the stacks dropped since the last call (trimmed, a redo stack cleared, undo
+    /// turned off): their callers let go of what they keep for them.
+    pub fn take_dropped_external(&mut self) -> Vec<u64> {
+        self.undo.take_dropped()
+    }
+
+    /// Applies the top entry of `side` on the latest revision and moves it to the other stack. An external step on
+    /// top stays: its work is its caller's ([`reserve_external`](Writer::reserve_external)).
     fn step(&mut self, side: Side) -> Result<Option<Applied>, Rejection> {
+        if self.undo.top_is_external(side) {
+            return Ok(None);
+        }
         while let Some(entry) = self.undo.pop(side) {
-            if let Some(token) = entry.external {
-                let applied = Applied {
-                    revision: self.ws.revision(),
-                    inverse: entry.inverse.clone(),
-                    changed: ChangeSet::default(),
-                    created: Vec::new(),
-                    external: Some(token),
-                };
-                self.undo.push(side.other(), entry);
-                return Ok(Some(applied));
-            }
             let tx = Transaction {
                 expected: self.ws.revision(),
                 ..entry.inverse.clone()
@@ -802,7 +822,6 @@ impl Writer {
                     },
                     changed,
                     created: Vec::new(),
-                    external: None,
                 };
                 return Ok((applied, Restore::default()));
             }
@@ -960,7 +979,6 @@ impl Writer {
                 .filter(|id| changed.added.contains(id))
                 .collect(),
             changed,
-            external: None,
         };
         Ok((applied, restore))
     }

@@ -925,6 +925,8 @@ export type DeleteFilesPreview = {
 	checks: Check[],
 	/**  Whether the files go to the trash; else they are kept in memory for undo. */
 	trash: boolean,
+	/**  Whether Edit ▸ Undo can bring them back: off with an undo depth of 0, which the trash does not change. */
+	undoable: boolean,
 };
 
 /**  What deleting entities would do. */

@@ -409,6 +409,21 @@ describe("workspace", () => {
     expect(w.notice?.text).toBe("External Changes Applied: o0.ttl; Undo History Cleared");
   });
 
+  it("a_changed_undo_depth_shows_in_the_undo_menu", async () => {
+    let state = undoState(7, "Edit");
+    mockIPC((cmd) => (cmd === "undo_state" ? state : null), { shouldMockEvents: true });
+    mockWindows("main");
+    ws = opened();
+    ws.listen();
+    await ws.loadUndo();
+    expect(ws.undoState?.undo).toBe("Edit");
+    // Undo turned off: the history goes without a change of the model.
+    state = { revision: 7, undo: null, redo: null, undo_len: 0, redo_len: 0 };
+    await emitCore("SettingsChanged", { keys: ["editor.undo_depth"] });
+    const w = ws;
+    await until(() => w.undoState?.undo === null);
+  });
+
   it("externally_changed_documents_are_kept_until_reloaded", async () => {
     mockIPC((cmd) => (cmd === "undo_state" ? undoState(7, "Edit") : null), { shouldMockEvents: true });
     mockWindows("main");

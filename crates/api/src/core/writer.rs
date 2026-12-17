@@ -28,6 +28,16 @@ pub(super) fn deliver_to_writer(requests: Arc<Mutex<Option<Sender<Request>>>>) -
     })
 }
 
+/// Lets the open session go of the steps on files whose entries the writer dropped.
+fn free_dropped(writer: &mut Writer, project: &RwLock<Option<Arc<ProjectState>>>) {
+    let dropped = writer.take_dropped_external();
+    if !dropped.is_empty()
+        && let Some(session) = open_session(project)
+    {
+        session.forget_file_steps(&dropped);
+    }
+}
+
 /// The writer thread: applies requests one after the other and reports every change with effect.
 pub(super) fn run_writer(
     mut writer: Writer,
@@ -84,6 +94,8 @@ pub(super) fn run_writer(
         }
     };
     for request in requests {
+        // What the request before dropped, also one that ended early.
+        free_dropped(&mut writer, project);
         let before_snapshot = writer.snapshot();
         let before_sources = writer.sources();
         let before = (&before_snapshot, &before_sources);
@@ -220,9 +232,25 @@ pub(super) fn run_writer(
             Request::RecordExternal {
                 label,
                 token,
+                undoable,
                 reply,
             } => {
-                writer.record_external(label, token);
+                writer.record_external(label, token, undoable);
+                free_dropped(&mut writer, project);
+                let _ = reply.send(());
+            }
+            Request::ReserveExternal { side, reply } => {
+                let _ = reply.send(writer.reserve_external(side));
+            }
+            Request::FinishExternal {
+                side,
+                token,
+                label,
+                done,
+                reply,
+            } => {
+                writer.finish_external(side, token, &label, done);
+                free_dropped(&mut writer, project);
                 let _ = reply.send(());
             }
             Request::SetUndoDepth(depth) => writer.set_undo_depth(depth),
@@ -285,6 +313,8 @@ pub(super) fn run_writer(
             } => {
                 if new_history {
                     writer.new_history();
+                    // Freed with the session they belong to, not with the next one's.
+                    free_dropped(&mut writer, project);
                 }
                 let set = writer.remove_documents(&docs);
                 changed(&writer, before, &label, &set, None, Follow::Rebuild);
