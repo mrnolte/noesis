@@ -218,3 +218,56 @@ fn label_groups_follow_changed_labels_and_declarations() {
     }
     assert!(grouped, "no label group was ever found");
 }
+
+#[test]
+fn overlapping_cycles_with_undeclared_neighbors_survive_a_declaration() {
+    check_overlapping_cycles("");
+}
+
+#[test]
+#[should_panic(expected = "declaring the shared class lost a cycle")]
+fn overlapping_cycles_survive_a_declaration() {
+    check_overlapping_cycles("Declaration(Class(:B)) Declaration(Class(:C))");
+}
+
+fn check_overlapping_cycles(neighbors: &str) {
+    let text = format!(
+        "Ontology(<http://e/o> {neighbors} SubClassOf(:A :B) SubClassOf(:B :A) SubClassOf(:A :C) SubClassOf(:C :A))"
+    );
+    let mut f = fixture(&[(true, &text)]);
+    let mut analysis = f.analysis();
+    let cycles = |a: &Analysis| {
+        common::of(a, analysis::ids::MODELING_CLASS_CYCLE)
+            .into_iter()
+            .map(|finding| finding.key.clone())
+            .collect::<Vec<_>>()
+    };
+    let before = cycles(&analysis);
+    assert_eq!(before.len(), 2);
+    let declaration = parse(&format!(
+        "{}Ontology(Declaration(Class(:A)))",
+        common::PREFIXES
+    ))
+    .components
+    .into_iter()
+    .find(|c| matches!(c.component, model::Component::DeclareClass(_)))
+    .unwrap_or_else(|| panic!("missing class"));
+    common::edit(&mut f, &mut analysis, |change, docs| {
+        let doc = docs[0];
+        let key = change
+            .document_mut(doc)
+            .unwrap_or_else(|| panic!("missing document"))
+            .store_mut()
+            .insert(declaration)
+            .unwrap_or_else(|e| panic!("insert: {e:?}"));
+        (vec![], vec![AxiomId { doc, key }])
+    });
+    let rebuilt = f.analysis();
+    assert_eq!(cycles(&rebuilt), before);
+    assert_eq!(
+        cycles(&analysis),
+        before,
+        "declaring the shared class lost a cycle"
+    );
+    assert_eq!(all(&analysis), all(&rebuilt));
+}

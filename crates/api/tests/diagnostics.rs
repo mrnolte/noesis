@@ -1994,3 +1994,163 @@ fn duplicate_statement_is_warned_at_the_second_and_can_be_turned_off() {
     let (core, _) = open(&f.project);
     assert!(find(&core, rules::SYNTAX_DUPLICATE_STATEMENT).is_none());
 }
+
+fn version_after_fix(iri: &str) -> String {
+    let f = fixture();
+    let text = ONTOLOGY
+        .replace("http://e/o/2.0.0", iri)
+        .replace("owl:versionInfo \"1.0\"", "owl:versionInfo \"2.0\"");
+    fs::write(f.project.join("main.ttl"), text).unwrap_or_else(|e| panic!("ontology: {e:?}"));
+    let (core, _) = open(&f.project);
+    let version = || {
+        core.view_ontology(doc_of(&core))
+            .unwrap_or_else(|e| panic!("view: {e:?}"))
+            .header
+            .version_iri
+            .unwrap_or_else(|| panic!("missing version"))
+    };
+    assert_eq!(version(), iri);
+    let Some(d) = find(&core, rules::META_VERSION_MISMATCH) else {
+        return version();
+    };
+    let index = d
+        .fixes
+        .iter()
+        .position(|fix| {
+            fix.title
+                .plain(|p| p.to_string())
+                .starts_with("Set the version IRI")
+        })
+        .unwrap_or_else(|| panic!("missing IRI fix"));
+    let preview = core
+        .preview_quick_fix(&d.id, index, None)
+        .unwrap_or_else(|e| panic!("preview: {e:?}"));
+    core.apply_quick_fix(&d.id, index, None, preview.revision)
+        .unwrap_or_else(|e| panic!("apply: {e:?}"));
+    let changed = version();
+    core.undo().unwrap_or_else(|e| panic!("undo: {e:?}"));
+    assert_eq!(version(), iri);
+    changed
+}
+
+#[test]
+#[should_panic(expected = "version fix rewrote the host")]
+fn version_fix_leaves_a_numeric_host_alone() {
+    let iri = "http://192.168.1.10/releases/current";
+    assert_eq!(version_after_fix(iri), iri, "version fix rewrote the host");
+}
+
+#[test]
+fn version_fix_replaces_only_the_path_version() {
+    assert_eq!(
+        version_after_fix("http://192.168.1.10/releases/v1.2"),
+        "http://192.168.1.10/releases/v2.0"
+    );
+}
+
+fn repeated_nodes(text: &str, expected: usize) -> Diagnostic {
+    let f = fixture();
+    fs::write(f.project.join("main.ttl"), text).unwrap_or_else(|e| panic!("ontology: {e:?}"));
+    let (core, _) = open(&f.project);
+    core.wait_for_sources()
+        .unwrap_or_else(|e| panic!("sources: {e:?}"));
+    let snapshot = core.snapshots().latest();
+    let names: std::collections::HashSet<_> = snapshot
+        .documents()
+        .flat_map(|doc| doc.store().iter())
+        .flat_map(|(_, comp)| model::rdf::anonymous_names(comp))
+        .collect();
+    assert_eq!(names.len(), expected, "{names:?}");
+    let d = find(&core, rules::SYNTAX_DUPLICATE_STATEMENT)
+        .unwrap_or_else(|| panic!("missing duplicate"));
+    assert!(d.related[0].line < d.locations[0].line);
+    d
+}
+
+#[test]
+#[should_panic(expected = "detail merges the two anonymous individuals")]
+fn duplicate_detail_distinguishes_fresh_blank_nodes() {
+    let d = repeated_nodes(
+        &format!("{ONTOLOGY}\n:i :p [ a :A ] .\n:i :p [ a :A ] .\n"),
+        2,
+    );
+    let detail = d.detail.plain(|p| p.to_string());
+    assert!(
+        !detail.contains("one anonymous individual, not two"),
+        "detail merges the two anonymous individuals: {detail}"
+    );
+}
+
+#[test]
+fn repeated_blank_node_label_still_identifies_one_individual() {
+    repeated_nodes(
+        &format!("{ONTOLOGY}\n_:shared a :A .\n:i :p _:shared .\n:i :p _:shared .\n"),
+        1,
+    );
+}
+
+#[test]
+#[should_panic(expected = "repeated label counted as another value")]
+fn functional_annotation_counts_distinct_values() {
+    let f = fixture();
+    imported_labels(&f);
+    let (core, _) = open(&f.project);
+    let d = find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).expect("conflict");
+    let message = d.message.plain(|p| p.to_string());
+    assert_eq!(d.locations.len(), 3);
+    assert!(
+        message.contains("2 values"),
+        "repeated label counted as another value: {message}"
+    );
+}
+
+fn imported_labels(f: &Fixture) {
+    for (name, label) in [("lib", "A"), ("other", "Other")] {
+        fs::write(f.project.join(format!("{name}.ttl")),format!(r#"<http://e/{name}> a <http://www.w3.org/2002/07/owl#Ontology> . <http://e/o#A> <http://www.w3.org/2000/01/rdf-schema#label> "{label}"@en ."#)).unwrap_or_else(|e| panic!("library: {e:?}"));
+    }
+    fs::write(
+        f.project.join("main.ttl"),
+        ONTOLOGY.replace(
+            "rdf:type owl:Ontology ;",
+            "rdf:type owl:Ontology ; owl:imports <http://e/lib>, <http://e/other> ;",
+        ),
+    )
+    .unwrap_or_else(|e| panic!("main: {e:?}"));
+}
+
+#[test]
+#[should_panic(expected = "keep removed a matching label")]
+fn keeping_a_label_preserves_matching_imported_assertions() {
+    let f = fixture();
+    imported_labels(&f);
+    let (core, _) = open(&f.project);
+    let d = find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).expect("conflict");
+    let keep = d
+        .fixes
+        .iter()
+        .position(|fix| fix.title.plain(|p| p.to_string()) == "Keep “A”")
+        .expect("keep A");
+    let ids: Vec<_> = d
+        .locations
+        .iter()
+        .filter(|l| l.file.file_name() != Some("other.ttl"))
+        .map(|l| l.axiom.expect("label"))
+        .collect();
+    assert_eq!(ids.len(), 2);
+    let preview = core.preview_quick_fix(&d.id, keep, None).expect("preview");
+    core.apply_quick_fix(&d.id, keep, None, preview.revision)
+        .expect("apply");
+    assert!(find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).is_none());
+    let after = core.snapshots().latest();
+    let remaining = ids
+        .iter()
+        .filter(|id| after.component(**id).is_some())
+        .count();
+    core.undo().expect("undo");
+    assert!(find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).is_some());
+    assert_eq!(
+        remaining, 2,
+        "keep removed a matching label: {:?}",
+        preview.files
+    );
+}
