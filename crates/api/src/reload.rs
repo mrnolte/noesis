@@ -30,7 +30,7 @@ pub struct ReloadOptions {
 pub struct ReloadReport {
     /// The revision after it.
     pub revision: RevisionDto,
-    /// Documents with unsaved changes whose files changed; they were not reloaded.
+    /// Documents with unsaved changes whose files changed or could not be read; they were not reloaded.
     pub externally_changed: Vec<DocId>,
 }
 

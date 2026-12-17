@@ -23,8 +23,8 @@
 </script>
 
 {#if dialog?.type === "external"}
-  {@const docs = dialog.docs}
-  {@const allDeleted = dialog.deleted.length === docs.length}
+  {@const docs = dialog.changes.map((c) => c.doc)}
+  {@const allDeleted = dialog.deleted}
   <Dialog title={`${subject(docs)} ${allDeleted ? "Deleted" : "Changed"} on Disk`} onclose={() => saving.dismiss()}>
     <p>
       {#if allDeleted}
@@ -36,17 +36,17 @@
       {/if}
     </p>
     {#if docs.length > 1}<p class="files">{names(docs)}</p>{/if}
-    {#if dialog.deleted.length === 0}
+    {#if !dialog.deleted}
       <p class="hint">Merge takes the changes on disk into yours; where both changed the same axiom, yours is kept.</p>
     {/if}
     {#snippet footer()}
       <button type="button" class="btn" onclick={() => saving.takeExternal(docs)}
         >{allDeleted ? "Discard Mine" : "Take External Changes and Discard Mine"}</button
       >
-      {#if dialog.deleted.length === 0}
+      {#if !dialog.deleted}
         <button type="button" class="btn" onclick={() => saving.merge(docs)}>Merge</button>
       {/if}
-      <button type="button" class="btn pri" onclick={() => saving.keepMine(docs, dialog.saving)}
+      <button type="button" class="btn pri" onclick={() => saving.keepMine(dialog.changes, dialog.saving)}
         >{allDeleted ? "Keep Mine (Recreate File on Save)" : "Keep Mine (Overwrite File on Save)"}</button
       >
     {/snippet}
@@ -120,7 +120,7 @@
     {#snippet footer()}
       <button type="button" class="btn" onclick={() => saving.dismiss()}>Cancel</button>
       <button type="button" class="btn" onclick={() => saving.reloadText(dialog.path)}>Reload</button>
-      <button type="button" class="btn pri" onclick={() => saving.overwrite(dialog.path)}>Overwrite</button>
+      <button type="button" class="btn pri" onclick={() => saving.overwrite(dialog.path, dialog.disk)}>Overwrite</button>
     {/snippet}
   </Dialog>
 {:else if dialog?.type === "closeText"}

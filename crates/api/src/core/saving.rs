@@ -44,24 +44,28 @@ impl Core {
             .extend(docs.iter().copied());
     }
 
-    /// „Keep Mine“ for the documents `docs`, whose files changed on disk: the next save overwrites their
-    /// files as they are now. A file that changes again is asked about again.
-    pub fn keep_mine(&self, docs: &[DocId]) -> Result<(), ApiError> {
+    /// „Keep Mine“ for the documents of `seen`, whose files changed on disk: the next save overwrites each file in
+    /// the version the user was asked about, not in a later one. A document whose file the core knows in a later
+    /// version is still to be decided ([`externally_changed`](Core::externally_changed)).
+    pub fn keep_mine(&self, seen: &[DiskChange]) -> Result<(), ApiError> {
         let state = self.project()?;
-        let mut kept = Vec::with_capacity(docs.len());
-        for doc in docs {
-            let path = path_of(&state, *doc)?;
-            let hash = fs::read(path).ok().map(|bytes| ContentHash::of(&bytes));
-            kept.push((*doc, hash));
+        let mut kept = Vec::with_capacity(seen.len());
+        for change in seen {
+            let doc = DocId::from(change.doc);
+            path_of(&state, doc)?;
+            kept.push((doc, change.disk.version()?));
         }
-        state.session.lock_choices().overwrite.extend(kept);
         let session = &state.session;
         let mut changed = session
             .externally_changed
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        for doc in docs {
-            changed.remove(doc);
+        let mut choices = session.lock_choices();
+        for (doc, version) in kept {
+            choices.overwrite.insert(doc, version);
+            if changed.get(&doc) == Some(&version) {
+                changed.remove(&doc);
+            }
         }
         Ok(())
     }
@@ -249,30 +253,18 @@ impl Core {
                 return;
             }
         };
-        let changed: Vec<DocIdDto> = report
+        let changed: Vec<DiskChange> = report
             .failed
             .iter()
-            .filter(|e| {
-                matches!(
-                    e.code,
-                    SaveErrorCode::ExternallyChanged | SaveErrorCode::ExternallyDeleted
-                )
-            })
-            .map(|e| e.doc)
-            .collect();
-        let deleted = report
-            .failed
-            .iter()
-            .filter(|e| e.code == SaveErrorCode::ExternallyDeleted)
-            .map(|e| e.doc)
+            .filter_map(|e| e.disk.clone().map(|disk| DiskChange { doc: e.doc, disk }))
             .collect();
         if !changed.is_empty() {
             self.inner
                 .events
                 .send(&Event::ExternallyChanged(ExternallyChanged {
                     revision: report.revision,
-                    docs: changed,
-                    deleted,
+                    changed,
+                    resolved: Vec::new(),
                 }));
         }
         report.failed.retain(|e| {
@@ -353,16 +345,13 @@ impl Core {
                     Ok(false) => {}
                     Err(ApiError::Save(err)) => {
                         let failed = SaveErrorDto::new(doc, &path, &err);
-                        if matches!(
-                            failed.code,
-                            SaveErrorCode::ExternallyChanged | SaveErrorCode::ExternallyDeleted
-                        ) {
+                        if let Some(disk) = err.disk() {
                             state
                                 .session
                                 .externally_changed
                                 .lock()
                                 .unwrap_or_else(PoisonError::into_inner)
-                                .insert(doc);
+                                .insert(doc, disk);
                         }
                         report.failed.push(failed);
                     }
@@ -377,29 +366,22 @@ impl Core {
     /// Saves `doc` on a task: prepare, write, record; `false` if it had no unsaved
     /// changes.
     fn save_one(&self, doc: DocId) -> Result<bool, ApiError> {
+        let state = self.project()?;
+        // Before the snapshot: a save of the file under way is recorded by then.
+        let _turn = self.inner.turns.take([path_of(&state, doc)?]);
         let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
-        let document = snapshot
-            .document(doc)
-            .ok_or(ApiError::UnknownDocument(doc))?;
-        let (allow_rewrite, kept) = {
-            let session = self.session();
-            let choices = session.lock_choices();
+        let (allow_rewrite, overwrite) = {
+            let choices = state.session.lock_choices();
             (
                 choices.rewrite.contains(&doc),
                 choices.overwrite.get(&doc).copied(),
             )
         };
-        // „Keep Mine“ overwrites the file the user saw, not one changed again since.
-        let overwrite_external = kept.is_some_and(|seen| {
-            let now = fs::read(document.path()).ok().map(|b| ContentHash::of(&b));
-            now == seen
-        });
         let options = SaveOptions {
             allow_rewrite,
-            overwrite_external,
+            overwrite,
             read_back: self.read_back_setting()?,
         };
-        let state = self.project()?;
         let imports = self.imports(&state, &snapshot, &sources, doc);
         let imports: Vec<&ParsedOntology> = imports.iter().map(|parsed| &**parsed).collect();
         let Some(job) = commands::save::prepare(&snapshot, &sources, doc, &options, &imports)?

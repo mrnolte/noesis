@@ -1,7 +1,7 @@
 // Save confirmations and failure dialogs.
 // The core owns document saves; Save All also saves this window's local text buffers.
 
-import { type CloseAnswer, type CloseRequestedEvent, commands, type ExternallyChanged, type SaveErrorDto, type SaveReport } from "../api/bindings";
+import { type CloseAnswer, type CloseRequestedEvent, commands, type DiskChange, type ExternallyChanged, type FileVersionDto, type SaveErrorDto, type SaveReport } from "../api/bindings";
 import { call } from "../api/core";
 import { holdPage } from "./modal";
 import type { ProjectSession, SourceInput } from "./session.svelte";
@@ -9,8 +9,9 @@ import type { Workspace } from "./workspace.svelte";
 
 /** A question or notice about saving; one shows at a time, the rest wait. */
 type SaveDialog =
-  /** Files of documents with unsaved changes changed on disk; `saving` if a save found it. */
-  | { type: "external"; docs: number[]; deleted: number[]; saving: boolean }
+  /** Files of documents with unsaved changes changed on disk (or, `deleted`, are gone), each in the version on disk
+   *  the question is about; `saving`: the documents a save found so, which „Keep Mine“ saves at once. */
+  | { type: "external"; deleted: boolean; changes: DiskChange[]; saving: number[] }
   /** Saving rewrites files in a new layout: asked once per document, the core remembers the answer. */
   | { type: "rewrite"; docs: number[] }
   /** Documents that could not be saved, with the reasons. */
@@ -20,8 +21,9 @@ type SaveDialog =
   /** Unsaved changes before closing, of documents and text files (also of other windows of the project), asked for
    *  the app's attempt to close `attempt`; dismissed, the answer is „Cancel“. */
   | { type: "unsaved"; attempt: number; docs: number[]; files: string[]; subject: string }
-  /** The text file changed on disk since it was read, and the tab has changes of its own: „Overwrite“ or „Reload“. */
-  | { type: "textConflict"; path: string }
+  /** The text file changed on disk since it was read, to what `disk` holds, and the tab has changes of its own:
+   *  „Overwrite“ (of that version) or „Reload“. */
+  | { type: "textConflict"; path: string; disk: FileVersionDto }
   /** The last tab of a text file with unsaved changes closes: save first, or not; Cancel keeps it open. */
   | { type: "closeText"; path: string; proceed: (save: boolean) => Promise<void> }
   /** Leaving one or more source editors would discard local input. */
@@ -66,20 +68,71 @@ export class Saving {
     if (this.session.alive) this.ws.report(err);
   }
 
-  /** Shows `dialog`, or queues it behind the one showing. Files changed on disk join a question about them. */
+  /** Shows `dialog`, or queues it behind the one showing. */
   show(dialog: SaveDialog) {
-    const open = this.dialog;
-    if (open?.type === "external" && dialog.type === "external") {
-      this.dialog = {
-        ...open,
-        docs: union(open.docs, dialog.docs),
-        deleted: union(open.deleted, dialog.deleted),
-        saving: open.saving || dialog.saving,
-      };
-    } else if (open === null) {
-      this.dialog = dialog;
-    } else {
-      this.waiting.push(dialog);
+    if (this.dialog === null) this.dialog = dialog;
+    else this.waiting.push(dialog);
+  }
+
+  /** Files of documents with unsaved changes changed on disk, to the versions `changes` name; `saving`: the
+   *  documents a save found so. Each document is asked about once, in the version seen last. A question showing
+   *  never takes in another document: the answer the user is about to give was not for it. It follows a change of
+   *  its only document; a document of a question about several leaves it and is asked about on its own. */
+  private changedOnDisk(changes: DiskChange[], saving: number[]) {
+    const fresh: DiskChange[] = [];
+    for (const change of changes) {
+      const asked = this.externals().find((d) => d.changes.some((c) => sameChange(c, change)));
+      if (asked) {
+        if (saving.includes(change.doc)) this.replace(asked, { ...asked, saving: union(asked.saving, [change.doc]) });
+        continue;
+      }
+      const open = this.dialog;
+      if (open?.type === "external" && open.changes.length === 1 && open.changes[0].doc === change.doc) {
+        const keep = open.saving.includes(change.doc) || saving.includes(change.doc);
+        this.dialog = { type: "external", deleted: deleted(change), changes: [change], saving: keep ? [change.doc] : [] };
+        continue;
+      }
+      this.withoutDocs([change.doc]);
+      fresh.push(change);
+    }
+    for (const gone of [false, true]) {
+      const group = fresh.filter((c) => deleted(c) === gone);
+      if (group.length === 0) continue;
+      const docs = group.map((c) => c.doc);
+      const joins = this.waiting.find((d) => d.type === "external" && d.deleted === gone);
+      if (joins?.type === "external") {
+        this.replace(joins, { ...joins, changes: [...joins.changes, ...group], saving: union(joins.saving, docs.filter((d) => saving.includes(d))) });
+      } else {
+        this.show({ type: "external", deleted: gone, changes: group, saving: docs.filter((d) => saving.includes(d)) });
+      }
+    }
+  }
+
+  /** The questions about files changed on disk, showing and waiting. */
+  private externals(): Extract<SaveDialog, { type: "external" }>[] {
+    return [this.dialog, ...this.waiting].filter((d): d is Extract<SaveDialog, { type: "external" }> => d?.type === "external");
+  }
+
+  private replace(old: SaveDialog, next: SaveDialog) {
+    if (this.dialog === old) this.dialog = next;
+    else this.waiting = this.waiting.map((d) => (d === old ? next : d));
+  }
+
+  /** Takes `docs` out of the questions about files changed on disk, also the one showing; one left without a document
+   *  goes. */
+  private withoutDocs(docs: number[], only: (change: DiskChange) => boolean = () => true) {
+    const leaves = (c: DiskChange) => docs.includes(c.doc) && only(c);
+    for (const dialog of this.externals()) {
+      if (!dialog.changes.some(leaves)) continue;
+      const changes = dialog.changes.filter((c) => !leaves(c));
+      if (changes.length > 0) {
+        const kept = new Set(changes.map((c) => c.doc));
+        this.replace(dialog, { ...dialog, changes, saving: dialog.saving.filter((d) => kept.has(d)) });
+      } else if (this.dialog === dialog) {
+        this.next();
+      } else {
+        this.waiting = this.waiting.filter((d) => d !== dialog);
+      }
     }
   }
 
@@ -148,10 +201,10 @@ export class Saving {
     const rewrite = report.failed.filter((e) => e.code === "RewriteNeedsConfirmation");
     const other = report.failed.filter((e) => !external.includes(e) && !rewrite.includes(e));
     if (external.length > 0) {
-      const docs = external.map((e) => e.doc);
+      const changes = external.flatMap((e) => (e.disk ? [{ doc: e.doc, disk: e.disk }] : []));
+      const docs = changes.map((c) => c.doc);
       this.session.externallyChanged = union(this.session.externallyChanged, docs);
-      const deleted = external.filter((e) => e.code === "ExternallyDeleted").map((e) => e.doc);
-      this.show({ type: "external", docs, deleted, saving });
+      this.changedOnDisk(changes, saving ? docs : []);
     }
     if (rewrite.length > 0) this.show({ type: "rewrite", docs: rewrite.map((e) => e.doc) });
     if (other.length > 0) this.show({ type: "failed", errors: other });
@@ -173,9 +226,11 @@ export class Saving {
     });
   }
 
-  /** The core reports files changed on disk while their documents have unsaved changes. */
+  /** The core reports files changed on disk while their documents have unsaved changes, and files back as last read
+   *  or written, which leave nothing to ask. */
   externally(event: ExternallyChanged) {
-    this.show({ type: "external", docs: event.docs, deleted: event.deleted, saving: false });
+    this.changedOnDisk(event.changed, []);
+    if (event.resolved.length > 0) this.settled(event.resolved);
   }
 
   /** „Take External Changes and Discard Mine“. */
@@ -189,13 +244,18 @@ export class Saving {
     }
   }
 
-  /** „Keep Mine“: the next save overwrites the files; right away if a save asked. */
-  async keepMine(docs: number[], save: boolean) {
+  /** „Keep Mine“: the next save overwrites the files in the versions asked about; at once those a save found so. A
+   *  file changed again meanwhile is asked about again. */
+  async keepMine(changes: DiskChange[], save: number[]) {
     this.dismiss();
     try {
-      await call(commands.keepMine(docs));
-      this.settled(docs);
-      if (save) await this.save(docs);
+      await call(commands.keepMine(changes));
+      const kept = (c: DiskChange) => changes.some((k) => sameChange(k, c));
+      this.withoutDocs(changes.map((c) => c.doc), kept);
+      const asked = new Set(this.externals().flatMap((d) => d.changes.map((c) => c.doc)));
+      this.session.externallyChanged = this.session.externallyChanged.filter((doc) => asked.has(doc) || !changes.some((c) => c.doc === doc));
+      const now = save.filter((doc) => !asked.has(doc));
+      if (now.length > 0) await this.save(now);
     } catch (err) {
       this.report(err);
     }
@@ -220,10 +280,10 @@ export class Saving {
     await this.save(docs, true);
   }
 
-  /** „Overwrite“: the text goes to the file whatever changed there. */
-  async overwrite(path: string) {
+  /** „Overwrite“: the text goes to the file in the version the question was about; a later change asks again. */
+  async overwrite(path: string, disk: FileVersionDto) {
     this.dismiss();
-    await this.session.texts.save(path, true);
+    await this.session.texts.save(path, disk);
   }
 
   /** „Reload“: the text of the file on disk, the own changes go. */
@@ -329,15 +389,25 @@ export class Saving {
     if (this.session.alive) void commands.focusLost();
   }
 
-  private settled(docs: number[]) {
+  /** Nothing is left to decide about `docs`: taken from disk, reloaded, merged, or back as last read. */
+  settled(docs: number[]) {
     const done = new Set(docs);
     this.session.externallyChanged = this.session.externallyChanged.filter((doc) => !done.has(doc));
+    this.withoutDocs(docs);
   }
 }
 
 /** Tells the app the answer to its question `attempt` about closing; a window that cannot answer stays open. */
 function answerClose(attempt: number, answer: CloseAnswer) {
   void Promise.resolve(commands.answerClose(attempt, answer)).catch(() => {});
+}
+
+function sameChange(a: DiskChange, b: DiskChange): boolean {
+  return a.doc === b.doc && a.disk.hash === b.disk.hash;
+}
+
+function deleted(change: DiskChange): boolean {
+  return change.disk.hash === null;
 }
 
 function union(a: number[], b: number[]): number[] {

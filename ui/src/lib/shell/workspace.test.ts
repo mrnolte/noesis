@@ -414,7 +414,7 @@ describe("workspace", () => {
     mockWindows("main");
     ws = opened();
     ws.listen();
-    await emitCore("ExternallyChanged", { revision: 6, docs: [1], deleted: [] });
+    await emitCore("ExternallyChanged", { revision: 6, changed: [{ doc: 1, disk: { hash: "h1" } }], resolved: [] });
     const w = ws;
     await until(() => w.externallyChanged.includes(1));
     // Reloaded at last („take the external changes“): no longer pending.

@@ -18,7 +18,7 @@
 //! writer record the new file state; [`Core::merge_external`] merges files changed on disk into documents with
 //! unsaved changes. The core saves by itself as [`AutoSave`] says.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::sync::Weak;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use commands::merge::{External, MergeRejection, Merged};
-use commands::save::{SaveJob, SaveOptions};
+use commands::save::{FileVersion, SaveJob, SaveOptions};
 use commands::{
     Applied, ChangeSet, Coalesce, Command, ExternalApplied, ExternalChange, ExternalRejection,
     PlannedInput, Rejection, Snapshots, Transaction, UndoState, Unsaved, Writer,
@@ -70,8 +70,8 @@ use crate::project::{
 };
 use crate::reload::{self, ReloadOptions, ReloadReport, Work};
 use crate::save::{
-    AutoSave, Choices, Hold, MergeReport, MergedDocument, OwnWrites, SaveErrorCode, SaveErrorDto,
-    SaveReport, SaveRequest,
+    AutoSave, Choices, DiskChange, Hold, MergeReport, MergedDocument, OwnWrites, SaveErrorCode,
+    SaveErrorDto, SaveReport, SaveRequest,
 };
 use crate::source::{
     DraftDto, EditorId, EntitySourceView, InputDto, InputRef, InputResult, LineOrigin,
@@ -187,6 +187,8 @@ struct Inner {
     reloading: Mutex<()>,
     /// The files being written by saving.
     own_writes: OwnWrites,
+    /// One write per file at a time.
+    turns: Arc<crate::save::Turns>,
     /// The user's settings.
     user_settings: crate::UserSettings,
     /// Hears changes of the user's settings while the core lives.
@@ -234,8 +236,9 @@ pub(crate) struct Session {
     watcher: Mutex<Option<resolver::watch::Watcher>>,
     /// The settings in effect: the user's and the project's, as last read.
     settings: RwLock<Arc<settings::Settings>>,
-    /// Documents with unsaved changes whose files changed on disk and were not reloaded.
-    externally_changed: Mutex<BTreeSet<DocId>>,
+    /// Documents with unsaved changes whose files changed on disk and were not reloaded, with what the files held
+    /// when the change was seen.
+    externally_changed: Mutex<BTreeMap<DocId, FileVersion>>,
     /// What the user decided about saving documents.
     choices: Mutex<Choices>,
     /// The last transaction refused for something the user decides about, until they do
@@ -555,6 +558,7 @@ impl Core {
                 mapping,
                 reloading: Mutex::new(()),
                 own_writes: OwnWrites::default(),
+                turns: Arc::default(),
                 user_settings: options.user_settings.clone(),
                 _user_listener: Arc::clone(&user_listener),
                 in_effect: Mutex::new(None),

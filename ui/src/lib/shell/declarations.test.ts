@@ -28,6 +28,7 @@ function missing(iris: string[], token: number | null): CoreError {
     unsaved: null,
     path: null,
     declarations: { iris, token },
+    disk: null,
   };
   return new CoreError(error);
 }

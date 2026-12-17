@@ -858,9 +858,12 @@ pub struct ErrorDto {
     /// The documents with unsaved changes, for [`ErrorCode::UnsavedChanges`].
     pub unsaved: Option<Box<[DocIdDto]>>,
     /// The file it is about, absolute, where one is known: the UI offers to show or open it.
-    pub path: Option<String>,
+    pub path: Option<Box<str>>,
     /// The declarations a change waits for, for [`ErrorCode::MissingDeclarations`].
     pub declarations: Option<Box<MissingDeclarationsDto>>,
+    /// What the file holds now, where a write found it in another version than expected: the version an
+    /// overwrite the user agrees to is for.
+    pub disk: Option<Box<crate::save::FileVersionDto>>,
 }
 
 /// Declarations the format of a document needs to keep a change, which the user may add.
@@ -961,7 +964,7 @@ impl From<&ApiError> for ErrorDto {
             ApiError::NotUtf8(_) => ErrorCode::NotUtf8,
             ApiError::Binary(_) => ErrorCode::Binary,
             ApiError::TooLarge { .. } => ErrorCode::TooLarge,
-            ApiError::Conflict(_) => ErrorCode::Conflict,
+            ApiError::Conflict(_) | ApiError::ChangedOnDisk { .. } => ErrorCode::Conflict,
             ApiError::RollbackFailed { .. } => ErrorCode::RollbackFailed,
             ApiError::Invalid(_) => ErrorCode::Invalid,
             ApiError::MissingDeclarations { .. } => ErrorCode::MissingDeclarations,
@@ -998,8 +1001,11 @@ impl From<&ApiError> for ErrorDto {
                 | ApiError::NotUtf8(path)
                 | ApiError::Binary(path)
                 | ApiError::TooLarge { path, .. }
-                | ApiError::Conflict(path) => Some(path.to_string()),
-                ApiError::RollbackFailed { left, .. } => left.first().map(ToString::to_string),
+                | ApiError::Conflict(path)
+                | ApiError::ChangedOnDisk { path, .. } => Some(path.as_str().into()),
+                ApiError::RollbackFailed { left, .. } => {
+                    left.first().map(|path| path.as_str().into())
+                }
                 _ => None,
             },
             declarations: match error {
@@ -1009,6 +1015,10 @@ impl From<&ApiError> for ErrorDto {
                         token: *token,
                     }))
                 }
+                _ => None,
+            },
+            disk: match error {
+                ApiError::ChangedOnDisk { disk, .. } => Some(Box::new((*disk).into())),
                 _ => None,
             },
         }

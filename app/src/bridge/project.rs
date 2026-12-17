@@ -192,16 +192,15 @@ pub async fn save_all(
     blocking(&windows, &window, move |core| core.save_all(&request)).await
 }
 
-/// „Keep Mine“ for documents whose files changed on disk: the next save overwrites the files.
+/// „Keep Mine“ for documents whose files changed on disk: the next save overwrites the files in the versions seen.
 #[tauri::command]
 #[specta::specta]
 pub async fn keep_mine(
     window: WebviewWindow,
     windows: State<'_, Windows>,
-    docs: Vec<DocIdDto>,
+    seen: Vec<api::DiskChange>,
 ) -> Result<(), ErrorDto> {
-    let docs: Vec<api::DocId> = docs.into_iter().map(Into::into).collect();
-    blocking(&windows, &window, move |core| core.keep_mine(&docs)).await
+    blocking(&windows, &window, move |core| core.keep_mine(&seen)).await
 }
 
 /// „Merge“ for documents whose files changed on disk: three-way on components, mine wins conflicts.

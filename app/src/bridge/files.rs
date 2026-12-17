@@ -152,7 +152,7 @@ pub async fn read_file(
     blocking(&windows, &window, move |core| core.read_file(&path)).await
 }
 
-/// Writes the text tab's text to its file; with `expected`, only if the file still has that hash.
+/// Writes the text tab's text to its file, only if the file is in the version `expected`.
 #[tauri::command]
 #[specta::specta]
 pub async fn write_file(
@@ -160,10 +160,10 @@ pub async fn write_file(
     windows: State<'_, Windows>,
     path: String,
     text: String,
-    expected: Option<String>,
+    expected: api::FileVersionDto,
 ) -> Result<String, ErrorDto> {
     blocking(&windows, &window, move |core| {
-        core.write_file(&path, &text, expected.as_deref())
+        core.write_file(&path, &text, &expected)
     })
     .await
 }

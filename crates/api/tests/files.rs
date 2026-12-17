@@ -9,9 +9,9 @@ use std::sync::mpsc::Receiver;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use api::dto::{TaskEventDto, TaskIdDto};
+use api::dto::{ErrorDto, TaskEventDto, TaskIdDto};
 use api::files::{AddSource, CopyPolicy, FileEntryKind, TEXT_LIMIT};
-use api::{ApiError, Core, Event, OpenOptions};
+use api::{ApiError, Core, Event, FileVersionDto, OpenOptions};
 use camino::{Utf8Path, Utf8PathBuf};
 
 /// Upper bound for every wait; reached only if a test hangs.
@@ -195,7 +195,7 @@ fn add_files_rejects_paths_outside_project() {
         Err(ApiError::OutsideProject(_))
     ));
     assert!(matches!(
-        core.write_file("../b.txt", "x", None),
+        core.write_file("../b.txt", "x", &missing()),
         Err(ApiError::OutsideProject(_))
     ));
     // The project folder does not go into itself.
@@ -290,6 +290,7 @@ fn read_file_rejects_binary_non_utf8_and_large() {
 #[test]
 fn text_files_are_written_and_read_back_byte_for_byte() {
     let (core, folder) = open(&[("a.ttl", A_TTL)]);
+    let mut on_disk = missing();
     for text in [
         "a\nb",
         "a\nb\n",
@@ -300,8 +301,11 @@ fn text_files_are_written_and_read_back_byte_for_byte() {
         "\u{feff}😀\r\n😀\r\n",
         "",
     ] {
-        core.write_file("notes.txt", text, None)
-            .unwrap_or_else(|e| panic!("{e}"));
+        on_disk = version(
+            &core
+                .write_file("notes.txt", text, &on_disk)
+                .unwrap_or_else(|e| panic!("{e}")),
+        );
         assert_eq!(
             fs::read(folder.path.join("notes.txt")).unwrap_or_else(|e| panic!("{e}")),
             text.as_bytes(),
@@ -314,12 +318,34 @@ fn text_files_are_written_and_read_back_byte_for_byte() {
     }
 }
 
+/// The version of a file with the hash `hash`.
+fn version(hash: &str) -> FileVersionDto {
+    FileVersionDto {
+        hash: Some(hash.to_owned()),
+    }
+}
+
+/// No file.
+fn missing() -> FileVersionDto {
+    FileVersionDto { hash: None }
+}
+
+/// What the file held when writing it was refused.
+fn refused(result: Result<String, ApiError>) -> FileVersionDto {
+    match result {
+        Err(err @ ApiError::ChangedOnDisk { .. }) => *ErrorDto::from(&err)
+            .disk
+            .unwrap_or_else(|| panic!("no version in {err}")),
+        other => panic!("{other:?}"),
+    }
+}
+
 #[test]
 fn write_file_detects_conflict() {
     let (core, folder) = open(&[("a.ttl", A_TTL), ("notes.md", "one")]);
     let read = core.read_file("notes.md").unwrap_or_else(|e| panic!("{e}"));
     let hash = core
-        .write_file("notes.md", "two", Some(&read.hash))
+        .write_file("notes.md", "two", &version(&read.hash))
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(folder.read("notes.md"), "two");
     assert_eq!(
@@ -328,23 +354,32 @@ fn write_file_detects_conflict() {
             .hash,
         hash
     );
-    // Changed on disk since: not written with the old hash; written as it is without one („Overwrite“).
+    // Changed on disk since: not written with the old hash; the error says what the file holds, and an overwrite
+    // the user agrees to is for that version only.
     folder.write("notes.md", "theirs");
-    assert!(matches!(
-        core.write_file("notes.md", "three", Some(&hash)),
-        Err(ApiError::Conflict(_))
-    ));
+    let theirs = refused(core.write_file("notes.md", "three", &version(&hash)));
     assert_eq!(folder.read("notes.md"), "theirs");
-    core.write_file("notes.md", "three", None)
+    folder.write("notes.md", "theirs, again");
+    let again = refused(core.write_file("notes.md", "three", &theirs));
+    assert_ne!(again, theirs);
+    assert_eq!(folder.read("notes.md"), "theirs, again");
+    let hash = core
+        .write_file("notes.md", "three", &again)
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(folder.read("notes.md"), "three");
-    // Deleted meanwhile: a conflict with a hash; without one the file is created anew.
+    // Deleted meanwhile: refused with the hash; written anew for a file that is gone.
     fs::remove_file(folder.path.join("notes.md")).unwrap_or_else(|e| panic!("{e}"));
-    assert!(matches!(
-        core.write_file("notes.md", "four", Some(&hash)),
-        Err(ApiError::Conflict(_))
-    ));
-    core.write_file("notes.md", "four", None)
+    assert_eq!(
+        refused(core.write_file("notes.md", "four", &version(&hash))),
+        missing()
+    );
+    // ... but not over a file another program made since.
+    folder.write("notes.md", "made again");
+    let made = refused(core.write_file("notes.md", "four", &missing()));
+    assert_eq!(folder.read("notes.md"), "made again");
+    assert!(made.hash.is_some());
+    fs::remove_file(folder.path.join("notes.md")).unwrap_or_else(|e| panic!("{e}"));
+    core.write_file("notes.md", "four", &missing())
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(folder.read("notes.md"), "four");
     // No temporary file is left.

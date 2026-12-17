@@ -10,6 +10,7 @@ use std::fs;
 use std::io;
 
 use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
+use commands::save::FileVersion;
 use model::{ContentHash, Snapshot};
 use resolver::{FileKind, SKIPPED_FOLDERS, file_kind};
 use serde::{Deserialize, Serialize};
@@ -650,42 +651,24 @@ pub(crate) fn read(file: &Utf8Path, given: &str) -> Result<FileText, ApiError> {
     })
 }
 
-/// Writes `text` to `file` atomically, as saving a document does, and returns the new hash. With `expected`, the
-/// file must still have that hash, else [`ApiError::Conflict`]; a file gone meanwhile is a conflict too. Without
-/// it the file is written whatever it holds, or created.
+/// Writes `text` to `file` atomically, as saving a document does, and returns the new hash. The file must be in the
+/// version `expected`: as read, as the user agreed to overwrite it, or gone; else [`ApiError::ChangedOnDisk`] with
+/// what it holds.
 pub(crate) fn write(
     file: &Utf8Path,
     text: &str,
-    expected: Option<&str>,
+    expected: FileVersion,
 ) -> Result<String, ApiError> {
-    let current = match expected {
-        None => None,
-        Some(expected) => match fs::read(file) {
-            Ok(bytes) => {
-                let hash = ContentHash::of(&bytes);
-                if hash.to_string() != expected {
-                    return Err(ApiError::Conflict(file.to_owned()));
-                }
-                Some(hash)
-            }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                return Err(ApiError::Conflict(file.to_owned()));
-            }
-            Err(source) => {
-                return Err(ApiError::Io {
-                    path: file.to_owned(),
-                    source,
-                });
-            }
-        },
-    };
-    match commands::save::write_bytes(file, text.as_bytes(), current) {
+    let replaces = commands::save::Replaces::OneOf(vec![expected]);
+    match commands::save::write_bytes(file, text.as_bytes(), &replaces) {
         Ok(state) => Ok(state.hash.to_string()),
-        Err(
-            commands::save::SaveError::ExternallyChanged { .. }
-            | commands::save::SaveError::ExternallyDeleted { .. },
-        ) => Err(ApiError::Conflict(file.to_owned())),
-        Err(err) => Err(err.into()),
+        Err(err) => Err(match err.disk() {
+            Some(disk) => ApiError::ChangedOnDisk {
+                path: file.to_owned(),
+                disk,
+            },
+            None => err.into(),
+        }),
     }
 }
 

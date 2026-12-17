@@ -78,18 +78,21 @@ impl Core {
         files::read(&files::resolve(&state.root, path)?, path)
     }
 
-    /// Writes the text tab's `text` to the file `path` atomically and returns its new hash. With
-    /// `expected`, a file whose hash differs (changed on disk) or that is gone is not written:
-    /// [`ApiError::Conflict`]. Without it the file is written or created as it is. A loaded ontology file is
-    /// reloaded by the watcher as a change on disk.
+    /// Writes the text tab's `text` to the file `path` atomically and returns its new hash. The file must be in the
+    /// version `expected` (as read, as the user agreed to overwrite it, or gone), else it is not written:
+    /// [`ApiError::ChangedOnDisk`] says what it holds. A loaded ontology file is reloaded by the watcher as a change
+    /// on disk.
     pub fn write_file(
         &self,
         path: &str,
         text: &str,
-        expected: Option<&str>,
+        expected: &crate::save::FileVersionDto,
     ) -> Result<String, ApiError> {
         let state = self.project()?;
-        files::write(&files::resolve(&state.root, path)?, text, expected)
+        let file = files::resolve(&state.root, path)?;
+        let expected = expected.version()?;
+        let _turn = self.inner.turns.take([file.as_path()]);
+        files::write(&file, text, expected)
     }
 
     /// The names of `sources` that `folder` of the project (relative with `/`) has already, for the question
@@ -116,6 +119,7 @@ impl Core {
         let handle = self.inner.tasks.submit(Copying {
             plan,
             hold: Arc::clone(&self.inner.copy_hold),
+            turns: Arc::clone(&self.inner.turns),
         });
         crate::task::done(handle.wait()).map(|added| added.as_ref().clone())
     }
@@ -157,14 +161,25 @@ impl Core {
     /// Undoes (`undo`) or redoes the step on files `token`; returns the paths to reload.
     pub(super) fn file_step(&self, token: u64, undo: bool) -> Result<Vec<Utf8PathBuf>, ApiError> {
         let session = Arc::clone(&self.project()?.session);
+        let gone = || ApiError::Invalid("The step on files is gone".to_owned());
+        let paths: Vec<Utf8PathBuf> = {
+            let steps = session
+                .file_steps
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let step = steps.1.get(&token).ok_or_else(gone)?;
+            step.changes.iter().map(|c| c.path.clone()).collect()
+        };
+        // Before the steps: a slow write of one of the paths keeps no other step waiting.
+        let _turn = self
+            .inner
+            .turns
+            .take(paths.iter().map(Utf8PathBuf::as_path));
         let mut steps = session
             .file_steps
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let step = steps
-            .1
-            .get_mut(&token)
-            .ok_or_else(|| ApiError::Invalid("The step on files is gone".to_owned()))?;
+        let step = steps.1.get_mut(&token).ok_or_else(gone)?;
         let trash = self.trash();
         step.apply(undo, trash.as_deref())
     }
@@ -216,7 +231,12 @@ impl Core {
     ) -> Result<String, ApiError> {
         let session = Arc::clone(&self.project()?.session);
         let trash = self.trash();
+        let turn = self
+            .inner
+            .turns
+            .take(step.changes.iter().map(|c| c.path.as_path()));
         let paths = step.apply(false, trash.as_deref())?;
+        drop(turn);
         let label = step.label.clone();
         let token = {
             let mut steps = session
@@ -386,6 +406,7 @@ impl Task for Refreshing {
 struct Copying {
     plan: AddPlan,
     hold: Arc<Hold>,
+    turns: Arc<crate::save::Turns>,
 }
 
 impl Task for Copying {
@@ -424,7 +445,8 @@ impl Task for Copying {
             let size = if file.replace {
                 // Through a temporary file and a rename, as saving does: the watcher sees one change.
                 let bytes = std::fs::read(&file.from).map_err(|err| failed(&file.from, &err))?;
-                commands::save::write_bytes(&file.to, &bytes, None)
+                let _turn = self.turns.take([file.to.as_path()]);
+                commands::save::write_bytes(&file.to, &bytes, &commands::save::Replaces::Anything)
                     .map_err(|err| failed(&file.to, &err))?;
                 bytes.len() as u64
             } else {

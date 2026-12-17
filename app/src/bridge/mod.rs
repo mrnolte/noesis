@@ -284,6 +284,7 @@ pub(crate) fn internal(message: String) -> ErrorDto {
         unsaved: None,
         path: None,
         declarations: None,
+        disk: None,
     }
 }
 
@@ -390,8 +391,9 @@ pub fn finish_data_view_bench(
         rejection: None,
         field: None,
         unsaved: None,
-        path: Some(path.to_string()),
+        path: Some(path.as_str().into()),
         declarations: None,
+        disk: None,
     })?;
     app.exit(0);
     Ok(())

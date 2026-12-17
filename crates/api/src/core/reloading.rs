@@ -74,8 +74,24 @@ impl Core {
             .externally_changed
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .iter()
+            .keys()
             .copied()
+            .collect()
+    }
+
+    /// [`externally_changed`](Core::externally_changed) with what each file held when its change was seen: what a
+    /// decision is for.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn disk_changes(&self) -> Vec<DiskChange> {
+        self.session()
+            .externally_changed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(doc, disk)| DiskChange {
+                doc: (*doc).into(),
+                disk: (*disk).into(),
+            })
             .collect()
     }
 
@@ -109,8 +125,12 @@ impl Core {
                         .is_ok_and(|bytes| self.inner.own_writes.contains(path, &bytes))
             })
             .collect();
-        // Documents with unsaved changes whose files changed stay as they are, for the resolver too.
+        // Documents with unsaved changes whose files changed stay as they are, for the resolver too; also those whose
+        // files cannot be read now, which decides nothing about them. A file back as last read or written leaves
+        // nothing to decide.
         let mut kept = BTreeSet::new();
+        let mut seen = BTreeMap::new();
+        let mut resolved = BTreeSet::new();
         if !options.discard_unsaved {
             for info in &state.documents {
                 let Some(document) = snapshot.document(info.id) else {
@@ -118,12 +138,21 @@ impl Core {
                 };
                 let affected = reread.contains(&info.path)
                     || changed.iter().any(|path| info.path.starts_with(path));
-                if affected
-                    && !own.contains(&info.path)
-                    && document.dirty()
-                    && !fs::read(&info.path).is_ok_and(|bytes| document.file().matches(&bytes))
-                {
-                    kept.insert(info.id);
+                if !affected || own.contains(&info.path) || !document.dirty() {
+                    continue;
+                }
+                match FileVersion::read(&info.path) {
+                    Ok(FileVersion::Content(hash)) if hash == document.file().hash => {
+                        resolved.insert(info.id);
+                    }
+                    Ok(version) => {
+                        kept.insert(info.id);
+                        seen.insert(info.id, version);
+                    }
+                    Err(err) => {
+                        tracing::warn!(path = %info.path, %err, "cannot read a changed file; kept");
+                        kept.insert(info.id);
+                    }
                 }
             }
         }
@@ -202,30 +231,72 @@ impl Core {
             self.reloaded(&state, &mut plan, &applied)?;
         }
         let revision = self.inner.snapshots.latest().revision();
-        if !skipped.is_empty() {
-            state
-                .session
-                .externally_changed
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .extend(&skipped);
-            self.inner
-                .events
-                .send(&Event::ExternallyChanged(ExternallyChanged {
-                    revision: revision.into(),
-                    docs: skipped.iter().copied().map(DocIdDto::from).collect(),
-                    deleted: state
-                        .documents
-                        .iter()
-                        .filter(|info| skipped.contains(&info.id) && !info.path.exists())
-                        .map(|info| info.id.into())
-                        .collect(),
-                }));
-        }
+        self.report_external(&state, &skipped, seen, &resolved, revision);
         Ok(ReloadReport {
             revision: revision.into(),
             externally_changed: skipped.into_iter().collect(),
         })
+    }
+
+    /// Records and reports the documents `skipped` with unsaved changes whose files changed (`seen`: their versions as
+    /// read, the others are read now), and those whose files are back as last read or written (`resolved`). A file
+    /// that cannot be read is not reported (the next save finds it); one in the version the user decided about
+    /// already is not asked about again.
+    fn report_external(
+        &self,
+        state: &ProjectState,
+        skipped: &BTreeSet<DocId>,
+        mut seen: BTreeMap<DocId, FileVersion>,
+        resolved: &BTreeSet<DocId>,
+        revision: Revision,
+    ) {
+        for info in &state.documents {
+            if skipped.contains(&info.id) && !seen.contains_key(&info.id) {
+                match FileVersion::read(&info.path) {
+                    Ok(version) => {
+                        seen.insert(info.id, version);
+                    }
+                    Err(err) => {
+                        tracing::warn!(path = %info.path, %err, "cannot read a changed file")
+                    }
+                }
+            }
+        }
+        let session = &state.session;
+        let mut changed = Vec::new();
+        let mut cleared = Vec::new();
+        {
+            let mut externally = session
+                .externally_changed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let mut choices = session.lock_choices();
+            for (doc, version) in seen {
+                if choices.overwrite.get(&doc) == Some(&version) {
+                    continue;
+                }
+                externally.insert(doc, version);
+                changed.push(DiskChange {
+                    doc: doc.into(),
+                    disk: version.into(),
+                });
+            }
+            for doc in resolved {
+                choices.overwrite.remove(doc);
+                if externally.remove(doc).is_some() {
+                    cleared.push(DocIdDto::from(*doc));
+                }
+            }
+        }
+        if !changed.is_empty() || !cleared.is_empty() {
+            self.inner
+                .events
+                .send(&Event::ExternallyChanged(ExternallyChanged {
+                    revision: revision.into(),
+                    changed,
+                    resolved: cleared,
+                }));
+        }
     }
 
     /// Takes over what the writer applied of `plan` for the project `state`: the new project state, the source texts
@@ -360,8 +431,10 @@ impl Core {
                 .externally_changed
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
+            let mut choices = session.lock_choices();
             for doc in &touched {
                 externally.remove(doc);
+                choices.overwrite.remove(doc);
             }
         }
         if let Some(watcher) = state

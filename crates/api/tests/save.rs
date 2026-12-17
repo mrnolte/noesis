@@ -11,10 +11,12 @@ use std::time::{Duration, Instant};
 
 use api::dto::{CommandDto, RevisionDto, TaskEventDto, TaskKindDto, TransactionDto};
 use api::{
-    AutoSave, Core, CoreOptions, DocId, Event, Layer, ModelChanged, OpenOptions, ProjectInfo,
-    ReloadOptions, SaveErrorCode, SaveReport, SaveRequest, SettingValueDto, UserSettings, options,
+    AutoSave, Core, CoreOptions, DiskChange, DocId, Event, FileVersionDto, Layer, ModelChanged,
+    OpenOptions, ProjectInfo, ReloadOptions, SaveErrorCode, SaveReport, SaveRequest,
+    SettingValueDto, UserSettings, options,
 };
 use camino::{Utf8Path, Utf8PathBuf};
+use model::ContentHash;
 
 /// Upper bound for every wait; reached only if a test hangs.
 const GUARD: Duration = Duration::from_secs(20);
@@ -124,11 +126,16 @@ fn latest(core: &Core) -> RevisionDto {
 
 /// Sets the prefix `ex` in `doc`: a change that is not saved.
 fn change(core: &Core, doc: DocId) {
+    change_to(core, doc, "ex");
+}
+
+/// Sets the prefix `prefix` in `doc`: another name, another change.
+fn change_to(core: &Core, doc: DocId, prefix: &str) {
     let tx = TransactionDto {
         label: "Set prefix".to_owned(),
         commands: vec![CommandDto::SetPrefix {
             doc: doc.into(),
-            prefix: "ex".to_owned(),
+            prefix: prefix.to_owned(),
             namespace: "http://example.org/ex#".to_owned(),
         }],
         expected: latest(core),
@@ -294,9 +301,80 @@ fn save_of_deleted_file_is_refused() {
     assert!(!folder.path.join("a.ttl").exists());
 
     // „Keep Mine (Recreate File on Save)“.
-    core.keep_mine(&[a]).unwrap_or_else(|e| panic!("{e}"));
+    keep_mine(&core, a);
     assert_eq!(save(&core, &[a]).saved, vec![a.into()]);
     assert_eq!(folder.read("a.ttl"), text(&core, a));
+}
+
+/// „Keep Mine“ for `doc` in the version of its file the core knows.
+fn keep_mine(core: &Core, doc: DocId) {
+    let seen: Vec<DiskChange> = core
+        .disk_changes()
+        .into_iter()
+        .filter(|change| DocId::from(change.doc) == doc)
+        .collect();
+    assert_eq!(seen.len(), 1, "{doc} is not to be decided");
+    core.keep_mine(&seen).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn keeping_mine_for_a_deleted_file_does_not_overwrite_one_made_again() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder);
+    let a = doc(&info, "a.ttl");
+    change(&core, a);
+    fs::remove_file(folder.path.join("a.ttl")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        codes(&save(&core, &[a])),
+        vec![(a, SaveErrorCode::ExternallyDeleted)]
+    );
+    keep_mine(&core, a);
+    // Another program makes the file again before the save.
+    let theirs = with_d(A_TTL);
+    folder.write("a.ttl", &theirs);
+    let report = save(&core, &[a]);
+    assert_eq!(codes(&report), vec![(a, SaveErrorCode::ExternallyChanged)]);
+    assert!(
+        report.failed[0]
+            .disk
+            .as_ref()
+            .is_some_and(|disk| disk.hash.is_some())
+    );
+    assert_eq!(folder.read("a.ttl"), theirs);
+    assert!(dirty(&core, a));
+}
+
+#[test]
+fn a_version_decided_about_is_not_asked_again() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder);
+    let a = doc(&info, "a.ttl");
+    change(&core, a);
+    let path = folder.write("a.ttl", &with_d(A_TTL));
+    let events = core.subscribe();
+    let reload = |path: &Utf8PathBuf| {
+        core.reload(std::slice::from_ref(path), &ReloadOptions::default())
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    reload(&path);
+    keep_mine(&core, a);
+    // Read again in the same version: decided, nothing to ask; also a dismissed question is not asked again then.
+    reload(&path);
+    assert!(core.externally_changed().is_empty());
+    // In another version: asked again.
+    let path = folder.write("a.ttl", &with_d(&with_d(A_TTL)));
+    reload(&path);
+    assert_eq!(core.externally_changed(), vec![a]);
+    let asked: Vec<usize> = events
+        .try_iter()
+        .filter_map(|event| match event {
+            Event::ExternallyChanged(changed) => Some(changed.changed.len()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(asked, vec![1, 1]);
 }
 
 #[test]
@@ -310,7 +388,7 @@ fn keep_mine_overwrites_and_clears_externally_changed() {
     core.reload(std::slice::from_ref(&path), &ReloadOptions::default())
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(core.externally_changed(), vec![a]);
-    core.keep_mine(&[a]).unwrap_or_else(|e| panic!("{e}"));
+    keep_mine(&core, a);
     assert!(core.externally_changed().is_empty());
 
     // The file changes once more: that change was not seen, so it is not overwritten.
@@ -318,7 +396,7 @@ fn keep_mine_overwrites_and_clears_externally_changed() {
     let report = save(&core, &[a]);
     assert_eq!(codes(&report), vec![(a, SaveErrorCode::ExternallyChanged)]);
 
-    core.keep_mine(&[a]).unwrap_or_else(|e| panic!("{e}"));
+    keep_mine(&core, a);
     assert_eq!(save(&core, &[a]).saved, vec![a.into()]);
     assert_eq!(folder.read("a.ttl"), text(&core, a));
     assert!(!folder.read("a.ttl").contains(":D a owl:Class"));
@@ -416,6 +494,38 @@ fn reload_between_write_and_mark_saved_is_no_external_change() {
             || matches!(&event, Event::ModelChanged(c) if c.label == "External Change")
     });
     assert!(!external);
+    assert!(core.externally_changed().is_empty());
+}
+
+#[test]
+fn a_second_save_of_a_file_waits_until_the_first_is_recorded() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder);
+    let a = doc(&info, "a.ttl");
+    change(&core, a);
+    let hold = core.hold_saving();
+    let saver = |core: &Core| {
+        let core = core.clone();
+        thread::spawn(move || core.save(&[a], &SaveRequest::default()))
+    };
+    let first = saver(&core);
+    wait_written(&folder, "a.ttl", A_TTL);
+    // Typed on while the first save is not recorded yet, and saved again.
+    change_to(&core, a, "other");
+    let second = saver(&core);
+    thread::sleep(Duration::from_millis(200));
+    assert!(!second.is_finished(), "the second save went ahead");
+    drop(hold);
+    for saving in [first, second] {
+        let report = saving
+            .join()
+            .unwrap_or_else(|_| panic!("panicked"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+    }
+    assert_eq!(folder.read("a.ttl"), text(&core, a));
+    assert!(!dirty(&core, a));
     assert!(core.externally_changed().is_empty());
 }
 
@@ -635,8 +745,22 @@ fn event_names_deleted_files() {
         Event::ExternallyChanged(changed) => Some(changed),
         _ => None,
     });
-    assert_eq!(changed.docs, vec![a.into(), b.into()]);
-    assert_eq!(changed.deleted, vec![a.into()]);
+    assert_eq!(
+        changed.changed,
+        vec![
+            DiskChange {
+                doc: a.into(),
+                disk: FileVersionDto { hash: None },
+            },
+            DiskChange {
+                doc: b.into(),
+                disk: FileVersionDto {
+                    hash: Some(ContentHash::of(with_d(B_TTL).as_bytes()).to_string()),
+                },
+            },
+        ]
+    );
+    assert!(changed.resolved.is_empty());
 }
 
 #[test]
@@ -692,7 +816,7 @@ fn merge_reports_a_base_changed_while_reading() {
     };
     assert!(hold.reached(GUARD));
     // Between reading the file and merging, the user keeps theirs and saves: the base is new.
-    core.keep_mine(&[a]).unwrap_or_else(|e| panic!("{e}"));
+    keep_mine(&core, a);
     assert_eq!(save(&core, &[a]).saved, vec![a.into()]);
     hold.release();
     let merged = merging.join().unwrap_or_else(|_| panic!("joins"));

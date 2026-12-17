@@ -3,6 +3,7 @@
 use std::fs;
 
 use camino::{Utf8Path, Utf8PathBuf};
+use commands::save::{FileVersion, Replaces};
 use model::{Format, MissingDeclarations, ParsedOntology, ReadBack};
 
 use crate::error::ApiError;
@@ -145,16 +146,17 @@ impl Project {
         if request.check {
             return Ok(FormatOutcome::WouldChange(output));
         }
-        // In place, the file must still be the one loaded and the document editable.
-        let expected = if output == info.path {
+        // In place, also under another name for the same file (a link, another case), the file must still be the one
+        // loaded and the document editable.
+        let replaces = if crate::paths::same_location(&output, &info.path) {
             if !document.editable().is_editable() {
                 return Err(ApiError::ReadOnly(info.path.clone()));
             }
-            Some(state.hash)
+            Replaces::OneOf(vec![FileVersion::Content(state.hash)])
         } else {
-            None
+            Replaces::Anything
         };
-        commands::save::write_bytes(&output, &bytes, expected)?;
+        commands::save::write_bytes(&output, &bytes, &replaces)?;
         Ok(FormatOutcome::Written(output))
     }
 }

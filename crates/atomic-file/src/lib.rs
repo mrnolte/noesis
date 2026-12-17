@@ -105,15 +105,18 @@ impl<E> From<io::Error> for Error<E> {
     }
 }
 
-/// How often the rename is tried while another process holds the target.
-const RENAME_ATTEMPTS: u32 = 5;
+/// The check of [`write_checked`] on the content of the file now (`None`: no file).
+type Check<'a, E> = &'a mut dyn FnMut(Option<&[u8]>) -> Result<(), E>;
 
-/// The pause after the first failed rename; it doubles after each further one.
-const RENAME_PAUSE: Duration = Duration::from_millis(20);
+/// How often the target is read or replaced while another process holds it.
+const ATTEMPTS: u32 = 5;
+
+/// The pause after the first failed attempt; it doubles after each further one.
+const PAUSE: Duration = Duration::from_millis(20);
 
 /// Replaces the content of `path` by `bytes` under `policy`.
 pub fn write(path: impl AsRef<Path>, bytes: &[u8], policy: &Policy) -> io::Result<Written> {
-    let unchecked = None::<fn(Option<&[u8]>) -> Result<(), Infallible>>;
+    let unchecked: Option<Check<'_, Infallible>> = None;
     write_with(path.as_ref(), bytes, policy, unchecked).map_err(|err| match err {
         Error::Io(err) => err,
         Error::Refused(never) => match never {},
@@ -122,20 +125,25 @@ pub fn write(path: impl AsRef<Path>, bytes: &[u8], policy: &Policy) -> io::Resul
 
 /// Replaces the content of `path` by `bytes` under `policy` if `check` accepts the content the file holds now
 /// (`None`: no file). With links followed, the content is the final target's.
+///
+/// `check` is asked before anything is written and again right before each attempt to replace the file, so that a
+/// change by another program while the bytes were written or the file was locked is seen too; so the file is read
+/// once more for each attempt. Between the last check and the rename a change can still get lost: the programs share
+/// no lock.
 pub fn write_checked<E>(
     path: impl AsRef<Path>,
     bytes: &[u8],
     policy: &Policy,
-    check: impl FnOnce(Option<&[u8]>) -> Result<(), E>,
+    mut check: impl FnMut(Option<&[u8]>) -> Result<(), E>,
 ) -> Result<Written, Error<E>> {
-    write_with(path.as_ref(), bytes, policy, Some(check))
+    write_with(path.as_ref(), bytes, policy, Some(&mut check))
 }
 
 fn write_with<E>(
     path: &Path,
     bytes: &[u8],
     policy: &Policy,
-    check: Option<impl FnOnce(Option<&[u8]>) -> Result<(), E>>,
+    mut check: Option<Check<'_, E>>,
 ) -> Result<Written, Error<E>> {
     let target = if policy.follow_links {
         resolve_links(path)?
@@ -143,12 +151,8 @@ fn write_with<E>(
         path.to_path_buf()
     };
     if check.is_some() || policy.skip_unchanged {
-        let current = match fs::read(&target) {
-            Ok(current) => Some(current),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => None,
-            Err(err) => return Err(Error::Io(err)),
-        };
-        if let Some(check) = check {
+        let current = retrying(policy, &target, || Ok(content(&target)?))?;
+        if let Some(check) = &mut check {
             check(current.as_deref()).map_err(Error::Refused)?;
         }
         if policy.skip_unchanged && current.as_deref() == Some(bytes) {
@@ -156,22 +160,62 @@ fn write_with<E>(
             return Ok(Written::Unchanged);
         }
     }
-    let permissions = if policy.keep_permissions {
-        match fs::metadata(&target) {
-            Ok(meta) => Some(meta.permissions()),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => None,
-            Err(err) => return Err(Error::Io(err)),
-        }
-    } else {
-        None
-    };
     let dir = folder(&target);
     if policy.create_parents {
         fs::create_dir_all(dir)?;
     }
-    replace(&target, dir, bytes, permissions, policy)?;
+    let mut temp = Some(temporary(&target, dir, bytes, policy)?);
+    retrying(policy, &target, || {
+        if let Some(check) = &mut check {
+            check(content(&target)?.as_deref()).map_err(Error::Refused)?;
+        }
+        match temp.take().map(|file| file.persist(&target)) {
+            Some(Err(err)) => {
+                temp = Some(err.file);
+                Err(Error::Io(err.error))
+            }
+            Some(Ok(_)) | None => Ok(()),
+        }
+    })?;
+    // The file holds the new bytes now; reporting an error would make the caller take a written file for an
+    // unwritten one.
+    if policy.sync_folder
+        && let Err(err) = sync_dir(dir)
+    {
+        tracing::warn!(dir = %dir.display(), %err, "cannot flush the folder after writing");
+    }
     tracing::debug!(path = %path.display(), "written");
     Ok(Written::Replaced)
+}
+
+/// What the file `path` holds; `None` if there is none.
+fn content(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(current) => Ok(Some(current)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+/// Does `action` on `target`, again after a pause while another process holds it ([`Policy::retry_locked`]).
+fn retrying<T, E>(
+    policy: &Policy,
+    target: &Path,
+    mut action: impl FnMut() -> Result<T, Error<E>>,
+) -> Result<T, Error<E>> {
+    let attempts = if policy.retry_locked { ATTEMPTS } else { 1 };
+    let mut pause = PAUSE;
+    for attempt in 1..attempts {
+        match action() {
+            Err(Error::Io(err)) if is_locked(&err) => {
+                tracing::debug!(path = %target.display(), attempt, error = %err, "target locked; retrying");
+                std::thread::sleep(pause);
+                pause *= 2;
+            }
+            done => return done,
+        }
+    }
+    action()
 }
 
 /// The folder `target` lies in.
@@ -201,66 +245,55 @@ fn resolve_links(path: &Path) -> io::Result<PathBuf> {
     Err(io::Error::other("too many levels of symbolic links"))
 }
 
-fn replace(
+/// A synced temporary file in `dir` with `bytes` and the permissions `target` is to have. Its name does not grow with
+/// the target's, which may be as long as the file system allows.
+fn temporary(
     target: &Path,
     dir: &Path,
     bytes: &[u8],
-    permissions: Option<fs::Permissions>,
     policy: &Policy,
-) -> io::Result<()> {
-    let name = target
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let prefix = format!(".{name}.noesis-");
-    let mut builder = tempfile::Builder::new();
-    builder.prefix(&prefix).suffix(".tmp");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        // A temporary file is private (0600) by default.
-        if policy.new_file == NewFile::Shared {
-            builder.permissions(fs::Permissions::from_mode(0o666));
-        }
-    }
-    let mut temp = builder.tempfile_in(dir)?;
+) -> io::Result<tempfile::NamedTempFile> {
+    let existing = match fs::metadata(target) {
+        Ok(meta) => Some(meta),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+        Err(err) => return Err(err),
+    };
+    let permissions = existing
+        .as_ref()
+        .filter(|_| policy.keep_permissions)
+        .map(fs::Metadata::permissions);
+    let mut temp = empty_temporary(dir, existing.is_some(), policy)?;
     temp.write_all(bytes)?;
-    temp.as_file().sync_all()?;
     // A read-only temporary file could not be deleted on failure under Windows.
     if let Some(permissions) = permissions
         && cfg!(unix)
     {
         fs::set_permissions(temp.path(), permissions)?;
     }
-    let attempts = if policy.retry_locked {
-        RENAME_ATTEMPTS
-    } else {
-        1
-    };
-    let mut pause = RENAME_PAUSE;
-    let mut attempt = 1;
-    loop {
-        match temp.persist(target) {
-            Ok(_) => break,
-            Err(err) if attempt < attempts && is_locked(&err.error) => {
-                tracing::debug!(path = %target.display(), attempt, error = %err.error, "target locked; retrying");
-                temp = err.file;
-                std::thread::sleep(pause);
-                pause *= 2;
-                attempt += 1;
-            }
-            // Dropping the temporary file inside the error deletes it.
-            Err(err) => return Err(err.error),
+    temp.as_file().sync_all()?;
+    Ok(temp)
+}
+
+/// An empty temporary file in `dir`: private if it `replaces` a file (which may be private), until it gets that
+/// file's permissions once written.
+fn empty_temporary(
+    dir: &Path,
+    replaces: bool,
+    policy: &Policy,
+) -> io::Result<tempfile::NamedTempFile> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".noesis-").suffix(".tmp");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // A temporary file is private (0600) by default.
+        if !replaces && policy.new_file == NewFile::Shared {
+            builder.permissions(fs::Permissions::from_mode(0o666));
         }
     }
-    // The file holds the new bytes now; reporting an error would make the caller take a written file for an
-    // unwritten one.
-    if policy.sync_folder
-        && let Err(err) = sync_dir(dir)
-    {
-        tracing::warn!(dir = %dir.display(), %err, "cannot flush the folder after writing");
-    }
-    Ok(())
+    #[cfg(not(unix))]
+    let _ = (replaces, policy);
+    builder.tempfile_in(dir)
 }
 
 /// Whether `err` says another process holds the file, which may pass shortly.
@@ -332,6 +365,66 @@ mod tests {
         });
         assert!(matches!(result, Err(Error::Refused("changed"))));
         assert_eq!(fs::read(&path).unwrap_or_default(), b"theirs");
+    }
+
+    #[test]
+    fn a_change_while_the_bytes_are_written_is_refused() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        for before in [Some(b"seen".as_slice()), None] {
+            let path = dir.path().join("a.txt");
+            let _ = fs::remove_file(&path);
+            if let Some(before) = before {
+                fs::write(&path, before).unwrap_or_else(|e| panic!("{e}"));
+            }
+            let mut asked = 0;
+            let result = write_checked(&path, b"mine", &Policy::PROJECT_FILE, |current| {
+                asked += 1;
+                if current != before {
+                    return Err("changed");
+                }
+                // Another program writes right after the first look.
+                fs::write(&path, b"theirs").unwrap_or_else(|e| panic!("{e}"));
+                Ok(())
+            });
+            assert!(
+                matches!(result, Err(Error::Refused("changed"))),
+                "{before:?}: {result:?}"
+            );
+            assert_eq!(asked, 2);
+            assert_eq!(fs::read(&path).unwrap_or_default(), b"theirs");
+            assert!(leftovers(dir.path()).is_empty());
+        }
+    }
+
+    #[test]
+    fn names_as_long_as_the_file_system_allows_are_written() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        // At most 255 bytes (Linux, macOS) or 255 UTF-16 units (Windows).
+        for name in [format!("{}.ttl", "a".repeat(251)), "ä".repeat(127)] {
+            let path = dir.path().join(name);
+            let long = if cfg!(windows) {
+                // Beyond the limit of 260 characters for a path without this prefix.
+                PathBuf::from(format!(r"\\?\{}", path.display()))
+            } else {
+                path
+            };
+            fs::write(&long, b"old").unwrap_or_else(|e| panic!("{e}"));
+            write(&long, b"new", &Policy::PROJECT_FILE).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(fs::read(&long).unwrap_or_default(), b"new");
+        }
+        assert!(leftovers(dir.path()).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_temporary_file_for_an_existing_file_is_private_before_it_is_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let mode = empty_temporary(dir.path(), true, &Policy::PROJECT_FILE)
+            .and_then(|temp| temp.as_file().metadata())
+            .map(|meta| meta.permissions().mode() & 0o777)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(mode, 0o600);
     }
 
     #[test]
@@ -415,6 +508,78 @@ mod tests {
         };
         assert!(write(&path, b"newer", &policy).is_err());
         drop(held);
+        assert!(leftovers(dir.path()).is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_target_no_one_may_read_for_a_moment_is_read_once_free() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let path = dir.path().join("a.txt");
+        fs::write(&path, b"seen").unwrap_or_else(|e| panic!("{e}"));
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            drop(held);
+        });
+        let result = write_checked(&path, b"mine", &Policy::PROJECT_FILE, |current| {
+            if current == Some(b"seen".as_slice()) {
+                Ok(())
+            } else {
+                Err("changed")
+            }
+        });
+        release.join().unwrap_or_else(|_| panic!("joins"));
+        assert!(matches!(result, Ok(Written::Replaced)), "{result:?}");
+        assert_eq!(fs::read(&path).unwrap_or_default(), b"mine");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_change_while_the_target_is_locked_is_refused() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let path = dir.path().join("a.txt");
+        fs::write(&path, b"seen").unwrap_or_else(|e| panic!("{e}"));
+        let mut held = Some(
+            fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(&path)
+                .unwrap_or_else(|e| panic!("{e}")),
+        );
+        let mut asked = 0;
+        let result = write_checked(&path, b"mine", &Policy::PROJECT_FILE, |current| {
+            asked += 1;
+            if current != Some(b"seen".as_slice()) {
+                return Err("changed");
+            }
+            // The first rename failed on the lock; whoever held the file then writes it.
+            if asked == 3 {
+                drop(held.take());
+                fs::write(&path, b"theirs").unwrap_or_else(|e| panic!("{e}"));
+                held = fs::OpenOptions::new()
+                    .read(true)
+                    .share_mode(1)
+                    .open(&path)
+                    .ok();
+            }
+            if asked == 4 {
+                return Err("asked again with the old content");
+            }
+            Ok(())
+        });
+        assert!(
+            matches!(result, Err(Error::Refused("changed"))),
+            "{result:?}"
+        );
+        drop(held);
+        assert_eq!(fs::read(&path).unwrap_or_default(), b"theirs");
         assert!(leftovers(dir.path()).is_empty());
     }
 }

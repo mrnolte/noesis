@@ -42,6 +42,7 @@ function refused(token: number): CoreError {
     unsaved: null,
     path: null,
     declarations: null,
+    disk: null,
   };
   return new CoreError(error);
 }

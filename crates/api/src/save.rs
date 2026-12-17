@@ -2,11 +2,11 @@
 //! [`Core::save`](crate::Core::save) coordinates preparation, disk writes and writer acknowledgement.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use commands::save::SaveError;
+use commands::save::{FileVersion, SaveError};
 use model::{ContentHash, DocId};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -21,6 +21,47 @@ pub struct SaveRequest {
     /// The user agreed that documents without format-preserving output are rewritten; the core remembers
     /// it for each of them for the session.
     pub allow_rewrite: bool,
+}
+
+/// A version of a file on disk as the UI holds it: the hash of its content, without one if there is no file. The
+/// version the user saw is what a confirmation to overwrite is for.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+pub struct FileVersionDto {
+    /// The hash of the content; without one, there is no file.
+    pub hash: Option<String>,
+}
+
+impl From<FileVersion> for FileVersionDto {
+    fn from(version: FileVersion) -> FileVersionDto {
+        FileVersionDto {
+            hash: match version {
+                FileVersion::Content(hash) => Some(hash.to_string()),
+                FileVersion::Missing => None,
+            },
+        }
+    }
+}
+
+impl FileVersionDto {
+    /// The version it stands for; a hash that is none is invalid.
+    pub(crate) fn version(&self) -> Result<FileVersion, ApiError> {
+        match &self.hash {
+            None => Ok(FileVersion::Missing),
+            Some(hash) => ContentHash::parse(hash)
+                .map(FileVersion::Content)
+                .ok_or_else(|| ApiError::Invalid(format!("{hash} is no hash of a file"))),
+        }
+    }
+}
+
+/// A document whose file changed on disk while it had unsaved changes, with what the file holds: what the user
+/// decides about.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+pub struct DiskChange {
+    /// The document.
+    pub doc: DocIdDto,
+    /// What its file holds.
+    pub disk: FileVersionDto,
 }
 
 /// What saving did.
@@ -45,6 +86,9 @@ pub struct SaveErrorDto {
     pub code: SaveErrorCode,
     /// What went wrong, in one sentence.
     pub message: String,
+    /// What the file holds now, for [`SaveErrorCode::ExternallyChanged`] and [`SaveErrorCode::ExternallyDeleted`]:
+    /// the version a „Keep Mine“ is for.
+    pub disk: Option<FileVersionDto>,
 }
 
 /// The kind of a [`SaveErrorDto`]: what the UI does about it.
@@ -87,6 +131,7 @@ impl SaveErrorDto {
             path: path.to_string(),
             code,
             message: error.to_string(),
+            disk: error.disk().map(Into::into),
         }
     }
 
@@ -97,6 +142,7 @@ impl SaveErrorDto {
             path: path.to_string(),
             code: SaveErrorCode::Io,
             message: error.to_string(),
+            disk: None,
         }
     }
 }
@@ -188,14 +234,78 @@ impl OwnWrites {
     }
 }
 
+/// The files the core writes, one write per place at a time: a write starts from the file the write before it left
+/// and the writer recorded, never from the state before that one, which would look changed by someone else.
+#[derive(Default)]
+pub(crate) struct Turns {
+    busy: Mutex<BTreeSet<String>>,
+    freed: Condvar,
+}
+
+/// The turn to write some places; the next write of them may start once it is dropped.
+pub(crate) struct Turn {
+    turns: Arc<Turns>,
+    keys: BTreeSet<String>,
+}
+
+impl Turns {
+    /// Waits until no other write of one of `paths` is under way and takes the turn for all of them at once. A place
+    /// is its name in its folder, whatever the folder is called (links, case, short names), and whether the file
+    /// exists or not. A file and the folder it lies in are two places.
+    pub(crate) fn take<'a>(
+        self: &Arc<Self>,
+        paths: impl IntoIterator<Item = &'a Utf8Path>,
+    ) -> Turn {
+        let keys: BTreeSet<String> = paths.into_iter().map(place).collect();
+        let mut busy = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
+        while keys.iter().any(|key| busy.contains(key)) {
+            busy = self
+                .freed
+                .wait(busy)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        busy.extend(keys.iter().cloned());
+        Turn {
+            turns: Arc::clone(self),
+            keys,
+        }
+    }
+}
+
+/// The key of the place `path` names for [`Turns`]: the name in the folder as the file system knows it.
+fn place(path: &Utf8Path) -> String {
+    let real = path
+        .parent()
+        .zip(path.file_name())
+        .and_then(|(folder, name)| {
+            let folder = std::fs::canonicalize(folder).ok()?;
+            Some(Utf8PathBuf::from_path_buf(folder).ok()?.join(name))
+        });
+    crate::paths::location_key(real.as_deref().unwrap_or(path))
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let mut busy = self
+            .turns
+            .busy
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        for key in &self.keys {
+            busy.remove(key);
+        }
+        self.turns.freed.notify_all();
+    }
+}
+
 /// What the user decided about documents, for the session.
 #[derive(Default)]
 pub(crate) struct Choices {
     /// Documents that may be rewritten in a new layout.
     pub(crate) rewrite: BTreeSet<DocId>,
     /// Documents whose files the next save overwrites although they changed on disk („Keep Mine“), with
-    /// the hash of the file the user saw (`None`: it was gone). A file that changed again is not overwritten.
-    pub(crate) overwrite: BTreeMap<DocId, Option<ContentHash>>,
+    /// the version of the file the user saw. A file that changed again is not overwritten.
+    pub(crate) overwrite: BTreeMap<DocId, FileVersion>,
 }
 
 /// Keeps saving from recording its writes while it lives: for tests of what happens in between.
@@ -246,6 +356,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_place_is_the_same_whether_its_file_exists_or_not() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let dir = Utf8PathBuf::from_path_buf(dir.path().to_path_buf())
+            .unwrap_or_else(|_| panic!("UTF-8"));
+        let file = dir.join("a.txt");
+        let missing = place(&file);
+        std::fs::write(&file, "x").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(place(&file), missing);
+        assert_eq!(place(&dir.join("sub/../a.txt")), missing);
+        assert_ne!(place(&dir.join("b.txt")), missing);
+    }
+
+    #[test]
     fn save_error_dto_codes() {
         // The message of `NotWritable` names the component (checked below with every other case).
         let not_writable = "EquivalentClasses(:A) cannot be saved as Functional Syntax";
@@ -253,7 +376,10 @@ mod tests {
         let path = Utf8PathBuf::from("o.ttl");
         let cases = [
             (
-                SaveError::ExternallyChanged { path: path.clone() },
+                SaveError::ExternallyChanged {
+                    path: path.clone(),
+                    found: ContentHash::of(b"theirs"),
+                },
                 SaveErrorCode::ExternallyChanged,
             ),
             (

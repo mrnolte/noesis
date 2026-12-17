@@ -230,8 +230,7 @@ fn write_node(path: &Utf8Path, node: &Node) -> Result<(), ApiError> {
         Node::File(bytes) => write_file(path, bytes),
         Node::Folder(entries) => {
             let dir = path.parent().unwrap_or(Utf8Path::new("."));
-            let name = path.file_name().unwrap_or_default();
-            let built = temporary_folder(dir, name).map_err(io_error(path))?;
+            let built = temporary_folder(dir).map_err(io_error(path))?;
             let done = write_children(&built, entries)
                 .and_then(|()| fs::rename(&built, path).map_err(io_error(path)));
             if done.is_err()
@@ -247,13 +246,14 @@ fn write_node(path: &Utf8Path, node: &Node) -> Result<(), ApiError> {
     }
 }
 
-/// A new empty folder in `dir` under a name hidden from the user, `.<name>.noesis-<n>`. Made like any folder, so it
-/// gets the permissions a folder made in `dir` gets.
-fn temporary_folder(dir: &Utf8Path, name: &str) -> io::Result<Utf8PathBuf> {
+/// A new empty folder in `dir` under a name hidden from the user, `.noesis-<process>-<n>`: short, as the folder it
+/// becomes may have a name as long as the file system allows. Made like any folder, so it gets the permissions a
+/// folder made in `dir` gets.
+fn temporary_folder(dir: &Utf8Path) -> io::Result<Utf8PathBuf> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     loop {
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let candidate = dir.join(format!(".{name}.noesis-{}-{n}", std::process::id()));
+        let candidate = dir.join(format!(".noesis-{}-{n}", std::process::id()));
         match fs::create_dir(&candidate) {
             Ok(()) => return Ok(candidate),
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
@@ -991,6 +991,26 @@ mod tests {
             .unwrap_or_default();
         names.sort();
         names
+    }
+
+    #[test]
+    fn a_folder_with_the_longest_name_comes_back() {
+        let (_dir, root) = folder();
+        // Windows: within the 260 characters of a whole path, the temporary folder too.
+        let name = "f".repeat(if cfg!(windows) { 150 } else { 255 });
+        let mut step = FileStep {
+            label: "Make".to_owned(),
+            changes: vec![Change {
+                path: root.join(&name),
+                before: None,
+                after: Some(Node::Folder(vec![(
+                    "a".to_owned(),
+                    Node::File(b"a".to_vec()),
+                )])),
+            }],
+        };
+        step.apply(false, None).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(entries(&root), vec![name]);
     }
 
     #[test]
