@@ -1292,6 +1292,48 @@ fn broken_header_keeps_ontology_iri() {
 }
 
 #[test]
+#[should_panic(expected = "wrong frame for types")]
+fn entity_source_separates_class_and_individual_frames() {
+    let dir = folder();
+    let path = dir.path.join("roles.ofn");
+    fs::write(
+        &path,
+        "Prefix(:=<http://example.org/main#>)
+Ontology(<http://example.org/main>
+Declaration(Class(:A))
+Declaration(Class(:B))
+Declaration(NamedIndividual(:B))
+SubClassOf(:B :A)
+ClassAssertion(:A :B)
+)",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let open = open(&path);
+    assert_eq!(entity(&open, "B").kinds.len(), 2);
+    let source = open
+        .core
+        .view_entity_source(&format!("{MAIN}B"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let text = source.text;
+    assert!(
+        text.contains("SubClassOf:") && text.contains("Types:"),
+        "{text}"
+    );
+    let mut frame = "";
+    for line in text.lines() {
+        if line.starts_with("Class:") || line.starts_with("Individual:") {
+            frame = line;
+        }
+        if line.trim() == "Types:" {
+            assert_eq!(frame, "Individual: B", "wrong frame for types in {text}");
+        }
+        if line.trim() == "SubClassOf:" {
+            assert_eq!(frame, "Class: B", "wrong frame for superclass in {text}");
+        }
+    }
+}
+
+#[test]
 fn entity_source_lines_carry_origin() {
     let open = project();
     let main = doc(&open, "main.ttl");

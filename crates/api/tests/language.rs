@@ -931,3 +931,156 @@ fn language_problem_of_a_punning_is_in_its_ontology() {
         "{found:?}"
     );
 }
+
+#[test]
+#[should_panic(expected = "removed axiom counted on the current language page")]
+fn language_page_does_not_count_removed_constructs_as_current() {
+    use api::language::TargetSide;
+    use api::language_details::LanguageGroupKey;
+    let open = project(&[("inv.ofn", INVERSE)]);
+    let inv = doc(&open, "inv.ofn");
+    let key = LanguageGroupKey::Construct { letter: "I".into() };
+    let page = || {
+        open.core
+            .language_page(inv, TargetSide::Ontology, &key, &Default::default(), 0, 10)
+            .expect("page")
+    };
+    let before = computed_details(&open, inv);
+    let initial = page();
+    assert_eq!(initial.total, 1);
+    let id = initial.items[0].location.as_ref().unwrap().axiom.unwrap();
+    let change = open
+        .core
+        .execute(TransactionDto {
+            label: "Remove inverse".into(),
+            expected: before.revision,
+            commands: vec![CommandDto::RemoveComponent { id: id.into() }],
+        })
+        .unwrap();
+    let first = page();
+    let settled = computed_details(&open, inv);
+    assert_eq!(settled.revision, change.revision);
+    assert_eq!(page().total, 0);
+    assert!(
+        first.revision != change.revision || first.total == 0,
+        "removed axiom counted on the current language page: {first:?}"
+    );
+}
+
+#[test]
+#[should_panic(expected = "one imported axiom counted multiple times")]
+fn import_summary_counts_axioms_once_for_multiple_profile_violations() {
+    use api::language::TargetSide;
+    let dir = folder();
+    let root = dir.path.join("project");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        dir.path.join("lib.ofn"),
+        INVERSE
+            .replace("example.com/inv", "example.com/lib")
+            .replace("SubClassOf(:A ObjectAllValuesFrom(:p :A))", ""),
+    )
+    .unwrap();
+    fs::write(
+        root.join("catalog-v001.xml"),
+        CATALOG.replace("lib.ofn", "../lib.ofn"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.ofn"),
+        "Ontology(<http://example.com/main> Import(<http://example.com/lib>))",
+    )
+    .unwrap();
+    let open = open(&root, vec![dir]);
+    let main = doc(&open, "main.ofn");
+    open.core
+        .set_language_targets(main, TargetSide::Closure, &["EL".to_owned()])
+        .unwrap();
+    let found = problems(&open, "project.profile-exceeded");
+    let snapshot = open.core.snapshots().latest();
+    let lib = snapshot
+        .documents()
+        .find(|d| d.path().ends_with("lib.ofn"))
+        .expect("import")
+        .id();
+    computed_details(&open, lib);
+    let el = api::language_details::LanguageGroupKey::Profile {
+        profile: ProfileDto::El,
+    };
+    let page = open
+        .core
+        .language_page(lib, TargetSide::Ontology, &el, &Default::default(), 0, 10)
+        .unwrap();
+    let ids: Vec<_> = page
+        .items
+        .iter()
+        .map(|item| item.location.as_ref().unwrap().axiom.unwrap())
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert_eq!(ids[0], ids[1]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].starts_with("1 axiom is beyond"),
+        "one imported axiom counted multiple times: {found:?}"
+    );
+}
+
+#[test]
+#[should_panic(expected = "new axiom paired with the old violation")]
+fn language_page_pairs_the_replaced_axiom_with_its_current_violation() {
+    use api::edit::{FieldEditDto, FieldTarget, FieldValueDto};
+    use api::language::TargetSide;
+    use api::language_details::LanguageGroupKey;
+    let text = INVERSE.replace(
+        "SubClassOf(:A ObjectAllValuesFrom(ObjectInverseOf(:p) :A))",
+        "",
+    );
+    let open = project(&[("inv.ofn", &text)]);
+    let doc = doc(&open, "inv.ofn");
+    let group = LanguageGroupKey::Profile {
+        profile: ProfileDto::El,
+    };
+    let page = || {
+        open.core
+            .language_page(
+                doc,
+                TargetSide::Ontology,
+                &group,
+                &Default::default(),
+                0,
+                10,
+            )
+            .unwrap()
+    };
+    let before = computed_details(&open, doc);
+    let initial = page();
+    assert_eq!(initial.total, 1);
+    let id = initial.items[0].row.as_ref().unwrap().id;
+    let change = open
+        .core
+        .edit_field(FieldEditDto {
+            expected: before.revision,
+            target: FieldTarget::Row {
+                id,
+                path: Vec::new(),
+                subject: Some("http://example.com/A".into()),
+            },
+            value: FieldValueDto::Text {
+                text: "inverse p some A".into(),
+            },
+        })
+        .unwrap();
+    let first = page();
+    let ready = computed_details(&open, doc);
+    let last = page();
+    assert_eq!(ready.revision, change.revision);
+    assert_eq!(last.total, 1);
+    assert_ne!(initial.items[0].message, last.items[0].message);
+    if first.revision == ready.revision && !first.items.is_empty() {
+        assert_eq!(first.items[0].row, last.items[0].row);
+        assert_eq!(
+            first.items[0].message, last.items[0].message,
+            "new axiom paired with the old violation"
+        );
+    }
+}

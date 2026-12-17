@@ -85,3 +85,78 @@ fn other_languages_have_no_duplicate_statements() {
         "Prefix(:=<http://example.org/>)\nOntology(\nSubClassOf(:A :B)\nSubClassOf(:A :B)\n)\n";
     assert_eq!(duplicates(SyntaxLanguage::Functional, text), []);
 }
+
+#[test]
+#[should_panic(expected = "different resolved subjects marked as duplicates")]
+fn successive_relative_bases_change_the_subject() {
+    let text = format!(
+        "{PREFIXES}@base <http://e/> .\n@base <sub/> .\n<a> a owl:Class .\n@base <sub/> .\n<a> a owl:Class .\n"
+    );
+    let (parsed, _) = syntax::read_tolerant(SyntaxLanguage::Turtle, &text, &[]).expect("parse");
+    let iris: std::collections::HashSet<_> = parsed
+        .components
+        .iter()
+        .flat_map(|c| model::component_iris(c))
+        .collect();
+    for iri in ["http://e/sub/a", "http://e/sub/sub/a"] {
+        assert!(iris.contains(&model::iri(iri)), "{iris:?}");
+    }
+    assert_eq!(
+        duplicates(SyntaxLanguage::Turtle, &text),
+        [],
+        "different resolved subjects marked as duplicates"
+    );
+}
+
+#[test]
+#[should_panic(expected = "absolute statement lost after an unrelated base change")]
+fn absolute_statements_ignore_base_changes() {
+    let statement = "<http://e/a> <http://e/p> <http://e/b> .";
+    let text = format!("@base <http://a/> .\n{statement}\n@base <http://b/> .\n{statement}\n");
+    let source = source(SyntaxLanguage::Turtle, &text);
+    assert!(source.broken().is_empty());
+    assert_eq!(
+        duplicates(SyntaxLanguage::Turtle, &text),
+        [(4, 2)],
+        "absolute statement lost after an unrelated base change"
+    );
+}
+
+#[test]
+#[should_panic(expected = "prefix spelling in a literal changed the binding comparison")]
+fn a_prefix_mentioned_only_in_a_literal_is_irrelevant() {
+    let text = format!(
+        "{PREFIXES}@prefix x: <http://a/> .\n:a :p \"x:label\" .\n@prefix x: <http://b/> .\n:a :p \"x:label\" .\n"
+    );
+    assert_eq!(
+        duplicates(SyntaxLanguage::Turtle, &text),
+        [(6, 4)],
+        "prefix spelling in a literal changed the binding comparison"
+    );
+}
+
+#[test]
+#[ignore = "timing the first lookup on fresh sources"]
+fn duplicate_search_with_rebound_prefixes() {
+    use std::fmt::Write as _;
+    for n in [64, 128, 256] {
+        let mut text = String::from(PREFIXES);
+        for i in 0..n {
+            writeln!(text, "@prefix x: <http://e/{i}/> .\nx:a a owl:Class .").expect("write");
+        }
+        let mut samples = Vec::new();
+        for _ in 0..5 {
+            let input = source(SyntaxLanguage::Turtle, &text);
+            assert!(input.broken().is_empty());
+            let start = std::time::Instant::now();
+            let found = input.duplicate_statements();
+            samples.push(start.elapsed());
+            assert!(found.is_empty());
+        }
+        samples.sort_unstable();
+        eprintln!(
+            "{n} statements, median {:?}, samples {samples:?}",
+            samples[2]
+        );
+    }
+}

@@ -480,6 +480,31 @@ fn core_without_trash_keeps_removed_files_for_undo() {
 }
 
 #[test]
+#[should_panic(expected = "failed undo must preserve the first file")]
+fn failed_batch_undo_keeps_the_first_file_recoverable() {
+    let open = open(&[("o.ttl", O_TTL), ("a.md", "first"), ("b.md", "second")]);
+    open.core
+        .delete_files(&["a.md".to_owned(), "b.md".to_owned()])
+        .unwrap_or_else(|e| panic!("{e}"));
+    let items = open.trash.items();
+    assert_eq!(items.len(), 2);
+    let second = items
+        .iter()
+        .find(|path| fs::read_to_string(path).is_ok_and(|text| text == "second"))
+        .unwrap_or_else(|| panic!("missing second trash entry"));
+    fs::remove_file(second).unwrap_or_else(|e| panic!("{e}"));
+    assert!(open.core.undo().is_err());
+    let mut remaining = open.trash.items();
+    remaining.push(open.root.join("a.md"));
+    assert!(
+        remaining
+            .iter()
+            .any(|path| fs::read_to_string(path).is_ok_and(|text| text == "first")),
+        "failed undo must preserve the first file"
+    );
+}
+
+#[test]
 fn undo_when_gone_from_trash_refuses() {
     let open = open(&[("o.ttl", O_TTL), ("notes.md", "hello")]);
     open.core
