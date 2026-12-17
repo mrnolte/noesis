@@ -548,7 +548,7 @@
     if (uncolored) clearTimeout(uncolored);
     uncolored = setTimeout(() => (colored = true), UNCOLORED_MS);
     const ticket = loads.next();
-    if (queue && shown !== key) await queue.settle().catch(() => {});
+    if (queue && shown !== key) await ws.session.settle({ editors: [queue], retry: true });
     if (!ticket.current) return;
     if (of.type === "ontology") await loadDocument(of.doc, ticket);
     else if (of.type === "entity") await loadEntity(of.iri, ticket);

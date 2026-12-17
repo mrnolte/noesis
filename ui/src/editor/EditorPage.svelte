@@ -5,8 +5,8 @@
 <script lang="ts">
   import { app } from "../lib/actions/platform.svelte";
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-  import { onMount } from "svelte";
-  import { commands } from "../lib/api/bindings";
+  import { onMount, tick } from "svelte";
+  import { commands, type TabDropAnswer } from "../lib/api/bindings";
   import { call } from "../lib/api/core";
   import EditorArea from "../lib/shell/EditorArea.svelte";
   import { Persister, restoreLook, restoreTabs, windowPart } from "../lib/shell/persist.svelte";
@@ -42,25 +42,42 @@
       await ws.listen();
       const startup = await commands.editorStartup();
       if (!startup) return;
-      ws.adopt(await call(commands.projectInfo()));
-      await ws.loadUndo();
-      // Opened again from the kept state of its project: its groups and tabs as they were.
-      if (startup.part) {
-        restoreLook(ws, null, startup.part);
-        await restoreTabs(ws, startup.part);
-        ws.restoring = [];
+      const id = startup.drop_id;
+      if (id !== null && await commands.claimTabDrop(id) === null) return;
+      let answer: TabDropAnswer = "Unavailable";
+      try {
+        ws.adopt(await call(commands.projectInfo()));
+        await ws.loadUndo();
+        if (startup.part) {
+          restoreLook(ws, null, startup.part);
+          await restoreTabs(ws, startup.part);
+          ws.restoring = [];
+        }
+        for (const transfer of startup.tabs) {
+          const opened = tabOf(transfer);
+          const target = opened.target;
+          if (target.type === "ontology" && !ws.infos().some((doc) => doc.id === target.doc)) return;
+          if (!ws.received(opened)) {
+            answer = "ConflictingText";
+            return;
+          }
+          ws.openTab(target, opened.title, opened.kind);
+          const tab = ws.tab(ws.active);
+          if (!tab) return;
+          tab.mode = opened.mode;
+          ws.receivedView(tab.id, opened.view);
+        }
+        await tick();
+        started = ws.tabs.length > 0;
+        if (id !== null && !started) return;
+        answer = "Accepted";
+      } finally {
+        // Only the sender shows the new window. A late answer cannot expose a second copy.
+        if (id !== null && !await commands.answerTabDrop(id, answer)) answer = "Unavailable";
       }
-      for (const transfer of startup.tabs) {
-        const opened = tabOf(transfer);
-        if (!ws.received(opened)) continue;
-        ws.openTab(opened.target, opened.title, opened.kind);
-        const tab = ws.tab(ws.active);
-        if (tab) tab.mode = opened.mode;
-        if (tab) ws.receivedView(tab.id, opened.view);
-      }
-      started = ws.tabs.length > 0;
+      if (answer !== "Accepted") return;
       persister.start();
-      void commands.ready().catch(() => {});
+      if (id === null) await commands.ready();
     })().catch((err) => ws.report(err));
     return () => {
       persister.stop();

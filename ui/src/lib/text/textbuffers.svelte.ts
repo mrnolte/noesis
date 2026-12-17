@@ -4,6 +4,7 @@
 import { commands, type UnsavedText } from "../api/bindings";
 import { call, CoreError } from "../api/core";
 import { isAbsolute, parentOf } from "../paths";
+import { Requests } from "../async/requests";
 import { uiSettings } from "../settings.svelte";
 
 /** What the status bar says when a file does not open as text, by the core's error code. */
@@ -22,6 +23,9 @@ class TextBuffer {
   readonly path: string;
   /** The text in the tabs. */
   text = $state("");
+  /** Identity of the latest local edit, including edits while already dirty. */
+  inputMark: object = {};
+  readonly reads = new Requests();
   /** The text of the file as last read or written. */
   saved = $state("");
   /** The hash of the file as last read or written; `null` if the file is gone. */
@@ -29,7 +33,7 @@ class TextBuffer {
   /** The file changed on disk while the text had changes of its own: saving asks first. */
   external = $state(false);
   /** The write under way, and the one save waiting behind it that every save asked meanwhile shares. */
-  writing: { running: Promise<boolean>; next: Promise<boolean> | null; overwrite: boolean } | null = null;
+  writing = $state.raw<{ running: Promise<boolean>; next: Promise<boolean> | null; overwrite: boolean } | null>(null);
 
   constructor(path: string) {
     this.path = path;
@@ -37,7 +41,8 @@ class TextBuffer {
 
   /** Whether the text has changes not saved. */
   get dirty(): boolean {
-    return this.text !== this.saved;
+    // Undo can return to the previous disk text while a different one is still being written.
+    return this.writing !== null || this.text !== this.saved;
   }
 }
 
@@ -61,7 +66,7 @@ export class TextBuffers {
   /** By path; reactive, so that tabs follow their buffer. */
   private buffers: Record<string, TextBuffer> = $state({});
   private host: TextHost;
-  private idle: ReturnType<typeof setTimeout> | null = null;
+  private stopIdle: (() => void) | null = null;
 
   constructor(host: TextHost) {
     this.host = host;
@@ -107,7 +112,9 @@ export class TextBuffers {
   /** A text that came with a tab from another window, with its unsaved changes. */
   seed(path: string, unsaved: UnsavedText) {
     const buffer = this.buffers[path] ?? new TextBuffer(path);
+    buffer.reads.drop();
     buffer.text = unsaved.text;
+    buffer.inputMark = {};
     buffer.saved = unsaved.saved;
     buffer.hash = unsaved.hash;
     this.buffers[path] = buffer;
@@ -128,7 +135,7 @@ export class TextBuffers {
 
   private holdsDraft(path: string): boolean {
     const local = this.get(path);
-    return local !== undefined && (local.dirty || local.writing !== null);
+    return local?.dirty ?? false;
   }
 
   /** The unsaved text of `path`, to go with a tab to another window. */
@@ -143,6 +150,7 @@ export class TextBuffers {
     if (!buffer || buffer.text === text) return;
     const was = buffer.dirty;
     buffer.text = text;
+    buffer.inputMark = {};
     if (buffer.dirty !== was) this.host.changed();
     this.scheduleIdle();
   }
@@ -160,7 +168,7 @@ export class TextBuffers {
     writing.next ??= writing.running.then((saved) => {
       const gone = this.buffers[buffer.path] !== buffer;
       if (gone || (!saved && !writing.overwrite)) {
-        if (buffer.writing === writing) buffer.writing = null;
+        if (buffer.writing === writing) this.finishWrite(buffer);
         return gone || saved;
       }
       return this.startWrite(buffer, writing.overwrite);
@@ -175,28 +183,43 @@ export class TextBuffers {
     buffer.writing = writing;
     // Registered before any waiting save: that one finds the write done and takes over.
     void running.finally(() => {
-      if (buffer.writing === writing && writing.next === null) buffer.writing = null;
+      if (buffer.writing === writing && writing.next === null) this.finishWrite(buffer);
     });
     return running;
   }
 
+  private finishWrite(buffer: TextBuffer) {
+    buffer.writing = null;
+    if (this.get(buffer.path) === buffer) this.host.changed();
+  }
+
+  /** A transfer needs the hash of the last completed write as its save base. */
+  async waitForWrites(path: string) {
+    const buffer = this.get(path);
+    while (buffer?.writing && this.get(path) === buffer) {
+      await (buffer.writing.next ?? buffer.writing.running);
+    }
+  }
+
   private async write(buffer: TextBuffer, overwrite: boolean): Promise<boolean> {
     const path = buffer.path;
-    if (!buffer.dirty && !overwrite) return true;
+    if (buffer.text === buffer.saved && !overwrite) return true;
     if (buffer.external && !overwrite) {
       this.host.askConflict(path);
       return false;
     }
     const text = buffer.text;
+    buffer.reads.drop();
     try {
       // A file gone meanwhile is written anew.
       const hash = await call(commands.writeFile(path, text, overwrite ? null : buffer.hash));
+      buffer.reads.drop();
       buffer.saved = text;
       buffer.hash = hash;
       buffer.external = false;
-      this.host.changed();
       return true;
     } catch (err) {
+      if (this.get(path) !== buffer) return false;
       if (err instanceof CoreError && err.error.code === "Conflict") {
         buffer.external = true;
         this.host.askConflict(path);
@@ -224,15 +247,23 @@ export class TextBuffers {
   async reload(path: string) {
     const buffer = this.buffers[path];
     if (!buffer) return;
+    const mark = buffer.inputMark;
+    const ticket = buffer.reads.next();
+    const current = () => this.get(path) === buffer && ticket.current;
     try {
       const file = await call(commands.readFile(path));
+      if (!current()) return;
+      if (mark !== buffer.inputMark || buffer.writing) {
+        this.host.askConflict(path);
+        return;
+      }
       buffer.text = file.text;
       buffer.saved = file.text;
       buffer.hash = file.hash;
       buffer.external = false;
       this.host.changed();
     } catch (err) {
-      this.host.report(err);
+      if (current()) this.host.report(err);
     }
   }
 
@@ -244,10 +275,14 @@ export class TextBuffers {
       const folder = folderOf(b.path);
       return folder !== null && touched.has(folder);
     });
-    for (const buffer of affected) {
+    // Order reads by the event, even when a preceding file takes longer to read.
+    const reads = affected.map((buffer) => ({ buffer, ticket: buffer.reads.next() }));
+    for (const { buffer, ticket } of reads) {
+      const current = () => ticket.current && this.get(buffer.path) === buffer;
+      if (!current()) continue;
       try {
         const file = await call(commands.readFile(buffer.path));
-        if (file.hash === buffer.hash) continue;
+        if (!current() || file.hash === buffer.hash) continue;
         if (buffer.dirty) {
           buffer.external = true;
         } else {
@@ -257,7 +292,7 @@ export class TextBuffers {
           buffer.external = false;
         }
       } catch (err) {
-        if (err instanceof CoreError && err.error.code === "NotFound") {
+        if (current() && err instanceof CoreError && err.error.code === "NotFound") {
           // Saving writes it anew, without asking.
           buffer.hash = null;
           buffer.external = false;
@@ -271,6 +306,7 @@ export class TextBuffers {
     if (!this.buffers[path]) return;
     const was = this.buffers[path].dirty;
     delete this.buffers[path];
+    if (this.unsaved().length === 0) this.cancelIdle();
     if (was) this.host.changed();
   }
 
@@ -278,8 +314,7 @@ export class TextBuffers {
   reset() {
     const was = this.unsaved().length > 0;
     this.buffers = {};
-    if (this.idle) clearTimeout(this.idle);
-    this.idle = null;
+    this.cancelIdle();
     if (was) this.host.changed();
   }
 
@@ -289,12 +324,31 @@ export class TextBuffers {
     if (uiSettings.current?.autoSave.onFocusLoss) void this.saveQuietly();
   }
 
-  /** With auto-save after a quiet time, saves once no text changed for that long. */
+  private cancelIdle() {
+    this.stopIdle?.();
+    this.stopIdle = null;
+  }
+
+  /** Follow changes to the delay only while a save is pending. Turning it off ends that edit's timer. */
   private scheduleIdle() {
-    const seconds = uiSettings.current?.autoSave.afterIdle ?? null;
-    if (seconds === null) return;
-    if (this.idle) clearTimeout(this.idle);
-    this.idle = setTimeout(() => void this.saveQuietly(), seconds * 1000);
+    this.cancelIdle();
+    if (uiSettings.current?.autoSave.afterIdle == null) return;
+    const edited = Date.now();
+    this.stopIdle = $effect.root(() => {
+      $effect(() => {
+        const seconds = uiSettings.current?.autoSave.afterIdle;
+        if (seconds == null) {
+          this.cancelIdle();
+          return;
+        }
+        const timer = setTimeout(() => {
+          if (uiSettings.current?.autoSave.afterIdle !== seconds) return;
+          this.cancelIdle();
+          void this.saveQuietly();
+        }, Math.max(0, edited + seconds * 1000 - Date.now()));
+        return () => clearTimeout(timer);
+      });
+    });
   }
 
   /** Saves by itself: what changed on disk waits for a save asked for. */

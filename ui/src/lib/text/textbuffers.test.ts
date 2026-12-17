@@ -17,6 +17,7 @@ class Disk {
   files = new Map<string, string>();
   writes: { path: string; text: string; expected: string | null }[] = [];
   unsavedText: string[][] = [];
+  settled: unknown[] = [];
 
   hash(path: string): string {
     return `h:${this.files.get(path)}`;
@@ -40,6 +41,9 @@ class Disk {
             this.files.set(a.path, a.text);
             return this.hash(a.path);
           }
+          case "answer_settle":
+            this.settled.push(args);
+            return null;
           case "set_unsaved_text":
             this.unsavedText.push(a.files);
             return null;
@@ -68,6 +72,45 @@ function editors(): HTMLElement[] {
 }
 
 describe("text tab", () => {
+  it("settling_distinguishes_edits_to_the_same_unsaved_text", async () => {
+    const disk = new Disk();
+    disk.files.set("notes.md", "one");
+    const ws = workspace(disk);
+    await ws.openFile("notes.md");
+    ws.texts.edit("notes.md", "two");
+    await ws.saving.settleRequested(1);
+    await ws.saving.settleRequested(2);
+    ws.texts.edit("notes.md", "three");
+    await ws.saving.settleRequested(3);
+    const versions = disk.settled.map((reply) => (reply as { versions: number[][] }).versions);
+    expect(versions[1]).toEqual(versions[0]);
+    expect(versions[2]).not.toEqual(versions[0]);
+  });
+
+  it("undo_during_a_write_keeps_the_last_tab_and_transfers_the_confirmed_base", async () => {
+    const ws = workspace(new Disk());
+    let finish!: (hash: string) => void;
+    const writing = new Promise<string>((resolve) => { finish = resolve; });
+    mockIPC((cmd) => cmd === "write_file" ? writing : null);
+    ws.texts.seed("a", { text: "one", saved: "zero", hash: "h0" });
+    ws.openTab({ type: "file", path: "a" });
+    const tab = ws.tab(ws.active)!;
+    const saved = ws.texts.save("a");
+    ws.texts.edit("a", "zero");
+    ws.closeTab(tab.id);
+    expect(ws.saving.dialog?.type).toBe("closeText");
+    ws.saving.dismiss();
+    const send = vi.fn().mockResolvedValue(null);
+    const moving = ws.transfer(tab, send);
+    expect(send).not.toHaveBeenCalled();
+    finish("h1");
+    await saved;
+    expect(await moving).toBe(false);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      unsaved: { text: "zero", saved: "one", hash: "h1" },
+    }));
+  });
+
   it("text_tab_dirty_save_and_close_asks", async () => {
     const disk = new Disk();
     disk.files.set("docs/notes.md", "one");

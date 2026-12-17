@@ -999,15 +999,7 @@ pub async fn restore_windows(
 ) -> Result<(), ErrorDto> {
     let owner = window.label().to_owned();
     for saved in workspaces.take_editors(&owner) {
-        crate::editors::open(
-            &app,
-            &windows,
-            &owner,
-            Vec::new(),
-            Some(saved.part),
-            saved.geometry,
-            None,
-        )?;
+        crate::editors::restore(&app, &windows, &owner, saved.part, saved.geometry)?;
     }
     Ok(())
 }

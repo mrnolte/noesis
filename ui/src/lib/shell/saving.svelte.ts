@@ -3,6 +3,7 @@
 
 import { type CloseAnswer, type CloseRequestedEvent, commands, type ExternallyChanged, type SaveErrorDto, type SaveReport } from "../api/bindings";
 import { call } from "../api/core";
+import { holdPage } from "./modal";
 import type { ProjectSession, SourceInput } from "./session.svelte";
 import type { Workspace } from "./workspace.svelte";
 
@@ -27,6 +28,17 @@ type SaveDialog =
   | { type: "closeUntaken"; docs: number[]; action: SourceLeaveAction; proceed: () => void; cancel: () => void };
 
 export type SourceLeaveAction = "Close" | "Switch" | "Move" | "Split";
+
+// Only edit identities cross the bridge. Old drafts and buffers can be collected.
+const versions = new WeakMap<object, number>();
+let lastVersion = 0;
+
+function versionOf(mark: object): number {
+  const known = versions.get(mark);
+  if (known !== undefined) return known;
+  versions.set(mark, ++lastVersion);
+  return lastVersion;
+}
 
 export class Saving {
   dialog: SaveDialog | null = $state(null);
@@ -101,7 +113,10 @@ export class Saving {
       this.run(() => call(commands.saveAll({ allowRewrite: false })), null),
       this.session.texts.saveAll(),
     ]);
-    return docs && texts;
+    if (!docs || !texts) return false;
+    const inputs = [...this.session.inputs];
+    return !this.warnUntaken(inputs.filter((input) => input.holdsUntaken())) &&
+      !inputs.some((input) => input.hasPending());
   }
 
   /** Saves `docs`; with `allowRewrite` after the user agreed to a new layout. */
@@ -114,10 +129,9 @@ export class Saving {
   private async run(save: () => Promise<SaveReport>, docs: number[] | null): Promise<boolean> {
     this.running++;
     try {
-      const inputs = [...this.session.inputs].filter((input) => docs === null || docs.includes(input.doc));
-      await settleAll(inputs, true);
+      const result = await this.session.settle({ docs, retry: true });
       const saved = this.handle(await save(), true);
-      return !this.warnUntaken(inputs) && saved;
+      return !this.warnUntaken(result.drafts) && result.complete && saved;
     } catch (err) {
       this.report(err);
       return false;
@@ -270,15 +284,14 @@ export class Saving {
   /** Saves this window's text files for a close another window agreed to; `false` while typed input is left that the
    *  core did not take (refused, or a draft), which no save writes: it says so, and the window stays open. */
   private async saveWithoutAsking(): Promise<boolean> {
-    const inputs = [...this.session.inputs];
-    await settleAll(inputs, true);
+    const result = await this.session.settle({ retry: true });
     const saved = await this.session.texts.saveAll().catch(() => false);
-    return !this.warnUntaken(inputs) && saved;
+    return !this.warnUntaken(result.drafts) && result.complete && saved;
   }
 
   /** Whether `inputs` hold typed input the core did not take (refused, or drafts), which no save writes; says so. */
   private warnUntaken(inputs: SourceInput[]): boolean {
-    const untaken = [...new Set(inputs.filter((input) => input.holdsUntaken()).map((input) => input.doc))];
+    const untaken = [...new Set(inputs.map((input) => input.doc))];
     if (untaken.length > 0 && this.session.alive) {
       const names = untaken.map((doc) => this.ws.fileName(doc)).join(", ");
       this.ws.notify({ kind: "warning", text: `Input Not Taken Is Not Saved: ${names}` });
@@ -289,18 +302,29 @@ export class Saving {
   /** Before the app decides what closing would lose: what was typed just before goes to the core first, then the
    *  window tells the app which files it holds unsaved now, typed input the core did not take among them. */
   async settleRequested(attempt: number) {
-    await settleAll([...this.session.inputs], false);
+    await this.session.settle();
     // The list the page last sent goes first, so that the answer is the newest one the app has.
     await this.ws.textsChanged().catch(() => {});
-    const files = this.session.alive ? [...this.session.texts.unsaved(), ...this.ws.untakenPaths()] : [];
-    // Without an answer the attempt ends when its time is over; nothing closes.
-    await Promise.resolve(commands.answerSettle(attempt, files)).catch(() => {});
+    const marks = new Map<string, object[]>();
+    if (this.session.alive) {
+      for (const path of this.session.texts.unsaved()) {
+        const buffer = this.session.texts.get(path);
+        if (buffer) marks.set(path, [buffer.inputMark]);
+      }
+      for (const [path, edits] of this.ws.untakenMarks()) {
+        marks.set(path, [...(marks.get(path) ?? []), ...edits]);
+      }
+    }
+    // Without an answer the attempt times out and nothing closes.
+    const edits = [...marks.values()].map((group) => group.map(versionOf));
+    if ([...this.session.inputs].some((input) => input.hasPending())) return;
+    await holdPage(() => commands.answerSettle(attempt, [...marks.keys()], edits)).catch(() => {});
   }
 
   /** The window lost the focus: what was typed just before goes to the core first, then the core saves if auto-save
    *  says so; input the core refused stays as it is. A slow answer delays the saving, which then still comes. */
   async focusLost() {
-    await settleAll([...this.session.inputs], false);
+    await this.session.settle();
     // Saving by itself reports its own failures as an event.
     if (this.session.alive) void commands.focusLost();
   }
@@ -309,12 +333,6 @@ export class Saving {
     const done = new Set(docs);
     this.session.externallyChanged = this.session.externallyChanged.filter((doc) => !done.has(doc));
   }
-}
-
-/** Waits for what was typed in `inputs`, retrying refused input with `retry`; each input says by itself why it was
- *  not taken. */
-async function settleAll(inputs: SourceInput[], retry: boolean): Promise<void> {
-  await Promise.all(inputs.map((input) => input.settle(retry).catch(() => {})));
 }
 
 /** Tells the app the answer to its question `attempt` about closing; a window that cannot answer stays open. */

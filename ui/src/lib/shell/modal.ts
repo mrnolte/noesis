@@ -9,6 +9,23 @@ interface Layer {
 const layers: Layer[] = [];
 let restoreBackground = () => {};
 
+// An earlier answer must not unlock a later close check or tab transfer.
+let holds = 0;
+let wasInert = false;
+
+/** Keep the input being confirmed unchanged until the other windows have answered. */
+export async function holdPage<T>(send: () => Promise<T>): Promise<T> {
+  if (holds++ === 0) {
+    wasInert = document.body.hasAttribute("inert");
+    document.body.setAttribute("inert", "");
+  }
+  try {
+    return await send();
+  } finally {
+    if (--holds === 0 && !wasInert) document.body.removeAttribute("inert");
+  }
+}
+
 /** Whether the window's keyboard belongs to a modal. */
 export function modalOpen(): boolean {
   return layers.length > 0;

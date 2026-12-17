@@ -155,6 +155,8 @@ path: string } | null) => typedError<null, ErrorDto>(__TAURI_INVOKE("set_active_
 	editorStartup: () => __TAURI_INVOKE<{
 	/**  The label of the project window. */
 	owner: string,
+	/**  A live transfer must be claimed and answered before the window can be shown. */
+	drop_id: number | null,
 	/**  The tabs, the first one active. */
 	tabs: TabTransfer[],
 	/**  What it showed last time: groups and tabs. */
@@ -277,9 +279,9 @@ doc: DocIdDto | null } | null, ErrorDto>(__TAURI_INVOKE("problem_group_of", { pa
 	answerClose: (attempt: number, answer: CloseAnswer) => __TAURI_INVOKE<void>("answer_close", { attempt, answer }),
 	/**
 	 *  This window settled its input for the attempt `attempt`; `files` are the files it holds unsaved now, also typed
-	 *  input the core did not take.
+	 *  input the core did not take. Each entry in `versions` identifies the edits held at the corresponding path.
 	 */
-	answerSettle: (attempt: number, files: string[]) => __TAURI_INVOKE<void>("answer_settle", { attempt, files }),
+	answerSettle: (attempt: number, files: string[], versions: number[][]) => __TAURI_INVOKE<void>("answer_settle", { attempt, files, versions }),
 	/**  Applies a transaction. */
 	execute: (tx: TransactionDto) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("execute", { tx })),
 	/**
@@ -1086,6 +1088,8 @@ export type EditorId = number;
 export type EditorStartup = {
 	/**  The label of the project window. */
 	owner: string,
+	/**  A live transfer must be claimed and answered before the window can be shown. */
+	drop_id: number | null,
 	/**  The tabs, the first one active. */
 	tabs: TabTransfer[],
 	/**  What it showed last time: groups and tabs. */

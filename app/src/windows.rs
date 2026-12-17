@@ -60,6 +60,8 @@ struct Inner {
     /// The files of the text tabs with unsaved changes, by window: the text is in their UI only. Each with its mark,
     /// new each time the file becomes unsaved, so that an agreement to close is about this unsaved text only.
     unsaved_text: HashMap<String, Vec<(String, u64)>>,
+    /// Local edit identities at the last close check, by window and path.
+    settled_text: HashMap<String, HashMap<String, Vec<u64>>>,
     /// The last mark given.
     last_mark: u64,
     last_tab_drop: u64,
@@ -73,8 +75,8 @@ struct PendingTabDrop {
     claimed: bool,
     expires: Instant,
     reply: mpsc::Sender<TabDropAnswer>,
-    /// The text file whose unsaved draft goes with the tab.
-    draft: Option<String>,
+    /// Drafts still owned by the sender while the destination is starting.
+    drafts: Vec<(String, u64)>,
 }
 
 impl Inner {
@@ -83,6 +85,24 @@ impl Inner {
             return Some(&editor.owner);
         }
         self.windows.contains_key(label).then_some(label)
+    }
+
+    fn record_texts(&mut self, label: &str, files: Vec<String>) {
+        let before = self.unsaved_text.remove(label).unwrap_or_default();
+        let mut marked = Vec::with_capacity(files.len());
+        for file in files {
+            let mark = match before.iter().find(|(known, _)| *known == file) {
+                Some((_, mark)) => *mark,
+                None => {
+                    self.last_mark += 1;
+                    self.last_mark
+                }
+            };
+            marked.push((file, mark));
+        }
+        if !marked.is_empty() {
+            self.unsaved_text.insert(label.to_owned(), marked);
+        }
     }
 
     /// Counts `file` as unsaved in the window `label`, keeping its mark if it already is.
@@ -138,6 +158,8 @@ pub struct Tool {
 pub struct EditorWindow {
     /// The label of the project window it belongs to.
     pub owner: String,
+    /// The pending transfer for a newly detached group of tabs.
+    pub drop_id: Option<u64>,
     /// The tabs to open when its page is up.
     pub tabs: Vec<crate::editors::TabTransfer>,
     /// What it showed last time, to restore when its page is up.
@@ -279,6 +301,7 @@ impl Windows {
             label.clone(),
             EditorWindow {
                 owner: owner.to_owned(),
+                drop_id: None,
                 tabs,
                 part,
             },
@@ -294,6 +317,7 @@ impl Windows {
         let part = editor.part.take();
         Some(EditorWindow {
             owner: editor.owner.clone(),
+            drop_id: editor.drop_id.take(),
             tabs,
             part,
         })
@@ -316,16 +340,17 @@ impl Windows {
     pub fn remove_editor(&self, label: &str) -> Option<EditorWindow> {
         let mut inner = self.lock();
         inner.forget_drops(label);
+        inner.unsaved_text.remove(label);
+        inner.settled_text.remove(label);
         inner.editors.remove(label)
     }
 
-    /// Begins a drop between two live views of the same project, with one reply from the recipient. `draft` is the
-    /// text file whose unsaved draft goes with the tab.
+    /// Begins a drop between two views of the same project, with one reply for the whole transfer.
     pub(crate) fn begin_tab_drop(
         &self,
         from: &str,
         to: &str,
-        draft: Option<String>,
+        drafts: impl IntoIterator<Item = String>,
     ) -> Option<(TabDropGuard<'_>, mpsc::Receiver<TabDropAnswer>)> {
         let mut inner = self.lock();
         let owner = inner.tab_window_owner(from)?;
@@ -340,6 +365,21 @@ impl Windows {
         let id = inner.last_tab_drop;
         let expires = Instant::now() + Duration::from_secs(10);
         let (reply, receiver) = mpsc::channel();
+        if let Some(editor) = inner.editors.get_mut(to)
+            && !editor.tabs.is_empty()
+        {
+            if editor.drop_id.is_some() {
+                return None;
+            }
+            editor.drop_id = Some(id);
+        }
+        let drafts = drafts
+            .into_iter()
+            .map(|file| {
+                inner.last_mark += 1;
+                (file, inner.last_mark)
+            })
+            .collect();
         inner.tab_drops.insert(
             id,
             PendingTabDrop {
@@ -349,7 +389,7 @@ impl Windows {
                 claimed: false,
                 expires,
                 reply,
-                draft,
+                drafts,
             },
         );
         Some((
@@ -386,32 +426,39 @@ impl Windows {
         let Some(drop) = waiting.then(|| inner.tab_drops.remove(&id)).flatten() else {
             return false;
         };
-        if answer == TabDropAnswer::Accepted
-            && let Some(file) = drop.draft
-        {
-            inner.mark_unsaved_text(label, file);
+        // The sender cannot inspect the marks until this lock is released.
+        if drop.reply.send(answer).is_err() {
+            return false;
         }
-        drop.reply.send(answer).is_ok()
+        if answer == TabDropAnswer::Accepted {
+            for (file, _) in drop.drafts {
+                inner.mark_unsaved_text(label, file);
+            }
+        }
+        true
+    }
+
+    /// Record a close check. A path can hold several independent source drafts.
+    pub fn settle_texts(&self, label: &str, files: Vec<String>, versions: Vec<Vec<u64>>) {
+        let mut inner = self.lock();
+        let current: HashMap<_, _> = files.iter().cloned().zip(versions).collect();
+        let previous = inner.settled_text.remove(label).unwrap_or_default();
+        if let Some(marked) = inner.unsaved_text.get_mut(label) {
+            marked.retain(|(file, _)| previous.get(file) == current.get(file));
+        }
+        if !current.is_empty() {
+            inner.settled_text.insert(label.to_owned(), current);
+        }
+        inner.record_texts(label, files);
     }
 
     /// Records the files of the text tabs of the window `label` with unsaved changes, which closing it asks about.
     pub fn set_unsaved_texts(&self, label: &str, files: Vec<String>) {
         let mut inner = self.lock();
-        let before = inner.unsaved_text.remove(label).unwrap_or_default();
-        let mut marked = Vec::with_capacity(files.len());
-        for file in files {
-            let mark = match before.iter().find(|(known, _)| *known == file) {
-                Some((_, mark)) => *mark,
-                None => {
-                    inner.last_mark += 1;
-                    inner.last_mark
-                }
-            };
-            marked.push((file, mark));
+        if files.is_empty() {
+            inner.settled_text.remove(label);
         }
-        if !marked.is_empty() {
-            inner.unsaved_text.insert(label.to_owned(), marked);
-        }
+        inner.record_texts(label, files);
     }
 
     /// The files of the text tabs of the window `label` with unsaved changes.
@@ -425,23 +472,32 @@ impl Windows {
     /// The files of the text tabs of the window `label` with unsaved changes, each with its mark: a file saved and
     /// changed again has a new one.
     pub fn unsaved_text_marks(&self, label: &str) -> Vec<(String, u64)> {
-        self.lock()
-            .unsaved_text
-            .get(label)
-            .cloned()
-            .unwrap_or_default()
+        let inner = self.lock();
+        let mut files = inner.unsaved_text.get(label).cloned().unwrap_or_default();
+        for pending in inner.tab_drops.values().filter(|drop| drop.from == label) {
+            for draft in &pending.drafts {
+                if !files.iter().any(|(path, _)| path == &draft.0) {
+                    files.push(draft.clone());
+                }
+            }
+        }
+        files
     }
 
     /// Whether the project window `owner` or one of its editor windows has text with unsaved changes.
     pub fn project_has_unsaved_text(&self, owner: &str) -> bool {
         let inner = self.lock();
-        inner.unsaved_text.keys().any(|label| {
-            label == owner
-                || inner
-                    .editors
-                    .get(label)
-                    .is_some_and(|editor| editor.owner == owner)
-        })
+        inner
+            .tab_drops
+            .values()
+            .any(|drop| drop.owner == owner && !drop.drafts.is_empty())
+            || inner.unsaved_text.keys().any(|label| {
+                label == owner
+                    || inner
+                        .editors
+                        .get(label)
+                        .is_some_and(|editor| editor.owner == owner)
+            })
     }
 
     /// The label of the window of tool window `id` of the project window `owner`.
@@ -605,6 +661,54 @@ mod tests {
             .unwrap();
         windows.opened(MAIN);
         windows.add_editor(MAIN, Vec::new(), None)
+    }
+
+    #[test]
+    fn a_pending_draft_counts_at_the_origin_until_accepted() {
+        let windows = Windows::default();
+        let editor = project_with_editor(&windows);
+        let (pending, reply) = windows
+            .begin_tab_drop(MAIN, &editor, Some("draft.md".into()))
+            .unwrap();
+        assert_eq!(windows.unsaved_texts(MAIN), ["draft.md"]);
+        assert!(windows.unsaved_texts(&editor).is_empty());
+        assert!(windows.claim_tab_drop(&editor, pending.id).is_some());
+        assert_eq!(reply.try_recv(), Err(mpsc::TryRecvError::Empty));
+        assert!(windows.answer_tab_drop(&editor, pending.id, TabDropAnswer::Accepted));
+        assert_eq!(reply.try_recv(), Ok(TabDropAnswer::Accepted));
+        assert!(windows.unsaved_texts(MAIN).is_empty());
+        assert_eq!(windows.unsaved_texts(&editor), ["draft.md"]);
+    }
+
+    #[test]
+    fn a_disconnected_sender_cannot_leave_a_phantom_draft() {
+        let windows = Windows::default();
+        let editor = project_with_editor(&windows);
+        let (pending, reply) = windows
+            .begin_tab_drop(MAIN, &editor, Some("draft.md".into()))
+            .unwrap();
+        assert!(windows.claim_tab_drop(&editor, pending.id).is_some());
+        drop(reply);
+        assert!(!windows.answer_tab_drop(&editor, pending.id, TabDropAnswer::Accepted));
+        assert!(windows.unsaved_texts(&editor).is_empty());
+    }
+
+    #[test]
+    fn an_expired_transfer_cannot_be_accepted() {
+        let windows = Windows::default();
+        let editor = project_with_editor(&windows);
+        let (pending, _reply) = windows
+            .begin_tab_drop(MAIN, &editor, Some("draft.md".into()))
+            .unwrap();
+        assert!(windows.claim_tab_drop(&editor, pending.id).is_some());
+        windows
+            .lock()
+            .tab_drops
+            .get_mut(&pending.id)
+            .unwrap()
+            .expires = Instant::now();
+        assert!(!windows.answer_tab_drop(&editor, pending.id, TabDropAnswer::Accepted));
+        assert!(windows.unsaved_texts(&editor).is_empty());
     }
 
     #[test]

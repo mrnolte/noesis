@@ -41,7 +41,7 @@ function core(asked: (from: unknown) => void, startup: Record<string, unknown>):
 describe("windows of a project", () => {
   it("popups_of_an_editor_window_look_up_references_from_the_current_ontology", async () => {
     let from: unknown = "not asked";
-    const calls = core((f) => (from = f), { editor_startup: { owner: "main", part: null, tabs: [] } });
+    const calls = core((f) => (from = f), { editor_startup: { owner: "main", drop_id: null, part: null, tabs: [] } });
     mockWindows("editor-1");
     mountTest(EditorPage, { target: document.body });
     // Started: it has the project.

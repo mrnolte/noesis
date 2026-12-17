@@ -46,6 +46,168 @@ async function settle() {
 }
 
 describe("saving text files", () => {
+  it("save_all_keeps_an_edit_back_to_the_original_during_a_write", async () => {
+    const first = deferred<string>();
+    const writes: string[] = [];
+    mockWindows("main");
+    mockIPC((cmd, args) => {
+      if (cmd !== "write_file") return null;
+      writes.push((args as { text: string }).text);
+      return writes.length === 1 ? first.promise : "h2";
+    });
+    const texts = new TextBuffers(host());
+    texts.seed("a", { text: "zero", saved: "zero", hash: "h0" });
+    texts.edit("a", "one");
+    const saving = texts.save("a");
+    await vi.waitFor(() => expect(writes).toEqual(["one"]));
+    texts.edit("a", "zero");
+    const all = texts.saveAll();
+    first.resolve("h1");
+    await saving;
+    expect(await all).toBe(true);
+    expect(writes).toEqual(["one", "zero"]);
+    expect(texts.unsaved()).toEqual([]);
+  });
+
+  it("a_watcher_read_started_before_a_save_cannot_revert_it", async () => {
+    const read = deferred<{ path: string; text: string; hash: string }>();
+    let reads = 0;
+    mockWindows("main");
+    mockIPC((cmd) => {
+      if (cmd === "read_file") return ++reads === 1 ? read.promise : { path: "a", text: "one", hash: "h1" };
+      return cmd === "write_file" ? "h1" : null;
+    });
+    const texts = new TextBuffers(host());
+    texts.seed("a", { text: "zero", saved: "zero", hash: "h0" });
+    texts.edit("a", "one");
+    const refresh = texts.filesChanged([""]);
+    expect(reads).toBe(1);
+    expect(await texts.save("a")).toBe(true);
+    read.resolve({ path: "a", text: "zero", hash: "h0" });
+    await refresh;
+    const buffer = texts.get("a");
+    expect([buffer?.text, buffer?.saved, buffer?.hash]).toEqual(["one", "one", "h1"]);
+  });
+
+  it("disabling_idle_save_stops_an_already_scheduled_write", async () => {
+    vi.useFakeTimers();
+    try {
+      const { texts, writes } = buffers();
+      autoSave(false, 2);
+      await texts.open("a");
+      texts.edit("a", "one");
+      await vi.advanceTimersByTimeAsync(1000);
+      autoSave(false, null);
+      texts.edit("a", "two");
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(writes.map((write) => write.text)).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reload_preserves_input_typed_while_reading", async () => {
+    const read = deferred<{ path: string; text: string; hash: string }>();
+    mockIPC(() => read.promise);
+    const page = host();
+    const texts = new TextBuffers(page);
+    texts.seed("a", { text: "mine", saved: "zero", hash: "h0" });
+    const loading = texts.reload("a");
+    texts.edit("a", "newer");
+    read.resolve({ path: "a", text: "theirs", hash: "h1" });
+    await loading;
+    const buffer = texts.get("a");
+    expect([buffer?.text, buffer?.saved, buffer?.dirty]).toEqual(["newer", "zero", true]);
+    expect(page.askConflict).toHaveBeenCalledWith("a");
+  });
+
+  it("an_old_reload_cannot_report_success_for_a_reopened_buffer", async () => {
+    const read = deferred<{ path: string; text: string; hash: string }>();
+    mockIPC(() => read.promise);
+    const page = host();
+    const texts = new TextBuffers(page);
+    texts.seed("a", { text: "mine", saved: "zero", hash: "h0" });
+    const loading = texts.reload("a");
+    texts.release("a");
+    texts.seed("a", { text: "newer", saved: "zero", hash: "h0" });
+    page.changed.mockClear();
+    read.resolve({ path: "a", text: "stale", hash: "h1" });
+    await loading;
+    expect(page.changed).not.toHaveBeenCalled();
+    expect(texts.get("a")?.text).toBe("newer");
+  });
+
+  it("a_late_missing_file_cannot_clear_a_newer_watcher_hash", async () => {
+    const first = deferred<null>();
+    let reads = 0;
+    mockIPC(() => ++reads === 1 ? first.promise : { path: "a", text: "new", hash: "h2" });
+    const texts = new TextBuffers(host());
+    texts.seed("a", { text: "zero", saved: "zero", hash: "h0" });
+    const older = texts.filesChanged([""]);
+    await texts.filesChanged([""]);
+    first.reject({ code: "NotFound" });
+    await older;
+    expect([texts.get("a")?.text, texts.get("a")?.hash]).toEqual(["new", "h2"]);
+  });
+
+  it("switching_idle_save_back_on_does_not_revive_a_cancelled_timer", async () => {
+    vi.useFakeTimers();
+    try {
+      const { texts, writes } = buffers();
+      autoSave(false, 2);
+      await texts.open("a");
+      texts.edit("a", "one");
+      await vi.advanceTimersByTimeAsync(500);
+      autoSave(false, null);
+      await vi.advanceTimersByTimeAsync(500);
+      autoSave(false, 2);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(writes).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a_failed_write_after_undo_keeps_the_confirmed_disk_base", async () => {
+    const { texts, writes } = buffers();
+    await texts.open("a");
+    texts.edit("a", "one");
+    const writing = texts.save("a");
+    texts.edit("a", "zero");
+    expect(texts.unsaved()).toEqual(["a"]);
+    const saving = texts.saveAll();
+    await settle();
+    writes[0].done.reject({ code: "Io", message: "disk full" });
+    expect(await Promise.all([writing, saving])).toEqual([false, false]);
+    expect(texts.unsaved()).toEqual([]);
+    expect(texts.get("a")?.hash).toBe("h0");
+    expect(writes).toHaveLength(1);
+  });
+
+  it("idle_save_honors_a_longer_delay_and_disabling_without_an_edit", async () => {
+    vi.useFakeTimers();
+    try {
+      const { texts, writes } = buffers();
+      autoSave(false, 2);
+      await texts.open("a");
+      texts.edit("a", "one");
+      await vi.advanceTimersByTimeAsync(1000);
+      autoSave(false, 5);
+      await vi.advanceTimersByTimeAsync(3999);
+      expect(writes).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(writes.map((w) => w.text)).toEqual(["one"]);
+      writes[0].done.resolve("h1");
+      await vi.advanceTimersByTimeAsync(1);
+      texts.edit("a", "two");
+      autoSave(false, null);
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(writes).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a_save_while_one_writes_waits_and_writes_the_text_of_its_turn", async () => {
     const { texts, writes } = buffers();
     await texts.open("a");

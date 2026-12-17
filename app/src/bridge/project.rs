@@ -20,6 +20,9 @@ pub async fn open_project(
     discard_unsaved: bool,
     languages: Vec<String>,
 ) -> Result<Option<ProjectInfo>, ErrorDto> {
+    let _pages = app
+        .state::<crate::close::Closing>()
+        .take_pages(window.label());
     let path = Utf8PathBuf::from(path);
     let target = api::absolute_path(&path).unwrap_or_else(|_| path.clone());
     let folder = folder_of(&path, &target);
@@ -122,6 +125,7 @@ pub async fn close_project(
     discard_unsaved: bool,
 ) -> Result<RevisionDto, ErrorDto> {
     let label = window.label().to_owned();
+    let _pages = app.state::<crate::close::Closing>().take_pages(&label);
     if !discard_unsaved && windows.project_has_unsaved_text(&label) {
         let docs = windows
             .core(&label)

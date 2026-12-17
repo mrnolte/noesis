@@ -137,6 +137,19 @@ describe("saving", () => {
     return queue;
   }
 
+  it("save_all_reports_a_new_draft_created_while_writing", async () => {
+    const w = opened();
+    mockIPC((cmd) => {
+      if (cmd !== "save_all") return null;
+      const queue = new InputQueue(1, 1, 4, async () => { throw new Error("unexpected input"); }, () => false);
+      queue.setDrafts(1);
+      w.inputs.add(queue);
+      return report([], [1]);
+    });
+    expect(await w.saving.saveAll()).toBe(false);
+    expect(w.notice?.text).toBe("Input Not Taken Is Not Saved: a.ttl");
+  });
+
   it("saving_says_that_typed_text_the_core_did_not_take_is_not_written", async () => {
     const calls: string[] = [];
     mockIPC((cmd) => {
@@ -308,6 +321,27 @@ describe("saving", () => {
     w.session.end();
     await w.saving.focusLost();
     expect(calls).not.toContain("focus_lost");
+  });
+
+  it("a_confirmed_page_waits_for_other_windows_before_accepting_input", async () => {
+    let finish!: () => void;
+    const waiting = new Promise<void>((resolve) => { finish = resolve; });
+    let sent = false;
+    mockIPC((cmd) => {
+      if (cmd !== "answer_settle") return null;
+      sent = true;
+      return waiting;
+    });
+    const w = opened();
+    const pending = w.saving.settleRequested(7);
+    await until(() => sent);
+    try {
+      expect(document.body.hasAttribute("inert")).toBe(true);
+    } finally {
+      finish();
+      await pending;
+    }
+    expect(document.body.hasAttribute("inert")).toBe(false);
   });
 
   it("a_settle_request_sends_typed_input_then_names_what_is_not_taken", async () => {

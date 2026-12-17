@@ -6,13 +6,12 @@
 //! An attempt first has every window it closes settle its input: what was typed just before and is still on its way
 //! to the core is either taken or kept as unsaved input. Only once every one of them answered, or went, or could not
 //! be reached, is it decided what is unsaved; a window that does not answer in time keeps everything open, as a
-//! „Cancel“ does. What becomes unsaved after an agreement is asked about without settling again.
+//! „Cancel“ does. After the last answer every window settles again.
 //!
 //! One attempt runs at a time. Its windows are asked one after the other, and nothing closes before every one agreed:
 //! „Cancel“, a window that cannot be asked and a window asked that goes meanwhile end the attempt, and every window
 //! stays as it is, with its changes. An agreement is about what was unsaved when the attempt started: a file or document
-//! that became unsaved meanwhile, also again after „Save“, is asked about before anything closes. Typing on in a
-//! text that was unsaved already is not seen (the page reports which files are unsaved, not each change). Whatever
+//! that changed in the meantime, even if it stayed unsaved, needs fresh consent. Whatever
 //! the app sets for closing („Exit“ keeps the open projects) is set only then. A window that never answers a question
 //! (its page broke) holds the attempt until it goes.
 
@@ -131,7 +130,7 @@ pub struct Held {
     /// Documents of a core with unsaved changes, by its project window, with the revision of that core: any edit
     /// since makes them something new.
     pub docs: Vec<(String, DocId, u64)>,
-    /// Files of unsaved text, by the window that holds it, with their mark (new each time a file becomes unsaved).
+    /// Files of unsaved text, by the window that holds it, with their mark (renewed on edits).
     pub texts: Vec<(String, String, u64)>,
 }
 
@@ -212,6 +211,7 @@ pub struct Ended {
     pub agreed: bool,
     /// What the agreement is about.
     held: Held,
+    pages: Vec<mpsc::Sender<()>>,
     /// Who waits for the outcome.
     reply: Option<mpsc::Sender<bool>>,
 }
@@ -264,6 +264,11 @@ struct Attempt {
     id: u64,
     purpose: Purpose,
     phase: Phase,
+    /// Windows to check again after the last answer.
+    labels: BTreeSet<String>,
+    verifying: bool,
+    /// Dropped together when the decision is made or the attempt is cancelled.
+    pages: Vec<mpsc::Sender<()>>,
     queue: VecDeque<Step>,
     held: Held,
     reply: Option<mpsc::Sender<bool>>,
@@ -275,6 +280,7 @@ impl Attempt {
         Next::Ended(Ended {
             purpose: self.purpose,
             agreed: false,
+            pages: Vec::new(),
             held: self.held,
             reply: self.reply,
         })
@@ -285,6 +291,8 @@ impl Attempt {
 struct State {
     last: u64,
     attempt: Option<Attempt>,
+    detaching: BTreeSet<String>,
+    projects: std::collections::HashMap<String, Vec<mpsc::Sender<()>>>,
 }
 
 /// The attempt to close under way, if any.
@@ -293,7 +301,35 @@ pub struct Closing {
     state: Mutex<State>,
 }
 
+/// The origin must stay open until the hidden editor has accepted its tabs or failed.
+pub(crate) struct Detaching<'a> {
+    closing: &'a Closing,
+    origin: String,
+}
+
+impl Drop for Detaching<'_> {
+    fn drop(&mut self) {
+        self.closing.lock().detaching.remove(&self.origin);
+    }
+}
+
 impl Closing {
+    /// The project command keeps its pages still through success and every error return.
+    pub(crate) fn take_pages(&self, label: &str) -> Option<Vec<mpsc::Sender<()>>> {
+        self.lock().projects.remove(label)
+    }
+
+    pub(crate) fn detaching(&self, origin: &str) -> Option<Detaching<'_>> {
+        let mut state = self.lock();
+        if state.attempt.is_some() || !state.detaching.insert(origin.to_owned()) {
+            return None;
+        }
+        Some(Detaching {
+            closing: self,
+            origin: origin.to_owned(),
+        })
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -309,9 +345,8 @@ impl Closing {
         }
     }
 
-    /// Asks the windows of `steps` in order about what they `held`, without settling first: for what became unsaved
-    /// after an agreement, whose windows settled already. `reply` hears whether it ends agreed; while another attempt
-    /// runs, its open question is asked again and `reply` hears `false`.
+    #[cfg(test)]
+    /// Starts directly at the questions for tests of the queue.
     pub fn ask_again(
         &self,
         purpose: Purpose,
@@ -328,6 +363,9 @@ impl Closing {
             id: state.last,
             purpose,
             phase: Phase::Deciding,
+            labels: BTreeSet::new(),
+            verifying: false,
+            pages: Vec::new(),
             queue: steps.into(),
             held,
             reply,
@@ -348,6 +386,12 @@ impl Closing {
         if let Some(running) = &state.attempt {
             return Closing::running_again(running);
         }
+        if labels.iter().any(|label| state.detaching.contains(label)) {
+            if let Some(reply) = reply {
+                let _ = reply.send(false);
+            }
+            return Next::Wait;
+        }
         state.last += 1;
         let id = state.last;
         let settling: BTreeSet<String> = labels.into_iter().collect();
@@ -362,12 +406,15 @@ impl Closing {
                 attempt: id,
                 labels: settling.iter().cloned().collect(),
             };
-            (Phase::Settling(settling), next)
+            (Phase::Settling(settling.clone()), next)
         };
         state.attempt = Some(Attempt {
             id,
             purpose,
             phase,
+            labels: settling,
+            verifying: false,
+            pages: Vec::new(),
             queue: VecDeque::new(),
             held: Held::default(),
             reply,
@@ -375,6 +422,7 @@ impl Closing {
         next
     }
 
+    #[cfg(test)]
     /// Whether the attempt `attempt` waits for the window `label` to settle.
     pub fn waits_for(&self, label: &str, attempt: u64) -> bool {
         self.lock().attempt.as_ref().is_some_and(|running| {
@@ -422,8 +470,16 @@ impl Closing {
         else {
             return Next::Wait;
         };
-        running.queue = steps.into();
+        running.queue = if running.verifying {
+            again(&running.held, &held, steps)
+        } else {
+            steps
+        }
+        .into();
         running.held = held;
+        if !running.queue.is_empty() {
+            running.pages.clear();
+        }
         advance(&mut state, running)
     }
 
@@ -457,6 +513,7 @@ impl Closing {
     /// asked nor waited for while the others settle.
     pub fn gone(&self, label: &str) -> Next {
         let mut state = self.lock();
+        state.projects.remove(label);
         let Some(running) = state.attempt.as_mut() else {
             return Next::Wait;
         };
@@ -464,6 +521,7 @@ impl Closing {
         if asked || running.purpose.window() == Some(label) {
             return state.attempt.take().map_or(Next::Wait, Attempt::cancelled);
         }
+        running.labels.remove(label);
         running.queue.retain(|step| step.label != label);
         if let Phase::Asking(step) = &mut running.phase {
             step.then_save.retain(|other| other != label);
@@ -505,9 +563,23 @@ fn advance(state: &mut State, mut attempt: Attempt) -> Next {
             state.attempt = Some(attempt);
             Next::Ask { attempt: id, step }
         }
+        None if matches!(attempt.phase, Phase::Asking(_)) && !attempt.labels.is_empty() => {
+            // A new id keeps delayed answers and the previous timeout out of this round.
+            state.last += 1;
+            attempt.id = state.last;
+            attempt.verifying = true;
+            attempt.phase = Phase::Settling(attempt.labels.clone());
+            let next = Next::Settle {
+                attempt: attempt.id,
+                labels: attempt.labels.iter().cloned().collect(),
+            };
+            state.attempt = Some(attempt);
+            next
+        }
         None => Next::Ended(Ended {
             purpose: attempt.purpose,
             agreed: true,
+            pages: attempt.pages,
             held: attempt.held,
             reply: attempt.reply,
         }),
@@ -657,19 +729,14 @@ fn follow(app: &AppHandle, next: Next) {
         Next::Wait => {}
         Next::Settle { attempt, labels } => {
             for label in labels {
-                // A window without a page, or one that cannot be asked, has no input on its way: what it reported
-                // last counts.
-                let asked = app.get_webview_window(&label).is_some() && (SettleRequestedEvent {
-                    attempt,
-                })
-                .emit_to(app, label.as_str())
-                .inspect_err(
-                    |err| tracing::warn!(%err, label, "cannot have the window settle its input"),
-                )
-                .is_ok();
-                if !asked {
+                if app.get_webview_window(&label).is_none() {
                     let next = app.state::<Closing>().settled(&label, attempt);
                     follow(app, next);
+                    continue;
+                }
+                // Failed delivery to a live page must time out like a missing answer.
+                if let Err(err) = (SettleRequestedEvent { attempt }).emit_to(app, label.as_str()) {
+                    tracing::warn!(%err, label, "cannot have the window settle its input");
                 }
             }
             let timer = app.clone();
@@ -713,16 +780,23 @@ fn follow(app: &AppHandle, next: Next) {
                 let (fresh, now) = scope(app, &ended.purpose);
                 let ask = again(&ended.held, &now, fresh);
                 if !ask.is_empty() {
-                    // Unsaved since the agreement: asked about before anything closes.
-                    let next =
-                        app.state::<Closing>()
-                            .ask_again(ended.purpose, ask, now, ended.reply);
-                    follow(app, next);
+                    // The scope changed even after verification. Include any new windows in a fresh attempt.
+                    start(app, ended.purpose, ended.reply);
                     return;
                 }
             }
             if let Some(reply) = ended.reply {
-                // The page that waited may be gone meanwhile.
+                if ended.agreed
+                    && let Purpose::Project(label) = &ended.purpose
+                {
+                    let closing = app.state::<Closing>();
+                    let mut state = closing.lock();
+                    state.projects.insert(label.clone(), ended.pages);
+                    if reply.send(true).is_err() {
+                        state.projects.remove(label);
+                    }
+                    return;
+                }
                 let _ = reply.send(ended.agreed);
             }
             if !ended.agreed {
@@ -782,24 +856,36 @@ pub async fn request_close(app: AppHandle, window: WebviewWindow) -> Result<bool
 }
 
 /// This window settled its input for the attempt `attempt`; `files` are the files it holds unsaved now, also typed
-/// input the core did not take.
+/// input the core did not take. Each entry in `versions` identifies the edits held at the corresponding path.
 #[tauri::command]
 #[specta::specta]
-pub fn answer_settle(
+pub async fn answer_settle(
     app: AppHandle,
     window: WebviewWindow,
-    windows: tauri::State<'_, Windows>,
     attempt: u64,
     files: Vec<String>,
+    versions: Vec<Vec<u64>>,
 ) {
     let closing = app.state::<Closing>();
-    // A late answer, to an attempt that ended, changes nothing: the page reports its files on its own.
-    if !closing.waits_for(window.label(), attempt) {
-        return;
-    }
-    windows.set_unsaved_texts(window.label(), files);
-    let next = closing.settled(window.label(), attempt);
+    // A confirmed page holds its input still until all pages have been checked, including on timeout.
+    let (release, checked) = mpsc::channel();
+    let next = {
+        let mut state = closing.lock();
+        let Some(running) = state.attempt.as_mut().filter(|a| a.id == attempt) else {
+            return;
+        };
+        if !matches!(&running.phase, Phase::Settling(labels) if labels.contains(window.label()))
+            || versions.len() != files.len()
+        {
+            return;
+        }
+        app.state::<Windows>()
+            .settle_texts(window.label(), files, versions);
+        running.pages.push(release);
+        settle_one(running, window.label())
+    };
     follow(&app, next);
+    let _ = tauri::async_runtime::spawn_blocking(move || checked.recv()).await;
 }
 
 /// This window answers the question `attempt` about closing.
@@ -1261,6 +1347,77 @@ mod tests {
         );
         let asked = again(&agreed, &now, steps(UnsavedOnClose::EachWindow, unsaved()));
         assert_eq!(labels(&asked), ["editor-main-1"]);
+    }
+
+    #[test]
+    fn closing_and_detaching_cannot_take_the_same_tab() {
+        let closing = Closing::default();
+        let moving = closing.detaching("editor").unwrap();
+        let (reply, answer) = mpsc::channel();
+        assert!(matches!(
+            closing.settle(Purpose::Exit, vec!["editor".into()], Some(reply)),
+            Next::Wait
+        ));
+        assert_eq!(answer.try_recv(), Ok(false));
+        drop(moving);
+        let attempt = settle_attempt(&closing, Purpose::Exit, &["editor"]);
+        assert!(closing.detaching("editor").is_none());
+        ended(closing.expired(attempt));
+        assert!(closing.detaching("editor").is_some());
+    }
+
+    #[test]
+    fn closing_waits_for_fresh_answers_after_discard() {
+        let closing = Closing::default();
+        let first = settle_attempt(&closing, Purpose::Exit, &["main", "editor"]);
+        assert!(matches!(closing.settled("main", first), Next::Wait));
+        decided(closing.settled("editor", first));
+        let steps = vec![Step::asking("editor"), Step::asking("main")];
+        asked(closing.decide(first, steps, Held::default()));
+        asked(closing.answer("editor", first, CloseAnswer::Discard));
+        let Next::Settle { attempt, labels } = closing.answer("main", first, CloseAnswer::Discard)
+        else {
+            panic!("both windows must confirm their latest input")
+        };
+        assert_eq!(labels, ["editor", "main"]);
+        assert_ne!(attempt, first);
+        assert!(matches!(closing.expired(first), Next::Wait));
+        assert!(matches!(closing.settled("main", first), Next::Wait));
+        assert!(matches!(closing.settled("editor", attempt), Next::Wait));
+        assert_eq!(ended(closing.expired(attempt)), (Purpose::Exit, false));
+    }
+
+    #[test]
+    fn editing_the_same_dirty_file_again_requires_fresh_consent() {
+        let windows = Windows::default();
+        let snapshot = || Unsaved {
+            owner: "main".into(),
+            editors: vec![("editor".into(), windows.unsaved_texts("editor"))],
+            ..Unsaved::default()
+        };
+        let held = || {
+            Held::of(
+                &[snapshot()],
+                |_| 0,
+                |label, _| windows.unsaved_text_marks(label)[0].1,
+            )
+        };
+        windows.settle_texts("editor", vec!["a.md".into()], vec![vec![1]]);
+        let agreed = held();
+        windows.settle_texts("editor", vec!["a.md".into()], vec![vec![1]]);
+        assert_eq!(agreed, held());
+        // Another edit while a second window is answering sends the same dirty paths.
+        windows.settle_texts("editor", vec!["a.md".into()], vec![vec![2]]);
+        let asked = again(
+            &agreed,
+            &held(),
+            steps(UnsavedOnClose::EachWindow, snapshot()),
+        );
+        assert_eq!(
+            labels(&asked),
+            ["editor"],
+            "a later edit needs fresh consent"
+        );
     }
 
     #[test]
