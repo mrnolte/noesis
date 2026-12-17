@@ -702,26 +702,6 @@
     padding: 8px 18px;
     margin: 0;
   }
-  .host :global(.sq-error),
-  .host :global(.sq-warning),
-  .host :global(.sq-weak) {
-    text-decoration-line: underline;
-    text-underline-offset: 4px;
-    text-decoration-thickness: 1px;
-    text-decoration-skip-ink: none;
-  }
-  .host :global(.sq-error) {
-    text-decoration-style: wavy;
-    text-decoration-color: var(--squiggle-error);
-  }
-  .host :global(.sq-warning) {
-    text-decoration-style: wavy;
-    text-decoration-color: var(--squiggle-warning);
-  }
-  .host :global(.sq-weak) {
-    text-decoration-style: dashed;
-    text-decoration-color: var(--squiggle-weak);
-  }
   .host :global(.cm-broken) {
     text-decoration: underline wavy var(--squiggle-error);
     text-underline-offset: 4px;

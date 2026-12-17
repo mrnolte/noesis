@@ -1,5 +1,7 @@
 // Match core-provided anchors to displayed tokens and annotation cells.
 
+// Whatever gives an element these classes has their styles, in every window.
+import "./squiggles.css";
 import type { NestedAnnotation, Row, Severity, TokenDto, ViewProblem } from "../api/bindings";
 
 /** The rule of a deprecated entity's use: its mark is struck through too. */

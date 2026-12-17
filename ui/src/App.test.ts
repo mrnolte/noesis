@@ -88,6 +88,41 @@ describe("App", () => {
     expect(document.querySelector('[title="File Format"]')?.textContent).toBe("OWL/XML");
   });
 
+  it("a_tool_window_whose_own_window_does_not_start_stays_in_the_project_window", async () => {
+    mockIPC(
+      (cmd) => {
+        switch (cmd) {
+          case "startup":
+            return { path: "/p", data_view_bench: false };
+          case "open_project":
+            return { revision: 4, root: "/p", documents: [], current: null, name: "p", has_settings: true };
+          case "undo_state":
+            return { revision: 4, undo: null, redo: null, undo_len: 0, redo_len: 0 };
+          case "entity_kinds":
+            return { revision: 4, kinds: [{ kind: "Class", count: 0 }] };
+          case "project_files":
+            return { revision: 4, folder: "", entries: [] };
+          case "open_tool_window":
+            return Promise.reject({ code: "Internal", message: "Its Window Did Not Start" });
+          default:
+            return null;
+        }
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("main");
+    mountTest(App, { target: document.body });
+    const project = () => document.querySelector('section[aria-label="Project"]');
+    await until(() => project() !== null);
+    document.querySelector<HTMLElement>('[aria-label="Project Options"]')?.click();
+    await until(() => document.querySelector('[data-action="tool.viewMode"]') !== null);
+    const entry = [...document.querySelectorAll<HTMLElement>('[data-action="tool.viewMode"]')].find((e) => e.textContent?.includes("Window"));
+    entry?.click();
+    await until(() => document.querySelector(".balloon") !== null);
+    expect(document.querySelector(".balloon")?.textContent).toContain("Project Stays in the Project Window: Its Window Did Not Start");
+    await until(() => project() !== null);
+  });
+
   it("opening_shows_the_final_structure", async () => {
     let open = null as ((info: unknown) => void) | null;
     mockIPC(

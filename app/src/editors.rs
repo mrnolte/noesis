@@ -4,14 +4,13 @@
 //! Closing an editor window closes its tabs; closing the project window closes its editor windows.
 
 use std::sync::mpsc;
-use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_specta::Event;
 
-use crate::bridge::{focus, internal};
+use crate::bridge::{answer_until, focus, internal};
 use crate::profile::WindowSize;
 use crate::tools::{ScreenPoint, ToolTarget};
 use crate::windows::Windows;
@@ -310,18 +309,12 @@ async fn wait_for_drop(
     pending: &crate::windows::TabDropGuard<'_>,
     reply: mpsc::Receiver<TabDropAnswer>,
 ) -> Result<(), ErrorDto> {
-    let expires = pending.expires;
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        reply.recv_timeout(expires.saturating_duration_since(Instant::now()))
-    })
-    .await
-    .map_err(|err| internal(err.to_string()))?;
-    match result {
-        Ok(TabDropAnswer::Accepted) => Ok(()),
-        Ok(TabDropAnswer::ConflictingText) => Err(internal(
+    match answer_until(pending.expires, reply).await? {
+        Some(TabDropAnswer::Accepted) => Ok(()),
+        Some(TabDropAnswer::ConflictingText) => Err(internal(
             "The Destination Window Has a Different Unsaved Draft of This File".to_owned(),
         )),
-        Ok(TabDropAnswer::Unavailable) | Err(_) => Err(internal(
+        Some(TabDropAnswer::Unavailable) | None => Err(internal(
             "The Destination Window Did Not Accept the Tab".to_owned(),
         )),
     }

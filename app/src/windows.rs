@@ -12,6 +12,7 @@ use serde::Serialize;
 use specta::Type;
 
 use crate::editors::TabDropAnswer;
+use crate::tools::ToolTarget;
 
 /// The label of the window the app starts with.
 pub const MAIN: &str = "main";
@@ -25,11 +26,15 @@ pub const WELCOME: &str = "welcome";
 /// The label of the start window.
 pub const SPLASH: &str = "splash";
 
-/// The prefix of the labels of tool windows in a window of their own: `tool-<owner>-<id>`.
+/// The prefix of the labels of tool windows in a window of their own: `tool-<owner>-<n>`, new for each opening, so
+/// that a late event of a closed window never concerns the next window of the same tool.
 pub const TOOL_PREFIX: &str = "tool-";
 
 /// The prefix of the labels of editor windows: `editor-<owner>-<n>`.
 pub const EDITOR_PREFIX: &str = "editor-";
+
+/// How long a new window has to show what it was opened with.
+const START_LIMIT: Duration = Duration::from_secs(10);
 
 /// How a project window came to be, which decides where cancelling its opening returns to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
@@ -52,7 +57,7 @@ pub struct Windows {
 struct Inner {
     windows: HashMap<String, Entry>,
     /// The tool windows in windows of their own, by label: no core of their own, they use their owner's.
-    tools: HashMap<String, Tool>,
+    tools: HashMap<String, ToolEntry>,
     /// The editor windows, by label: tabs of a project window in a window of their own, on its core.
     editors: HashMap<String, EditorWindow>,
     /// The number of the last window opened besides the main one.
@@ -153,6 +158,35 @@ pub struct Tool {
     pub slot: String,
 }
 
+struct ToolEntry {
+    tool: Tool,
+    /// Answers the opening that still waits for the page.
+    starting: Option<mpsc::Sender<ToolStart>>,
+}
+
+/// How the start of a tool window ended, when it did not fail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ToolStart {
+    /// Its page shows the tool.
+    Ready,
+    /// The project window closed it before.
+    Closed,
+}
+
+/// What opening a tool window comes to.
+pub(crate) enum ToolOpening {
+    /// Its window shows already.
+    Open(String),
+    /// Its window still starts, and shows by itself.
+    Starting,
+    /// A window to build under this label, with the answer of its page until `expires`.
+    New {
+        label: String,
+        expires: Instant,
+        reply: mpsc::Receiver<ToolStart>,
+    },
+}
+
 /// An editor window: the project window it belongs to and the tabs it starts with (taken once).
 #[derive(Clone, Debug, PartialEq)]
 pub struct EditorWindow {
@@ -179,6 +213,8 @@ struct Entry {
     startup: Option<String>,
     /// How the window came to be.
     origin: WindowOrigin,
+    /// What its active tab shows, for tool windows that start later.
+    active: Option<ToolTarget>,
 }
 
 impl Windows {
@@ -203,6 +239,7 @@ impl Windows {
                 reserved: None,
                 startup,
                 origin,
+                active: None,
             },
         );
     }
@@ -270,7 +307,7 @@ impl Windows {
         let label = inner
             .tools
             .get(label)
-            .map(|tool| tool.owner.as_str())
+            .map(|entry| entry.tool.owner.as_str())
             .or_else(|| inner.editors.get(label).map(|e| e.owner.as_str()))
             .unwrap_or(label);
         inner.windows.get(label).map(|entry| entry.core.clone())
@@ -282,7 +319,7 @@ impl Windows {
         inner
             .tools
             .get(label)
-            .map(|tool| tool.owner.clone())
+            .map(|entry| entry.tool.owner.clone())
             .or_else(|| inner.editors.get(label).map(|e| e.owner.clone()))
             .unwrap_or_else(|| label.to_owned())
     }
@@ -363,7 +400,7 @@ impl Windows {
         let owner = owner.to_owned();
         inner.last_tab_drop += 1;
         let id = inner.last_tab_drop;
-        let expires = Instant::now() + Duration::from_secs(10);
+        let expires = Instant::now() + START_LIMIT;
         let (reply, receiver) = mpsc::channel();
         if let Some(editor) = inner.editors.get_mut(to)
             && !editor.tabs.is_empty()
@@ -500,28 +537,85 @@ impl Windows {
             })
     }
 
-    /// The label of the window of tool window `id` of the project window `owner`.
-    pub fn tool_label(owner: &str, id: &str) -> String {
-        format!("{TOOL_PREFIX}{owner}-{id}")
-    }
-
-    /// Records the window of tool window `id` of `owner` and returns its label.
-    pub fn add_tool(&self, owner: &str, id: &str, slot: &str) -> String {
-        let label = Windows::tool_label(owner, id);
-        self.lock().tools.insert(
+    /// Begins to open tool window `id` of the project window `owner`, which has at most one window.
+    pub(crate) fn open_tool(&self, owner: &str, id: &str, slot: &str) -> ToolOpening {
+        let mut inner = self.lock();
+        if let Some((label, entry)) = inner
+            .tools
+            .iter()
+            .find(|(_, entry)| entry.tool.owner == owner && entry.tool.id == id)
+        {
+            return match entry.starting {
+                Some(_) => ToolOpening::Starting,
+                None => ToolOpening::Open(label.clone()),
+            };
+        }
+        inner.last += 1;
+        let label = format!("{TOOL_PREFIX}{owner}-{}", inner.last);
+        let (starting, reply) = mpsc::channel();
+        inner.tools.insert(
             label.clone(),
-            Tool {
-                owner: owner.to_owned(),
-                id: id.to_owned(),
-                slot: slot.to_owned(),
+            ToolEntry {
+                tool: Tool {
+                    owner: owner.to_owned(),
+                    id: id.to_owned(),
+                    slot: slot.to_owned(),
+                },
+                starting: Some(starting),
             },
         );
-        label
+        ToolOpening::New {
+            label,
+            expires: Instant::now() + START_LIMIT,
+            reply,
+        }
+    }
+
+    /// The page of the tool window `label` can draw; `false` if its opening was given up, so that it must not show.
+    pub(crate) fn tool_ready(&self, label: &str) -> bool {
+        let mut inner = self.lock();
+        let Some(entry) = inner.tools.get_mut(label) else {
+            return false;
+        };
+        entry
+            .starting
+            .take()
+            .is_none_or(|starting| starting.send(ToolStart::Ready).is_ok())
+    }
+
+    /// Forgets the window of tool window `id` of `owner`, which its project window closes, and returns its label.
+    pub(crate) fn close_tool(&self, owner: &str, id: &str) -> Option<String> {
+        let mut inner = self.lock();
+        let label = inner
+            .tools
+            .iter()
+            .find(|(_, entry)| entry.tool.owner == owner && entry.tool.id == id)
+            .map(|(label, _)| label.clone())?;
+        if let Some(starting) = inner.tools.remove(&label).and_then(|entry| entry.starting) {
+            // The opening may have stopped waiting.
+            let _ = starting.send(ToolStart::Closed);
+        }
+        Some(label)
+    }
+
+    /// Records what the active tab of the project window `label` shows.
+    pub(crate) fn set_active(&self, label: &str, target: Option<ToolTarget>) {
+        if let Some(entry) = self.lock().windows.get_mut(label) {
+            entry.active = target;
+        }
+    }
+
+    /// What the active tab of the project window `label` shows.
+    pub(crate) fn active(&self, label: &str) -> Option<ToolTarget> {
+        self.lock()
+            .windows
+            .get(label)
+            .and_then(|entry| entry.active.clone())
     }
 
     /// The tool window shown in the window `label`, if it is one.
     pub fn tool(&self, label: &str) -> Option<Tool> {
-        self.lock().tools.get(label).cloned()
+        self.lock().tools.get(label).map(|entry| entry.tool.clone())
     }
 
     /// The labels of the tool windows of the project window `owner`.
@@ -530,16 +624,18 @@ impl Windows {
             .lock()
             .tools
             .iter()
-            .filter(|(_, tool)| tool.owner == owner)
+            .filter(|(_, entry)| entry.tool.owner == owner)
             .map(|(label, _)| label.clone())
             .collect();
         labels.sort();
         labels
     }
 
-    /// Forgets the tool window in the window `label`; it was there if `Some`.
-    pub fn remove_tool(&self, label: &str) -> Option<Tool> {
-        self.lock().tools.remove(label)
+    /// Forgets the tool window in the window `label`, which is gone; it was there if `Some`. `true`: it had shown,
+    /// else its opening fails and answers for it.
+    pub(crate) fn remove_tool(&self, label: &str) -> Option<(Tool, bool)> {
+        let entry = self.lock().tools.remove(label)?;
+        Some((entry.tool, entry.starting.is_none()))
     }
 
     /// The project the window `label` opens when it starts.
@@ -775,6 +871,84 @@ mod tests {
         assert!(windows.claim_tab_drop(&editor, second.id).is_none());
     }
 
+    fn new_tool(windows: &Windows, owner: &str, id: &str) -> (String, mpsc::Receiver<ToolStart>) {
+        match windows.open_tool(owner, id, "lt") {
+            ToolOpening::New { label, reply, .. } => (label, reply),
+            _ => panic!("{id} has a window already"),
+        }
+    }
+
+    fn add_tool(windows: &Windows, owner: &str, id: &str) -> String {
+        let (label, _reply) = new_tool(windows, owner, id);
+        assert!(windows.tool_ready(&label));
+        label
+    }
+
+    #[test]
+    fn a_tool_window_is_open_once_its_page_is_ready() {
+        let windows = Windows::default();
+        let (label, reply) = new_tool(&windows, MAIN, "classes");
+        assert_eq!(reply.try_recv(), Err(mpsc::TryRecvError::Empty));
+        assert!(matches!(
+            windows.open_tool(MAIN, "classes", "lt"),
+            ToolOpening::Starting
+        ));
+        assert!(windows.tool_ready(&label));
+        assert_eq!(reply.try_recv(), Ok(ToolStart::Ready));
+        assert!(matches!(
+            windows.open_tool(MAIN, "classes", "lt"),
+            ToolOpening::Open(open) if open == label
+        ));
+        // A page that loads again shows as before.
+        assert!(windows.tool_ready(&label));
+    }
+
+    #[test]
+    fn a_tool_window_given_up_must_not_show() {
+        let windows = Windows::default();
+        let (label, reply) = new_tool(&windows, MAIN, "classes");
+        drop(reply);
+        assert!(!windows.tool_ready(&label), "nobody waits any more");
+        let (late, _reply) = new_tool(&windows, MAIN, "project");
+        assert!(windows.remove_tool(&late).is_some());
+        assert!(!windows.tool_ready(&late), "forgotten");
+    }
+
+    #[test]
+    fn closing_a_starting_tool_window_is_no_failure_but_losing_it_is() {
+        let windows = Windows::default();
+        let (closed, reply) = new_tool(&windows, MAIN, "classes");
+        assert_eq!(windows.close_tool(MAIN, "classes"), Some(closed.clone()));
+        assert_eq!(reply.try_recv(), Ok(ToolStart::Closed));
+        // Opened again at once: the end of the first window does not concern the second.
+        let (next, reply) = new_tool(&windows, MAIN, "classes");
+        assert_ne!(next, closed);
+        assert!(windows.remove_tool(&closed).is_none());
+        assert_eq!(reply.try_recv(), Err(mpsc::TryRecvError::Empty));
+        let shown = windows.remove_tool(&next).map(|(_, shown)| shown);
+        assert_eq!(shown, Some(false));
+        assert_eq!(reply.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+        assert_eq!(windows.close_tool(MAIN, "classes"), None);
+    }
+
+    #[test]
+    fn a_tool_window_starts_with_the_active_tab_of_its_project_window() {
+        let windows = Windows::default();
+        windows.insert(
+            MAIN,
+            AppCore::unconfigured(),
+            None,
+            WindowOrigin::CommandLine,
+        );
+        let target = ToolTarget::File {
+            path: "notes.md".to_owned(),
+        };
+        windows.set_active(MAIN, Some(target.clone()));
+        assert_eq!(windows.active(MAIN), Some(target));
+        windows.set_active(MAIN, None);
+        assert_eq!(windows.active(MAIN), None);
+    }
+
     #[test]
     fn tool_window_uses_owner_core() {
         let windows = Windows::default();
@@ -784,8 +958,7 @@ mod tests {
             None,
             WindowOrigin::CommandLine,
         );
-        let label = windows.add_tool(MAIN, "entities", "lt");
-        assert_eq!(label, "tool-main-entities");
+        let label = add_tool(&windows, MAIN, "entities");
         assert!(label.starts_with(TOOL_PREFIX));
         let tool = windows.tool(&label).unwrap_or_else(|| panic!("no tool"));
         assert_eq!(
@@ -813,9 +986,9 @@ mod tests {
             None,
             WindowOrigin::NewWindow,
         );
-        let entities = windows.add_tool(MAIN, "entities", "lt");
-        let project = windows.add_tool(MAIN, "project", "lb");
-        let foreign = windows.add_tool(&other, "project", "lb");
+        let entities = add_tool(&windows, MAIN, "entities");
+        let project = add_tool(&windows, MAIN, "project");
+        let foreign = add_tool(&windows, &other, "project");
         assert_eq!(
             windows.tools_of(MAIN),
             vec![entities.clone(), project.clone()]
@@ -839,7 +1012,7 @@ mod tests {
             WindowOrigin::CommandLine,
         );
         let tab = crate::editors::TabTransfer {
-            target: crate::tools::ToolTarget::Ontology {
+            target: ToolTarget::Ontology {
                 doc: api::dto::DocIdDto(3),
             },
             mode: "source".to_owned(),

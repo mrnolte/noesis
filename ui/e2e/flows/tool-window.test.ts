@@ -1,9 +1,9 @@
 // Tool windows in the mode „Window“: the dialogs of Project and Entities, and the content of Problems and Language.
 
-import { afterAll, afterEach, beforeAll, test } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { type App, startApp } from "../support/app";
-import { toolButton, treeRow } from "../support/project";
-import { byText, choose, chooseIn, contextMenu, dialogClosed, dismiss, switchTo, switchToShowing, windowsOf } from "../support/ui";
+import { openFromProject, showTool, toolButton, treeRow } from "../support/project";
+import { byText, choose, chooseIn, contextMenu, dialogClosed, dismiss, switchTo, switchToShowing, textOf, until, windowsOf } from "../support/ui";
 
 let app: App;
 beforeAll(async () => {
@@ -39,8 +39,78 @@ async function inOwnWindow(b: WebdriverIO.Browser, title: string) {
   await b.$('section[aria-label="' + title + '"]').waitForDisplayed({ timeout: 15_000 });
 }
 
+/** The row of the active tab in the tree of the tool window `title`. */
+async function markedRow(b: WebdriverIO.Browser, title: string): Promise<string> {
+  const row = b.$(`[role="tree"][aria-label="${title}"] [role="treeitem"].cur`);
+  await row.waitForDisplayed({ timeout: 10_000, timeoutMsg: `no marked row in ${title}` });
+  return (await textOf(await row.getElement())).replace(/\s+/g, " ").trim();
+}
+
 const dialog = (b: WebdriverIO.Browser, title: string) =>
   b.$(`[role="dialog"][aria-label^="${title}"]`).waitForDisplayed({ timeout: 5_000, timeoutMsg: `no dialog "${title}"` });
+
+test("a_tool_window_that_does_not_start_docks_again_and_can_open_later", async () => {
+  const b = app.browser;
+  await switchTo(b, "main");
+  await showTool(b, "Classes");
+  // A tool the page does not know: its window starts and gives up.
+  await b.execute(() => {
+    const send = window.fetch;
+    window.fetch = (input, init) => {
+      if (typeof input === "string" && input.endsWith("/open_tool_window") && typeof init?.body === "string") {
+        window.fetch = send;
+        const request = JSON.parse(init.body);
+        request.id = "unknown";
+        return send(input, { ...init, body: JSON.stringify(request) });
+      }
+      return send(input, init);
+    };
+  });
+  await (await toolButton(b, "Classes", "Classes Options")).click();
+  await chooseIn(b, "tool.viewMode", "Window");
+  await byText(b, ".balloon", "Classes Stays in the Project Window", 20_000);
+  await b.$('section[aria-label="Classes"]').waitForDisplayed({ timeout: 5_000 });
+  expect(await windowsOf(b, "tool")).toEqual([]);
+});
+
+test("a_tool_window_closed_while_it_is_built_leaves_no_hidden_window", async () => {
+  const b = app.browser;
+  await switchTo(b, "main");
+  // The closing meets the opening at different moments: before, while and after the window is built.
+  const failed = await b.execute(async () => {
+    const { invoke } = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args: object) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    const failures: string[] = [];
+    for (const wait of [0, 2, 5, 10, 20, 50, 100, 300]) {
+      const opened = invoke("open_tool_window", { id: "classes", title: "Classes", slot: "lt", at: null }).catch((err) => failures.push(JSON.stringify(err)));
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      await invoke("close_tool_window", { id: "classes" });
+      await opened;
+      // Taken before the opening, the closing found nothing: the project window closes it again.
+      await invoke("close_tool_window", { id: "classes" });
+    }
+    return failures;
+  });
+  expect(failed).toEqual([]);
+  await until(b, async () => (await windowsOf(b, "tool")).length === 0, "no tool window left");
+});
+
+test("a_tool_window_marks_the_active_tab_from_its_start", async () => {
+  const b = app.browser;
+  await switchTo(b, "main");
+  await openFromProject(b, "glossary.md");
+  const docked = await markedRow(b, "Project");
+  expect(docked).toContain("glossary.md");
+  await inOwnWindow(b, "Project");
+  await (await treeRow(b, "Project", "glossary.md")).waitForDisplayed();
+  expect(await markedRow(b, "Project")).toBe(docked);
+  // × docks it, with the same mark.
+  await b.$('button[aria-label="Close Window"]').click();
+  await switchTo(b, "main");
+  await b.$('section[aria-label="Project"]').waitForDisplayed({ timeout: 10_000 });
+  await until(b, async () => (await windowsOf(b, "tool")).length === 0, "tool window gone");
+  await treeRow(b, "Project", "glossary.md");
+  expect(await markedRow(b, "Project")).toBe(docked);
+});
 
 test("tool_window_project_new_file_dialog", async () => {
   const b = app.browser;

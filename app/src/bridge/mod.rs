@@ -318,6 +318,20 @@ pub fn startup(
     }
 }
 
+/// The answer of another window to this command, `None` without one until `expires` or if nobody can give it any more.
+pub(crate) async fn answer_until<T: Send + 'static>(
+    expires: std::time::Instant,
+    reply: std::sync::mpsc::Receiver<T>,
+) -> Result<Option<T>, ErrorDto> {
+    tauri::async_runtime::spawn_blocking(move || {
+        reply
+            .recv_timeout(expires.saturating_duration_since(std::time::Instant::now()))
+            .ok()
+    })
+    .await
+    .map_err(|err| internal(err.to_string()))
+}
+
 /// Brings the window `label` to the front.
 pub(crate) fn focus(app: &AppHandle, label: &str) {
     if let Some(window) = app.get_webview_window(label) {

@@ -1,10 +1,10 @@
 // Editor windows: the dialogs of the view, a quick fix with an input, one with a preview, F2; the same steps as in the
 // project window (`dialogs`, `quickfix`).
 
-import { afterAll, afterEach, beforeAll, test } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { type App, startApp } from "../support/app";
 import { leaveFocusMode, openEntity } from "../support/project";
-import { byLabel, byText, choose, contextMenu, dialogClosed, dismiss, Key, shortcut, switchTo, switchToShowing } from "../support/ui";
+import { byLabel, byText, choose, contextMenu, dialogClosed, dismiss, Key, shortcut, switchTo, switchToShowing, until } from "../support/ui";
 
 // Three views, each in an editor window of its own: Machine has a label to move and two counted problems for F2
 // („Replace with PLC“), QualityStandard has no comment (a fix with an input, Info), controls has no inverse (a fix
@@ -51,6 +51,27 @@ async function editorOf(b: WebdriverIO.Browser, e: Entity) {
 }
 const dialog = (b: WebdriverIO.Browser, title: string) =>
   b.$(`[role="dialog"][aria-label^="${title}"]`).waitForDisplayed({ timeout: 5_000, timeoutMsg: `no dialog "${title}"` });
+
+test("editor_window_underlines_problems_like_the_project_window", async () => {
+  const b = app.browser;
+  /** How the marked elements of the view are drawn. */
+  const styles = () =>
+    b.execute((tree: string) => {
+      const marked = [...document.querySelectorAll(`${tree} [class*="sq-"]`)];
+      return marked.map((e) => {
+        const shown = getComputedStyle(e);
+        return [[...e.classList].filter((c) => c.startsWith("sq-")).join(" "), shown.textDecorationLine, shown.textDecorationStyle, getComputedStyle(e, "::after").position];
+      });
+    }, view(MACHINE));
+  await editorOf(b, MACHINE);
+  await until(b, async () => (await styles()).length > 0, "marks in the editor window");
+  const own = await styles();
+  for (const [classes, line] of own) expect(line, classes).toBe("underline");
+  await switchTo(b, "main");
+  await openEntity(b, MACHINE.tool, MACHINE.text, MACHINE.label);
+  await until(b, async () => (await styles()).length === own.length, "the same marks in the project window");
+  expect(await styles()).toEqual(own);
+});
 
 test("editor_window_new_subclass_dialog", async () => {
   const b = app.browser;

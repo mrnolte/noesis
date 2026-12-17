@@ -13,7 +13,7 @@ export const commands = {
 	startup: () => __TAURI_INVOKE<StartupInfo>("startup"),
 	/**
 	 *  The page of this window is ready to draw: it shows, the start window closes, and a project window
-	 *  hides the welcome window.
+	 *  hides the welcome window. A tool window whose opening was given up meanwhile stays hidden until it is closed.
 	 */
 	ready: () => __TAURI_INVOKE<void>("ready"),
 	/**  What the start window shows now (it may have missed events before its page was up). */
@@ -95,7 +95,8 @@ export const commands = {
 	/**
 	 *  Opens tool window `id` of this project window in a window of its own, or brings that window to the front; `at`
 	 *  places it on the screen (logical px; dragged out of the project window), else it opens where it was
-	 *  last time. Async: a window made in a synchronous command blocks under Windows.
+	 *  last time. Answers once its page shows the tool, or with an error and no window left; also without an error if this
+	 *  project window closed it meanwhile. Async: a window made in a synchronous command blocks under Windows.
 	 */
 	openToolWindow: (id: string, title: string, slot: string, at: {
 	/**  From the left. */
@@ -116,6 +117,8 @@ export const commands = {
 	slot: string,
 	/**  The label of the project window. */
 	owner: string,
+	/**  What the active tab of the project window shows; later changes come as [`ActiveTargetEvent`]. */
+	active: ToolTarget | null,
 } | null>("tool_startup"),
 	/**  A click in this tool window: its project window opens `target` and comes to the front. */
 	openFromTool: (target: ToolTarget) => typedError<null, ErrorDto>(__TAURI_INVOKE("open_from_tool", { target })),
@@ -123,7 +126,10 @@ export const commands = {
 	selectFromTool: (target: ToolTarget) => typedError<null, ErrorDto>(__TAURI_INVOKE("select_from_tool", { target })),
 	/**  The ⋮ menu of this tool window: the change goes to the layout of its project window. */
 	changeTool: (change: ToolChange) => typedError<null, ErrorDto>(__TAURI_INVOKE("change_tool", { change })),
-	/**  The active tab of this project window shows `target`: its tool windows in own windows mark it. */
+	/**
+	 *  The active tab of this project window shows `target`: its tool windows in own windows mark it, also those that
+	 *  start later.
+	 */
 	setActiveTarget: (target: 
 /**  An entity tab. */
 { type: "Entity"; 
@@ -3761,6 +3767,8 @@ export type ToolStartup = {
 	slot: string,
 	/**  The label of the project window. */
 	owner: string,
+	/**  What the active tab of the project window shows; later changes come as [`ActiveTargetEvent`]. */
+	active: ToolTarget | null,
 };
 
 /**  What a click in a tool window opens in its project window, and what the active tab of the project window shows. */
