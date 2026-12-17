@@ -360,8 +360,8 @@ impl Core {
     /// and planned again; those that touch the change come back as drafts, the rest is applied. Input the planning or
     /// the writer refuses for what it says is not taken: the answer says why (with diagnostics), the base stays, and
     /// the editor keeps its text. Where editor and core no longer mean the same text (drafts, older base, edits that do
-    /// not fit, RDF/XML) the answer carries the core's text for the editor to take. A planning task that fails or stops
-    /// is an error.
+    /// not fit, a read-only document) the answer carries the core's text for the editor to take. A planning task that
+    /// fails or stops is an error.
     pub fn input_text(&self, input: InputDto) -> Result<InputResult, ApiError> {
         self.inner.tasks.user_input();
         let state = self.project()?;
@@ -456,10 +456,12 @@ impl Core {
                 (edits, drafts) = rebase(old.text(), latest.text(), &edits, &drafts);
             }
             last = (Arc::clone(&latest), snapshot.revision());
-            if latest.tree().language() == syntax::SyntaxLanguage::RdfXml {
+            let document = snapshot
+                .document(doc)
+                .ok_or(ApiError::UnknownDocument(doc))?;
+            if let Some(message) = input_blocked(document, latest.tree().language()) {
                 drafts.extend(edits.drain(..).map(Draft::of(latest.text())));
                 drafts.sort_by_key(|draft| draft.at);
-                let message = "RDF/XML is read-only in the source view";
                 return Ok(take(
                     Some(latest),
                     snapshot.revision(),
@@ -488,6 +490,7 @@ impl Core {
                 Ok(planned) => planned,
                 Err(message) => return Ok(not_taken(message, Vec::new())),
             };
+            tasks::pause::point("input.planned");
             let coalesce = Coalesce {
                 key: format!("source:{doc}:{line}"),
                 at: Instant::now(),
@@ -548,8 +551,8 @@ impl Core {
                         message: None,
                     });
                 }
-                Err(Rejection::Conflict { .. }) => {
-                    // The text changed between planning and applying: plan again on the newest one.
+                Err(Rejection::Conflict { .. } | Rejection::ReadOnly(_)) => {
+                    // The text or the lock changed between planning and applying: look again at the newest state.
                     old = latest;
                 }
                 Err(rejection) => {

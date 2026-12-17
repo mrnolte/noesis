@@ -7,7 +7,7 @@ use std::fs;
 use api::SaveRequest;
 use api::dto::{CommandDto, RevisionDto, TransactionDto};
 use api::source::{EditorId, InputDto, InputResult, OpenedSource, SourceView, TextEditDto};
-use api::{Core, DocId, Event, OpenOptions, ProjectInfo};
+use api::{Core, DocId, Event, Layer, OpenOptions, ProjectInfo, SettingValueDto, options};
 use camino::Utf8PathBuf;
 use common::{Folder, folder};
 
@@ -529,6 +529,55 @@ fn input_into_rdf_xml_comes_back_as_drafts() {
         (at, "<!-- x -->\n"),
         "line breaks as the editor has them"
     );
+}
+
+#[test]
+fn a_lock_is_announced_and_keeps_the_editor_whose_input_becomes_a_draft() {
+    let project = Project::of(&[("main.ttl", MAIN)]);
+    let main = project.doc("main.ttl");
+    let a = project.editor(main);
+    let events = project.core.subscribe();
+    let end = a.view.text.len();
+    let lock = |files: Option<Vec<String>>| {
+        while events.try_recv().is_ok() {}
+        project
+            .core
+            .set_setting(
+                Layer::Project,
+                options::PROJECT_LOCKED.key(),
+                files.map(SettingValueDto::List),
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+        let told = events.try_iter().any(|event| {
+            matches!(event, Event::ModelChanged(changed)
+                if changed.documents_moved == [main.into()] && changed.texts.is_empty())
+        });
+        assert!(told, "the editor hears of the lock, not of a new text");
+        let opened = project
+            .core
+            .open_source(main, "main", Some(a.editor))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(opened.editor, a.editor, "the same editor");
+        opened.view
+    };
+    let locked = lock(Some(vec!["main.ttl".to_owned()]));
+    assert!(!locked.editable);
+    // Typed before the editor heard of the lock: it comes back as a draft in place.
+    let typed = project.input(a.editor, 1, a.view.version, &[(end, end, "# x\n")]);
+    assert!(!typed.applied, "{typed:?}");
+    assert_eq!(typed.message, locked.reason);
+    let drafts = typed.drafts.unwrap_or_else(|| panic!("placed"));
+    assert_eq!(
+        drafts
+            .iter()
+            .map(|d| (d.at, d.text.as_str()))
+            .collect::<Vec<_>>(),
+        [(end, "# x\n")]
+    );
+    let open = lock(None);
+    assert!(open.editable, "{:?}", open.reason);
+    let again = project.input(a.editor, 2, open.version, &[(end, end, "# x\n")]);
+    assert!(again.applied, "{again:?}");
 }
 
 #[test]

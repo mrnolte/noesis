@@ -121,6 +121,8 @@ export class InputQueue {
   private released = false;
   /** The session ended: nothing goes out any more. */
   private over = false;
+  /** The editor kept what was open as drafts ([`InputQueue.handOver`]). */
+  private handedOver = false;
   /** How many `settle` calls send: what is typed meanwhile waits for them, not for the pause. */
   private settling = 0;
 
@@ -166,6 +168,15 @@ export class InputQueue {
   /** The editor holds `count` drafts now. */
   setDrafts(count: number) {
     this.drafts = count;
+  }
+
+  /** The editor is built anew and keeps all open input as drafts, which its next queue counts: this one sends and
+   *  reports nothing more, not even for an input in flight. */
+  handOver() {
+    this.end();
+    this.handedOver = true;
+    this.resending = false;
+    this.drafts = 0;
   }
 
   /** Changes identity on every local edit, including edits during the debounce. */
@@ -300,7 +311,7 @@ export class InputQueue {
   release(done: (taken: boolean) => void) {
     this.released = true;
     void this.settle().then(
-      () => done(!this.over),
+      () => done(!this.over || this.handedOver),
       () => done(false),
     );
   }

@@ -1,5 +1,6 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync } from "svelte";
+import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import EditorArea from "../shell/EditorArea.svelte";
 import { Workspace } from "../shell/workspace.svelte";
@@ -191,6 +192,31 @@ describe("text tab", () => {
       mode: "editor",
       unsaved: { text: "hello world", saved: "hello", hash: "h:hello" },
     }));
+  });
+
+  it.each([
+    ["a\nb", "a!\nb\nc"],
+    ["a\nb\n", "a!\nb\nc\n"],
+    ["a\r\nb", "a!\r\nb\r\nc"],
+    ["a\r\nb\r\n", "a!\r\nb\r\nc\r\n"],
+    ["a\rb\r", "a!\rb\rc\r"],
+    // Mixed: new lines take the first line break, the others stay.
+    ["a\r\nb\nd", "a!\r\nb\r\nc\nd"],
+    ["a\nb\r\nd\r\n", "a!\nb\nc\r\nd\r\n"],
+  ])("typing_and_saving_keeps_the_line_breaks_of_%j", async (before, after) => {
+    const disk = new Disk();
+    disk.files.set("a.txt", before);
+    const ws = workspace(disk);
+    mountTest(EditorArea, { target: document.body, props: { ws } });
+    await ws.openFile("a.txt");
+    flushSync();
+    await until(() => editors().length === 1);
+    const view = EditorView.findFromDOM(editors()[0]);
+    if (!view) throw new Error("no editor");
+    view.dispatch({ changes: { from: 1, insert: "!" }, userEvent: "input.type" });
+    view.dispatch({ changes: { from: 4, insert: "\nc" }, userEvent: "input.type" });
+    expect(await ws.saving.saveAll()).toBe(true);
+    expect(disk.files.get("a.txt")).toBe(after);
   });
 
   it("text_tab_reloads_when_unchanged_on_disk", async () => {

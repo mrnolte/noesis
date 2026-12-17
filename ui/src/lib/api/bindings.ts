@@ -1893,8 +1893,8 @@ export type InputResult = {
 	applied: boolean,
 	/**
 	 *  The text of the core when the editor must take it: editor and core no longer mean the same text (drafts, an
-	 *  older base, edits that do not fit, RDF/XML). Input refused for what it says comes without: the editor keeps its
-	 *  text.
+	 *  older base, edits that do not fit, a read-only document). Input refused for what it says comes without: the
+	 *  editor keeps its text.
 	 */
 	resync: string | null,
 	/**
@@ -2170,7 +2170,7 @@ export type ModelChanged = {
 	 *  are never used again.
 	 */
 	documents_removed: DocIdDto[],
-	/**  Documents whose files were renamed: new path, same content. */
+	/**  Documents with the same content whose files were renamed or whose lock changed. */
 	documents_moved: DocIdDto[],
 	/**  Documents whose undo steps went because their files changed on disk: the UI shows it. */
 	undo_forgotten: DocIdDto[],

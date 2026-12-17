@@ -147,8 +147,8 @@ pub struct InputResult {
     /// Whether the input was taken, all of it or all but its drafts.
     pub applied: bool,
     /// The text of the core when the editor must take it: editor and core no longer mean the same text (drafts, an
-    /// older base, edits that do not fit, RDF/XML). Input refused for what it says comes without: the editor keeps its
-    /// text.
+    /// older base, edits that do not fit, a read-only document). Input refused for what it says comes without: the
+    /// editor keeps its text.
     pub resync: Option<String>,
     /// What was typed that the core did not place in its text, as drafts at their place in `resync`'s text, in
     /// order; `None` with a resync if nothing could be placed: the editor keeps its whole text as a draft.
@@ -214,6 +214,20 @@ pub(crate) fn language_name(language: SyntaxLanguage) -> &'static str {
 const RDF_XML_READ_ONLY: &str = "RDF/XML is read-only in the source view; edit it in the structured editor, and \
      the text follows";
 
+/// Why the source text of `document`, in `language`, takes no input now; `None` if it does.
+pub(crate) fn input_blocked(
+    document: &model::Document,
+    language: SyntaxLanguage,
+) -> Option<&'static str> {
+    if language == SyntaxLanguage::RdfXml {
+        Some(RDF_XML_READ_ONLY)
+    } else if !document.editable().is_editable() {
+        Some("The document is read-only")
+    } else {
+        None
+    }
+}
+
 /// The source view of `doc`, showing pending text read-only until its mapping is attached.
 pub(crate) fn view_source(
     state: &crate::project::ProjectState,
@@ -261,13 +275,7 @@ pub(crate) fn view_source(
         });
     };
     let language = source.tree().language();
-    let reason = if language == SyntaxLanguage::RdfXml {
-        Some(RDF_XML_READ_ONLY.to_owned())
-    } else if !doc_ref.editable {
-        Some("The document is read-only".to_owned())
-    } else {
-        None
-    };
+    let reason = input_blocked(document, language).map(str::to_owned);
     Ok(SourceView {
         version: snapshot.revision().into(),
         partial: false,

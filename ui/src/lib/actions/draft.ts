@@ -2,7 +2,7 @@
 
 import type { EditorView } from "@codemirror/view";
 import type { Workspace } from "../shell/workspace.svelte";
-import { type Draft, draftRange, removeDraft } from "../source/drafts";
+import { type Draft, draftApplicable, draftRange, removeDraft } from "../source/drafts";
 import { defineAction } from "./action";
 import type { MenuLayout } from "./menus";
 
@@ -19,10 +19,13 @@ export const applyDraftAgain = defineAction<DraftContext>({
   group: "Source",
   scope: "app",
   tip: "Types the draft into the text as it is now, in place of what it deleted where that is still there",
-  enabled: (c) => (draftRange(c.draft, c.view.state.doc) !== null ? true : "The Deleted Text Is No Longer There"),
+  enabled: (c) =>
+    c.view.state.readOnly
+      ? "The Text Is Read-Only"
+      : draftApplicable(c.draft, c.view.state) || "The Deleted Text Is No Longer There",
   run: (c) => {
     const range = draftRange(c.draft, c.view.state.doc);
-    if (!range) return;
+    if (!range || !draftApplicable(c.draft, c.view.state)) return;
     c.view.dispatch({ changes: { ...range, insert: c.draft.text }, effects: removeDraft.of(c.draft.id), userEvent: "input" });
     c.view.focus();
   },

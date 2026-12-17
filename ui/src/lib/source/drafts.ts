@@ -1,7 +1,7 @@
 // Drafts: what was typed that the core did not place in its text. Each stays at its place in the editor, moved along
 // with further typing, until it is applied again, copied or discarded; it never goes out by itself.
 
-import { StateEffect, StateField, type EditorState, type Extension, type Text } from "@codemirror/state";
+import { EditorState, StateEffect, StateField, type Extension, type Text } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import type { MenuEntry } from "../shell/menu";
 
@@ -30,6 +30,11 @@ export function draftRange(draft: Draft, doc: Text): { from: number; to: number 
     return { from: at - deleted.length, to: at };
   }
   return text !== "" ? { from: at, to: at } : null;
+}
+
+/** Whether `draft` can be applied again in `state`: the text takes input and `draftRange` has a place for it. */
+export function draftApplicable(draft: Draft, state: EditorState): boolean {
+  return !state.readOnly && draftRange(draft, state.doc) !== null;
 }
 
 const draftField = StateField.define<readonly Draft[]>({
@@ -70,7 +75,7 @@ export type DraftMenu = (view: EditorView, draft: Draft) => MenuEntry[];
 class DraftWidget extends WidgetType {
   constructor(
     readonly draft: Draft,
-    /** Whether it can be applied again in the text now; the buttons follow it. */
+    /** Whether it can be applied again now (`draftApplicable`); the buttons follow it. */
     readonly applicable: boolean,
     readonly menu: DraftMenu,
   ) {
@@ -114,12 +119,12 @@ class DraftWidget extends WidgetType {
 export function drafts(menu: DraftMenu): Extension {
   return [
     draftField,
-    EditorView.decorations.compute([draftField, "doc"], (state): DecorationSet =>
+    EditorView.decorations.compute([draftField, "doc", EditorState.readOnly], (state): DecorationSet =>
       Decoration.set(
         state
           .field(draftField)
           .map((draft) =>
-            Decoration.widget({ widget: new DraftWidget(draft, draftRange(draft, state.doc) !== null, menu), side: 1 }).range(draft.at),
+            Decoration.widget({ widget: new DraftWidget(draft, draftApplicable(draft, state), menu), side: 1 }).range(draft.at),
           ),
         true,
       ),

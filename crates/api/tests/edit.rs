@@ -1022,8 +1022,8 @@ fn conflict_replans_pending_input() {
 }
 
 #[test]
-fn input_refused_for_what_it_says_keeps_the_editor_text_and_its_base() {
-    // A Turtle import outside the project folder: read-only, so the writer refuses what is typed into it.
+fn input_into_a_read_only_import_comes_back_as_a_draft() {
+    // A Turtle import outside the project folder is read-only.
     let dir = folder();
     let project = dir.path.join("project");
     let lib = dir.path.join("lib");
@@ -1072,12 +1072,17 @@ fn input_refused_for_what_it_says_keeps_the_editor_text_and_its_base() {
             })
             .unwrap_or_else(|e| panic!("{e}"))
     };
-    // Refused, with the reason; the core does not hand its text back, the editor keeps what was typed.
+    // Not taken, with the reason; what was typed comes back in place.
     let refused = input(1, "\n:M\u{1F600} a owl:Class .\n");
     assert!(!refused.applied, "{refused:?}");
-    assert_eq!(refused.resync, None, "{refused:?}");
-    assert!(refused.message.is_some(), "{refused:?}");
-    assert!(!refused.diagnostics.is_empty(), "{refused:?}");
+    assert_eq!(refused.resync.as_ref(), Some(&source.text), "{refused:?}");
+    assert_eq!(refused.message, source.reason);
+    let drafts = refused.drafts.unwrap_or_else(|| panic!("placed"));
+    assert_eq!(drafts.len(), 1, "{drafts:?}");
+    assert_eq!(
+        (drafts[0].at, drafts[0].text.as_str()),
+        (end, "\n:M\u{1F600} a owl:Class .\n")
+    );
     assert_eq!(refused.version, source.version);
     let unchanged = open
         .core
@@ -1085,10 +1090,10 @@ fn input_refused_for_what_it_says_keeps_the_editor_text_and_its_base() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(unchanged.text, source.text);
     assert_eq!(unchanged.version, source.version);
-    // With the next change everything typed goes out again on the same base: the base is still the one it knows.
-    let again = input(2, "\n:M\u{1F600} a owl:Class .\n:N a owl:Class .\n");
+    // The base is still the one the editor knows: typed again, it is placed again.
+    let again = input(2, "\n:N a owl:Class .\n");
     assert!(!again.applied, "{again:?}");
-    assert_eq!(again.resync, None, "{again:?}");
+    assert_eq!(again.drafts.map(|d| d.len()), Some(1));
 }
 
 #[test]

@@ -168,7 +168,7 @@ pub struct ModelChanged {
     /// Documents removed by closing the project or because their files are gone; their ids
     /// are never used again.
     pub documents_removed: Vec<DocIdDto>,
-    /// Documents whose files were renamed: new path, same content.
+    /// Documents with the same content whose files were renamed or whose lock changed.
     pub documents_moved: Vec<DocIdDto>,
     /// Documents whose undo steps went because their files changed on disk: the UI shows it.
     pub undo_forgotten: Vec<DocIdDto>,
