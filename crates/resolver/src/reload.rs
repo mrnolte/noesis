@@ -160,7 +160,7 @@ pub fn reload(
     } else {
         for path in &changed {
             if path.is_dir() && path.starts_with(&root) {
-                if let Ok((ontologies, _)) = project_files(path) {
+                if let Ok((ontologies, _)) = project_files(path, &loader.cache) {
                     candidates.extend(ontologies);
                 }
             } else if path.is_file() {

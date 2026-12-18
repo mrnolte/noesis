@@ -26,6 +26,10 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 #[derive(Parser)]
 #[command(name = "noesis", version)]
 struct Cli {
+    /// Read the user settings from `DIR/settings.toml` instead of the user's own, as the app does with the same
+    /// option.
+    #[arg(long, global = true, value_name = "DIR")]
+    profile: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -123,7 +127,7 @@ fn parse_format(name: &str) -> Result<Format, String> {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    match run(cli.command) {
+    match user_settings(cli.profile).and_then(|user| run(cli.command, &user)) {
         Ok(code) => code,
         Err(message) => {
             eprintln!("error: {message}");
@@ -132,11 +136,12 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(command: Command) -> Result<ExitCode, String> {
+/// Runs `command`; every command opens its projects under the user settings `user`.
+fn run(command: Command, user: &api::UserSettings) -> Result<ExitCode, String> {
     match command {
         Command::Check { path, open } => {
-            let project = Project::open_with(&path, &open.options()?, &user_settings())
-                .map_err(|e| e.to_string())?;
+            let project =
+                Project::open_with(&path, &open.options()?, user).map_err(|e| e.to_string())?;
             let diagnostics = project.check();
             print!("{}", render_check(project.root(), &diagnostics));
             let errors = diagnostics.iter().any(|d| d.severity == Severity::Error);
@@ -155,8 +160,8 @@ fn run(command: Command) -> Result<ExitCode, String> {
             no_read_back,
             open,
         } => {
-            let project = Project::open_with(&file, &open.options()?, &user_settings())
-                .map_err(|e| e.to_string())?;
+            let project =
+                Project::open_with(&file, &open.options()?, user).map_err(|e| e.to_string())?;
             let missing_declarations = if add_declarations {
                 MissingDeclarations::Add
             } else {
@@ -197,7 +202,8 @@ fn run(command: Command) -> Result<ExitCode, String> {
             })
         }
         Command::Diff { old, new, open } => {
-            let report = api::diff(&old, &new, &open.options()?).map_err(|e| e.to_string())?;
+            let report =
+                api::diff(&old, &new, &open.options()?, user).map_err(|e| e.to_string())?;
             print!("{}", render_diff(&report));
             Ok(if report.is_empty() {
                 ExitCode::SUCCESS
@@ -206,8 +212,8 @@ fn run(command: Command) -> Result<ExitCode, String> {
             })
         }
         Command::Stats { path, open } => {
-            let project = Project::open_with(&path, &open.options()?, &user_settings())
-                .map_err(|e| e.to_string())?;
+            let project =
+                Project::open_with(&path, &open.options()?, user).map_err(|e| e.to_string())?;
             print!("{}", render_stats(&project));
             Ok(ExitCode::SUCCESS)
         }
@@ -356,11 +362,17 @@ fn render_diff(report: &DiffReport) -> String {
     out
 }
 
-/// The user's settings, under the settings of the project a command opens.
-fn user_settings() -> api::UserSettings {
-    api::user_settings_file()
-        .map(api::UserSettings::at)
-        .unwrap_or_default()
+/// The user settings of `profile` (`--profile`), else the user's own; they go under the settings of the project a
+/// command opens.
+fn user_settings(profile: Option<PathBuf>) -> Result<api::UserSettings, String> {
+    let file = match profile {
+        Some(dir) => Some(
+            Utf8PathBuf::from_path_buf(dir.join(api::USER_SETTINGS))
+                .map_err(|p| format!("the profile path {} is not UTF-8", p.display()))?,
+        ),
+        None => api::user_settings_file(),
+    };
+    Ok(file.map(api::UserSettings::at).unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -378,6 +390,17 @@ mod tests {
         assert!(!options.offline);
         assert_eq!(options.cache, None);
         assert_eq!(options.timeout, None);
+    }
+
+    #[test]
+    fn a_profile_takes_the_place_of_the_users_settings_file() {
+        let cli = Cli::try_parse_from(["noesis", "stats", "o.ttl", "--profile", "p"])
+            .unwrap_or_else(|e| panic!("{e}"));
+        let user = user_settings(cli.profile).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            user.path(),
+            Some(Utf8Path::new("p").join("settings.toml").as_path())
+        );
     }
 
     #[test]

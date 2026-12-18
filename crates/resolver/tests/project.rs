@@ -6,12 +6,13 @@ use std::fmt::Write as _;
 use std::time::Duration;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use common::{Folder, Reply, Server, ontology};
+use common::{Folder, ontology};
 use resolver::{
     Attempt, Origin, Problem, ProblemKind, Project, ProjectOptions, Resolution, WebOptions, open,
 };
 use tasks::TaskManager;
 use testkit::Group;
+use testkit::http::{Reply, Server};
 
 fn options(cache: &Utf8Path, offline: bool) -> ProjectOptions {
     ProjectOptions {
@@ -327,19 +328,33 @@ fn acyclic_importer_of_a_cycle_reads_with_its_declarations() {
 }
 
 #[test]
-#[should_panic(expected = "cache state with offline=true")]
 fn cache_inside_the_project_stays_read_only_on_reopen() {
     let server = Server::start(|_| Reply::ok("text/turtle", &ontology("http://e/b", &[])));
     let f = Folder::new();
     let iri = server.url("/b");
     f.write("a.ttl", &ontology("http://e/a", &[&iri]));
-    let cache = f.path.join(".cache");
+    // Named relative and with a detour: the cache is the same folder however it is written.
+    let cache = f.path.join("sub").join("..").join(".cache");
     for offline in [false, true] {
         let project = open_with(&f.path, &options(&cache, offline));
+        assert_eq!(
+            server.requests().len(),
+            1,
+            "only the first open fetches, offline={offline}"
+        );
+        assert_eq!(
+            project
+                .documents
+                .iter()
+                .filter(|d| d.origin == Origin::Project)
+                .count(),
+            1,
+            "the cache holds no project file, offline={offline}"
+        );
         let cached = project
             .documents
             .iter()
-            .find(|d| d.path.starts_with(&cache))
+            .find(|d| d.path.starts_with(f.path.join(".cache")))
             .expect("cached import");
         assert_eq!(
             (cached.editable.is_editable(), project.imports.len()),

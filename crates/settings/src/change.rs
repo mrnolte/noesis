@@ -8,12 +8,15 @@ use crate::document::{Planned, SettingsDocument, set};
 use crate::schema::Setting;
 use crate::value::{SettingValue, Value};
 
+/// The name of the user settings file in its folder.
+pub const USER_SETTINGS: &str = "settings.toml";
+
 /// The user settings file: `noesis/settings.toml` in the user's configuration folder (`%APPDATA%` on Windows,
 /// `~/Library/Application Support` on macOS, `$XDG_CONFIG_HOME` or `~/.config` elsewhere). Only the app asks for it
 /// and hands it on, so that nothing else reads the user's settings by itself.
 pub fn user_settings_file() -> Option<Utf8PathBuf> {
     let base = Utf8PathBuf::from_path_buf(dirs::config_dir()?).ok()?;
-    Some(base.join("noesis").join("settings.toml"))
+    Some(base.join("noesis").join(USER_SETTINGS))
 }
 
 /// The settings file `path` with `setting` set to `value`, or removed for `None` (a table left empty goes; the layers

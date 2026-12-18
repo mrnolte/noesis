@@ -6,8 +6,6 @@ use std::time::{Duration, Instant};
 
 use api::dto::ErrorDto;
 use api::{Core, Diagnostic, Event, OpenOptions, QuickFixKind, Severity, rules};
-#[path = "../../resolver/tests/common/mod.rs"]
-mod web_common;
 use camino::{Utf8Path, Utf8PathBuf};
 
 const ONTOLOGY: &str = "@prefix : <http://e/o#> .
@@ -474,7 +472,7 @@ fn excluded_file_with_dot_dot_is_excluded() {
 
 #[test]
 fn web_rule_is_cached_and_respects_settings_and_offline() {
-    let server = web_common::Server::start(|_| web_common::Reply::status(404));
+    let server = testkit::http::Server::start(|_| testkit::http::Reply::status(404));
     let f = fixture();
     fs::write(
         f.project.join("main.ttl"),

@@ -6,9 +6,10 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use camino::Utf8Path;
-use common::{Folder, Reply, Server, ontology};
+use common::{Folder, ontology};
 use resolver::{OpenError, ProjectOptions, WebOptions, open};
 use tasks::{Progress, TaskEvent, TaskKind, TaskManager, TaskState};
+use testkit::http::{Reply, Server};
 
 fn options(cache: &Utf8Path, offline: bool) -> ProjectOptions {
     ProjectOptions {

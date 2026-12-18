@@ -635,10 +635,10 @@ fn closing_leaves_the_user_settings_in_effect() {
 }
 
 /// A web server that answers every request with an ontology named by its URL.
-fn ontology_server() -> web_common::Server {
-    web_common::Server::start(|request| {
+fn ontology_server() -> testkit::http::Server {
+    testkit::http::Server::start(|request| {
         let host = request.headers.get("host").cloned().unwrap_or_default();
-        web_common::Reply::ok(
+        testkit::http::Reply::ok(
             "text/turtle",
             &web_common::ontology(&format!("http://{host}{}", request.path), &[]),
         )
@@ -646,7 +646,7 @@ fn ontology_server() -> web_common::Server {
 }
 
 /// The requests `server` had for `path`.
-fn requests(server: &web_common::Server, path: &str) -> usize {
+fn requests(server: &testkit::http::Server, path: &str) -> usize {
     server.requests().iter().filter(|r| r.path == path).count()
 }
 
@@ -784,7 +784,7 @@ fn going_offline_reloads_nothing() {
 #[test]
 fn going_online_probes_the_ontology_iris_again() {
     let f = fixture();
-    let server = web_common::Server::start(|_| web_common::Reply::status(404));
+    let server = testkit::http::Server::start(|_| testkit::http::Reply::status(404));
     let iri = server.url("/o");
     write(
         &f.project.join("main.ttl"),

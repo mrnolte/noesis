@@ -95,11 +95,17 @@ fn is_ontology(path: &Utf8Path) -> bool {
         .is_some()
 }
 
-/// The ontology files and the catalog files below `root`, each sorted by path.
-pub fn project_files(root: &Utf8Path) -> io::Result<(Vec<Utf8PathBuf>, Vec<Utf8PathBuf>)> {
+/// The ontology files and the catalog files below `root`, not in the folder `aside` (the web cache), each sorted by
+/// path; none if `root` itself lies in `aside`.
+pub fn project_files(
+    root: &Utf8Path,
+    aside: &Utf8Path,
+) -> io::Result<(Vec<Utf8PathBuf>, Vec<Utf8PathBuf>)> {
     let mut ontologies = Vec::new();
     let mut catalogs = Vec::new();
-    walk(root, &mut ontologies, &mut catalogs)?;
+    if !root.starts_with(aside) {
+        walk(root, aside, &mut ontologies, &mut catalogs)?;
+    }
     ontologies.sort();
     catalogs.sort();
     Ok((ontologies, catalogs))
@@ -107,6 +113,7 @@ pub fn project_files(root: &Utf8Path) -> io::Result<(Vec<Utf8PathBuf>, Vec<Utf8P
 
 fn walk(
     folder: &Utf8Path,
+    aside: &Utf8Path,
     ontologies: &mut Vec<Utf8PathBuf>,
     catalogs: &mut Vec<Utf8PathBuf>,
 ) -> io::Result<()> {
@@ -115,8 +122,8 @@ fn walk(
         let path = entry.path();
         let kind = entry.file_type()?;
         if kind.is_dir() {
-            if !SKIPPED_FOLDERS.contains(&entry.file_name()) {
-                walk(path, ontologies, catalogs)?;
+            if !SKIPPED_FOLDERS.contains(&entry.file_name()) && path != aside {
+                walk(path, aside, ontologies, catalogs)?;
             }
         } else if is_catalog(path) {
             catalogs.push(path.to_owned());

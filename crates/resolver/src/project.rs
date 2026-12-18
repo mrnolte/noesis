@@ -166,12 +166,8 @@ pub(crate) fn setup(
     root: Utf8PathBuf,
     catalog_files: impl IntoIterator<Item = impl AsRef<Utf8Path>>,
 ) -> Result<(Web, Loader), OpenError> {
-    let cache = options
-        .cache
-        .clone()
-        .or_else(Cache::default_dir)
-        .ok_or(OpenError::NoCacheFolder)?;
-    let web = Web::new(Cache::new(cache), &options.web);
+    let cache = cache_folder(options)?;
+    let web = Web::new(Cache::new(cache.clone()), &options.web);
     let mut catalogs = Catalogs::default();
     for catalog in catalog_files {
         let catalog = catalog.as_ref();
@@ -179,9 +175,21 @@ pub(crate) fn setup(
             catalogs.load(catalog);
         }
     }
-    let mut loader = Loader::new(root, catalogs);
+    let mut loader = Loader::new(root, catalogs, cache);
     loader.excluded = options.excluded.clone();
     Ok((web, loader))
+}
+
+/// The cache folder of `options`, absolute. What lies in it is never a file of the project, also where the folder is
+/// below the project folder: its files are web documents. Compared by its lexical path like every path key here
+/// ([`absolute`]): a link or another letter case naming the same folder is not recognised.
+pub(crate) fn cache_folder(options: &ProjectOptions) -> Result<Utf8PathBuf, OpenError> {
+    let cache = options
+        .cache
+        .clone()
+        .or_else(Cache::default_dir)
+        .ok_or(OpenError::NoCacheFolder)?;
+    Ok(absolute(&cache).unwrap_or(cache))
 }
 
 /// Opens the project in folder `target`, or the single file `target` (its folder is the root then), with the file
@@ -200,7 +208,8 @@ pub fn open(
     let target = absolute(target).map_err(io_error)?;
     let meta = fs::metadata(&target).map_err(io_error)?;
     let (root, files, catalog_files) = if meta.is_dir() {
-        let (files, catalogs) = project_files(&target).map_err(io_error)?;
+        let (files, catalogs) =
+            project_files(&target, &cache_folder(options)?).map_err(io_error)?;
         (target, files, catalogs)
     } else {
         let root = target
@@ -326,11 +335,14 @@ pub(crate) struct Loader {
     /// map from an import to what it loaded.
     pub(crate) fetched: HashMap<String, Result<usize, Attempt>>,
     pub(crate) catalogs: Catalogs,
+    /// The cache folder ([`cache_folder`]).
+    pub(crate) cache: Utf8PathBuf,
 }
 
 impl Loader {
-    pub(crate) fn new(root: Utf8PathBuf, catalogs: Catalogs) -> Loader {
+    pub(crate) fn new(root: Utf8PathBuf, catalogs: Catalogs, cache: Utf8PathBuf) -> Loader {
         Loader {
+            cache,
             excluded: BTreeSet::new(),
             single_file: false,
             root,
@@ -382,9 +394,12 @@ impl Loader {
                 let result = result
                     .unwrap_or_else(|message| Err(Attempt::Network { message }))
                     .map(|(entry, source)| {
-                        let (unit, new) = self.unit(entry.content, Origin::Web(source));
+                        let (unit, new) = self.unit(entry.content, Origin::Web(source.clone()));
                         if new {
                             next.push(unit);
+                        } else if !matches!(self.units[unit].origin, Origin::Web(_)) {
+                            // A catalog reached the cache file first: it is still the web's copy.
+                            self.units[unit].origin = Origin::Web(source);
                         }
                         unit
                     });
@@ -581,15 +596,22 @@ impl Loader {
     }
 
     /// Whether `path` is a file the project loads by itself: not excluded, and in a folder project an ontology file
-    /// below the root, not in a skipped folder. Opening and reloading ask only this.
+    /// below the root, not in a skipped folder or the cache. Opening and reloading ask only this.
     pub(crate) fn admits(&self, path: &Utf8Path) -> bool {
         !self.excluded.contains(path)
-            && (self.single_file || (is_project_path(&self.root, path) && !is_catalog(path)))
+            && (self.single_file
+                || (is_project_path(&self.root, path)
+                    && !is_catalog(path)
+                    && !path.starts_with(&self.cache)))
     }
 
-    /// Where the file `path` comes from, by its place: below the root and not excluded is the project.
+    /// Where the file `path` comes from, by its place: below the root, not excluded and not in the cache is the
+    /// project.
     pub(crate) fn origin_of(&self, path: &Utf8Path) -> Origin {
-        if path.starts_with(&self.root) && !self.excluded.contains(path) {
+        if path.starts_with(&self.root)
+            && !self.excluded.contains(path)
+            && !path.starts_with(&self.cache)
+        {
             Origin::Project
         } else {
             Origin::External

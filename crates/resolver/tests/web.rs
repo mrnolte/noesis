@@ -4,7 +4,8 @@ mod common;
 
 #[test]
 fn web_probe_accepts_html_and_rdf_and_skips_offline_misses() {
-    use common::{Folder, Reply, Server};
+    use common::Folder;
+    use testkit::http::{Reply, Server};
     let server = Server::start(|request| {
         let (status, content_type, body) = match request.path.as_str() {
             "/html" => (200, "text/html", "<html>Ontology</html>"),
@@ -46,8 +47,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use common::{Folder, Reply, Server};
+use common::Folder;
 use resolver::{Attempt, Cache, Obtained, Web, WebOptions};
+use testkit::http::{Reply, Server};
 
 const TTL: &str =
     "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n<http://e/o> a owl:Ontology .\n";

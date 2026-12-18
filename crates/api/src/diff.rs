@@ -43,11 +43,16 @@ impl DiffReport {
     }
 }
 
-/// The structural diff of the ontology files `old` and `new`. Each is opened as a project of its own,
-/// with its import closure, so that both read as when opened in Noesis.
-pub fn diff(old: &Utf8Path, new: &Utf8Path, options: &OpenOptions) -> Result<DiffReport, ApiError> {
-    let old_project = Project::open(old, options)?;
-    let new_project = Project::open(new, options)?;
+/// The structural diff of the ontology files `old` and `new`. Each is opened as a project of its own, with its import
+/// closure and the user's settings `user` under its project's, so that both read as when opened in Noesis.
+pub fn diff(
+    old: &Utf8Path,
+    new: &Utf8Path,
+    options: &OpenOptions,
+    user: &crate::UserSettings,
+) -> Result<DiffReport, ApiError> {
+    let old_project = Project::open_with(old, options, user)?;
+    let new_project = Project::open_with(new, options, user)?;
     let old_doc = loaded(&old_project, old)?;
     let new_doc = loaded(&new_project, new)?;
     let new_components: Vec<Arc<Comp>> = new_doc

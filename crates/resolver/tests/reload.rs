@@ -315,6 +315,53 @@ fn new_and_deleted_project_files() {
 }
 
 #[test]
+fn a_change_in_a_cache_inside_the_project_adds_no_project_file() {
+    let s = Setup::new();
+    let cache = s.project.path.join(".cache");
+    let iri = "http://e/web";
+    resolver::Cache::new(cache.clone())
+        .store(
+            &resolver::Response {
+                requested: iri,
+                iri,
+                bytes: ontology(iri, &[]).as_bytes(),
+                content_type: Some("text/turtle".to_owned()),
+                ..resolver::Response::default()
+            },
+            std::time::SystemTime::now(),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    s.project.write("a.ttl", &ontology("http://e/a", &[iri]));
+    let group = s.tasks.group("Open", tasks::TaskKind::Load, true);
+    let project = open(&s.project.path, &options(&cache), &group).unwrap_or_else(|e| panic!("{e}"));
+    let web = project
+        .documents
+        .iter()
+        .find(|d| matches!(d.origin, Origin::Web(_)))
+        .unwrap_or_else(|| panic!("the web import loads from the cache"));
+    let file = web.path.clone();
+    std::fs::write(&file, two_classes(iri, &[])).unwrap_or_else(|e| panic!("{e}"));
+    let group = s.tasks.group("Reload", tasks::TaskKind::Load, true);
+    let changed: BTreeSet<Utf8PathBuf> = [cache.clone(), file.clone()].into();
+    let reload = reload(previous(&project), &changed, &options(&cache), &group)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(reload.added.is_empty(), "{:?}", paths(&reload.added));
+    assert!(reload.moved.is_empty(), "{:?}", reload.moved);
+    assert!(
+        reload
+            .changed
+            .iter()
+            .all(|d| d.path != file || matches!(d.origin, Origin::Web(_))),
+        "the cache file stays the web's copy"
+    );
+    assert_eq!(reload.imports.len(), 1);
+    assert!(matches!(
+        reload.imports[0].resolution,
+        resolver::Resolution::Web { .. }
+    ));
+}
+
+#[test]
 #[should_panic(expected = "a folder reload must report the unused broken catalog")]
 fn a_folder_event_reports_a_broken_catalog_without_imports() {
     let s = Setup::new();
@@ -540,9 +587,9 @@ fn reload_does_not_fetch_a_catalog_redirected_import_again() {
     let s = Setup::new();
     // The catalog sends `http://e/x` to the server, which redirects once: the address fetched, the address the
     // content came from and the imported IRI all differ.
-    let server = common::Server::start(|request| match request.path.as_str() {
-        "/old" => common::Reply::status(301).header("Location", "/new"),
-        _ => common::Reply::ok("text/turtle", &ontology("http://e/x", &[])),
+    let server = testkit::http::Server::start(|request| match request.path.as_str() {
+        "/old" => testkit::http::Reply::status(301).header("Location", "/new"),
+        _ => testkit::http::Reply::ok("text/turtle", &ontology("http://e/x", &[])),
     });
     let cat = format!(
         "<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\n  <uri name=\"http://e/x\" uri=\"{}\"/>\n</catalog>\n",
