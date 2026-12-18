@@ -1190,15 +1190,27 @@ mod tests {
         let odd = root.join("odd");
         fs::create_dir(&odd).unwrap_or_else(|e| panic!("{e}"));
         let name = std::ffi::OsStr::from_bytes(b"\xff.md");
-        fs::write(odd.as_std_path().join(name), "x").unwrap_or_else(|e| panic!("{e}"));
+        let mut refused = vec![root.join("link.md")];
+        // APFS rejects names that are not UTF-8, so there is no such name to refuse on macOS.
+        const EILSEQ: i32 = 92;
+        match fs::write(odd.as_std_path().join(name), "x") {
+            Ok(()) => refused.push(odd.clone()),
+            Err(err) if cfg!(target_os = "macos") => {
+                assert_eq!(err.raw_os_error(), Some(EILSEQ), "{err}")
+            }
+            Err(err) => panic!("{err}"),
+        }
         fs::write(root.join("real.md"), "real").unwrap_or_else(|e| panic!("{e}"));
         std::os::unix::fs::symlink(root.join("real.md"), root.join("link.md"))
             .unwrap_or_else(|e| panic!("{e}"));
-        for path in [odd.clone(), root.join("link.md")] {
+        for path in refused {
             assert!(take(&path, None, true).is_err(), "{path}");
             assert!(fs::symlink_metadata(&path).is_ok(), "{path} stays");
         }
-        assert_eq!(fs::read(root.join("real.md")).unwrap_or_default(), b"real");
+        assert_eq!(
+            fs::read(root.join("real.md")).unwrap_or_else(|e| panic!("{e}")),
+            b"real"
+        );
     }
 
     #[test]
