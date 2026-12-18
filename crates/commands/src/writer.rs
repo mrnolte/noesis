@@ -23,7 +23,7 @@ use crate::merge;
 use crate::save::SaveJob;
 use crate::undo::{Entry, Restore, Side, TextStep, UndoStack};
 use crate::{
-    Applied, ChangeSet, Coalesce, Command, ConflictCause, ExternalApplied, ExternalChange,
+    Accept, Applied, ChangeSet, Coalesce, Command, ConflictCause, ExternalApplied, ExternalChange,
     ExternalRejection, Rejection, Touch, Transaction, UndoState, Unsaved, Violation, ViolationKind,
 };
 
@@ -467,7 +467,7 @@ impl Writer {
     /// empty change. One that only sets the current ontology is no undo step either, and undo never
     /// changes the current ontology.
     pub fn apply(&mut self, tx: Transaction) -> Result<Applied, Rejection> {
-        self.apply_step(tx, None, None, false)
+        self.apply_step(tx, None, None, &Accept::Nothing)
     }
 
     /// Like [`apply`](Writer::apply), but where Turtle or RDF/XML would read the changed components back as others
@@ -475,7 +475,18 @@ impl Writer {
     /// commands that remove the components the text cannot hold and add what it reads as, in the same undo step.
     /// A change that would read as nothing stays rejected.
     pub fn apply_accepting(&mut self, tx: Transaction) -> Result<Applied, Rejection> {
-        self.apply_step(tx, None, None, true)
+        self.apply_step(tx, None, None, &Accept::All)
+    }
+
+    /// Like [`apply`](Writer::apply), taking of what the texts read back as other components what `accept` says;
+    /// a reading back it does not take rejects the transaction with every reading back found
+    /// ([`Rejection::read_backs`]).
+    pub fn apply_reading_back(
+        &mut self,
+        tx: Transaction,
+        accept: &Accept,
+    ) -> Result<Applied, Rejection> {
+        self.apply_step(tx, None, None, accept)
     }
 
     /// Like [`apply`](Writer::apply), for input in the source view: the undo step merges with the one of the
@@ -485,7 +496,7 @@ impl Writer {
         tx: Transaction,
         coalesce: Coalesce,
     ) -> Result<Applied, Rejection> {
-        self.apply_step(tx, Some(coalesce), None, false)
+        self.apply_step(tx, Some(coalesce), None, &Accept::Nothing)
     }
 
     /// Like [`apply_coalesced`](Writer::apply_coalesced), for an input planned with
@@ -496,7 +507,12 @@ impl Writer {
         planned: PlannedInput,
         coalesce: Coalesce,
     ) -> Result<Applied, Rejection> {
-        self.apply_step(planned.transaction, Some(coalesce), planned.hint, false)
+        self.apply_step(
+            planned.transaction,
+            Some(coalesce),
+            planned.hint,
+            &Accept::Nothing,
+        )
     }
 
     /// Undoes the latest undo step and makes it the next redo step. `Ok(None)` if there is nothing to undo.
@@ -634,7 +650,7 @@ impl Writer {
         tx: Transaction,
         coalesce: Option<Coalesce>,
         hint: Option<InputHint>,
-        accept: bool,
+        accept: &Accept,
     ) -> Result<Applied, Rejection> {
         let result = self.try_apply(tx, &Restore::default(), hint, accept);
         match result {
@@ -710,7 +726,7 @@ impl Writer {
                 expected: self.ws.revision(),
                 ..entry.inverse.clone()
             };
-            match self.try_apply(tx, &entry.restore, None, false) {
+            match self.try_apply(tx, &entry.restore, None, &Accept::Nothing) {
                 Err(rejection) => {
                     tracing::debug!(?side, %rejection, label = %entry.inverse.label, "rejected");
                     self.undo.push(side, entry);
@@ -732,14 +748,14 @@ impl Writer {
 
     /// Applies `tx`, writes its changes into the source texts and returns what undoing it restores beyond its
     /// commands. `replay`: what the undo or redo entry being applied restores; its text steps are tried before
-    /// writing anew. `hint`: what planning the input of `tx` found out. `accept`: as
-    /// [`apply_accepting`](Writer::apply_accepting).
+    /// writing anew. `hint`: what planning the input of `tx` found out. `accept`: which readings back it takes. Every
+    /// reading back is followed as if taken, so that a rejection names all of them.
     fn try_apply(
         &mut self,
         tx: Transaction,
         replay: &Restore,
         mut hint: Option<InputHint>,
-        accept: bool,
+        accept: &Accept,
     ) -> Result<(Applied, Restore), Rejection> {
         let current = self.ws.revision();
         if tx.expected > current {
@@ -799,19 +815,26 @@ impl Writer {
                 })
                 .unwrap_or(0),
         };
-        // What was taken as read back, so that the same refusal again ends the rounds.
+        // What was followed as read back, so that the same refusal again ends the rounds.
         let mut accepted: Vec<(DocId, Vec<Arc<model::Comp>>)> = Vec::new();
+        // Every reading back followed, and whether one of them is not taken.
+        let mut seen: Vec<Violation> = Vec::new();
+        let mut refused = false;
         let (mut changed, written) = loop {
             let changed = apply::net_changes(&base, &change, &progress);
             let missing =
                 missing_declarations(&tx, &base, &change, &changed, &inputs, &self.imports);
             if !missing.is_empty() {
-                return Err(Rejection::Invalid(missing));
+                // A reading back not taken comes first: what it would need is no question then.
+                return Err(Rejection::Invalid(if refused { seen } else { missing }));
             }
             if changed.is_empty()
                 && progress.moves.is_empty()
                 && inputs.values().all(|input| input.edit.is_noop())
             {
+                if refused {
+                    return Err(Rejection::Invalid(seen));
+                }
                 drop(change);
                 let applied = Applied {
                     revision: current,
@@ -834,18 +857,23 @@ impl Writer {
                 (&changed, &progress.moves),
                 replay,
                 &inputs,
-                // Only planned input has a hint, and it is never applied accepting: a second round has none.
+                // What planning the input found out holds for the text as planned: the first round only.
                 hint.take(),
             ) {
+                Ok(_) if refused => return Err(Rejection::Invalid(seen)),
                 Ok(written) => break (changed, written),
                 Err((doc, reason)) => (doc, reason),
             };
             let (doc, reason) = reason;
+            let command = command_of(doc);
+            // With the readings back followed before, if one of them is not taken.
             let rejected = |reason| {
-                Rejection::Invalid(vec![Violation {
-                    command: command_of(doc),
+                let mut violations = if refused { seen.clone() } else { Vec::new() };
+                violations.push(Violation {
+                    command,
                     kind: ViolationKind::NotWritable { doc, reason },
-                }])
+                });
+                Rejection::Invalid(violations)
             };
             let syntax::NotWritable::ReadsDifferently {
                 components,
@@ -854,8 +882,7 @@ impl Writer {
             else {
                 return Err(rejected(reason));
             };
-            if !accept || inputs.contains_key(&doc) || accepted.contains(&(doc, components.clone()))
-            {
+            if inputs.contains_key(&doc) || accepted.contains(&(doc, components.clone())) {
                 return Err(rejected(reason));
             }
             let Some(commands) = change
@@ -864,13 +891,23 @@ impl Writer {
             else {
                 return Err(rejected(reason));
             };
+            let taken = match accept {
+                Accept::Nothing => false,
+                Accept::These(agreed) => agreed.iter().any(|a| a.is(doc, components, reads_as)),
+                Accept::All => true,
+            };
+            refused |= !taken;
             accepted.push((doc, components.clone()));
+            seen.push(Violation {
+                command,
+                kind: ViolationKind::NotWritable {
+                    doc,
+                    reason: reason.clone(),
+                },
+            });
             for cmd in &commands {
                 if let Err(kind) = apply::apply(&mut change, cmd, &mut progress, &ctx) {
-                    return Err(Rejection::Invalid(vec![Violation {
-                        command: command_of(doc),
-                        kind,
-                    }]));
+                    return Err(Rejection::Invalid(vec![Violation { command, kind }]));
                 }
             }
         };

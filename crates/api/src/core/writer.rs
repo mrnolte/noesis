@@ -162,12 +162,8 @@ pub(super) fn run_writer(
                 }
                 let _ = reply.send(set.is_some());
             }
-            Request::Apply { tx, accept, reply } => {
-                let result = if accept {
-                    writer.apply_accepting(tx)
-                } else {
-                    writer.apply(tx)
-                };
+            Request::Apply { tx, take, reply } => {
+                let result = writer.apply_reading_back(tx, &take);
                 if let Ok(applied) = &result {
                     changed(
                         &writer,

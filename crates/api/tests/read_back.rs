@@ -199,3 +199,165 @@ fn a_change_waiting_for_read_back_ends_with_its_project() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(open.core.accept_read_back(token).is_err());
 }
+
+const TWO_OFN: &str = "Prefix(:=<http://example.org/t#>)\nOntology(<http://example.org/s>\n\
+    Declaration(Class(:A))\nDeclaration(Class(:B))\nDeclaration(Class(:C))\n\
+    Declaration(Class(:D))\nDeclaration(Class(:E))\nDeclaration(Class(:F))\n\
+    EquivalentClasses(:A :B :C)\nEquivalentClasses(:D :E :F)\n)\n";
+
+const U_TTL: &str = "@prefix : <http://example.org/t#> .\n\
+    @prefix owl: <http://www.w3.org/2002/07/owl#> .\n\n\
+    <http://example.org/u> a owl:Ontology .\n\n\
+    :D a owl:Class .\n\n:E a owl:Class .\n\n:F a owl:Class .\n";
+
+/// `s.ofn` with an equivalence of three classes for each of the Turtle files `t.ttl` and `u.ttl`, with the user
+/// settings `user_settings`.
+fn open_two(user_settings: Option<&str>) -> Open {
+    let open = open(user_settings);
+    let root = open.info.root.clone();
+    fs::write(root.join("s.ofn"), TWO_OFN).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(root.join("u.ttl"), U_TTL).unwrap_or_else(|e| panic!("{e}"));
+    let paths = [root.join("s.ofn"), root.join("u.ttl")];
+    open.core
+        .reload(&paths, &api::ReloadOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    open.core
+        .wait_for_sources()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let info = open.core.project_info().unwrap_or_else(|e| panic!("{e}"));
+    Open { info, ..open }
+}
+
+/// The equivalences of `s.ofn`, in the order of the store.
+fn source_equivalences(open: &Open) -> Vec<AxiomIdDto> {
+    let source = doc(open, "s.ofn");
+    let snapshot = open.core.snapshots().latest();
+    snapshot
+        .document(source)
+        .map(|d| {
+            d.store()
+                .iter()
+                .filter(|(_, comp)| comp.kind() == ComponentKind::EquivalentClasses)
+                .map(|(key, _)| AxiomIdDto {
+                    doc: DocIdDto::from(source),
+                    key: key.raw(),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// One equivalence of `s.ofn` into `t.ttl`, the other into `u.ttl`, in one transaction.
+fn move_both(open: &Open) -> Result<api::dto::AppliedDto, ApiError> {
+    let ids = source_equivalences(open);
+    assert_eq!(ids.len(), 2);
+    open.core.execute(TransactionDto {
+        label: "Move".to_owned(),
+        commands: vec![
+            CommandDto::MoveComponents {
+                ids: vec![ids[0]],
+                to: DocIdDto::from(doc(open, "t.ttl")),
+            },
+            CommandDto::MoveComponents {
+                ids: vec![ids[1]],
+                to: DocIdDto::from(doc(open, "u.ttl")),
+            },
+        ],
+        expected: open.core.snapshots().latest().revision().into(),
+    })
+}
+
+fn text_of(open: &Open, file: &str) -> String {
+    let (_, sources) = open.core.snapshots().latest_with_sources();
+    sources
+        .get(doc(open, file))
+        .map(|source| source.text().to_string())
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_refusal_names_every_target_and_keeping_takes_what_it_named() {
+    let open = open_two(None);
+    let before = (text_of(&open, "t.ttl"), text_of(&open, "u.ttl"));
+    let error = ErrorDto::from(
+        move_both(&open)
+            .err()
+            .unwrap_or_else(|| panic!("not refused")),
+    );
+    let token = offered(&error);
+    let named: Vec<_> = error
+        .diagnostics
+        .iter()
+        .flat_map(|d| d.locations.iter().filter_map(|l| l.doc))
+        .collect();
+    for file in ["t.ttl", "u.ttl"] {
+        assert!(
+            named.contains(&doc(&open, file)),
+            "{file} not named: {error:?}"
+        );
+    }
+    assert_eq!((text_of(&open, "t.ttl"), text_of(&open, "u.ttl")), before);
+    open.core
+        .accept_read_back(token)
+        .unwrap_or_else(|e| panic!("{e}"));
+    for file in ["t.ttl", "u.ttl"] {
+        assert!(
+            text_of(&open, file).contains("owl:equivalentClass"),
+            "{file}"
+        );
+    }
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((text_of(&open, "t.ttl"), text_of(&open, "u.ttl")), before);
+    assert_eq!(source_equivalences(&open).len(), 2);
+}
+
+/// The user's setting takes what every document reads back, without asking.
+#[test]
+fn the_setting_takes_the_readings_back_of_every_target() {
+    let open = open_two(Some("[write]\nreads_differently = \"accept\"\n"));
+    move_both(&open).unwrap_or_else(|e| panic!("{e}"));
+    for file in ["t.ttl", "u.ttl"] {
+        assert!(
+            text_of(&open, file).contains("owl:equivalentClass"),
+            "{file}"
+        );
+    }
+}
+
+/// Changed after the refusal, the refused axioms are not taken as they were shown.
+#[test]
+fn keeping_after_a_change_to_the_refused_axioms_takes_nothing() {
+    let open = open_two(None);
+    let before = (text_of(&open, "t.ttl"), text_of(&open, "u.ttl"));
+    let error = ErrorDto::from(
+        move_both(&open)
+            .err()
+            .unwrap_or_else(|| panic!("not refused")),
+    );
+    let token = offered(&error);
+    let second = source_equivalences(&open)[1];
+    open.core
+        .execute(TransactionDto {
+            label: "Remove".to_owned(),
+            commands: vec![CommandDto::RemoveComponent { id: second }],
+            expected: open.core.snapshots().latest().revision().into(),
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(open.core.accept_read_back(token).is_err());
+    assert_eq!((text_of(&open, "t.ttl"), text_of(&open, "u.ttl")), before);
+}
+
+#[test]
+fn a_dismissed_refusal_takes_nothing() {
+    let open = open_two(None);
+    let before = (text_of(&open, "t.ttl"), text_of(&open, "u.ttl"));
+    let error = ErrorDto::from(
+        move_both(&open)
+            .err()
+            .unwrap_or_else(|| panic!("not refused")),
+    );
+    let token = offered(&error);
+    open.core.discard_declarations(token);
+    assert!(open.core.accept_read_back(token).is_err());
+    assert_eq!((text_of(&open, "t.ttl"), text_of(&open, "u.ttl")), before);
+}

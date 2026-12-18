@@ -369,8 +369,8 @@ enum Request {
     },
     Apply {
         tx: Transaction,
-        /// Take what RDF reads back ([`commands::Writer::apply_accepting`]).
-        accept: bool,
+        /// What it takes of what RDF reads back.
+        take: commands::Accept,
         reply: Sender<Result<Applied, Rejection>>,
     },
     /// Input in the source view: coalesced into one undo step per line; the reply has the text

@@ -79,16 +79,19 @@ impl Core {
         let pending = self
             .waiting(token, Waits::Declarations, true)?
             .ok_or_else(gone)?;
-        self.apply_once(pending.decided(), false)
+        let (tx, take) = pending.decided();
+        self.apply_once(tx, take)
     }
 
     /// Applies the transaction that was refused under `token` because RDF would read it back as other components,
-    /// with the components RDF reads ([`commands::Writer::apply_accepting`]), in one undo step.
+    /// with the components RDF reads, in one undo step: only those the refusal named
+    /// ([`commands::Writer::apply_reading_back`]). Reading back anything else refuses it again, with a new token.
     pub fn accept_read_back(&self, token: u64) -> Result<AppliedDto, ApiError> {
         let pending = self
             .waiting(token, Waits::ReadBack, true)?
             .ok_or_else(gone)?;
-        self.apply_once(pending.decided(), true)
+        let (tx, take) = pending.decided();
+        self.apply_once(tx, take)
     }
 
     /// Drops the change waiting under `token`, if it still waits.
@@ -124,16 +127,21 @@ impl Core {
     /// Applies `tx` once the source texts of the documents it changes are there. A refusal for missing declarations
     /// or for components RDF reads back as others waits for the user's decision, as the settings say.
     pub(super) fn apply(&self, tx: Transaction) -> Result<AppliedDto, ApiError> {
-        self.apply_with(tx, true, false)
+        self.apply_with(tx, true, commands::Accept::Nothing)
     }
 
     /// [`Core::apply`] of a transaction the user decided about: refused again for missing declarations, it is not
-    /// asked about; `accept`: it takes what RDF reads back.
-    fn apply_once(&self, tx: Transaction, accept: bool) -> Result<AppliedDto, ApiError> {
-        self.apply_with(tx, false, accept)
+    /// asked about; `take`: what RDF reads back that it takes.
+    fn apply_once(&self, tx: Transaction, take: commands::Accept) -> Result<AppliedDto, ApiError> {
+        self.apply_with(tx, false, take)
     }
 
-    fn apply_with(&self, tx: Transaction, ask: bool, accept: bool) -> Result<AppliedDto, ApiError> {
+    fn apply_with(
+        &self,
+        tx: Transaction,
+        ask: bool,
+        take: commands::Accept,
+    ) -> Result<AppliedDto, ApiError> {
         // Spans for measuring where a command waits.
         tracing::info_span!("wait_for_mapping")
             .in_scope(|| self.inner.mapping.wait(&tx.documents()))?;
@@ -142,13 +150,18 @@ impl Core {
             .iter()
             .map(crate::diagnostic::rejection::targets)
             .collect();
-        let accept =
-            accept || self.reads_differently_setting()? == settings::ReadsDifferently::Accept;
+        // The setting takes every reading back, also beyond what a user agreed to.
+        let take = if self.reads_differently_setting()? == settings::ReadsDifferently::Accept {
+            commands::Accept::All
+        } else {
+            take
+        };
+        let all = matches!(take, commands::Accept::All);
         let sent = tx.clone();
         let result = tracing::info_span!("writer").in_scope(|| {
             self.request(|reply| Request::Apply {
                 tx: sent,
-                accept,
+                take,
                 reply,
             })
         })?;
@@ -160,10 +173,14 @@ impl Core {
                 return self.missing_declarations(pending);
             }
             Err(rejection) => {
-                let reads_back = !accept && Waiting::reads_back(&rejection);
+                // The user decides about all the refusal names, and only about that.
+                let shown =
+                    (!all && Waiting::reads_back(&rejection)).then(|| rejection.read_backs());
                 let mut error = self.rejected(rejection, &targets);
-                if reads_back && let ApiError::Rejected(refused) = &mut error {
-                    let token = self.keep(Waiting::read_back(tx))?;
+                if let Some(shown) = shown
+                    && let ApiError::Rejected(refused) = &mut error
+                {
+                    let token = self.keep(Waiting::read_back(tx, shown))?;
                     // Without a place to offer it, nobody can decide: the change does not wait.
                     if !refused.offer(crate::diagnostic::QuickFix::new(
                         crate::diagnostic::RichText::new().text("Keep What RDF Reads"),
@@ -182,7 +199,8 @@ impl Core {
     /// Adds the declarations of `pending` as the setting says, or keeps it for the user to decide.
     pub(super) fn missing_declarations(&self, pending: Waiting) -> Result<AppliedDto, ApiError> {
         if self.missing_declarations_setting()? == settings::MissingDeclarations::Add {
-            return self.apply_once(pending.decided(), false);
+            let (tx, take) = pending.decided();
+            return self.apply_once(tx, take);
         }
         let Decision::Declarations { format, .. } = &pending.decision else {
             return Err(gone());
@@ -390,8 +408,8 @@ pub(super) enum Decision {
         /// The format of the first document that needs them, for the message.
         format: model::Format,
     },
-    /// Whether to take the components RDF reads back instead of those it cannot hold.
-    ReadBack,
+    /// Whether to take the components RDF reads back instead of those it cannot hold, as the refusal showed them.
+    ReadBack(Vec<commands::ReadBack>),
 }
 
 /// The kind of a [`Decision`], which a token is valid for.
@@ -435,12 +453,12 @@ impl Waiting {
         })
     }
 
-    /// `tx`, refused because RDF reads it back as other components.
-    fn read_back(tx: Transaction) -> Waiting {
+    /// `tx`, refused because RDF reads it back as other components, as `shown`.
+    fn read_back(tx: Transaction, shown: Vec<commands::ReadBack>) -> Waiting {
         Waiting {
             token: 0,
             tx,
-            decision: Decision::ReadBack,
+            decision: Decision::ReadBack(shown),
         }
     }
 
@@ -465,7 +483,7 @@ impl Waiting {
     fn waits(&self) -> Waits {
         match self.decision {
             Decision::Declarations { .. } => Waits::Declarations,
-            Decision::ReadBack => Waits::ReadBack,
+            Decision::ReadBack(_) => Waits::ReadBack,
         }
     }
 
@@ -487,13 +505,16 @@ impl Waiting {
             .collect()
     }
 
-    /// The transaction to apply now that the user decided: with the declarations added, one undo step, model and
-    /// text alike; or as it was, for the writer to take what RDF reads back.
-    fn decided(self) -> Transaction {
+    /// The transaction to apply now that the user decided, and what it takes of what RDF reads back: with the
+    /// declarations added, one undo step, model and text alike; or as it was, taking what the refusal showed.
+    fn decided(self) -> (Transaction, commands::Accept) {
         let mut tx = self.tx;
-        if let Decision::Declarations { additions, .. } = self.decision {
-            tx.commands.extend(additions);
+        match self.decision {
+            Decision::Declarations { additions, .. } => {
+                tx.commands.extend(additions);
+                (tx, commands::Accept::Nothing)
+            }
+            Decision::ReadBack(shown) => (tx, commands::Accept::These(shown)),
         }
-        tx
     }
 }
