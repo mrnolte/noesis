@@ -906,7 +906,7 @@ pub struct SourceText {
 
 impl SourceText {
     /// The statements written again: Turtle statements and RDF/XML node elements with the same text as an earlier
-    /// one under the same prefixes and base, outside broken regions, in text order.
+    /// one that resolves its names with the same prefixes and base, outside broken regions, in text order.
     pub fn duplicate_statements(&self) -> &[crate::DuplicateStatement] {
         self.duplicates.get_or_init(|| {
             let broken: Vec<Range<usize>> = self.broken.iter().map(|b| b.range.clone()).collect();
@@ -915,6 +915,14 @@ impl SourceText {
                 self.blocks(),
                 |index| self.table.hash(index).unwrap_or_default(),
                 &broken,
+                |wanted| match self.tree.language() {
+                    SyntaxLanguage::Turtle => crate::turtle::statement_bindings(&self.tree, wanted),
+                    // A node element directly below the root: the namespaces and base of the root, and its own in
+                    // its text.
+                    SyntaxLanguage::RdfXml => vec![Some(Vec::new()); wanted.len()],
+                    // Without statements or node elements there is nothing to compare.
+                    _ => vec![None; wanted.len()],
+                },
             )
         })
     }

@@ -1,5 +1,6 @@
 import { flushSync } from "svelte";
 import { EditorView } from "@codemirror/view";
+import { undo } from "@codemirror/commands";
 import { afterEach, describe, expect, it } from "vitest";
 import TextEditor from "./TextEditor.svelte";
 import type { Tab, Workspace } from "../shell/workspace.svelte";
@@ -45,6 +46,25 @@ describe("text editor", () => {
     view.dispatch({ changes: { from: view.state.doc.length, insert: "\nd" }, userEvent: "input" });
     view.dispatch({ changes: { from: 0, to: 1, insert: "A" }, userEvent: "input" });
     expect(edited).toEqual(["a\r\nb\nc\r\nd", "A\r\nb\nc\r\nd"]);
+  });
+
+  it.fails("undo_restores_the_original_break_in_a_mixed_file", async () => {
+    const { ws, arrive } = workspace();
+    const edited: string[] = [];
+    (ws.texts as { edit: (path: string, text: string) => void }).edit = (_path, text) => edited.push(text);
+    const tab = reactive({ id: "t", target: { type: "file", path: "a.txt" }, preview: false }) as unknown as Tab;
+    mountTest(TextEditor, { target: document.body, props: { ws, tab } });
+    flushSync();
+    const original = "a\r\nb\nc";
+    arrive("a.txt", original);
+    await until(() => document.querySelector(".cm-editor") !== null);
+    const view = EditorView.findFromDOM(document.querySelector(".cm-editor") as HTMLElement);
+    if (!view) throw new Error("no editor");
+    view.dispatch({ changes: { from: 3, to: 4, insert: "" }, userEvent: "delete" });
+    expect(edited.at(-1)).toBe("a\r\nbc");
+    expect(undo(view)).toBe(true);
+    expect(view.state.doc.toString()).toBe("a\nb\nc");
+    expect(edited.at(-1)).toBe(original);
   });
 
   it("crlf_text_from_the_buffer_keeps_typing_in_place", async () => {

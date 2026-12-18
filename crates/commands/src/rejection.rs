@@ -1,9 +1,10 @@
 //! Why the writer refused a transaction.
 
 use std::fmt;
+use std::sync::Arc;
 
 use model::wellformed::Malformed;
-use model::{AxiomId, DocId, ReadOnly, Revision};
+use model::{AxiomId, Comp, DocId, ReadOnly, Revision};
 
 /// Why a transaction was not applied. The workspace is unchanged.
 ///
@@ -37,9 +38,67 @@ pub enum Rejection {
     /// API waits for the mapping, so only a command sent past it meets this.
     #[error("the source text of {0} is still being mapped")]
     SourcePending(DocId),
-    /// Commands are invalid. The static checks report all violations; while applying, only the first.
+    /// Commands are invalid. The static checks report all violations; while applying, only the first, except that
+    /// components a text would read back as others are reported for every document of the transaction.
     #[error("invalid: {}", list(.0))]
     Invalid(Vec<Violation>),
+}
+
+/// A part of a transaction the text of `doc` cannot hold as it is: RDF reads `components` back as `reads_as`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadBack {
+    /// The document.
+    pub doc: DocId,
+    /// The components the text cannot hold.
+    pub components: Vec<Arc<Comp>>,
+    /// What the text reads them as.
+    pub reads_as: Vec<Arc<Comp>>,
+}
+
+impl ReadBack {
+    /// Whether this is the reading back of `components` as `reads_as` in `doc`.
+    pub fn is(&self, doc: DocId, components: &[Arc<Comp>], reads_as: &[Arc<Comp>]) -> bool {
+        self.doc == doc && self.components == components && self.reads_as == reads_as
+    }
+}
+
+/// What a transaction takes of what the texts read back as other components than it holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Accept {
+    /// Nothing: the rejection names every reading back of the transaction.
+    Nothing,
+    /// Exactly these, as a rejection named them and the user agreed to.
+    These(Vec<ReadBack>),
+    /// All of them.
+    All,
+}
+
+impl Rejection {
+    /// Every reading back the rejection names, in the order the documents were written; none for any other
+    /// rejection.
+    pub fn read_backs(&self) -> Vec<ReadBack> {
+        let Rejection::Invalid(violations) = self else {
+            return Vec::new();
+        };
+        violations
+            .iter()
+            .filter_map(|v| match &v.kind {
+                ViolationKind::NotWritable {
+                    doc,
+                    reason:
+                        syntax::NotWritable::ReadsDifferently {
+                            components,
+                            reads_as,
+                        },
+                } => Some(ReadBack {
+                    doc: *doc,
+                    components: components.clone(),
+                    reads_as: reads_as.clone(),
+                }),
+                _ => None,
+            })
+            .collect()
+    }
 }
 
 /// What makes a transaction conflict with changes made since its expected revision.

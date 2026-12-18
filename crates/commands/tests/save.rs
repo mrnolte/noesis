@@ -415,6 +415,99 @@ fn unsupported_encoding_is_not_saved() {
     drop(dir);
 }
 
+/// A file that declares US-ASCII holds only ASCII: a label with other characters is not saved under that
+/// declaration, and the file stays as it was. Plain ASCII still saves.
+#[test]
+fn a_file_declared_ascii_is_not_saved_with_other_characters() {
+    let (dir, dir_path) = temp_dir();
+    let path = dir_path.join("ascii.owl");
+    let text = "<?xml version=\"1.0\" encoding=\"US-ASCII\"?>\n\
+        <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" \
+        xmlns:owl=\"http://www.w3.org/2002/07/owl#\">\n\
+        <owl:Ontology rdf:about=\"http://example.org/o\"/>\n\
+        <owl:Class rdf:about=\"http://example.org/noesis/A\"/>\n\
+        </rdf:RDF>\n";
+    fs::write(&path, text).unwrap();
+    let mut writer = Writer::new();
+    let doc = open(&mut writer, &path);
+    let label = |value: &str| -> Arc<Comp> {
+        let b = Build::new_arc();
+        Arc::new(
+            Component::from(horned_owl::model::AnnotationAssertion {
+                subject: b.iri("http://example.org/noesis/A").into(),
+                ann: horned_owl::model::Annotation {
+                    ap: b.annotation_property("http://www.w3.org/2000/01/rdf-schema#label"),
+                    av: horned_owl::model::Literal::Simple {
+                        literal: value.to_owned(),
+                    }
+                    .into(),
+                    ann: model::Annotations::new(),
+                },
+            })
+            .into(),
+        )
+    };
+    let add = |writer: &mut Writer, value: &str| {
+        let tx = Transaction {
+            label: "Label".to_owned(),
+            commands: vec![Command::AddComponent {
+                doc,
+                component: label(value),
+            }],
+            expected: writer.revision(),
+        };
+        if let Err(rejection) = writer.apply(tx) {
+            panic!("{rejection}");
+        }
+    };
+    add(&mut writer, "Gr\u{f6}\u{df}e");
+    let result = save::save_now(&mut writer, doc, &overwrite(&path), &[]);
+    assert!(
+        matches!(&result, Err(SaveError::NotInEncoding { .. })),
+        "{result:?}: {}",
+        fs::read_to_string(&path).unwrap()
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    writer.undo().unwrap();
+    add(&mut writer, "Size");
+    must(save::save_now(&mut writer, doc, &overwrite(&path), &[]));
+    assert!(fs::read(&path).unwrap().is_ascii());
+    drop(dir);
+}
+
+/// Every write of a file, not only saving a document, refuses bytes their declaration cannot hold, and writes
+/// nothing; with a byte order mark the declaration is read the same.
+#[test]
+fn bytes_their_declaration_cannot_hold_are_not_written() {
+    let (dir, dir_path) = temp_dir();
+    let path = dir_path.join("written.owl");
+    let declared = "<?xml version=\"1.0\" encoding=\"ascii\"?>\n<a>Gr\u{f6}\u{df}e</a>\n";
+    let result = save::write_bytes(
+        &path,
+        declared.as_bytes(),
+        &commands::save::Replaces::Anything,
+    );
+    assert!(
+        matches!(
+            &result,
+            Err(SaveError::NotInEncoding {
+                character: '\u{f6}',
+                ..
+            })
+        ),
+        "{result:?}"
+    );
+    assert!(!path.exists());
+    let plain = "\u{feff}<?xml version=\"1.0\" encoding=\"US-ASCII\"?>\n<a>Size</a>\n";
+    must(save::write_bytes(
+        &path,
+        plain.as_bytes(),
+        &commands::save::Replaces::Anything,
+    ));
+    assert_eq!(fs::read_to_string(&path).unwrap(), plain);
+    drop(dir);
+}
+
 #[test]
 fn unchanged_document_is_not_written() {
     for corpus in ["fetched/pizza/pizza.owl", "pizza/pizza.ttl"] {

@@ -106,6 +106,15 @@ fn named_set(operands: &BTreeMap<AxiomId, Operand>) -> BTreeSet<Iri> {
     operands.values().filter_map(|o| o.named.clone()).collect()
 }
 
+/// The expressions of `operands` that name no class, by their structure.
+fn anonymous_forms(operands: &BTreeMap<AxiomId, Operand>) -> BTreeSet<u64> {
+    operands
+        .values()
+        .filter(|o| o.named.is_none())
+        .map(|o| o.form)
+        .collect()
+}
+
 /// Whether two sets of named classes are the same up to declared equivalence.
 fn same_classes(analysis: &Analysis, a: &BTreeSet<Iri>, b: &BTreeSet<Iri>) -> bool {
     a == b
@@ -433,12 +442,15 @@ fn pitfalls(
     }
 
     // modeling.multiple-domains (P19). Only axioms that one document sees together count: those of the documents in
-    // its import closure. The same class stated in two documents (an ontology and its copy, both loaded) is one
-    // domain, not several; axioms of documents that do not import each other are no conflict.
+    // its import closure. The same expression stated in two documents (an ontology and its copy, both loaded, or a
+    // domain combined in each document) is one domain, not several; axioms of documents that do not import each
+    // other are no conflict.
     let distinct = |axioms: &BTreeMap<AxiomId, Operand>| {
-        let named: std::collections::HashSet<&Iri> =
-            axioms.values().filter_map(|o| o.named.as_ref()).collect();
-        named.len() + axioms.values().filter(|o| o.named.is_none()).count()
+        axioms
+            .values()
+            .map(|o| o.form)
+            .collect::<std::collections::HashSet<u64>>()
+            .len()
     };
     let mut reported: std::collections::HashSet<(Vec<AxiomId>, Vec<AxiomId>)> =
         std::collections::HashSet::new();
@@ -494,7 +506,8 @@ fn pitfalls(
             let differ = |a: &BTreeMap<AxiomId, Operand>, b: &BTreeMap<AxiomId, Operand>| {
                 !a.is_empty()
                     && !b.is_empty()
-                    && !same_classes(analysis, &named_set(a), &named_set(b))
+                    && (!same_classes(analysis, &named_set(a), &named_set(b))
+                        || anonymous_forms(a) != anonymous_forms(b))
             };
             if differ(&property.domains, &o.domains) || differ(&property.ranges, &o.ranges) {
                 out.push(finding(
@@ -1308,7 +1321,7 @@ pub(crate) fn subject(analysis: &Analysis, snapshot: &Snapshot, iri: &Iri) -> Ve
                         subject: iri.clone(),
                         property,
                         lang: None,
-                        axioms: ids_,
+                        values: vec![ids_],
                     },
                 ));
             }
@@ -1336,29 +1349,38 @@ fn functional_annotations(
     for (id, property, value) in assertions {
         if labels.contains(property) {
             let lang = value.lang().unwrap_or_default();
+            // One value: the same text apart from surrounding space, of the same kind and datatype.
+            let same = match value {
+                Value::Literal { text, datatype, .. } => {
+                    format!("{}\u{1f}{datatype:?}", text.trim())
+                }
+                Value::Iri(iri) => format!("<{iri}>"),
+                Value::Anonymous => format!("_:{id:?}"),
+            };
             by_lang
                 .entry((property.clone(), lang.to_lowercase()))
                 .or_default()
-                .entry(value.text().unwrap_or_default().trim().to_owned())
+                .entry(same)
                 .or_default()
                 .push(*id);
         }
     }
     for ((property, lang), values) in by_lang {
         if values.len() > 1 {
-            let axioms: Vec<AxiomId> = values.values().flatten().copied().collect();
+            let values: Vec<Vec<AxiomId>> = values.into_values().collect();
             out.push(finding(
                 ids::PROJECT_FUNCTIONAL_ANNOTATION,
                 format!("{}|{iri}|{property}|{lang}", doc.raw()),
-                axioms
+                values
                     .iter()
+                    .flatten()
                     .map(|id| Target::Component { id: *id, iri: None })
                     .collect(),
                 FindingKind::AnnotationValues {
                     subject: iri.clone(),
                     property,
                     lang: Some(lang),
-                    axioms,
+                    values,
                 },
             ));
         }

@@ -45,10 +45,10 @@ pub(crate) struct Choice {
 
 fn change(title: impl Into<SharedStr>, operation: Operation) -> Choice {
     Choice {
-        fix: QuickFix {
-            title: RichText::new().text(title),
-            kind: QuickFixKind::Change { components: 0 },
-        },
+        fix: QuickFix::new(
+            RichText::new().text(title),
+            QuickFixKind::Change { components: 0 },
+        ),
         operation,
     }
 }
@@ -133,14 +133,14 @@ pub(crate) fn choices(state: &ProjectState, snapshot: &Snapshot, d: &Diagnostic)
                     .and_then(|c| model::annotation::imported(&c.component))
             {
                 out.push(Choice {
-                    fix: QuickFix {
-                        title: RichText::new().text("Map to Local File…"),
-                        kind: QuickFixKind::Input {
+                    fix: QuickFix::new(
+                        RichText::new().text("Map to Local File…"),
+                        QuickFixKind::Input {
                             input: InputKind::FilePath,
                             initial: String::new(),
                             prompt: "Local ontology file".into(),
                         },
-                    },
+                    ),
                     operation: Operation::Map {
                         iri,
                         catalog: state.root.join("catalog-v001.xml"),
@@ -397,8 +397,20 @@ pub(crate) fn plan(
     })
 }
 
+/// The key of the preview of `step`: every path with what it holds before and after, so that another state of a file
+/// is another preview.
+pub(crate) fn step_key(step: &FileStep) -> String {
+    let digest = |node: &Option<Node>| node.as_ref().map(Node::digest);
+    let changes: Vec<_> = step
+        .changes
+        .iter()
+        .map(|change| (&change.path, digest(&change.before), digest(&change.after)))
+        .collect();
+    super::fixes::key_of(&RichText::new().text(step.label.clone()), &changes)
+}
+
 /// A file fix always requires confirmation and lists all affected paths.
-pub(crate) fn preview(snapshot: &Snapshot, step: &FileStep) -> super::QuickFixPreview {
+pub(crate) fn preview(step: &FileStep) -> super::QuickFixPreview {
     let mut added = Vec::new();
     let mut removed = Vec::new();
     let mut other = Vec::new();
@@ -425,8 +437,8 @@ pub(crate) fn preview(snapshot: &Snapshot, step: &FileStep) -> super::QuickFixPr
         other.push(format!("Update {}", change.path));
     }
     super::QuickFixPreview {
+        key: step_key(step),
         files: step.changes.iter().map(|c| c.path.clone()).collect(),
-        revision: snapshot.revision().into(),
         label: step.label.clone(),
         added,
         removed,

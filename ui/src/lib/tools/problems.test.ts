@@ -19,7 +19,7 @@ const place = (file: string, line: number) => ({ file, line, column: 1, range: n
 
 function diagnostic(n: number, severity: Diagnostic["severity"] = "Warning"): Diagnostic {
   // Problem 1 has a quick fix, the others none.
-  const fixes = n === 1 ? [{ title: [{ type: "Text" as const, value: "Fix It" }], kind: { type: "Change" as const, components: 1 } }] : [];
+  const fixes = n === 1 ? [{ title: [{ type: "Text" as const, value: "Fix It" }], kind: { type: "Change" as const, components: 1 }, key: "k" }] : [];
   return { id: `d${n}`, rule: "r", severity, locations: [place("/p/a.ttl", n)], message: [{ type: "Text", value: `Problem ${n}` }], detail: [], related: [], fixes, suppressible: true };
 }
 

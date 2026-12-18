@@ -103,6 +103,26 @@ describe("dia_10 expressivity and profiles in the metrics", () => {
 });
 
 describe("the metrics explain themselves and set targets", () => {
+  it.fails("open_target_popup_cannot_drop_a_profile_added_elsewhere", async () => {
+    let profiles = ["EL"];
+    const calls = await mountMfg(() => ({
+      ...READY,
+      document_targets: profiles.map((text) => ({ text, exceeded: false })),
+    }));
+    const pill = () => document.querySelector<HTMLButtonElement>(".lang .tag");
+    await until(() => pill()?.textContent === "EL");
+    pill()?.click();
+    await until(() => document.querySelector(".tpop .mi") !== null);
+    document.querySelectorAll<HTMLButtonElement>(".tpop .mi")[2].click();
+    await tick();
+    profiles = ["EL", "RL"];
+    await emitCore("LanguageChanged", { doc: 3 });
+    await until(() => pill()?.textContent === "EL, RL");
+    document.querySelector<HTMLButtonElement>(".tpop .btn.pri")?.click();
+    await tick();
+    expect(calls.set).not.toContainEqual({ doc: 3, side: "Ontology", targets: ["EL", "QL"] });
+  });
+
   it("a_click_explains_in_the_language_window", async () => {
     await mountMfg(() => READY);
     await until(() => document.querySelector(".lang .chip") !== null);

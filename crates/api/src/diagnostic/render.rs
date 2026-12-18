@@ -256,14 +256,14 @@ pub(crate) fn words(finding: &Finding, cx: &FixContext<'_>) -> (RichText, RichTe
             subject,
             property,
             lang,
-            axioms,
+            values,
         } => match lang {
             Some(lang) => (
                 r().entity(subject)
                     .text(if lang.is_empty() {
-                        format!(" has {} values without a language tag of ", axioms.len())
+                        format!(" has {} values without a language tag of ", values.len())
                     } else {
-                        format!(" has {} values @{lang} of ", axioms.len())
+                        format!(" has {} values @{lang} of ", values.len())
                     })
                     .entity(property),
                 r().text("A label is functional per language: keep one."),
@@ -271,7 +271,15 @@ pub(crate) fn words(finding: &Finding, cx: &FixContext<'_>) -> (RichText, RichTe
             None => (
                 r().text("The same annotation of ")
                     .entity(subject)
-                    .text(format!(" is in {} ontologies", axioms.len())),
+                    .text(format!(
+                        " is in {} ontologies",
+                        values
+                            .iter()
+                            .flatten()
+                            .map(|id| id.doc)
+                            .collect::<std::collections::BTreeSet<_>>()
+                            .len()
+                    )),
                 r(),
             ),
         },

@@ -27,7 +27,7 @@ pub use external::{
 };
 pub use history::HISTORY;
 pub use input::{InputError, PlannedInput, plan_input, plan_input_planned};
-pub use rejection::{ConflictCause, Rejection, Touch, Violation, ViolationKind};
+pub use rejection::{Accept, ConflictCause, ReadBack, Rejection, Touch, Violation, ViolationKind};
 pub use transaction::{Applied, ChangeSet, Transaction};
 pub use undo::{COALESCE_PAUSE, Coalesce, DEFAULT_UNDO_DEPTH, Side, UndoState};
 pub use writer::{ImportClosure, Snapshots, Writer};

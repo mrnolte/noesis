@@ -42,19 +42,20 @@ function askInput(owner: DialogRequests, d: Diagnostic, index: number): Promise<
   return ask<string>(owner, (resolve) => ({ type: "input", title: fixTitle(d, index), prompt: kind.prompt, kind: kind.input, initial: kind.initial, resolve }));
 }
 
-function askPreview(owner: DialogRequests, title: string, preview: QuickFixPreview, refetch: () => Promise<QuickFixPreview>): Promise<QuickFixPreview | null> {
-  return ask<QuickFixPreview>(owner, (resolve) => ({ type: "preview", title, preview, refetch, resolve }));
+function askPreview(owner: DialogRequests, title: string, preview: QuickFixPreview, changed: boolean): Promise<boolean> {
+  return ask<boolean>(owner, (resolve) => ({ type: "preview", title, preview, changed, resolve })).then((yes) => yes === true);
 }
 
-/** Whether the error says the planned revision is out of date: the preview is fetched again. */
-function stale(err: unknown): boolean {
-  return err instanceof CoreError && (err.error.code === "Conflict" || err.error.code === "Rejected");
+/** Whether the error says the fix no longer does what was shown: in the menu, or in its preview. */
+function changed(err: unknown): boolean {
+  return err instanceof CoreError && err.error.code === "PreviewChanged";
 }
 
 /**
  * Runs fix `index` of `d`. Returns whether something was done: `false` after Cancel or an error (which is reported).
  * A fix that only jumps (`Navigate`) opens its place; one at a refusal (`AcceptReadBack`) applies the refused change
- * as RDF reads it back.
+ * as RDF reads it back. The core applies exactly the change previewed; once the fix does something else, the fix of
+ * the same title as the problem has it now is shown before it applies, once.
  */
 export async function runFix(ws: Workspace, d: Diagnostic, index: number): Promise<boolean> {
   const fix = d.fixes[index];
@@ -77,36 +78,55 @@ export async function runFix(ws: Workspace, d: Diagnostic, index: number): Promi
       input = await askInput(session.dialogs, d, index);
       if (input === null || !current()) return false;
     }
-    const plan = () => call(commands.previewQuickFix(d.id, index, input));
+    const title = fixTitle(d, index);
+    let key = fix.key;
+    // The one fix of the same title and kind as the problem has it now; `null`, and said, without exactly one.
+    const again = async (): Promise<string | null> => {
+      const now = (await call(commands.diagnosticsById([d.id]))).filter((x) => x.id === d.id);
+      const same = now.length === 1 ? now[0].fixes.filter((f) => plain(f.title) === title && f.kind.type === fix.kind.type) : [];
+      if (same.length !== 1) {
+        if (current()) ws.notify({ kind: "info", text: FIX_GONE });
+        return null;
+      }
+      return same[0].key;
+    };
+    const plan = () => call(commands.previewQuickFix(d.id, key, input));
     const planning = session.dialogs.beginPreview();
-    let preview = await plan();
+    let preview: QuickFixPreview;
+    let shownChanged = false;
+    try {
+      preview = await plan();
+    } catch (err) {
+      if (!current() || !changed(err)) throw err;
+      const now = await again();
+      if (now === null || !current()) return false;
+      key = now;
+      preview = await plan();
+      shownChanged = true;
+    }
     if (!current()) return false;
     // Input confirms a single-component fix; the planned confirm flag still requires a preview.
     const single = fix.kind.type === "Input" || fix.kind.components <= 1;
-    let confirmed = false;
-    if (!(single && !preview.confirm)) {
+    if (shownChanged || !(single && !preview.confirm)) {
       if (!planning.current) return false;
-      const accepted = await askPreview(session.dialogs, fixTitle(d, index), preview, plan);
-      if (accepted === null || !current()) return false;
-      preview = accepted;
-      confirmed = true;
+      const accepted = await askPreview(session.dialogs, title, preview, shownChanged);
+      if (!accepted || !current()) return false;
     }
     const retryQuestion = session.dialogs.current === null ? session.dialogs.beginPreview() : null;
     try {
-      await call(commands.applyQuickFix(d.id, index, input, preview.revision));
+      await call(commands.applyQuickFix(d.id, key, input, preview.key));
     } catch (err) {
-      // The model moved on between preview and apply: plan again on the newest revision and apply that.
       if (!current()) return false;
-      if (!stale(err)) throw err;
+      if (!changed(err)) throw err;
+      const now = await again();
+      if (now === null || !current()) return false;
+      key = now;
       preview = await plan();
-      if (!current()) return false;
-      if (confirmed || preview.confirm) {
-        if (!retryQuestion?.current) return false;
-        const accepted = await askPreview(session.dialogs, fixTitle(d, index), preview, plan);
-        if (accepted === null || !current()) return false;
-        preview = accepted;
-      }
-      await call(commands.applyQuickFix(d.id, index, input, preview.revision));
+      if (!current() || !retryQuestion?.current) return false;
+      const accepted = await askPreview(session.dialogs, title, preview, true);
+      if (!accepted || !current()) return false;
+      // Changed once more: the error says so, the user looks again.
+      await call(commands.applyQuickFix(d.id, key, input, preview.key));
     }
     if (current()) await ws.loadUndo();
     return true;
@@ -163,6 +183,9 @@ export const NO_QUICK_FIXES = "No Quick Fixes";
 
 /** What a problem says that was fixed or went away since it was shown. */
 export const PROBLEM_GONE = "Problem No Longer Exists";
+
+/** What a fix says that the problem no longer offers. */
+export const FIX_GONE = "Quick Fix No Longer Offered";
 
 /** The ids of the problems the marks `marked` carry (`data-problems`), each once, in order. */
 export function problemIds(marked: HTMLElement[]): string[] {

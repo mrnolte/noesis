@@ -92,7 +92,7 @@ impl Project {
         if !state.encoding.is_supported() {
             return Err(ApiError::UnsupportedEncoding {
                 path: info.path.clone(),
-                encoding: format!("{:?}", state.encoding),
+                encoding: state.encoding.to_string(),
             });
         }
         let target = request.to.unwrap_or(document.format());

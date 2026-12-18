@@ -456,10 +456,13 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 "Info" | null) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("set_diagnostic_rule", { rule, enabled, severity })),
 	/**  Switches a group of rules on or off; one undoable step. */
 	setDiagnosticGroup: (group: string, enabled: boolean) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("set_diagnostic_group", { group, enabled })),
-	/**  What a quick fix would change. */
-	previewQuickFix: (id: string, index: number, input: string | null) => typedError<QuickFixPreview, ErrorDto>(__TAURI_INVOKE("preview_quick_fix", { id, index, input })),
-	/**  Applies a quick fix as one transaction. */
-	applyQuickFix: (id: string, index: number, input: string | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("apply_quick_fix", { id, index, input, expected })),
+	/**  What the quick fix with the key `fix` would change. */
+	previewQuickFix: (id: string, fix: string, input: string | null) => typedError<QuickFixPreview, ErrorDto>(__TAURI_INVOKE("preview_quick_fix", { id, fix, input })),
+	/**
+	 *  Applies the quick fix with the key `fix` as one step, if it still does what the preview with the key `preview`
+	 *  showed.
+	 */
+	applyQuickFix: (id: string, fix: string, input: string | null, preview: string) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("apply_quick_fix", { id, fix, input, preview })),
 	/**  The number of entities of each kind. */
 	entityKinds: (scope: EntityScope) => typedError<EntityKinds, ErrorDto>(__TAURI_INVOKE("entity_kinds", { scope })),
 	/**  `limit` children of `parent` in the tree of `kind` from `offset` on; without a parent the top of the kind. */
@@ -2807,6 +2810,11 @@ export type QuickFix = {
 	title: RichText,
 	/**  How. */
 	kind: QuickFixKind,
+	/**
+	 *  The fix with what it does as planned: a fix of the problem planned to do something else has another key, and
+	 *  is not the one that was offered.
+	 */
+	key: string,
 };
 
 /**  What a quick fix does. */
@@ -2837,10 +2845,10 @@ token: number };
 
 /**  What a quick fix would change. */
 export type QuickFixPreview = {
+	/**  Exactly this change: applying the fix with this key does it or nothing. */
+	key: string,
 	/**  Absolute paths of all affected files. */
 	files: string[],
-	/**  The revision it was planned on. */
-	revision: RevisionDto,
 	/**  The label of the transaction (the undo menu). */
 	label: string,
 	/**  Components it adds or that replace others, as the rows show them. */
@@ -3078,7 +3086,7 @@ export type SaveErrorCode =
 "ExternallyDeleted" | 
 /**  Saving rewrites the file in a new layout: the UI asks once. */
 "RewriteNeedsConfirmation" | 
-/**  The file is not UTF-8. */
+/**  The file is not UTF-8, or would hold a character the encoding it declares cannot (ASCII). */
 "UnsupportedEncoding" | 
 /**  The document is read-only. */
 "ReadOnly" | 

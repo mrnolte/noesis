@@ -88,12 +88,12 @@ pub(crate) fn diagnostics(
         );
         d.id = format!("{:016x}", analysis::FindingId::of(rule, &key).0);
         d.locations = locations;
-        d.fixes.push(QuickFix {
-            title: RichText::new().text("Go to Command Target"),
-            kind: QuickFixKind::Navigate {
+        d.fixes.push(QuickFix::new(
+            RichText::new().text("Go to Command Target"),
+            QuickFixKind::Navigate {
                 location: d.locations[0].clone(),
             },
-        });
+        ));
         d
     };
     let docs = |docs: Vec<DocId>| docs.into_iter().map(Target::Document).collect();

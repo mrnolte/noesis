@@ -239,8 +239,9 @@ pub enum FindingKind {
         property: Iri,
         /// The language, for a functional annotation.
         lang: Option<String>,
-        /// The annotation assertions, in document order of their documents.
-        axioms: Vec<AxiomId>,
+        /// The annotation assertions by value: one group per value, ordered by value, each in document order of its
+        /// documents; for the same annotation in several documents, one group.
+        values: Vec<Vec<AxiomId>>,
     },
     /// `project.missing-ontology-iri`.
     MissingOntologyIri,
