@@ -9,7 +9,8 @@ import { Workspace } from "../shell/workspace.svelte";
 import { answerFor, cachedAnswer, clearAnswers, invalidateAnswers } from "./answers";
 import ContextPopup from "./ContextPopup.svelte";
 import { Hover, type HoverTarget } from "./hover.svelte";
-import { forgetLinks, linkTarget } from "./links";
+import { ProjectSession } from "../shell/session.svelte";
+import { followLink, forgetLinks, linkTarget } from "./links";
 import { RevisionCache } from "./revisioned";
 import SidePopup from "./SidePopup.svelte";
 import { cleanUp, mountTest, uiSettingsOf } from "../../test/helpers";
@@ -69,6 +70,21 @@ function deferred<T>() {
   const promise = new Promise<T>((yes) => (resolve = yes));
   return { promise, resolve };
 }
+
+it.fails("a_link_resolved_after_switching_projects_cannot_open_a_tab", async () => {
+  const answer = deferred<{ type: "Document"; doc: number }>();
+  mockWindows("main");
+  mockIPC((cmd) => cmd === "follow_link" ? answer.promise : null, { shouldMockEvents: true });
+  const ws = new Workspace();
+  const open = vi.spyOn(ws, "openTab").mockImplementation(() => undefined);
+  const running = followLink(ws, "urn:x");
+  const old = ws.session;
+  ws.session = new ProjectSession(ws);
+  old.end();
+  answer.resolve({ type: "Document", doc: 3 });
+  await running;
+  expect(open).not.toHaveBeenCalled();
+});
 
 function anchor(attrs = 'data-ref="urn:a"') {
   const parent = document.createElement("div");

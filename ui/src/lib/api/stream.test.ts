@@ -62,6 +62,21 @@ describe("event stream", () => {
     stream.stop();
   });
 
+  test.fails("a gap preserves a received settings undo token exactly once", async () => {
+    answers.push(state(0), state(2));
+    const { stream, heard } = harness();
+    const from = { path: "/p/a.ttl", relative: "a.ttl" };
+    const to = { path: "/p/b.ttl", relative: "b.ttl" };
+    const event: CoreEventKind = { type: "EntriesFollowed", payload: { token: 7, moves: [{ from, to }], error: null } };
+    await stream.start();
+    // Event 1 was lost. The task snapshot at 2 has no record of the undo token.
+    await emit("core-event", { seq: 2, event });
+    await settle();
+    await emit("core-event", { seq: 2, event });
+    stream.stop();
+    expect(heard).toEqual([event]);
+  });
+
   test("events the state already holds are dropped", async () => {
     answers.push(state(2, 1));
     const { stream, heard, states } = harness();

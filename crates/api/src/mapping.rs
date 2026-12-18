@@ -575,6 +575,74 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "a prior request must start the deferred mapping")]
+    fn raising_a_source_between_registration_and_deferral_starts_it() {
+        let mapping = Arc::new(Mapping::default());
+        let started = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&started);
+        mapping.set_start(Box::new(move |_| {
+            flag.store(true, Ordering::SeqCst);
+            None
+        }));
+        let (parsed, source) = syntax::read_functional_pending("Ontology(<urn:test>)");
+        let components = parsed.components.clone();
+        let mut writer = commands::Writer::new();
+        let doc = writer.add_document_pending(
+            "a.ofn".into(),
+            model::Editable::default(),
+            parsed,
+            &source,
+        );
+        let version = writer.snapshot().document(doc).cloned().unwrap();
+        let generation = mapping.register(doc, (source.text().clone(), source.language()));
+        mapping.raise(&BTreeSet::from([doc]));
+        mapping.defer(MapSource {
+            title: "Map a.ofn".into(),
+            doc,
+            source,
+            components,
+            version,
+            mapping: Arc::downgrade(&mapping),
+            generation,
+            deliver: Box::new(|_, _, _, _| true),
+        });
+        assert!(
+            started.load(Ordering::SeqCst),
+            "a prior request must start the deferred mapping"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "removed documents must stay absent")]
+    fn late_registration_cannot_restore_a_forgotten_source() {
+        let mapping = Mapping::default();
+        let doc = DocId::from_raw(1);
+        mapping.forget(&BTreeSet::from([doc]));
+        mapping.register(doc, text("late"));
+        assert!(
+            !mapping.any_pending([doc]) && mapping.pending_text(doc).is_none(),
+            "removed documents must stay absent"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "waiting must report an already failed mapping")]
+    fn waiting_for_all_sources_reports_an_earlier_failure() {
+        let mapping = Mapping::default();
+        let doc = DocId::from_raw(1);
+        let generation = mapping.register(doc, text("source"));
+        mapping.failed(doc, generation, "failed".into());
+        assert!(matches!(
+            mapping.wait(&BTreeSet::from([doc])),
+            Err(ApiError::SourceMapping { .. })
+        ));
+        assert!(
+            matches!(mapping.wait_all(), Err(ApiError::SourceMapping { .. })),
+            "waiting must report an already failed mapping"
+        );
+    }
+
+    #[test]
     fn old_mapping_failure_keeps_the_new_mapping() {
         let mapping = Mapping::default();
         let doc = DocId::from_raw(1);

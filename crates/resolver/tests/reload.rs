@@ -221,6 +221,64 @@ fn catalog(target: &Utf8Path) -> String {
 }
 
 #[test]
+#[should_panic(expected = "the winning catalog entry must not be reported as shadowed")]
+fn shadow_diagnostics_follow_resolution_when_next_catalog_comes_first() {
+    let s = Setup::new();
+    s.project
+        .write("a.ttl", &ontology("http://e/a", &["http://e/x"]));
+    let target = s.outside.write("x.ttl", &ontology("http://e/x", &[]));
+    let child = s.outside.write("child.xml", &catalog(&target));
+    let root = s.project.write(
+        resolver::CATALOG_FILE,
+        &catalog(&target).replace(
+            "<uri ",
+            &format!(
+                "<nextCatalog catalog=\"{}\"/>\n  <uri ",
+                resolver::file_iri(&child)
+            ),
+        ),
+    );
+    let project = s.open();
+    assert!(matches!(
+        &project.imports[0].resolution,
+        resolver::Resolution::Catalog { catalog, .. } if catalog == &root
+    ));
+    assert!(
+        !project.problems.iter().any(|problem| {
+            problem.file == root && matches!(problem.kind, ProblemKind::CatalogShadowed { .. })
+        }),
+        "the winning catalog entry must not be reported as shadowed"
+    );
+}
+
+#[test]
+#[should_panic(expected = "a detached catalog must leave the reload result")]
+fn removing_next_catalog_drops_its_external_diagnostics() {
+    let s = Setup::new();
+    s.project.write("a.ttl", &ontology("http://e/a", &[]));
+    let child = s.outside.write("child.xml", "<catalog");
+    let file = s.project.write(
+        resolver::CATALOG_FILE,
+        &format!(
+            "<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\"><nextCatalog catalog=\"{}\"/></catalog>",
+            resolver::file_iri(&child)
+        ),
+    );
+    let before = s.open();
+    assert!(before.problems.iter().any(|problem| problem.file == child));
+    s.project.write(
+        resolver::CATALOG_FILE,
+        "<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\"/>",
+    );
+    assert!(s.open().problems.is_empty());
+    let after = s.reload(&before, &[&file]);
+    assert!(
+        !after.problems.iter().any(|problem| problem.file == child),
+        "a detached catalog must leave the reload result"
+    );
+}
+
+#[test]
 fn catalog_change_reresolves_only_changed_imports() {
     let s = Setup::new();
     let one = s.outside.write("one.ttl", &ontology("http://e/x", &[]));
@@ -254,6 +312,50 @@ fn new_and_deleted_project_files() {
     assert_eq!(paths(&reload.added), vec![c.as_path()]);
     assert_eq!(reload.added[0].origin, Origin::Project);
     assert_eq!(reload.removed, vec![b]);
+}
+
+#[test]
+#[should_panic(expected = "a folder reload must report the unused broken catalog")]
+fn a_folder_event_reports_a_broken_catalog_without_imports() {
+    let s = Setup::new();
+    s.project.write("a.ttl", &ontology("http://e/a", &[]));
+    let before = s.open();
+    let file = s.project.write(
+        resolver::CATALOG_FILE,
+        "<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\n<uri\n",
+    );
+    let reported = |problems: &[resolver::Problem]| {
+        problems.iter().any(|problem| {
+            problem.file == file && matches!(problem.kind, ProblemKind::CatalogUnreadable { .. })
+        })
+    };
+    assert!(reported(&s.open().problems));
+    assert!(reported(&s.reload(&before, &[&file]).problems));
+    assert!(
+        reported(&s.reload(&before, &[&s.project.path]).problems),
+        "a folder reload must report the unused broken catalog"
+    );
+}
+
+#[test]
+fn a_folder_event_discovers_its_new_catalog_like_a_fresh_open() {
+    let s = Setup::new();
+    let target = s.outside.write("x.ttl", &ontology("http://e/x", &[]));
+    s.project
+        .write("a.ttl", &ontology("http://e/a", &["http://e/x"]));
+    let before = s.open();
+    assert!(before.catalogs.is_empty());
+    let file = s.project.write(resolver::CATALOG_FILE, &catalog(&target));
+    let fresh = s.open();
+    assert_eq!(fresh.catalogs.len(), 1);
+    let direct = s.reload(&before, &[&file]);
+    assert_eq!(paths(&direct.added), [target.as_path()]);
+    let folder = s.reload(&before, &[&s.project.path]);
+    assert_eq!(
+        paths(&folder.added),
+        paths(&direct.added),
+        "a folder reload must discover the new catalog"
+    );
 }
 
 #[test]

@@ -655,6 +655,39 @@ fn close_during_open_returns_at_once_and_drops_the_project() {
 }
 
 #[test]
+#[should_panic(expected = "failed opening must end the group as failed")]
+fn opening_a_missing_file_reports_a_failed_task_group() {
+    let folder = common::folder();
+    let core = core();
+    let events = core.subscribe();
+    let missing = folder.path.join("missing.ttl");
+    assert!(matches!(
+        core.open_project(&missing, &options(&folder.path, true)),
+        Err(ApiError::Open(_))
+    ));
+    assert!(core.wait_for_task_events());
+    let mut events = events.try_iter();
+    let group = events
+        .find_map(|event| match event {
+            Event::TaskProgress(TaskEventDto::Queued { status }) if status.parent.is_none() => {
+                Some(status.id)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("missing open group"));
+    let end = events
+        .find_map(|event| match event {
+            Event::TaskProgress(TaskEventDto::Finished { id, end }) if id == group => Some(end),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("missing group completion"));
+    assert!(
+        matches!(end, api::dto::TaskEndDto::Failed { .. }),
+        "failed opening must end the group as failed: {end:?}"
+    );
+}
+
+#[test]
 fn open_replace_failure_leaves_no_project() {
     let first = project(&[("b.ttl", B_TTL)]);
     let url = slow_server(B_TTL, Duration::from_secs(3));

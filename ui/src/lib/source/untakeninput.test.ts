@@ -4,13 +4,14 @@
 import { shownAt } from "../fixtures";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import type { EditorView } from "@codemirror/view";
-import { afterEach, beforeAll, describe, expect, it, onTestFinished } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { InputDto, InputResult } from "../api/bindings";
 import { flushSync } from "svelte";
 import EditorArea from "../shell/EditorArea.svelte";
 import { Workspace, type Tab } from "../shell/workspace.svelte";
 import SourceEditor from "./SourceEditor.svelte";
 import { untakenRanges } from "./untaken";
+import { draftsOf } from "./drafts";
 import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
 
 // The editor measures text when it scrolls to a selection; jsdom lays nothing out.
@@ -423,6 +424,49 @@ describe("source input the core does not take", () => {
 });
 
 describe("drafts of the source editor", () => {
+  it.fails("applying_a_moved_draft_uses_its_visible_position", async () => {
+    const { view } = await editor((input) => ({
+      ...refused(input, "Conflict"), resync: "Class: B\n", drafts: [{ at: 8, text: "X", deleted: "" }],
+    }));
+    view.dispatch({ changes: { from: 8, insert: "X" } });
+    await until(() => document.querySelector(".cm-draft") !== null);
+    view.dispatch({ changes: { from: 0, insert: "# note\n" } });
+    expect(draftsOf(view.state)[0].at).toBe(15);
+    document.querySelector<HTMLButtonElement>(".cm-draft button")!.click();
+    expect(view.state.doc.toString()).toBe("# note\nClass: BX\n");
+  });
+
+  it.fails("a_draft_keeps_the_whole_character_when_emoji_share_a_surrogate", async () => {
+    const { view } = await editor((input) => ({
+      ...refused(input, "No base"), resync: "Class: 😁\n", drafts: null,
+    }));
+    view.dispatch({ changes: { from: 7, to: 8, insert: "😀" } });
+    await until(() => draftsOf(view.state).length === 1);
+    expect(draftsOf(view.state)[0]).toMatchObject({ at: 7, text: "😀", deleted: "😁" });
+  });
+
+  it.fails("a_change_from_another_editor_during_input_is_loaded_after_the_answer", async () => {
+    let finish!: () => void;
+    const { w, view, sent } = await editor((input) => new Promise<InputResult>((resolve) => {
+      finish = () => resolve(taken(input));
+    }));
+    await w.listen();
+    view.dispatch({ changes: { from: 8, insert: "X" } });
+    await until(() => sent.length === 1);
+    const changed = (revision: number, id: number) => emitCore("ModelChanged", {
+      revision, label: "Typing", changed_docs: [3], changed_iris: [], headers: [], prefixes: [], texts: [3], saved: [],
+      current_ontology: false, current: null, documents_added: [], documents_removed: [], documents_moved: [], undo_forgotten: [],
+      axioms: { added: [], removed: [], replaced: [] }, rerender: false, input: { editor: id, seq: 1 },
+    });
+    await changed(6, sent[0].editor);
+    openSource = () => ({ editor: editorId, view: { ...source(3), version: 7, text: "Class: AXY\n" } });
+    await changed(7, sent[0].editor + 1);
+    expect(w.revision).toBe(7);
+    finish();
+    await w.session.settle();
+    await vi.waitFor(() => expect(view.state.doc.toString()).toBe("Class: AXY\n"));
+  });
+
   it("draft_actions_apply_copy_discard", async () => {
     let answer = 0;
     // The core took nothing: the class name collided with another change; it returns its text and the draft.

@@ -1,11 +1,11 @@
-import { mockIPC } from "@tauri-apps/api/mocks";
+import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync, tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import type { LanguageDetails, LanguagePage } from "../api/bindings";
 import { Workspace } from "../shell/workspace.svelte";
 import LanguageTool from "./LanguageTool.svelte";
 import { ToolLayout } from "./layout.svelte";
-import { cleanUp, mountTest, pressAt, until, windowKeys } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, pressAt, until, windowKeys } from "../../test/helpers";
 
 
 afterEach(() => cleanUp());
@@ -233,13 +233,13 @@ describe("pages of the language window as the model changes", () => {
   });
 
   /** The EL tab of a document with one violation; `core` says what the core answers now. */
-  function mountLanguage(core: { revision: number; page: () => unknown }) {
+  function mountLanguage(core: { revision: number; pending?: boolean; page: () => unknown }) {
     mockIPC((cmd, args) => {
       const a = args as Record<string, unknown>;
-      if (cmd === "language_details") return { ...details(a.doc as number, false), revision: core.revision, groups: [{ key: { type: "Profile", profile: "EL" }, title: "OWL 2 EL", detail: "Not Met", met: false, count: 1, total: 1 }] };
+      if (cmd === "language_details") return { ...details(a.doc as number, false), revision: core.revision, pending: core.pending ?? false, groups: [{ key: { type: "Profile", profile: "EL" }, title: "OWL 2 EL", detail: "Not Met", met: false, count: 1, total: 1 }] };
       if (cmd === "language_page") return core.page();
       return null;
-    });
+    }, { shouldMockEvents: true });
     const ws = new Workspace();
     ws.project = { revision: 4, root: "/p", documents: [], current: 5, name: "p", has_settings: true };
     ws.current = 5;
@@ -264,6 +264,100 @@ describe("pages of the language window as the model changes", () => {
     expect(shown()).toEqual(["old axiom"]);
     later.resolve({ revision: 5, total: 1, items: [item("new axiom")] });
     await until(() => shown().includes("new axiom"));
+  });
+
+
+  it.fails("completion_refreshes_a_pending_page_at_the_same_revision", async () => {
+    const core = {
+      revision: 4,
+      pending: false,
+      page: (): LanguagePage => ({ revision: core.revision, total: 1, items: [item(core.revision === 4 || core.pending ? "old violation" : "new violation")] }),
+    };
+    const ws = mountLanguage(core);
+    mockWindows("main");
+    ws.listen();
+    try {
+      await until(() => shown().includes("old violation"));
+      core.revision = 5;
+      core.pending = true;
+      ws.revision++;
+      await until(() => q(".tree.pending") !== null);
+      await tick();
+      core.pending = false;
+      await emitCore("LanguageChanged", { doc: 5 });
+      await until(() => q(".tree:not(.pending)") !== null);
+      await until(() => shown().includes("new violation"));
+      expect(shown()).toEqual(["new violation"]);
+    } finally {
+      ws.stop();
+    }
+  });
+
+  it.fails("an_open_target_dialog_cannot_write_to_a_new_document", async () => {
+    const { ws } = mountTool({ doc: 3, side: "Ontology" });
+    await until(() => q(".targets .tag")?.textContent === "ALC");
+    const writes: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "read_language_target") return "ALC";
+      if (cmd === "set_language_targets") writes.push(args);
+      if (cmd === "language_details") return { ...details(5, false), side: ws.languageUi.side };
+      if (cmd === "language_page") return PAGE;
+      return null;
+    });
+    q(".targets .tag")!.click();
+    await until(() => document.querySelector(".tpop .btn.pri:enabled") !== null);
+    document.querySelectorAll<HTMLButtonElement>(".tpop .mi")[2].click();
+    await tick();
+    ws.languageUi = { ...ws.languageUi, doc: 5 };
+    await tick();
+    document.querySelector<HTMLButtonElement>(".tpop .btn.pri")?.click();
+    await tick();
+    expect(writes).not.toContainEqual(expect.objectContaining({ doc: 5 }));
+  });
+
+  it.fails("an_open_target_dialog_cannot_write_to_a_new_side", async () => {
+    const { ws } = mountTool({ doc: 3, side: "Ontology" });
+    await until(() => q(".targets .tag")?.textContent === "ALC");
+    const writes: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "read_language_target") return "ALC";
+      if (cmd === "set_language_targets") writes.push(args);
+      if (cmd === "language_details") return { ...details(3, false), side: ws.languageUi.side };
+      if (cmd === "language_page") return PAGE;
+      return null;
+    });
+    q(".targets .tag")!.click();
+    await until(() => document.querySelector(".tpop .btn.pri:enabled") !== null);
+    document.querySelectorAll<HTMLButtonElement>(".tpop .mi")[2].click();
+    await tick();
+    ws.languageUi = { ...ws.languageUi, side: "Closure" };
+    await tick();
+    document.querySelector<HTMLButtonElement>(".tpop .btn.pri")?.click();
+    await tick();
+    expect(writes).not.toContainEqual(expect.objectContaining({ side: "Closure" }));
+  });
+
+  it.fails("changing_the_document_prevents_navigation_to_the_previous_one", async () => {
+    const later = deferred<LanguageDetails>();
+    const { ws } = mountTool({ doc: 3, tab: "EL" });
+    await until(() => qa(".it > .msg").length === 2);
+    let requested = false;
+    mockIPC((cmd) => {
+      if (cmd === "language_details") {
+        requested = true;
+        return later.promise;
+      }
+      if (cmd === "language_page") return PAGE;
+      return null;
+    });
+    let revealed: unknown = null;
+    ws.revealProblem = (where) => { revealed = where; };
+    ws.languageUi = { ...ws.languageUi, doc: 5 };
+    await until(() => requested);
+    q(".it")?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await tick();
+    later.resolve(details(5, false));
+    expect(revealed).toBeNull();
   });
 
   it("opening_an_item_whose_place_went_says_so", async () => {

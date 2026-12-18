@@ -2048,6 +2048,49 @@ fn version_fix_replaces_only_the_path_version() {
     );
 }
 
+#[test]
+#[should_panic(expected = "bulk fix removed a used prefix")]
+fn removing_unused_prefixes_keeps_obo_and_urn_bindings() {
+    let f = fixture();
+    let text = format!(
+        "@prefix go: <http://purl.obolibrary.org/obo/GO_> .\n@prefix lib: <urn:example:> .\n@prefix spare: <http://spare.example/> .\n{ONTOLOGY}\ngo:0008150 a owl:Class .\nlib:Tool a owl:Class .\n"
+    );
+    fs::write(f.project.join("main.ttl"), text).expect("ontology");
+    let (core, _) = open(&f.project);
+    let prefixes = || {
+        core.view_ontology(doc_of(&core))
+            .expect("view")
+            .prefixes
+            .into_iter()
+            .map(|p| p.name)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let before = prefixes();
+    assert!(
+        ["go", "lib", "spare", "prov"]
+            .iter()
+            .all(|p| before.contains(*p))
+    );
+    let d = unused_prefix(&core);
+    let index = d
+        .fixes
+        .iter()
+        .position(|fix| fix.title.plain(|p| p.to_string()).starts_with("Remove All"))
+        .expect("bulk fix");
+    let preview = core.preview_quick_fix(&d.id, index, None).expect("preview");
+    core.apply_quick_fix(&d.id, index, None, preview.revision)
+        .expect("apply");
+    let after = prefixes();
+    core.undo().expect("undo");
+    assert_eq!(prefixes(), before);
+    assert!(!after.contains("spare") && !after.contains("prov"));
+    assert_eq!(
+        (after.contains("go"), after.contains("lib")),
+        (true, true),
+        "bulk fix removed a used prefix"
+    );
+}
+
 fn repeated_nodes(text: &str, expected: usize) -> Diagnostic {
     let f = fixture();
     fs::write(f.project.join("main.ttl"), text).unwrap_or_else(|e| panic!("ontology: {e:?}"));
@@ -2087,6 +2130,171 @@ fn repeated_blank_node_label_still_identifies_one_individual() {
         &format!("{ONTOLOGY}\n_:shared a :A .\n:i :p _:shared .\n:i :p _:shared .\n"),
         1,
     );
+}
+
+#[test]
+#[should_panic(expected = "prefix diagnostic points into the comment")]
+fn prefix_location_skips_commented_declarations() {
+    let f = fixture();
+    let text = format!("# 😀 @prefix prov: <http://old.example/> .\r\n{ONTOLOGY}");
+    fs::write(f.project.join("main.ttl"), &text).expect("ontology");
+    let (core, _) = open(&f.project);
+    let d = unused_prefix(&core);
+    let range = d.locations[0].range.clone().expect("range");
+    assert_eq!(&text[range.clone()], "prov:");
+    assert_eq!(
+        range.start,
+        text.find("prov: <http://www.w3.org/ns/prov#>")
+            .expect("declaration"),
+        "prefix diagnostic points into the comment"
+    );
+}
+
+#[test]
+#[should_panic(expected = "repeated catalog entries share a diagnostic id")]
+fn repeated_catalog_entries_on_one_line_have_distinct_ids() {
+    let f = fixture();
+    let entry = r#"<uri name="http://e/o" uri="main.ttl"/>"#;
+    let catalog = format!(
+        r#"<catalog xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog">{entry}{entry}{entry}</catalog>"#
+    );
+    fs::write(f.project.join("catalog-v001.xml"), catalog).expect("catalog");
+    let (core, _) = open(&f.project);
+    let repeats: Vec<_> = check(&core)
+        .into_iter()
+        .filter(|d| d.rule == rules::PROJECT_CATALOG_REPEATED)
+        .collect();
+    assert_eq!(repeats.len(), 2);
+    assert_ne!(repeats[0].locations[0].range, repeats[1].locations[0].range);
+    wait_positioned(&core);
+    let ids = [repeats[0].id.clone(), repeats[1].id.clone()];
+    let found = core.diagnostics_by_id(&ids).expect("lookup");
+    assert_eq!(found.len(), 2);
+    let ranges = |items: &[Diagnostic]| {
+        items
+            .iter()
+            .map(|d| d.locations[0].range.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        ranges(&found),
+        ranges(&repeats),
+        "repeated catalog entries share a diagnostic id: {ids:?}"
+    );
+    assert_ne!(
+        repeats[0].id, repeats[1].id,
+        "repeated catalog entries share a diagnostic id"
+    );
+}
+
+#[test]
+#[should_panic(expected = "rule help merges fresh blank nodes")]
+fn duplicate_rule_help_allows_distinct_blank_nodes() {
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let rule = core
+        .diagnostic_rules()
+        .expect("rules")
+        .into_iter()
+        .find(|r| r.id == rules::SYNTAX_DUPLICATE_STATEMENT)
+        .expect("rule");
+    assert!(
+        !rule
+            .description
+            .contains("one anonymous individual, not two"),
+        "rule help merges fresh blank nodes: {}",
+        rule.description
+    );
+}
+
+#[test]
+#[should_panic(expected = "obsolete problem reported as current")]
+fn prior_problems_are_marked_while_rebuilding() {
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    wait_positioned(&core);
+    let d = unused_prefix(&core);
+    let p = core.preview_quick_fix(&d.id, 0, None).expect("preview");
+    let hold = tasks::pause::hold("diagnostic_index.building");
+    core.apply_quick_fix(&d.id, 0, None, p.revision)
+        .expect("apply");
+    let fresh = core.check().expect("check");
+    assert!(fresh.diagnostics.iter().all(|item| item.id != d.id));
+    let summary = core
+        .problem_summary(&api::ProblemFilter::default())
+        .expect("summary");
+    assert!(hold.reached(GUARD));
+    let old = core
+        .diagnostics_by_id(std::slice::from_ref(&d.id))
+        .expect("lookup");
+    hold.release();
+    assert!(
+        old.is_empty() || summary.partial || summary.revision != fresh.revision,
+        "obsolete problem reported as current: {:?}, positioned={}",
+        summary.revision,
+        summary.positioned
+    );
+}
+
+#[test]
+#[should_panic(expected = "quick fix removed another catalog entry")]
+fn catalog_fix_removes_the_selected_repetition() {
+    let f = fixture();
+    let path = f.project.join("catalog-v001.xml");
+    let entry = r#"<uri name="http://e/o" uri="main.ttl"/>"#;
+    let catalog = format!(
+        r#"<catalog xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog">{entry}<!--second-->{entry}<!--third-->{entry}</catalog>"#
+    );
+    fs::write(&path, &catalog).expect("catalog");
+    let (core, _) = open(&f.project);
+    let repeats: Vec<_> = check(&core)
+        .into_iter()
+        .filter(|d| d.rule == rules::PROJECT_CATALOG_REPEATED)
+        .collect();
+    assert_eq!(repeats.len(), 2);
+    let third = catalog.rfind(entry).expect("third entry");
+    assert!(repeats[1].locations[0].range.as_ref().expect("range").start >= third);
+    let d = &repeats[1];
+    let p = core.preview_quick_fix(&d.id, 0, None).expect("preview");
+    core.apply_quick_fix(&d.id, 0, None, p.revision)
+        .expect("apply");
+    let after = fs::read_to_string(&path).expect("read");
+    core.undo().expect("undo");
+    assert_eq!(fs::read_to_string(&path).expect("read"), catalog);
+    assert!(
+        after.contains(&format!("<!--second-->{entry}"))
+            && !after.contains(&format!("<!--third-->{entry}")),
+        "quick fix removed another catalog entry: {after}"
+    );
+}
+
+#[test]
+#[should_panic(expected = "unsuppress removed the other rule")]
+fn unsuppress_preserves_other_rules_after_external_reordering() {
+    let f = fixture();
+    let path = suppressions_file(&f);
+    fs::create_dir_all(f.project.join(".noesis")).expect("settings");
+    let entry = |rule: &str| format!("[[suppress]]\nrule = \"{rule}\"\nfile = \"main.ttl\"\n");
+    let a = entry(rules::PREFIX_UNUSED);
+    let b = entry(rules::PROJECT_CATALOG_REPEATED);
+    fs::write(&path, format!("{a}{b}")).expect("initial");
+    let (core, _) = open(&f.project);
+    let shown = core.suppressions().expect("read");
+    assert_eq!(shown.len(), 2);
+    assert_eq!(shown[0].rule, rules::PREFIX_UNUSED);
+    fs::write(&path, format!("{b}{a}")).expect("reorder");
+    let result = core.unsuppress(shown[0].index);
+    let remaining = core.suppressions().expect("reread");
+    assert!(
+        remaining
+            .iter()
+            .any(|s| s.rule == rules::PROJECT_CATALOG_REPEATED),
+        "unsuppress removed the other rule: {:?}",
+        remaining.iter().map(|s| &s.rule).collect::<Vec<_>>()
+    );
+    if result.is_ok() {
+        assert_eq!(remaining.len(), 1);
+    }
 }
 
 #[test]
@@ -2152,5 +2360,205 @@ fn keeping_a_label_preserves_matching_imported_assertions() {
         remaining, 2,
         "keep removed a matching label: {:?}",
         preview.files
+    );
+}
+
+#[test]
+#[should_panic(expected = "keep deleted the previewed value")]
+fn keep_does_not_change_value_after_an_intervening_removal() {
+    use api::dto::{CommandDto, TransactionDto};
+    let f = fixture();
+    fs::write(
+        f.project.join("main.ttl"),
+        ONTOLOGY.replace("\"A\"@en", "\"A\"@en, \"B\"@en, \"C\"@en"),
+    )
+    .expect("write");
+    let (core, _) = open(&f.project);
+    let d = find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).expect("conflict");
+    assert_eq!(d.locations.len(), 3);
+    let keep = d
+        .fixes
+        .iter()
+        .position(|fix| fix.title.plain(|p| p.to_string()) == "Keep “B”")
+        .expect("keep B");
+    let preview = core.preview_quick_fix(&d.id, keep, None).expect("preview");
+    let snapshot = core.snapshots().latest();
+    let label = |value: &str| {
+        d.locations.iter().filter_map(|l|l.axiom).find(|id|{
+        let component = snapshot.component(*id).expect("component");
+        matches!(model::facts::shape(&component.component),model::facts::Shape::AnnotationAssertion { value: v,.. } if v.text()==Some(value))
+    }).expect("label")
+    };
+    let first = label("A");
+    let second = label("B");
+    let third = label("C");
+    core.execute(TransactionDto {
+        label: "Remove A".into(),
+        expected: preview.revision,
+        commands: vec![CommandDto::RemoveComponent { id: first.into() }],
+    })
+    .expect("remove");
+    let current = find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).expect("remaining conflict");
+    let titles: Vec<_> = current
+        .fixes
+        .iter()
+        .map(|fix| fix.title.plain(|p| p.to_string()))
+        .collect();
+    assert!(
+        titles.contains(&"Keep “B”".to_owned()) && titles.contains(&"Keep “C”".to_owned()),
+        "{titles:?}"
+    );
+    let result = core.apply_quick_fix(&d.id, keep, None, preview.revision);
+    let after = core.snapshots().latest();
+    let kept_b = after.component(second).is_some();
+    let kept_c = after.component(third).is_some();
+    if result.is_ok() {
+        core.undo().expect("undo");
+        let restored = core.snapshots().latest();
+        assert!(restored.component(first).is_none());
+        assert!(restored.component(second).is_some() && restored.component(third).is_some());
+    }
+    assert!(
+        kept_b,
+        "keep deleted the previewed value: {titles:?}, accepted={}, C retained={kept_c}",
+        result.is_ok()
+    );
+}
+
+#[test]
+#[should_panic(expected = "suppression hid another undeclared name")]
+fn suppress_here_keeps_other_undeclared_names_in_the_same_axiom() {
+    let f = fixture();
+    fs::write(
+        f.project.join("more.ofn"),
+        "Prefix(:=<http://e/more#>)\nOntology(<http://e/more> SubClassOf(:Left :Right))",
+    )
+    .expect("write");
+    let (core, _) = open(&f.project);
+    let names = || {
+        check(&core)
+            .into_iter()
+            .filter(|d| {
+                d.rule == rules::OWL_UNDECLARED_ENTITY
+                    && d.locations[0].file.file_name() == Some("more.ofn")
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = names();
+    assert_eq!(before.len(), 2);
+    assert_ne!(before[0].id, before[1].id);
+    assert!(before[0].locations[0].axiom.is_some());
+    assert_eq!(before[0].locations[0].axiom, before[1].locations[0].axiom);
+    core.suppress_diagnostic(&before[0].id, api::SuppressScope::Here)
+        .expect("hide");
+    let after = names();
+    core.undo().expect("undo");
+    assert_eq!(names().len(), 2);
+    assert!(
+        after.iter().any(|d| d.id == before[1].id),
+        "suppression hid another undeclared name: {} left",
+        after.len()
+    );
+    assert!(after.iter().all(|d| d.id != before[0].id));
+}
+
+#[test]
+#[should_panic(expected = "residual points to the literal")]
+fn residual_object_location_skips_a_literal_in_the_same_statement() {
+    let f = fixture();
+    let text =
+        format!("{ONTOLOGY}\n:Lost :unknownProperty \":Missing\" ; :otherProperty :Missing .\n");
+    fs::write(f.project.join("main.ttl"), &text).expect("write");
+    let (core, _) = open(&f.project);
+    let d = check(&core)
+        .into_iter()
+        .find(|d| {
+            d.rule == rules::OWL_UNDECLARED_ENTITY
+                && d.message.plain(|p| p.to_string()).contains("#Missing")
+        })
+        .expect("missing");
+    let range = d.locations[0].range.clone().expect("range");
+    assert_eq!(
+        range.start,
+        text.rfind(":Missing").expect("object"),
+        "residual points to the literal: {}",
+        &text[range.clone()]
+    );
+}
+
+#[test]
+#[should_panic(expected = "version conflict points at the wrong header field")]
+fn version_conflict_points_at_the_version_iri() {
+    use api::dto::{CommandDto, TransactionDto};
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let doc = doc_of(&core);
+    let expected = revision(&core);
+    let set = |s: &str| TransactionDto {
+        label: "Version".into(),
+        expected,
+        commands: vec![CommandDto::SetVersionIri {
+            doc: doc.into(),
+            iri: Some(format!("http://e/o/{s}")),
+        }],
+    };
+    core.execute(set("v2")).expect("change");
+    let err = core.execute(set("v3")).expect_err("conflict");
+    let response = ErrorDto::from(&err);
+    let d = &response.diagnostics[0];
+    assert_eq!(d.rule, rules::COMMAND_CONFLICT);
+    assert_eq!(d.locations[0].doc, Some(doc));
+    let anchor = &d.locations[0].anchor;
+    assert!(
+        matches!(
+            anchor,
+            Some(api::Anchor::Header {
+                field: api::edit::HeaderField::VersionIri,
+                ..
+            })
+        ),
+        "version conflict points at the wrong header field: {anchor:?}"
+    );
+}
+
+#[test]
+#[should_panic(expected = "revision rejection points at an unrelated document")]
+fn unknown_revision_keeps_the_command_document() {
+    use api::dto::{CommandDto, RevisionDto, TransactionDto};
+    let f = fixture();
+    fs::write(
+        f.project.join("other.ttl"),
+        ONTOLOGY.replace("http://e/o", "http://e/other"),
+    )
+    .expect("write");
+    let (core, _) = open(&f.project);
+    let snapshot = core.snapshots().latest();
+    let selected = snapshot
+        .current_ontology()
+        .unwrap_or_else(|| snapshot.documents().next().expect("document").id());
+    let target = snapshot
+        .documents()
+        .find(|d| d.id() != selected)
+        .expect("other")
+        .id();
+    let err = core
+        .execute(TransactionDto {
+            label: "Prefix".into(),
+            expected: RevisionDto(revision(&core).0 + 100),
+            commands: vec![CommandDto::SetPrefix {
+                doc: target.into(),
+                prefix: "new".into(),
+                namespace: "http://e/new/".into(),
+            }],
+        })
+        .expect_err("future revision");
+    let response = ErrorDto::from(&err);
+    let d = &response.diagnostics[0];
+    assert_eq!(d.rule, rules::COMMAND_CONFLICT);
+    assert_eq!(
+        d.locations[0].doc,
+        Some(target),
+        "revision rejection points at an unrelated document: {:?}",
+        d.detail
     );
 }

@@ -622,3 +622,36 @@ fn external_namesake_keeps_the_project_class_in_equivalent_classes_missing() {
         );
     }
 }
+
+#[test]
+#[should_panic(expected = "shared label lost because opaque names match")]
+fn shared_labels_across_namespaces_survive_matching_opaque_identifiers() {
+    let analysis = single(
+        r#"Ontology(<http://e/o>
+        Declaration(Class(<http://a/#C12345>))
+        Declaration(Class(<http://b/#C12345>))
+        AnnotationAssertion(rdfs:label <http://a/#C12345> "Machine"@en)
+        AnnotationAssertion(rdfs:label <http://b/#C12345> "Machine"@en))"#,
+    );
+    assert_eq!(
+        of(&analysis, ids::MODELING_EQUIVALENT_CLASSES_MISSING).len(),
+        1,
+        "shared label lost because opaque names match"
+    );
+}
+
+#[test]
+#[should_panic(expected = "identical anonymous domains counted twice")]
+fn repeated_anonymous_domain_in_an_import_is_one_domain() {
+    let domain = "ObjectPropertyDomain(:p ObjectUnionOf(:Cat :Dog))";
+    let main = format!(
+        "Ontology(<http://e/a> Import(<http://e/b>) Declaration(ObjectProperty(:p)) {domain})"
+    );
+    let lib = format!("Ontology(<http://e/b> {domain})");
+    let f = fixture(&[(true, &main), (false, &lib)]);
+    assert_eq!(
+        of(&f.analysis(), ids::MODELING_MULTIPLE_DOMAINS).len(),
+        0,
+        "identical anonymous domains counted twice"
+    );
+}

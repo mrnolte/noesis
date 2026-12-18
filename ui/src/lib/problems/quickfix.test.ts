@@ -271,6 +271,20 @@ describe("quick fixes at marks", () => {
     expect(applied[0]).toMatchObject({ id: "d2", index: 0 });
   });
 
+  it.fails("a_late_diagnostic_cannot_start_a_fix_in_the_next_project", async () => {
+    let answer!: (value: Diagnostic[]) => void;
+    const calls = setup((cmd) => cmd === "diagnostics_by_id" ? new Promise((resolve) => (answer = resolve)) : undefined);
+    const w = ws!;
+    const running = applyFirstFixAt(w, [mark("d1")]);
+    await until(() => answer !== undefined);
+    const old = w.session;
+    w.session = new ProjectSession(w);
+    old.end();
+    answer([withFix("d1")]);
+    await running;
+    expect(calls).not.toContain("preview_quick_fix");
+  });
+
   it("apply_first_without_a_fix_says_so", async () => {
     setup((cmd) => (cmd === "diagnostics_by_id" ? [withoutFix("d1")] : undefined));
     await applyFirstFixAt(ws!, [mark("d1")]);
