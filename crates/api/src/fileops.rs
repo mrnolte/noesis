@@ -17,7 +17,7 @@ use crate::error::ApiError;
 use crate::files::{self, FileEntryKind};
 use crate::project::ProjectState;
 use crate::refactor::{Check, CheckCode};
-use crate::trash::{RestoreError, Trash, TrashedItem};
+use crate::trash::{RestoreError, Trash, TrashError, TrashedItem};
 
 /// The most a delete keeps in memory for undo, in bytes, without a trash.
 pub const KEEP_LIMIT: u64 = 64 * 1024 * 1024;
@@ -159,6 +159,9 @@ pub struct DeleteFilesPreview {
     pub trash: bool,
     /// Whether Edit ▸ Undo can bring them back: off with an undo depth of 0, which the trash does not change.
     pub undoable: bool,
+    /// What the files, their consequences and the checks were: deleting is for this preview only
+    /// ([`Core::delete_files`](crate::Core::delete_files)).
+    pub key: String,
 }
 
 /// What a path holds.
@@ -202,19 +205,34 @@ fn io_error(path: &Utf8Path) -> impl FnOnce(io::Error) -> ApiError + '_ {
     }
 }
 
-/// What `path` holds now; `None` if nothing.
+/// What `path` holds now; `None` if nothing. A link at `path` itself is read through (a settings file may be one);
+/// below a folder, a link or a name that is not UTF-8 is refused, as it would not come back as it was.
 pub(crate) fn capture(path: &Utf8Path) -> Result<Option<Node>, ApiError> {
+    capture_at(path, false)
+}
+
+fn capture_at(path: &Utf8Path, nested: bool) -> Result<Option<Node>, ApiError> {
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(io_error(path)(err)),
     };
+    if nested && meta.file_type().is_symlink() {
+        return Err(ApiError::Invalid(format!(
+            "{path} is a link, which cannot be kept for undo"
+        )));
+    }
     if meta.is_dir() {
         let mut entries = Vec::new();
         for entry in fs::read_dir(path).map_err(io_error(path))? {
             let entry = entry.map_err(io_error(path))?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if let Some(node) = capture(&path.join(&name))? {
+            let name = entry.file_name().into_string().map_err(|name| {
+                ApiError::Invalid(format!(
+                    "{path} holds {}, whose name cannot be kept for undo",
+                    name.to_string_lossy()
+                ))
+            })?;
+            if let Some(node) = capture_at(&path.join(&name), true)? {
                 entries.push((name, node));
             }
         }
@@ -373,12 +391,22 @@ impl FileStep {
                     let mut left = Vec::new();
                     for back in (0..at).rev() {
                         let change = &mut self.changes[back];
-                        let made_here = if undo { &change.before } else { &change.after };
-                        // What this step made goes for good, not into the trash: the step keeps its own content.
-                        let back_out = if made_here.is_some() {
-                            remove(&change.path).map(|()| Vec::new())
+                        let (made_here, was) = if undo {
+                            (&change.before, &change.after)
                         } else {
-                            put(change, !undo, trash, keep)
+                            (&change.after, &change.before)
+                        };
+                        // A file this pass made anew goes for good: the step keeps its content. Anything else goes back
+                        // the way it came: a file taken back from the trash returns there (its old item is used up),
+                        // a file overwritten gets its content again.
+                        let back_out = match (made_here, was) {
+                            (Some(Node::File(_) | Node::Folder(_)), None) => {
+                                remove(&change.path).map(|()| Vec::new())
+                            }
+                            // Taken back from the trash, overwritten, or emptied.
+                            (Some(Node::Trashed(_)), None) | (Some(_), Some(_)) | (None, _) => {
+                                put(change, !undo, trash, keep)
+                            }
                         };
                         match back_out {
                             Ok(_) => left.extend(remove_parents(&made[back])),
@@ -473,12 +501,25 @@ fn take(path: &Utf8Path, trash: Option<&dyn Trash>, keep: bool) -> Result<Option
     if !empty && let Some(trash) = trash {
         match trash.trash(path) {
             Ok(item) => return Ok(Some(Node::Trashed(item))),
-            Err(err) => tracing::warn!(%path, %err, "the trash refused"),
+            Err(TrashError::Refused(err)) => tracing::warn!(%path, %err, "the trash refused"),
+            // In the trash under an unknown name: nothing may come back over this path in its stead.
+            Err(TrashError::Untracked(err)) => {
+                return Err(ApiError::Invalid(format!(
+                    "{path} went to the trash, but the trash cannot say where; the other files were put back, \
+                     take it back from the trash yourself ({err})"
+                )));
+            }
         }
     }
     if !keep {
         remove(path)?;
         return Ok(None);
+    }
+    // A link would come back as a copy of what it points to.
+    if meta.file_type().is_symlink() {
+        return Err(ApiError::Invalid(format!(
+            "{path} is a link, which cannot be kept for undo"
+        )));
     }
     let too_large = || {
         ApiError::Invalid(match trash {
@@ -765,13 +806,71 @@ fn files_below(path: &Utf8Path) -> Vec<Utf8PathBuf> {
     out
 }
 
-/// The bytes of the files below `path` (itself if a file).
+/// The bytes of the files below `path` (itself if a file); a link counts as itself, not as what it points to.
 fn size_below(path: &Utf8Path) -> u64 {
     files_below(path)
         .iter()
-        .filter_map(|f| fs::metadata(f).ok())
+        .filter_map(|f| fs::symlink_metadata(f).ok())
         .map(|m| m.len())
         .sum()
+}
+
+/// Whether below `path` (or at it) is what a step cannot keep for undo as it is: a link, or a name that is not UTF-8.
+fn holds_what_cannot_be_kept(path: &Utf8Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    meta.is_dir()
+        && fs::read_dir(path).is_ok_and(|entries| {
+            entries
+                .flatten()
+                .any(|entry| match Utf8PathBuf::from_path_buf(entry.path()) {
+                    Ok(child) => holds_what_cannot_be_kept(&child),
+                    Err(_) => true,
+                })
+        })
+}
+
+/// The key of a preview: its files, their consequences, the checks, the trash, and the size and time of each file
+/// that goes, so that another file under the same name is another preview.
+fn preview_key(
+    files: &[FileConsequences],
+    checks: &[Check],
+    trash: bool,
+    gone: &BTreeSet<Utf8PathBuf>,
+) -> String {
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    for file in files {
+        let _ = writeln!(
+            text,
+            "{}\t{:?}\t{}",
+            file.path,
+            file.kind,
+            file.notes.join("\u{1f}")
+        );
+    }
+    for check in checks {
+        let _ = writeln!(
+            text,
+            "{:?}\t{}\t{}",
+            check.code, check.blocker, check.message
+        );
+    }
+    let _ = writeln!(text, "{trash}");
+    for file in gone {
+        let (len, time) = stamp(file);
+        let _ = writeln!(text, "{file}\t{len}\t{time:?}");
+    }
+    model::ContentHash::of(text.as_bytes()).to_string()
+}
+
+/// What a file below a deleted path was when the preview was made, for its key: changed, it is another file.
+fn stamp(path: &Utf8Path) -> (u64, Option<std::time::SystemTime>) {
+    fs::symlink_metadata(path).map_or((0, None), |meta| (meta.len(), meta.modified().ok()))
 }
 
 /// What deleting the one file `file` would mean, given the files `gone` that go with it.
@@ -932,29 +1031,47 @@ pub(crate) fn preview_delete_files(
             notes,
         });
     }
+    if !trash
+        && undoable
+        && targets
+            .iter()
+            .any(|(_, path)| holds_what_cannot_be_kept(path))
+    {
+        checks.push(Check::blocker(
+            CheckCode::CannotKeep,
+            "Holds a link or a name that is not UTF-8, which cannot be kept for undo; delete it outside Noesis",
+        ));
+    }
     if !trash && size > KEEP_LIMIT {
         checks.push(Check::blocker(
             CheckCode::TooLarge,
             "More than 64 MB: too large to keep for undo; delete it outside Noesis",
         ));
     }
+    let key = preview_key(&files_out, &checks, trash, &gone);
     DeleteFilesPreview {
         revision: snapshot.revision().into(),
         files: files_out,
         checks,
         trash,
         undoable,
+        key,
     }
 }
 
-/// The step that deletes `paths`; an error if a check blocks it.
+/// The step that deletes `paths`; an error if a check blocks it, and [`ApiError::PreviewChanged`] if what deleting
+/// means is no longer the preview `key` the user saw.
 pub(crate) fn plan_delete_files(
     state: &ProjectState,
     snapshot: &Snapshot,
     paths: &[String],
     trash: bool,
+    key: &str,
 ) -> Result<FileStep, ApiError> {
     let preview = preview_delete_files(state, snapshot, paths, trash, true);
+    if preview.key != key {
+        return Err(ApiError::PreviewChanged);
+    }
     if let Some(blocker) = preview.checks.iter().find(|c| c.blocker) {
         return Err(ApiError::Invalid(blocker.message.clone()));
     }
@@ -1036,6 +1153,52 @@ mod tests {
         step.apply(false, None, true)
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(entries(&root), vec![name]);
+    }
+
+    #[test]
+    fn a_failed_step_writes_back_what_it_overwrote() {
+        let (_dir, root) = folder();
+        fs::write(root.join("x.toml"), "old").unwrap_or_else(|e| panic!("{e}"));
+        let mut step = FileStep {
+            label: "Change".to_owned(),
+            changes: vec![
+                Change {
+                    path: root.join("x.toml"),
+                    before: Some(Node::File(b"old".to_vec())),
+                    after: Some(Node::File(b"new".to_vec())),
+                },
+                Change {
+                    // Cannot be written: a NUL in its name.
+                    path: root.join("b\0c"),
+                    before: None,
+                    after: Some(Node::File(b"b".to_vec())),
+                },
+            ],
+        };
+        assert!(step.apply(false, None, true).is_err());
+        assert_eq!(
+            fs::read(root.join("x.toml")).unwrap_or_else(|e| panic!("{e}")),
+            b"old"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_cannot_come_back_as_it_was_is_refused_before_anything_changes() {
+        use std::os::unix::ffi::OsStrExt;
+        let (_dir, root) = folder();
+        let odd = root.join("odd");
+        fs::create_dir(&odd).unwrap_or_else(|e| panic!("{e}"));
+        let name = std::ffi::OsStr::from_bytes(b"\xff.md");
+        fs::write(odd.as_std_path().join(name), "x").unwrap_or_else(|e| panic!("{e}"));
+        fs::write(root.join("real.md"), "real").unwrap_or_else(|e| panic!("{e}"));
+        std::os::unix::fs::symlink(root.join("real.md"), root.join("link.md"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        for path in [odd.clone(), root.join("link.md")] {
+            assert!(take(&path, None, true).is_err(), "{path}");
+            assert!(fs::symlink_metadata(&path).is_ok(), "{path} stays");
+        }
+        assert_eq!(fs::read(root.join("real.md")).unwrap_or_default(), b"real");
     }
 
     #[test]

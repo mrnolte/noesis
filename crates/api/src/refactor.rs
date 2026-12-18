@@ -58,6 +58,8 @@ pub enum CheckCode {
     NothingToDo,
     /// Too large to keep for undo.
     TooLarge,
+    /// Holds what cannot be kept for undo as it is: a link, or a name that is not UTF-8.
+    CannotKeep,
     /// The settings for new entities do not apply.
     Settings,
     /// The IRI names an entity of another kind (punning).

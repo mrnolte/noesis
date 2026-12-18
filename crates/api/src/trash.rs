@@ -24,10 +24,22 @@ pub enum RestoreError {
     Failed(String),
 }
 
+/// Why an item did not go to the trash as one that can come back.
+#[derive(Debug, thiserror::Error)]
+pub enum TrashError {
+    /// Nothing happened: the trash refused.
+    #[error("{0}")]
+    Refused(String),
+    /// It went to the trash, but the trash does not say as what, so it can only be taken back from the trash by
+    /// hand.
+    #[error("{0}")]
+    Untracked(String),
+}
+
 /// A trash: moves files and folders there and back.
 pub trait Trash: Send + Sync {
     /// Moves `path` (a file or folder) to the trash.
-    fn trash(&self, path: &Utf8Path) -> Result<TrashedItem, String>;
+    fn trash(&self, path: &Utf8Path) -> Result<TrashedItem, TrashError>;
     /// Moves `item` back to `to`, where nothing is.
     fn restore(&self, item: &TrashedItem, to: &Utf8Path) -> Result<(), RestoreError>;
 }
@@ -67,16 +79,23 @@ struct SystemTrash;
 
 #[cfg(any(windows, target_os = "linux"))]
 impl Trash for SystemTrash {
-    fn trash(&self, path: &Utf8Path) -> Result<TrashedItem, String> {
-        trash::delete(path.as_std_path()).map_err(|e| e.to_string())?;
-        // The newest item from that path is the one just deleted.
-        let items = trash::os_limited::list().map_err(|e| e.to_string())?;
-        items
-            .into_iter()
-            .filter(|item| item.original_path() == path.as_std_path())
-            .max_by_key(|item| item.time_deleted)
-            .map(|item| TrashedItem(item.id))
-            .ok_or_else(|| format!("{path} is not in the trash after deleting it"))
+    fn trash(&self, path: &Utf8Path) -> Result<TrashedItem, TrashError> {
+        let ids = |items: Vec<trash::TrashItem>| {
+            items
+                .into_iter()
+                .map(|item| {
+                    let from = item.original_path();
+                    (item.id, from)
+                })
+                .collect::<Vec<_>>()
+        };
+        // The item is the one from that path that was not there before.
+        let before = trash::os_limited::list().map_err(|e| TrashError::Refused(e.to_string()))?;
+        let before: std::collections::HashSet<OsString> =
+            ids(before).into_iter().map(|(id, _)| id).collect();
+        trash::delete(path.as_std_path()).map_err(|e| TrashError::Refused(e.to_string()))?;
+        let after = trash::os_limited::list().map_err(|e| TrashError::Untracked(e.to_string()))?;
+        new_item(path, &before, ids(after))
     }
 
     fn restore(&self, item: &TrashedItem, to: &Utf8Path) -> Result<(), RestoreError> {
@@ -91,6 +110,28 @@ impl Trash for SystemTrash {
             )));
         }
         trash::os_limited::restore_all([found]).map_err(|e| RestoreError::Failed(e.to_string()))
+    }
+}
+
+#[cfg(any(windows, target_os = "linux", test))]
+/// The one item of `after` (id and original path) from `path` whose id is not among `before`: what deleting `path`
+/// put into the trash.
+fn new_item(
+    path: &Utf8Path,
+    before: &std::collections::HashSet<OsString>,
+    after: Vec<(OsString, std::path::PathBuf)>,
+) -> Result<TrashedItem, TrashError> {
+    let mut new = after
+        .into_iter()
+        .filter(|(id, from)| from == path.as_std_path() && !before.contains(id));
+    match (new.next(), new.next()) {
+        (Some((id, _)), None) => Ok(TrashedItem(id)),
+        (Some(_), Some(_)) => Err(TrashError::Untracked(format!(
+            "{path} came into the trash more than once meanwhile"
+        ))),
+        (None, _) => Err(TrashError::Untracked(format!(
+            "{path} is not in the trash after deleting it"
+        ))),
     }
 }
 
@@ -124,20 +165,80 @@ impl FolderTrash {
 }
 
 impl Trash for FolderTrash {
-    fn trash(&self, path: &Utf8Path) -> Result<TrashedItem, String> {
-        fs::create_dir_all(&self.folder).map_err(|e| e.to_string())?;
+    fn trash(&self, path: &Utf8Path) -> Result<TrashedItem, TrashError> {
+        let refused = |e: std::io::Error| TrashError::Refused(e.to_string());
+        fs::create_dir_all(&self.folder).map_err(refused)?;
         let number = self.next.fetch_add(1, Ordering::Relaxed);
         let name = path.file_name().unwrap_or("item");
         let to = self.folder.join(format!("{number}-{name}"));
-        fs::rename(path, &to).map_err(|e| e.to_string())?;
+        fs::rename(path, &to).map_err(refused)?;
         Ok(TrashedItem(to.into_string().into()))
     }
 
     fn restore(&self, item: &TrashedItem, to: &Utf8Path) -> Result<(), RestoreError> {
-        let from = Utf8PathBuf::from(item.0.to_string_lossy().into_owned());
-        if fs::symlink_metadata(&from).is_err() {
-            return Err(RestoreError::Gone);
+        restore_moved(std::path::Path::new(&item.0), to)
+    }
+}
+
+/// Puts back an item a trash keeps as the path `from`, by renaming it to `to`. Only an item that is not there is
+/// [`RestoreError::Gone`]; one that cannot be looked at is a failure, and may still come back later.
+pub fn restore_moved(from: &std::path::Path, to: &Utf8Path) -> Result<(), RestoreError> {
+    match fs::symlink_metadata(from) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Err(RestoreError::Gone),
+        Err(err) => Err(RestoreError::Failed(err.to_string())),
+        Ok(_) => fs::rename(from, to).map_err(|e| RestoreError::Failed(e.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_new_item_is_the_one_not_there_before() {
+        let path = Utf8Path::new("/p/a.md");
+        let item = |id: &str, from: &str| (OsString::from(id), std::path::PathBuf::from(from));
+        let before = std::collections::HashSet::from([OsString::from("1")]);
+        // An older item from the same path, deleted in the same second, is told apart by its id.
+        let found = new_item(
+            path,
+            &before,
+            vec![
+                item("1", "/p/a.md"),
+                item("2", "/p/a.md"),
+                item("3", "/p/b.md"),
+            ],
+        );
+        assert!(matches!(found, Ok(TrashedItem(id)) if id == "2"));
+        let twice = new_item(
+            path,
+            &before,
+            vec![item("2", "/p/a.md"), item("4", "/p/a.md")],
+        );
+        assert!(matches!(twice, Err(TrashError::Untracked(_))));
+        let none = new_item(path, &before, vec![item("1", "/p/a.md")]);
+        assert!(matches!(none, Err(TrashError::Untracked(_))));
+    }
+
+    #[test]
+    fn only_an_item_that_is_not_there_is_gone() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let to = Utf8PathBuf::from_path_buf(dir.path().join("back.md"))
+            .unwrap_or_else(|_| panic!("UTF-8"));
+        let missing = dir.path().join("missing.md");
+        assert!(matches!(
+            restore_moved(&missing, &to),
+            Err(RestoreError::Gone)
+        ));
+        // Below a file, the item cannot be looked at: not known to be gone.
+        let file = dir.path().join("file");
+        fs::write(&file, "x").unwrap_or_else(|e| panic!("{e}"));
+        let below = file.join("item.md");
+        let result = restore_moved(&below, &to);
+        if cfg!(unix) {
+            assert!(matches!(result, Err(RestoreError::Failed(_))), "{result:?}");
+        } else {
+            assert!(result.is_err());
         }
-        fs::rename(&from, to).map_err(|e| RestoreError::Failed(e.to_string()))
     }
 }

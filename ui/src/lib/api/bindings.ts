@@ -380,7 +380,7 @@ doc: DocIdDto | null } | null, ErrorDto>(__TAURI_INVOKE("problem_group_of", { pa
 	/**  What deleting files would mean. */
 	previewDeleteFiles: (paths: string[]) => typedError<DeleteFilesPreview, ErrorDto>(__TAURI_INVOKE("preview_delete_files", { paths })),
 	/**  Deletes files and folders as one undo step; returns its label. */
-	deleteFiles: (paths: string[]) => typedError<string, ErrorDto>(__TAURI_INVOKE("delete_files", { paths })),
+	deleteFiles: (paths: string[], key: string) => typedError<string, ErrorDto>(__TAURI_INVOKE("delete_files", { paths, key })),
 	/**  Moves a row in the source text. */
 	moveInText: (doc: DocIdDto, item: TextItemDto, before: 
 /**  A component of the document. */
@@ -758,6 +758,8 @@ export type CheckCode =
 "NothingToDo" | 
 /**  Too large to keep for undo. */
 "TooLarge" | 
+/**  Holds what cannot be kept for undo as it is: a link, or a name that is not UTF-8. */
+"CannotKeep" | 
 /**  The settings for new entities do not apply. */
 "Settings" | 
 /**  The IRI names an entity of another kind (punning). */
@@ -927,6 +929,11 @@ export type DeleteFilesPreview = {
 	trash: boolean,
 	/**  Whether Edit ▸ Undo can bring them back: off with an undo depth of 0, which the trash does not change. */
 	undoable: boolean,
+	/**
+	 *  What the files, their consequences and the checks were: deleting is for this preview only
+	 *  ([`Core::delete_files`](crate::Core::delete_files)).
+	 */
+	key: string,
 };
 
 /**  What deleting entities would do. */
@@ -1368,6 +1375,8 @@ export type ErrorCode =
 "TooLarge" | 
 /**  The file changed on disk since it was read. */
 "Conflict" | 
+/**  What a change means is no longer what its preview said: the UI shows the preview again. */
+"PreviewChanged" | 
 /**  A step on files failed and some paths could not be put back. */
 "RollbackFailed" | 
 /**  The request is blocked or impossible; the message says why. */

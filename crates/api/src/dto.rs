@@ -926,6 +926,8 @@ pub enum ErrorCode {
     TooLarge,
     /// The file changed on disk since it was read.
     Conflict,
+    /// What a change means is no longer what its preview said: the UI shows the preview again.
+    PreviewChanged,
     /// A step on files failed and some paths could not be put back.
     RollbackFailed,
     /// The request is blocked or impossible; the message says why.
@@ -965,6 +967,7 @@ impl From<&ApiError> for ErrorDto {
             ApiError::Binary(_) => ErrorCode::Binary,
             ApiError::TooLarge { .. } => ErrorCode::TooLarge,
             ApiError::Conflict(_) | ApiError::ChangedOnDisk { .. } => ErrorCode::Conflict,
+            ApiError::PreviewChanged => ErrorCode::PreviewChanged,
             ApiError::RollbackFailed { .. } => ErrorCode::RollbackFailed,
             ApiError::Invalid(_) => ErrorCode::Invalid,
             ApiError::MissingDeclarations { .. } => ErrorCode::MissingDeclarations,

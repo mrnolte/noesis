@@ -147,6 +147,9 @@ pub enum ApiError {
     /// holds.
     #[error("{0} changed on disk")]
     Conflict(Utf8PathBuf),
+    /// What a change means is no longer what its preview said; nothing changed, the user looks again.
+    #[error("Changed since the preview; look again")]
+    PreviewChanged,
     /// The file is not in the version a write expected, but in `disk`; it was not written.
     #[error("{path} changed on disk")]
     ChangedOnDisk {

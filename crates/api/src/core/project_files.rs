@@ -346,8 +346,10 @@ impl Core {
     }
 
     /// Deletes `paths` as one undo step: they go to the trash, their documents leave the
-    /// project, unsaved changes of them are lost; undo takes them back and loads them again.
-    pub fn delete_files(&self, paths: &[String]) -> Result<String, ApiError> {
+    /// project, unsaved changes of them are lost; undo takes them back and loads them again. Only as the preview
+    /// with `key` said: if what deleting means changed since (a document got unsaved changes, a folder more files),
+    /// nothing is deleted ([`ApiError::PreviewChanged`]).
+    pub fn delete_files(&self, paths: &[String], key: &str) -> Result<String, ApiError> {
         self.inner.tasks.user_input();
         let state = self.project()?;
         let step = crate::fileops::plan_delete_files(
@@ -355,6 +357,7 @@ impl Core {
             &self.inner.snapshots.latest(),
             paths,
             self.trash().is_some(),
+            key,
         )?;
         drop(state);
         self.run_file_step(step)

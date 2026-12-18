@@ -53,8 +53,12 @@ pub async fn delete_files(
     window: WebviewWindow,
     windows: State<'_, Windows>,
     paths: Vec<String>,
+    key: String,
 ) -> Result<String, ErrorDto> {
-    blocking(&windows, &window, move |core| core.delete_files(&paths)).await
+    blocking(&windows, &window, move |core| {
+        core.delete_files(&paths, &key)
+    })
+    .await
 }
 
 /// What opening the file `path` shows: a loaded document, or the path of its text tab.
