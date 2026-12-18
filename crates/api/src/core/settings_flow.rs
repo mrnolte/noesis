@@ -188,8 +188,9 @@ impl Core {
                 } else {
                     settings::PROJECT_SETTINGS
                 });
-                let bytes = settings::plan_value(&file, key, value)?;
-                let applied = self.settings_step(&file, format!("Change {key}"), bytes)?;
+                let applied = self.settings_step(&file, format!("Change {key}"), || {
+                    Ok(settings::plan_value(&file, key, value.clone())?)
+                })?;
                 // The change is made and undoable; keeping the file out of Git is a help on top that may fail.
                 if layer == Layer::ProjectLocal
                     && let Err(err) = crate::settings_dto::ignore_local_settings(root)

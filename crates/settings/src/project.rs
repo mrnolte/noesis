@@ -7,7 +7,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use thiserror::Error;
 use toml_edit::{DocumentMut, value};
 
-use crate::document::{SettingsDocument, set};
+use crate::document::{Planned, SettingsDocument, set};
 use crate::key::FileKey;
 
 /// The project settings file, relative to the project folder.
@@ -20,7 +20,7 @@ pub const LOCAL_SETTINGS: &str = ".noesis/settings.local.toml";
 pub fn with_excluded_project_file(
     root: &Utf8Path,
     file: &FileKey,
-) -> Result<Vec<u8>, SettingsError> {
+) -> Result<Planned, SettingsError> {
     let path = root.join(PROJECT_SETTINGS);
     let mut doc = SettingsDocument::open(&path)?;
     let project = doc.table_mut(&["project"])?;
@@ -43,7 +43,7 @@ pub fn with_excluded_project_file(
         array.push(file.as_str());
     }
     set(project, "exclude", value(array));
-    Ok(doc.bytes())
+    Ok(doc.planned())
 }
 
 /// Reading or writing the project settings failed.
@@ -121,6 +121,6 @@ mod tests {
         let settings = crate::Settings::read(None, Some(&root), crate::Checks::default());
         assert_eq!(settings.excluded_files(), std::slice::from_ref(&key));
         let after = with_excluded_project_file(&root, &key).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(String::from_utf8(after).unwrap_or_default(), before);
+        assert_eq!(String::from_utf8(after.after).unwrap_or_default(), before);
     }
 }

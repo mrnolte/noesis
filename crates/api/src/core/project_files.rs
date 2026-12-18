@@ -401,8 +401,9 @@ impl Core {
     }
 }
 
-/// The source of the tokens of steps on files.
-static NEXT_FILE_STEP: AtomicU64 = AtomicU64::new(1);
+/// The source of the tokens of steps on files, those on the undo stack and settings entries that followed moved
+/// files alike: unique for the process, so that no token of an earlier project names a step of the next.
+pub(super) static NEXT_FILE_STEP: AtomicU64 = AtomicU64::new(1);
 
 /// Fetching a web import anew into the cache: the file of its cache entry.
 struct Refreshing {

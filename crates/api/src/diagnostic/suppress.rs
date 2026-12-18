@@ -21,10 +21,11 @@ pub enum SuppressScope {
     File,
 }
 
-/// One entry of `suppressions.toml`, for the settings page.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+/// One entry of `suppressions.toml`, for the settings page; [`Core::unsuppress`](crate::Core::unsuppress) takes it
+/// back as it was given.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
 pub struct SuppressionDto {
-    /// Its number in the file; [`Core::unsuppress`](crate::Core::unsuppress) takes it.
+    /// Its place among the entries when it was read; the entry itself counts, should they have moved since.
     pub index: usize,
     /// The rule.
     pub rule: String,

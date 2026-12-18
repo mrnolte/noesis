@@ -183,7 +183,6 @@ impl Core {
         project::map_sources(
             &self.inner.tasks,
             &self.inner.task_docs,
-            &self.inner.snapshots.latest(),
             &self.inner.mapping,
             pending,
             self.map_read_only_on_demand(&state),

@@ -10,10 +10,12 @@ pub async fn stream_state(
     streams: State<'_, crate::stream::Streams>,
 ) -> Result<crate::stream::StreamState, ErrorDto> {
     let seq = streams.last(window.label());
+    let project = windows.is_project_window(window.label());
     blocking(&windows, &window, move |core| {
         Ok(crate::stream::StreamState {
             seq,
             tasks: core.tasks(),
+            followed: if project { core.followed() } else { None },
         })
     })
     .await

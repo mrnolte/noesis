@@ -767,14 +767,15 @@ impl Core {
             (true, _) => None,
         };
         let root = state.settings_to_change()?;
-        let after = settings::with_project_rule(root, rule, setting.as_ref())?;
         let label = if enabled {
             format!("Enable Rule {rule}")
         } else {
             format!("Disable Rule {rule}")
         };
         // Undo, redo and the step itself reload the settings, which resets the diagnostics.
-        self.settings_step(&root.join(settings::PROJECT_SETTINGS), label, after)
+        self.settings_step(&root.join(settings::PROJECT_SETTINGS), label, || {
+            Ok(settings::with_project_rule(root, rule, setting.as_ref())?)
+        })
     }
 
     /// Switches the group `group` of rules on or off in the project settings; one undoable step as
@@ -786,13 +787,18 @@ impl Core {
             return Err(ApiError::Invalid(format!("no group {group}")));
         }
         let root = state.settings_to_change()?;
-        let after = settings::with_project_group(root, group, (!enabled).then_some(false))?;
         let label = if enabled {
             format!("Enable Group {group}")
         } else {
             format!("Disable Group {group}")
         };
-        self.settings_step(&root.join(settings::PROJECT_SETTINGS), label, after)
+        self.settings_step(&root.join(settings::PROJECT_SETTINGS), label, || {
+            Ok(settings::with_project_group(
+                root,
+                group,
+                (!enabled).then_some(false),
+            )?)
+        })
     }
 
     /// Hides the problem `id`, or every problem of its rule in its file, in `.noesis/suppressions.toml`: one
@@ -812,8 +818,12 @@ impl Core {
             .ok_or_else(|| ApiError::Invalid(format!("no diagnostic {id}")))?;
         let snapshot = self.inner.snapshots.latest();
         let entry = crate::diagnostic::suppress::entry_for(&state, &snapshot, &diagnostic, scope)?;
-        let after = settings::with_suppression(state.settings_to_change()?, &entry)?;
-        self.suppressions_step(&state, format!("Suppress {}", diagnostic.rule), after)
+        let root = state.settings_to_change()?;
+        self.settings_step(
+            &root.join(settings::SUPPRESSIONS),
+            format!("Suppress {}", diagnostic.rule),
+            || Ok(settings::with_suppression(root, &entry)?),
+        )
     }
 
     /// The entries of `.noesis/suppressions.toml`, for the settings page of the rules.
@@ -834,18 +844,23 @@ impl Core {
             .collect())
     }
 
-    /// Removes the entry `index` of `.noesis/suppressions.toml`; one undoable step on files.
-    pub fn unsuppress(&self, index: usize) -> Result<AppliedDto, ApiError> {
+    /// Removes the entry `shown` of `.noesis/suppressions.toml`, as [`suppressions`](Self::suppressions) gave it;
+    /// one undoable step on files. Entries moved since do not matter; one gone since fails, and the list is to be
+    /// read again.
+    pub fn unsuppress(&self, shown: &crate::SuppressionDto) -> Result<AppliedDto, ApiError> {
         self.inner.tasks.user_input();
         let state = self.project()?;
         let root = state.settings_to_change()?;
-        let rule = settings::read_suppressions(root)?
-            .into_iter()
-            .nth(index)
-            .map(|s| s.rule)
-            .ok_or_else(|| ApiError::Invalid(format!("no suppression {index}")))?;
-        let after = settings::without_suppression(root, index)?;
-        self.suppressions_step(&state, format!("Unsuppress {rule}"), after)
+        let expected = settings::Suppression {
+            rule: shown.rule.clone(),
+            file: settings::FileKey::of(root, Utf8Path::new(&shown.file)),
+            at: shown.at.clone(),
+        };
+        self.settings_step(
+            &root.join(settings::SUPPRESSIONS),
+            format!("Unsuppress {}", shown.rule),
+            || Ok(settings::without_suppression(root, &expected, shown.index)?),
+        )
     }
 
     /// Sets the targets of the ontology `doc` (`side` Ontology) or of its imports closure: profiles (`EL`) and at most
@@ -907,13 +922,14 @@ impl Core {
             return Ok(None);
         }
         now.clone_from(&target);
-        let after = settings::with_language_target(root, &entry)?;
         let label = if target.is_empty() {
             "Remove Targets".to_owned()
         } else {
             format!("Set Targets {}", target.join(", "))
         };
-        let applied = self.settings_step(&root.join(settings::PROJECT_SETTINGS), label, after)?;
+        let applied = self.settings_step(&root.join(settings::PROJECT_SETTINGS), label, || {
+            Ok(settings::with_language_target(root, &entry)?)
+        })?;
         self.check_language(&state, &self.inner.snapshots.latest());
         self.inner
             .events
@@ -946,50 +962,36 @@ impl Core {
         }
     }
 
-    /// Writes `after` as the new `.noesis/suppressions.toml` in one step on files.
-    fn suppressions_step(
-        &self,
-        state: &ProjectState,
-        label: String,
-        after: Vec<u8>,
-    ) -> Result<AppliedDto, ApiError> {
-        self.settings_step(
-            &state.settings_to_change()?.join(settings::SUPPRESSIONS),
-            label,
-            after,
-        )
-    }
-
-    /// Writes `after` as the new file `path` of the settings in one step on files. If the file holds that already
-    /// (or `after` is empty and there is no file), nothing is written and no step made: the answer has no effect.
+    /// Changes the settings file `path` as `plan` plans it on the file as it is, in one step on files written only
+    /// over the bytes it was planned on. If someone else changed the file between planning and writing, it is planned
+    /// again on what it holds then, so that their change stays, up to three times; then it fails with
+    /// [`ApiError::Conflict`]. A plan that changes nothing writes nothing and makes no step: the answer has no effect.
     pub(super) fn settings_step(
         &self,
         path: &Utf8Path,
         label: String,
-        after: Vec<u8>,
+        plan: impl Fn() -> Result<settings::Planned, ApiError>,
     ) -> Result<AppliedDto, ApiError> {
-        let path = path.to_owned();
-        let before = crate::fileops::capture(&path)?;
-        let same = match &before {
-            Some(crate::fileops::Node::File(bytes)) => *bytes == after,
-            None => after.is_empty(),
-            Some(_) => false,
+        const TRIES: usize = 3;
+        let mut tries = 1;
+        let done = loop {
+            let planned = plan()?;
+            if planned.changes_nothing() {
+                return Ok(AppliedDto::none(self.inner.snapshots.latest().revision()));
+            }
+            tasks::pause::point("settings.planned");
+            let step = crate::fileops::FileStep {
+                label: label.clone(),
+                changes: vec![crate::fileops::Change::planned(path.to_owned(), planned)],
+            };
+            match self.run_file_step(step) {
+                Err(ApiError::Conflict(_)) if tries < TRIES => tries += 1,
+                result => break result?,
+            }
         };
-        if same {
-            return Ok(AppliedDto::none(self.inner.snapshots.latest().revision()));
-        }
-        let step = crate::fileops::FileStep {
-            label,
-            changes: vec![crate::fileops::Change {
-                before,
-                after: Some(crate::fileops::Node::File(after)),
-                path,
-            }],
-        };
-        let label = self.run_file_step(step)?;
         Ok(AppliedDto {
             revision: self.inner.snapshots.latest().revision().into(),
-            label,
+            label: done,
             effect: true,
             changed_docs: Vec::new(),
             created: Vec::new(),

@@ -282,8 +282,17 @@ pub(crate) struct Session {
     file_steps: Mutex<HashMap<u64, crate::fileops::FileStep>>,
     /// Held while undo or redo moves through the history, or a step on files is made: one at a time.
     history: Mutex<()>,
-    /// The settings entries that followed moved files, by token, until taken back, and the last token.
-    followed: Mutex<(u64, HashMap<u64, crate::fileops::FileStep>)>,
+    /// The settings entries that followed moved files last, or could not, until taken back: a later move replaces
+    /// it, as its own step was planned on the files the earlier one wrote.
+    followed: Mutex<Option<Followed>>,
+}
+
+/// The last report of settings entries that followed moved files, with what takes them back.
+pub(crate) struct Followed {
+    /// The report as sent, for a window that missed it; its token names `step`.
+    event: crate::event::EntriesFollowed,
+    /// `None` if the entries could not follow.
+    step: Option<crate::fileops::FileStep>,
 }
 
 impl std::fmt::Debug for Session {
@@ -414,7 +423,8 @@ enum Request {
     /// Applies files changed on disk: `build` makes the change on the writer's latest snapshot.
     External {
         build: Box<dyn FnOnce(&model::Snapshot) -> ExternalChange + Send>,
-        reply: Sender<Result<ExternalApplied, ExternalRejection>>,
+        /// With what the writer applied, the snapshot it left.
+        reply: Sender<Result<(ExternalApplied, model::Snapshot), ExternalRejection>>,
     },
     /// Records that a document was written; the reply says whether it is still there.
     MarkSaved {

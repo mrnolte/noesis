@@ -58,6 +58,8 @@ pub struct SettingsChanged {
 /// new places, without an undo step; `token` takes it back ([`Core::undo_followed`](crate::Core::undo_followed)).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct EntriesFollowed {
+    /// Names this report, unique for the process: a window that hears it again shows it once.
+    pub id: u64,
     /// What takes the change back; `None` if nothing was written.
     pub token: Option<u64>,
     /// The moves.

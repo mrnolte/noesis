@@ -7,6 +7,10 @@ import { getCurrentWebviewWindow, type WebviewWindow } from "@tauri-apps/api/web
 import { commands, events, type CoreEvent, type CoreEventKind, type StreamState } from "./bindings";
 import { call } from "./core";
 
+/** Events the state of the core does not bring back: one the window received is applied even when a state that
+ *  holds it came first. */
+const NOTICES: ReadonlySet<CoreEventKind["type"]> = new Set(["EntriesFollowed", "AutoSaveFailed", "ExternallyChanged"]);
+
 /** Where the events of the stream go. */
 interface StreamHandlers {
   /** An event after the state the window has. */
@@ -19,6 +23,9 @@ interface StreamHandlers {
 export class EventStream {
   /** The number of the last event applied; `null` while there is no state (then the next event counts from itself). */
   private last: number | null = null;
+  /** The number of the last event handed on, so that none is handed on twice; events are handed on in the order of
+   *  their numbers, a gap brings the state first. */
+  private delivered = 0;
   /** Events that came while the state was asked for. */
   private waiting: CoreEvent[] | null = null;
   private unlisten: (() => void) | null = null;
@@ -61,10 +68,15 @@ export class EventStream {
       return;
     }
     this.last = event.seq;
+    this.deliver(event);
+  }
+
+  private deliver(event: CoreEvent) {
+    this.delivered = Math.max(this.delivered, event.seq);
     this.handlers.event(event.event);
   }
 
-  /** Takes the state, then the events that came meanwhile and are newer. */
+  /** Takes the state, then the events that came meanwhile: the newer ones, and the notices it holds, once each. */
   private async sync(resync: boolean) {
     let state: StreamState | null;
     try {
@@ -77,6 +89,12 @@ export class EventStream {
     this.handlers.state(state, resync);
     const waiting = this.waiting ?? [];
     this.waiting = null;
-    for (const event of waiting.sort((a, b) => a.seq - b.seq)) this.receive(event);
+    for (const event of waiting.sort((a, b) => a.seq - b.seq)) {
+      if (this.last !== null && event.seq <= this.last) {
+        if (NOTICES.has(event.event.type) && event.seq > this.delivered) this.deliver(event);
+        continue;
+      }
+      this.receive(event);
+    }
   }
 }

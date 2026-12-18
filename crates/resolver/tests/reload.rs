@@ -68,7 +68,7 @@ impl Setup {
 fn previous(project: &Project) -> Previous {
     Previous {
         root: project.root.clone(),
-        single_file: false,
+        single_file: None,
         known: project
             .documents
             .iter()
@@ -511,7 +511,7 @@ fn a_single_file_that_failed_loads_once_fixed() {
         .write("ontology.txt", &ontology("http://e/a", &[]));
     let before = Previous {
         root: s.project.path.clone(),
-        single_file: true,
+        single_file: Some(file.clone()),
         known: Vec::new(),
         imports: Vec::new(),
         catalogs: Vec::new(),

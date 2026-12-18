@@ -299,7 +299,8 @@ fn first_change_writes_the_version() {
     // Planning no change gives the file as it is, without a version.
     write(&project, "[load]\nmap_read_only_on_demand = false\n");
     let planned = settings::plan(&project, &options::WRITE_READ_BACK, None).unwrap();
-    assert_eq!(planned, b"[load]\nmap_read_only_on_demand = false\n");
+    assert!(planned.changes_nothing());
+    assert_eq!(planned.after, b"[load]\nmap_read_only_on_demand = false\n");
 }
 
 #[test]
@@ -329,6 +330,51 @@ fn reset_removes_the_key_at_that_layer_only() {
 }
 
 #[test]
+fn reset_and_set_reach_the_option_in_every_spelling_read_for_it() {
+    let (_dir, root) = folder();
+    let user = root.join("user/settings.toml");
+    let project = root.join(PROJECT_SETTINGS);
+    write(&user, "[write]\nread_back = false\n");
+    let spellings = [
+        "\"write.read_back\" = true\n",
+        "write.read_back = true\n",
+        "write = { read_back = true }\n",
+        "[write]\n\"read_back\" = true\n",
+        "\"write.read_back\" = true\n[write]\nread_back = true\n",
+    ];
+    let policy = atomic_file::Policy::PROJECT_SETTINGS;
+    for text in spellings {
+        write(&project, text);
+        assert_eq!(
+            read(&user, &root).origin(&options::WRITE_READ_BACK),
+            Layer::Project,
+            "{text}"
+        );
+        settings::write(&project, &options::WRITE_READ_BACK, None, &policy).unwrap();
+        let settings = read(&user, &root);
+        let now = fs::read_to_string(&project).unwrap();
+        assert!(!settings.get(&options::WRITE_READ_BACK), "{text} -> {now}");
+        assert_eq!(
+            settings.origin(&options::WRITE_READ_BACK),
+            Layer::User,
+            "{text} -> {now}"
+        );
+
+        write(&project, text);
+        settings::write(&project, &options::WRITE_READ_BACK, Some(&false), &policy).unwrap();
+        let settings = read(&user, &root);
+        let now = fs::read_to_string(&project).unwrap();
+        assert!(!settings.get(&options::WRITE_READ_BACK), "{text} -> {now}");
+        assert_eq!(
+            settings.origin(&options::WRITE_READ_BACK),
+            Layer::Project,
+            "{text} -> {now}"
+        );
+        assert_eq!(now.matches("read_back").count(), 1, "{text} -> {now}");
+    }
+}
+
+#[test]
 fn planned_change_keeps_comments_inline_tables_and_neighbours() {
     let (_dir, root) = folder();
     let project = root.join(PROJECT_SETTINGS);
@@ -336,7 +382,9 @@ fn planned_change_keeps_comments_inline_tables_and_neighbours() {
         &project,
         "version = 1\n# ours\nwrite = { read_back = true, missing_declarations = \"add\" } # inline\n[load]\nmap_read_only_on_demand = false # why\n",
     );
-    let bytes = settings::plan(&project, &options::WRITE_READ_BACK, Some(&false)).unwrap();
+    let bytes = settings::plan(&project, &options::WRITE_READ_BACK, Some(&false))
+        .unwrap()
+        .after;
     let text = String::from_utf8(bytes).unwrap();
     assert!(text.contains("# ours"), "{text}");
     assert!(text.contains("missing_declarations = \"add\""), "{text}");

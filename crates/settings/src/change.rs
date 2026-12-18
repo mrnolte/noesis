@@ -4,7 +4,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use toml_edit::{Array, ArrayOfTables, Item, Table, value};
 
 use crate::SettingsError;
-use crate::document::{SettingsDocument, set};
+use crate::document::{Planned, SettingsDocument, set};
 use crate::schema::Setting;
 use crate::value::{SettingValue, Value};
 
@@ -23,7 +23,7 @@ pub fn plan<T: SettingValue>(
     path: &Utf8Path,
     setting: &Setting<T>,
     value: Option<&T>,
-) -> Result<Vec<u8>, SettingsError> {
+) -> Result<Planned, SettingsError> {
     plan_value(path, setting.key(), value.map(SettingValue::to_value))
 }
 
@@ -32,25 +32,26 @@ pub fn plan_value(
     path: &Utf8Path,
     key: &str,
     value: Option<Value>,
-) -> Result<Vec<u8>, SettingsError> {
+) -> Result<Planned, SettingsError> {
     let mut doc = SettingsDocument::open(path)?;
     let parts: Vec<&str> = key.split('.').collect();
     let Some((last, tables)) = parts.split_last() else {
         return Ok(doc.unchanged());
     };
+    let other = doc.remove_other_spellings(&parts, false);
     match value.and_then(item) {
         Some(item) => set(doc.table_mut(tables)?, last, item),
         None => {
             let removed = doc
                 .existing_table_mut(tables)?
                 .and_then(|table| table.remove(last));
-            if removed.is_none() {
+            if removed.is_none() && !other {
                 return Ok(doc.unchanged());
             }
             doc.prune(tables);
         }
     }
-    Ok(doc.bytes())
+    Ok(doc.planned())
 }
 
 /// Sets `setting` to `value` in the file `path` (`None` removes it) and writes it atomically under `policy`.
@@ -75,12 +76,12 @@ pub fn write_value(
     value: Option<Value>,
     policy: &atomic_file::Policy,
 ) -> Result<(), SettingsError> {
-    let bytes = plan_value(path, key, value)?;
+    let planned = plan_value(path, key, value)?;
     // A file that is not there holds nothing: planning nothing for it writes no file.
-    if std::fs::read(path).unwrap_or_default() == bytes {
+    if planned.changes_nothing() {
         return Ok(());
     }
-    atomic_file::write(path, &bytes, policy).map_err(|source| SettingsError::Io {
+    atomic_file::write(path, &planned.after, policy).map_err(|source| SettingsError::Io {
         path: path.to_owned(),
         source,
     })?;
