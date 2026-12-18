@@ -33,12 +33,11 @@ impl Locator<'_> {
         let mut ranges = Vec::new();
         for span in Self::ranges(source, id.key) {
             for needle in self.forms(id.doc, iri) {
+                let needle = Needles::Names(vec![needle]);
                 let mut from = span.start;
-                while let Some(range) = find(
-                    source,
-                    std::slice::from_ref(&(from..span.end)),
-                    std::slice::from_ref(&needle),
-                ) {
+                while let Some(range) =
+                    find(source, std::slice::from_ref(&(from..span.end)), &needle)
+                {
                     from = range.end;
                     if !ranges.contains(&range) {
                         ranges.push(range);
@@ -70,7 +69,7 @@ impl Locator<'_> {
         let range = find(
             source,
             std::slice::from_ref(&statement),
-            &self.forms(doc, iri),
+            &Needles::Names(self.forms(doc, iri)),
         )
         .unwrap_or(statement);
         self.at(doc, source, range)
@@ -168,10 +167,13 @@ impl Locator<'_> {
 
     fn place(&self, target: &Target) -> Location {
         match target {
-            Target::Component { id, iri } => {
-                self.component(*id, iri.as_ref().map(|i| self.forms(id.doc, i)))
+            Target::Component { id, iri } => self.component(
+                *id,
+                iri.as_ref().map(|i| Needles::Names(self.forms(id.doc, i))),
+            ),
+            Target::Literal { id, text } => {
+                self.component(*id, Some(Needles::Literal(literal_forms(text))))
             }
-            Target::Literal { id, text } => self.component(*id, Some(literal_forms(text))),
             Target::Entity { doc, iri } => {
                 let Some(document) = self.snapshot.document(*doc) else {
                     return Location::nowhere();
@@ -183,9 +185,10 @@ impl Locator<'_> {
                     .next()
                     .or_else(|| store.by_iri(iri).next());
                 match key {
-                    Some(key) => {
-                        self.component(AxiomId { doc: *doc, key }, Some(self.forms(*doc, iri)))
-                    }
+                    Some(key) => self.component(
+                        AxiomId { doc: *doc, key },
+                        Some(Needles::Names(self.forms(*doc, iri))),
+                    ),
                     None => self.document(*doc),
                 }
             }
@@ -194,7 +197,7 @@ impl Locator<'_> {
             Target::Import { doc, iri } => match self.import_key(*doc, iri) {
                 Some(key) => self.component(
                     AxiomId { doc: *doc, key },
-                    Some(self.forms(*doc, &model::iri(iri))),
+                    Some(Needles::Names(self.forms(*doc, &model::iri(iri)))),
                 ),
                 None => self.document(*doc),
             },
@@ -233,14 +236,14 @@ impl Locator<'_> {
     }
 
     /// The component `id`: the first of `needles` within its spans, else the whole component.
-    fn component(&self, id: AxiomId, needles: Option<Vec<String>>) -> Location {
+    fn component(&self, id: AxiomId, needles: Option<Needles>) -> Location {
         let Some(source) = self.sources.get(id.doc) else {
             let mut location = self.document(id.doc);
             location.axiom = Some(id);
             return location;
         };
         let ranges = Self::ranges(source, id.key);
-        let mut location = match find(source, &ranges, needles.as_deref().unwrap_or_default()) {
+        let mut location = match needles.and_then(|needles| find(source, &ranges, &needles)) {
             Some(range) => self.at(id.doc, source, range),
             None => match (ranges.first(), ranges.iter().map(|r| r.end).max()) {
                 (Some(first), Some(end)) => self.at(id.doc, source, first.start..end),
@@ -276,7 +279,7 @@ impl Locator<'_> {
         let Some(source) = self.sources.get(doc) else {
             return self.document(doc);
         };
-        match prefix_place(source.text(), name) {
+        match prefix_place(source, name) {
             Some(range) => self.at(doc, source, range),
             None => self.document(doc),
         }
@@ -309,7 +312,7 @@ impl Locator<'_> {
         }
         let mut location = match iri
             .as_ref()
-            .and_then(|iri| find(source, &search, &self.forms(doc, iri)))
+            .and_then(|iri| find(source, &search, &Needles::Names(self.forms(doc, iri))))
         {
             Some(range) => self.at(doc, source, range),
             None => match ranges.first() {
@@ -322,14 +325,39 @@ impl Locator<'_> {
     }
 }
 
-/// How far into a text a prefix declaration is searched.
-const PREFIX_SEARCH_LIMIT: usize = 1 << 20;
+/// The name and colon of the declaration of the prefix `name` in `source`: in its prefix declarations, so that a
+/// comment or a literal that spells one is passed over.
+fn prefix_place(source: &SourceText, name: &str) -> Option<Range<usize>> {
+    let declarations: Vec<Range<usize>> = source
+        .blocks()
+        .iter()
+        .filter(|b| {
+            matches!(
+                b.kind,
+                syntax::BlockKind::Directive
+                    | syntax::BlockKind::Prefix
+                    | syntax::BlockKind::Namespaces
+            )
+        })
+        .map(|b| b.range.clone())
+        .collect();
+    // SPARQL's `PREFIX` in any case: the name with its colon as a token of a declaration.
+    prefix_in(source.text(), &declarations, name).or_else(|| {
+        find(
+            source,
+            &declarations,
+            &Needles::Names(vec![format!("{name}:")]),
+        )
+    })
+}
 
-/// The name and colon of the declaration of the prefix `name` in `text`, in any format's form.
-fn prefix_place(text: &syntax::Text, name: &str) -> Option<Range<usize>> {
+/// The name and colon of the declaration of the prefix `name` within `ranges` of `text`, in any format's form.
+fn prefix_in(text: &syntax::Text, ranges: &[Range<usize>], name: &str) -> Option<Range<usize>> {
     prefix_forms(name).into_iter().find_map(|(pattern, mark)| {
-        let at = text.find_in(0..PREFIX_SEARCH_LIMIT, &pattern)?;
-        Some(at + mark.start..at + mark.end)
+        ranges.iter().find_map(|range| {
+            let at = text.find_in(range.clone(), &pattern)?;
+            Some(at + mark.start..at + mark.end)
+        })
     })
 }
 
@@ -394,20 +422,34 @@ fn is_token(text: &syntax::Text, range: Range<usize>, needle: &str) -> bool {
     !(right_open && (next.is_some_and(name) || (next == Some('.') && after_dot())))
 }
 
-/// The first of `needles` (in the order of `needles`, then of the ranges) within `ranges` of `source`.
-fn find(source: &SourceText, ranges: &[Range<usize>], needles: &[String]) -> Option<Range<usize>> {
+/// The first of `needles` (in their order, then of the ranges) within `ranges` of `source`; literals and comments
+/// as the parser reads them.
+fn find(source: &SourceText, ranges: &[Range<usize>], needles: &Needles) -> Option<Range<usize>> {
     let text = source.text();
+    let (needles, names) = match needles {
+        Needles::Names(names) => (names, true),
+        Needles::Literal(forms) => (forms, false),
+    };
+    // The literals and comments of a range, read when a name is first found in it.
+    let mut quoted: Vec<Option<Vec<Range<usize>>>> = vec![None; ranges.len()];
     for needle in needles.iter().filter(|n| !n.is_empty()) {
-        for range in ranges {
+        for (r, range) in ranges.iter().enumerate() {
             let mut from = range.start;
             while let Some(at) = text.find_in(from..range.end, needle) {
                 let end = at + needle.len();
-                if !needle.starts_with(['"', '\'', '>']) && !is_token(text, at..end, needle) {
+                let mut in_quotes = || {
+                    quoted[r]
+                        .get_or_insert_with(|| quoted_in(source, range.clone()))
+                        .iter()
+                        .any(|q| q.start <= at && end <= q.end)
+                };
+                if names && (!is_token(text, at..end, needle) || in_quotes()) {
                     // One byte on: the search leaves out the character it splits.
                     from = at + 1;
                     continue;
                 }
-                let start = if needle.starts_with(['"', '\'', '>']) {
+                // A literal's form after its quote: the mark starts with the text.
+                let start = if !names && needle.starts_with(['"', '\'', '>']) {
                     at + 1
                 } else {
                     at
@@ -417,6 +459,25 @@ fn find(source: &SourceText, ranges: &[Range<usize>], needles: &[String]) -> Opt
         }
     }
     None
+}
+
+/// What is looked for: the forms of a name, found as a token of its own outside literals and comments, or the forms
+/// of the start of a literal.
+enum Needles {
+    Names(Vec<String>),
+    Literal(Vec<String>),
+}
+
+/// The literals and comments of `source` that overlap `range`.
+fn quoted_in(source: &SourceText, range: Range<usize>) -> Vec<Range<usize>> {
+    source
+        .tree()
+        .highlights_in(range)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|h| h.capture == "string" || h.capture.starts_with("comment"))
+        .map(|h| h.range)
+        .collect()
 }
 
 #[cfg(test)]
@@ -500,25 +561,74 @@ mod tests {
             ("prefix é: <http://e/>", "é", "é:"),
             ("@prefix 𝐀: <http://e/>", "𝐀", "𝐀:"),
         ] {
-            let range =
-                prefix_place(&syntax::Text::new(text), name).unwrap_or_else(|| panic!("{text}"));
+            let range = prefix_in(
+                &syntax::Text::new(text),
+                std::slice::from_ref(&(0..text.len())),
+                name,
+            )
+            .unwrap_or_else(|| panic!("{text}"));
             assert_eq!(&text[range], expected, "{text}");
         }
     }
 
     #[test]
-    fn prefix_is_found_before_a_search_limit_inside_a_character() {
-        let mut text = "@prefix zz: <http://e/> .\n#".to_owned();
-        text.push_str(&"x".repeat(PREFIX_SEARCH_LIMIT - 1 - text.len()));
-        text.push('é');
-        text.push('\n');
-        assert!(!text.is_char_boundary(PREFIX_SEARCH_LIMIT));
-        let got = marked(&text, |locator, doc| locator.prefix(doc, "zz"));
+    fn a_prefix_declared_after_a_long_comment_is_found_in_its_declaration() {
+        let mut text = "# @prefix zz: <http://old/> . ".to_owned();
+        text.push_str(&"é".repeat(1 << 20));
+        text.push_str("\n@prefix zz: <http://e/> .\nzz:a zz:p 1 .\n");
+        let got = marked(&text, |locator, doc| {
+            let location = locator.prefix(doc, "zz");
+            assert_eq!(
+                location.range.as_ref().map(|r| r.start),
+                text.find("zz: <http://e/>")
+            );
+            location
+        });
         assert_eq!(got.as_deref(), Some("zz:"));
     }
 
     #[test]
+    fn the_start_of_a_literal_is_found_inside_its_quotes() {
+        let text = "@prefix : <http://e/> .\n:a :p \"say hello\" .\n";
+        let (writer, doc) = loaded(text);
+        let sources = writer.sources();
+        let source = sources.get(doc).unwrap_or_else(|| panic!("source"));
+        let found = find(
+            source,
+            std::slice::from_ref(&(0..text.len())),
+            &Needles::Literal(vec!["hello".to_owned()]),
+        );
+        let at = text.find("hello").unwrap_or_default();
+        assert_eq!(found, Some(at..at + "hello".len()));
+    }
+
+    #[test]
+    fn a_sparql_prefix_in_any_case_is_found() {
+        let text = "Prefix zz: <http://e/>\nzz:a zz:p 1 .\n";
+        assert_eq!(
+            marked(text, |locator, doc| locator.prefix(doc, "zz")).as_deref(),
+            Some("zz:")
+        );
+    }
+
+    #[test]
     fn token_search_respects_characters_and_name_boundaries() {
+        assert_eq!(
+            {
+                let text = "@prefix : <http://e/> .\n# :A\n:B :p \":A\" , :A .\n";
+                let (writer, doc) = loaded(text);
+                let sources = writer.sources();
+                let source = sources.get(doc).unwrap_or_else(|| panic!("source"));
+                find(
+                    source,
+                    std::slice::from_ref(&(0..text.len())),
+                    &Needles::Names(vec![":A".to_owned()]),
+                )
+                .map(|r| r.start)
+            },
+            Some("@prefix : <http://e/> .\n# :A\n:B :p \":A\" , ".len()),
+            "a name in a comment or a literal is passed over"
+        );
         for (line, needle) in [
             ("é:AB é:A", "é:A"),
             (":Aé :A", ":A"),
@@ -529,13 +639,17 @@ mod tests {
             ("PizzaBase Pizza", "Pizza"),
             ("𝐀:AB 𝐀:A", "𝐀:A"),
         ] {
-            let text = format!("# {line}\n");
+            let text = format!("{line}\n");
             let (writer, doc) = loaded(&text);
             let sources = writer.sources();
             let source = sources.get(doc).unwrap_or_else(|| panic!("source"));
-            let range = 2..2 + line.len();
-            let found = find(source, std::slice::from_ref(&range), &[needle.to_owned()]);
-            let last = 2 + line.rfind(needle).unwrap_or_default();
+            let range = 0..line.len();
+            let found = find(
+                source,
+                std::slice::from_ref(&range),
+                &Needles::Names(vec![needle.to_owned()]),
+            );
+            let last = line.rfind(needle).unwrap_or_default();
             assert_eq!(found, Some(last..last + needle.len()), "{line:?}");
         }
     }

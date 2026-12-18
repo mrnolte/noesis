@@ -384,6 +384,53 @@ pub(crate) fn prefixes_excluding(tree: &SyntaxTree, excluded: &[usize]) -> Vec<(
     eval.out.prefixes
 }
 
+/// The prefix bindings and the base each statement of `wanted` (block indices, ascending) resolves its IRIs with,
+/// sorted, the base only for a relative IRI: what it means beyond its text. `None` for a statement that does not
+/// evaluate, also one with a syntax error. Reads the directives before the last of them and those statements alone.
+pub(crate) fn statement_bindings(
+    tree: &SyntaxTree,
+    wanted: &[usize],
+) -> Vec<crate::duplicates::Bindings> {
+    let blocks = tree.blocks();
+    let mut eval = Evaluator::new(tree.text());
+    let mut nodes = BlockNodes::new(tree);
+    let mut out = Vec::with_capacity(wanted.len());
+    let mut next = wanted.iter().peekable();
+    for (index, block) in blocks.iter().enumerate() {
+        let Some(&&want) = next.peek() else {
+            break;
+        };
+        let asked = want == index;
+        if asked {
+            next.next();
+        }
+        if block.kind != BlockKind::Directive && !asked {
+            continue;
+        }
+        let Some(node) = nodes.node(block) else {
+            if asked {
+                out.push(None);
+            }
+            continue;
+        };
+        if asked && node.has_error() {
+            out.push(None);
+            continue;
+        }
+        let problems = eval.out.problems.len();
+        eval.evaluate(index, node);
+        if asked {
+            out.push((eval.out.problems.len() == problems).then(|| eval.bindings_used()));
+        }
+    }
+    debug_assert_eq!(
+        out.len(),
+        wanted.len(),
+        "blocks wanted not ascending or past the end"
+    );
+    out
+}
+
 /// What [`evaluate_excluding_visiting`] calls after each block with a node: its index, the block, its node, the
 /// evaluation of its part so far and where the triples of the block start in it; what it returns is kept with the
 /// index of the block.
@@ -1248,6 +1295,36 @@ mod tests {
     }
 
     /// Equal statements state what each states alone, as in RDF: the later one's blank nodes are numbered.
+    #[test]
+    fn statement_bindings_follow_each_statement_asked_for() {
+        let text = "@prefix x: <http://a/> .\nx:a x:p 1 .\n@base <http://b/> .\n<c> x:p y:q .\n@prefix x: <http://c/> .\nx:a x:p ( .\n<http://d> <http://p> \"x:q\" .\n";
+        let tree =
+            crate::tree::parse(SyntaxLanguage::Turtle, text).unwrap_or_else(|e| panic!("{e}"));
+        let pairs = |list: &[(&str, &str)]| {
+            Some(
+                list.iter()
+                    .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            statement_bindings(&tree, &[1, 3, 5, 6]),
+            vec![
+                pairs(&[("x", "http://a/")]),
+                // `y:` is bound nowhere: the statement does not evaluate.
+                None,
+                // A syntax error.
+                None,
+                // Absolute IRIs and a prefix spelled in a literal use no binding.
+                pairs(&[]),
+            ]
+        );
+        assert_eq!(
+            statement_bindings(&tree, &[]),
+            Vec::<crate::duplicates::Bindings>::new()
+        );
+    }
+
     #[test]
     fn equal_statements_name_their_blank_nodes_apart() {
         let alone = generated(STATEMENT);

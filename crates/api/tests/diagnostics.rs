@@ -2135,7 +2135,6 @@ fn repeated_nodes(text: &str, expected: usize) -> Diagnostic {
 }
 
 #[test]
-#[should_panic(expected = "detail merges the two anonymous individuals")]
 fn duplicate_detail_distinguishes_fresh_blank_nodes() {
     let d = repeated_nodes(
         &format!("{ONTOLOGY}\n:i :p [ a :A ] .\n:i :p [ a :A ] .\n"),
@@ -2146,6 +2145,7 @@ fn duplicate_detail_distinguishes_fresh_blank_nodes() {
         !detail.contains("one anonymous individual, not two"),
         "detail merges the two anonymous individuals: {detail}"
     );
+    assert!(detail.contains("fresh one in each"), "{detail}");
 }
 
 #[test]
@@ -2157,7 +2157,6 @@ fn repeated_blank_node_label_still_identifies_one_individual() {
 }
 
 #[test]
-#[should_panic(expected = "prefix diagnostic points into the comment")]
 fn prefix_location_skips_commented_declarations() {
     let f = fixture();
     let text = format!("# 😀 @prefix prov: <http://old.example/> .\r\n{ONTOLOGY}");
@@ -2211,7 +2210,6 @@ fn repeated_catalog_entries_on_one_line_have_distinct_ids() {
 }
 
 #[test]
-#[should_panic(expected = "rule help merges fresh blank nodes")]
 fn duplicate_rule_help_allows_distinct_blank_nodes() {
     let f = fixture();
     let (core, _) = open(&f.project);
@@ -2228,6 +2226,7 @@ fn duplicate_rule_help_allows_distinct_blank_nodes() {
         "rule help merges fresh blank nodes: {}",
         rule.description
     );
+    assert!(rule.description.contains("fresh one in each"));
 }
 
 #[test]
@@ -2627,7 +2626,6 @@ fn suppress_here_keeps_other_undeclared_names_in_the_same_axiom() {
 }
 
 #[test]
-#[should_panic(expected = "residual points to the literal")]
 fn residual_object_location_skips_a_literal_in_the_same_statement() {
     let f = fixture();
     let text =

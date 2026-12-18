@@ -53,6 +53,12 @@ impl ProjectState {
             }
             out.push(self.diagnostic(problem, snapshot, sources));
         }
+        let duplicates_wanted = crate::diagnostic::settings::effective(
+            &settings,
+            rules::SYNTAX_DUPLICATE_STATEMENT,
+            Severity::Warning,
+        )
+        .is_some();
         for info in &self.documents {
             if let Some(source) = sources.get(info.id) {
                 // The document's path when it is the same file: shared with the other places in it.
@@ -64,8 +70,11 @@ impl ProjectState {
                 for broken in source.broken() {
                     out.push(parse_error(info, &file, source, broken));
                 }
-                for duplicate in source.duplicate_statements() {
-                    out.push(duplicate_statement(info, &file, source, duplicate));
+                // Looked for only while the rule is on: the search evaluates the statements of equal text again.
+                if duplicates_wanted {
+                    for duplicate in source.duplicate_statements() {
+                        out.push(duplicate_statement(info, &file, source, duplicate));
+                    }
                 }
             }
         }
@@ -695,7 +704,8 @@ fn duplicate_statement(
             text.line_number(duplicate.first.start)
         )),
         RichText::new().text(
-            "Both read as the same triples; a blank node in them is one anonymous individual, not two.",
+            "Both read as the same triples, except that a blank node without a label is a fresh one in each: the \
+             second may make another anonymous individual.",
         ),
     );
     // Block ids survive moving an unchanged block, unlike line and column.
