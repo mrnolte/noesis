@@ -196,11 +196,11 @@ impl Mapping {
             .map(|t| (t.text.clone(), t.language))
     }
 
-    /// The colors and folds of the UTF-16 range `from..to` of the pending `doc`, from the blocks around it parsed alone,
-    /// with its text; `None` once it is mapped or gone. Runs on the caller's thread, not under the lock of the mapping,
-    /// and never long: if more than [`SCAN_INLINE`] bytes before the range are not scanned for block starts yet, it
-    /// answers without colors and gives the [`Scan`] to run as a task, once per text (`None` if one was given); a
-    /// request while the scan runs gets no colors either.
+    /// The colors and folds of the editor range `from..to` of the pending `doc`, from the blocks around it parsed
+    /// alone, with its text; `None` once it is mapped or gone. Runs on the caller's thread, not under the lock of the
+    /// mapping, and never long: if more than [`SCAN_INLINE`] bytes before the range are not scanned for block starts
+    /// yet, it answers without colors and gives the [`Scan`] to run as a task, once per text (`None` if one was given);
+    /// a request while the scan runs gets no colors either.
     pub(crate) fn provisional(
         &self,
         doc: DocId,
@@ -216,7 +216,7 @@ impl Mapping {
                 state.generations.get(&doc).copied().unwrap_or_default(),
             )
         };
-        let range = crate::source::byte_range(&text, from, to);
+        let range = text.editor_range(from, to);
         let stop = || self.scan_stopped(doc, generation);
         let mut starts = match boundaries.try_lock() {
             Ok(starts) => starts,
@@ -572,6 +572,74 @@ mod tests {
 
     fn text(s: &str) -> (Text, SyntaxLanguage) {
         (Text::new(s), SyntaxLanguage::Turtle)
+    }
+
+    #[test]
+    #[should_panic(expected = "a prior request must start the deferred mapping")]
+    fn raising_a_source_between_registration_and_deferral_starts_it() {
+        let mapping = Arc::new(Mapping::default());
+        let started = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&started);
+        mapping.set_start(Box::new(move |_| {
+            flag.store(true, Ordering::SeqCst);
+            None
+        }));
+        let (parsed, source) = syntax::read_functional_pending("Ontology(<urn:test>)");
+        let components = parsed.components.clone();
+        let mut writer = commands::Writer::new();
+        let doc = writer.add_document_pending(
+            "a.ofn".into(),
+            model::Editable::default(),
+            parsed,
+            &source,
+        );
+        let version = writer.snapshot().document(doc).cloned().unwrap();
+        let generation = mapping.register(doc, (source.text().clone(), source.language()));
+        mapping.raise(&BTreeSet::from([doc]));
+        mapping.defer(MapSource {
+            title: "Map a.ofn".into(),
+            doc,
+            source,
+            components,
+            version,
+            mapping: Arc::downgrade(&mapping),
+            generation,
+            deliver: Box::new(|_, _, _, _| true),
+        });
+        assert!(
+            started.load(Ordering::SeqCst),
+            "a prior request must start the deferred mapping"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "removed documents must stay absent")]
+    fn late_registration_cannot_restore_a_forgotten_source() {
+        let mapping = Mapping::default();
+        let doc = DocId::from_raw(1);
+        mapping.forget(&BTreeSet::from([doc]));
+        mapping.register(doc, text("late"));
+        assert!(
+            !mapping.any_pending([doc]) && mapping.pending_text(doc).is_none(),
+            "removed documents must stay absent"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "waiting must report an already failed mapping")]
+    fn waiting_for_all_sources_reports_an_earlier_failure() {
+        let mapping = Mapping::default();
+        let doc = DocId::from_raw(1);
+        let generation = mapping.register(doc, text("source"));
+        mapping.failed(doc, generation, "failed".into());
+        assert!(matches!(
+            mapping.wait(&BTreeSet::from([doc])),
+            Err(ApiError::SourceMapping { .. })
+        ));
+        assert!(
+            matches!(mapping.wait_all(), Err(ApiError::SourceMapping { .. })),
+            "waiting must report an already failed mapping"
+        );
     }
 
     #[test]

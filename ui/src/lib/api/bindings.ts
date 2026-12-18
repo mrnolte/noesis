@@ -13,7 +13,7 @@ export const commands = {
 	startup: () => __TAURI_INVOKE<StartupInfo>("startup"),
 	/**
 	 *  The page of this window is ready to draw: it shows, the start window closes, and a project window
-	 *  hides the welcome window.
+	 *  hides the welcome window. A tool window whose opening was given up meanwhile stays hidden until it is closed.
 	 */
 	ready: () => __TAURI_INVOKE<void>("ready"),
 	/**  What the start window shows now (it may have missed events before its page was up). */
@@ -95,7 +95,8 @@ export const commands = {
 	/**
 	 *  Opens tool window `id` of this project window in a window of its own, or brings that window to the front; `at`
 	 *  places it on the screen (logical px; dragged out of the project window), else it opens where it was
-	 *  last time. Async: a window made in a synchronous command blocks under Windows.
+	 *  last time. Answers once its page shows the tool, or with an error and no window left; also without an error if this
+	 *  project window closed it meanwhile. Async: a window made in a synchronous command blocks under Windows.
 	 */
 	openToolWindow: (id: string, title: string, slot: string, at: {
 	/**  From the left. */
@@ -116,6 +117,8 @@ export const commands = {
 	slot: string,
 	/**  The label of the project window. */
 	owner: string,
+	/**  What the active tab of the project window shows; later changes come as [`ActiveTargetEvent`]. */
+	active: ToolTarget | null,
 } | null>("tool_startup"),
 	/**  A click in this tool window: its project window opens `target` and comes to the front. */
 	openFromTool: (target: ToolTarget) => typedError<null, ErrorDto>(__TAURI_INVOKE("open_from_tool", { target })),
@@ -123,7 +126,10 @@ export const commands = {
 	selectFromTool: (target: ToolTarget) => typedError<null, ErrorDto>(__TAURI_INVOKE("select_from_tool", { target })),
 	/**  The ⋮ menu of this tool window: the change goes to the layout of its project window. */
 	changeTool: (change: ToolChange) => typedError<null, ErrorDto>(__TAURI_INVOKE("change_tool", { change })),
-	/**  The active tab of this project window shows `target`: its tool windows in own windows mark it. */
+	/**
+	 *  The active tab of this project window shows `target`: its tool windows in own windows mark it, also those that
+	 *  start later.
+	 */
 	setActiveTarget: (target: 
 /**  An entity tab. */
 { type: "Entity"; 
@@ -155,6 +161,8 @@ path: string } | null) => typedError<null, ErrorDto>(__TAURI_INVOKE("set_active_
 	editorStartup: () => __TAURI_INVOKE<{
 	/**  The label of the project window. */
 	owner: string,
+	/**  A live transfer must be claimed and answered before the window can be shown. */
+	drop_id: number | null,
 	/**  The tabs, the first one active. */
 	tabs: TabTransfer[],
 	/**  What it showed last time: groups and tabs. */
@@ -275,6 +283,11 @@ doc: DocIdDto | null } | null, ErrorDto>(__TAURI_INVOKE("problem_group_of", { pa
 	requestClose: () => typedError<boolean, ErrorDto>(__TAURI_INVOKE("request_close")),
 	/**  This window answers the question `attempt` about closing. */
 	answerClose: (attempt: number, answer: CloseAnswer) => __TAURI_INVOKE<void>("answer_close", { attempt, answer }),
+	/**
+	 *  This window settled its input for the attempt `attempt`; `files` are the files it holds unsaved now, also typed
+	 *  input the core did not take. Each entry in `versions` identifies the edits held at the corresponding path.
+	 */
+	answerSettle: (attempt: number, files: string[], versions: number[][]) => __TAURI_INVOKE<void>("answer_settle", { attempt, files, versions }),
 	/**  Applies a transaction. */
 	execute: (tx: TransactionDto) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("execute", { tx })),
 	/**
@@ -380,8 +393,10 @@ id: AxiomIdDto } |
 name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("move_in_text", { doc, item, before, expected })),
 	/**  The value types for annotations in document `doc`. */
 	valueTypes: (doc: DocIdDto) => typedError<ValueTypes, ErrorDto>(__TAURI_INVOKE("value_types", { doc })),
-	/**  The source text of document `doc`. */
-	viewSource: (doc: DocIdDto) => typedError<SourceView, ErrorDto>(__TAURI_INVOKE("view_source", { doc })),
+	/**  The source text of document `doc` for a source editor of this window: `editor` again, or a new one. */
+	openSource: (doc: DocIdDto, editor: number | null) => typedError<OpenedSource, ErrorDto>(__TAURI_INVOKE("open_source", { doc, editor })),
+	/**  The source editor `editor` is gone; its input is no longer taken. */
+	closeSource: (editor: EditorId) => typedError<null, ErrorDto>(__TAURI_INVOKE("close_source", { editor })),
 	/**  Highlighting, folding and broken regions of a part of a source text. */
 	sourceDecorations: (doc: DocIdDto, from: number, to: number) => typedError<SourceDecorations, ErrorDto>(__TAURI_INVOKE("source_decorations", { doc, from, to })),
 	/**  Input in the source view. */
@@ -546,6 +561,7 @@ export const events = {
 	closeRequestedEvent: makeEvent<CloseRequestedEvent>("close-requested-event"),
 	coreEvent: makeEvent<CoreEvent>("core-event"),
 	recentChangedEvent: makeEvent<RecentChangedEvent>("recent-changed-event"),
+	settleRequestedEvent: makeEvent<SettleRequestedEvent>("settle-requested-event"),
 	splashEvent: makeEvent<SplashEvent>("splash-event"),
 	tabDragEvent: makeEvent<TabDragEvent>("tab-drag-event"),
 	tabDropEvent: makeEvent<TabDropEvent>("tab-drop-event"),
@@ -693,9 +709,9 @@ export type BoxPart = {
 
 /**  A region that does not read, underlined in the source view. */
 export type BrokenDto = {
-	/**  The range of the first error in it, in UTF-16 units. */
+	/**  The range of the first error in it, in editor positions. */
 	range: RangeDto,
-	/**  The whole region, in UTF-16 units. */
+	/**  The whole region, in editor positions. */
 	region: RangeDto,
 	/**  The line of the first error, from 1. */
 	line: number,
@@ -1048,6 +1064,19 @@ export type DocumentView = {
 	annotations: ReferenceAnnotation[],
 };
 
+/**
+ *  Typed input the core did not place in its text: it stays with the editor until applied again, copied or
+ *  discarded, and never goes out by itself.
+ */
+export type DraftDto = {
+	/**  Where it would go, in editor positions. */
+	at: number,
+	/**  What was typed. */
+	text: string,
+	/**  What it deleted. */
+	deleted: string,
+};
+
 /**  A tab dragged over a window from another one: what it is and where the pointer is on the screen (logical px). */
 export type DragOver = {
 	/**  The title of the tab, for the picture at the pointer. */
@@ -1058,10 +1087,15 @@ export type DragOver = {
 	at: ScreenPoint,
 };
 
+/**  A source editor, for its session: its input has a base of its own. */
+export type EditorId = number;
+
 /**  How an editor window starts: its project window and the tabs to open, or what it showed last time. */
 export type EditorStartup = {
 	/**  The label of the project window. */
 	owner: string,
+	/**  A live transfer must be claimed and answered before the window can be shown. */
+	drop_id: number | null,
 	/**  The tabs, the first one active. */
 	tabs: TabTransfer[],
 	/**  What it showed last time: groups and tabs. */
@@ -1695,9 +1729,9 @@ export type HeaderField =
 
 /**  One highlighted range. */
 export type HighlightDto = {
-	/**  From, in UTF-16 units. */
+	/**  From, in editor positions. */
 	from: number,
-	/**  To, in UTF-16 units. */
+	/**  To, in editor positions. */
 	to: number,
 	/**  The capture name of the highlighting query, e.g. `keyword` or `string.special.url`. */
 	capture: string,
@@ -1824,13 +1858,13 @@ export type IndirectImport = {
 	info: ImportInfo,
 };
 
-/**  Input in the source view: debounced by the editor, numbered, based on a revision of the text. */
+/**  Input in the source view: debounced by the editor, numbered, based on a version of the text. */
 export type InputDto = {
-	/**  The document. */
-	doc: DocIdDto,
-	/**  The number of the input; the answer and the event name it. */
+	/**  The editor; its document is the one it was opened on. */
+	editor: EditorId,
+	/**  The number of the input in the editor; the answer and the event name it. */
 	seq: number,
-	/**  The revision of the text the edits refer to: the last text the core sent the editor. */
+	/**  The version of the text the edits refer to: the last text the core sent the editor. */
 	base: RevisionDto,
 	/**  The edits, sorted and not overlapping, in the text of `base`. */
 	edits: TextEditDto[],
@@ -1845,22 +1879,40 @@ export type InputKind =
 /**  A text. */
 "Text";
 
+/**  An input of a source editor: the editor and the number it gave the input. */
+export type InputRef = {
+	/**  The editor. */
+	editor: EditorId,
+	/**  The number of the input in that editor. */
+	seq: number,
+};
+
 /**  The answer to an input. */
 export type InputResult = {
 	/**  Response-only diagnostics for input the writer rejected. */
 	diagnostics: Diagnostic[],
 	/**  The number of the input. */
 	seq: number,
-	/**  The revision of the text after it; the base of the next input. Input not taken leaves the base as it was. */
-	revision: RevisionDto,
-	/**  Whether the input was taken. */
+	/**  The version of the text after it; the base of the next input. Input not taken leaves the base as it was. */
+	version: RevisionDto,
+	/**  Whether the input was taken, all of it or all but its drafts. */
 	applied: boolean,
 	/**
-	 *  The text of the core when the editor must take it: editor and core no longer mean the same text (an older
-	 *  base, edits that do not fit or cannot be moved, RDF/XML). Input refused for what it says comes without: the
+	 *  The text of the core when the editor must take it: editor and core no longer mean the same text (drafts, an
+	 *  older base, edits that do not fit, a read-only document). Input refused for what it says comes without: the
 	 *  editor keeps its text.
 	 */
 	resync: string | null,
+	/**
+	 *  What was typed that the core did not place in its text, as drafts at their place in `resync`'s text, in
+	 *  order; `None` with a resync if nothing could be placed: the editor keeps its whole text as a draft.
+	 */
+	drafts: DraftDto[] | null,
+	/**
+	 *  Where input taken joined a carriage return and a line feed into one `\r\n`: editor positions of the editor's
+	 *  text after the input, ascending, at each of which the editor has one line break the core has not.
+	 */
+	joined: number[],
 	/**  Why the input was not taken. */
 	message: string | null,
 };
@@ -2124,7 +2176,7 @@ export type ModelChanged = {
 	 *  are never used again.
 	 */
 	documents_removed: DocIdDto[],
-	/**  Documents whose files were renamed: new path, same content. */
+	/**  Documents with the same content whose files were renamed or whose lock changed. */
 	documents_moved: DocIdDto[],
 	/**  Documents whose undo steps went because their files changed on disk: the UI shows it. */
 	undo_forgotten: DocIdDto[],
@@ -2135,8 +2187,8 @@ export type ModelChanged = {
 	 *  ontology): the UI loads its views anew instead of patching them. The core decides.
 	 */
 	rerender: boolean,
-	/**  The number of the source input that made the change, if any. */
-	input: number | null,
+	/**  The source input that made the change, if any. */
+	input: InputRef | null,
 };
 
 /**  What moving axioms would do. */
@@ -2439,6 +2491,14 @@ export type OntologyView = {
 	cached_ms: number | null,
 };
 
+/**  The source text of a document for an editor, which bases its input on it. */
+export type OpenedSource = {
+	/**  The editor. */
+	editor: EditorId,
+	/**  The text. */
+	view: SourceView,
+};
+
 /**  Where a document comes from. */
 export type Origin = 
 /**  A file of the project. */
@@ -2584,7 +2644,7 @@ path: string;
 /**  The document, if the file is a loaded one. */
 doc: DocIdDto | null };
 
-/**  A range of a source text with problems, in UTF-16 units. */
+/**  A range of a source text with problems, in editor positions. */
 export type ProblemMark = {
 	/**  From. */
 	from: number,
@@ -2757,7 +2817,10 @@ export type Range<T> = {
 	end: T,
 };
 
-/**  A range of UTF-16 code units (JavaScript string positions). */
+/**
+ *  A range of UTF-16 code units (JavaScript string positions); in a source text editor positions, which count each
+ *  line break as one unit.
+ */
 export type RangeDto = {
 	/**  The first unit. */
 	from: number,
@@ -3116,6 +3179,15 @@ export type SettingsChanged = {
 	keys: string[],
 };
 
+/**
+ *  To a window: settle the input of the attempt `attempt` (what was typed just before goes to the core, or stays as
+ *  input not taken) and answer with `answer_settle`.
+ */
+export type SettleRequestedEvent = {
+	/**  The attempt, which the answer names. */
+	attempt: number,
+};
+
 /**  How severe a problem is. */
 export type Severity = 
 /**  Wrong; `noesis check` fails. */
@@ -3172,8 +3244,8 @@ export type SkippedEntry = {
 
 /**  Highlighting, folding and broken regions of a part of a source text. */
 export type SourceDecorations = {
-	/**  The revision of the text they belong to. */
-	revision: RevisionDto,
+	/**  The version of the text they belong to ([`SourceView::version`]). */
+	version: RevisionDto,
 	/**  The document. */
 	doc: DocIdDto,
 	/**  Highlighted ranges overlapping the part, in text order; later ones are more specific. */
@@ -3193,8 +3265,8 @@ export type SourceDecorations = {
 
 /**  The source text of a document. */
 export type SourceView = {
-	/**  The revision of the text; input names it as its base. */
-	revision: RevisionDto,
+	/**  The version of the text: it changes when the text of this document changes, not when another one does. */
+	version: RevisionDto,
 	/**
 	 *  Whether source mapping is pending. The original text can already be shown, but source order,
 	 *  stale marks and source lines are missing until a `ModelChanged` names its mapped text.
@@ -3529,7 +3601,7 @@ items: TextBlock[][] } |
 /**  Its blocks. */
 blocks: TextBlock[] };
 
-/**  One edit of the editor text, in UTF-16 units of the text before the edits. */
+/**  One edit of the editor text, in editor positions of the text before the edits. */
 export type TextEditDto = {
 	/**  From. */
 	from: number,
@@ -3695,6 +3767,8 @@ export type ToolStartup = {
 	slot: string,
 	/**  The label of the project window. */
 	owner: string,
+	/**  What the active tab of the project window shows; later changes come as [`ActiveTargetEvent`]. */
+	active: ToolTarget | null,
 };
 
 /**  What a click in a tool window opens in its project window, and what the active tab of the project window shows. */

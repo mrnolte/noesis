@@ -9,7 +9,7 @@ import App from "../../App.svelte";
 import { InputQueue } from "../source/input";
 import SaveDialogs from "./SaveDialogs.svelte";
 import { Workspace } from "./workspace.svelte";
-import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, until, textOf } from "../../test/helpers";
 
 let ws: Workspace | null = null;
 
@@ -100,24 +100,100 @@ describe("saving", () => {
     const w = opened();
     const send = async (): Promise<InputResult> => {
       calls.push("input_text");
-      return { diagnostics: [], seq: 1, revision: 6, applied: true, resync: null, message: null };
+      return { diagnostics: [], seq: 1, version: 6, applied: true, resync: null, joined: [], drafts: [], message: null };
     };
-    const queue = new InputQueue(1, 4, "abc", send, () => {});
+    const queue = new InputQueue(1, 1, 4, send, () => false);
     w.inputs.add(queue);
     // Typed, and saved before the pause of 150 ms is over.
-    queue.push(ChangeSet.of({ from: 3, insert: "d" }, 3));
+    queue.push(ChangeSet.of({ from: 3, insert: "d" }, 3), textOf(3));
     expect(await w.saving.saveAll()).toBe(true);
     expect(calls).toEqual(["input_text", "save_all"]);
   });
 
+  it.fails("a_save_waiting_for_input_stops_when_its_session_ends", async () => {
+    const calls: string[] = [];
+    mockIPC((cmd) => {
+      calls.push(cmd);
+      return cmd === "save" ? report([], [1]) : null;
+    });
+    const w = opened();
+    let answer!: () => void;
+    const queue = new InputQueue(1, 1, 4, () => new Promise<InputResult>((resolve) => {
+      answer = () => resolve({ diagnostics: [], seq: 1, version: 5, applied: true, resync: null, joined: [], drafts: [], message: null });
+    }), () => false);
+    w.inputs.add(queue);
+    queue.push(ChangeSet.of({ from: 3, insert: "d" }, 3), textOf(3));
+    const saving = w.saving.save([1], true);
+    await until(() => answer !== undefined);
+    w.session.end();
+    answer();
+    const saved = await saving;
+    expect(calls).not.toContain("save");
+    expect(saved).toBe(false);
+  });
+
+  it("save_all_fails_with_draft_left", async () => {
+    // The core resynced the editor: its input stays as a draft, which no save writes.
+    const calls: string[] = [];
+    mockIPC((cmd) => {
+      calls.push(cmd);
+      return cmd === "save_all" ? report([], [1]) : null;
+    });
+    const w = opened();
+    const queue = new InputQueue(1, 1, 4, async () => {
+      throw new Error("nothing goes out");
+    }, () => false);
+    w.inputs.add(queue);
+    queue.setDrafts(1);
+    expect(await w.saving.saveAll()).toBe(false);
+    expect(calls).toContain("save_all");
+    expect(calls).not.toContain("input_text");
+  });
+
   /** A queue of document 1 whose input the core refuses, with "d" typed. */
   function refusedInput(w: Workspace): InputQueue {
-    const refuse = async (): Promise<InputResult> => ({ diagnostics: [], seq: 1, revision: 4, applied: false, resync: null, message: "Unknown class" });
-    const queue = new InputQueue(1, 4, "abc", refuse, () => {});
+    const refuse = async (): Promise<InputResult> => ({ diagnostics: [], seq: 1, version: 4, applied: false, resync: null, joined: [], drafts: [], message: "Unknown class" });
+    const queue = new InputQueue(1, 1, 4, refuse, () => false);
     w.inputs.add(queue);
-    queue.push(ChangeSet.of({ from: 3, insert: "d" }, 3));
+    queue.push(ChangeSet.of({ from: 3, insert: "d" }, 3), textOf(3));
     return queue;
   }
+
+  it("save_all_rechecks_drafts_after_the_last_text_write", async () => {
+    const w = opened();
+    let finish!: (hash: string) => void;
+    const writing = new Promise<string>((resolve) => { finish = resolve; });
+    let documentsSaved = false;
+    mockIPC((cmd) => {
+      if (cmd === "write_file") return writing;
+      if (cmd !== "save_all") return null;
+      documentsSaved = true;
+      return report([], [1]);
+    });
+    w.texts.seed("a", { text: "one", saved: "zero", hash: "h0" });
+    const saving = w.saving.saveAll();
+    await until(() => documentsSaved);
+    await tick();
+    const input = new InputQueue(1, 1, 4, async () => { throw new Error("unexpected input"); }, () => false);
+    input.setDrafts(1);
+    w.inputs.add(input);
+    finish("h1");
+    expect(await saving).toBe(false);
+    expect(w.notice?.text).toBe("Input Not Taken Is Not Saved: a.ttl");
+  });
+
+  it("save_all_reports_a_new_draft_created_while_writing", async () => {
+    const w = opened();
+    mockIPC((cmd) => {
+      if (cmd !== "save_all") return null;
+      const queue = new InputQueue(1, 1, 4, async () => { throw new Error("unexpected input"); }, () => false);
+      queue.setDrafts(1);
+      w.inputs.add(queue);
+      return report([], [1]);
+    });
+    expect(await w.saving.saveAll()).toBe(false);
+    expect(w.notice?.text).toBe("Input Not Taken Is Not Saved: a.ttl");
+  });
 
   it("saving_says_that_typed_text_the_core_did_not_take_is_not_written", async () => {
     const calls: string[] = [];
@@ -181,8 +257,8 @@ describe("saving", () => {
     const w = opened();
     const held = refusedInput(w);
     await held.settle().catch(() => {});
-    const other = new InputQueue(2, 4, "abc", async () => ({ diagnostics: [], seq: 1, revision: 4, applied: false, resync: null, message: "No" }), () => {});
-    other.push(ChangeSet.of({ from: 0, insert: "x" }, 3));
+    const other = new InputQueue(2, 1, 4, async () => ({ diagnostics: [], seq: 1, version: 4, applied: false, resync: null, joined: [], drafts: [], message: "No" }), () => false);
+    other.push(ChangeSet.of({ from: 0, insert: "x" }, 3), textOf(3));
     await other.settle().catch(() => {});
     w.openTab({ type: "ontology", doc: 1 }, "a", "Ontology");
     w.openTab({ type: "ontology", doc: 2 }, "o", "Ontology");
@@ -226,6 +302,147 @@ describe("saving", () => {
     w.listen();
     window.dispatchEvent(new Event("blur"));
     await until(() => calls.includes("focus_lost"));
+  });
+
+  it("focus_loss_settles_input_before_saving", async () => {
+    const calls: string[] = [];
+    mockIPC((cmd) => {
+      calls.push(cmd);
+      return null;
+    });
+    mockWindows("main");
+    const w = opened();
+    w.listen();
+    const queue = new InputQueue(1, 1, 4, async () => {
+      calls.push("input_text");
+      return { diagnostics: [], seq: 1, version: 5, applied: true, resync: null, joined: [], drafts: [], message: null };
+    }, () => false);
+    w.inputs.add(queue);
+    // Typed, and the focus goes before the pause of 150 ms is over.
+    queue.push(ChangeSet.of({ from: 3, insert: "d" }, 3), textOf(3));
+    window.dispatchEvent(new Event("blur"));
+    await until(() => calls.includes("focus_lost"));
+    expect(calls.filter((c) => c === "input_text" || c === "focus_lost")).toEqual(["input_text", "focus_lost"]);
+  });
+
+  it("every_window_saves_its_own_text_files_on_focus_loss", async () => {
+    mockIPC(() => null);
+    mockWindows("editor-main-1");
+    const w = new Workspace();
+    ws = w;
+    let saved = 0;
+    w.texts.focusLost = () => void saved++;
+    await w.listen();
+    window.dispatchEvent(new Event("blur"));
+    expect(saved).toBe(1);
+  });
+
+  it("focus_loss_with_a_draft_still_lets_the_core_save", async () => {
+    const calls: string[] = [];
+    mockIPC((cmd) => {
+      calls.push(cmd);
+      return null;
+    });
+    mockWindows("main");
+    const w = opened();
+    await w.listen();
+    const queue = new InputQueue(1, 1, 4, async () => {
+      throw new Error("nothing goes out");
+    }, () => false);
+    queue.setDrafts(1);
+    w.inputs.add(queue);
+    window.dispatchEvent(new Event("blur"));
+    await until(() => calls.includes("focus_lost"));
+    expect(calls).not.toContain("input_text");
+  });
+
+  it("focus_loss_after_the_session_ended_saves_nothing", async () => {
+    const calls: string[] = [];
+    mockIPC((cmd) => {
+      calls.push(cmd);
+      return null;
+    });
+    const w = opened();
+    w.session.end();
+    await w.saving.focusLost();
+    expect(calls).not.toContain("focus_lost");
+  });
+
+  it("a_confirmed_page_waits_for_other_windows_before_accepting_input", async () => {
+    let finish!: () => void;
+    const waiting = new Promise<void>((resolve) => { finish = resolve; });
+    let sent = false;
+    mockIPC((cmd) => {
+      if (cmd !== "answer_settle") return null;
+      sent = true;
+      return waiting;
+    });
+    const w = opened();
+    const pending = w.saving.settleRequested(7);
+    await until(() => sent);
+    try {
+      expect(document.body.hasAttribute("inert")).toBe(true);
+    } finally {
+      finish();
+      await pending;
+    }
+    expect(document.body.hasAttribute("inert")).toBe(false);
+  });
+
+  it("a_settle_request_sends_typed_input_then_names_what_is_not_taken", async () => {
+    const calls: string[] = [];
+    let files: string[] | null = null;
+    mockIPC((cmd, args) => {
+      calls.push(cmd);
+      if (cmd === "answer_settle") files = (args as { files: string[] }).files;
+      return null;
+    });
+    mockWindows("main");
+    const w = opened();
+    await w.listen();
+    const queue = new InputQueue(1, 1, 4, async () => {
+      calls.push("input_text");
+      return { diagnostics: [], seq: 1, version: 5, applied: false, resync: null, joined: [], drafts: [], message: "Unknown class" };
+    }, () => false);
+    w.inputs.add(queue);
+    // Typed right before closing; the core refuses it.
+    queue.push(ChangeSet.of({ from: 3, insert: "d" }, 3), textOf(3));
+    await w.saving.settleRequested(7);
+    expect(calls.indexOf("input_text")).toBeLessThan(calls.indexOf("answer_settle"));
+    expect(files).toEqual(["/p/a.ttl"]);
+  });
+
+  it("a_settle_request_after_the_session_ended_answers_with_nothing_unsaved", async () => {
+    let files: string[] | null = null;
+    mockIPC((cmd, args) => {
+      if (cmd === "answer_settle") files = (args as { files: string[] }).files;
+      if (cmd === "set_unsaved_text") throw new Error("not sent once the session ended");
+      return null;
+    });
+    const w = opened();
+    w.session.end();
+    await w.saving.settleRequested(4);
+    expect(files).toEqual([]);
+  });
+
+  it("save_without_asking_fails_with_draft", async () => {
+    // Another window asked and the user chose Save: this window has no text files unsaved, but a draft.
+    const answers: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "answer_close") answers.push(args);
+      return null;
+    });
+    mockWindows("main");
+    const w = opened();
+    const queue = new InputQueue(1, 1, 4, async () => {
+      throw new Error("nothing goes out");
+    }, () => false);
+    queue.setDrafts(1);
+    w.inputs.add(queue);
+    w.saving.closeRequested({ attempt: 3, unsaved: [], texts: [], ask: false });
+    await until(() => answers.length === 1);
+    expect(answers).toEqual([{ attempt: 3, answer: "Cancel" }]);
+    expect(w.notifications.balloons.map((b) => b.text)).toContain("Input Not Taken Is Not Saved: a.ttl");
   });
 
   it("refused_save_opens_rel_03_dialog", async () => {

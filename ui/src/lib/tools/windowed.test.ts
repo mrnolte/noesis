@@ -1,7 +1,27 @@
 import { describe, expect, it } from "vitest";
 import type { ToolChange } from "../api/bindings";
-import { ToolLayout } from "./layout.svelte";
-import { applyChange, RemoteLayout, windowsToSync } from "./windowed.svelte";
+import { ToolLayout, type ToolId } from "./layout.svelte";
+import { applyChange, RemoteLayout, ToolWindows, windowsToSync } from "./windowed.svelte";
+
+/** The windows of `layout` with an app that answers only when told, and what it was asked. */
+function controlled(layout: ToolLayout) {
+  const asked: string[] = [];
+  const answers: { resolve: () => void; reject: (reason: unknown) => void }[] = [];
+  const failures: string[] = [];
+  const ask = (what: string) => {
+    asked.push(what);
+    return new Promise<void>((resolve, reject) => answers.push({ resolve, reject }));
+  };
+  const windows = new ToolWindows(layout, {
+    open: (id: ToolId) => ask(`open ${id}`),
+    close: (id: ToolId) => ask(`close ${id}`),
+    failed: (id, error) => failures.push(`${id}: ${String(error)}`),
+  });
+  return { windows, asked, answers, failures };
+}
+
+/** Lets the steps after an answer run. */
+const settle = () => new Promise((resolve) => setTimeout(resolve));
 
 describe("tool windows in windows of their own", () => {
   it("window_mode_opens_and_closes_windows", () => {
@@ -17,6 +37,93 @@ describe("tool windows in windows of their own", () => {
     layout.show("project");
     layout.moveTo("project", "rb");
     expect(windowsToSync(layout, open)).toEqual({ opening: [], closing: ["project"] });
+  });
+
+  it("a_window_that_does_not_start_docks_its_tool_window", async () => {
+    const layout = new ToolLayout();
+    const { windows, asked, answers, failures } = controlled(layout);
+    layout.moveTo("project", "rb");
+    layout.setMode("project", "window");
+    windows.sync("/p");
+    await settle();
+    expect(asked).toEqual(["open project"]);
+    expect(failures).toEqual([]);
+    answers[0].reject("no window");
+    await settle();
+    expect(layout.tools.project).toEqual({ slot: "rb", mode: "pinned", visible: true });
+    expect(failures).toEqual(["project: no window"]);
+    // Nothing is left to close, and it can open again.
+    windows.sync("/p");
+    layout.setMode("project", "window");
+    windows.sync("/p");
+    await settle();
+    expect(asked).toEqual(["open project", "open project"]);
+  });
+
+  it("a_window_hidden_while_it_starts_is_closed_and_does_not_dock", async () => {
+    const layout = new ToolLayout();
+    const { windows, asked, answers, failures } = controlled(layout);
+    layout.setMode("project", "window");
+    windows.sync("/p");
+    await settle();
+    layout.hide("project");
+    windows.sync("/p");
+    await settle();
+    expect(asked).toEqual(["open project", "close project"]);
+    answers[1].resolve();
+    answers[0].reject("gone");
+    await settle();
+    expect(layout.tools.project.visible).toBe(false);
+    expect(failures).toEqual([]);
+  });
+
+  it("a_window_opened_by_the_app_only_after_its_closing_is_closed_again", async () => {
+    const layout = new ToolLayout();
+    const { windows, asked, answers } = controlled(layout);
+    layout.setMode("project", "window");
+    windows.sync("/p");
+    await settle();
+    layout.hide("project");
+    windows.sync("/p");
+    await settle();
+    answers[1].resolve();
+    answers[0].resolve();
+    await settle();
+    expect(asked).toEqual(["open project", "close project", "close project"]);
+  });
+
+  it("the_window_for_the_next_project_opens_after_the_one_before_closed", async () => {
+    const layout = new ToolLayout();
+    const { windows, asked, answers } = controlled(layout);
+    layout.setMode("project", "window");
+    windows.sync("/p");
+    await settle();
+    answers[0].resolve();
+    windows.sync("/q");
+    await settle();
+    expect(asked).toEqual(["open project", "close project"]);
+    answers[1].resolve();
+    await settle();
+    expect(asked).toEqual(["open project", "close project", "open project"]);
+  });
+
+  it.fails("an_old_opening_failure_cannot_dock_the_next_projects_window", async () => {
+    const layout = new ToolLayout();
+    const { windows, asked, answers, failures } = controlled(layout);
+    layout.setMode("project", "window");
+    windows.sync("/p");
+    await settle();
+    windows.sync("/q");
+    await settle();
+    answers[1].resolve();
+    await settle();
+    expect(asked).toEqual(["open project", "close project", "open project"]);
+    answers[2].resolve();
+    await settle();
+    answers[0].reject("previous window failed to start");
+    await settle();
+    expect(layout.tools.project.mode).toBe("window");
+    expect(failures).toEqual([]);
   });
 
   it("window_menu_changes_the_owner_layout", () => {

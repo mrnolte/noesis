@@ -288,6 +288,33 @@ fn read_file_rejects_binary_non_utf8_and_large() {
 }
 
 #[test]
+fn text_files_are_written_and_read_back_byte_for_byte() {
+    let (core, folder) = open(&[("a.ttl", A_TTL)]);
+    for text in [
+        "a\nb",
+        "a\nb\n",
+        "a\r\nb",
+        "a\r\nb\r\n",
+        "a\rb\r",
+        "a\r\nb\nc\rd",
+        "\u{feff}😀\r\n😀\r\n",
+        "",
+    ] {
+        core.write_file("notes.txt", text, None)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            fs::read(folder.path.join("notes.txt")).unwrap_or_else(|e| panic!("{e}")),
+            text.as_bytes(),
+            "{text:?}"
+        );
+        let read = core
+            .read_file("notes.txt")
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(read.text, text, "{text:?}");
+    }
+}
+
+#[test]
 fn write_file_detects_conflict() {
     let (core, folder) = open(&[("a.ttl", A_TTL), ("notes.md", "one")]);
     let read = core.read_file("notes.md").unwrap_or_else(|e| panic!("{e}"));

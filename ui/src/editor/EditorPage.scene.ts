@@ -11,10 +11,15 @@ for (const theme of THEMES) {
     setTheme(theme);
     mockApp(
       theme,
-      (cmd, args) =>
-        cmd === "editor_startup"
-          ? { owner: "main", tabs: [{ target: { type: "Entity", iri: `${MFG}Machine`, name: "Machine", kind: "Class" }, mode: "editor", unsaved: null, view: null }], part: null }
-          : coreMock(cmd, args),
+      (cmd, args) => {
+        if (cmd === "claim_tab_drop") return 10_000;
+        if (cmd === "answer_tab_drop") return true;
+        if (cmd === "editor_startup") return {
+          owner: "main", drop_id: 1, part: null,
+          tabs: [{ target: { type: "Entity", iri: `${MFG}Machine`, name: "Machine", kind: "Class" }, mode: "editor", unsaved: null, view: null }],
+        };
+        return coreMock(cmd, args);
+      },
       "editor-1",
     );
     await mounted(EditorPage, {}, async () => {

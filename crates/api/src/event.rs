@@ -10,6 +10,7 @@ use specta::Type;
 use syntax::Sources;
 
 use crate::dto::{AxiomIdDto, DocIdDto, RevisionDto, TaskEventDto};
+use crate::source::InputRef;
 
 /// An event of the core.
 // One event per change or task step goes through a channel: its size does not matter, a box would only cost.
@@ -167,7 +168,7 @@ pub struct ModelChanged {
     /// Documents removed by closing the project or because their files are gone; their ids
     /// are never used again.
     pub documents_removed: Vec<DocIdDto>,
-    /// Documents whose files were renamed: new path, same content.
+    /// Documents with the same content whose files were renamed or whose lock changed.
     pub documents_moved: Vec<DocIdDto>,
     /// Documents whose undo steps went because their files changed on disk: the UI shows it.
     pub undo_forgotten: Vec<DocIdDto>,
@@ -176,8 +177,8 @@ pub struct ModelChanged {
     /// Whether every row may look different (new prefixes, declarations, imports, documents, a new current
     /// ontology): the UI loads its views anew instead of patching them. The core decides.
     pub rerender: bool,
-    /// The number of the source input that made the change, if any.
-    pub input: Option<u64>,
+    /// The source input that made the change, if any.
+    pub input: Option<InputRef>,
 }
 
 /// The components a change added, removed or replaced; `replaced` includes those whose stale mark came or went,
@@ -208,7 +209,7 @@ impl ModelChanged {
         changed: &ChangeSet,
         (before, before_sources): (&Snapshot, &Sources),
         (after, after_sources): (&Snapshot, &Sources),
-        input: Option<u64>,
+        input: Option<InputRef>,
     ) -> ModelChanged {
         let mut iris = BTreeSet::new();
         let old = changed.removed.iter().chain(&changed.replaced);

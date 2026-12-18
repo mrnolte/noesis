@@ -43,7 +43,7 @@ export function captureClass(capture: string): string | null {
 
 /** Decorations of a part of the text: of `from`..`to`, or of the whole text without them. */
 export interface Part {
-  revision: number;
+  version: number;
   highlights: HighlightDto[];
   folds: RangeDto[];
   broken: BrokenDto[];

@@ -276,7 +276,7 @@ fn attaching_a_source_sends_an_event() {
     let a = core
         .view_source(doc(&info, "a.ttl"))
         .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(Some(a.revision), last);
+    assert_eq!(Some(a.version), last);
 }
 
 #[test]
@@ -561,12 +561,15 @@ fn close_releases_documents() {
     // Fill the caches of the core: entity places, source bases, imports for input; and the undo stack.
     core.view_entity("http://example.org/a#B")
         .unwrap_or_else(|e| panic!("{e}"));
-    let source = core.view_source(a).unwrap_or_else(|e| panic!("{e}"));
+    let opened = core
+        .open_source(a, "main", None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let source = &opened.view;
     let input = core
         .input_text(api::source::InputDto {
-            doc: a.into(),
+            editor: opened.editor,
             seq: 1,
-            base: source.revision,
+            base: source.version,
             edits: vec![api::source::TextEditDto {
                 from: 0,
                 to: 0,
@@ -648,6 +651,39 @@ fn close_during_open_returns_at_once_and_drops_the_project() {
         added.len(),
         1,
         "the cancelled project never reached the writer: {added:?}"
+    );
+}
+
+#[test]
+#[should_panic(expected = "failed opening must end the group as failed")]
+fn opening_a_missing_file_reports_a_failed_task_group() {
+    let folder = common::folder();
+    let core = core();
+    let events = core.subscribe();
+    let missing = folder.path.join("missing.ttl");
+    assert!(matches!(
+        core.open_project(&missing, &options(&folder.path, true)),
+        Err(ApiError::Open(_))
+    ));
+    assert!(core.wait_for_task_events());
+    let mut events = events.try_iter();
+    let group = events
+        .find_map(|event| match event {
+            Event::TaskProgress(TaskEventDto::Queued { status }) if status.parent.is_none() => {
+                Some(status.id)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("missing open group"));
+    let end = events
+        .find_map(|event| match event {
+            Event::TaskProgress(TaskEventDto::Finished { id, end }) if id == group => Some(end),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("missing group completion"));
+    assert!(
+        matches!(end, api::dto::TaskEndDto::Failed { .. }),
+        "failed opening must end the group as failed: {end:?}"
     );
 }
 

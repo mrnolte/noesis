@@ -6,6 +6,7 @@ import { modalOpen } from "../shell/modal";
 import type { Workspace } from "../shell/workspace.svelte";
 import { type Action, type AnyAction, type Platform, defineAction, inThisBuild, keyText, nameOf } from "./action";
 import type { AppContext, Moving, ProjectWindow } from "./context";
+import * as draft from "./draft";
 import * as edit from "./edit";
 import * as file from "./file";
 import * as help from "./help";
@@ -203,6 +204,7 @@ export const ALL_ACTIONS: readonly AnyAction[] = [
     ...layoutActions(tree.NEW_FILE_MENU),
     ...layoutActions(tree.TOOL_MENU),
     ...layoutActions(problem.PROBLEM_MENU),
+    ...layoutActions(draft.DRAFT_MENU),
   ]),
 ] as AnyAction[];
 

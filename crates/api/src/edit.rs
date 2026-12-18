@@ -169,13 +169,24 @@ pub struct FieldError {
     pub part: FieldPart,
 }
 
-/// A range of UTF-16 code units (JavaScript string positions).
+/// A range of UTF-16 code units (JavaScript string positions); in a source text editor positions, which count each
+/// line break as one unit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct RangeDto {
     /// The first unit.
     pub from: usize,
     /// The unit after the last.
     pub to: usize,
+}
+
+impl RangeDto {
+    /// The editor range of byte range `bytes` of source text `text`.
+    pub(crate) fn of(text: &syntax::Text, bytes: &Range<usize>) -> RangeDto {
+        RangeDto {
+            from: text.to_editor(bytes.start),
+            to: text.to_editor(bytes.end),
+        }
+    }
 }
 
 impl FieldError {
@@ -322,6 +333,7 @@ fn read(
     })
 }
 
+/// The UTF-16 range of byte range `range` of a field text, which counts line breaks as JavaScript strings do.
 fn utf16_range(text: &str, range: Range<usize>) -> RangeDto {
     let index = Utf16Index::new(text);
     RangeDto {

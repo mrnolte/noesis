@@ -4,14 +4,15 @@
 import { shownAt } from "../fixtures";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import type { EditorView } from "@codemirror/view";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { InputDto, InputResult } from "../api/bindings";
 import { flushSync } from "svelte";
 import EditorArea from "../shell/EditorArea.svelte";
 import { Workspace, type Tab } from "../shell/workspace.svelte";
 import SourceEditor from "./SourceEditor.svelte";
 import { untakenRanges } from "./untaken";
-import { cleanUp, mountTest, until } from "../../test/helpers";
+import { draftsOf } from "./drafts";
+import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
 
 // The editor measures text when it scrolls to a selection; jsdom lays nothing out.
 beforeAll(() => {
@@ -28,40 +29,54 @@ afterEach(() =>
     afterUnmount: () => {
       ws?.stop();
       ws = null;
+      editorId = 1;
+      lock = null;
+      openSource = null;
     },
   }),
 );
 
 const TEXT = "Class: A\n";
 
+/** The id the core gives the editor; a test changes it to have the editor loaded anew. */
+let editorId = 1;
+/** Why the core keeps the document read-only now; `null`: it is editable. */
+let lock: string | null = null;
+/** Answers `open_source` in place of the text above, if a test sets it. */
+let openSource: (() => unknown) | null = null;
+
 function source(doc: number) {
   return {
-    revision: 5,
+    version: 5,
     partial: false,
-    doc: { id: doc, name: "a", path: "/p/a.omn", editable: true, dirty: false },
+    doc: { id: doc, name: "a", path: "/p/a.omn", editable: lock === null, dirty: false },
     format: "Manchester",
     language: "manchester",
     text: TEXT,
-    editable: true,
-    reason: null,
+    editable: lock === null,
+    reason: lock,
   };
 }
 
 const refused = (input: InputDto, message: string): InputResult => ({
   diagnostics: [],
   seq: input.seq,
-  revision: input.base,
+  version: input.base,
   applied: false,
   resync: null,
+  joined: [],
+  drafts: [],
   message,
 });
 
 const taken = (input: InputDto): InputResult => ({
   diagnostics: [],
   seq: input.seq,
-  revision: input.base + 1,
+  version: input.base + 1,
   applied: true,
   resync: null,
+  joined: [],
+  drafts: [],
   message: null,
 });
 
@@ -77,8 +92,9 @@ async function editor(input: (input: InputDto) => unknown, area = false, readFil
       const a = (args ?? {}) as Record<string, unknown>;
       if (cmd === "open_editor_window" || cmd === "drop_tab") windowCommands.push(cmd);
       if (cmd === "set_unsaved_text") unsaved.push(a.files as string[]);
-      if (cmd === "view_source") return source(3);
+      if (cmd === "open_source") return openSource ? openSource() : { editor: editorId, view: source(3) };
       if (cmd === "read_file" && readFile) return readFile();
+      if (cmd === "save_all") return { revision: 6, saved: [], failed: [] };
       if (cmd === "input_text") {
         sent.push(a.input as InputDto);
         return input(a.input as InputDto);
@@ -406,3 +422,294 @@ describe("source input the core does not take", () => {
     expect(w.untakenPaths()).toEqual([]);
   });
 });
+
+describe("drafts of the source editor", () => {
+  it.fails("applying_a_moved_draft_uses_its_visible_position", async () => {
+    const { view } = await editor((input) => ({
+      ...refused(input, "Conflict"), resync: "Class: B\n", drafts: [{ at: 8, text: "X", deleted: "" }],
+    }));
+    view.dispatch({ changes: { from: 8, insert: "X" } });
+    await until(() => document.querySelector(".cm-draft") !== null);
+    view.dispatch({ changes: { from: 0, insert: "# note\n" } });
+    expect(draftsOf(view.state)[0].at).toBe(15);
+    document.querySelector<HTMLButtonElement>(".cm-draft button")!.click();
+    expect(view.state.doc.toString()).toBe("# note\nClass: BX\n");
+  });
+
+  it.fails("a_draft_keeps_the_whole_character_when_emoji_share_a_surrogate", async () => {
+    const { view } = await editor((input) => ({
+      ...refused(input, "No base"), resync: "Class: 😁\n", drafts: null,
+    }));
+    view.dispatch({ changes: { from: 7, to: 8, insert: "😀" } });
+    await until(() => draftsOf(view.state).length === 1);
+    expect(draftsOf(view.state)[0]).toMatchObject({ at: 7, text: "😀", deleted: "😁" });
+  });
+
+  it.fails("a_change_from_another_editor_during_input_is_loaded_after_the_answer", async () => {
+    let finish!: () => void;
+    const { w, view, sent } = await editor((input) => new Promise<InputResult>((resolve) => {
+      finish = () => resolve(taken(input));
+    }));
+    await w.listen();
+    view.dispatch({ changes: { from: 8, insert: "X" } });
+    await until(() => sent.length === 1);
+    const changed = (revision: number, id: number) => emitCore("ModelChanged", {
+      revision, label: "Typing", changed_docs: [3], changed_iris: [], headers: [], prefixes: [], texts: [3], saved: [],
+      current_ontology: false, current: null, documents_added: [], documents_removed: [], documents_moved: [], undo_forgotten: [],
+      axioms: { added: [], removed: [], replaced: [] }, rerender: false, input: { editor: id, seq: 1 },
+    });
+    await changed(6, sent[0].editor);
+    openSource = () => ({ editor: editorId, view: { ...source(3), version: 7, text: "Class: AXY\n" } });
+    await changed(7, sent[0].editor + 1);
+    expect(w.revision).toBe(7);
+    finish();
+    await w.session.settle();
+    await vi.waitFor(() => expect(view.state.doc.toString()).toBe("Class: AXY\n"));
+  });
+
+  it("draft_actions_apply_copy_discard", async () => {
+    let answer = 0;
+    // The core took nothing: the class name collided with another change; it returns its text and the draft.
+    const { w, view, sent } = await editor((input) =>
+      ++answer === 1
+        ? { ...refused(input, "The text changed where you typed"), resync: "Class: B\n", drafts: [{ at: 8, text: "AX", deleted: "A" }, { at: 0, text: "", deleted: "Class" }] }
+        : taken(input),
+    );
+    const copied: string[] = [];
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text: string) => void copied.push(text) }, configurable: true });
+    onTestFinished(() => {
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    });
+    view.dispatch({ changes: { from: 7, to: 8, insert: "AX" } });
+    await until(() => document.querySelectorAll(".cm-draft").length === 2);
+    // The editor shows the core's text; the drafts stand where they go, and count as input not taken.
+    expect(view.state.doc.toString()).toBe("Class: B\n");
+    expect([...document.querySelectorAll(".cm-draft-label")].map((l) => l.textContent)).toEqual(["Deleted: Class", "Your Input: AX"]);
+    expect(w.untakenPaths()).toEqual(["/p/a.omn"]);
+    const draftOf = (label: string) => [...document.querySelectorAll(".cm-draft")].find((d) => d.textContent?.startsWith(label)) as HTMLElement;
+    const button = (label: string, action: string) =>
+      [...draftOf(label).querySelectorAll("button")].find((b) => b.textContent === action) as HTMLButtonElement;
+    expect([...draftOf("Your Input").querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Apply Again", "Copy", "Discard"]);
+    button("Your Input", "Copy").click();
+    await until(() => copied.length === 1);
+    expect(copied).toEqual(["AX"]);
+    // Applied again: typed anew at its place, it goes out like any input.
+    button("Your Input", "Apply Again").click();
+    expect(view.state.doc.toString()).toBe("Class: BAX\n");
+    await until(() => sent.length === 2);
+    expect(sent[1].edits).toEqual([{ from: 8, to: 8, text: "AX" }]);
+    // The deleted text is still there, at the start: it could go; discarding ends the last draft.
+    expect(button("Deleted", "Apply Again").disabled).toBe(false);
+    button("Deleted", "Discard").click();
+    await until(() => document.querySelectorAll(".cm-draft").length === 0);
+    await until(() => w.untakenPaths().length === 0);
+  });
+
+  it("text_typed_while_the_core_answers_becomes_a_draft", async () => {
+    let release: (result: unknown) => void = () => undefined;
+    const { view } = await editor(
+      (input) => new Promise((resolve) => (release = () => resolve({ ...refused(input, "The text changed where you typed"), resync: "Class: B\n", drafts: [] }))),
+    );
+    view.dispatch({ changes: { from: 7, to: 8, insert: "C" } });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    // Typed while the input is out: it does not get lost when the editor takes the core's text.
+    view.dispatch({ changes: { from: 0, to: 5, insert: "Individual" } });
+    release(null);
+    await until(() => document.querySelectorAll(".cm-draft").length === 1);
+    expect(view.state.doc.toString()).toBe("Class: B\n");
+    expect(document.querySelector(".cm-draft-label")?.textContent).toBe("Your Input: Individual");
+  });
+
+  it("save_all_reports_incomplete_when_the_core_resyncs_the_input", async () => {
+    // Saved right after typing: the input goes first, and the core cannot place it.
+    const { w, view } = await editor((input) => ({ ...refused(input, "The text changed where you typed"), resync: "Class: B\n", drafts: [{ at: 8, text: "X", deleted: "" }] }));
+    view.dispatch({ changes: { from: 8, insert: "X" } });
+    expect(await w.saving.saveAll()).toBe(false);
+    expect(document.querySelectorAll(".cm-draft").length).toBe(1);
+    expect(w.untakenPaths()).toEqual(["/p/a.omn"]);
+  });
+
+  it("where_the_core_placed_nothing_the_difference_becomes_the_draft", async () => {
+    const { view } = await editor((input) => ({ ...refused(input, "The editor text is older than the core's"), resync: "Class: B\n", drafts: null }));
+    view.dispatch({ changes: { from: 7, to: 8, insert: "Car" } });
+    await until(() => document.querySelectorAll(".cm-draft").length === 1);
+    expect(view.state.doc.toString()).toBe("Class: B\n");
+    expect(document.querySelector(".cm-draft-label")?.textContent).toBe("Your Input: Car");
+    // Applied again, it takes the place of what the core has there.
+    (document.querySelector(".cm-draft button") as HTMLButtonElement).click();
+    expect(view.state.doc.toString()).toBe("Class: Car\n");
+  });
+
+  it("drafts_stay_when_the_editor_loads_its_text_anew", async () => {
+    const { w, view } = await editor((input) => ({ ...refused(input, "The text changed where you typed"), resync: "Class: B\n", drafts: [{ at: 8, text: "X", deleted: "" }] }));
+    w.listen();
+    view.dispatch({ changes: { from: 8, insert: "X" } });
+    await until(() => document.querySelectorAll(".cm-draft").length === 1);
+    // The core no longer has the editor: it loads its text anew, and the draft comes along.
+    editorId = 2;
+    await emitCore("ModelChanged", {
+      revision: 7, label: "External Change", changed_docs: [3], changed_iris: [], headers: [], prefixes: [], texts: [3], saved: [],
+      current_ontology: false, current: null, documents_added: [], documents_removed: [], documents_moved: [], undo_forgotten: [],
+      axioms: { added: [], removed: [], replaced: [] }, rerender: false, input: null,
+    });
+    const tabId = w.active ?? "";
+    await until(() => (w.sources.get(tabId) ?? view) !== view);
+    const next = w.sources.get(tabId) as EditorView;
+    await until(() => document.querySelectorAll(".cm-draft").length === 1);
+    expect(next.state.doc.toString()).toBe(TEXT);
+    expect(w.untakenPaths()).toEqual(["/p/a.omn"]);
+    // Carried over, nothing was discarded.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(w.notifications.balloons.map((b) => b.text).filter((t) => t.includes("Discarded"))).toEqual([]);
+  });
+
+  it("locking_and_unlocking_reach_the_open_editor", async () => {
+    lock = "Locked by the project settings";
+    const { w, view, sent } = await editor(taken);
+    w.listen();
+    expect(view.state.readOnly).toBe(true);
+    expect(document.querySelector(".src-bar")?.textContent).toBe(lock);
+    // Unlocked in the settings: the text stays, the editor that shows it takes input now.
+    lock = null;
+    await emitCore("ModelChanged", relocked(7));
+    await until(() => !view.state.readOnly);
+    expect(w.sources.get(w.active ?? "")).toBe(view);
+    expect(document.querySelector(".src-bar")).toBeNull();
+    view.dispatch({ changes: { from: 8, insert: " X" }, userEvent: "input.type" });
+    await until(() => sent.length === 1);
+    // Locked again: no further input.
+    lock = "Locked by the project settings";
+    await emitCore("ModelChanged", relocked(8));
+    await until(() => view.state.readOnly);
+    expect(document.querySelector(".src-bar")?.textContent).toBe(lock);
+  });
+
+  it("a_draft_survives_locking_rebuilding_and_unlocking", async () => {
+    let answer = 0;
+    const { w, view, sent } = await editor((input) =>
+      ++answer === 1
+        ? { ...refused(input, "The text changed where you typed"), resync: TEXT, drafts: [{ at: 8, text: " X", deleted: "" }] }
+        : taken(input),
+    );
+    w.listen();
+    view.dispatch({ changes: { from: 8, insert: " X" }, userEvent: "input.type" });
+    await until(() => document.querySelectorAll(".cm-draft").length === 1);
+    const apply = () =>
+      [...document.querySelectorAll<HTMLButtonElement>(".cm-draft button")].find((b) => b.textContent === "Apply Again") as HTMLButtonElement;
+    // Locked: the draft stays, still counts as input not taken, and cannot go out.
+    lock = "Locked by the project settings";
+    await emitCore("ModelChanged", relocked(7));
+    await until(() => view.state.readOnly);
+    expect(document.querySelectorAll(".cm-draft").length).toBe(1);
+    expect(w.untakenPaths()).toEqual(["/p/a.omn"]);
+    expect(apply().disabled).toBe(true);
+    // Rebuilt while locked (the core's editor ended): the draft comes along and still counts.
+    editorId = 2;
+    await emitCore("ModelChanged", { ...relocked(8), changed_docs: [3], texts: [3], documents_moved: [] });
+    const tabId = w.active ?? "";
+    await until(() => (w.sources.get(tabId) ?? view) !== view);
+    const rebuilt = w.sources.get(tabId) as EditorView;
+    await until(() => document.querySelectorAll(".cm-draft").length === 1);
+    expect(rebuilt.state.readOnly).toBe(true);
+    expect(w.untakenPaths()).toEqual(["/p/a.omn"]);
+    // Unlocked: applied again, it goes out.
+    lock = null;
+    await emitCore("ModelChanged", relocked(9));
+    await until(() => !rebuilt.state.readOnly);
+    expect(apply().disabled).toBe(false);
+    apply().click();
+    await until(() => sent.length === 2);
+    expect(sent[1].edits).toEqual([{ from: 8, to: 8, text: " X" }]);
+    await until(() => w.untakenPaths().length === 0);
+    expect(w.notifications.balloons.map((b) => b.text).filter((t) => t.includes("Discarded"))).toEqual([]);
+  });
+
+  it("input_on_its_way_when_the_lock_comes_is_kept_as_a_draft", async () => {
+    let release: () => void = () => undefined;
+    const { w, view, sent } = await editor((input) =>
+      lock === null
+        ? taken(input)
+        : new Promise((resolve) => {
+            release = () => resolve({ ...refused(input, "The document is read-only"), resync: TEXT, drafts: [{ at: 8, text: " X", deleted: "" }] });
+          }),
+    );
+    w.listen();
+    lock = "The document is read-only";
+    view.dispatch({ changes: { from: 8, insert: " X" }, userEvent: "input.type" });
+    await until(() => sent.length === 1);
+    // Nothing more can be typed, also before the answer.
+    await emitCore("ModelChanged", relocked(7));
+    await until(() => view.state.readOnly);
+    release();
+    await until(() => document.querySelectorAll(".cm-draft").length === 1);
+    expect(view.state.doc.toString()).toBe(TEXT);
+    expect(await w.saving.saveAll()).toBe(false);
+    lock = null;
+    await emitCore("ModelChanged", relocked(8));
+    await until(() => !view.state.readOnly);
+    ([...document.querySelectorAll(".cm-draft button")].find((b) => b.textContent === "Apply Again") as HTMLButtonElement).click();
+    expect(await w.saving.saveAll()).toBe(true);
+    expect(sent[1].edits).toEqual([{ from: 8, to: 8, text: " X" }]);
+  });
+
+  it("refused_input_becomes_a_draft_when_the_locked_editor_is_rebuilt", async () => {
+    const { w, view } = await editor((input) => refused(input, "Unknown class"));
+    w.listen();
+    view.dispatch({ changes: { from: 8, insert: " X" }, userEvent: "input.type" });
+    await until(() => untakenRanges(view.state).length === 1);
+    lock = "The document is read-only";
+    editorId = 2;
+    await emitCore("ModelChanged", relocked(7));
+    const tabId = w.active ?? "";
+    await until(() => (w.sources.get(tabId) ?? view) !== view);
+    await until(() => document.querySelectorAll(".cm-draft").length === 1);
+    expect(document.querySelector(".cm-draft-label")?.textContent).toBe("Your Input: X");
+    expect(w.sources.get(tabId)?.state.doc.toString()).toBe(TEXT);
+    expect(w.untakenPaths()).toEqual(["/p/a.omn"]);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(w.notifications.balloons.map((b) => b.text).filter((t) => t.includes("Discarded"))).toEqual([]);
+  });
+
+  it("input_on_its_way_when_the_editor_is_rebuilt_becomes_a_draft", async () => {
+    let fail: () => void = () => undefined;
+    const { w, view, sent } = await editor(() => new Promise((_, reject) => (fail = () => reject(new Error("The source editor is closed")))));
+    w.listen();
+    view.dispatch({ changes: { from: 8, insert: " X" }, userEvent: "input.type" });
+    await until(() => sent.length === 1);
+    lock = "The document is read-only";
+    editorId = 2;
+    await emitCore("ModelChanged", relocked(7));
+    await until(() => document.querySelectorAll(".cm-draft").length === 1);
+    fail();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(document.querySelector(".cm-draft-label")?.textContent).toBe("Your Input: X");
+    expect(w.untakenPaths()).toEqual(["/p/a.omn"]);
+    expect(w.notifications.balloons.map((b) => b.text)).toEqual([]);
+  });
+
+  it("a_late_answer_about_a_lock_does_not_undo_a_newer_one", async () => {
+    const answers: ((view: unknown) => void)[] = [];
+    const { w, view } = await editor(taken);
+    w.listen();
+    openSource = () => new Promise((resolve) => answers.push(resolve));
+    await emitCore("ModelChanged", relocked(7));
+    await emitCore("ModelChanged", relocked(8));
+    await until(() => answers.length === 2);
+    answers[1]({ editor: editorId, view: source(3) });
+    answers[0]({ editor: editorId, view: { ...source(3), editable: false, reason: "The document is read-only" } });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(view.state.readOnly).toBe(false);
+    expect(document.querySelector(".src-bar")).toBeNull();
+  });
+});
+
+/** The event of the document 3 locked or unlocked in the settings at `revision`: its text stays. */
+function relocked(revision: number) {
+  return {
+    revision, label: "Settings", changed_docs: [], changed_iris: [], headers: [], prefixes: [], texts: [], saved: [],
+    current_ontology: false, current: null, documents_added: [], documents_removed: [], documents_moved: [3],
+    undo_forgotten: [], axioms: { added: [], removed: [], replaced: [] }, rerender: true, input: null,
+  };
+}

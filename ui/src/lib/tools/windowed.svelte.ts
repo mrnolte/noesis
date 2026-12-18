@@ -42,6 +42,81 @@ export function windowsToSync(layout: ToolLayout, open: Set<ToolId>): { opening:
   };
 }
 
+/** How the project window opens, closes and reports the windows of its tool windows. */
+export interface ToolWindowHost {
+  /** Opens the window of `id` or brings it to the front; fails if it does not start. */
+  open(id: ToolId): Promise<unknown>;
+  /** Closes the window of `id`, also one that still starts. */
+  close(id: ToolId): Promise<unknown>;
+  /** The window of `id` did not start: the tool window is docked again. */
+  failed(id: ToolId, error: unknown): void;
+}
+
+/** The windows of the tool windows in mode „Window“: they follow the layout, and the layout follows a window that
+ *  does not start. */
+export class ToolWindows {
+  private readonly layout: ToolLayout;
+  private readonly host: ToolWindowHost;
+  /** The tool windows that have a window or get one. */
+  private readonly open = new Set<ToolId>();
+  /** The last closing of each window: the next one of the same tool window opens after it. */
+  private readonly closing = new Map<ToolId, Promise<void>>();
+  private root: string | null = null;
+
+  constructor(layout: ToolLayout, host: ToolWindowHost) {
+    this.layout = layout;
+    this.host = host;
+  }
+
+  /** Exactly the tool windows in mode „Window“ have one; another project (`root`) starts them anew. */
+  sync(root: string | null) {
+    if (root !== this.root) {
+      for (const id of [...this.open]) this.close(id);
+      this.root = root;
+    }
+    if (root === null) return;
+    const { opening, closing } = windowsToSync(this.layout, this.open);
+    for (const id of closing) this.close(id);
+    for (const id of opening) {
+      this.open.add(id);
+      void this.show(id);
+    }
+  }
+
+  /** Shows the window of `id` in front. */
+  async show(id: ToolId) {
+    await this.closing.get(id);
+    if (!this.open.has(id)) return;
+    try {
+      await this.host.open(id);
+    } catch (error) {
+      // Hidden or docked meanwhile: nothing is missing.
+      if (!this.open.delete(id)) return;
+      applyChange(this.layout, id, { type: "Dock" });
+      this.host.failed(id, error);
+      return;
+    }
+    // The app may have taken the closing before this opening.
+    if (!this.open.has(id)) this.close(id);
+  }
+
+  /** The window of `id` closed by itself (×). */
+  gone(id: string) {
+    if (isTool(id)) this.open.delete(id);
+  }
+
+  private close(id: ToolId) {
+    this.open.delete(id);
+    const closed = (this.closing.get(id) ?? Promise.resolve())
+      .then(() => this.host.close(id))
+      .then(
+        () => {},
+        () => {},
+      );
+    this.closing.set(id, closed);
+  }
+}
+
 /** The layout of a tool window in its own window: its menu shows the state, every change goes to the project
  *  window. Losing the focus changes nothing (the mode is „Window“). */
 export class RemoteLayout extends ToolLayout {

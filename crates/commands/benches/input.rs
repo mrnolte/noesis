@@ -1,11 +1,11 @@
 //! Typing in the source text (300 ms until the editor shows it; planning a block in at most 20 ms): a letter
-//! typed into a word of a statement or frame, planned on the latest snapshot
+//! typed into a word of a statement or frame, at an editor position, planned on the latest snapshot
 //! (`input/plan`, `commands::plan_input_planned`) and planned and applied by the writer with what planning found
 //! out, as the app does it (`input/keystroke`), each on the intact text (undone afterwards, not measured). The
 //! keystrokes go to sixteen places spread over the document.
 //!
 //! Inputs: `pizza.ttl`, `pizza.omn`, `mfg.ttl` and generated Turtle of 1.2 MB (the file of the data view
-//! benchmark). Run with
+//! benchmark), also with CRLF, whose editor positions differ from the text's. Run with
 //! `just bench` or `cargo bench -p commands --bench input`.
 
 use std::time::{Duration, Instant};
@@ -14,7 +14,7 @@ use camino::Utf8PathBuf;
 use commands::{Coalesce, PlannedInput, Writer, plan_input_planned};
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use model::{DocId, Editable};
-use syntax::{BlockKind, SyntaxLanguage, TextEdit};
+use syntax::{BlockKind, SyntaxLanguage};
 use testkit::bench::{file_name, generated_turtle, must, offset_in_word, tune};
 
 /// As in the binaries (`app`, `cli`), which set this allocator.
@@ -24,8 +24,8 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 /// How many places get keystrokes, spread over the blocks of the document.
 const PLACES: usize = 16;
 
-/// Offsets inside words of statements or frames (not prefix lines or the Manchester header, which read the whole
-/// document again).
+/// Editor positions inside words of statements or frames (not prefix lines or the Manchester header, which read the
+/// whole document again).
 fn places(writer: &Writer, doc: DocId) -> Vec<usize> {
     let sources = writer.sources();
     let Some(source) = sources.get(doc) else {
@@ -46,7 +46,7 @@ fn places(writer: &Writer, doc: DocId) -> Vec<usize> {
     for n in 0..PLACES {
         let block = blocks[n * blocks.len() / PLACES];
         if let Some(at) = offset_in_word(&text, block.range.start, block.range.end) {
-            out.push(at);
+            out.push(source.text().to_editor(at));
         }
     }
     assert!(!out.is_empty(), "no place to type");
@@ -55,12 +55,14 @@ fn places(writer: &Writer, doc: DocId) -> Vec<usize> {
 
 fn plan(writer: &Writer, doc: DocId, at: usize) -> PlannedInput {
     let (snapshot, sources) = writer.snapshots().latest_with_sources();
-    let edit = TextEdit {
-        range: at..at,
-        text: "x".to_owned(),
+    let edits = sources
+        .get(doc)
+        .and_then(|source| source.text().editor_edits([(at, at, "x")]));
+    let Some(edits) = edits else {
+        panic!("no place to type at {at}");
     };
     must(
-        plan_input_planned(&snapshot, &sources, doc, vec![edit], &[], "Typing"),
+        plan_input_planned(&snapshot, &sources, doc, edits, &[], "Typing"),
         "plan",
     )
 }
@@ -80,7 +82,9 @@ fn typing(c: &mut Criterion) {
         ));
     }
     if let Some((name, text)) = generated_turtle().into_iter().next() {
+        let crlf = text.replace('\n', "\r\n");
         inputs.push((name.to_owned(), SyntaxLanguage::Turtle, text));
+        inputs.push((format!("{name} CRLF"), SyntaxLanguage::Turtle, crlf));
     }
 
     let mut group = c.benchmark_group("input");

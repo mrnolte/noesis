@@ -897,10 +897,11 @@ fn references_in_literals_resolve() {
 fn input_is_coalesced_per_line() {
     let open = project();
     let main = doc(&open, "main.ttl");
-    let source = open
+    let opened = open
         .core
-        .view_source(main)
+        .open_source(main, "main", None)
         .unwrap_or_else(|e| panic!("{e}"));
+    let source = &opened.view;
     assert!(source.editable && source.language.as_deref() == Some("turtle"));
     let at = source
         .text
@@ -908,7 +909,7 @@ fn input_is_coalesced_per_line() {
         .unwrap_or_else(|| panic!("A"))
         + ":A a owl:Class".len();
     let at = source.text[..at].encode_utf16().count();
-    let mut base = source.revision;
+    let mut base = source.version;
     let mut seq = 0;
     let mut offset = at;
     for typed in [" ;", "\n    rdfs:label \"A\"", "@en"] {
@@ -916,7 +917,7 @@ fn input_is_coalesced_per_line() {
         let result = open
             .core
             .input_text(InputDto {
-                doc: main.into(),
+                editor: opened.editor,
                 seq,
                 base,
                 edits: vec![TextEditDto {
@@ -928,7 +929,7 @@ fn input_is_coalesced_per_line() {
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(result.applied, "{result:?}");
         assert_eq!(result.seq, seq);
-        base = result.revision;
+        base = result.version;
         offset += typed.encode_utf16().count();
     }
     let view = entity(&open, "A");
@@ -938,17 +939,21 @@ fn input_is_coalesced_per_line() {
     assert_eq!(state.undo_len, 2, "{state:?}");
     // The event names the input.
     let events = model_events(&open.events);
-    assert!(events.iter().any(|e| e.input == Some(3)), "{events:?}");
+    assert!(
+        events.iter().any(|e| e.input.map(|i| i.seq) == Some(3)),
+        "{events:?}"
+    );
 }
 
 #[test]
 fn conflict_replans_pending_input() {
     let open = project();
     let main = doc(&open, "main.ttl");
-    let source = open
+    let opened = open
         .core
-        .view_source(main)
+        .open_source(main, "main", None)
         .unwrap_or_else(|e| panic!("{e}"));
+    let source = &opened.view;
     // The structured editor changes B (further down) while the source editor still has the old text.
     let view = entity(&open, "B");
     let id = row(&view, "class.subClassOf", "A").id;
@@ -963,9 +968,9 @@ fn conflict_replans_pending_input() {
     let result = open
         .core
         .input_text(InputDto {
-            doc: main.into(),
+            editor: opened.editor,
             seq: 1,
-            base: source.revision,
+            base: source.version,
             edits: vec![TextEditDto {
                 from: at,
                 to: at,
@@ -978,11 +983,12 @@ fn conflict_replans_pending_input() {
     let view = entity(&open, "B");
     row(&view, "class.subClassOf", "C");
     // Typing where the other change was: the editor takes the core's text.
-    let source = open
+    let opened = open
         .core
-        .view_source(main)
+        .open_source(main, "main", None)
         .unwrap_or_else(|e| panic!("{e}"));
-    let old_base = source.revision;
+    let source = &opened.view;
+    let old_base = source.version;
     let view = entity(&open, "B");
     let id = row(&view, "class.subClassOf", "C").id;
     open.core
@@ -997,7 +1003,7 @@ fn conflict_replans_pending_input() {
     let result = open
         .core
         .input_text(InputDto {
-            doc: main.into(),
+            editor: opened.editor,
             seq: 2,
             base: old_base,
             edits: vec![TextEditDto {
@@ -1016,8 +1022,8 @@ fn conflict_replans_pending_input() {
 }
 
 #[test]
-fn input_refused_for_what_it_says_keeps_the_editor_text_and_its_base() {
-    // A Turtle import outside the project folder: read-only, so the writer refuses what is typed into it.
+fn input_into_a_read_only_import_comes_back_as_a_draft() {
+    // A Turtle import outside the project folder is read-only.
     let dir = folder();
     let project = dir.path.join("project");
     let lib = dir.path.join("lib");
@@ -1046,17 +1052,18 @@ fn input_refused_for_what_it_says_keeps_the_editor_text_and_its_base() {
     let mut open = open(&project);
     open._dir = Some(dir);
     let imported = doc(&open, "lib.ttl");
-    let source = open
+    let opened = open
         .core
-        .view_source(imported)
+        .open_source(imported, "main", None)
         .unwrap_or_else(|e| panic!("{e}"));
+    let source = &opened.view;
     let end = source.text.encode_utf16().count();
     let input = |seq: u64, text: &str| {
         open.core
             .input_text(InputDto {
-                doc: imported.into(),
+                editor: opened.editor,
                 seq,
-                base: source.revision,
+                base: source.version,
                 edits: vec![TextEditDto {
                     from: end,
                     to: end,
@@ -1065,33 +1072,39 @@ fn input_refused_for_what_it_says_keeps_the_editor_text_and_its_base() {
             })
             .unwrap_or_else(|e| panic!("{e}"))
     };
-    // Refused, with the reason; the core does not hand its text back, the editor keeps what was typed.
+    // Not taken, with the reason; what was typed comes back in place.
     let refused = input(1, "\n:M\u{1F600} a owl:Class .\n");
     assert!(!refused.applied, "{refused:?}");
-    assert_eq!(refused.resync, None, "{refused:?}");
-    assert!(refused.message.is_some(), "{refused:?}");
-    assert!(!refused.diagnostics.is_empty(), "{refused:?}");
-    assert_eq!(refused.revision, source.revision);
+    assert_eq!(refused.resync.as_ref(), Some(&source.text), "{refused:?}");
+    assert_eq!(refused.message, source.reason);
+    let drafts = refused.drafts.unwrap_or_else(|| panic!("placed"));
+    assert_eq!(drafts.len(), 1, "{drafts:?}");
+    assert_eq!(
+        (drafts[0].at, drafts[0].text.as_str()),
+        (end, "\n:M\u{1F600} a owl:Class .\n")
+    );
+    assert_eq!(refused.version, source.version);
     let unchanged = open
         .core
         .view_source(imported)
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(unchanged.text, source.text);
-    assert_eq!(unchanged.revision, source.revision);
-    // With the next change everything typed goes out again on the same base: the base is still the one it knows.
-    let again = input(2, "\n:M\u{1F600} a owl:Class .\n:N a owl:Class .\n");
+    assert_eq!(unchanged.version, source.version);
+    // The base is still the one the editor knows: typed again, it is placed again.
+    let again = input(2, "\n:N a owl:Class .\n");
     assert!(!again.applied, "{again:?}");
-    assert_eq!(again.resync, None, "{again:?}");
+    assert_eq!(again.drafts.map(|d| d.len()), Some(1));
 }
 
 #[test]
 fn broken_ranges_in_decorations() {
     let open = project();
     let main = doc(&open, "main.ttl");
-    let source = open
+    let opened = open
         .core
-        .view_source(main)
+        .open_source(main, "main", None)
         .unwrap_or_else(|e| panic!("{e}"));
+    let source = &opened.view;
     let at = source
         .text
         .find("rdfs:label \"B\"@en ;")
@@ -1101,9 +1114,9 @@ fn broken_ranges_in_decorations() {
     let result = open
         .core
         .input_text(InputDto {
-            doc: main.into(),
+            editor: opened.editor,
             seq: 1,
-            base: source.revision,
+            base: source.version,
             edits: vec![TextEditDto {
                 from: at,
                 to: at + 1,
@@ -1123,7 +1136,7 @@ fn broken_ranges_in_decorations() {
         .core
         .source_decorations(main, 0, length)
         .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(decorations.revision, result.revision);
+    assert_eq!(decorations.version, result.version);
     assert_eq!(decorations.broken.len(), 1, "{decorations:?}");
     let broken = &decorations.broken[0];
     assert!(broken.region.from <= broken.range.from && broken.range.to <= broken.region.to);
@@ -1143,10 +1156,11 @@ fn broken_ranges_in_decorations() {
 fn broken_line_follows_inserted_lines() {
     let open = project();
     let main = doc(&open, "main.ttl");
-    let source = open
+    let opened = open
         .core
-        .view_source(main)
+        .open_source(main, "main", None)
         .unwrap_or_else(|e| panic!("{e}"));
+    let source = &opened.view;
     let at = source
         .text
         .find("rdfs:label \"B\"@en ;")
@@ -1156,9 +1170,9 @@ fn broken_line_follows_inserted_lines() {
     let result = open
         .core
         .input_text(InputDto {
-            doc: main.into(),
+            editor: opened.editor,
             seq: 1,
-            base: source.revision,
+            base: source.version,
             edits: vec![TextEditDto {
                 from: at,
                 to: at + 1,
@@ -1192,7 +1206,7 @@ fn broken_line_follows_inserted_lines() {
             label: "Set Prefix".to_owned(),
             expected: open
                 .core
-                .view_source(main)
+                .view_ontology(main)
                 .unwrap_or_else(|e| panic!("{e}"))
                 .revision,
             commands: vec![CommandDto::SetPrefix {
@@ -1237,7 +1251,11 @@ fn broken_header_keeps_ontology_iri() {
             view.revision,
         ))
         .unwrap_or_else(|e| panic!("{e}"));
-    let source = open.core.view_source(mfg).unwrap_or_else(|e| panic!("{e}"));
+    let opened = open
+        .core
+        .open_source(mfg, "main", None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let source = &opened.view;
     let title = "dcterms:title \"ACME Manufacturing Ontology\"";
     let at = source.text.find(title).unwrap_or_else(|| panic!("title")) + title.len();
     let at = source.text[..at].encode_utf16().count();
@@ -1246,12 +1264,12 @@ fn broken_header_keeps_ontology_iri() {
             .core
             .view_source(mfg)
             .unwrap_or_else(|e| panic!("{e}"))
-            .revision;
+            .version;
         let offset = at + usize::try_from(seq - 1).unwrap_or(0);
         let result = open
             .core
             .input_text(InputDto {
-                doc: mfg.into(),
+                editor: opened.editor,
                 seq,
                 base,
                 edits: vec![TextEditDto {
@@ -1271,6 +1289,48 @@ fn broken_header_keeps_ontology_iri() {
         view.header.ontology_iri.as_deref(),
         Some("https://w3id.org/acme/mfg")
     );
+}
+
+#[test]
+#[should_panic(expected = "wrong frame for types")]
+fn entity_source_separates_class_and_individual_frames() {
+    let dir = folder();
+    let path = dir.path.join("roles.ofn");
+    fs::write(
+        &path,
+        "Prefix(:=<http://example.org/main#>)
+Ontology(<http://example.org/main>
+Declaration(Class(:A))
+Declaration(Class(:B))
+Declaration(NamedIndividual(:B))
+SubClassOf(:B :A)
+ClassAssertion(:A :B)
+)",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let open = open(&path);
+    assert_eq!(entity(&open, "B").kinds.len(), 2);
+    let source = open
+        .core
+        .view_entity_source(&format!("{MAIN}B"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let text = source.text;
+    assert!(
+        text.contains("SubClassOf:") && text.contains("Types:"),
+        "{text}"
+    );
+    let mut frame = "";
+    for line in text.lines() {
+        if line.starts_with("Class:") || line.starts_with("Individual:") {
+            frame = line;
+        }
+        if line.trim() == "Types:" {
+            assert_eq!(frame, "Individual: B", "wrong frame for types in {text}");
+        }
+        if line.trim() == "SubClassOf:" {
+            assert_eq!(frame, "Class: B", "wrong frame for superclass in {text}");
+        }
+    }
 }
 
 #[test]

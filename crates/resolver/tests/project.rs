@@ -325,3 +325,77 @@ fn acyclic_importer_of_a_cycle_reads_with_its_declarations() {
         );
     }
 }
+
+#[test]
+#[should_panic(expected = "cache state with offline=true")]
+fn cache_inside_the_project_stays_read_only_on_reopen() {
+    let server = Server::start(|_| Reply::ok("text/turtle", &ontology("http://e/b", &[])));
+    let f = Folder::new();
+    let iri = server.url("/b");
+    f.write("a.ttl", &ontology("http://e/a", &[&iri]));
+    let cache = f.path.join(".cache");
+    for offline in [false, true] {
+        let project = open_with(&f.path, &options(&cache, offline));
+        let cached = project
+            .documents
+            .iter()
+            .find(|d| d.path.starts_with(&cache))
+            .expect("cached import");
+        assert_eq!(
+            (cached.editable.is_editable(), project.imports.len()),
+            (false, 1),
+            "cache state with offline={offline}"
+        );
+        assert!(matches!(cached.origin, Origin::Web(_)));
+        assert!(matches!(
+            project.imports[0].resolution,
+            Resolution::Web { .. }
+        ));
+    }
+}
+
+#[test]
+#[should_panic(expected = "web diagnostic assigned another catalog's source")]
+fn web_diagnostics_keep_each_importers_catalog_target() {
+    let server = Server::start(|_| Reply::ok("text/turtle", &ontology("http://e/shared", &[])));
+    let folder = Folder::new();
+    let cache = Folder::new();
+    let iri = server.url("/shared");
+    for sub in ["one", "two"] {
+        folder.write(
+            &format!("{sub}/a.ttl"),
+            &ontology(&format!("http://e/{sub}"), &[&iri]),
+        );
+        folder.write(&format!("{sub}/catalog-v001.xml"), &format!(
+            r#"<catalog xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog"><uri name="{iri}" uri="{}"/></catalog>"#,
+            server.url(&format!("/{sub}"))
+        ));
+    }
+    let project = open_with(&folder.path, &options(&cache.path, false));
+    assert_eq!(project.imports.len(), 2);
+    assert_eq!(server.requests().len(), 2);
+    let mut checked = 0;
+    for problem in &project.problems {
+        if let ProblemKind::NoLocalCopy {
+            importers, source, ..
+        } = &problem.kind
+        {
+            for path in importers {
+                let edge = project
+                    .imports
+                    .iter()
+                    .find(|i| i.from == *path && i.iri == iri)
+                    .expect("edge");
+                let Resolution::Web { source: actual, .. } = &edge.resolution else {
+                    panic!("web import")
+                };
+                assert_eq!(
+                    source.iri, actual.iri,
+                    "web diagnostic assigned another catalog's source"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert_eq!(checked, 2);
+}

@@ -117,6 +117,51 @@ fn group_step_names_the_largest_running_child() {
 }
 
 #[test]
+#[should_panic(expected = "the group must report the accepted cancellation")]
+fn cancelling_a_closed_group_before_its_last_child_finishes() {
+    let (manager, _clock) = manager(1, 1);
+    let events = Events::of(&manager);
+    let group = manager.group("Open", TaskKind::Load, true);
+    let id = group.id();
+    let (task, ctl) = scripted("Load", TaskKind::Load);
+    let child = group.submit(task, 1);
+    ctl.started();
+    group.finish();
+
+    assert!(manager.cancel(id));
+    assert!(!ctl.checkpoint());
+    assert!(matches!(child.wait(), Outcome::Cancelled));
+    let event = events.until(|e| matches!(e, TaskEvent::Finished { id: i, .. } if *i == id));
+    assert_eq!(
+        event,
+        TaskEvent::Finished {
+            id,
+            end: TaskEnd::Cancelled
+        },
+        "the group must report the accepted cancellation"
+    );
+}
+
+#[test]
+#[should_panic(expected = "an open group must not show full progress")]
+fn progress_leaves_room_for_later_imports_after_many_single_files() {
+    let (manager, _clock) = manager(1, 1);
+    let group = manager.group("Open", TaskKind::Load, true);
+    // Each file reveals one more import of the same size.
+    for _ in 0..30 {
+        let (task, ctl) = scripted("Load", TaskKind::Load);
+        let child = group.submit(task, 1);
+        ctl.started();
+        ctl.finish(1);
+        assert!(matches!(child.wait(), Outcome::Done(_)));
+    }
+    let Progress::Determinate(done) = group.status().unwrap().progress else {
+        panic!("missing progress");
+    };
+    assert!(done < 1.0, "an open group must not show full progress");
+}
+
+#[test]
 fn group_ends_after_its_last_child() {
     let (manager, _clock) = manager(1, 1);
     let events = Events::of(&manager);

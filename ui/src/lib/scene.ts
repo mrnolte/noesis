@@ -4,7 +4,6 @@
 // in CI without one the scene only has to render (the references of CI come from an artifact).
 
 import "./theme/tokens.css";
-import "./problems/squiggles.css";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { type Component, mount, tick, unmount } from "svelte";
 import { expect } from "vitest";

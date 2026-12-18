@@ -6,6 +6,7 @@
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
   import { onMount, tick } from "svelte";
   import { commands, events, type RecentProject, type Theme, type ViewRef, type WindowPart } from "./lib/api/bindings";
+  import { call } from "./lib/api/core";
   import DataViewBench from "./lib/bench/DataViewBench.svelte";
   import Dialog from "./lib/shell/Dialog.svelte";
   import EditorArea from "./lib/shell/EditorArea.svelte";
@@ -26,7 +27,7 @@
   import ToolArea from "./lib/tools/ToolArea.svelte";
   import ToolView from "./lib/tools/ToolView.svelte";
   import ToolWindow from "./lib/tools/ToolWindow.svelte";
-  import { applyChange, targetOfTab, windowsToSync } from "./lib/tools/windowed.svelte";
+  import { applyChange, targetOfTab, ToolWindows } from "./lib/tools/windowed.svelte";
   import Skeleton from "./lib/view/Skeleton.svelte";
   import type { ProjectWindow } from "./lib/actions/context";
   import { app } from "./lib/actions/platform.svelte";
@@ -38,9 +39,12 @@
   /** Where the tool windows are; kept for the session and saved with the UI state. */
   const layout = new ToolLayout();
   let area: ToolArea | undefined = $state();
-  /** The tool windows that have a window of their own now, and the project they show. */
-  const toolWindows = new Set<ToolId>();
-  let toolWindowsRoot: string | null = null;
+  const toolWindows = new ToolWindows(layout, {
+    open: (id) => call(openToolWindow(id)),
+    close: (id) => commands.closeToolWindow(id),
+    failed: (id, error) =>
+      ws.notify({ kind: "warning", text: `${toolName(id)} Stays in the Project Window: ${error instanceof Error ? error.message : String(error)}` }),
+  });
   const opening = new Opening(ws);
   /** Files from the Explorer; „Open as Project“ asks „This Window / New Window“. */
   const drops = new FileDrops(ws, (path, name) => void opening.pick(path, name));
@@ -147,42 +151,27 @@
    *  or hides (ToolArea). */
   function toggleTool(id: ToolId) {
     const placed = layout.tools[id];
-    if (placed.visible && placed.mode === "window") void openToolWindow(id);
+    if (placed.visible && placed.mode === "window") void toolWindows.show(id);
     else void area?.toggle(id);
   }
 
-  async function openToolWindow(id: ToolId) {
-    const title = TOOLS.find((t) => t.id === id)?.title ?? id;
+  function toolName(id: ToolId): string {
+    return TOOLS.find((t) => t.id === id)?.title ?? id;
+  }
+
+  function openToolWindow(id: ToolId) {
     const name = ws.project?.name ?? (project ? fileName(project) : "Noesis");
     // Dragged out of the window: where it was released, its head under the pointer.
     const at = layout.windowAt[id];
-    await commands.openToolWindow(id, `${title} – ${name}`, layout.tools[id].slot, at ? { x: Math.round(at.x - 60), y: Math.round(at.y - 16) } : null);
+    return commands.openToolWindow(id, `${toolName(id)} – ${name}`, layout.tools[id].slot, at ? { x: Math.round(at.x - 60), y: Math.round(at.y - 16) } : null);
   }
 
-  // Exactly the tool windows in mode „Window“ have one; another project in this window starts them anew.
-  $effect(() => {
-    const root = ws.project?.root ?? null;
-    if (root !== toolWindowsRoot) {
-      for (const id of toolWindows) void commands.closeToolWindow(id);
-      toolWindows.clear();
-      toolWindowsRoot = root;
-    }
-    if (root === null) return;
-    const { opening, closing } = windowsToSync(layout, toolWindows);
-    for (const id of closing) {
-      toolWindows.delete(id);
-      void commands.closeToolWindow(id);
-    }
-    for (const id of opening) {
-      toolWindows.add(id);
-      void openToolWindow(id);
-    }
-  });
+  $effect(() => toolWindows.sync(ws.project?.root ?? null));
 
-  // The tool windows in windows of their own mark the row of the active tab.
+  // The tool windows in windows of their own mark the row of the active tab. Told also without any: one that opens
+  // later starts with it.
   $effect(() => {
-    const target = targetOfTab(ws.tab(ws.active));
-    if (layout.windowed().length > 0) void commands.setActiveTarget(target);
+    void commands.setActiveTarget(targetOfTab(ws.tab(ws.active))).catch(() => {});
   });
 
   async function loadRecent() {
@@ -234,7 +223,7 @@
     });
     const toolChange = events.toolChangeEvent(getCurrentWebviewWindow()).listen(({ payload }) => {
       // × of its window docks it: the window is gone already.
-      if (payload.change.type === "Dock") toolWindows.delete(payload.id as ToolId);
+      if (payload.change.type === "Dock") toolWindows.gone(payload.id);
       applyChange(layout, payload.id, payload.change);
     });
     const recentChanged = events.recentChangedEvent(getCurrentWebviewWindow()).listen(({ payload }) => {
@@ -288,7 +277,7 @@
           <OpeningArea {ws} {name} oncancel={() => void opening.cancel()} />
         {/snippet}
         {#snippet tool(id)}
-          <ToolWindow {id} title={TOOLS.find((t) => t.id === id)?.title ?? id} {layout}><Skeleton shape="tree" delay={0} /></ToolWindow>
+          <ToolWindow {id} title={toolName(id)} {layout}><Skeleton shape="tree" delay={0} /></ToolWindow>
         {/snippet}
       </ToolArea>
     {:else if ws.project === null}

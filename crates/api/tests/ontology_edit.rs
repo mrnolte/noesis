@@ -403,8 +403,19 @@ fn import_info_catalog_of_unresolved() {
     );
 }
 
-/// A web server on 127.0.0.1 that answers every request with the Turtle text in `body` at that moment.
 fn server(body: std::sync::Arc<std::sync::Mutex<String>>) -> String {
+    responding(move || {
+        let body = body
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/turtle\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    })
+}
+
+fn responding(reply: impl Fn() -> String + Send + 'static) -> String {
     use std::io::{BufRead, BufReader, Write as _};
     let listener =
         std::net::TcpListener::bind("127.0.0.1:0").unwrap_or_else(|e| panic!("binds: {e}"));
@@ -414,10 +425,7 @@ fn server(body: std::sync::Arc<std::sync::Mutex<String>>) -> String {
         .port();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            let body = body
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone();
+            let response = reply();
             std::thread::spawn(move || {
                 let mut reader = BufReader::new(&stream);
                 let mut line = String::new();
@@ -425,12 +433,7 @@ fn server(body: std::sync::Arc<std::sync::Mutex<String>>) -> String {
                     line.clear();
                 }
                 let mut out = &stream;
-                let _ = write!(
-                    out,
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/turtle\r\nContent-Length: {}\r\n\
-                     Connection: close\r\n\r\n{body}",
-                    body.len()
-                );
+                let _ = out.write_all(response.as_bytes());
             });
         }
     });
@@ -445,11 +448,59 @@ fn web_ontology(label: &str) -> String {
 }
 
 #[test]
-fn refresh_import() {
-    // „Refresh“ asks the server again although the cache entry is fresh, and the import shows the new content.
-    let body = std::sync::Arc::new(std::sync::Mutex::new(web_ontology("One")));
-    let iri = server(std::sync::Arc::clone(&body));
+fn offline_refresh_of_a_catalog_import_contacts_neither_server() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let calls = Arc::new(AtomicUsize::new(0));
+    let endpoint = || {
+        let count = Arc::clone(&calls);
+        responding(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+        })
+    };
+    let iri = endpoint();
+    let target = endpoint();
     let dir = folder();
+    let cache = folder();
+    resolver::Cache::new(cache.path.join("cache"))
+        .store(
+            &resolver::Response {
+                requested: &target,
+                iri: &target,
+                bytes: web_ontology("Cached").as_bytes(),
+                content_type: Some("text/turtle".into()),
+                ..Default::default()
+            },
+            std::time::SystemTime::now(),
+        )
+        .expect("seed cache");
+    let project = open_import(&dir, &iri, Some(&target), Some(cache));
+    let title = || {
+        view(&project, doc(&project, "o.ttl")).imports[0]
+            .info
+            .title
+            .clone()
+    };
+    assert_eq!(title().as_deref(), Some("Cached"));
+    assert!(project.core.refresh_import(&iri).is_err());
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(title().as_deref(), Some("Cached"));
+}
+
+fn open_import(
+    dir: &Folder,
+    iri: &str,
+    target: Option<&str>,
+    offline_cache: Option<Folder>,
+) -> Open {
+    if let Some(target) = target {
+        fs::write(
+            dir.path.join("catalog-v001.xml"),
+            format!(r#"<catalog xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog"><uri name="{iri}" uri="{target}"/></catalog>"#),
+        )
+        .unwrap_or_else(|e| panic!("catalog: {e:?}"));
+    }
     fs::write(
         dir.path.join("o.ttl"),
         format!(
@@ -458,23 +509,101 @@ fn refresh_import() {
     )
     .unwrap_or_else(|e| panic!("{e}"));
     let core = Core::new().unwrap_or_else(|e| panic!("core: {e}"));
-    let cache = folder();
+    let offline = offline_cache.is_some();
+    let cache = offline_cache.unwrap_or_else(folder);
     let info = core
         .open_project(
             &dir.path,
             &OpenOptions {
-                offline: false,
+                offline,
                 cache: Some(cache.path.join("cache")),
                 ..OpenOptions::default()
             },
         )
         .unwrap_or_else(|e| panic!("{e}"));
     core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
-    let project = Open {
+    Open {
         core,
         info,
         _cache: cache,
+    }
+}
+
+#[test]
+#[should_panic(expected = "refresh contacted the original IRI")]
+fn refresh_uses_the_catalog_target() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&calls);
+    let iri = responding(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+    });
+    let body = Arc::new(std::sync::Mutex::new(web_ontology("One")));
+    let target = server(Arc::clone(&body));
+    let dir = folder();
+    let project = open_import(&dir, &iri, Some(&target), None);
+    let title = || {
+        view(&project, doc(&project, "o.ttl")).imports[0]
+            .info
+            .title
+            .clone()
     };
+    assert_eq!(title().as_deref(), Some("One"));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    *body.lock().expect("lock") = web_ontology("Two");
+    let result = project.core.refresh_import(&iri);
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "refresh contacted the original IRI"
+    );
+    result.expect("refresh");
+    assert_eq!(title().as_deref(), Some("Two"));
+}
+
+#[test]
+#[should_panic(expected = "model kept the previous redirect target")]
+fn refresh_follows_a_changed_redirect_in_the_model() {
+    use std::sync::{Arc, Mutex};
+    let first = server(Arc::new(Mutex::new(web_ontology("One"))));
+    let second = server(Arc::new(Mutex::new(web_ontology("Two"))));
+    let target = Arc::new(Mutex::new(first));
+    let location = Arc::clone(&target);
+    let iri = responding(move || {
+        let url = location.lock().expect("lock");
+        format!(
+            "HTTP/1.1 302 Found\r\nLocation: {url}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+    });
+    let dir = folder();
+    let project = open_import(&dir, &iri, None, None);
+    let title = || {
+        view(&project, doc(&project, "o.ttl")).imports[0]
+            .info
+            .title
+            .clone()
+    };
+    assert_eq!(title().as_deref(), Some("One"));
+    *target.lock().expect("lock") = second.clone();
+    project.core.refresh_import(&iri).expect("refresh");
+    let cache = resolver::Cache::new(project._cache.path.join("cache"));
+    assert_eq!(cache.lookup(&iri).expect("cached").iri, second);
+    assert_eq!(
+        title().as_deref(),
+        Some("Two"),
+        "model kept the previous redirect target"
+    );
+}
+
+#[test]
+fn refresh_import() {
+    // „Refresh“ asks the server again although the cache entry is fresh, and the import shows the new content.
+    let body = std::sync::Arc::new(std::sync::Mutex::new(web_ontology("One")));
+    let iri = server(std::sync::Arc::clone(&body));
+    let dir = folder();
+    let project = open_import(&dir, &iri, None, None);
     let o = doc(&project, "o.ttl");
     let title = |project: &Open| {
         view(project, o)

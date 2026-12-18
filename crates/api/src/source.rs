@@ -1,6 +1,7 @@
 //! The source view: the text of a document, highlighting, folding and
-//! broken regions of its visible part, and input. Positions cross the bridge in UTF-16 code units (JavaScript
-//! strings); the source text converts them ([`syntax::Text::to_byte`], [`syntax::Text::to_utf16`]).
+//! broken regions of its visible part, and input. Positions cross the bridge as editor positions (UTF-16 code
+//! units, each line break one); only the source text converts them ([`syntax::Text::to_editor`],
+//! [`syntax::Text::from_editor`]).
 //!
 //! The source of an entity tab is a virtual Manchester frame over the closure, currently read-only (it spans several
 //! documents).
@@ -10,7 +11,7 @@ use std::ops::Range;
 use model::{DocId, Snapshot};
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use syntax::{Broken, Highlight, SourceText, Sources, SyntaxLanguage, Text, TextEdit};
+use syntax::{Broken, Highlight, SourceText, Sources, SyntaxLanguage, Text};
 
 use crate::diagnostic::Severity;
 use crate::diagnostic::view::{DiagnosticIndex, MAX_STRIPE_MARKS, ProblemMark, StripeMark};
@@ -19,11 +20,36 @@ use crate::edit::RangeDto;
 use crate::error::ApiError;
 use crate::view::DocRef;
 
+/// A source editor, for its session: its input has a base of its own.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type,
+)]
+#[serde(transparent)]
+pub struct EditorId(pub u64);
+
+/// An input of a source editor: the editor and the number it gave the input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct InputRef {
+    /// The editor.
+    pub editor: EditorId,
+    /// The number of the input in that editor.
+    pub seq: u64,
+}
+
+/// The source text of a document for an editor, which bases its input on it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct OpenedSource {
+    /// The editor.
+    pub editor: EditorId,
+    /// The text.
+    pub view: SourceView,
+}
+
 /// The source text of a document.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct SourceView {
-    /// The revision of the text; input names it as its base.
-    pub revision: RevisionDto,
+    /// The version of the text: it changes when the text of this document changes, not when another one does.
+    pub version: RevisionDto,
     /// Whether source mapping is pending. The original text can already be shown, but source order,
     /// stale marks and source lines are missing until a `ModelChanged` names its mapped text.
     pub partial: bool,
@@ -44,9 +70,9 @@ pub struct SourceView {
 /// One highlighted range.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct HighlightDto {
-    /// From, in UTF-16 units.
+    /// From, in editor positions.
     pub from: usize,
-    /// To, in UTF-16 units.
+    /// To, in editor positions.
     pub to: usize,
     /// The capture name of the highlighting query, e.g. `keyword` or `string.special.url`.
     pub capture: String,
@@ -55,9 +81,9 @@ pub struct HighlightDto {
 /// A region that does not read, underlined in the source view.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct BrokenDto {
-    /// The range of the first error in it, in UTF-16 units.
+    /// The range of the first error in it, in editor positions.
     pub range: RangeDto,
-    /// The whole region, in UTF-16 units.
+    /// The whole region, in editor positions.
     pub region: RangeDto,
     /// The line of the first error, from 1.
     pub line: usize,
@@ -68,8 +94,8 @@ pub struct BrokenDto {
 /// Highlighting, folding and broken regions of a part of a source text.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct SourceDecorations {
-    /// The revision of the text they belong to.
-    pub revision: RevisionDto,
+    /// The version of the text they belong to ([`SourceView::version`]).
+    pub version: RevisionDto,
     /// The document.
     pub doc: DocIdDto,
     /// Highlighted ranges overlapping the part, in text order; later ones are more specific.
@@ -85,7 +111,7 @@ pub struct SourceDecorations {
     pub provisional: bool,
 }
 
-/// One edit of the editor text, in UTF-16 units of the text before the edits.
+/// One edit of the editor text, in editor positions of the text before the edits.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct TextEditDto {
     /// From.
@@ -96,14 +122,14 @@ pub struct TextEditDto {
     pub text: String,
 }
 
-/// Input in the source view: debounced by the editor, numbered, based on a revision of the text.
+/// Input in the source view: debounced by the editor, numbered, based on a version of the text.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct InputDto {
-    /// The document.
-    pub doc: DocIdDto,
-    /// The number of the input; the answer and the event name it.
+    /// The editor; its document is the one it was opened on.
+    pub editor: EditorId,
+    /// The number of the input in the editor; the answer and the event name it.
     pub seq: u64,
-    /// The revision of the text the edits refer to: the last text the core sent the editor.
+    /// The version of the text the edits refer to: the last text the core sent the editor.
     pub base: RevisionDto,
     /// The edits, sorted and not overlapping, in the text of `base`.
     pub edits: Vec<TextEditDto>,
@@ -116,16 +142,34 @@ pub struct InputResult {
     pub diagnostics: Vec<crate::Diagnostic>,
     /// The number of the input.
     pub seq: u64,
-    /// The revision of the text after it; the base of the next input. Input not taken leaves the base as it was.
-    pub revision: RevisionDto,
-    /// Whether the input was taken.
+    /// The version of the text after it; the base of the next input. Input not taken leaves the base as it was.
+    pub version: RevisionDto,
+    /// Whether the input was taken, all of it or all but its drafts.
     pub applied: bool,
-    /// The text of the core when the editor must take it: editor and core no longer mean the same text (an older
-    /// base, edits that do not fit or cannot be moved, RDF/XML). Input refused for what it says comes without: the
+    /// The text of the core when the editor must take it: editor and core no longer mean the same text (drafts, an
+    /// older base, edits that do not fit, a read-only document). Input refused for what it says comes without: the
     /// editor keeps its text.
     pub resync: Option<String>,
+    /// What was typed that the core did not place in its text, as drafts at their place in `resync`'s text, in
+    /// order; `None` with a resync if nothing could be placed: the editor keeps its whole text as a draft.
+    pub drafts: Option<Vec<DraftDto>>,
+    /// Where input taken joined a carriage return and a line feed into one `\r\n`: editor positions of the editor's
+    /// text after the input, ascending, at each of which the editor has one line break the core has not.
+    pub joined: Vec<usize>,
     /// Why the input was not taken.
     pub message: Option<String>,
+}
+
+/// Typed input the core did not place in its text: it stays with the editor until applied again, copied or
+/// discarded, and never goes out by itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct DraftDto {
+    /// Where it would go, in editor positions.
+    pub at: usize,
+    /// What was typed.
+    pub text: String,
+    /// What it deleted.
+    pub deleted: String,
 }
 
 /// The source of an entity tab: the virtual Manchester frame, currently read-only.
@@ -170,6 +214,20 @@ pub(crate) fn language_name(language: SyntaxLanguage) -> &'static str {
 const RDF_XML_READ_ONLY: &str = "RDF/XML is read-only in the source view; edit it in the structured editor, and \
      the text follows";
 
+/// Why the source text of `document`, in `language`, takes no input now; `None` if it does.
+pub(crate) fn input_blocked(
+    document: &model::Document,
+    language: SyntaxLanguage,
+) -> Option<&'static str> {
+    if language == SyntaxLanguage::RdfXml {
+        Some(RDF_XML_READ_ONLY)
+    } else if !document.editable().is_editable() {
+        Some("The document is read-only")
+    } else {
+        None
+    }
+}
+
 /// The source view of `doc`, showing pending text read-only until its mapping is attached.
 pub(crate) fn view_source(
     state: &crate::project::ProjectState,
@@ -188,7 +246,7 @@ pub(crate) fn view_source(
         && let Some((text, language)) = pending
     {
         return Ok(SourceView {
-            revision: snapshot.revision().into(),
+            version: snapshot.revision().into(),
             partial: true,
             doc: doc_ref,
             reason: Some(if language == SyntaxLanguage::RdfXml {
@@ -204,7 +262,7 @@ pub(crate) fn view_source(
     }
     let Some(source) = sources.get(doc) else {
         return Ok(SourceView {
-            revision: snapshot.revision().into(),
+            version: snapshot.revision().into(),
             partial: false,
             doc: doc_ref,
             reason: Some(format!(
@@ -217,15 +275,9 @@ pub(crate) fn view_source(
         });
     };
     let language = source.tree().language();
-    let reason = if language == SyntaxLanguage::RdfXml {
-        Some(RDF_XML_READ_ONLY.to_owned())
-    } else if !doc_ref.editable {
-        Some("The document is read-only".to_owned())
-    } else {
-        None
-    };
+    let reason = input_blocked(document, language).map(str::to_owned);
     Ok(SourceView {
-        revision: snapshot.revision().into(),
+        version: snapshot.revision().into(),
         partial: false,
         editable: reason.is_none(),
         reason,
@@ -236,20 +288,17 @@ pub(crate) fn view_source(
     })
 }
 
-/// The decorations of the UTF-16 range `from..to` of the text of `doc`.
+/// The decorations of the editor range `from..to` of the text of `doc`.
 pub(crate) fn decorations(
-    revision: model::Revision,
+    version: model::Revision,
     doc: DocId,
     source: &SourceText,
     from: usize,
     to: usize,
 ) -> SourceDecorations {
     let text = source.text();
-    let Range { start, end } = byte_range(text, from, to);
-    let range = |r: &Range<usize>| RangeDto {
-        from: text.to_utf16(r.start),
-        to: text.to_utf16(r.end),
-    };
+    let Range { start, end } = text.editor_range(from, to);
+    let range = |r: &Range<usize>| RangeDto::of(text, r);
     let tree = source.tree();
     let highlights = tree
         .highlights_in(start..end)
@@ -278,7 +327,7 @@ pub(crate) fn decorations(
         })
         .collect();
     SourceDecorations {
-        revision: revision.into(),
+        version: version.into(),
         doc: doc.into(),
         highlights,
         folds,
@@ -288,16 +337,16 @@ pub(crate) fn decorations(
     }
 }
 
-/// The provisional decorations of the UTF-16 range `from..to` of `text`, the pending text of `doc` (see
+/// The provisional decorations of the editor range `from..to` of `text`, the pending text of `doc` (see
 /// [`SourceDecorations::provisional`]).
 pub(crate) fn provisional_decorations(
-    revision: model::Revision,
+    version: model::Revision,
     doc: DocId,
     text: &Text,
     provisional: &syntax::Provisional,
 ) -> SourceDecorations {
     SourceDecorations {
-        revision: revision.into(),
+        version: version.into(),
         doc: doc.into(),
         highlights: provisional
             .highlights
@@ -307,10 +356,7 @@ pub(crate) fn provisional_decorations(
         folds: provisional
             .folds
             .iter()
-            .map(|r| RangeDto {
-                from: text.to_utf16(r.start),
-                to: text.to_utf16(r.end),
-            })
+            .map(|r| RangeDto::of(text, r))
             .collect(),
         broken: Vec::new(),
         problems: Vec::new(),
@@ -318,17 +364,7 @@ pub(crate) fn provisional_decorations(
     }
 }
 
-/// The byte range of the UTF-16 range `from..to` of `text`, clamped to it.
-pub(crate) fn byte_range(text: &Text, from: usize, to: usize) -> Range<usize> {
-    let start = text.to_byte(from.min(text.len_utf16())).unwrap_or(0);
-    let end = text
-        .to_byte(to.min(text.len_utf16()))
-        .unwrap_or(text.len())
-        .max(start);
-    start..end
-}
-
-/// The ranges with problems overlapping the UTF-16 range `from..to` of `source`, in text order.
+/// The ranges with problems overlapping the editor range `from..to` of `source`, in text order.
 pub(crate) fn problem_marks(
     index: &DiagnosticIndex,
     doc: DocId,
@@ -337,14 +373,14 @@ pub(crate) fn problem_marks(
     to: usize,
 ) -> Vec<ProblemMark> {
     let text = source.text();
-    let Range { start, end } = byte_range(text, from, to);
+    let Range { start, end } = text.editor_range(from, to);
     let within = (from != 0 || to != usize::MAX).then_some((start, end));
     index
         .marks(doc, within)
         .into_iter()
         .map(|m| ProblemMark {
-            from: text.to_utf16(m.start.min(text.len())),
-            to: text.to_utf16(m.end.min(text.len())),
+            from: text.to_editor(m.start),
+            to: text.to_editor(m.end),
             severity: m.severity,
             ids: m.ids,
         })
@@ -381,8 +417,8 @@ pub(crate) fn stripe_marks(
 
 fn highlight(text: &Text, h: &Highlight) -> HighlightDto {
     HighlightDto {
-        from: text.to_utf16(h.range.start),
-        to: text.to_utf16(h.range.end),
+        from: text.to_editor(h.range.start),
+        to: text.to_editor(h.range.end),
         capture: h.capture.to_owned(),
     }
 }
@@ -412,23 +448,6 @@ pub(crate) fn broken_message(source: &SourceText, broken: &Broken) -> (Range<usi
     }
 }
 
-/// The byte edits of `edits` (UTF-16 units of `text`), sorted; `None` if one does not fit.
-pub(crate) fn byte_edits(text: &Text, edits: &[TextEditDto]) -> Option<Vec<TextEdit>> {
-    let mut out: Vec<TextEdit> = Vec::with_capacity(edits.len());
-    for edit in edits {
-        let start = text.to_byte(edit.from)?;
-        let end = text.to_byte(edit.to)?;
-        if end < start || out.last().is_some_and(|last| last.range.end > start) {
-            return None;
-        }
-        out.push(TextEdit {
-            range: start..end,
-            text: edit.text.clone(),
-        });
-    }
-    Some(out)
-}
-
 /// The highlighting and folds of a whole text, for the entity source.
 pub(crate) fn whole_text(
     text: &str,
@@ -448,45 +467,7 @@ pub(crate) fn whole_text(
         .folds()
         .unwrap_or_default()
         .iter()
-        .map(|r| RangeDto {
-            from: text.to_utf16(r.start),
-            to: text.to_utf16(r.end),
-        })
+        .map(|r| RangeDto::of(text, r))
         .collect();
     (highlights, folds)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn edit(range: Range<usize>, text: &str) -> TextEdit {
-        TextEdit {
-            range,
-            text: text.to_owned(),
-        }
-    }
-
-    #[test]
-    fn utf16_edits_become_byte_edits() {
-        let text = &Text::new("ä😀b");
-        let edits = byte_edits(
-            text,
-            &[TextEditDto {
-                from: 3,
-                to: 4,
-                text: "c".to_owned(),
-            }],
-        );
-        assert_eq!(edits, Some(vec![edit(6..7, "c")]));
-        let inside = byte_edits(
-            text,
-            &[TextEditDto {
-                from: 2,
-                to: 2,
-                text: String::new(),
-            }],
-        );
-        assert_eq!(inside, None, "inside a surrogate pair");
-    }
 }

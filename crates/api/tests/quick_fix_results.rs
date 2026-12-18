@@ -398,3 +398,31 @@ fn changed_lines(before: &str, after: &str) -> (Vec<String>, Vec<String>) {
     }
     (removed, added)
 }
+
+#[test]
+#[should_panic(expected = "combined domain still reported as multiple")]
+fn combining_domains_across_files_clears_the_warning() {
+    let (_folder, core) = project(&[
+        (
+            "lib.ofn",
+            "Ontology(<http://e/lib> Declaration(Class(:X)) Declaration(Class(:Y)) Declaration(ObjectProperty(:p)) ObjectPropertyDomain(:p :X))",
+        ),
+        (
+            "main.ofn",
+            "Ontology(<http://e/o> Import(<http://e/lib>) ObjectPropertyDomain(:p :Y))",
+        ),
+    ]);
+    let rule = "modeling.multiple-domains";
+    assert!(apply(&core, rule, "Combine Domains into Intersection"));
+    let snapshot = core.snapshots().latest();
+    let kind = ComponentKind::ObjectPropertyDomain;
+    let lib = axioms(&snapshot, "lib.ofn", kind);
+    let main = axioms(&snapshot, "main.ofn", kind);
+    assert_eq!(lib.len(), 1);
+    assert_eq!(lib, main);
+    assert!(lib[0].0.contains("ObjectIntersectionOf"));
+    let remains = has_rule(&core, rule);
+    core.undo().expect("undo");
+    assert!(has_rule(&core, rule));
+    assert!(!remains, "combined domain still reported as multiple");
+}
