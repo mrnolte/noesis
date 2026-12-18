@@ -51,6 +51,29 @@ function title(): string | null {
 }
 
 describe("missing declarations", () => {
+  it.fails("a_new_declaration_question_starts_without_remembering", async () => {
+    const calls: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "add_declarations") {
+        calls.push(args);
+        return { revision: 6, changed: [], created: [] };
+      }
+      return null;
+    });
+    const w = opened();
+    w.report(missing(["http://e/first"], 7));
+    flushSync();
+    const checkbox = document.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    checkbox?.click();
+    expect(checkbox?.checked).toBe(true);
+    w.report(missing(["http://e/second"], 8));
+    flushSync();
+    expect(document.body.textContent).toContain("http://e/second");
+    button("Add Declaration").click();
+    await until(() => calls.length > 0);
+    expect(calls).toEqual([{ token: 8, remember: false }]);
+  });
+
   it("asks with the IRIs and adds them, remembering the decision", async () => {
     const calls: [string, unknown][] = [];
     mockIPC((cmd, args) => {
