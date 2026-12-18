@@ -730,3 +730,44 @@ fn focus_loss_during_auto_save_saves_later_changes() {
     assert!(!dirty(&core, a) && !dirty(&core, b));
     assert_ne!(folder.read("b.ttl"), B_TTL, "B is written too");
 }
+
+#[test]
+#[should_panic(expected = "old focus loss wrote the new project")]
+fn pending_focus_loss_does_not_save_the_next_project() {
+    let first = project(&[("a.ttl", A_TTL)]);
+    let next = project(&[("other.ttl", A_TTL)]);
+    let (core, _user) = core_with_settings("[save]\non_focus_loss = true\nafter_idle = false\n");
+    let a = doc(&open(&core, &first), "a.ttl");
+    let hold = core.hold_saving();
+    change(&core, a);
+    core.focus_lost();
+    wait_written(&first, "a.ttl", A_TTL);
+    core.focus_lost();
+    let end = Instant::now() + GUARD;
+    while core.auto_saves_asked() < 2 {
+        assert!(Instant::now() < end, "second focus loss never arrived");
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    core.close_project(&api::CloseOptions {
+        discard_unsaved: true,
+    })
+    .unwrap();
+    let other = doc(&open(&core, &next), "other.ttl");
+    assert_ne!(other, a);
+    change(&core, other);
+    let edited = text(&core, other);
+    assert_ne!(edited, A_TTL);
+    assert_eq!(next.read("other.ttl"), A_TTL);
+    drop(hold);
+
+    // No focus loss in the new project. Watch for the old request writing its edit.
+    let end = Instant::now() + Duration::from_secs(2);
+    while next.read("other.ttl") == A_TTL && Instant::now() < end {
+        thread::sleep(Duration::from_millis(5));
+    }
+    let disk = next.read("other.ttl");
+    assert_ne!(disk, edited, "old focus loss wrote the new project");
+    assert_eq!(disk, A_TTL);
+    assert!(dirty(&core, other));
+}
