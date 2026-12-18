@@ -807,6 +807,49 @@ fn repeated_catalog_entry_warns_and_its_fix_removes_the_repetition() {
 }
 
 #[test]
+fn keeping_a_value_keeps_it_also_in_a_read_only_import() {
+    let f = fixture();
+    let lib = f.project.with_file_name("library.ttl");
+    fs::write(&lib, "@prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . <http://e/lib> a owl:Ontology . <http://e/o#A> rdfs:label \"A\"@en .").expect("library");
+    fs::write(
+        f.project.join("main.ttl"),
+        ONTOLOGY
+            .replace(
+                "rdf:type owl:Ontology ;",
+                "rdf:type owl:Ontology ; owl:imports <http://e/lib> ;",
+            )
+            .replace("rdfs:label \"A\"@en", "rdfs:label \"A\"@en, \"Other\"@en"),
+    )
+    .expect("main");
+    fs::write(f.project.join("catalog-v001.xml"), format!("<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\"><uri name=\"http://e/lib\" uri=\"{}\"/></catalog>", resolver::file_iri(&lib))).expect("catalog");
+    let (core, _) = open(&f.project);
+    let d = find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).expect("conflict");
+    assert!(d.message.plain(|p| p.to_string()).contains("2 values"));
+    let keep = fix_titled(&d, "Keep “A”");
+    let labels = |value: &str| {
+        let snapshot = core.snapshots().latest();
+        d.locations
+            .iter()
+            .filter_map(|l| l.axiom)
+            .filter(|id| {
+                snapshot.component(*id).is_some_and(|c| {
+                    matches!(model::facts::shape(&c.component), model::facts::Shape::AnnotationAssertion { value: v, .. } if v.text() == Some(value))
+                })
+            })
+            .count()
+    };
+    assert_eq!(labels("A"), 2);
+    let p = core
+        .preview_quick_fix(&d.id, &keep.key, None)
+        .expect("preview");
+    assert_eq!(p.removed.len(), 1);
+    core.apply_quick_fix(&d.id, &keep.key, None, &p.key)
+        .expect("keep A");
+    assert_eq!((labels("A"), labels("Other")), (2, 0));
+    assert!(find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).is_none());
+}
+
+#[test]
 fn functional_annotation_fixes_respect_read_only_imports() {
     let f = fixture();
     let lib = f.project.with_file_name("library.ttl");
@@ -2343,7 +2386,6 @@ fn unsuppress_preserves_other_rules_after_external_reordering() {
 }
 
 #[test]
-#[should_panic(expected = "repeated label counted as another value")]
 fn functional_annotation_counts_distinct_values() {
     let f = fixture();
     imported_labels(&f);
@@ -2353,7 +2395,7 @@ fn functional_annotation_counts_distinct_values() {
     assert_eq!(d.locations.len(), 3);
     assert!(
         message.contains("2 values"),
-        "repeated label counted as another value: {message}"
+        "a value is counted once however often it is stated: {message}"
     );
 }
 
@@ -2372,7 +2414,6 @@ fn imported_labels(f: &Fixture) {
 }
 
 #[test]
-#[should_panic(expected = "keep removed a matching label")]
 fn keeping_a_label_preserves_matching_imported_assertions() {
     let f = fixture();
     imported_labels(&f);
@@ -2405,7 +2446,7 @@ fn keeping_a_label_preserves_matching_imported_assertions() {
     assert!(find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).is_some());
     assert_eq!(
         remaining, 2,
-        "keep removed a matching label: {:?}",
+        "keeping a value keeps every assertion of it: {:?}",
         preview.files
     );
 }

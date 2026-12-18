@@ -405,7 +405,6 @@ fn changed_lines(before: &str, after: &str) -> (Vec<String>, Vec<String>) {
 }
 
 #[test]
-#[should_panic(expected = "combined domain still reported as multiple")]
 fn combining_domains_across_files_clears_the_warning() {
     let (_folder, core) = project(&[
         (
@@ -429,5 +428,5 @@ fn combining_domains_across_files_clears_the_warning() {
     let remains = has_rule(&core, rule);
     core.undo().expect("undo");
     assert!(has_rule(&core, rule));
-    assert!(!remains, "combined domain still reported as multiple");
+    assert!(!remains, "the combined domain is one domain");
 }

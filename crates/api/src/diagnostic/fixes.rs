@@ -822,10 +822,10 @@ pub(crate) fn fixes(finding: &Finding, cx: &FixContext<'_>) -> Vec<Fix> {
                 ));
             }
         }
-        FindingKind::AnnotationValues { axioms, lang, .. } => {
+        FindingKind::AnnotationValues { values, lang, .. } => {
             if lang.is_none() {
                 // The same annotation in several documents: remove it from all but one.
-                for id in axioms.iter().skip(1) {
+                for id in values.iter().flatten().skip(1) {
                     let file = crate::names::doc_label(cx.snapshot, id.doc);
                     out.push((
                         text(format!("Remove Duplicate in {file}")),
@@ -833,24 +833,33 @@ pub(crate) fn fixes(finding: &Finding, cx: &FixContext<'_>) -> Vec<Fix> {
                     ));
                 }
             } else {
-                for keep in axioms {
-                    let value = cx
-                        .comp(*keep)
-                        .and_then(|c| match model::facts::shape(&c.component) {
-                            model::facts::Shape::AnnotationAssertion { value, .. }
-                            | model::facts::Shape::OntologyAnnotation { value, .. } => {
-                                value.text().map(str::to_owned)
-                            }
-                            _ => None,
-                        })
-                        .unwrap_or_default();
+                // One value stays with every assertion of it; equal assertions in several documents are the other
+                // rule's question.
+                for (at, group) in values.iter().enumerate() {
+                    let Some(keep) = group.first() else {
+                        continue;
+                    };
+                    // The value as the group has it: without surrounding space; none, no fix.
+                    let Some(value) =
+                        cx.comp(*keep)
+                            .and_then(|c| match model::facts::shape(&c.component) {
+                                model::facts::Shape::AnnotationAssertion { value, .. }
+                                | model::facts::Shape::OntologyAnnotation { value, .. } => {
+                                    value.text().map(|text| text.trim().to_owned())
+                                }
+                                _ => None,
+                            })
+                    else {
+                        continue;
+                    };
                     out.push((
                         text(format!("Keep \u{201c}{value}\u{201d}")),
                         Action::Commands(
-                            axioms
+                            values
                                 .iter()
-                                .filter(|id| *id != keep)
-                                .map(|id| remove(*id))
+                                .enumerate()
+                                .filter(|(other, _)| *other != at)
+                                .flat_map(|(_, group)| group.iter().map(|id| remove(*id)))
                                 .collect(),
                         ),
                     ));
