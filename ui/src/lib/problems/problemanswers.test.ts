@@ -41,7 +41,7 @@ function setup(handler: (cmd: string, args: unknown) => unknown): Workspace {
   return ws;
 }
 
-const preview = (): QuickFixPreview => ({ files: [], revision: 4, label: "Fix", added: [], removed: [], other: [], confirm: false });
+const preview = (): QuickFixPreview => ({ key: "p", files: [], label: "Fix", added: [], removed: [], other: [], confirm: false });
 
 function diagnostic(id: string, severity: Diagnostic["severity"] = "Warning"): Diagnostic {
   return {
@@ -53,7 +53,7 @@ function diagnostic(id: string, severity: Diagnostic["severity"] = "Warning"): D
     detail: [],
     related: [],
     suppressible: true,
-    fixes: [{ title: [{ type: "Text", value: "Fix" }], kind: { type: "Change", components: 1 } }],
+    fixes: [{ title: [{ type: "Text", value: "Fix" }], kind: { type: "Change", components: 1 }, key: "k" }],
   };
 }
 

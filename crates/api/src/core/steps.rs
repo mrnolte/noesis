@@ -165,10 +165,10 @@ impl Core {
                 if reads_back && let ApiError::Rejected(refused) = &mut error {
                     let token = self.keep(Waiting::read_back(tx))?;
                     // Without a place to offer it, nobody can decide: the change does not wait.
-                    if !refused.offer(crate::diagnostic::QuickFix {
-                        title: crate::diagnostic::RichText::new().text("Keep What RDF Reads"),
-                        kind: crate::diagnostic::QuickFixKind::AcceptReadBack { token },
-                    }) {
+                    if !refused.offer(crate::diagnostic::QuickFix::new(
+                        crate::diagnostic::RichText::new().text("Keep What RDF Reads"),
+                        crate::diagnostic::QuickFixKind::AcceptReadBack { token },
+                    )) {
                         self.discard_declarations(token);
                     }
                 }

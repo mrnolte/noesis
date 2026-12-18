@@ -1,9 +1,10 @@
 <!--
-  Quick-fix preview and input dialogs. Apply refetches the plan; changed rows require another acceptance.
+  Quick-fix preview and input dialogs. Apply accepts the change shown; the fix sends its key, and the core refuses
+  to apply another change.
 -->
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { commands, type QuickFixPreview } from "../api/bindings";
+  import { commands } from "../api/bindings";
   import { call } from "../api/core";
   import Dialog from "../shell/Dialog.svelte";
   import { DialogAction, type QuickfixRequest } from "../shell/dialogs.svelte";
@@ -19,9 +20,8 @@
   let field: HTMLInputElement | undefined = $state();
 
   onMount(() => field?.focus());
-  let refreshed = $state<QuickFixPreview | null>(null);
 
-  const preview = $derived(dialog.type === "preview" ? (refreshed ?? dialog.preview) : null);
+  const preview = $derived(dialog.type === "preview" ? dialog.preview : null);
   const current = () => session.alive && ws.dialog.current === request;
 
   function report(error: unknown) {
@@ -30,18 +30,8 @@
 
   function apply() {
     const asked = dialog;
-    const shown = preview;
-    if (asked.type !== "preview" || shown === null || !current()) return;
-    void action.run(async () => {
-      const fresh = await asked.refetch();
-      if (!current()) return;
-      const contents = (plan: QuickFixPreview) => JSON.stringify([plan.added, plan.removed, plan.other, plan.files]);
-      if (contents(fresh) !== contents(shown)) {
-        refreshed = fresh;
-        return;
-      }
-      asked.resolve(fresh);
-    }, report);
+    if (asked.type !== "preview" || !current()) return;
+    void action.run(async () => asked.resolve(true), report);
   }
 
   async function browse() {
@@ -65,7 +55,7 @@
 {#if dialog.type === "preview" && preview}
   <Dialog onsubmit={apply} busy={action.busy} title={dialog.title} {onclose}>
     <div class="qp">
-      {#if refreshed}<div class="note">The Project Changed; This Is What the Fix Does Now.</div>{/if}
+      {#if dialog.changed}<div class="note">The Project Changed; This Is What the Fix Does Now.</div>{/if}
       {#each preview.removed as tokens, i (i)}
         <div class="line rm"><span class="sign">−</span><Tokens {tokens} /></div>
       {/each}

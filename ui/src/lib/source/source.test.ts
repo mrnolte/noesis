@@ -211,7 +211,7 @@ describe("source editor", () => {
     message: [{ type: "Text", value: "A is not declared" }],
     detail: [],
     related: [],
-    fixes: [{ title: [{ type: "Text", value: fix }], kind: { type: "Change", components: 1 } }],
+    fixes: [{ title: [{ type: "Text", value: fix }], kind: { type: "Change", components: 1 }, key: "k" }],
     suppressible: true,
   });
 
@@ -250,7 +250,7 @@ describe("source editor", () => {
     // Edit › Apply First Quick Fix: the place the key also reaches (jsdom lays out no text for the editor's keys).
     applyFirstFix.run?.(null);
     await until(() => applied.length === 1);
-    expect(applied[0]).toMatchObject({ id: "d1", index: 0 });
+    expect(applied[0]).toMatchObject({ id: "d1", fix: "k" });
   });
 
   it("the_menu_of_a_mark_asked_for_last_wins", async () => {

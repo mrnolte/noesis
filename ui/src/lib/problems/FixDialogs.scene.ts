@@ -14,7 +14,7 @@ const space: TokenDto = { type: "Space", text: " " };
 const keyword = (text: string): TokenDto[] => [space, { type: "Keyword", text }, space];
 const preview: QuickFixPreview = {
   files: ["/p/acme-mfg/ontologies/mfg.ttl", "/p/acme-mfg/ontologies/mfg-de.ttl"],
-  revision: 4,
+  key: "k",
   label: "Create Inverse",
   added: [
     [entity("controlledBy", `${MFG}controlledBy`), ...keyword("Type"), { type: "Keyword", text: "ObjectProperty" }],
@@ -77,7 +77,7 @@ for (const theme of THEMES) {
     const ws = new Workspace();
     ws.project = projectInfo();
     ws.current = 3;
-    ws.dialog.replace({ type: "quickfixPreview", value: { type: "preview", title: "Create Inverse", preview, refetch: async () => preview, resolve: () => {} } });
+    ws.dialog.replace({ type: "quickfixPreview", value: { type: "preview", title: "Create Inverse", preview, changed: false, resolve: () => {} } });
     await mounted(ViewHost, { ws, children: createRawSnippet(() => ({ render: () => "<main></main>" })) }, async () => {
       await settled();
       await shoot(page.getByRole("dialog"), `fix-preview-${theme}`);

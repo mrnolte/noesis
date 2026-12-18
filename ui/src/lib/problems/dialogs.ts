@@ -8,10 +8,10 @@ export type FixDialog =
       /** The title of the fix. */
       title: string;
       preview: QuickFixPreview;
-      /** Plans the fix again, for a preview that is stale. */
-      refetch: () => Promise<QuickFixPreview>;
-      /** The preview the user accepted (the newest one), or `null` for Cancel. */
-      resolve: (accepted: QuickFixPreview | null) => void;
+      /** Whether the fix does something else than when it was chosen. */
+      changed: boolean;
+      /** Whether the user applies the change shown: `false` or `null` for Cancel. */
+      resolve: (accepted: boolean | null) => void;
     }
   | {
       type: "input";

@@ -84,6 +84,9 @@ fn renumber_keys(json: &mut Value, keys: &mut Vec<(Value, u64)>) {
                         keys.len() - 1
                     });
                     *value = Value::String(format!("key#{n}"));
+                } else if field == "key" && value.is_string() {
+                    // A fix's key hashes what it does, absolute paths included.
+                    *value = Value::String("<fix key>".to_owned());
                 } else {
                     renumber_keys(value, keys);
                 }

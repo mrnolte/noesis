@@ -356,11 +356,15 @@ impl Problem<'_> {
                 "Within one catalog the first entry wins; this one has no effect and can go.",
             ),
         );
-        diagnostic.set_stable_key(&format!(
-            "{}|{iri}|{}",
-            problem.file,
-            problem.line.unwrap_or_default()
-        ));
+        // The entry and how many equal ones come before it: repetitions on one line are distinct problems, and a
+        // line added above keeps the id.
+        diagnostic.set_stable_key(&self.catalog_entry_key().unwrap_or_else(|| {
+            format!(
+                "{}|{iri}|{}",
+                problem.file,
+                problem.line.unwrap_or_default()
+            )
+        }));
         diagnostic.related.push(first);
         diagnostic
     }
@@ -434,14 +438,14 @@ impl Problem<'_> {
             let (input, prompt) = (crate::diagnostic::InputKind::Iri, "Ontology IRI");
             diagnostic.origin =
                 crate::diagnostic::Origin::Fixed(vec![crate::diagnostic::fixes::Planned {
-                    fix: crate::diagnostic::QuickFix {
-                        title: RichText::new().text("Change Ontology IRI…"),
-                        kind: crate::diagnostic::QuickFixKind::Input {
+                    fix: crate::diagnostic::QuickFix::new(
+                        RichText::new().text("Change Ontology IRI…"),
+                        crate::diagnostic::QuickFixKind::Input {
                             input,
                             initial: iri.to_owned(),
                             prompt: prompt.to_owned(),
                         },
-                    },
+                    ),
                     action: crate::diagnostic::fixes::Action::Input {
                         input,
                         initial: iri.to_owned(),

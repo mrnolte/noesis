@@ -12,7 +12,7 @@ use specta::Type;
 
 use crate::diagnostic::locate::Locator;
 use crate::diagnostic::{Diagnostic, Location, Origin, RichText};
-use crate::dto::{RevisionDto, SharedStr};
+use crate::dto::SharedStr;
 use crate::view::TokenDto;
 
 /// What a fix needs before it can run.
@@ -64,15 +64,34 @@ pub struct QuickFix {
     pub title: RichText,
     /// How.
     pub kind: QuickFixKind,
+    /// The fix with what it does as planned: a fix of the problem planned to do something else has another key, and
+    /// is not the one that was offered.
+    pub key: String,
+}
+
+impl QuickFix {
+    /// The fix `title` that does `kind`, keyed by both. [`Fixer::plan`] keys each fix it plans by the action instead:
+    /// that key is the one applying a fix looks for, so a fix made here and not planned (a jump at a refusal, keeping
+    /// what RDF reads) is never applied by its key.
+    pub(crate) fn new(title: RichText, kind: QuickFixKind) -> QuickFix {
+        let key = key_of(&title, &kind);
+        QuickFix { title, kind, key }
+    }
+}
+
+/// The key of a fix or a preview: its title and what it does.
+pub(super) fn key_of(title: &RichText, does: &dyn std::fmt::Debug) -> String {
+    let text = format!("{}\u{1f}{does:?}", title.plain(|p| p.to_string()));
+    model::ContentHash::of(text.as_bytes()).to_string()
 }
 
 /// What a quick fix would change.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct QuickFixPreview {
+    /// Exactly this change: applying the fix with this key does it or nothing.
+    pub key: String,
     /// Absolute paths of all affected files.
     pub files: Vec<camino::Utf8PathBuf>,
-    /// The revision it was planned on.
-    pub revision: RevisionDto,
     /// The label of the transaction (the undo menu).
     pub label: String,
     /// Components it adds or that replace others, as the rows show them.
@@ -139,12 +158,12 @@ impl Planned {
     /// A jump to `location`, titled `title`.
     pub(crate) fn go(title: &'static str, location: Location) -> Planned {
         Planned {
-            fix: QuickFix {
-                title: RichText::new().text(title),
-                kind: QuickFixKind::Navigate {
+            fix: QuickFix::new(
+                RichText::new().text(title),
+                QuickFixKind::Navigate {
                     location: location.clone(),
                 },
-            },
+            ),
             action: Action::Go(location),
         }
     }
@@ -200,10 +219,10 @@ impl<'a> Fixer<'a> {
                     && let Some(id) = d.location().and_then(|l| l.axiom)
                 {
                     out.push(Planned {
-                        fix: QuickFix {
-                            title: RichText::new().text("Remove Import"),
-                            kind: QuickFixKind::Change { components: 1 },
-                        },
+                        fix: QuickFix::new(
+                            RichText::new().text("Remove Import"),
+                            QuickFixKind::Change { components: 1 },
+                        ),
                         action: Action::Commands(vec![Command::RemoveComponent { id }]),
                     });
                 }
@@ -225,6 +244,9 @@ impl<'a> Fixer<'a> {
                     out.push(Planned::go(title, location));
                 }
             }
+        }
+        for planned in &mut out {
+            planned.fix.key = key_of(&planned.fix.title, &planned.action);
         }
         out
     }
@@ -1312,7 +1334,7 @@ pub(crate) fn preview(snapshot: &Snapshot, label: String, commands: &[Command]) 
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect(),
-        revision: snapshot.revision().into(),
+        key: change_key(&label, commands),
         label,
         added,
         removed,
@@ -1321,12 +1343,17 @@ pub(crate) fn preview(snapshot: &Snapshot, label: String, commands: &[Command]) 
     }
 }
 
+/// The key of the preview of `commands` labelled `label`.
+pub(crate) fn change_key(label: &str, commands: &[Command]) -> String {
+    key_of(&RichText::new().text(label.to_owned()), &commands)
+}
+
 /// The quick fix the UI shows for `fix`.
 pub(crate) fn dto(fix: &Fix, locate: impl Fn(&Target) -> Location) -> QuickFix {
     let (title, action) = fix;
-    QuickFix {
-        title: title.clone(),
-        kind: match action {
+    QuickFix::new(
+        title.clone(),
+        match action {
             Action::External(_) => QuickFixKind::Change { components: 0 },
             Action::Commands(commands) => QuickFixKind::Change {
                 components: u32::try_from(commands.len()).unwrap_or(u32::MAX),
@@ -1348,7 +1375,7 @@ pub(crate) fn dto(fix: &Fix, locate: impl Fn(&Target) -> Location) -> QuickFix {
                 prompt: prompt.clone(),
             },
         },
-    }
+    )
 }
 
 #[cfg(test)]

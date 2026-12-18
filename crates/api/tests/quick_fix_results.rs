@@ -51,10 +51,15 @@ fn apply(core: &Core, rule: &str, title: &str) -> bool {
         return false;
     };
     let preview = core
-        .preview_quick_fix(&diagnostic.id, index, None)
+        .preview_quick_fix(&diagnostic.id, &diagnostic.fixes[index].key, None)
         .unwrap_or_else(|e| panic!("preview {title}: {e}"));
-    core.apply_quick_fix(&diagnostic.id, index, None, preview.revision)
-        .unwrap_or_else(|e| panic!("apply {title}: {e}"));
+    core.apply_quick_fix(
+        &diagnostic.id,
+        &diagnostic.fixes[index].key,
+        None,
+        &preview.key,
+    )
+    .unwrap_or_else(|e| panic!("apply {title}: {e}"));
     true
 }
 
@@ -339,7 +344,7 @@ fn file_fix_preview_lists_a_removed_duplicate_line() {
         .find(|d| d.rule == "project.catalog-repeated")
         .unwrap_or_else(|| panic!("no repeated catalog entry"));
     let preview = core
-        .preview_quick_fix(&diagnostic.id, 0, None)
+        .preview_quick_fix(&diagnostic.id, &diagnostic.fixes[0].key, None)
         .unwrap_or_else(|e| panic!("preview: {e}"));
     let line = |tokens: &Vec<api::view::TokenDto>| -> String {
         tokens
@@ -356,7 +361,7 @@ fn file_fix_preview_lists_a_removed_duplicate_line() {
     added.sort();
     // What the file loses, and nothing it does not gain.
     let path = root.join("catalog-v001.xml");
-    core.apply_quick_fix(&diagnostic.id, 0, None, preview.revision)
+    core.apply_quick_fix(&diagnostic.id, &diagnostic.fixes[0].key, None, &preview.key)
         .unwrap_or_else(|e| panic!("apply: {e}"));
     let after = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read: {e}"));
     let diff = changed_lines(catalog, &after);
