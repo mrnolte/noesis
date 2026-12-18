@@ -119,6 +119,72 @@ fn new(kind: NewFileKind, folder: &str, name: &str) -> NewFileDto {
 }
 
 #[test]
+#[should_panic(expected = "old deletion entered new history")]
+fn a_late_delete_does_not_enter_the_next_projects_history() {
+    use api::trash::{RestoreError, Trash, TrashedItem};
+    use camino::Utf8Path;
+
+    struct PausedTrash(FolderTrash);
+    impl Trash for PausedTrash {
+        fn trash(&self, path: &Utf8Path) -> Result<TrashedItem, String> {
+            let item = self.0.trash(path)?;
+            tasks::pause::point("trash.moved");
+            Ok(item)
+        }
+
+        fn restore(&self, item: &TrashedItem, to: &Utf8Path) -> Result<(), RestoreError> {
+            self.0.restore(item, to)
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let root = Utf8Path::from_path(dir.path()).unwrap_or_else(|| panic!("non-UTF-8 path"));
+    let core = Core::with(CoreOptions {
+        trash: Some(Arc::new(PausedTrash(FolderTrash::new(root.join("trash"))))),
+        ..CoreOptions::default()
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    let open_project = |name: &str| {
+        let path = root.join(name);
+        fs::create_dir(&path).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(path.join("o.ttl"), O_TTL).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(path.join("notes.md"), name).unwrap_or_else(|e| panic!("{e}"));
+        core.open_project(
+            &path,
+            &OpenOptions {
+                offline: true,
+                cache: Some(root.join("cache")),
+                ..OpenOptions::default()
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    };
+    open_project("first");
+    let hold = tasks::pause::hold("trash.moved");
+    let deleting = {
+        let core = core.clone();
+        std::thread::spawn(move || core.delete_files(&["notes.md".to_owned()]))
+    };
+    assert!(hold.reached(std::time::Duration::from_secs(20)));
+    assert!(!root.join("first/notes.md").exists());
+    core.close_project(&api::CloseOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    open_project("second");
+    let depth = || core.undo_state().unwrap_or_else(|e| panic!("{e}")).undo_len;
+    assert_eq!(depth(), 0);
+    hold.release();
+    let result = deleting
+        .join()
+        .unwrap_or_else(|_| panic!("delete panicked"));
+    assert_eq!(
+        fs::read_to_string(root.join("second/notes.md")).unwrap_or_default(),
+        "second"
+    );
+    assert_eq!(depth(), 0, "old deletion entered new history: {result:?}");
+}
+
+#[test]
 fn new_file_kinds_undo_redo() {
     let open = open(&[("o.ttl", O_TTL)]);
     // An ontology in each format loads with its ontology IRI.
