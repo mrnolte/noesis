@@ -66,7 +66,7 @@
   </Dialog>
 {:else if dialog?.type === "failed"}
   {@const docs = dialog.errors.map((e) => e.doc)}
-  <Dialog title={`${subject(docs)} Not Saved`} onclose={() => saving.dismiss()}>
+  <Dialog title={`${subject(docs)} ${dialog.merging ? "Not Merged" : "Not Saved"}`} onclose={() => saving.dismiss()}>
     <ul class="errors">
       {#each dialog.errors as error (error.doc)}
         <li><span class="file">{ws.fileName(error.doc)}</span> {error.message}</li>
@@ -78,7 +78,7 @@
         class="btn"
         onclick={() => {
           // Before the dialog goes: `docs` follows it.
-          void saving.save(docs);
+          void (dialog.merging ? saving.merge(docs) : saving.save(docs));
           saving.dismiss();
         }}>Retry</button
       >

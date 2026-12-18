@@ -2154,6 +2154,8 @@ export type MergeReport = {
 	revision: RevisionDto,
 	/**  The documents merged, each with the number of changes where it was kept against its file. */
 	merged: MergedDocument[],
+	/**  The documents not merged, each with the reason; their files are still to be decided about. */
+	failed: SaveErrorDto[],
 };
 
 /**  One merged document. */

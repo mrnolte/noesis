@@ -448,7 +448,7 @@ describe("saving", () => {
         case "reload_documents":
           return 6;
         case "merge_external":
-          return { revision: 7, merged: [{ doc: 1, conflicts: 2 }] };
+          return { revision: 7, merged: [{ doc: 1, conflicts: 2 }], failed: [] };
         case "save":
           return report([], [1]);
         default:
@@ -543,6 +543,21 @@ describe("saving", () => {
     w.saving.externally({ revision: 7, changed: [], resolved: [1] });
     flushSync();
     expect(w.saving.dialog).toBeNull();
+  });
+
+  it("a_document_merge_could_not_take_stays_to_be_decided", async () => {
+    mockIPC((cmd) =>
+      cmd === "merge_external"
+        ? { revision: 7, merged: [{ doc: 1, conflicts: 0 }], failed: [{ ...failure(2, "Io"), message: "o.ofn does not read at line 3" }] }
+        : null,
+    );
+    const w = opened();
+    w.externallyChanged = [1, 2];
+    await w.saving.merge([1, 2]);
+    flushSync();
+    expect(title()).toBe("o.ofn Not Merged");
+    expect(document.body.textContent).toContain("does not read at line 3");
+    expect(w.externallyChanged).toEqual([2]);
   });
 
   it("keep_mine_after_refused_save_saves_at_once", async () => {

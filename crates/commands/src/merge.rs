@@ -90,16 +90,21 @@ impl External {
         let mut added = Vec::new();
         // Values added in `mine` by this merge: a file may change two components into one.
         let mut adding: HashSet<&Comp> = HashSet::new();
-        let differs_logically = |old: &Comp| {
-            store
-                .logically_equal(&old.component)
-                .any(|key| store.get(key).is_some_and(|comp| comp != old))
+        // Whether `mine` holds a variant of `comp` (logically equal, other annotations) of its own: one the base did
+        // not have. A variant from the base is no change of `mine` and competes with nothing.
+        let base = self.base.version.store();
+        let own_variant = |comp: &Comp| {
+            store.logically_equal(&comp.component).any(|key| {
+                store
+                    .get(key)
+                    .is_some_and(|mine| mine != comp && base.find(mine).is_none())
+            })
         };
         for (_, old) in &self.diff.removed {
             match store.find(old) {
                 Some(key) => removed.push(Command::RemoveComponent { id: id(key) }),
                 // Changed in `mine` (only its annotations, else it would not be found logically): kept.
-                None if differs_logically(old) => conflicts += 1,
+                None if own_variant(old) => conflicts += 1,
                 // Removed in both.
                 None => {}
             }
@@ -123,7 +128,7 @@ impl External {
             if store.find(new).is_some() || adding.contains(&**new) {
                 continue;
             }
-            if store.logically_equal(&new.component).next().is_some() {
+            if own_variant(new) {
                 // Added in both with other annotations: `mine` is kept.
                 conflicts += 1;
                 continue;

@@ -169,6 +169,20 @@ impl PendingSource {
         }
     }
 
+    /// The line (from 1) of the first region of the text that did not read into `components`, its components as
+    /// read: a syntax error, or a block the reader rejected, as the source text marks them
+    /// ([`SourceText::broken`]); 1 if the text does not parse at all. `None` if all of it read. Builds the source text
+    /// for it: call it on a task.
+    pub fn first_unread_line(self, components: &[Arc<Comp>]) -> Option<usize> {
+        let Some(source) = self.into_source_text(components, |_| None, &|| false) else {
+            return Some(1);
+        };
+        source
+            .broken()
+            .first()
+            .map(|broken| broken.line(source.text()))
+    }
+
     /// Maps `components`, read from the text, to their spans and builds the source text, once `key` gives their
     /// keys (from the store of the document). The keys, the block table and the mapping run in parallel. `None` if
     /// `cancelled` says so between the stages.

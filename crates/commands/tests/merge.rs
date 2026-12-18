@@ -77,6 +77,58 @@ fn merge_takes_external_additions_and_removals() {
     assert_eq!(merged.applied.inverse.label, commands::merge::LABEL);
 }
 
+/// The file of `o0` with :A, :B and a declaration of :A with a comment.
+fn with_commented_a() -> ParsedOntology {
+    file(
+        "Declaration(Class(:A))\nDeclaration(Class(:B))\nDeclaration(Annotation(rdfs:comment \"why\") Class(:A))\n",
+    )
+}
+
+/// The declaration of :A with the comment `comment`.
+fn commented_a(comment: &str) -> Arc<Comp> {
+    file(&format!(
+        "Declaration(Annotation(rdfs:comment \"{comment}\") Class(:A))\n"
+    ))
+    .components
+    .into_iter()
+    .find(|comp| !matches!(comp.component, model::Component::OntologyID(_)))
+    .unwrap_or_else(|| panic!("no declaration"))
+}
+
+#[test]
+fn a_variant_added_on_disk_beside_an_unchanged_one_is_taken() {
+    let (mut writer, a, _, _) = writer();
+    apply(
+        &mut writer,
+        vec![Command::AddComponent {
+            doc: a,
+            component: declare_class("X"),
+        }],
+    );
+    // The file keeps the declaration of :A and adds one with a comment; mine left :A alone.
+    let merged = merge(&mut writer, a, with_commented_a());
+    assert_eq!(merged.conflicts, 0);
+    assert!(has(&writer, a, &declare_class("A")));
+    assert!(has(&writer, a, &commented_a("why")));
+    assert!(has(&writer, a, &declare_class("X")), "mine stays");
+}
+
+#[test]
+fn a_variant_added_on_both_sides_keeps_mine_and_counts_a_conflict() {
+    let (mut writer, a, _, _) = writer();
+    apply(
+        &mut writer,
+        vec![Command::AddComponent {
+            doc: a,
+            component: commented_a("mine"),
+        }],
+    );
+    let merged = merge(&mut writer, a, with_commented_a());
+    assert_eq!(merged.conflicts, 1);
+    assert!(has(&writer, a, &commented_a("mine")));
+    assert!(!has(&writer, a, &commented_a("why")));
+}
+
 #[test]
 fn merge_takes_external_annotation_change() {
     let (mut writer, a, _, _) = writer();

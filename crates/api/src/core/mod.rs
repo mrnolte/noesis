@@ -204,6 +204,9 @@ struct Inner {
     /// How often a save by itself was asked for, for tests.
     #[cfg(any(test, feature = "test-hooks"))]
     auto_saves_asked: AtomicU64,
+    /// How many rounds of saving by itself ended, reports sent, for tests.
+    #[cfg(any(test, feature = "test-hooks"))]
+    auto_save_rounds: AtomicU64,
     /// Holds on saving, for tests.
     save_hold: Arc<Hold>,
     /// Holds on copying files into the project after its first file, for tests.
@@ -593,6 +596,8 @@ impl Core {
                 auto_save_again: AtomicBool::new(false),
                 #[cfg(any(test, feature = "test-hooks"))]
                 auto_saves_asked: AtomicU64::new(0),
+                #[cfg(any(test, feature = "test-hooks"))]
+                auto_save_rounds: AtomicU64::new(0),
                 save_hold: Arc::default(),
                 copy_hold: Arc::default(),
                 diagnostic_generation: AtomicU64::new(0),

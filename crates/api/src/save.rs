@@ -154,6 +154,8 @@ pub struct MergeReport {
     pub revision: RevisionDto,
     /// The documents merged, each with the number of changes where it was kept against its file.
     pub merged: Vec<MergedDocument>,
+    /// The documents not merged, each with the reason; their files are still to be decided about.
+    pub failed: Vec<SaveErrorDto>,
 }
 
 /// One merged document.

@@ -14,8 +14,8 @@ type SaveDialog =
   | { type: "external"; deleted: boolean; changes: DiskChange[]; saving: number[] }
   /** Saving rewrites files in a new layout: asked once per document, the core remembers the answer. */
   | { type: "rewrite"; docs: number[] }
-  /** Documents that could not be saved, with the reasons. */
-  | { type: "failed"; errors: SaveErrorDto[] }
+  /** Documents that could not be saved (or merged), with the reasons; Retry does the same again. */
+  | { type: "failed"; errors: SaveErrorDto[]; merging?: boolean }
   /** A merge kept the user's version where the file changed the same parts. */
   | { type: "merged"; conflicts: { doc: number; conflicts: number }[] }
   /** Unsaved changes before closing, of documents and text files (also of other windows of the project), asked for
@@ -261,14 +261,16 @@ export class Saving {
     }
   }
 
-  /** „Merge“: three-way on components; where both changed the same, the user's version stays. */
+  /** „Merge“: three-way on components; where both changed the same, the user's version stays. A document that could
+   *  not be merged says why and stays to be decided about. */
   async merge(docs: number[]) {
     this.dismiss();
     try {
       const report = await call(commands.mergeExternal(docs));
-      this.settled(docs);
+      this.settled(report.merged.map((m) => m.doc));
       const conflicts = report.merged.filter((m) => m.conflicts > 0);
       if (conflicts.length > 0) this.show({ type: "merged", conflicts });
+      if (report.failed.length > 0) this.show({ type: "failed", errors: report.failed, merging: true });
     } catch (err) {
       this.report(err);
     }
