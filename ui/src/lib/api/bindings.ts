@@ -3086,7 +3086,7 @@ export type SaveErrorCode =
 "ExternallyDeleted" | 
 /**  Saving rewrites the file in a new layout: the UI asks once. */
 "RewriteNeedsConfirmation" | 
-/**  The file is not UTF-8. */
+/**  The file is not UTF-8, or would hold a character the encoding it declares cannot (ASCII). */
 "UnsupportedEncoding" | 
 /**  The document is read-only. */
 "ReadOnly" | 

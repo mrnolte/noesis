@@ -104,13 +104,26 @@ pub enum SaveError {
         /// Its format.
         format: Format,
     },
-    /// The file is not UTF-8; Noesis does not convert it silently.
-    #[error("{doc} is stored as {encoding}; Noesis only saves UTF-8")]
+    /// The file is in an encoding Noesis does not write; it does not convert it silently.
+    #[error("{doc} is stored as {encoding}; Noesis only saves UTF-8 and US-ASCII")]
     UnsupportedEncoding {
         /// The document.
         doc: DocId,
         /// The file's encoding.
         encoding: Encoding,
+    },
+    /// The bytes to write hold a character the encoding their own declaration names cannot hold (ASCII); a reader
+    /// that follows the declaration would refuse the file. Nothing was written.
+    #[error(
+        "{path} declares {encoding}, which cannot hold \"{character}\"; declare UTF-8 or leave the character out"
+    )]
+    NotInEncoding {
+        /// The file.
+        path: Utf8PathBuf,
+        /// The encoding the bytes declare.
+        encoding: Encoding,
+        /// The first character it cannot hold.
+        character: char,
     },
     /// Horned-OWL could not write the document, or what was written does not read back to it.
     #[error(transparent)]
@@ -245,12 +258,18 @@ pub fn write(job: &SaveJob, options: &SaveOptions) -> Result<FileState, SaveErro
 /// Writes `bytes` to the file `path` atomically, as [`write()`] does for a document: for files written apart from
 /// saving a document, e.g. by `noesis format`. A file in a version `replaces` does not allow is refused; checked
 /// before the bytes are written and again right before the file is replaced. A file that holds the bytes already
-/// passes.
+/// passes. Bytes their own declaration cannot hold are refused before anything is written
+/// ([`Encoding::check_declared`]).
 pub fn write_bytes(
     path: &Utf8Path,
     bytes: &[u8],
     replaces: &Replaces,
 ) -> Result<FileState, SaveError> {
+    Encoding::check_declared(bytes).map_err(|outside| SaveError::NotInEncoding {
+        path: path.to_owned(),
+        encoding: outside.encoding,
+        character: outside.character,
+    })?;
     let io_error = |source| SaveError::Io {
         path: path.to_owned(),
         source,
