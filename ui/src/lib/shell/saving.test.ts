@@ -110,6 +110,28 @@ describe("saving", () => {
     expect(calls).toEqual(["input_text", "save_all"]);
   });
 
+  it.fails("a_save_waiting_for_input_stops_when_its_session_ends", async () => {
+    const calls: string[] = [];
+    mockIPC((cmd) => {
+      calls.push(cmd);
+      return cmd === "save" ? report([], [1]) : null;
+    });
+    const w = opened();
+    let answer!: () => void;
+    const queue = new InputQueue(1, 1, 4, () => new Promise<InputResult>((resolve) => {
+      answer = () => resolve({ diagnostics: [], seq: 1, version: 5, applied: true, resync: null, joined: [], drafts: [], message: null });
+    }), () => false);
+    w.inputs.add(queue);
+    queue.push(ChangeSet.of({ from: 3, insert: "d" }, 3), textOf(3));
+    const saving = w.saving.save([1], true);
+    await until(() => answer !== undefined);
+    w.session.end();
+    answer();
+    const saved = await saving;
+    expect(calls).not.toContain("save");
+    expect(saved).toBe(false);
+  });
+
   it("save_all_fails_with_draft_left", async () => {
     // The core resynced the editor: its input stays as a draft, which no save writes.
     const calls: string[] = [];
