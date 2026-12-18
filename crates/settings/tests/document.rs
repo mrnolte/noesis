@@ -30,9 +30,9 @@ fn project_file(root: &Utf8Path, text: &str) {
 /// Writes what `plan` gives for the project in `root`, as the core does: nothing if it is the file as it is.
 fn write(
     root: &Utf8Path,
-    plan: Result<Vec<u8>, settings::SettingsError>,
+    plan: Result<settings::Planned, settings::SettingsError>,
 ) -> Result<(), settings::SettingsError> {
-    let bytes = plan?;
+    let bytes = plan?.after;
     let path = root.join(PROJECT_SETTINGS);
     if fs::read(&path).unwrap_or_default() != bytes {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -102,8 +102,8 @@ fn project_text(root: &Utf8Path) -> String {
     fs::read_to_string(root.join(PROJECT_SETTINGS)).unwrap()
 }
 
-fn apply(root: &Utf8Path, file: &str, bytes: Vec<u8>) {
-    fs::write(root.join(file), bytes).unwrap();
+fn apply(root: &Utf8Path, file: &str, planned: settings::Planned) {
+    fs::write(root.join(file), planned.after).unwrap();
 }
 
 #[test]
@@ -144,7 +144,6 @@ fn excluding_a_file_keeps_the_other_values_of_an_inline_project_table() {
 }
 
 #[test]
-#[should_panic(expected = "reset must clear the effective rule")]
 fn resetting_a_rule_removes_a_key_with_surrounding_spaces() {
     let (_dir, root) = folder();
     project_file(&root, "[diagnostics.rules]\n\" owl.punning \" = false\n");
@@ -157,13 +156,26 @@ fn resetting_a_rule_removes_a_key_with_surrounding_spaces() {
 }
 
 #[test]
-#[should_panic(expected = "unrelated exclusions must stay intact")]
 fn moving_a_file_preserves_unrelated_duplicate_exclusions() {
     let (_dir, root) = folder();
     project_file(&root, "[project]\nexclude = ['c.ttl', './c.ttl']\n");
     let moves = [(key(&root, "a.ttl"), key(&root, "b.ttl"))];
     let plan = settings::with_file_moved(&root, &moves).unwrap();
     assert!(plan.is_empty(), "unrelated exclusions must stay intact");
+}
+
+#[test]
+fn resetting_a_group_reaches_it_under_a_dotted_table_name_with_spaces() {
+    let (_dir, root) = folder();
+    project_file(
+        &root,
+        "\"diagnostics.groups\" = { \" modeling \" = false, naming = false }\n",
+    );
+    assert_eq!(diagnostics(&root).groups.get("modeling"), Some(&false));
+    set_project_group(&root, "modeling", None).unwrap();
+    let found = diagnostics(&root);
+    assert_eq!(found.groups.get("modeling"), None);
+    assert_eq!(found.groups.get("naming"), Some(&false));
 }
 
 #[test]
@@ -253,9 +265,9 @@ fn suppressing_keeps_the_entries_of_an_inline_array_of_tables() {
     apply(&root, SUPPRESSIONS, bytes);
     assert_eq!(
         settings::read_suppressions(&root).unwrap(),
-        [old, new.clone()]
+        [old.clone(), new.clone()]
     );
-    let bytes = settings::without_suppression(&root, 0).unwrap();
+    let bytes = settings::without_suppression(&root, &old, 0).unwrap();
     apply(&root, SUPPRESSIONS, bytes);
     assert_eq!(settings::read_suppressions(&root).unwrap(), [new]);
 }
@@ -355,7 +367,7 @@ fn removing_what_is_not_there_changes_no_file() {
         closure: Vec::new(),
     };
     let bytes = settings::with_language_target(&root, &target).unwrap();
-    assert_eq!(String::from_utf8(bytes).unwrap(), inline);
+    assert_eq!(String::from_utf8(bytes.after).unwrap(), inline);
 }
 
 #[test]

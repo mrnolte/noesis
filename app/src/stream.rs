@@ -120,6 +120,9 @@ pub struct StreamState {
     pub seq: u64,
     /// The running tasks.
     pub tasks: TaskList,
+    /// For a project window, the settings entries that followed moved files and can still be taken back: an event
+    /// the window missed cannot offer it any more.
+    pub followed: Option<EntriesFollowed>,
 }
 
 /// The number of the last event sent to each window, by label, for the app's life: a window opened again under its
@@ -180,6 +183,7 @@ mod tests {
         let files = CoreEventKind::from(api::Event::FilesChanged(FilesChanged { folders: vec![] }));
         assert!(files.shared());
         let followed = CoreEventKind::EntriesFollowed(EntriesFollowed {
+            id: 1,
             token: None,
             moves: vec![],
             error: None,

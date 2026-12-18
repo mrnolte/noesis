@@ -418,7 +418,7 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 	/**  The entries of the project's suppressions. */
 	suppressions: () => typedError<SuppressionDto[], ErrorDto>(__TAURI_INVOKE("suppressions")),
 	/**  Removes an entry of the project's suppressions. */
-	unsuppress: (index: number) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("unsuppress", { index })),
+	unsuppress: (suppression: SuppressionDto) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("unsuppress", { suppression })),
 	/**  One page of a group of the Problems window. */
 	problemPage: (key: ProblemGroupKey, filter: ProblemFilter, offset: number, limit: number) => typedError<ProblemPage, ErrorDto>(__TAURI_INVOKE("problem_page", { key, filter, offset, limit })),
 	/**  The marks of the scroll bar of a source text. */
@@ -1320,6 +1320,8 @@ export type EntityView = {
  *  new places, without an undo step; `token` takes it back ([`Core::undo_followed`](crate::Core::undo_followed)).
  */
 export type EntriesFollowed = {
+	/**  Names this report, unique for the process: a window that hears it again shows it once. */
+	id: number,
 	/**  What takes the change back; `None` if nothing was written. */
 	token: number | null,
 	/**  The moves. */
@@ -3373,6 +3375,11 @@ export type StreamState = {
 	seq: number,
 	/**  The running tasks. */
 	tasks: TaskList,
+	/**
+	 *  For a project window, the settings entries that followed moved files and can still be taken back: an event
+	 *  the window missed cannot offer it any more.
+	 */
+	followed: EntriesFollowed | null,
 };
 
 /**  A mark on the scroll bar of a source text. */
@@ -3392,9 +3399,12 @@ export type SuppressScope =
 /**  Every problem of the rule in the file. */
 "File";
 
-/**  One entry of `suppressions.toml`, for the settings page. */
+/**
+ *  One entry of `suppressions.toml`, for the settings page; [`Core::unsuppress`](crate::Core::unsuppress) takes it
+ *  back as it was given.
+ */
 export type SuppressionDto = {
-	/**  Its number in the file; [`Core::unsuppress`](crate::Core::unsuppress) takes it. */
+	/**  Its place among the entries when it was read; the entry itself counts, should they have moved since. */
 	index: number,
 	/**  The rule. */
 	rule: string,

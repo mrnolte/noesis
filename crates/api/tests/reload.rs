@@ -337,7 +337,6 @@ fn returning_to_the_saved_bytes_clears_the_external_conflict() {
 }
 
 #[test]
-#[should_panic(expected = "the single file must return after recreation")]
 fn recreating_the_single_file_restores_it_without_loading_its_siblings() {
     let folder = project(&[("b.ttl", B_TTL), ("a.ttl", A_TTL)]);
     let path = folder.path.join("b.ttl");
@@ -658,7 +657,6 @@ fn followed(events: &Receiver<Event>) -> Vec<api::EntriesFollowed> {
 }
 
 #[test]
-#[should_panic(expected = "the later reload must own the source text")]
 fn reload_before_open_registers_its_mapping_keeps_the_new_source() {
     let folder = project(&[("b.ttl", B_TTL)]);
     let core = core();
@@ -688,7 +686,6 @@ fn reload_before_open_registers_its_mapping_keeps_the_new_source() {
 }
 
 #[test]
-#[should_panic(expected = "a kept document must not gain a duplicate path")]
 fn editing_during_a_format_change_keeps_one_document_at_the_path() {
     let folder = project(&[("c.owl", C_OWL)]);
     let core = core();
@@ -718,7 +715,6 @@ fn editing_during_a_format_change_keeps_one_document_at_the_path() {
 }
 
 #[test]
-#[should_panic(expected = "a previous project must not undo the current move")]
 fn a_move_token_cannot_undo_settings_in_the_next_project() {
     let core = core();
     let move_file = |folder: &Folder| {
@@ -755,6 +751,45 @@ fn a_move_token_cannot_undo_settings_in_the_next_project() {
     );
     core.undo_followed(current)
         .unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn the_last_report_of_followed_entries_waits_for_a_window_that_missed_it() {
+    let core = core();
+    let folder = project(&[("b.ttl", B_TTL), ("c.ttl", A_TTL)]);
+    fs::create_dir_all(folder.path.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+    let settings = folder.write(
+        ".noesis/settings.toml",
+        "[[language.target]]\nfile = \"b.ttl\"\nontology = \"EL\"\n",
+    );
+    open(&core, &folder, false);
+    assert_eq!(core.followed(), None);
+    let moved = |name: &str, to: &str| {
+        let (old, new) = (folder.path.join(name), folder.path.join(to));
+        fs::rename(&old, &new).unwrap_or_else(|e| panic!("{e}"));
+        reload(&core, &[&old, &new]);
+        core.followed().unwrap_or_else(|| panic!("a report"))
+    };
+    let written = moved("b.ttl", "moved.ttl");
+    assert_eq!(
+        (written.token, written.error.as_deref()),
+        (Some(written.id), None)
+    );
+    core.undo_followed(written.id)
+        .unwrap_or_else(|e| panic!("{e}"));
+    // Taken back: nothing is left to report.
+    assert_eq!(core.followed(), None);
+    assert!(core.undo_followed(written.id).is_err());
+    // Settings that cannot be read: the report says why, and nothing takes it back.
+    fs::write(
+        &settings,
+        "[[language.target]]\nfile = \"c.ttl\"\nontology = \n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let failed = moved("c.ttl", "d.ttl");
+    assert_ne!(failed.id, written.id);
+    assert_eq!(failed.token, None);
+    assert!(failed.error.is_some());
 }
 
 #[test]

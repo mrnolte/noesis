@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use camino::Utf8Path;
 use toml_edit::{Value, value};
 
-use crate::document::{SettingsDocument, set};
+use crate::document::{Planned, SettingsDocument, set};
 use crate::project::{PROJECT_SETTINGS, SettingsError};
 
 /// What the settings say about one rule.
@@ -74,8 +74,11 @@ fn changed(
     keys: &[&str],
     key: &str,
     item: Option<Value>,
-) -> Result<Vec<u8>, SettingsError> {
+) -> Result<Planned, SettingsError> {
     let mut doc = SettingsDocument::open(&root.join(PROJECT_SETTINGS))?;
+    let parts: Vec<&str> = keys.iter().copied().chain([key]).collect();
+    // The names of rules and groups are read without spaces around.
+    let other = doc.remove_other_spellings(&parts, true);
     match item {
         Some(item) => {
             set(doc.table_mut(keys)?, key, value(item));
@@ -84,13 +87,13 @@ fn changed(
             let removed = doc
                 .existing_table_mut(keys)?
                 .and_then(|table| table.remove(key));
-            if removed.is_none() {
+            if removed.is_none() && !other {
                 return Ok(doc.unchanged());
             }
             doc.prune(keys);
         }
     }
-    Ok(doc.bytes())
+    Ok(doc.planned())
 }
 
 /// The settings file of the project in `root` with what it says about rule `rule`; `None` removes it (the default:
@@ -99,7 +102,7 @@ pub fn with_project_rule(
     root: &Utf8Path,
     rule: &str,
     setting: Option<&RuleSetting>,
-) -> Result<Vec<u8>, SettingsError> {
+) -> Result<Planned, SettingsError> {
     let item = setting.map(|setting| -> Value {
         match setting {
             RuleSetting::Enabled(on) => (*on).into(),
@@ -115,7 +118,7 @@ pub fn with_project_group(
     root: &Utf8Path,
     group: &str,
     on: Option<bool>,
-) -> Result<Vec<u8>, SettingsError> {
+) -> Result<Planned, SettingsError> {
     changed(root, &["diagnostics", "groups"], group, on.map(Value::from))
 }
 
@@ -125,8 +128,8 @@ mod tests {
     use camino::Utf8PathBuf;
 
     /// Writes what `plan` gives for the project in `root`, as the core does: nothing if it is the file as it is.
-    fn write(root: &Utf8Path, plan: Result<Vec<u8>, SettingsError>) -> Result<(), SettingsError> {
-        let bytes = plan?;
+    fn write(root: &Utf8Path, plan: Result<Planned, SettingsError>) -> Result<(), SettingsError> {
+        let bytes = plan?.after;
         let path = root.join(PROJECT_SETTINGS);
         if std::fs::read(&path).unwrap_or_default() != bytes {
             std::fs::create_dir_all(path.parent().unwrap_or(root))

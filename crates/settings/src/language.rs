@@ -12,7 +12,7 @@
 use camino::Utf8Path;
 use toml_edit::{Item, Table, TableLike, value};
 
-use crate::document::{SettingsDocument, set};
+use crate::document::{Planned, SettingsDocument, set};
 use crate::key::FileKey;
 use crate::project::{PROJECT_SETTINGS, SettingsError};
 
@@ -48,7 +48,7 @@ fn entry_file(root: &Utf8Path, table: &dyn TableLike) -> Option<FileKey> {
 pub fn with_language_target(
     root: &Utf8Path,
     target: &LanguageTarget,
-) -> Result<Vec<u8>, SettingsError> {
+) -> Result<Planned, SettingsError> {
     let mut doc = SettingsDocument::open(&root.join(PROJECT_SETTINGS))?;
     let file = Some(&target.file);
     if target.ontology.is_empty() && target.closure.is_empty() {
@@ -61,7 +61,7 @@ pub fn with_language_target(
             return Ok(doc.unchanged());
         }
         doc.prune(&TARGETS);
-        return Ok(doc.bytes());
+        return Ok(doc.planned());
     }
     let list = doc.tables_mut(&LANGUAGE, TARGET)?;
     let mut first = None;
@@ -101,7 +101,7 @@ pub fn with_language_target(
             }
         }
     }
-    Ok(doc.bytes())
+    Ok(doc.planned())
 }
 
 /// Moves the entries of the files `moves` (from, to) in `doc` to their new files, all at once, so that swapped or
@@ -175,7 +175,9 @@ mod tests {
     }
 
     fn set(root: &Utf8Path, target: &LanguageTarget) -> String {
-        let bytes = with_language_target(root, target).unwrap_or_else(|e| panic!("{e}"));
+        let bytes = with_language_target(root, target)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .after;
         fs::write(root.join(PROJECT_SETTINGS), &bytes).unwrap_or_else(|e| panic!("{e}"));
         String::from_utf8(bytes).unwrap_or_default()
     }
@@ -294,7 +296,9 @@ mod tests {
         to: &str,
     ) -> Result<Option<Vec<u8>>, SettingsError> {
         let key = |file: &str| FileKey::of_entry(root, file);
-        Ok(crate::with_file_moved(root, &[(key(from), key(to))])?.settings)
+        Ok(crate::with_file_moved(root, &[(key(from), key(to))])?
+            .settings
+            .map(|planned| planned.after))
     }
 
     #[test]

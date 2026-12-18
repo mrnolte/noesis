@@ -26,6 +26,7 @@ pub use change::{plan, plan_value, user_settings_file, write, write_value};
 pub use diagnostics::{
     DiagnosticSettings, RuleSetting, SEVERITIES, with_project_group, with_project_rule,
 };
+pub use document::Planned;
 pub use key::FileKey;
 pub use language::{LanguageTarget, with_language_target};
 pub use layers::{At, Check, Checks, LayerFile, Problem, ProblemKind, ProjectLayers, Settings};

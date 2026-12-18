@@ -225,10 +225,10 @@ impl Core {
             }
         };
         group.finish();
-        if let Some(applied) = applied {
+        if let Some((applied, after)) = applied {
             // Changed while the writer applied it: kept as well.
             skipped.extend(&applied.kept);
-            self.reloaded(&state, &mut plan, &applied)?;
+            self.reloaded(&state, &mut plan, &applied, &after)?;
         }
         let revision = self.inner.snapshots.latest().revision();
         self.report_external(&state, &skipped, seen, &resolved, revision);
@@ -299,16 +299,16 @@ impl Core {
         }
     }
 
-    /// Takes over what the writer applied of `plan` for the project `state`: the new project state, the source texts
-    /// to map, caches and watched files.
+    /// Takes over what the writer applied of `plan` for the project `state`, leaving `snapshot`: the new project
+    /// state, the source texts to map, caches and watched files.
     pub(super) fn reloaded(
         &self,
         state: &Arc<ProjectState>,
         plan: &mut reload::Plan,
         applied: &ExternalApplied,
+        snapshot: &model::Snapshot,
     ) -> Result<(), ApiError> {
         let changed = &applied.changed;
-        let snapshot = self.inner.snapshots.latest();
         // Where moved files were and are, for the settings entries that name them.
         let moves: Vec<(settings::FileKey, settings::FileKey)> = match state.settings_root() {
             None => Vec::new(),
@@ -365,7 +365,7 @@ impl Core {
                 .collect(),
             imports: crate::imports::Resolutions::new(std::mem::take(&mut plan.imports)),
             options: state.options.clone(),
-            single_file: state.single_file,
+            single_file: state.single_file.clone(),
             default_name: state.default_name.clone(),
             names,
             languages,
@@ -380,7 +380,7 @@ impl Core {
             if !project.as_ref().is_some_and(|now| Arc::ptr_eq(now, state)) {
                 drop(project);
                 // Closed meanwhile: what the reload added goes again.
-                let docs: BTreeSet<DocId> = applied.added.iter().copied().collect();
+                let docs: BTreeSet<DocId> = applied.added.iter().flatten().copied().collect();
                 if !docs.is_empty() {
                     self.request(|reply| Request::Remove {
                         docs,
@@ -393,10 +393,13 @@ impl Core {
             }
             *project = Some(Arc::clone(&next));
         }
-        let (pending, without) = plan.take_sources(&changed.texts, &applied.kept, &applied.added);
+        let (pending, without) =
+            plan.take_sources(snapshot, &changed.texts, &applied.kept, &applied.added);
         self.inner.mapping.forget(&changed.documents_removed);
         for doc in &without {
-            self.inner.mapping.supersede(*doc);
+            self.inner
+                .mapping
+                .supersede(*doc, snapshot.revision().raw());
         }
         let touched: BTreeSet<DocId> = changed
             .documents()
@@ -450,7 +453,6 @@ impl Core {
         project::map_sources(
             &self.inner.tasks,
             &self.inner.task_docs,
-            &snapshot,
             &self.inner.mapping,
             pending,
             self.map_read_only_on_demand(state),
@@ -466,78 +468,92 @@ impl Core {
     /// Writes the settings entries that name the files of `moves` (from, to) to name their new places: one step on
     /// both settings files, all or nothing, without an undo step; [`Event::EntriesFollowed`] tells the UI, with
     /// the token that takes it back. Planned against the files as they are now, so entries a checkout brought
-    /// along already change nothing. If writing fails, the entries stay and the event says why.
+    /// along already change nothing. If writing fails, the entries stay and the event says why. The session keeps
+    /// the last report for a window that missed it ([`Core::followed`]).
     fn follow_moves(&self, state: &ProjectState, moves: &[(settings::FileKey, settings::FileKey)]) {
-        let moved: Vec<crate::event::MovedFile> = moves
+        let Some(root) = state.settings_root() else {
+            return;
+        };
+        let written = match settings::with_file_moved(root, moves) {
+            Ok(planned) if planned.is_empty() => return,
+            Ok(planned) => Self::write_followed(state, planned),
+            Err(err) => Err(err.into()),
+        };
+        let moves = moves
             .iter()
             .map(|(from, to)| crate::event::MovedFile {
                 from: state.shown(&from.path(&state.root)),
                 to: state.shown(&to.path(&state.root)),
             })
             .collect();
-        let tell = |token: Option<u64>, error: Option<String>| {
-            self.inner
-                .events
-                .send(&Event::EntriesFollowed(crate::event::EntriesFollowed {
-                    token,
-                    moves: moved.clone(),
-                    error,
-                }));
-        };
-        let Some(root) = state.settings_root() else {
-            return;
-        };
-        let planned = match settings::with_file_moved(root, moves) {
-            Ok(planned) if planned.is_empty() => return,
-            Ok(planned) => planned,
+        let id = super::project_files::NEXT_FILE_STEP.fetch_add(1, Ordering::Relaxed);
+        let (event, step) = match written {
+            Ok((step, paths)) => {
+                self.settings_written(state, &paths);
+                let event = crate::event::EntriesFollowed {
+                    id,
+                    token: Some(id),
+                    moves,
+                    error: None,
+                };
+                (event, Some(step))
+            }
             Err(err) => {
                 tracing::warn!(%err, "the settings cannot follow moved files");
-                return tell(None, Some(err.to_string()));
+                let event = crate::event::EntriesFollowed {
+                    id,
+                    token: None,
+                    moves,
+                    error: Some(err.to_string()),
+                };
+                (event, None)
             }
         };
+        *state
+            .session
+            .followed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(super::Followed {
+            event: event.clone(),
+            step,
+        });
+        self.inner.events.send(&Event::EntriesFollowed(event));
+    }
+
+    /// Writes the settings files as `planned`, in one step on files; the step and the paths it wrote.
+    fn write_followed(
+        state: &ProjectState,
+        planned: settings::FollowedEntries,
+    ) -> Result<(crate::fileops::FileStep, Vec<Utf8PathBuf>), ApiError> {
         let mut changes = Vec::new();
         for (file, after) in [
             (settings::PROJECT_SETTINGS, planned.settings),
             (settings::SUPPRESSIONS, planned.suppressions),
         ] {
-            let Some(after) = after else { continue };
-            let path = state.root.join(file);
-            match crate::fileops::capture(&path) {
-                Ok(before) => changes.push(crate::fileops::Change {
-                    path,
-                    before,
-                    after: Some(crate::fileops::Node::File(after)),
-                }),
-                Err(err) => {
-                    tracing::warn!(%err, "the settings cannot follow moved files");
-                    return tell(None, Some(err.to_string()));
-                }
-            }
+            let Some(planned) = after else { continue };
+            changes.push(crate::fileops::Change::planned(
+                state.root.join(file),
+                planned,
+            ));
         }
         let mut step = crate::fileops::FileStep {
             label: "Settings Follow Moved Files".to_owned(),
             changes,
         };
-        let paths = match step.apply(false, None, true) {
-            Ok(paths) => paths,
-            Err(err) => {
-                tracing::warn!(%err, "the settings cannot follow moved files");
-                return tell(None, Some(err.to_string()));
-            }
-        };
-        let token = {
-            let mut followed = state
-                .session
-                .followed
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            followed.0 += 1;
-            let token = followed.0;
-            followed.1.insert(token, step);
-            token
-        };
-        self.settings_written(state, &paths);
-        tell(Some(token), None);
+        let paths = step.apply(false, None, true)?;
+        Ok((step, paths))
+    }
+
+    /// The last report of settings entries that followed moved files in the open project, or could not, as the
+    /// event gave it: for a window that missed the event. `None` once the change was taken back.
+    pub fn followed(&self) -> Option<crate::event::EntriesFollowed> {
+        let state = self.project().ok()?;
+        let followed = state
+            .session
+            .followed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        followed.as_ref().map(|followed| followed.event.clone())
     }
 
     /// The settings files `paths` were written by the core itself: the language values follow the targets, the
@@ -550,7 +566,9 @@ impl Core {
 
     /// Takes back the settings entries that followed moved files ([`Event::EntriesFollowed`]): the settings files
     /// get the bytes they had before. A file changed since is not overwritten ([`ApiError::Conflict`]); the
-    /// change can then not be taken back.
+    /// change can then not be taken back, and the step stays, so that the user may try again once the cause is gone.
+    /// Only the last such change of the open project can be taken back: a token of an earlier one, or of another
+    /// project, is refused.
     pub fn undo_followed(&self, token: u64) -> Result<(), ApiError> {
         let state = self.project()?;
         let mut followed = state
@@ -558,13 +576,17 @@ impl Core {
             .followed
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let step = followed
-            .1
-            .get_mut(&token)
-            .ok_or_else(|| ApiError::Invalid("The change of the settings is gone".to_owned()))?;
-        // A failed attempt keeps the step: the user may try again once the cause is gone.
-        let paths = step.apply(true, None, true)?;
-        followed.1.remove(&token);
+        let gone = || ApiError::Invalid("The change of the settings is gone".to_owned());
+        let last = followed
+            .as_mut()
+            .filter(|last| last.event.token == Some(token))
+            .ok_or_else(gone)?;
+        let paths = last
+            .step
+            .as_mut()
+            .ok_or_else(gone)?
+            .apply(true, None, true)?;
+        *followed = None;
         drop(followed);
         self.settings_written(&state, &paths);
         self.diagnostics_reset();

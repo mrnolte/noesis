@@ -95,6 +95,9 @@ pub struct AddedDocument {
     pub parsed: ParsedOntology,
     /// Whether its source text is being mapped, as for [`Writer::add_document_pending`](crate::Writer::add_document_pending).
     pub pending: bool,
+    /// The document it takes the place of: the same file read in another format. Both happen or neither: kept with
+    /// unsaved changes ([`Unsaved::Keep`]), the old document stays and this one is not added.
+    pub replaces: Option<DocId>,
 }
 
 /// What an applied [`ExternalChange`] did.
@@ -102,8 +105,9 @@ pub struct AddedDocument {
 pub struct ExternalApplied {
     /// The changes; empty, and no revision, if every file was as the writer knew it.
     pub changed: ChangeSet,
-    /// The ids of the added documents, in the order of [`ExternalChange::added`].
-    pub added: Vec<DocId>,
+    /// The ids of the added documents, in the order of [`ExternalChange::added`]; `None` for one not added because the
+    /// document it replaces was kept.
+    pub added: Vec<Option<DocId>>,
     /// Reloaded or removed documents left as they are because they have unsaved changes ([`Unsaved::Keep`]).
     pub kept: BTreeSet<DocId>,
 }

@@ -133,10 +133,12 @@ struct State {
     failed: HashMap<DocId, String>,
     /// The core is shutting down: mappings stop, waiting ends.
     closing: bool,
-    /// Documents removed while pending (closing a project): their mappings stop, their texts are
-    /// dropped, and whoever waited for them gets [`ApiError::NoProject`]. Ids are never issued again.
+    /// Documents removed (closing a project, deleting files): their mappings stop, their texts are dropped, a late
+    /// registration is refused, and whoever waited for them gets [`ApiError::NoProject`]. Ids are never issued again;
+    /// an entry is one number per document removed in the core's life.
     forgotten: HashSet<DocId>,
-    /// The latest mapping of each document: a reload starts a new one, the older ones stop.
+    /// The latest mapping of each document, numbered by the writer revision that made it pending: a later load or
+    /// reload starts a new one and the older ones stop, whichever registers first.
     generations: HashMap<DocId, u64>,
     /// Test holds that pause mappings before conversion.
     holds: usize,
@@ -147,11 +149,22 @@ impl Mapping {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Marks `doc` as pending, before its task is submitted, and returns the number of this mapping: one still
-    /// running for `doc` stops at its next stage, and its text is dropped.
-    pub(crate) fn register(&self, doc: DocId, text: (Text, SyntaxLanguage)) -> u64 {
+    /// Marks `doc` as pending with the mapping `generation`, the writer revision that made it pending, before its
+    /// task is submitted: one still running for `doc` stops at its next stage, and its text is dropped. `false`, and
+    /// nothing changes, if a mapping of a later revision is there or `doc` was removed: that one owns the text.
+    pub(crate) fn register(
+        &self,
+        doc: DocId,
+        generation: u64,
+        text: (Text, SyntaxLanguage),
+    ) -> bool {
         let mut state = self.lock();
-        let (generation, put_off) = supersede(&mut state, doc);
+        if state.forgotten.contains(&doc) {
+            return false;
+        }
+        let Some(put_off) = take_over(&mut state, doc, generation) else {
+            return false;
+        };
         state.pending.insert(doc, None);
         let (text, language) = text;
         state.texts.insert(
@@ -165,7 +178,7 @@ impl Mapping {
         );
         drop(state);
         drop(put_off);
-        generation
+        true
     }
 
     /// Sets what starts the mappings put off; the first call counts.
@@ -176,13 +189,18 @@ impl Mapping {
     }
 
     /// Puts off the task of the mapping registered for its document until someone raises or waits for the
-    /// document. A newer mapping of the document drops it.
+    /// document; one raised since its registration starts at once. A newer mapping of the document drops it.
     pub(crate) fn defer(&self, task: MapSource) {
         let mut state = self.lock();
         if is_superseded(&state, task.doc, task.generation)
             || state.forgotten.contains(&task.doc)
             || !state.pending.contains_key(&task.doc)
         {
+            return;
+        }
+        if state.raised.contains(&task.doc) {
+            drop(state);
+            self.start(vec![task]);
             return;
         }
         state.deferred.insert(task.doc, task);
@@ -254,10 +272,14 @@ impl Mapping {
         !self.lock().texts.contains_key(&doc) || self.is_stopped(doc, generation)
     }
 
-    /// The text of `doc` is not mapped any more: its file was read again without one. A mapping still
-    /// running stops at its next stage.
-    pub(crate) fn supersede(&self, doc: DocId) {
-        let (_, put_off) = supersede(&mut self.lock(), doc);
+    /// The text of `doc` is not mapped any more: the writer revision `generation` read its file again without one.
+    /// A mapping still running stops at its next stage; one of a later revision stays.
+    pub(crate) fn supersede(&self, doc: DocId, generation: u64) {
+        let mut state = self.lock();
+        let Some(put_off) = take_over(&mut state, doc, generation) else {
+            return;
+        };
+        drop(state);
         drop(put_off);
         self.changed.notify_all();
     }
@@ -312,7 +334,12 @@ impl Mapping {
             }
         }
         drop(state);
-        for task in starting {
+        self.start(starting);
+    }
+
+    /// Starts the mappings `tasks` that were put off, raised; one removed or read again since is dropped.
+    fn start(&self, tasks: Vec<MapSource>) {
+        for task in tasks {
             let (doc, generation) = (task.doc, task.generation);
             // Removed or read again since: nothing to start.
             if self.is_dropped(doc, generation) {
@@ -361,10 +388,18 @@ impl Mapping {
         }
     }
 
-    /// Waits until no document is pending; fails like [`wait`](Self::wait).
+    /// Waits until no document is pending; fails like [`wait`](Self::wait), also for a mapping that failed before.
     #[cfg(any(test, feature = "test-hooks"))]
     pub(crate) fn wait_all(&self) -> Result<(), ApiError> {
-        let docs: BTreeSet<DocId> = self.lock().pending.keys().copied().collect();
+        let docs: BTreeSet<DocId> = {
+            let state = self.lock();
+            state
+                .pending
+                .keys()
+                .chain(state.failed.keys())
+                .copied()
+                .collect()
+        };
         self.wait(&docs)
     }
 
@@ -416,6 +451,8 @@ impl Mapping {
             state.raised.remove(doc);
             put_off.extend(state.deferred.remove(doc));
             state.failed.remove(doc);
+            // Kept out by `forgotten` from now on, whatever number a late mapping has.
+            state.generations.remove(doc);
             state.forgotten.insert(*doc);
         }
         drop(state);
@@ -459,17 +496,23 @@ impl Mapping {
     }
 }
 
-/// Starts the next mapping of `doc` in `state` and returns its number; the pending one, if any, goes. A mapping put
-/// off comes back, to be dropped outside the lock.
-fn supersede(state: &mut State, doc: DocId) -> (u64, Option<MapSource>) {
-    let generation = state.generations.entry(doc).or_default();
-    *generation += 1;
-    let generation = *generation;
+/// Makes `generation` the latest mapping of `doc` in `state` if it is later than every one so far; the pending one,
+/// if any, goes. A mapping put off comes back, to be dropped outside the lock. `None`, and nothing changes, for an
+/// earlier or the same generation.
+fn take_over(state: &mut State, doc: DocId, generation: u64) -> Option<Option<MapSource>> {
+    if state
+        .generations
+        .get(&doc)
+        .is_some_and(|latest| *latest >= generation)
+    {
+        return None;
+    }
+    state.generations.insert(doc, generation);
     state.pending.remove(&doc);
     state.texts.remove(&doc);
     state.raised.remove(&doc);
     state.failed.remove(&doc);
-    (generation, state.deferred.remove(&doc))
+    Some(state.deferred.remove(&doc))
 }
 
 fn is_superseded(state: &State, doc: DocId, generation: u64) -> bool {
@@ -575,7 +618,6 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "a prior request must start the deferred mapping")]
     fn raising_a_source_between_registration_and_deferral_starts_it() {
         let mapping = Arc::new(Mapping::default());
         let started = Arc::new(AtomicBool::new(false));
@@ -594,7 +636,8 @@ mod tests {
             &source,
         );
         let version = writer.snapshot().document(doc).cloned().unwrap();
-        let generation = mapping.register(doc, (source.text().clone(), source.language()));
+        let generation = 1;
+        assert!(mapping.register(doc, generation, (source.text().clone(), source.language())));
         mapping.raise(&BTreeSet::from([doc]));
         mapping.defer(MapSource {
             title: "Map a.ofn".into(),
@@ -613,12 +656,11 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "removed documents must stay absent")]
     fn late_registration_cannot_restore_a_forgotten_source() {
         let mapping = Mapping::default();
         let doc = DocId::from_raw(1);
         mapping.forget(&BTreeSet::from([doc]));
-        mapping.register(doc, text("late"));
+        assert!(!mapping.register(doc, 1, text("late")));
         assert!(
             !mapping.any_pending([doc]) && mapping.pending_text(doc).is_none(),
             "removed documents must stay absent"
@@ -626,11 +668,11 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "waiting must report an already failed mapping")]
     fn waiting_for_all_sources_reports_an_earlier_failure() {
         let mapping = Mapping::default();
         let doc = DocId::from_raw(1);
-        let generation = mapping.register(doc, text("source"));
+        let generation = 1;
+        assert!(mapping.register(doc, generation, text("source")));
         mapping.failed(doc, generation, "failed".into());
         assert!(matches!(
             mapping.wait(&BTreeSet::from([doc])),
@@ -646,9 +688,10 @@ mod tests {
     fn old_mapping_failure_keeps_the_new_mapping() {
         let mapping = Mapping::default();
         let doc = DocId::from_raw(1);
-        let old = mapping.register(doc, text("old"));
+        let (old, new) = (1, 2);
+        assert!(mapping.register(doc, old, text("old")));
         // A reload registers the document again before the old mapping reports its failure.
-        let new = mapping.register(doc, text("new"));
+        assert!(mapping.register(doc, new, text("new")));
         mapping.failed(
             doc,
             old,
@@ -670,11 +713,27 @@ mod tests {
     }
 
     #[test]
+    fn an_earlier_load_registered_late_leaves_the_later_mapping() {
+        let mapping = Mapping::default();
+        let doc = DocId::from_raw(1);
+        assert!(mapping.register(doc, 5, text("reloaded")));
+        assert!(!mapping.register(doc, 3, text("opened")));
+        mapping.supersede(doc, 4);
+        assert_eq!(
+            mapping
+                .pending_text(doc)
+                .map(|(t, _)| t.to_string())
+                .as_deref(),
+            Some("reloaded")
+        );
+    }
+
+    #[test]
     fn a_scan_that_ends_unfinished_leaves_room_for_another() {
         let mapping = Mapping::default();
         let doc = DocId::from_raw(1);
         let big: String = (0..100_000).map(|i| format!(":C{i} :p :D .\n")).collect();
-        mapping.register(doc, text(&big));
+        assert!(mapping.register(doc, 1, text(&big)));
         let end = big.len();
         let scan = |m: &Mapping| {
             m.provisional(doc, end - 10, end)

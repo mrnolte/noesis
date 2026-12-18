@@ -1725,12 +1725,14 @@ fn unsuppress() {
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].rule, rules::PREFIX_UNUSED);
     assert_eq!(listed[0].file, "main.ttl");
-    core.unsuppress(0).unwrap_or_else(|e| panic!("{e}"));
+    core.unsuppress(&listed[0])
+        .unwrap_or_else(|e| panic!("{e}"));
     assert!(check(&core).iter().any(|d| d.id == unused.id));
     assert!(core.suppressions().unwrap_or_default().is_empty());
+    // Gone: the entry shown before is not there to remove.
+    assert!(core.unsuppress(&listed[0]).is_err());
     core.undo().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(core.suppressions().unwrap_or_default().len(), 1);
-    assert!(core.unsuppress(7).is_err());
 }
 
 #[test]
@@ -2357,7 +2359,6 @@ fn catalog_fix_removes_the_selected_repetition() {
 }
 
 #[test]
-#[should_panic(expected = "unsuppress removed the other rule")]
 fn unsuppress_preserves_other_rules_after_external_reordering() {
     let f = fixture();
     let path = suppressions_file(&f);
@@ -2371,7 +2372,7 @@ fn unsuppress_preserves_other_rules_after_external_reordering() {
     assert_eq!(shown.len(), 2);
     assert_eq!(shown[0].rule, rules::PREFIX_UNUSED);
     fs::write(&path, format!("{b}{a}")).expect("reorder");
-    let result = core.unsuppress(shown[0].index);
+    let result = core.unsuppress(&shown[0]);
     let remaining = core.suppressions().expect("reread");
     assert!(
         remaining

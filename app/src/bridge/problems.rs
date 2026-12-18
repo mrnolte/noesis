@@ -146,9 +146,9 @@ pub async fn suppressions(
 pub async fn unsuppress(
     window: WebviewWindow,
     windows: State<'_, Windows>,
-    index: usize,
+    suppression: api::SuppressionDto,
 ) -> Result<api::dto::AppliedDto, ErrorDto> {
-    blocking(&windows, &window, move |core| core.unsuppress(index)).await
+    blocking(&windows, &window, move |core| core.unsuppress(&suppression)).await
 }
 
 /// Every rule of the diagnostics with what the project settings say.

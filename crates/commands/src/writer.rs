@@ -323,10 +323,11 @@ impl Writer {
             }
         }
         let current = change.current_ontology();
+        let keeps = |document: Option<&Document>| {
+            external.unsaved == Unsaved::Keep && document.is_some_and(Document::dirty)
+        };
         for doc in &external.removed {
-            if external.unsaved == Unsaved::Keep
-                && change.document(*doc).is_some_and(Document::dirty)
-            {
+            if keeps(change.document(*doc)) {
                 kept.insert(*doc);
                 continue;
             }
@@ -337,17 +338,28 @@ impl Writer {
         let mut added = Vec::with_capacity(external.added.len());
         let mut added_pending = BTreeSet::new();
         for new in external.added {
+            if let Some(old) = new.replaces {
+                if keeps(change.document(old)) {
+                    kept.insert(old);
+                    added.push(None);
+                    continue;
+                }
+                if change.remove_document(old).is_some() {
+                    changed.documents_removed.insert(old);
+                }
+            }
             let doc = change.add_document(new.path, new.editable, new.parsed);
             if new.pending {
                 added_pending.insert(doc);
             }
             changed.documents_added.insert(doc);
-            added.push(doc);
+            added.push(Some(doc));
         }
         changed.current_ontology = change.current_ontology() != current;
         if reloaded.is_empty() && !changed.changes_documents() && !changed.current_ontology {
             return Ok(ExternalApplied {
                 kept,
+                added,
                 ..ExternalApplied::default()
             });
         }
@@ -367,7 +379,7 @@ impl Writer {
         for doc in &changed.documents_removed {
             self.drop_document(*doc);
         }
-        for doc in &added {
+        for doc in added.iter().flatten() {
             if let Some(document) = snapshot.document(*doc) {
                 self.set_saved(*doc, Arc::clone(document));
             }

@@ -269,7 +269,7 @@ pub(super) fn run_writer(
                 // Removed documents are free when the caller learns they are gone.
                 drop(before_sources);
                 drop(before_snapshot);
-                let _ = reply.send(result);
+                let _ = reply.send(result.map(|applied| (applied, writer.snapshot())));
             }
             Request::MarkSaved { job, file, reply } => {
                 let doc = job.doc;

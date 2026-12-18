@@ -3,19 +3,19 @@
 use camino::Utf8Path;
 use toml_edit::{Item, value};
 
-use crate::document::{SettingsDocument, set};
+use crate::document::{Planned, SettingsDocument, set};
 use crate::key::FileKey;
 use crate::language::move_targets;
 use crate::project::{PROJECT_SETTINGS, SettingsError};
 use crate::suppressions::SUPPRESSIONS;
 
-/// The new bytes of the settings files whose entries follow moved files; `None` for a file that stays as it is.
+/// The changes of the settings files whose entries follow moved files; `None` for a file that stays as it is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FollowedEntries {
     /// `.noesis/settings.toml`: language targets and `[project] exclude`.
-    pub settings: Option<Vec<u8>>,
+    pub settings: Option<Planned>,
     /// `.noesis/suppressions.toml`: the `file` of each suppression.
-    pub suppressions: Option<Vec<u8>>,
+    pub suppressions: Option<Planned>,
 }
 
 impl FollowedEntries {
@@ -27,7 +27,8 @@ impl FollowedEntries {
 
 /// The settings files of the project in `root` with every entry that names a file of `moves` (from, to) naming its
 /// new place. A moved language target replaces the one the new place had; a moved exclusion or suppression that
-/// the new place has already goes. Plans the change against the files as they are now, without writing it.
+/// the file holds already at the new place goes. Entries the moves do not touch stay as they are, also ones that
+/// are alike. Plans the change against the files as they are now, without writing it.
 pub fn with_file_moved(
     root: &Utf8Path,
     moves: &[(FileKey, FileKey)],
@@ -62,7 +63,7 @@ fn moved_to<'a>(
 fn project_settings(
     root: &Utf8Path,
     moves: &[(&FileKey, &FileKey)],
-) -> Result<Option<Vec<u8>>, SettingsError> {
+) -> Result<Option<Planned>, SettingsError> {
     let path = root.join(PROJECT_SETTINGS);
     if !path.exists() {
         return Ok(None);
@@ -80,23 +81,21 @@ fn project_settings(
             .iter()
             .map(|v| v.as_str().map(str::to_owned))
             .collect();
+        // The places excluded by entries that stay; a moved entry joins them unless one names its new place.
+        let mut excluded: Vec<FileKey> = old
+            .iter()
+            .flatten()
+            .filter(|text| moved_to(root, moves, text).is_none())
+            .map(|text| FileKey::of_entry(root, text))
+            .collect();
         let mut new = toml_edit::Array::new();
-        let mut seen: Vec<FileKey> = Vec::new();
         for (value_item, text) in array.iter().zip(&old) {
-            let Some(text) = text else {
-                new.push_formatted(value_item.clone());
-                continue;
-            };
-            let moved = moved_to(root, moves, text);
-            let key = moved
-                .cloned()
-                .unwrap_or_else(|| FileKey::of_entry(root, text));
-            if seen.contains(&key) {
-                continue;
-            }
-            seen.push(key);
-            match moved {
-                Some(to) => new.push(to.as_str()),
+            match text.as_deref().and_then(|text| moved_to(root, moves, text)) {
+                Some(to) if excluded.contains(to) => {}
+                Some(to) => {
+                    excluded.push(to.clone());
+                    new.push(to.as_str());
+                }
                 None => new.push_formatted(value_item.clone()),
             }
         }
@@ -106,13 +105,13 @@ fn project_settings(
             changed = true;
         }
     }
-    Ok(changed.then(|| doc.bytes()))
+    Ok(changed.then(|| doc.planned()))
 }
 
 fn suppressions(
     root: &Utf8Path,
     moves: &[(&FileKey, &FileKey)],
-) -> Result<Option<Vec<u8>>, SettingsError> {
+) -> Result<Option<Planned>, SettingsError> {
     let path = root.join(SUPPRESSIONS);
     if !path.exists() {
         return Ok(None);
@@ -124,31 +123,63 @@ fn suppressions(
     let text = |table: &toml_edit::Table, key: &str| {
         table.get(key).and_then(Item::as_str).map(str::to_owned)
     };
-    let mut changed = false;
-    for table in entries.iter_mut() {
+    let mut moved = Vec::new();
+    for (at, table) in entries.iter_mut().enumerate() {
         if let Some(file) = text(table, "file")
             && let Some(to) = moved_to(root, moves, &file)
         {
             set(table, "file", value(to.as_str()));
-            changed = true;
+            moved.push(at);
         }
     }
-    if !changed {
+    if moved.is_empty() {
         return Ok(None);
     }
-    // A moved entry the new place has already is there twice now: the first stays.
-    let mut seen: Vec<(Option<String>, Option<FileKey>, Option<String>)> = Vec::new();
-    entries.retain(|table| {
-        let file = text(table, "file").map(|file| FileKey::of_entry(root, &file));
-        let id = (text(table, "rule"), file, text(table, "at"));
-        if seen.contains(&id) {
-            false
+    // A moved entry that is now the same as another, field by field, goes; entries that were alike already stay.
+    let entry = |table: &toml_edit::Table| -> Option<Vec<(String, String)>> {
+        text(table, "rule")?;
+        let mut fields: Vec<(String, String)> = table
+            .iter()
+            .map(|(key, item)| {
+                let shown = match (key, item.as_str()) {
+                    ("file", Some(file)) => FileKey::of_entry(root, file).as_str().to_owned(),
+                    (_, Some(text)) => text.to_owned(),
+                    // Without comments and spaces around: the same value written otherwise is the same.
+                    _ => {
+                        let mut item = item.clone();
+                        if let Some(value) = item.as_value_mut() {
+                            value.decor_mut().clear();
+                        }
+                        item.to_string()
+                    }
+                };
+                (key.to_owned(), shown)
+            })
+            .collect();
+        fields.sort();
+        Some(fields)
+    };
+    let mut kept: Vec<Vec<(String, String)>> = entries
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| !moved.contains(at))
+        .filter_map(|(_, table)| entry(table))
+        .collect();
+    let mut gone = Vec::new();
+    for at in moved {
+        let Some(fields) = entries.get(at).and_then(entry) else {
+            continue;
+        };
+        if kept.contains(&fields) {
+            gone.push(at);
         } else {
-            seen.push(id);
-            true
+            kept.push(fields);
         }
-    });
-    Ok(Some(doc.bytes()))
+    }
+    for at in gone.into_iter().rev() {
+        entries.remove(at);
+    }
+    Ok(Some(doc.planned()))
 }
 
 #[cfg(test)]
@@ -174,8 +205,50 @@ mod tests {
         with_file_moved(root, &[(key(from), key(to))]).unwrap_or_else(|e| panic!("{e}"))
     }
 
-    fn text(bytes: Option<Vec<u8>>) -> String {
-        String::from_utf8(bytes.unwrap_or_else(|| panic!("changed"))).unwrap_or_default()
+    fn text(planned: Option<Planned>) -> String {
+        String::from_utf8(planned.unwrap_or_else(|| panic!("changed")).after).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_move_leaves_alike_entries_of_other_files_as_they_are() {
+        let settings = "[project]\nexclude = [\"c.ttl\", \"./c.ttl\", \"a.ttl\"]\n";
+        let suppressions = "version = 1\n\
+             [[suppress]]\nrule = \"r\"\nfile = \"c.ttl\"\n\n\
+             [[suppress]]\nrule = \"r\"\nfile = \"./c.ttl\"\n\n\
+             [[suppress]]\nfile = \"c.ttl\"\nnote = \"one\"\n\n\
+             [[suppress]]\nfile = \"c.ttl\"\nnote = \"two\"\n\n\
+             [[suppress]]\nrule = \"r\"\nfile = \"a.ttl\"\n";
+        let (_dir, root) = root(settings, suppressions);
+        let followed = moved(&root, "a.ttl", "b.ttl");
+        let settings = settings.replace("\"a.ttl\"", "\"b.ttl\"");
+        assert_eq!(text(followed.settings), format!("version = 1\n{settings}"));
+        assert_eq!(
+            text(followed.suppressions),
+            suppressions.replace("\"a.ttl\"", "\"b.ttl\"")
+        );
+    }
+
+    #[test]
+    fn a_moved_entry_with_fields_of_its_own_stays_beside_one_at_the_new_place() {
+        let (_dir, root) = root(
+            "",
+            "[[suppress]]\nrule = \"r\"\nfile = \"b.ttl\"\n\n\
+             [[suppress]]\nrule = \"r\"\nfile = \"a.ttl\"\nwhy = \"legacy\"\n\n\
+             [[suppress]]\nrule = \"s\"\nfile = \"b.ttl\"\n\n\
+             [[suppress]]\nrule = \"s\"\nfile = \"a.ttl\"\n",
+        );
+        let suppressions = text(moved(&root, "a.ttl", "b.ttl").suppressions);
+        assert!(suppressions.contains("why = \"legacy\""), "{suppressions}");
+        assert_eq!(
+            suppressions.matches("rule = \"r\"").count(),
+            2,
+            "{suppressions}"
+        );
+        assert_eq!(
+            suppressions.matches("rule = \"s\"").count(),
+            1,
+            "{suppressions}"
+        );
     }
 
     #[test]

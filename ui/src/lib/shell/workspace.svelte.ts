@@ -479,6 +479,8 @@ export class Workspace {
 
   /** Counts the times the window took the state of the core again after it missed an event: its views show anew. */
   resyncs = $state(0);
+  /** The report of followed settings entries shown last: the state after a missed event brings it again. */
+  private shownFollowed: number | null = null;
   private stream: EventStream | null = null;
   private unlisten: (() => void)[] = [];
 
@@ -501,6 +503,7 @@ export class Workspace {
       event: (event) => this.coreEvent(event),
       state: (state, resync) => {
         if (state) this.tasks = state.tasks.tasks;
+        if (state?.followed) this.followed(state.followed);
         if (resync) this.resync();
       },
     });
@@ -834,8 +837,11 @@ export class Workspace {
     }
   }
 
-  /** Ontologies moved on disk: the settings entries that name them followed, with „Undo“, or could not. */
+  /** Ontologies moved on disk: the settings entries that name them followed, with „Undo“, or could not. A change
+   *  shown already, by its event or by the state after a missed event, is not shown again. */
   followed(event: EntriesFollowed) {
+    if (event.id === this.shownFollowed) return;
+    this.shownFollowed = event.id;
     const shown = event.moves.slice(0, 3).map((m) => `${shownText(m.from)} → ${shownText(m.to)}`);
     if (event.moves.length > 3) shown.push(`${event.moves.length - 3} More`);
     const moves = shown.join(", ");
