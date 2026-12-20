@@ -276,16 +276,15 @@ impl Turns {
     }
 }
 
-/// The key of the place `path` names for [`Turns`]: the name in the folder as the file system knows it.
+/// The key of the place `path` names for [`Turns`]: below the nearest folder that exists, as the file system knows it.
+/// `.` and `..` go by the names in the path, as in every path the core keeps ([`resolver::absolute`]).
 fn place(path: &Utf8Path) -> String {
-    let real = path
-        .parent()
-        .zip(path.file_name())
-        .and_then(|(folder, name)| {
-            let folder = std::fs::canonicalize(folder).ok()?;
-            Some(Utf8PathBuf::from_path_buf(folder).ok()?.join(name))
-        });
-    crate::paths::location_key(real.as_deref().unwrap_or(path))
+    let path = resolver::absolute(path).unwrap_or_else(|_| path.to_owned());
+    let real = path.ancestors().skip(1).find_map(|folder| {
+        let real = Utf8PathBuf::from_path_buf(std::fs::canonicalize(folder).ok()?).ok()?;
+        Some(real.join(path.strip_prefix(folder).ok()?))
+    });
+    crate::paths::location_key(real.as_deref().unwrap_or(&path))
 }
 
 impl Drop for Turn {
@@ -370,6 +369,35 @@ mod tests {
         assert_eq!(place(&file), missing);
         assert_eq!(place(&dir.join("sub/../a.txt")), missing);
         assert_ne!(place(&dir.join("b.txt")), missing);
+    }
+
+    #[test]
+    fn a_place_is_the_same_before_and_after_its_folder_is_created() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let dir = Utf8PathBuf::from_path_buf(dir.path().to_path_buf())
+            .unwrap_or_else(|_| panic!("UTF-8"));
+        let file = dir.join("new/sub/a.txt");
+        let missing = place(&file);
+        std::fs::create_dir_all(dir.join("new/sub")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(place(&file), missing);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_place_below_a_linked_folder_is_the_place_below_its_target() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let dir = Utf8PathBuf::from_path_buf(dir.path().to_path_buf())
+            .unwrap_or_else(|_| panic!("UTF-8"));
+        let (target, link) = (dir.join("target"), dir.join("link"));
+        std::fs::create_dir(&target).unwrap_or_else(|e| panic!("{e}"));
+        std::os::unix::fs::symlink(&target, &link).unwrap_or_else(|e| panic!("{e}"));
+        let place_of = place(&target.join("a.txt"));
+        assert_eq!(place(&link.join("a.txt")), place_of);
+        assert_eq!(place(&link.join("missing/../a.txt")), place_of);
+        // The folder for temporary files is itself below a link on macOS.
+        let real = std::fs::canonicalize(&target).unwrap_or_else(|e| panic!("{e}"));
+        let real = Utf8PathBuf::from_path_buf(real).unwrap_or_else(|_| panic!("UTF-8"));
+        assert_eq!(place(&real.join("a.txt")), place_of);
     }
 
     #[test]

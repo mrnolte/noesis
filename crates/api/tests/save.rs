@@ -511,6 +511,54 @@ fn merge_external_in_core() {
     assert_eq!(folder.read("a.ttl"), merged_text);
 }
 
+fn save_across_external_change(discard_unsaved: bool) -> (Core, Folder, DocId) {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder);
+    let a = doc(&info, "a.ttl");
+    change(&core, a);
+    let mine = text(&core, a);
+    let hold = core.hold_saving();
+    let saver = {
+        let core = core.clone();
+        thread::spawn(move || save(&core, &[a]))
+    };
+    wait_written(&folder, "a.ttl", A_TTL);
+    assert_eq!(folder.read("a.ttl"), mine);
+    let theirs = with_d(A_TTL);
+    folder.write("a.ttl", &theirs);
+    core.reload_documents(&[a], &ReloadOptions { discard_unsaved })
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    if discard_unsaved {
+        assert_eq!(text(&core, a), theirs);
+        assert!(!dirty(&core, a));
+    } else {
+        assert_eq!(core.externally_changed(), vec![a]);
+        assert_eq!(text(&core, a), mine);
+    }
+    drop(hold);
+    let report = saver.join().unwrap_or_else(|_| panic!("save panicked"));
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    assert_eq!(folder.read("a.ttl"), theirs);
+    (core, folder, a)
+}
+
+#[test]
+#[should_panic(expected = "newer conflict lost")]
+fn recording_a_save_keeps_a_newer_external_change() {
+    let (core, _folder, a) = save_across_external_change(false);
+    assert_eq!(core.externally_changed(), vec![a], "newer conflict lost");
+}
+
+#[test]
+#[should_panic(expected = "reloaded text marked dirty")]
+fn recording_a_save_preserves_the_reloaded_file_state() {
+    let (core, folder, a) = save_across_external_change(true);
+    assert_eq!(text(&core, a), folder.read("a.ttl"));
+    assert!(!dirty(&core, a), "reloaded text marked dirty");
+}
+
 #[test]
 fn reload_between_write_and_mark_saved_is_no_external_change() {
     let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
@@ -988,4 +1036,45 @@ fn focus_loss_during_auto_save_saves_later_changes() {
     wait_saved(&events, b);
     assert!(!dirty(&core, a) && !dirty(&core, b));
     assert_ne!(folder.read("b.ttl"), B_TTL, "B is written too");
+}
+
+#[test]
+#[should_panic(expected = "old focus loss wrote the new project")]
+fn pending_focus_loss_does_not_save_the_next_project() {
+    let first = project(&[("a.ttl", A_TTL)]);
+    let next = project(&[("other.ttl", A_TTL)]);
+    let (core, _user) = core_with_settings("[save]\non_focus_loss = true\nafter_idle = false\n");
+    let a = doc(&open(&core, &first), "a.ttl");
+    let hold = core.hold_saving();
+    change(&core, a);
+    core.focus_lost();
+    wait_written(&first, "a.ttl", A_TTL);
+    core.focus_lost();
+    let end = Instant::now() + GUARD;
+    while core.auto_saves_asked() < 2 {
+        assert!(Instant::now() < end, "second focus loss never arrived");
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    core.close_project(&api::CloseOptions {
+        discard_unsaved: true,
+    })
+    .unwrap();
+    let other = doc(&open(&core, &next), "other.ttl");
+    assert_ne!(other, a);
+    change(&core, other);
+    let edited = text(&core, other);
+    assert_ne!(edited, A_TTL);
+    assert_eq!(next.read("other.ttl"), A_TTL);
+    drop(hold);
+
+    // No focus loss in the new project. Watch for the old request writing its edit.
+    let end = Instant::now() + Duration::from_secs(2);
+    while next.read("other.ttl") == A_TTL && Instant::now() < end {
+        thread::sleep(Duration::from_millis(5));
+    }
+    let disk = next.read("other.ttl");
+    assert_ne!(disk, edited, "old focus loss wrote the new project");
+    assert_eq!(disk, A_TTL);
+    assert!(dirty(&core, other));
 }
