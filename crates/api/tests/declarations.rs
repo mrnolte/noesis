@@ -155,6 +155,35 @@ fn missing_declarations_are_asked_for_then_added_in_one_undo_step_and_remembered
 }
 
 #[test]
+fn a_failed_settings_write_allows_adding_without_remembering() {
+    let open = open();
+    let before = turtle(&open);
+    let error = ErrorDto::from(
+        move_to_turtle(&open, "A")
+            .err()
+            .unwrap_or_else(|| panic!("did not ask")),
+    );
+    let token = error
+        .declarations
+        .and_then(|d| d.token)
+        .unwrap_or_else(|| panic!("no token"));
+    // A directory in place of the settings file also blocks writes with elevated privileges.
+    fs::create_dir_all(&open.user).unwrap_or_else(|e| panic!("{e}"));
+    assert!(matches!(
+        open.core.add_declarations(token, true),
+        Err(ApiError::Settings(_))
+    ));
+    assert_eq!(turtle(&open), before);
+    open.core
+        .add_declarations(token, false)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(turtle(&open).contains("owl:someValuesFrom"));
+    assert!(open.core.add_declarations(token, false).is_err());
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(turtle(&open), before);
+}
+
+#[test]
 fn a_change_waiting_for_declarations_ends_with_its_project() {
     let open = open();
     let error = ErrorDto::from(

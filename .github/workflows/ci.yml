@@ -92,7 +92,7 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Tests
-        run: cargo nextest run --workspace
+        run: cargo nextest run --workspace --no-fail-fast
       # The benchmarks run nightly (nightly.yml); here they only have to build, an optimized build on master only:
       # Clippy with `--all-targets` checks that they compile on every push.
       - name: Benchmarks build
