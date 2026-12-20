@@ -2099,7 +2099,6 @@ fn version_after_fix(iri: &str) -> String {
 }
 
 #[test]
-#[should_panic(expected = "version fix rewrote the host")]
 fn version_fix_leaves_a_numeric_host_alone() {
     let iri = "http://192.168.1.10/releases/current";
     assert_eq!(version_after_fix(iri), iri, "version fix rewrote the host");
@@ -2114,7 +2113,6 @@ fn version_fix_replaces_only_the_path_version() {
 }
 
 #[test]
-#[should_panic(expected = "bulk fix removed a used prefix")]
 fn removing_unused_prefixes_keeps_obo_and_urn_bindings() {
     let f = fixture();
     let text = format!(

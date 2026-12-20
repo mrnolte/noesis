@@ -187,12 +187,21 @@ pub fn version_of(iri: &str) -> Option<&str> {
     version_span(iri).map(|span| &iri[span])
 }
 
-/// Where the version of a version IRI is: the last segment between `/` or `#` of digits and dots with at least one
-/// dot (`2.3.0`), without a leading `v`. A fix that changes the version replaces exactly these bytes.
+/// Where the version of a version IRI is: the last segment of its path or fragment, between `/` or `#`, of digits and
+/// dots with at least one dot (`2.3.0`), without a leading `v`. The host is no segment, even if it is a number. A fix
+/// that changes the version replaces exactly these bytes.
 pub fn version_span(iri: &str) -> Option<std::ops::Range<usize>> {
+    let mut start = match iri.find("://") {
+        Some(at) => {
+            let host = at + "://".len();
+            host + iri[host..].find(['/', '#'])? + 1
+        }
+        None => 0,
+    };
     let mut segments = Vec::new();
-    let mut start = 0;
-    for (at, c) in iri.char_indices() {
+    let path = start;
+    for (at, c) in iri[path..].char_indices() {
+        let at = path + at;
         if c == '/' || c == '#' {
             segments.push(start..at);
             start = at + 1;
@@ -326,6 +335,10 @@ mod tests {
         assert_eq!(version_of("https://w3id.org/acme/mfg/2.3.0"), Some("2.3.0"));
         assert_eq!(version_of("http://e/o/v1.2"), Some("1.2"));
         assert_eq!(version_of("http://e/o"), None);
+        assert_eq!(version_of("http://192.168.1.10"), None);
+        assert_eq!(version_of("http://192.168.1.10/releases/current"), None);
+        assert_eq!(version_of("http://10.0/o#1.2"), Some("1.2"));
+        assert_eq!(version_of("http://10.0#1.2"), Some("1.2"));
         assert!(same_version("2.0", "2.0.0"));
         assert!(same_version("v1.10", "1.10"));
         assert!(!same_version("2.2.1", "2.3.0"));

@@ -624,7 +624,6 @@ fn external_namesake_keeps_the_project_class_in_equivalent_classes_missing() {
 }
 
 #[test]
-#[should_panic(expected = "shared label lost because opaque names match")]
 fn shared_labels_across_namespaces_survive_matching_opaque_identifiers() {
     let analysis = single(
         r#"Ontology(<http://e/o>
