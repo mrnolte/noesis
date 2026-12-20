@@ -440,6 +440,36 @@ fn event_lists_only_changed_axioms() {
 }
 
 #[test]
+#[should_panic(expected = "reload missed write protection")]
+fn reload_picks_up_write_protection_without_a_content_change() {
+    let folder = project(&[("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    let path = folder.path.join("b.ttl");
+    let protected = || {
+        core.snapshots()
+            .latest()
+            .document(b)
+            .is_some_and(|d| d.editable().contains(model::ReadOnlyReason::WriteProtected))
+    };
+    assert!(!protected());
+    let original = fs::metadata(&path)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .permissions();
+    let mut permissions = original.clone();
+    permissions.set_readonly(true);
+    fs::set_permissions(&path, permissions).unwrap_or_else(|e| panic!("{e}"));
+    let result = core.reload(std::slice::from_ref(&path), &ReloadOptions::default());
+    let locked = protected();
+    fs::set_permissions(&path, original).unwrap_or_else(|e| panic!("{e}"));
+    result.unwrap_or_else(|e| panic!("{e}"));
+    assert!(locked, "reload missed write protection");
+    reload(&core, &[&path]);
+    assert!(!protected());
+}
+
+#[test]
 fn identical_bytes_are_ignored() {
     let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
     let core = core();

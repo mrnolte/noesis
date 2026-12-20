@@ -361,6 +361,25 @@ describe("drops one after another", () => {
     expect(ws.notifications.list.some((n) => n.text.includes("disk full"))).toBe(true);
   });
 
+  it.fails("keeps_each_copy_decision_for_sources_with_the_same_name", async () => {
+    const core = new Core();
+    core.kept = "CopyIntoProject";
+    core.taken = ["a.ttl", "a.ttl"];
+    const paths = ["/one/a.ttl", "/two/a.ttl"];
+    for (const path of paths) core.paths.set(path, info(path, "Ontology", null));
+    const { drops } = setup(core);
+    const pending = drops.drop(paths, at);
+    await until(() => drops.conflict?.more === true);
+    drops.answerConflictQuestion("Skip", false);
+    await until(() => drops.conflict?.more === false);
+    drops.answerConflictQuestion("Replace", false);
+    await pending;
+    expect(core.copied[0].sources).toEqual([
+      { path: paths[0], policy: "Skip" },
+      { path: paths[1], policy: "Replace" },
+    ]);
+  });
+
   it("the_question_about_a_taken_name_ends_with_its_project", async () => {
     const core = new Core();
     core.kept = "CopyIntoProject";
