@@ -46,16 +46,16 @@
   /** The project folder shows: the tree can open down to a file. */
   let loaded = $state(false);
   let refreshing: string[] = $state([]);
-  async function refreshWeb(iri: string) {
-    if (refreshing.includes(iri)) return;
-    refreshing = [...refreshing, iri];
+  async function refreshWeb(address: string) {
+    if (refreshing.includes(address)) return;
+    refreshing = [...refreshing, address];
     try {
-      await call(commands.refreshImport(iri));
+      await call(commands.refreshImport(address));
       await model.refresh();
     } catch (err) {
       ws.report(err);
     } finally {
-      refreshing = refreshing.filter((item) => item !== iri);
+      refreshing = refreshing.filter((item) => item !== address);
     }
   }
 
@@ -354,10 +354,10 @@
         <span class="tpath" title={e.path}
           >{#if item.web}{e.fetched !== null ? `Cached ${ago(e.fetched)}` : ""}{:else}{parentOf(e.path)}{#if e.via}{" "}· via {e.via}{/if}{/if}</span
         >
-        {#if item.web && e.iri && e.fetched !== null}
-          {@const iri = e.iri}
-          <button type="button" class="ib sm" aria-label="Refresh {iri}" title="Refresh: Fetch Again from the Web"
-            disabled={refreshing.includes(iri)} onclick={(event) => { event.stopPropagation(); void refreshWeb(iri); }}>{@html icons.refresh}</button>
+        {#if item.web && e.address && e.fetched !== null}
+          {@const address = e.address}
+          <button type="button" class="ib sm" aria-label="Refresh {e.iri ?? address}" title="Refresh: Fetch Again from the Web"
+            disabled={refreshing.includes(address)} onclick={(event) => { event.stopPropagation(); void refreshWeb(address); }}>{@html icons.refresh}</button>
         {/if}
         <span class="tright"><span class="lk" title="Read-Only" aria-label="Read-Only">{@html icons.lock}</span></span>
       {:else}

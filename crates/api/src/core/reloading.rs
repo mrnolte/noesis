@@ -21,7 +21,7 @@ impl Core {
         paths: &[Utf8PathBuf],
         options: &ReloadOptions,
     ) -> Result<ReloadReport, ApiError> {
-        self.reload_with(paths, BTreeSet::new(), options)
+        self.reload_with(paths, BTreeSet::new(), None, options)
     }
 
     /// Reloads the documents `docs` from their files like [`reload`](Core::reload); with `discard_unsaved` also when
@@ -49,7 +49,7 @@ impl Core {
         } else {
             BTreeSet::new()
         };
-        self.reload_with(&paths, reread, options)
+        self.reload_with(&paths, reread, None, options)
     }
 
     /// Tells the file tree which folders changed.
@@ -95,10 +95,21 @@ impl Core {
             .collect()
     }
 
+    /// Reloads after a refresh of web imports for the project of `refreshed`; refused if another is open by now.
+    pub(super) fn reload_refreshed(&self, refreshed: Refreshed) -> Result<ReloadReport, ApiError> {
+        self.reload_with(
+            &[],
+            BTreeSet::new(),
+            Some(refreshed),
+            &ReloadOptions::default(),
+        )
+    }
+
     fn reload_with(
         &self,
         paths: &[Utf8PathBuf],
         reread: BTreeSet<Utf8PathBuf>,
+        refreshed: Option<Refreshed>,
         options: &ReloadOptions,
     ) -> Result<ReloadReport, ApiError> {
         let _one = self
@@ -107,6 +118,12 @@ impl Core {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let state = self.project()?;
+        if refreshed
+            .as_ref()
+            .is_some_and(|r| !Arc::ptr_eq(&r.session, &state.session))
+        {
+            return Err(ApiError::NoProject);
+        }
         let changed: BTreeSet<Utf8PathBuf> = paths
             .iter()
             .map(|path| resolver::absolute(path).unwrap_or_else(|_| path.clone()))
@@ -163,7 +180,12 @@ impl Core {
             .map(|info| info.path.clone())
             .chain(own)
             .collect();
-        let previous = reload::previous(&state, &snapshot, reread, keep);
+        let mut previous = reload::previous(&state, &snapshot, reread, keep);
+        if let Some(refreshed) = refreshed {
+            previous
+                .refreshed
+                .insert(refreshed.address, refreshed.fetched);
+        }
         let name = self.display_name(&state);
         let group = self
             .inner
@@ -341,6 +363,13 @@ impl Core {
                 if let Some(origin) = plan.moved_origin(info.id) {
                     info.origin = origin.clone();
                 }
+            }
+        }
+        for info in &mut documents {
+            if matches!(info.origin, project::Origin::Web { .. })
+                && let Some(origin) = plan.web_origin(&info.path)
+            {
+                info.origin = origin;
             }
         }
         documents.extend(plan.added_infos(&applied.added));

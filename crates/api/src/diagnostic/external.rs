@@ -53,7 +53,7 @@ fn change(title: impl Into<SharedStr>, operation: Operation) -> Choice {
     }
 }
 
-/// File fixes offered for the latest diagnostic, without reading or writing any file.
+/// File fixes offered for the latest diagnostic, without reading or writing the content of any file.
 pub(crate) fn choices(state: &ProjectState, snapshot: &Snapshot, d: &Diagnostic) -> Vec<Choice> {
     let mut out = Vec::new();
     match d.rule {
@@ -131,6 +131,8 @@ pub(crate) fn choices(state: &ProjectState, snapshot: &Snapshot, d: &Diagnostic)
                 && let Some(iri) = snapshot
                     .component(id)
                     .and_then(|c| model::annotation::imported(&c.component))
+                && let Some(catalog) =
+                    mapping_catalog(state, state.imports.import(&location.file, &iri))
             {
                 out.push(Choice {
                     fix: QuickFix::new(
@@ -141,10 +143,7 @@ pub(crate) fn choices(state: &ProjectState, snapshot: &Snapshot, d: &Diagnostic)
                             prompt: "Local ontology file".into(),
                         },
                     ),
-                    operation: Operation::Map {
-                        iri,
-                        catalog: state.root.join("catalog-v001.xml"),
-                    },
+                    operation: Operation::Map { iri, catalog },
                 });
             }
         }
@@ -155,21 +154,23 @@ pub(crate) fn choices(state: &ProjectState, snapshot: &Snapshot, d: &Diagnostic)
                         .0
                         .iter()
                         .any(|s| matches!(s, super::Segment::Ontology(iri) if **iri == *import.iri))
+                    // Catalogs may send the same IRI elsewhere for other importers.
+                    && d.message
+                        .0
+                        .iter()
+                        .any(|s| matches!(s, super::Segment::File(from) if *from == import.from))
                 {
-                    let name = format!(
-                        "{:016x}.{}",
-                        analysis::FindingId::of("local-copy", &import.iri).0,
-                        file.extension().unwrap_or("owl")
-                    );
-                    out.push(change(
-                        "Create Local Copy and Mapping",
-                        Operation::LocalCopy {
-                            iri: import.iri.clone(),
-                            source: file.clone(),
-                            target: state.root.join("imports").join(name),
-                            catalog: state.root.join("catalog-v001.xml"),
-                        },
-                    ));
+                    if let Some(catalog) = mapping_catalog(state, Some(import)) {
+                        out.push(change(
+                            "Create Local Copy and Mapping",
+                            Operation::LocalCopy {
+                                iri: import.iri.clone(),
+                                source: file.clone(),
+                                target: local_copy_path(&state.root, &import.iri, file),
+                                catalog,
+                            },
+                        ));
+                    }
                     break;
                 }
             }
@@ -191,7 +192,7 @@ pub(crate) fn choices(state: &ProjectState, snapshot: &Snapshot, d: &Diagnostic)
                         Operation::MapKnown {
                             iri: iri.to_string(),
                             target: doc.path().to_owned(),
-                            catalog: state.root.join("catalog-v001.xml"),
+                            catalog: state.root.join(resolver::CATALOG_FILE),
                         },
                     ));
                 }
@@ -222,6 +223,18 @@ pub(crate) fn choices(state: &ProjectState, snapshot: &Snapshot, d: &Diagnostic)
         _ => {}
     }
     out
+}
+
+/// The catalog in which a mapping of `import` (`None`: one not resolved yet) takes effect: the project's, or the one
+/// asked first for an import that a catalog sends to the web. `None` if that one is not in the project.
+pub(crate) fn mapping_catalog(
+    state: &ProjectState,
+    import: Option<&resolver::Import>,
+) -> Option<Utf8PathBuf> {
+    match import.and_then(|import| import.sent_by.as_ref()) {
+        Some(catalog) => catalog.starts_with(&state.root).then(|| catalog.clone()),
+        None => Some(state.root.join(resolver::CATALOG_FILE)),
+    }
 }
 
 /// Where the local copy of the web ontology `iri`, cached as `source`, goes: `imports/` in the project, named after the

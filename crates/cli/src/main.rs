@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use api::paths::shown;
 use api::{
-    ApiError, Counts, Diagnostic, DiffReport, Format, FormatOutcome, FormatRequest, Location,
-    MissingDeclarations, OpenOptions, Project, ReadBack, RichText, Segment, Severity,
+    ApiError, Counts, Diagnostic, DiffReport, DiffVerdict, Format, FormatOutcome, FormatRequest,
+    Location, MissingDeclarations, OpenOptions, Project, ReadBack, RichText, Segment, Severity,
 };
 use camino::{Utf8Path, Utf8PathBuf};
 use clap::{Args, Parser, Subcommand};
@@ -68,6 +68,8 @@ enum Command {
         open: Open,
     },
     /// Compares two versions of an ontology structurally.
+    ///
+    /// Exit code 0: the same components; 1: different ones; 2: not comparable, also if only part of a file reads.
     Diff {
         /// The old version.
         old: Utf8PathBuf,
@@ -205,10 +207,16 @@ fn run(command: Command, user: &api::UserSettings) -> Result<ExitCode, String> {
             let report =
                 api::diff(&old, &new, &open.options()?, user).map_err(|e| e.to_string())?;
             print!("{}", render_diff(&report));
-            Ok(if report.is_empty() {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::from(1)
+            for unread in &report.unread {
+                eprintln!(
+                    "error: {}:{}: syntax error; the comparison is incomplete",
+                    unread.path, unread.line
+                );
+            }
+            Ok(match report.verdict() {
+                DiffVerdict::Equal => ExitCode::SUCCESS,
+                DiffVerdict::Different => ExitCode::from(1),
+                DiffVerdict::Incomplete => ExitCode::from(2),
             })
         }
         Command::Stats { path, open } => {

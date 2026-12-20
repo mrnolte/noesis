@@ -360,7 +360,7 @@ describe("ontology view polish", () => {
       row: row(2, []),
       iri: "https://example.org/web",
       resolved: null,
-      source: { type: "Web" as const, file: shownAt("/c/web.ttl"), iri: "https://example.org/web" },
+      source: { type: "Web" as const, file: shownAt("/c/web.ttl"), iri: "https://mapped.example/v2", address: "https://mapped.example/web" },
     };
     web.info = { ...web.info, cached_ms: Date.now() - 3 * 86_400_000, path: "/c/web.ttl" };
     const unresolved = {
@@ -371,7 +371,12 @@ describe("ontology view polish", () => {
       source: { type: "Unresolved" as const, catalog: null },
     };
     unresolved.info = { ...unresolved.info, reason: "Offline and not in the cache", path: null };
-    const calls = await mountMfg({ ...view, imports: [...view.imports, web, unresolved] });
+    const refreshed: unknown[] = [];
+    const calls = await mountMfg({ ...view, imports: [...view.imports, web, unresolved] }, undefined, (cmd, args) => {
+      if (cmd !== "refresh_import") return undefined;
+      refreshed.push(args);
+      return view.revision;
+    });
     const rows = [...document.querySelectorAll<HTMLElement>('.tr[data-table="imports.direct"]:not(.th)')];
     // Web: a link to the browser; cached, in the text font, with Refresh.
     const pill = rows[1].querySelector<HTMLButtonElement>("button.chip.link");
@@ -381,7 +386,10 @@ describe("ontology view polish", () => {
     expect(calls.links).toEqual(["https://example.org/web"]);
     expect(rows[1].querySelector(".from .cached")?.textContent).toBe("Cached 3 Days Ago");
     expect(rows[1].querySelector(".from .mono")).toBeNull();
-    expect(rows[1].querySelector('button[aria-label="Refresh https://example.org/web"]')).not.toBeNull();
+    // Refresh names the address fetched: a catalog sends the import there.
+    rows[1].querySelector<HTMLButtonElement>('button[aria-label="Refresh https://example.org/web"]')?.click();
+    await until(() => refreshed.length === 1);
+    expect(refreshed).toEqual([{ address: "https://mapped.example/web" }]);
     // A file in monospace; an unresolved import without a catalog entry is no link, its reason in the text font.
     expect(rows[0].querySelector(".from .mono")?.textContent).toBe("imports/bfo-2020.owl");
     expect(rows[2].querySelector("button.chip")).toBeNull();

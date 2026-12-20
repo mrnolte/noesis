@@ -1,10 +1,10 @@
 //! The roots „External Files“ and „Online Resources“ of the Project tool window show loaded files outside it.
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write as _};
 
 use api::{Core, OpenOptions};
 use camino::Utf8PathBuf;
+use testkit::http::{Reply, Server};
 
 const CATALOG: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="no"?>
 <catalog prefer="public" xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog">
@@ -18,38 +18,10 @@ const LIB_TTL: &str =
 const WEB_TTL: &str =
     "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n<http://e/web> a owl:Ontology .\n";
 
-/// A web server on 127.0.0.1 that answers every request with `body`.
-fn server(body: &'static str) -> String {
-    let listener =
-        std::net::TcpListener::bind("127.0.0.1:0").unwrap_or_else(|e| panic!("binds: {e}"));
-    let port = listener
-        .local_addr()
-        .unwrap_or_else(|e| panic!("address: {e}"))
-        .port();
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            std::thread::spawn(move || {
-                let mut reader = BufReader::new(&stream);
-                let mut line = String::new();
-                while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
-                    line.clear();
-                }
-                let mut out = &stream;
-                let _ = write!(
-                    out,
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/turtle\r\nContent-Length: {}\r\n\
-                     Connection: close\r\n\r\n{body}",
-                    body.len()
-                );
-            });
-        }
-    });
-    format!("http://127.0.0.1:{port}/web")
-}
-
 #[test]
 fn external_files_and_web() {
-    let web = server(WEB_TTL);
+    let server = Server::start(|_| Reply::ok("text/turtle", WEB_TTL));
+    let web = server.url("/web");
     let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
     let base = Utf8PathBuf::from_path_buf(dir.path().to_owned())
         .unwrap_or_else(|p| panic!("{}", p.display()));
@@ -90,6 +62,7 @@ fn external_files_and_web() {
     let online = &external.web[0];
     assert_eq!(online.name, web);
     assert_eq!(online.iri.as_deref(), Some(web.as_str()));
+    assert_eq!(online.address.as_deref(), Some(web.as_str()));
     assert!(online.fetched.is_some_and(|t| t > 0));
     assert!(online.path.starts_with(base.join("cache").as_str()));
     // Without such files, both lists are empty: the roots do not show.

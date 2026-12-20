@@ -208,6 +208,9 @@ pub enum ImportSource {
         file: crate::paths::ShownPath,
         /// The IRI after redirects.
         iri: String,
+        /// The address fetched, the imported IRI or where a catalog sends it: what
+        /// [`Core::refresh_import`](crate::Core::refresh_import) takes.
+        address: String,
     },
     /// Not resolved; `noesis check` and the problems view say why.
     Unresolved {
@@ -448,9 +451,14 @@ pub(crate) fn source(
         Some(resolver::Resolution::File { file }) => ImportSource::File {
             file: state.shown(file),
         },
-        Some(resolver::Resolution::Web { file, source, .. }) => ImportSource::Web {
+        Some(resolver::Resolution::Web {
+            file,
+            fetch,
+            source,
+        }) => ImportSource::Web {
             file: state.shown(file),
             iri: source.iri.clone(),
+            address: fetch.clone(),
         },
         Some(resolver::Resolution::Unresolved { attempts }) => ImportSource::Unresolved {
             catalog: attempts.iter().find_map(|a| match a {

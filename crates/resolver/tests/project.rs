@@ -370,7 +370,6 @@ fn cache_inside_the_project_stays_read_only_on_reopen() {
 }
 
 #[test]
-#[should_panic(expected = "web diagnostic assigned another catalog's source")]
 fn web_diagnostics_keep_each_importers_catalog_target() {
     let server = Server::start(|_| Reply::ok("text/turtle", &ontology("http://e/shared", &[])));
     let folder = Folder::new();

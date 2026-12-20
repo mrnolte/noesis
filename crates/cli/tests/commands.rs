@@ -282,6 +282,85 @@ fn diff_mfg_v2() {
     insta::assert_snapshot!(stdout);
 }
 
+/// A file with a broken block is never equal to another, even if the rest of it is.
+#[test]
+fn a_diff_with_a_broken_block_is_incomplete() {
+    const TURTLE: (&str, &str, &str) = (
+        "ttl",
+        "@prefix : <http://e/> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n<http://e/o> a owl:Ontology .\n:A a owl:Class .\n",
+        ":B a owl:Class ; ; [ .\n",
+    );
+    const FUNCTIONAL: (&str, &str, &str) = (
+        "ofn",
+        "Prefix(:=<http://e/>)\nOntology(<http://e/o>\nDeclaration(Class(:A))\n",
+        "SubClassOff(:B :A)\n",
+    );
+    for (extension, text, broken) in [TURTLE, FUNCTIONAL] {
+        let folder = folder();
+        let write = |name: &str, text: &str| {
+            let file = folder.path.join(name).join(format!("o.{extension}"));
+            fs::create_dir_all(folder.path.join(name)).unwrap_or_else(|e| panic!("{e}"));
+            let end = if extension == "ofn" { ")\n" } else { "" };
+            fs::write(&file, format!("{text}{end}")).unwrap_or_else(|e| panic!("{e}"));
+            file
+        };
+        let whole = write("whole", text);
+        let same = write("same", text);
+        let defect = write("defect", &format!("{text}{broken}"));
+        let other = write(
+            "other",
+            &text
+                .replace("Class(:A)", "Class(:C)")
+                .replace(":A a owl:Class", ":C a owl:Class"),
+        );
+        let crlf = write("crlf", "");
+        let bytes = fs::read_to_string(&defect).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(&crlf, format!("\u{feff}{}", bytes.replace('\n', "\r\n")))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let line = text.lines().count() + 1;
+        let cache = folder.path.join("cache");
+        let run = |old: &Utf8Path, new: &Utf8Path| {
+            noesis(&[
+                "diff",
+                old.as_str(),
+                new.as_str(),
+                "--offline",
+                "--cache",
+                cache.as_str(),
+            ])
+        };
+        assert_eq!(run(&whole, &same).code, Some(0), "{extension}");
+        assert_eq!(run(&whole, &other).code, Some(1), "{extension}");
+        for (old, new, count) in [
+            (&defect, &whole, 1),
+            (&whole, &defect, 1),
+            (&defect, &defect, 2),
+            (&defect, &other, 1),
+        ] {
+            let run = run(old, new);
+            assert_eq!(run.code, Some(2), "{extension}: {}", run.stdout);
+            assert_eq!(
+                run.stderr.matches(&format!("{defect}:{line}:")).count(),
+                count,
+                "{extension}: {}",
+                run.stderr
+            );
+        }
+        let windows = run(&crlf, &whole);
+        assert_eq!(windows.code, Some(2), "{extension}");
+        assert!(
+            windows.stderr.contains(&format!("{crlf}:{line}:")),
+            "{extension}: {}",
+            windows.stderr
+        );
+        // What reads is compared all the same.
+        assert!(
+            run(&defect, &other).stdout.contains("1 added"),
+            "{extension}"
+        );
+    }
+}
+
 #[test]
 fn diff_of_equal_files_is_empty() {
     let cache = folder();

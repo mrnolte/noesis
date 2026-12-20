@@ -63,7 +63,7 @@ pub use diagnostic::{
     Anchor, Diagnostic, InputKind, Location, QuickFix, QuickFixKind, QuickFixPreview, RichText,
     Segment, Severity, SuppressScope, SuppressionDto, position, rules,
 };
-pub use diff::{ChangedComponent, DiffReport, diff};
+pub use diff::{ChangedComponent, DiffReport, DiffVerdict, UnreadRegion, diff};
 pub use error::{ApiError, Refused};
 pub use event::{
     AxiomChanges, DiagnosticsChanged, EntityIndexReady, EntriesFollowed, Event, ExternallyChanged,

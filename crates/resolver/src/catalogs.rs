@@ -59,15 +59,7 @@ impl Catalogs {
             let next: Vec<Utf8PathBuf> = file
                 .as_ref()
                 .and_then(|f| f.catalog.as_ref().ok())
-                .map(|c| {
-                    c.entries
-                        .iter()
-                        .filter_map(|e| match &e.kind {
-                            CatalogEntryKind::NextCatalog { catalog } => file_path(catalog),
-                            _ => None,
-                        })
-                        .collect()
-                })
+                .map(next_catalogs)
                 .unwrap_or_default();
             self.files.insert(path.clone(), file);
             for next in next {
@@ -131,7 +123,8 @@ impl Catalogs {
             return;
         };
         let path = file.path.clone();
-        let entries = catalog.entries.clone();
+        let next = next_catalogs(catalog);
+        let entries = &catalog.entries;
         let candidate = |target: String, line: usize| Candidate {
             target,
             catalog: path.clone(),
@@ -158,13 +151,8 @@ impl Catalogs {
         if let Some((len, prefix, line)) = rewrite {
             out.push(candidate(format!("{prefix}{}", &iri[len..]), line));
         }
-        for entry in &entries {
-            if let CatalogEntryKind::NextCatalog { catalog } = &entry.kind
-                && let Some(next) = file_path(catalog)
-                && let Ok(next) = absolute(&next)
-            {
-                self.oasis(iri, &next, visited, out);
-            }
+        for next in next {
+            self.oasis(iri, &next, visited, out);
         }
     }
 
@@ -293,6 +281,8 @@ impl Catalogs {
         problems
     }
 
+    /// The `uri` entries shadowed in the order of [`oasis`](Self::oasis): a catalog's own entries before those of its
+    /// `nextCatalog`s, wherever they stand.
     fn shadowed(
         &self,
         path: &Utf8Path,
@@ -313,38 +303,46 @@ impl Catalogs {
             return;
         };
         for entry in &catalog.entries {
-            match &entry.kind {
-                CatalogEntryKind::Uri { name, uri } => {
-                    match seen.get(name) {
-                        // Different targets and duplicates within a catalog are checked separately.
-                        Some((target, by, by_line)) if target == uri && by != &path => {
-                            problems.push(Problem {
-                                kind: ProblemKind::CatalogShadowed {
-                                    iri: name.clone(),
-                                    by: by.clone(),
-                                    by_line: *by_line,
-                                },
-                                file: path.clone(),
-                                line: Some(entry.line),
-                                column: None,
-                                range: Some(entry.target.clone()),
-                            });
-                        }
-                        Some(_) => {}
-                        None => {
-                            seen.insert(name.clone(), (uri.clone(), path.clone(), entry.line));
-                        }
-                    }
+            let CatalogEntryKind::Uri { name, uri } = &entry.kind else {
+                continue;
+            };
+            match seen.get(name) {
+                // Different targets and duplicates within a catalog are checked separately.
+                Some((target, by, by_line)) if target == uri && by != &path => {
+                    problems.push(Problem {
+                        kind: ProblemKind::CatalogShadowed {
+                            iri: name.clone(),
+                            by: by.clone(),
+                            by_line: *by_line,
+                        },
+                        file: path.clone(),
+                        line: Some(entry.line),
+                        column: None,
+                        range: Some(entry.target.clone()),
+                    });
                 }
-                CatalogEntryKind::NextCatalog { catalog } => {
-                    if let Some(next) = file_path(catalog) {
-                        self.shadowed(&next, seen, visited, problems);
-                    }
+                Some(_) => {}
+                None => {
+                    seen.insert(name.clone(), (uri.clone(), path.clone(), entry.line));
                 }
-                CatalogEntryKind::RewriteUri { .. } => {}
             }
         }
+        for next in next_catalogs(catalog) {
+            self.shadowed(&next, seen, visited, problems);
+        }
     }
+}
+
+/// The catalogs `catalog` names with `nextCatalog`, in order, as absolute paths.
+fn next_catalogs(catalog: &Catalog) -> Vec<Utf8PathBuf> {
+    catalog
+        .entries
+        .iter()
+        .filter_map(|entry| match &entry.kind {
+            CatalogEntryKind::NextCatalog { catalog } => absolute(&file_path(catalog)?).ok(),
+            _ => None,
+        })
+        .collect()
 }
 
 #[cfg(test)]

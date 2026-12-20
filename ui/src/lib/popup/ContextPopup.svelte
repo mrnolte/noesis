@@ -38,11 +38,11 @@
   const loads = new Requests();
   onDestroy(() => loads.end());
   let refreshing = $state(false);
-  async function refresh(iri: string) {
+  async function refresh(address: string) {
     if (refreshing) return;
     refreshing = true;
     try {
-      await call(commands.refreshImport(iri));
+      await call(commands.refreshImport(address));
       invalidateAnswers();
       const target = hover.target;
       if (target) {

@@ -124,32 +124,29 @@ impl Core {
         crate::task::done(handle.wait()).map(|added| added.as_ref().clone())
     }
 
-    /// Fetches the web import `iri` anew into the cache („Refresh“), on a task
-    /// „Refresh <iri>“, and reloads the document it resolves to if its file changed. Call it outside the
-    /// task pools.
-    pub fn refresh_import(&self, iri: &str) -> Result<ReloadReport, ApiError> {
+    /// Fetches the web imports that were fetched at `address` ([`ImportSource::Web`](crate::view::ImportSource)) anew
+    /// into the cache („Refresh“), on a task „Refresh <address>“, and reloads what they resolve to now. An import
+    /// fetched at another address stays as it is, even if it has the same IRI. Call it outside the task pools.
+    pub fn refresh_import(&self, address: &str) -> Result<ReloadReport, ApiError> {
         let state = self.project()?;
-        let file = state
-            .imports
-            .web_file_of(iri)
-            .map(Utf8Path::to_owned)
-            .ok_or_else(|| ApiError::TaskFailed(format!("{iri} is no web import")))?;
+        if !state.imports.fetches(address) {
+            return Err(ApiError::TaskFailed(format!("{address} is no web import")));
+        }
         let options = project::web_options(&state.options, &state.settings());
         let cache = options
             .cache
             .clone()
             .ok_or_else(|| ApiError::TaskFailed("no cache folder".to_owned()))?;
         let handle = self.inner.tasks.submit(Refreshing {
-            iri: iri.to_owned(),
+            address: address.to_owned(),
             web: resolver::Web::new(resolver::Cache::new(cache), &options.web),
         });
-        let path = crate::task::done(handle.wait())?.as_ref().clone();
-        // A redirect may lead to another file of the cache: both are read again.
-        let mut paths = vec![file];
-        if !paths.contains(&path) {
-            paths.push(path);
-        }
-        self.reload(&paths, &ReloadOptions::default())
+        let fetched = crate::task::done(handle.wait())?.as_ref().clone();
+        self.reload_refreshed(Refreshed {
+            session: Arc::clone(&state.session),
+            address: address.to_owned(),
+            fetched,
+        })
     }
 
     /// Keeps copying files into the project waiting after its first file while the hold lives: for tests.
@@ -373,19 +370,25 @@ impl Core {
         let document = snapshot
             .document(doc)
             .ok_or(ApiError::UnknownDocument(doc))?;
-        let (iri, source) = state
+        let import = state
             .imports
             .web_leading_to(document.path())
-            .map(|import| (import.iri.clone(), document.path().to_owned()))
             .ok_or_else(|| {
                 ApiError::Invalid("Only an ontology from the web can be copied".to_owned())
             })?;
+        let catalog = crate::diagnostic::external::mapping_catalog(&state, Some(import))
+            .ok_or_else(|| {
+                ApiError::Invalid(
+                    "A catalog outside the project sends the import to the web".to_owned(),
+                )
+            })?;
+        let (iri, source) = (import.iri.clone(), document.path().to_owned());
         let target = crate::diagnostic::external::local_copy_path(&state.root, &iri, &source);
         let operation = crate::diagnostic::external::Operation::LocalCopy {
+            catalog,
             iri,
             source,
             target,
-            catalog: state.root.join("catalog-v001.xml"),
         };
         let title = format!("Copy {} to Project", crate::view::document_name(document));
         let step = crate::diagnostic::external::plan(&state, &operation, None, title)?;
@@ -405,17 +408,27 @@ impl Core {
 /// files alike: unique for the process, so that no token of an earlier project names a step of the next.
 pub(super) static NEXT_FILE_STEP: AtomicU64 = AtomicU64::new(1);
 
-/// Fetching a web import anew into the cache: the file of its cache entry.
+/// What refreshing a web import fetched, for the reload that takes it over.
+pub(super) struct Refreshed {
+    /// The opening of the project it was fetched for.
+    pub(super) session: Arc<Session>,
+    /// The address fetched.
+    pub(super) address: String,
+    /// The cache entry it led to.
+    pub(super) fetched: (resolver::CacheEntry, resolver::WebSource),
+}
+
+/// Fetching a web import anew into the cache.
 struct Refreshing {
-    iri: String,
+    address: String,
     web: resolver::Web,
 }
 
 impl Task for Refreshing {
-    type Output = Utf8PathBuf;
+    type Output = (resolver::CacheEntry, resolver::WebSource);
 
     fn title(&self) -> String {
-        format!("Refresh {}", self.iri)
+        format!("Refresh {}", self.address)
     }
 
     fn kind(&self) -> TaskKind {
@@ -424,15 +437,12 @@ impl Task for Refreshing {
 
     fn run(self: Box<Self>, ctx: &TaskCtx<Self::Output>) -> Result<Self::Output, TaskError> {
         ctx.indeterminate();
-        self.web
-            .refresh(&self.iri)
-            .map(|(entry, _)| entry.content)
-            .map_err(|attempt| {
-                TaskError::Failed(match attempt {
-                    resolver::Attempt::Offline => "Offline; the cached copy stays".to_owned(),
-                    other => crate::view::attempt(&other),
-                })
+        self.web.refresh(&self.address).map_err(|attempt| {
+            TaskError::Failed(match attempt {
+                resolver::Attempt::Offline => "Offline; the cached copy stays".to_owned(),
+                other => crate::view::attempt(&other),
             })
+        })
     }
 }
 

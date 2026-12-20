@@ -3568,6 +3568,7 @@ dependencies = [
  "mimalloc",
  "model",
  "notify",
+ "oxiri",
  "rustls",
  "syntax",
  "tasks",

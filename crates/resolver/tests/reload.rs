@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -79,6 +79,7 @@ fn previous(project: &Project) -> Previous {
             })
             .collect(),
         imports: project.imports.clone(),
+        refreshed: BTreeMap::new(),
         catalogs: project.catalogs.iter().map(|c| c.path.clone()).collect(),
         failed: project
             .problems
@@ -221,7 +222,6 @@ fn catalog(target: &Utf8Path) -> String {
 }
 
 #[test]
-#[should_panic(expected = "the winning catalog entry must not be reported as shadowed")]
 fn shadow_diagnostics_follow_resolution_when_next_catalog_comes_first() {
     let s = Setup::new();
     s.project
@@ -252,7 +252,6 @@ fn shadow_diagnostics_follow_resolution_when_next_catalog_comes_first() {
 }
 
 #[test]
-#[should_panic(expected = "a detached catalog must leave the reload result")]
 fn removing_next_catalog_drops_its_external_diagnostics() {
     let s = Setup::new();
     s.project.write("a.ttl", &ontology("http://e/a", &[]));
@@ -362,7 +361,6 @@ fn a_change_in_a_cache_inside_the_project_adds_no_project_file() {
 }
 
 #[test]
-#[should_panic(expected = "a folder reload must report the unused broken catalog")]
 fn a_folder_event_reports_a_broken_catalog_without_imports() {
     let s = Setup::new();
     s.project.write("a.ttl", &ontology("http://e/a", &[]));
@@ -403,6 +401,106 @@ fn a_folder_event_discovers_its_new_catalog_like_a_fresh_open() {
         paths(&direct.added),
         "a folder reload must discover the new catalog"
     );
+}
+
+/// After each change of the catalogs, reloading finds what opening anew finds: winners, catalogs and problems.
+#[test]
+fn catalog_changes_reload_like_a_fresh_open() {
+    let s = Setup::new();
+    let entry = |target: &Utf8Path| {
+        format!(
+            "<uri name=\"http://e/x\" uri=\"{}\"/>\n",
+            resolver::file_iri(target)
+        )
+    };
+    let next = |catalog: &Utf8Path| {
+        format!(
+            "<nextCatalog catalog=\"{}\"/>\n",
+            resolver::file_iri(catalog)
+        )
+    };
+    let text = |entries: &[String]| {
+        format!(
+            "<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\n{}</catalog>\n",
+            entries.concat()
+        )
+    };
+    let one = s.outside.write("one.ttl", &ontology("http://e/x", &[]));
+    let two = s.outside.write("two.ttl", &ontology("http://e/x", &[]));
+    for file in ["a.ttl", "sub/b.ttl"] {
+        s.project.write(
+            file,
+            &ontology(&format!("http://e/{file}"), &["http://e/x"]),
+        );
+    }
+    let linked = s.outside.write("linked.xml", &text(&[entry(&one)]));
+    let root = s.project.path.join(resolver::CATALOG_FILE);
+    let sub = s.project.path.join("sub").join(resolver::CATALOG_FILE);
+    let broken = s.project.path.join("unused").join(resolver::CATALOG_FILE);
+    let steps: Vec<(&Utf8PathBuf, Option<String>)> = vec![
+        (&root, Some(text(&[entry(&one), entry(&two)]))),
+        (&root, Some(text(&[entry(&two), entry(&one)]))),
+        (&root, Some(text(&[next(&linked), entry(&one), next(&sub)]))),
+        // Shadowed from the root on, but the one `sub/b.ttl` uses.
+        (&sub, Some(text(&[entry(&one)]))),
+        (&broken, Some("<catalog".to_owned())),
+        (&linked, Some("<catalog".to_owned())),
+        (&root, Some(text(&[next(&linked)]))),
+        (&root, Some(text(&[]))),
+        (&broken, None),
+        (&sub, None),
+        (&root, None),
+    ];
+    for by_folder in [false, true] {
+        let mut project = s.open();
+        for (step, (file, content)) in steps.iter().enumerate() {
+            match content {
+                Some(content) => {
+                    if let Some(folder) = file.parent() {
+                        std::fs::create_dir_all(folder).unwrap_or_else(|e| panic!("{e}"));
+                    }
+                    std::fs::write(file, content).unwrap_or_else(|e| panic!("{e}"));
+                }
+                None => std::fs::remove_file(file).unwrap_or_else(|e| panic!("{e}")),
+            }
+            let changed = if by_folder && file.starts_with(&s.project.path) {
+                &s.project.path
+            } else {
+                *file
+            };
+            let reload = s.reload(&project, &[changed]);
+            let fresh = s.open();
+            let shown = format!("step {step}, by folder {by_folder}");
+            let sorted = |imports: &[resolver::Import]| {
+                let mut imports = imports.to_vec();
+                imports.sort_by(|a, b| (&a.from, &a.iri).cmp(&(&b.from, &b.iri)));
+                imports
+            };
+            assert_eq!(sorted(&reload.imports), sorted(&fresh.imports), "{shown}");
+            assert_eq!(reload.problems, fresh.problems, "{shown}");
+            let files = |catalogs: &[resolver::CatalogFile]| {
+                catalogs
+                    .iter()
+                    .map(|c| (c.path.clone(), c.text.clone()))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(files(&reload.catalogs), files(&fresh.catalogs), "{shown}");
+            if *file == &sub && content.is_some() {
+                assert!(
+                    !fresh
+                        .problems
+                        .iter()
+                        .any(|p| matches!(p.kind, ProblemKind::CatalogShadowed { .. })
+                            && p.file == sub),
+                    "`sub/b.ttl` uses the entry"
+                );
+            }
+            project = fresh;
+        }
+        s.project.write(resolver::CATALOG_FILE, &text(&[]));
+        std::fs::write(&linked, text(&[entry(&one)])).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::remove_file(&root).unwrap_or_else(|e| panic!("{e}"));
+    }
 }
 
 #[test]
@@ -561,6 +659,7 @@ fn a_single_file_that_failed_loads_once_fixed() {
         single_file: Some(file.clone()),
         known: Vec::new(),
         imports: Vec::new(),
+        refreshed: BTreeMap::new(),
         catalogs: Vec::new(),
         failed: vec![file.clone()],
         reread: BTreeSet::new(),

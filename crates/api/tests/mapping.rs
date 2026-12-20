@@ -5,8 +5,6 @@ mod common;
 
 use common::Folder;
 use std::fs;
-use std::io::{BufRead, BufReader, Write as _};
-use std::net::TcpListener;
 use std::sync::mpsc::Receiver;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -18,6 +16,7 @@ use api::{
     ApiError, CloseOptions, Core, DocId, Event, MappingHold, ModelChanged, OpenOptions, ProjectInfo,
 };
 use camino::Utf8Path;
+use testkit::http::{Reply, Server};
 
 /// Upper bound for every wait; reached only if a test hangs.
 const GUARD: Duration = Duration::from_secs(20);
@@ -124,38 +123,18 @@ fn model_events(events: &Receiver<Event>) -> Vec<ModelChanged> {
         .collect()
 }
 
-/// A web server on 127.0.0.1 that answers every request with `body` as Turtle after `delay`.
-fn slow_server(body: &'static str, delay: Duration) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap_or_else(|e| panic!("binds: {e}"));
-    let port = listener
-        .local_addr()
-        .unwrap_or_else(|e| panic!("address: {e}"))
-        .port();
-    thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            thread::spawn(move || {
-                let mut reader = BufReader::new(&stream);
-                let mut line = String::new();
-                while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
-                    line.clear();
-                }
-                thread::sleep(delay);
-                let mut out = &stream;
-                let _ = write!(
-                    out,
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/turtle\r\nContent-Length: {}\r\n\
-                     Connection: close\r\n\r\n{body}",
-                    body.len()
-                );
-            });
-        }
-    });
-    format!("http://127.0.0.1:{port}/b")
+/// A web server that answers every request with `body` as Turtle after `delay`.
+fn slow_server(body: &'static str, delay: Duration) -> Server {
+    Server::start(move |_| Reply {
+        delay,
+        ..Reply::ok("text/turtle", body)
+    })
 }
 
 #[test]
 fn cancelled_open_leaves_no_project() {
-    let url = slow_server(B_TTL, Duration::from_millis(500));
+    let server = slow_server(B_TTL, Duration::from_millis(500));
+    let url = server.url("/b");
     let a = A_TTL.replace("http://example.org/b>", &format!("{url}>"));
     let folder = project(&[("a.ttl", &a)]);
     let core = core();
@@ -604,7 +583,8 @@ fn close_releases_documents() {
 
 #[test]
 fn close_during_open_returns_at_once_and_drops_the_project() {
-    let url = slow_server(B_TTL, Duration::from_secs(3));
+    let server = slow_server(B_TTL, Duration::from_secs(3));
+    let url = server.url("/b");
     let a = A_TTL.replace("http://example.org/b>", &format!("{url}>"));
     let slow = project(&[("a.ttl", &a)]);
     let other = project(&[("b.ttl", B_TTL)]);
@@ -690,7 +670,8 @@ fn opening_a_missing_file_reports_a_failed_task_group() {
 #[test]
 fn open_replace_failure_leaves_no_project() {
     let first = project(&[("b.ttl", B_TTL)]);
-    let url = slow_server(B_TTL, Duration::from_secs(3));
+    let server = slow_server(B_TTL, Duration::from_secs(3));
+    let url = server.url("/b");
     let a = A_TTL.replace("http://example.org/b>", &format!("{url}>"));
     let slow = project(&[("a.ttl", &a)]);
     let core = core();
