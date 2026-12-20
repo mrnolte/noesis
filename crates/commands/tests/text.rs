@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use commands::{Command, Rejection, ViolationKind, Writer};
+use commands::{Accept, Command, ReadBack, Rejection, ViolationKind, Writer};
 use horned_owl::model::{
     Build, Class, ClassExpression, Component, DeclareClass, EquivalentClasses, ObjectProperty,
     ObjectPropertyExpression, SubClassOf,
@@ -1539,6 +1539,78 @@ fn assert_reads_differently(
             ..
         } => reads_as.clone(),
         _ => panic!("{format:?}: {rejection}"),
+    }
+}
+
+/// Two Turtle documents, and the commands that add an equivalence of three classes to each.
+fn two_equivalences(writer: &mut Writer) -> (DocId, DocId, Vec<Command>) {
+    let first = input::read_document(writer, Format::Turtle, TURTLE);
+    let second = input::read_document(writer, Format::Turtle, TURTLE);
+    let add = |doc| Command::AddComponent {
+        doc,
+        component: equivalent(&["A", "B", "C"]),
+    };
+    (first, second, vec![add(first), add(second)])
+}
+
+/// A rejection names every document whose text would read the change back as other components, not only the first.
+#[test]
+fn every_reading_back_of_a_transaction_is_named() {
+    let mut writer = Writer::new();
+    let (first, second, commands) = two_equivalences(&mut writer);
+    let rejection = reject(&mut writer, commands);
+    let docs: Vec<DocId> = rejection.read_backs().iter().map(|r| r.doc).collect();
+    assert_eq!(docs, vec![first, second], "{rejection}");
+    assert_eq!(text_of(&writer, first), TURTLE);
+    assert_eq!(text_of(&writer, second), TURTLE);
+}
+
+/// Agreeing to less than a rejection named, or to another reading back, takes nothing: the transaction is rejected
+/// again with all of them, and agreeing to all takes all.
+#[test]
+fn taking_what_was_shown_takes_nothing_else() {
+    let mut writer = Writer::new();
+    let (first, second, commands) = two_equivalences(&mut writer);
+    let shown = reject(&mut writer, commands.clone()).read_backs();
+    assert_eq!(shown.len(), 2);
+    let mut other = shown[1].clone();
+    other.reads_as.truncate(1);
+    let agreements: [Vec<ReadBack>; 4] = [
+        Vec::new(),
+        shown[..1].to_vec(),
+        shown[1..].to_vec(),
+        vec![shown[0].clone(), other],
+    ];
+    for agreed in agreements {
+        let partly =
+            writer.apply_reading_back(tx(&writer, commands.clone()), &Accept::These(agreed));
+        let Err(rejection) = partly else {
+            panic!("taken beyond what was agreed to: {partly:?}");
+        };
+        assert_eq!(rejection.read_backs(), shown);
+        assert_eq!(text_of(&writer, first), TURTLE);
+        assert_eq!(text_of(&writer, second), TURTLE);
+    }
+    ok(writer.apply_reading_back(tx(&writer, commands), &Accept::These(shown)));
+    for doc in [first, second] {
+        let comps = components_of(&writer, doc);
+        assert!(
+            comps.contains(&equivalent(&["A", "B"])) && comps.contains(&equivalent(&["A", "C"])),
+            "{}",
+            text_of(&writer, doc)
+        );
+        assert_text_is_model(&writer, doc, Format::Turtle);
+    }
+}
+
+/// Taking all takes what every document reads back.
+#[test]
+fn accepting_takes_every_reading_back() {
+    let mut writer = Writer::new();
+    let (first, second, commands) = two_equivalences(&mut writer);
+    apply_accepting(&mut writer, commands);
+    for doc in [first, second] {
+        assert!(components_of(&writer, doc).contains(&equivalent(&["A", "C"])));
     }
 }
 

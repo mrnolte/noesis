@@ -74,7 +74,7 @@
     if (!pinned || !pick || pick.d.fixes[pick.fi].kind.type !== "Change") return;
     const ticket = previews.next();
     const timer = setTimeout(() => {
-      void call(commands.previewQuickFix(pick.d.id, pick.fi, null))
+      void call(commands.previewQuickFix(pick.d.id, pick.d.fixes[pick.fi].key, null))
         .then((p) => {
           if (ticket.current) side = p;
         })

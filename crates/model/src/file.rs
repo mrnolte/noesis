@@ -116,9 +116,11 @@ impl LineEndCount {
 /// refuse them rather than silently converting the file.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Encoding {
-    /// UTF-8 (or its subset ASCII).
+    /// UTF-8.
     #[default]
     Utf8,
+    /// ASCII, as an XML declaration names it: read as UTF-8, of which it is a part, but a file holds no other byte.
+    Ascii,
     /// UTF-16, little endian.
     Utf16Le,
     /// UTF-16, big endian.
@@ -140,14 +142,45 @@ impl Encoding {
 
     /// Whether Noesis can save a file in this encoding.
     pub fn is_supported(&self) -> bool {
-        *self == Encoding::Utf8
+        matches!(self, Encoding::Utf8 | Encoding::Ascii)
     }
+
+    /// Whether the UTF-8 `bytes` hold only what the encoding they declare themselves can: a declared ASCII holds no
+    /// byte beyond it after a byte order mark. Other declarations are not checked here; saving refuses a file
+    /// loaded in them before.
+    pub fn check_declared(bytes: &[u8]) -> Result<(), OutsideEncoding> {
+        let encoding = Encoding::of(bytes);
+        if encoding != Encoding::Ascii {
+            return Ok(());
+        }
+        let body = bytes.strip_prefix(BOM).unwrap_or(bytes);
+        match body.iter().position(|b| !b.is_ascii()) {
+            None => Ok(()),
+            Some(at) => Err(OutsideEncoding {
+                character: String::from_utf8_lossy(&body[at..])
+                    .chars()
+                    .next()
+                    .unwrap_or(char::REPLACEMENT_CHARACTER),
+                encoding,
+            }),
+        }
+    }
+}
+
+/// A character bytes hold that the encoding they declare cannot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutsideEncoding {
+    /// The encoding the bytes declare.
+    pub encoding: Encoding,
+    /// The first character it cannot hold.
+    pub character: char,
 }
 
 impl fmt::Display for Encoding {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Encoding::Utf8 => f.write_str("UTF-8"),
+            Encoding::Ascii => f.write_str("US-ASCII"),
             Encoding::Utf16Le => f.write_str("UTF-16LE"),
             Encoding::Utf16Be => f.write_str("UTF-16BE"),
             Encoding::Declared(name) => f.write_str(name),
@@ -209,6 +242,7 @@ fn decide(head: &[u8], at_end: bool) -> Option<Encoding> {
     };
     match declaration.windows(2).position(|w| w == b"?>") {
         Some(end) => Some(match declared_encoding(&declaration[..end]) {
+            Some(name) if is_ascii_name(&name) => Encoding::Ascii,
             Some(name) if !is_utf8_name(&name) => Encoding::Declared(name),
             _ => Encoding::Utf8,
         }),
@@ -230,7 +264,14 @@ fn declared_encoding(declaration: &[u8]) -> Option<String> {
 }
 
 fn is_utf8_name(name: &str) -> bool {
-    ["utf-8", "utf8", "us-ascii", "ascii"]
+    ["utf-8", "utf8"]
+        .iter()
+        .any(|known| name.eq_ignore_ascii_case(known))
+}
+
+/// Whether `name` names ASCII.
+fn is_ascii_name(name: &str) -> bool {
+    ["us-ascii", "ascii"]
         .iter()
         .any(|known| name.eq_ignore_ascii_case(known))
 }
@@ -340,14 +381,29 @@ mod tests {
         for utf8 in [
             &b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><a/>"[..],
             b"\xEF\xBB\xBF<?xml version=\"1.0\" encoding = \"utf-8\" ?><a/>",
-            b"<?xml version=\"1.0\" encoding=\"US-ASCII\"?><a/>",
             b"<?xml version=\"1.0\"?><a/>",
             b"Prefix(:=<http://ex/>)",
             b"",
         ] {
             assert_eq!(Encoding::of(utf8), Encoding::Utf8, "{utf8:?}");
         }
+        let ascii = "<?xml version=\"1.0\" encoding=\"US-ASCII\"?><a/>";
+        assert_eq!(Encoding::of(ascii.as_bytes()), Encoding::Ascii);
+        assert_eq!(Encoding::check_declared(ascii.as_bytes()), Ok(()));
+        let bom = [BOM, ascii.as_bytes()].concat();
+        assert_eq!(Encoding::of(&bom), Encoding::Ascii);
+        assert_eq!(Encoding::check_declared(&bom), Ok(()));
+        let other = "<?xml version='1.0' encoding='ascii'?><a>Gr\u{f6}\u{df}e</a>";
+        assert_eq!(
+            Encoding::check_declared(other.as_bytes()),
+            Err(OutsideEncoding {
+                encoding: Encoding::Ascii,
+                character: '\u{f6}'
+            })
+        );
+        assert_eq!(Encoding::check_declared("<a>\u{f6}</a>".as_bytes()), Ok(()));
         assert!(Encoding::Utf8.is_supported());
+        assert!(Encoding::Ascii.is_supported());
         assert!(!Encoding::Utf16Le.is_supported());
     }
 

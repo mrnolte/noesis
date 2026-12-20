@@ -548,22 +548,29 @@ fn fixes_shown_and_applied_come_from_one_place() {
                 } => root.join("a.ttl").to_string(),
                 _ => "http://example.org/x".to_owned(),
             };
-            let applied = core.plan_quick_fix(&d.id, index, Some(&input));
+            let applied = core.plan_quick_fix(&d.id, &fix.key, Some(&input));
             match &fix.kind {
                 crate::diagnostic::QuickFixKind::Navigate { .. } => {
                     assert!(applied.is_err(), "{}: {index}", d.rule);
                 }
                 _ => {
-                    let (title, ..) =
-                        applied.unwrap_or_else(|e| panic!("{}: {index}: {e}", d.rule));
-                    assert_eq!(title, fix.title.plain(|p| p.to_string()), "{}", d.rule);
+                    let fixed = applied.unwrap_or_else(|e| panic!("{}: {index}: {e}", d.rule));
+                    assert_eq!(
+                        fixed.title,
+                        fix.title.plain(|p| p.to_string()),
+                        "{}",
+                        d.rule
+                    );
                     planned += 1;
                 }
             }
         }
-        // One past the last shown fix is none.
+        // A fix that was not shown is none.
         assert!(
-            core.plan_quick_fix(&d.id, d.fixes.len(), None).is_err(),
+            matches!(
+                core.plan_quick_fix(&d.id, "another", None),
+                Err(ApiError::PreviewChanged)
+            ),
             "{}",
             d.rule
         );

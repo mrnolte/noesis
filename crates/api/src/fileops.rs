@@ -174,6 +174,21 @@ pub(crate) enum Node {
 }
 
 impl Node {
+    /// What the node holds, short: equal for equal content.
+    pub(crate) fn digest(&self) -> String {
+        match self {
+            Node::File(bytes) => model::ContentHash::of(bytes).to_string(),
+            Node::Folder(entries) => {
+                let inner: Vec<String> = entries
+                    .iter()
+                    .map(|(name, node)| format!("{name}={}", node.digest()))
+                    .collect();
+                format!("[{}]", inner.join(","))
+            }
+            Node::Trashed(item) => format!("{item:?}"),
+        }
+    }
+
     fn size(&self) -> u64 {
         match self {
             Node::File(bytes) => bytes.len() as u64,

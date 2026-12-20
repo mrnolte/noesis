@@ -39,7 +39,7 @@ pub use declarations::{MissingDeclarations, missing_declarations};
 pub use diff::{ApplyError, Changed, DocDiff, MatchStage, diff, diff_located, diff_scoped};
 pub use document::Document;
 pub use editable::{Editable, ReadOnly, ReadOnlyReason};
-pub use file::{ContentHash, Encoding, FileState, LineEnd};
+pub use file::{ContentHash, Encoding, FileState, LineEnd, OutsideEncoding};
 pub use format::{Format, detect};
 pub use horned_owl::model::NamedOWLEntityKind as EntityKind;
 pub use horned_owl::model::{ArcStr, ComponentKind, Kinded};

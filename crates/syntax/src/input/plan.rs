@@ -379,8 +379,10 @@ fn directives_changed(
 }
 
 /// Manchester and Functional: a changed prefix declaration (or Manchester `DataProperty:`/`Datatype:` frame) changes
-/// how the blocks read that use the prefix or the entity; marks them `affected`. Returns whether the prefixes changed and whether every block
-/// is read again (the default prefix is in nearly every block).
+/// how the blocks read that use the prefix or the entity; marks them `affected`. A prefix counts by its name and
+/// namespaces as declared, not by the lines of its declaration. Returns whether the prefixes changed and whether
+/// every block is read again (the default prefix is in nearly every block, and a declaration read differently
+/// without a changed namespace leaves no name to follow).
 fn block_context(
     source: &SourceText,
     tree: &SyntaxTree,
@@ -403,21 +405,39 @@ fn block_context(
     let mut prefixes_changed = false;
     let mut all = false;
     let mut tokens: Vec<String> = Vec::new();
-    for line in changed(&old_prefixes, &new_prefixes) {
+    // The declarations Horned reads, apart from space: a declaration reformatted reads as before.
+    let words = |lines: &[String]| -> Vec<String> {
+        lines
+            .iter()
+            .flat_map(|line| line.split_whitespace())
+            .map(str::to_owned)
+            .collect()
+    };
+    if words(&old_prefixes) != words(&new_prefixes) {
         prefixes_changed = true;
-        let name = line
-            .trim_start()
-            .trim_start_matches("Prefix:")
-            .trim_start_matches("Prefix(")
-            .trim_start()
-            .split(':')
-            .next()
-            .unwrap_or_default()
-            .trim();
-        if name.is_empty() {
+        // The names whose namespaces changed, from the declarations as read, however many lines each spans.
+        let by_name = |declared: Vec<(String, String)>| {
+            let mut names: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            for (name, namespace) in declared {
+                names.entry(name).or_default().push(namespace);
+            }
+            names
+        };
+        let (old, new) = (by_name(source.tree().prefixes()), by_name(tree.prefixes()));
+        let names: BTreeSet<&String> = old.keys().chain(new.keys()).collect();
+        for name in names
+            .into_iter()
+            .filter(|name| old.get(*name) != new.get(*name))
+        {
+            if name.is_empty() {
+                all = true;
+            } else {
+                tokens.push(format!("{name}:"));
+            }
+        }
+        // The declarations read differently, but no name changed its namespace: unclear, every block reads again.
+        if tokens.is_empty() {
             all = true;
-        } else {
-            tokens.push(format!("{name}:"));
         }
     }
     for line in changed(&old_stubs, &new_stubs) {

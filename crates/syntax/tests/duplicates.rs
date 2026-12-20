@@ -87,7 +87,6 @@ fn other_languages_have_no_duplicate_statements() {
 }
 
 #[test]
-#[should_panic(expected = "different resolved subjects marked as duplicates")]
 fn successive_relative_bases_change_the_subject() {
     let text = format!(
         "{PREFIXES}@base <http://e/> .\n@base <sub/> .\n<a> a owl:Class .\n@base <sub/> .\n<a> a owl:Class .\n"
@@ -109,7 +108,6 @@ fn successive_relative_bases_change_the_subject() {
 }
 
 #[test]
-#[should_panic(expected = "absolute statement lost after an unrelated base change")]
 fn absolute_statements_ignore_base_changes() {
     let statement = "<http://e/a> <http://e/p> <http://e/b> .";
     let text = format!("@base <http://a/> .\n{statement}\n@base <http://b/> .\n{statement}\n");
@@ -123,7 +121,6 @@ fn absolute_statements_ignore_base_changes() {
 }
 
 #[test]
-#[should_panic(expected = "prefix spelling in a literal changed the binding comparison")]
 fn a_prefix_mentioned_only_in_a_literal_is_irrelevant() {
     let text = format!(
         "{PREFIXES}@prefix x: <http://a/> .\n:a :p \"x:label\" .\n@prefix x: <http://b/> .\n:a :p \"x:label\" .\n"

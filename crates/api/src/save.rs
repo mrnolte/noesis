@@ -100,7 +100,7 @@ pub enum SaveErrorCode {
     ExternallyDeleted,
     /// Saving rewrites the file in a new layout: the UI asks once.
     RewriteNeedsConfirmation,
-    /// The file is not UTF-8.
+    /// The file is not UTF-8, or would hold a character the encoding it declares cannot (ASCII).
     UnsupportedEncoding,
     /// The document is read-only.
     ReadOnly,
@@ -118,7 +118,9 @@ impl SaveErrorDto {
             SaveError::ExternallyChanged { .. } => SaveErrorCode::ExternallyChanged,
             SaveError::ExternallyDeleted { .. } => SaveErrorCode::ExternallyDeleted,
             SaveError::RewriteNeedsConfirmation { .. } => SaveErrorCode::RewriteNeedsConfirmation,
-            SaveError::UnsupportedEncoding { .. } => SaveErrorCode::UnsupportedEncoding,
+            SaveError::UnsupportedEncoding { .. } | SaveError::NotInEncoding { .. } => {
+                SaveErrorCode::UnsupportedEncoding
+            }
             SaveError::ReadOnly(_) => SaveErrorCode::ReadOnly,
             SaveError::Serialize(model::SerializeError::NotWritable { .. })
             | SaveError::NotWritable(_)

@@ -87,7 +87,7 @@ pub enum ApiError {
         reason: String,
     },
     /// The file is not UTF-8; Noesis does not convert it.
-    #[error("{path} is stored as {encoding}; Noesis only writes UTF-8")]
+    #[error("{path} is stored as {encoding}; Noesis only writes UTF-8 and US-ASCII")]
     UnsupportedEncoding {
         /// The file.
         path: Utf8PathBuf,

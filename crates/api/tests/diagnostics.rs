@@ -169,15 +169,20 @@ fn fix_and_undo(core: &Core, events: &Receiver<Event>, rule: &str) {
             panic!("{rule} has no quick fix that changes the model: {diagnostic:#?}")
         });
     let preview = core
-        .preview_quick_fix(&diagnostic.id, index, None)
+        .preview_quick_fix(&diagnostic.id, &diagnostic.fixes[index].key, None)
         .unwrap_or_else(|e| panic!("{rule}: preview: {e}"));
     assert!(
         !preview.added.is_empty() || !preview.removed.is_empty() || !preview.other.is_empty(),
         "{rule}: {preview:#?}"
     );
     while events.try_recv().is_ok() {}
-    core.apply_quick_fix(&diagnostic.id, index, None, revision(core))
-        .unwrap_or_else(|e| panic!("{rule}: apply: {e}"));
+    core.apply_quick_fix(
+        &diagnostic.id,
+        &diagnostic.fixes[index].key,
+        None,
+        &preview.key,
+    )
+    .unwrap_or_else(|e| panic!("{rule}: apply: {e}"));
     let deadline = Instant::now() + GUARD;
     let mut told = false;
     while Instant::now() < deadline && !told {
@@ -312,13 +317,17 @@ fn catalog_conflicts_mark_both_entries_and_header() {
         .position(|fix| matches!(fix.kind, QuickFixKind::Input { .. }))
         .expect("IRI input");
     let preview = core
-        .preview_quick_fix(&mismatch.id, input, Some("http://e/wrong"))
+        .preview_quick_fix(
+            &mismatch.id,
+            &mismatch.fixes[input].key,
+            Some("http://e/wrong"),
+        )
         .expect("preview");
     core.apply_quick_fix(
         &mismatch.id,
-        input,
+        &mismatch.fixes[input].key,
         Some("http://e/wrong"),
-        preview.revision,
+        &preview.key,
     )
     .expect("fix");
     assert!(check(&core).iter().all(|d| d.id != mismatch.id));
@@ -418,9 +427,9 @@ fn undeclared_iris_in_unmapped_rdf_are_located_and_fixable() {
         })
         .expect("diagnostic");
     let preview = core
-        .preview_quick_fix(&diagnostic.id, 0, None)
+        .preview_quick_fix(&diagnostic.id, &diagnostic.fixes[0].key, None)
         .expect("preview");
-    core.apply_quick_fix(&diagnostic.id, 0, None, preview.revision)
+    core.apply_quick_fix(&diagnostic.id, &diagnostic.fixes[0].key, None, &preview.key)
         .expect("declare");
     assert!(check(&core).iter().all(|d| d.id != diagnostic.id));
     core.undo().expect("undo");
@@ -438,8 +447,10 @@ fn exclude_duplicate_file_and_undo_restores_project() {
         .iter()
         .position(|f| f.title.plain(|p| p.to_string()).starts_with("Exclude"))
         .expect("exclude fix");
-    let p = core.preview_quick_fix(&d.id, index, None).expect("preview");
-    core.apply_quick_fix(&d.id, index, None, p.revision)
+    let p = core
+        .preview_quick_fix(&d.id, &d.fixes[index].key, None)
+        .expect("preview");
+    core.apply_quick_fix(&d.id, &d.fixes[index].key, None, &p.key)
         .expect("exclude");
     assert!(find(&core, rules::PROJECT_DUPLICATE_ONTOLOGY_IRI).is_none());
     core.undo().expect("undo");
@@ -697,10 +708,10 @@ fn map_local_file_and_copy_cached_import_roundtrip() {
                 .position(|f| matches!(f.kind, QuickFixKind::Input { .. }))
                 .expect("mapping");
             let p = core
-                .preview_quick_fix(&d.id, index, Some(local.as_str()))
+                .preview_quick_fix(&d.id, &d.fixes[index].key, Some(local.as_str()))
                 .expect("preview");
             assert!(p.confirm && !p.files.is_empty());
-            core.apply_quick_fix(&d.id, index, Some(local.as_str()), p.revision)
+            core.apply_quick_fix(&d.id, &d.fixes[index].key, Some(local.as_str()), &p.key)
                 .expect("map");
             assert!(find(&core, rules::IMPORT_UNRESOLVED).is_none());
             core.undo().expect("undo");
@@ -717,10 +728,15 @@ fn catalog_fix_preserves_external_edits() {
     fs::write(&path, text).expect("write");
     let (core, _) = open(&f.project);
     let d = find(&core, rules::CATALOG_TARGET_MISSING).expect("missing");
-    let p = core.preview_quick_fix(&d.id, 0, None).expect("preview");
+    let p = core
+        .preview_quick_fix(&d.id, &d.fixes[0].key, None)
+        .expect("preview");
     let external = format!("{text}\n<!-- external edit -->");
     fs::write(&path, &external).expect("external edit");
-    assert!(core.apply_quick_fix(&d.id, 0, None, p.revision).is_err());
+    assert!(
+        core.apply_quick_fix(&d.id, &d.fixes[0].key, None, &p.key)
+            .is_err()
+    );
     assert_eq!(fs::read_to_string(&path).expect("read"), external);
 }
 
@@ -738,8 +754,10 @@ fn minified_catalog_fix_removes_the_selected_entry() {
     let (core, _) = open(&f.project);
     let d = find(&core, rules::PROJECT_CATALOG_DUPLICATE).expect("duplicate");
     assert_ne!(d.locations[0].range, d.locations[1].range);
-    let preview = core.preview_quick_fix(&d.id, 0, None).expect("preview");
-    core.apply_quick_fix(&d.id, 0, None, preview.revision)
+    let preview = core
+        .preview_quick_fix(&d.id, &d.fixes[0].key, None)
+        .expect("preview");
+    core.apply_quick_fix(&d.id, &d.fixes[0].key, None, &preview.key)
         .expect("fix");
     let after = fs::read_to_string(&path).expect("read");
     assert!(
@@ -776,14 +794,59 @@ fn repeated_catalog_entry_warns_and_its_fix_removes_the_repetition() {
         titles[0], "Remove Entry in catalog-v001.xml (Line 3)",
         "{titles:?}"
     );
-    let preview = core.preview_quick_fix(&d.id, 0, None).expect("preview");
-    core.apply_quick_fix(&d.id, 0, None, preview.revision)
+    let preview = core
+        .preview_quick_fix(&d.id, &d.fixes[0].key, None)
+        .expect("preview");
+    core.apply_quick_fix(&d.id, &d.fixes[0].key, None, &preview.key)
         .expect("fix");
     let after = fs::read_to_string(&path).expect("read");
     assert_eq!(after.matches("main.ttl").count(), 1, "{after}");
     assert!(find(&core, rules::PROJECT_CATALOG_REPEATED).is_none());
     core.undo().expect("undo");
     assert_eq!(fs::read_to_string(&path).expect("read"), original);
+}
+
+#[test]
+fn keeping_a_value_keeps_it_also_in_a_read_only_import() {
+    let f = fixture();
+    let lib = f.project.with_file_name("library.ttl");
+    fs::write(&lib, "@prefix owl: <http://www.w3.org/2002/07/owl#> . @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . <http://e/lib> a owl:Ontology . <http://e/o#A> rdfs:label \"A\"@en .").expect("library");
+    fs::write(
+        f.project.join("main.ttl"),
+        ONTOLOGY
+            .replace(
+                "rdf:type owl:Ontology ;",
+                "rdf:type owl:Ontology ; owl:imports <http://e/lib> ;",
+            )
+            .replace("rdfs:label \"A\"@en", "rdfs:label \"A\"@en, \"Other\"@en"),
+    )
+    .expect("main");
+    fs::write(f.project.join("catalog-v001.xml"), format!("<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\"><uri name=\"http://e/lib\" uri=\"{}\"/></catalog>", resolver::file_iri(&lib))).expect("catalog");
+    let (core, _) = open(&f.project);
+    let d = find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).expect("conflict");
+    assert!(d.message.plain(|p| p.to_string()).contains("2 values"));
+    let keep = fix_titled(&d, "Keep “A”");
+    let labels = |value: &str| {
+        let snapshot = core.snapshots().latest();
+        d.locations
+            .iter()
+            .filter_map(|l| l.axiom)
+            .filter(|id| {
+                snapshot.component(*id).is_some_and(|c| {
+                    matches!(model::facts::shape(&c.component), model::facts::Shape::AnnotationAssertion { value: v, .. } if v.text() == Some(value))
+                })
+            })
+            .count()
+    };
+    assert_eq!(labels("A"), 2);
+    let p = core
+        .preview_quick_fix(&d.id, &keep.key, None)
+        .expect("preview");
+    assert_eq!(p.removed.len(), 1);
+    core.apply_quick_fix(&d.id, &keep.key, None, &p.key)
+        .expect("keep A");
+    assert_eq!((labels("A"), labels("Other")), (2, 0));
+    assert!(find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).is_none());
 }
 
 #[test]
@@ -811,8 +874,10 @@ fn functional_annotation_fixes_respect_read_only_imports() {
         .collect();
     assert!(titles.iter().any(|t| t.contains("Imported")), "{titles:?}");
     assert!(titles.iter().all(|t| !t.contains("Local")), "{titles:?}");
-    let p = core.preview_quick_fix(&d.id, 0, None).expect("preview");
-    core.apply_quick_fix(&d.id, 0, None, p.revision)
+    let p = core
+        .preview_quick_fix(&d.id, &d.fixes[0].key, None)
+        .expect("preview");
+    core.apply_quick_fix(&d.id, &d.fixes[0].key, None, &p.key)
         .expect("keep imported value");
     assert!(find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).is_none());
     core.undo().expect("undo");
@@ -2023,9 +2088,9 @@ fn version_after_fix(iri: &str) -> String {
         })
         .unwrap_or_else(|| panic!("missing IRI fix"));
     let preview = core
-        .preview_quick_fix(&d.id, index, None)
+        .preview_quick_fix(&d.id, &d.fixes[index].key, None)
         .unwrap_or_else(|e| panic!("preview: {e:?}"));
-    core.apply_quick_fix(&d.id, index, None, preview.revision)
+    core.apply_quick_fix(&d.id, &d.fixes[index].key, None, &preview.key)
         .unwrap_or_else(|e| panic!("apply: {e:?}"));
     let changed = version();
     core.undo().unwrap_or_else(|e| panic!("undo: {e:?}"));
@@ -2077,8 +2142,10 @@ fn removing_unused_prefixes_keeps_obo_and_urn_bindings() {
         .iter()
         .position(|fix| fix.title.plain(|p| p.to_string()).starts_with("Remove All"))
         .expect("bulk fix");
-    let preview = core.preview_quick_fix(&d.id, index, None).expect("preview");
-    core.apply_quick_fix(&d.id, index, None, preview.revision)
+    let preview = core
+        .preview_quick_fix(&d.id, &d.fixes[index].key, None)
+        .expect("preview");
+    core.apply_quick_fix(&d.id, &d.fixes[index].key, None, &preview.key)
         .expect("apply");
     let after = prefixes();
     core.undo().expect("undo");
@@ -2111,7 +2178,6 @@ fn repeated_nodes(text: &str, expected: usize) -> Diagnostic {
 }
 
 #[test]
-#[should_panic(expected = "detail merges the two anonymous individuals")]
 fn duplicate_detail_distinguishes_fresh_blank_nodes() {
     let d = repeated_nodes(
         &format!("{ONTOLOGY}\n:i :p [ a :A ] .\n:i :p [ a :A ] .\n"),
@@ -2122,6 +2188,7 @@ fn duplicate_detail_distinguishes_fresh_blank_nodes() {
         !detail.contains("one anonymous individual, not two"),
         "detail merges the two anonymous individuals: {detail}"
     );
+    assert!(detail.contains("fresh one in each"), "{detail}");
 }
 
 #[test]
@@ -2133,7 +2200,6 @@ fn repeated_blank_node_label_still_identifies_one_individual() {
 }
 
 #[test]
-#[should_panic(expected = "prefix diagnostic points into the comment")]
 fn prefix_location_skips_commented_declarations() {
     let f = fixture();
     let text = format!("# 😀 @prefix prov: <http://old.example/> .\r\n{ONTOLOGY}");
@@ -2151,7 +2217,6 @@ fn prefix_location_skips_commented_declarations() {
 }
 
 #[test]
-#[should_panic(expected = "repeated catalog entries share a diagnostic id")]
 fn repeated_catalog_entries_on_one_line_have_distinct_ids() {
     let f = fixture();
     let entry = r#"<uri name="http://e/o" uri="main.ttl"/>"#;
@@ -2188,7 +2253,6 @@ fn repeated_catalog_entries_on_one_line_have_distinct_ids() {
 }
 
 #[test]
-#[should_panic(expected = "rule help merges fresh blank nodes")]
 fn duplicate_rule_help_allows_distinct_blank_nodes() {
     let f = fixture();
     let (core, _) = open(&f.project);
@@ -2205,6 +2269,7 @@ fn duplicate_rule_help_allows_distinct_blank_nodes() {
         "rule help merges fresh blank nodes: {}",
         rule.description
     );
+    assert!(rule.description.contains("fresh one in each"));
 }
 
 #[test]
@@ -2214,9 +2279,11 @@ fn prior_problems_are_marked_while_rebuilding() {
     let (core, _) = open(&f.project);
     wait_positioned(&core);
     let d = unused_prefix(&core);
-    let p = core.preview_quick_fix(&d.id, 0, None).expect("preview");
+    let p = core
+        .preview_quick_fix(&d.id, &d.fixes[0].key, None)
+        .expect("preview");
     let hold = tasks::pause::hold("diagnostic_index.building");
-    core.apply_quick_fix(&d.id, 0, None, p.revision)
+    core.apply_quick_fix(&d.id, &d.fixes[0].key, None, &p.key)
         .expect("apply");
     let fresh = core.check().expect("check");
     assert!(fresh.diagnostics.iter().all(|item| item.id != d.id));
@@ -2237,7 +2304,6 @@ fn prior_problems_are_marked_while_rebuilding() {
 }
 
 #[test]
-#[should_panic(expected = "quick fix removed another catalog entry")]
 fn catalog_fix_removes_the_selected_repetition() {
     let f = fixture();
     let path = f.project.join("catalog-v001.xml");
@@ -2255,12 +2321,34 @@ fn catalog_fix_removes_the_selected_repetition() {
     let third = catalog.rfind(entry).expect("third entry");
     assert!(repeats[1].locations[0].range.as_ref().expect("range").start >= third);
     let d = &repeats[1];
-    let p = core.preview_quick_fix(&d.id, 0, None).expect("preview");
-    core.apply_quick_fix(&d.id, 0, None, p.revision)
+    let p = core
+        .preview_quick_fix(&d.id, &d.fixes[0].key, None)
+        .expect("preview");
+    // A line comes in above the entries after the preview: the problem keeps its id, the change is another one.
+    let shifted = catalog.replacen("<catalog ", "<!-- new line -->\n<catalog ", 1);
+    fs::write(&path, &shifted).expect("catalog");
+    core.reload(std::slice::from_ref(&path), &api::ReloadOptions::default())
+        .expect("reload");
+    let moved: Vec<_> = check(&core)
+        .into_iter()
+        .filter(|d| d.rule == rules::PROJECT_CATALOG_REPEATED)
+        .collect();
+    assert_eq!(moved[1].id, d.id);
+    let stale = core.apply_quick_fix(&d.id, &d.fixes[0].key, None, &p.key);
+    assert!(
+        matches!(stale, Err(api::ApiError::PreviewChanged)),
+        "{stale:?}"
+    );
+    assert_eq!(fs::read_to_string(&path).expect("read"), shifted);
+    let d = &moved[1];
+    let p = core
+        .preview_quick_fix(&d.id, &d.fixes[0].key, None)
+        .expect("preview");
+    core.apply_quick_fix(&d.id, &d.fixes[0].key, None, &p.key)
         .expect("apply");
     let after = fs::read_to_string(&path).expect("read");
     core.undo().expect("undo");
-    assert_eq!(fs::read_to_string(&path).expect("read"), catalog);
+    assert_eq!(fs::read_to_string(&path).expect("read"), shifted);
     assert!(
         after.contains(&format!("<!--second-->{entry}"))
             && !after.contains(&format!("<!--third-->{entry}")),
@@ -2298,7 +2386,6 @@ fn unsuppress_preserves_other_rules_after_external_reordering() {
 }
 
 #[test]
-#[should_panic(expected = "repeated label counted as another value")]
 fn functional_annotation_counts_distinct_values() {
     let f = fixture();
     imported_labels(&f);
@@ -2308,7 +2395,7 @@ fn functional_annotation_counts_distinct_values() {
     assert_eq!(d.locations.len(), 3);
     assert!(
         message.contains("2 values"),
-        "repeated label counted as another value: {message}"
+        "a value is counted once however often it is stated: {message}"
     );
 }
 
@@ -2327,7 +2414,6 @@ fn imported_labels(f: &Fixture) {
 }
 
 #[test]
-#[should_panic(expected = "keep removed a matching label")]
 fn keeping_a_label_preserves_matching_imported_assertions() {
     let f = fixture();
     imported_labels(&f);
@@ -2345,8 +2431,10 @@ fn keeping_a_label_preserves_matching_imported_assertions() {
         .map(|l| l.axiom.expect("label"))
         .collect();
     assert_eq!(ids.len(), 2);
-    let preview = core.preview_quick_fix(&d.id, keep, None).expect("preview");
-    core.apply_quick_fix(&d.id, keep, None, preview.revision)
+    let preview = core
+        .preview_quick_fix(&d.id, &d.fixes[keep].key, None)
+        .expect("preview");
+    core.apply_quick_fix(&d.id, &d.fixes[keep].key, None, &preview.key)
         .expect("apply");
     assert!(find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).is_none());
     let after = core.snapshots().latest();
@@ -2358,71 +2446,187 @@ fn keeping_a_label_preserves_matching_imported_assertions() {
     assert!(find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).is_some());
     assert_eq!(
         remaining, 2,
-        "keep removed a matching label: {:?}",
+        "keeping a value keeps every assertion of it: {:?}",
         preview.files
     );
 }
 
-#[test]
-#[should_panic(expected = "keep deleted the previewed value")]
-fn keep_does_not_change_value_after_an_intervening_removal() {
-    use api::dto::{CommandDto, TransactionDto};
+/// Main.ttl with the English labels A, B and C of one class, and the conflict of its values.
+fn three_labels() -> (Fixture, Core, Diagnostic) {
     let f = fixture();
     fs::write(
         f.project.join("main.ttl"),
         ONTOLOGY.replace("\"A\"@en", "\"A\"@en, \"B\"@en, \"C\"@en"),
     )
-    .expect("write");
+    .unwrap_or_else(|e| panic!("write: {e}"));
     let (core, _) = open(&f.project);
-    let d = find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).expect("conflict");
+    let d =
+        find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).unwrap_or_else(|| panic!("no conflict"));
     assert_eq!(d.locations.len(), 3);
-    let keep = d
-        .fixes
+    (f, core, d)
+}
+
+/// The fix of `d` titled `title`.
+fn fix_titled<'a>(d: &'a Diagnostic, title: &str) -> &'a api::QuickFix {
+    d.fixes
         .iter()
-        .position(|fix| fix.title.plain(|p| p.to_string()) == "Keep “B”")
-        .expect("keep B");
-    let preview = core.preview_quick_fix(&d.id, keep, None).expect("preview");
+        .find(|fix| fix.title.plain(|p| p.to_string()) == title)
+        .unwrap_or_else(|| panic!("no {title}: {:?}", d.fixes))
+}
+
+/// The label axiom of `d` with the value `value`.
+fn label_axiom(core: &Core, d: &Diagnostic, value: &str) -> model::AxiomId {
     let snapshot = core.snapshots().latest();
-    let label = |value: &str| {
-        d.locations.iter().filter_map(|l|l.axiom).find(|id|{
-        let component = snapshot.component(*id).expect("component");
-        matches!(model::facts::shape(&component.component),model::facts::Shape::AnnotationAssertion { value: v,.. } if v.text()==Some(value))
-    }).expect("label")
-    };
-    let first = label("A");
-    let second = label("B");
-    let third = label("C");
+    d.locations
+        .iter()
+        .filter_map(|l| l.axiom)
+        .find(|id| {
+            snapshot.component(*id).is_some_and(|component| {
+                matches!(
+                    model::facts::shape(&component.component),
+                    model::facts::Shape::AnnotationAssertion { value: v, .. } if v.text() == Some(value)
+                )
+            })
+        })
+        .unwrap_or_else(|| panic!("no label {value}"))
+}
+
+#[test]
+fn keep_does_not_change_value_after_an_intervening_removal() {
+    use api::dto::{CommandDto, TransactionDto};
+    let (_f, core, d) = three_labels();
+    let keep = fix_titled(&d, "Keep “B”");
+    let preview = core
+        .preview_quick_fix(&d.id, &keep.key, None)
+        .expect("preview");
+    assert_eq!(preview.removed.len(), 2);
+    let (a, b, c) = (
+        label_axiom(&core, &d, "A"),
+        label_axiom(&core, &d, "B"),
+        label_axiom(&core, &d, "C"),
+    );
     core.execute(TransactionDto {
         label: "Remove A".into(),
-        expected: preview.revision,
-        commands: vec![CommandDto::RemoveComponent { id: first.into() }],
+        expected: revision(&core),
+        commands: vec![CommandDto::RemoveComponent { id: a.into() }],
     })
     .expect("remove");
-    let current = find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).expect("remaining conflict");
-    let titles: Vec<_> = current
-        .fixes
-        .iter()
-        .map(|fix| fix.title.plain(|p| p.to_string()))
-        .collect();
+    let doc = d.locations[0].doc.expect("document");
+    let before = core.view_source(doc).expect("source").text;
+    let result = core.apply_quick_fix(&d.id, &keep.key, None, &preview.key);
     assert!(
-        titles.contains(&"Keep “B”".to_owned()) && titles.contains(&"Keep “C”".to_owned()),
-        "{titles:?}"
+        matches!(result, Err(api::ApiError::PreviewChanged)),
+        "keep deleted the previewed value: {result:?}"
     );
-    let result = core.apply_quick_fix(&d.id, keep, None, preview.revision);
-    let after = core.snapshots().latest();
-    let kept_b = after.component(second).is_some();
-    let kept_c = after.component(third).is_some();
-    if result.is_ok() {
-        core.undo().expect("undo");
-        let restored = core.snapshots().latest();
-        assert!(restored.component(first).is_none());
-        assert!(restored.component(second).is_some() && restored.component(third).is_some());
-    }
+    let snapshot = core.snapshots().latest();
+    assert!(snapshot.component(b).is_some() && snapshot.component(c).is_some());
+    // The fix offered before the change is not offered any more, not even for a preview.
+    assert!(matches!(
+        core.preview_quick_fix(&d.id, &keep.key, None),
+        Err(api::ApiError::PreviewChanged)
+    ));
+    // Keep B as it is now: C goes, B stays, undo gives back the bytes.
+    let now = find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).expect("remaining conflict");
+    assert_eq!(now.id, d.id);
+    let keep = fix_titled(&now, "Keep “B”");
+    let preview = core
+        .preview_quick_fix(&now.id, &keep.key, None)
+        .expect("preview");
+    assert_eq!(preview.removed.len(), 1);
+    core.apply_quick_fix(&now.id, &keep.key, None, &preview.key)
+        .expect("apply");
+    let snapshot = core.snapshots().latest();
+    assert!(snapshot.component(b).is_some() && snapshot.component(c).is_none());
+    core.undo().expect("undo");
+    assert_eq!(core.view_source(doc).expect("source").text, before);
+}
+
+#[test]
+fn a_change_elsewhere_between_planning_and_the_writer_lets_the_fix_apply() {
+    use api::dto::{CommandDto, TransactionDto};
+    let (_f, core, d) = three_labels();
+    let keep = fix_titled(&d, "Keep “B”").clone();
+    let preview = core
+        .preview_quick_fix(&d.id, &keep.key, None)
+        .expect("preview");
+    let doc = d.locations[0].doc.expect("document");
+    let hold = tasks::pause::hold("quick_fix.planned");
+    let result = std::thread::scope(|scope| {
+        let applying = scope.spawn(|| core.apply_quick_fix(&d.id, &keep.key, None, &preview.key));
+        assert!(hold.reached(GUARD));
+        core.execute(TransactionDto {
+            label: "Prefix x".into(),
+            expected: revision(&core),
+            commands: vec![CommandDto::SetPrefix {
+                doc: doc.into(),
+                prefix: "x".to_owned(),
+                namespace: "http://example.org/x#".to_owned(),
+            }],
+        })
+        .expect("prefix");
+        hold.release();
+        applying.join().expect("thread")
+    });
+    result.expect("apply");
+    let snapshot = core.snapshots().latest();
+    assert!(snapshot.component(label_axiom(&core, &d, "B")).is_some());
+    assert_eq!(
+        find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).map(|d| d.id),
+        None
+    );
+}
+
+#[test]
+fn the_same_fixes_planned_again_have_the_same_keys() {
+    let f = fixture();
+    let keys = |core: &Core| {
+        let mut keys: Vec<(String, String)> = check(core)
+            .into_iter()
+            .flat_map(|d| d.fixes.into_iter().map(move |fix| (d.id.clone(), fix.key)))
+            .collect();
+        keys.sort();
+        keys
+    };
+    // Keys hold document ids, which belong to one core: a preview and its apply share it.
+    let (core, _) = open(&f.project);
+    let shown = keys(&core);
+    assert!(shown.len() > 3, "{shown:?}");
+    assert_eq!(shown, keys(&core));
+}
+
+#[test]
+fn a_change_between_planning_and_the_writer_is_not_taken_as_previewed() {
+    use api::dto::{CommandDto, TransactionDto};
+    let (_f, core, d) = three_labels();
+    let keep = fix_titled(&d, "Keep “B”").clone();
+    let preview = core
+        .preview_quick_fix(&d.id, &keep.key, None)
+        .expect("preview");
+    let (a, b, c) = (
+        label_axiom(&core, &d, "A"),
+        label_axiom(&core, &d, "B"),
+        label_axiom(&core, &d, "C"),
+    );
+    let hold = tasks::pause::hold("quick_fix.planned");
+    let result = std::thread::scope(|scope| {
+        let applying = scope.spawn(|| core.apply_quick_fix(&d.id, &keep.key, None, &preview.key));
+        assert!(hold.reached(GUARD));
+        // C goes while the fix, planned to remove A and C, is on its way to the writer.
+        core.execute(TransactionDto {
+            label: "Remove C".into(),
+            expected: revision(&core),
+            commands: vec![CommandDto::RemoveComponent { id: c.into() }],
+        })
+        .expect("remove");
+        hold.release();
+        applying.join().expect("thread")
+    });
     assert!(
-        kept_b,
-        "keep deleted the previewed value: {titles:?}, accepted={}, C retained={kept_c}",
-        result.is_ok()
+        matches!(result, Err(api::ApiError::PreviewChanged)),
+        "{result:?}"
     );
+    let snapshot = core.snapshots().latest();
+    assert!(snapshot.component(a).is_some() && snapshot.component(b).is_some());
 }
 
 #[test]
@@ -2463,7 +2667,6 @@ fn suppress_here_keeps_other_undeclared_names_in_the_same_axiom() {
 }
 
 #[test]
-#[should_panic(expected = "residual points to the literal")]
 fn residual_object_location_skips_a_literal_in_the_same_statement() {
     let f = fixture();
     let text =

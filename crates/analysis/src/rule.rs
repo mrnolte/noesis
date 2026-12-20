@@ -317,8 +317,9 @@ pub const RULES: &[RuleInfo] = &[
         G::Syntax,
         S::Warning,
         "Duplicate statement",
-        "A Turtle statement or RDF/XML node element with the same text as an earlier one: both read as the same \
-         triples, and a blank node in them is one anonymous individual, not two.",
+        "A Turtle statement or RDF/XML node element with the same text and bindings as an earlier one. Both read as \
+         the same triples, except that a blank node without a label is a fresh one in each: the second may make \
+         another anonymous individual.",
         None,
     ),
     rule(

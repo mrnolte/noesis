@@ -445,9 +445,9 @@ pub enum NotWritable {
         describe_all(.reads_as)
     )]
     ReadsDifferently {
-        /// The components the change adds or shares a triple with.
+        /// The components the change adds or shares a triple with, sorted.
         components: Vec<Arc<Comp>>,
-        /// What their triples read back as.
+        /// What their triples read back as, sorted.
         reads_as: Vec<Arc<Comp>>,
     },
     /// The change would make text outside it read differently, which it leaves as it is.
@@ -937,10 +937,15 @@ fn check_reads_back(phase: &Phase<'_>) -> Result<(), NotWritable> {
     }
     match model::rdf::reads_differently(&components, ontology) {
         Ok(None) => Ok(()),
-        Ok(Some(reads_as)) => Err(NotWritable::ReadsDifferently {
-            components,
-            reads_as,
-        }),
+        // Sorted, so that the same reading back is the same value however the components were found.
+        Ok(Some(mut reads_as)) => {
+            components.sort();
+            reads_as.sort();
+            Err(NotWritable::ReadsDifferently {
+                components,
+                reads_as,
+            })
+        }
         Err(ReadBackError::Write(err)) => Err(NotWritable::NoForm(err.to_string())),
         Err(ReadBackError::Read(err)) => Err(NotWritable::Check(err.to_string())),
     }

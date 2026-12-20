@@ -904,3 +904,43 @@ fn duplicate_statements_follow_input() {
     assert_eq!(current(&writer), []);
     assert_eq!(current(&writer), fresh(&writer));
 }
+
+/// A prefix declared over two lines: changing only its second line changes the names that use it as a fresh reading
+/// does, and undo brings them back.
+#[test]
+fn a_prefix_declared_over_two_lines_follows_a_change_of_its_second_line() {
+    let texts = [
+        (
+            Format::Functional,
+            "Prefix(p:=\n<http://a/>)\nOntology(<http://o/>\nDeclaration(Class(p:A))\nDeclaration(DataProperty(p:d))\n)\n",
+        ),
+        (
+            Format::Manchester,
+            "Prefix: p:\n    <http://a/>\nOntology: <http://o/>\nClass: p:A\nDataProperty: p:d\n",
+        ),
+    ];
+    for (format, text) in texts {
+        let mut writer = Writer::new();
+        let doc = read_document(&mut writer, format, text);
+        assert_model_follows_text(&writer, doc);
+        type_over(&mut writer, doc, "<http://a/>", "<http://b/>");
+        assert_model_follows_text(&writer, doc);
+        let iris: Vec<String> = writer
+            .snapshot()
+            .document(doc)
+            .unwrap()
+            .store()
+            .iter()
+            .flat_map(|(_, c)| model::component_iris(c))
+            .map(|iri| iri.to_string())
+            .collect();
+        assert!(
+            iris.iter().any(|i| i == "http://b/A")
+                && iris.iter().all(|i| !i.starts_with("http://a/")),
+            "{format}: {iris:?}"
+        );
+        writer.undo().unwrap();
+        assert_eq!(text_of(&writer, doc), text, "{format}");
+        assert_model_follows_text(&writer, doc);
+    }
+}

@@ -192,35 +192,36 @@ pub async fn set_diagnostic_group(
     .await
 }
 
-/// What a quick fix would change.
+/// What the quick fix with the key `fix` would change.
 #[tauri::command]
 #[specta::specta]
 pub async fn preview_quick_fix(
     window: WebviewWindow,
     windows: State<'_, Windows>,
     id: String,
-    index: u32,
+    fix: String,
     input: Option<String>,
 ) -> Result<api::QuickFixPreview, ErrorDto> {
     blocking(&windows, &window, move |core| {
-        core.preview_quick_fix(&id, index as usize, input.as_deref())
+        core.preview_quick_fix(&id, &fix, input.as_deref())
     })
     .await
 }
 
-/// Applies a quick fix as one transaction.
+/// Applies the quick fix with the key `fix` as one step, if it still does what the preview with the key `preview`
+/// showed.
 #[tauri::command]
 #[specta::specta]
 pub async fn apply_quick_fix(
     window: WebviewWindow,
     windows: State<'_, Windows>,
     id: String,
-    index: u32,
+    fix: String,
     input: Option<String>,
-    expected: RevisionDto,
+    preview: String,
 ) -> Result<AppliedDto, ErrorDto> {
     blocking(&windows, &window, move |core| {
-        core.apply_quick_fix(&id, index as usize, input.as_deref(), expected)
+        core.apply_quick_fix(&id, &fix, input.as_deref(), &preview)
     })
     .await
 }

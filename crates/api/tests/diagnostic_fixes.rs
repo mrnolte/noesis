@@ -276,10 +276,15 @@ fn quick_fixes_roundtrip(cases: &[(&str, &str)]) {
                 }
             };
             let preview = core
-                .preview_quick_fix(&diagnostic.id, index, input)
+                .preview_quick_fix(&diagnostic.id, &diagnostic.fixes[index].key, input)
                 .unwrap_or_else(|e| panic!("{rule} fix {index} preview: {e}"));
-            core.apply_quick_fix(&diagnostic.id, index, input, preview.revision)
-                .unwrap_or_else(|e| panic!("{rule} fix {index} apply: {e}"));
+            core.apply_quick_fix(
+                &diagnostic.id,
+                &diagnostic.fixes[index].key,
+                input,
+                &preview.key,
+            )
+            .unwrap_or_else(|e| panic!("{rule} fix {index} apply: {e}"));
             assert_ne!(model(&core), before, "{rule} fix {index} had no effect");
             core.undo()
                 .unwrap_or_else(|e| panic!("{rule} fix {index} undo: {e}"));

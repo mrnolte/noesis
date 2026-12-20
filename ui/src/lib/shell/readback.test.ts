@@ -28,8 +28,8 @@ function refused(token: number): CoreError {
     detail: [],
     related: [],
     fixes: [
-      { title: [{ type: "Text", value: "Keep What RDF Reads" }], kind: { type: "AcceptReadBack", token } },
-      { title: [{ type: "Text", value: "Go to Command Target" }], kind: { type: "Navigate", location } },
+      { title: [{ type: "Text", value: "Keep What RDF Reads" }], kind: { type: "AcceptReadBack", token }, key: "keep" },
+      { title: [{ type: "Text", value: "Go to Command Target" }], kind: { type: "Navigate", location }, key: "go" },
     ],
     suppressible: false,
   };

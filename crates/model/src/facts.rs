@@ -71,14 +71,25 @@ pub fn deprecates(property: &str, value: &Value) -> bool {
     property == crate::vocab::OWL_DEPRECATED && value.is_true()
 }
 
-/// A class expression (or data range) of an axiom: the class (datatype) it names, if it is one, and all classes it
-/// mentions.
+/// A class expression (or data range) of an axiom: the class (datatype) it names, if it is one, all classes it
+/// mentions, and the expression as a whole.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Operand {
     /// The class or datatype, if the expression is just that.
     pub named: Option<Iri>,
     /// All classes in the expression (for a named one: itself).
     pub classes: Vec<Iri>,
+    /// The expression by its structure, apart from the axiom's annotations and document: equal for structurally
+    /// equal expressions (operands in the same order), within one run; for comparing only, never stored.
+    pub form: u64,
+}
+
+/// The structure of `expression` as a number: equal for structurally equal expressions.
+fn form(expression: &impl std::hash::Hash) -> u64 {
+    use std::hash::{DefaultHasher, Hasher};
+    let mut hasher = DefaultHasher::new();
+    expression.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// A property characteristic.
@@ -289,6 +300,7 @@ fn operand(ce: &ClassExpression<ArcStr>) -> Operand {
             _ => None,
         },
         classes: walk.into_visit().0,
+        form: form(ce),
     }
 }
 
@@ -299,6 +311,7 @@ fn data_operand(dr: &DataRange<ArcStr>) -> Operand {
             _ => None,
         },
         classes: Vec::new(),
+        form: form(dr),
     }
 }
 
