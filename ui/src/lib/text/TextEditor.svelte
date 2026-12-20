@@ -8,6 +8,7 @@
   import { EditorView, drawSelection, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
   import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
   import { external } from "../source/input";
+  import { applyEditorEdits, editorText, type EditorEdit } from "./lineBreaks";
   import { editorTheme } from "../source/theme";
   import type { Tab, Workspace } from "../shell/workspace.svelte";
   import Skeleton from "../view/Skeleton.svelte";
@@ -19,6 +20,9 @@
   /** The file the editor shows, once its text is there. */
   let shown: string | null = $state(null);
   let error = $state("");
+  /** The buffer text the editor shows, with the file's own line breaks; the editor holds each as a line feed. Always
+   *  the buffer's text after the editor's last change or the buffer's last update. */
+  let mirrored = "";
   /** Changes that come from the buffer, not from typing here. */
   const fromBuffer = Annotation.define<boolean>();
 
@@ -27,6 +31,7 @@
   function mount(file: string, text: string) {
     view?.destroy();
     if (!host) return;
+    mirrored = text;
     view = new EditorView({
       parent: host,
       state: EditorState.create({
@@ -41,7 +46,24 @@
           EditorView.lineWrapping,
           EditorView.updateListener.of((update) => {
             if (!update.docChanged || update.transactions.every((tr) => tr.annotation(fromBuffer))) return;
-            ws.texts.edit(file, update.state.doc.toString());
+            const edits: EditorEdit[] = [];
+            update.changes.iterChanges((from, to, _fromB, _toB, inserted) => {
+              edits.push({ from, to, text: inserted.toString() });
+            });
+            const applied = applyEditorEdits(mirrored, edits);
+            mirrored = applied.text;
+            ws.texts.edit(file, mirrored);
+            // A carriage return and a line feed joined into one `\r\n`: the editor takes the line break less, unless
+            // newer text of the buffer came first and brought it. Typing cannot come in between: a microtask runs
+            // before the next event.
+            if (applied.joined.length > 0) {
+              const at = update.view;
+              queueMicrotask(() => {
+                if (at !== view || editorText(mirrored) === at.state.doc.toString()) return;
+                const spec = external(at.state, mirrored);
+                if (spec) at.dispatch({ ...spec, annotations: [fromBuffer.of(true), Transaction.addToHistory.of(false)] });
+              });
+            }
             // Typed in the preview tab: it stays as a tab of its own.
             if (tab.preview) ws.keepOpen(tab.id);
           }),
@@ -71,7 +93,8 @@
     const text = ws.texts.get(path)?.text;
     if (text === undefined || shown !== path) return;
     untrack(() => {
-      if (!view || view.state.doc.toString() === text) return;
+      if (!view || mirrored === text) return;
+      mirrored = text;
       const spec = external(view.state, text);
       if (spec) view.dispatch({ ...spec, annotations: [fromBuffer.of(true), Transaction.addToHistory.of(false)] });
     });

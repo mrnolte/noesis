@@ -16,7 +16,7 @@ for (const theme of THEMES) {
   for (const tool of TOOLS) {
     test(`scene_tool_window_${tool.id}_${theme}`, async () => {
       setTheme(theme);
-      mockApp(theme, (cmd, args) => (cmd === "tool_startup" ? { id: tool.id, slot: "lt", owner: "main" } : coreMock(cmd, args)), `tool-${tool.id}`);
+      mockApp(theme, (cmd, args) => (cmd === "tool_startup" ? { id: tool.id, slot: "lt", owner: "main", active: null } : coreMock(cmd, args)), `tool-${tool.id}`);
       await mounted(ToolPage, {}, async () => {
         const rows = () => document.querySelectorAll(`[role="tree"][aria-label="${tool.title}"] [role="treeitem"]`).length;
         await until(() => rows() >= tool.rows, `the rows of ${tool.title}`);

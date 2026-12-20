@@ -1,14 +1,35 @@
 use super::*;
 
-/// The source text of document `doc`.
+/// The source text of document `doc` for a source editor of this window: `editor` again, or a new one.
 #[tauri::command]
 #[specta::specta]
-pub async fn view_source(
+pub async fn open_source(
     window: WebviewWindow,
     windows: State<'_, Windows>,
     doc: DocIdDto,
-) -> Result<SourceView, ErrorDto> {
-    blocking(&windows, &window, move |core| core.view_source(doc.into())).await
+    editor: Option<EditorId>,
+) -> Result<OpenedSource, ErrorDto> {
+    let owner = window.label().to_owned();
+    blocking(&windows, &window, move |core| {
+        core.open_source(doc.into(), &owner, editor)
+    })
+    .await
+}
+
+/// The source editor `editor` is gone; its input is no longer taken.
+#[tauri::command]
+#[specta::specta]
+pub async fn close_source(
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    editor: EditorId,
+) -> Result<(), ErrorDto> {
+    let owner = window.label().to_owned();
+    blocking(&windows, &window, move |core| {
+        core.close_source(editor, &owner);
+        Ok(())
+    })
+    .await
 }
 
 /// Highlighting, folding and broken regions of a part of a source text.

@@ -3,14 +3,14 @@
 //! tab dragged over another window of the same project shows its drop preview there and moves there when released.
 //! Closing an editor window closes its tabs; closing the project window closes its editor windows.
 
-use std::time::Instant;
+use std::sync::mpsc;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_specta::Event;
 
-use crate::bridge::{focus, internal};
+use crate::bridge::{answer_until, focus, internal};
 use crate::profile::WindowSize;
 use crate::tools::{ScreenPoint, ToolTarget};
 use crate::windows::Windows;
@@ -68,6 +68,8 @@ pub struct UnsavedText {
 pub struct EditorStartup {
     /// The label of the project window.
     pub owner: String,
+    /// A live transfer must be claimed and answered before the window can be shown.
+    pub drop_id: Option<u64>,
     /// The tabs, the first one active.
     pub tabs: Vec<TabTransfer>,
     /// What it showed last time: groups and tabs.
@@ -131,30 +133,64 @@ pub async fn open_editor_window(
     tabs: Vec<TabTransfer>,
     at: Option<ScreenPoint>,
 ) -> Result<(), ErrorDto> {
+    let closing = app.state::<crate::close::Closing>();
+    let _moving = closing
+        .detaching(window.label())
+        .ok_or_else(|| internal("The Window Is Closing or Moving a Tab".to_owned()))?;
     let owner = windows.owner(window.label());
-    open(&app, &windows, &owner, tabs, None, None, at)
+    if tabs.is_empty() {
+        return Err(internal("No Tabs to Move".to_owned()));
+    }
+    let drafts: Vec<_> = tabs.iter().filter_map(draft_path).collect();
+    let label = windows.add_editor(&owner, tabs, None);
+    let result = async {
+        let (pending, reply) = windows
+            .begin_tab_drop(window.label(), &label, drafts)
+            .ok_or_else(|| internal("The Destination Window Is Unavailable".to_owned()))?;
+        let editor = build(&app, &owner, &label, None, at)?;
+        wait_for_drop(&pending, reply).await?;
+        editor.show().map_err(|err| internal(err.to_string()))?;
+        focus(&app, &label);
+        Ok(())
+    }
+    .await;
+    if result.is_err() {
+        close_all(&app, &[label]);
+    }
+    result
 }
 
-/// Opens an editor window of the project window `owner` with `tabs`, or with what it showed last time (`part`,
-/// where it was: `geometry`), at `at` on the screen if given.
-pub(crate) fn open(
+/// Restored tabs have no live sender and do not participate in a transfer.
+pub(crate) fn restore(
     app: &AppHandle,
     windows: &Windows,
     owner: &str,
-    tabs: Vec<TabTransfer>,
-    part: Option<WindowPart>,
+    part: WindowPart,
     geometry: Option<Geometry>,
-    at: Option<ScreenPoint>,
 ) -> Result<(), ErrorDto> {
     if windows.core(owner).is_none() {
         return Err(internal(format!("{owner} has no project")));
     }
+    let label = windows.add_editor(owner, Vec::new(), Some(part));
+    if let Err(err) = build(app, owner, &label, geometry, None) {
+        windows.remove_editor(&label);
+        return Err(err);
+    }
+    Ok(())
+}
+
+fn build(
+    app: &AppHandle,
+    owner: &str,
+    label: &str,
+    geometry: Option<Geometry>,
+    at: Option<ScreenPoint>,
+) -> Result<WebviewWindow, ErrorDto> {
     let title = app
         .get_webview_window(owner)
         .and_then(|w| w.title().ok())
         .unwrap_or_else(|| "Noesis".to_owned());
-    let label = windows.add_editor(owner, tabs, part);
-    let mut builder = crate::shell::window_builder(app, &label, "editor.html")
+    let mut builder = crate::shell::window_builder(app, label, "editor.html")
         .title(&title)
         .inner_size(900.0, 680.0);
     if geometry.is_none()
@@ -163,11 +199,7 @@ pub(crate) fn open(
         builder = builder.position(f64::from(at.x), f64::from(at.y));
     }
     builder = crate::workspace::place(app, builder, geometry, MIN_SIZE);
-    if let Err(err) = builder.build() {
-        windows.remove_editor(&label);
-        return Err(internal(err.to_string()));
-    }
-    Ok(())
+    builder.build().map_err(|err| internal(err.to_string()))
 }
 
 /// Which editor window this is and the tabs it starts with; `None` in any other window.
@@ -178,6 +210,7 @@ pub fn editor_startup(window: WebviewWindow, windows: State<'_, Windows>) -> Opt
         .take_editor(window.label())
         .map(|editor| EditorStartup {
             owner: editor.owner,
+            drop_id: editor.drop_id,
             tabs: editor.tabs,
             part: editor.part,
         })
@@ -237,6 +270,13 @@ pub fn drag_over(
         .map_err(|err| internal(err.to_string()))
 }
 
+fn draft_path(tab: &TabTransfer) -> Option<String> {
+    match (&tab.target, &tab.unsaved) {
+        (ToolTarget::File { path }, Some(_)) => Some(path.clone()),
+        _ => None,
+    }
+}
+
 /// Delivers a tab to another window and waits for its decision. Only an accepted drop allows the caller to close
 /// its tab.
 #[tauri::command]
@@ -249,10 +289,7 @@ pub async fn drop_tab(
     tab: TabTransfer,
     at: ScreenPoint,
 ) -> Result<(), ErrorDto> {
-    let draft = match (&tab.target, &tab.unsaved) {
-        (ToolTarget::File { path }, Some(_)) => Some(path.clone()),
-        _ => None,
-    };
+    let draft = draft_path(&tab);
     let (pending, reply) = windows
         .begin_tab_drop(window.label(), &label, draft)
         .ok_or_else(|| internal("The Destination Window Is Unavailable".to_owned()))?;
@@ -263,21 +300,21 @@ pub async fn drop_tab(
     }
     .emit_to(&app, label.as_str())
     .map_err(|err| internal(err.to_string()))?;
-    let expires = pending.expires;
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        reply.recv_timeout(expires.saturating_duration_since(Instant::now()))
-    })
-    .await
-    .map_err(|err| internal(err.to_string()))?;
-    match result {
-        Ok(TabDropAnswer::Accepted) => {
-            focus(&app, &label);
-            Ok(())
-        }
-        Ok(TabDropAnswer::ConflictingText) => Err(internal(
+    wait_for_drop(&pending, reply).await?;
+    focus(&app, &label);
+    Ok(())
+}
+
+async fn wait_for_drop(
+    pending: &crate::windows::TabDropGuard<'_>,
+    reply: mpsc::Receiver<TabDropAnswer>,
+) -> Result<(), ErrorDto> {
+    match answer_until(pending.expires, reply).await? {
+        Some(TabDropAnswer::Accepted) => Ok(()),
+        Some(TabDropAnswer::ConflictingText) => Err(internal(
             "The Destination Window Has a Different Unsaved Draft of This File".to_owned(),
         )),
-        Ok(TabDropAnswer::Unavailable) | Err(_) => Err(internal(
+        Some(TabDropAnswer::Unavailable) | None => Err(internal(
             "The Destination Window Did Not Accept the Tab".to_owned(),
         )),
     }

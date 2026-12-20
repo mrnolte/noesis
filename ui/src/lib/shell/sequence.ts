@@ -123,7 +123,7 @@ export async function projectSequence({ ws, layout, theme }: SequenceContext) {
     // The tab in an editor window of its own.
     const moved = ws.tab(`doc:${other.id}`);
     if (moved) {
-      await ws.transfer(moved, (sent) => commands.openEditorWindow([sent], null));
+      await ws.detach(moved);
       await sleep(2000);
       await shoot("editor-window");
     }

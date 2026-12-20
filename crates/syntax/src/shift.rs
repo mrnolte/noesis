@@ -185,12 +185,12 @@ impl TextEdit {
         }
     }
 
-    /// `edits` of the text `old` moved onto `new`, which differs from `old` by one change elsewhere; `None` if an
-    /// edit touches that change or borders on it: what the edits meant there is unknown, the caller takes `new` as it
-    /// is. Compares the whole texts.
-    pub fn rebase_all(old: &Text, new: &Text, edits: &[TextEdit]) -> Option<Vec<TextEdit>> {
+    /// Each of `edits` of the text `old` moved onto `new`, which differs from `old` by one change: moved where it
+    /// keeps clear of the change, colliding where it touches the change or borders on it, as what it meant there is
+    /// unknown. Compares the whole texts.
+    pub fn rebase_each(old: &Text, new: &Text, edits: &[TextEdit]) -> Vec<Rebased> {
         if old == new {
-            return Some(edits.to_vec());
+            return edits.iter().cloned().map(Rebased::Moved).collect();
         }
         let change = TextEdit::between(&old.to_string(), &new.to_string());
         let delta = change.delta();
@@ -200,18 +200,44 @@ impl TextEdit {
                 if edit.range.end < change.range.start
                     || (edit.range.end == change.range.start && !edit.range.is_empty())
                 {
-                    Some(edit.clone())
+                    Rebased::Moved(edit.clone())
                 } else if edit.range.start > change.range.end {
-                    Some(TextEdit {
+                    Rebased::Moved(TextEdit {
                         range: delta.apply_range(&edit.range),
                         text: edit.text.clone(),
                     })
                 } else {
-                    None
+                    // Where it began if that is before the change, else right after what the change wrote.
+                    let at = if edit.range.start < change.range.start {
+                        edit.range.start
+                    } else {
+                        change.range.start + change.text.len()
+                    };
+                    Rebased::Colliding {
+                        at,
+                        text: edit.text.clone(),
+                        deleted: old.slice(edit.range.clone()).into_owned(),
+                    }
                 }
             })
             .collect()
     }
+}
+
+/// Where an edit of an old text goes in a new one ([`TextEdit::rebase_each`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Rebased {
+    /// Moved onto the new text.
+    Moved(TextEdit),
+    /// It touches the change between the texts.
+    Colliding {
+        /// Its place in the new text.
+        at: usize,
+        /// What it writes.
+        text: String,
+        /// What it deleted of the old text.
+        deleted: String,
+    },
 }
 
 #[cfg(test)]
@@ -329,16 +355,49 @@ mod tests {
     }
 
     #[test]
-    fn input_rebases_over_a_change_elsewhere() {
+    fn rebase_each_keeps_edits_apart_from_the_change() {
         let old = &Text::new("aaa\nbbb\nccc\n");
         let new = &Text::new("aaa\nBBBB\nccc\n");
-        let before = TextEdit::rebase_all(old, new, &[edit(1..2, "x")]).unwrap_or_default();
-        assert_eq!(before, vec![edit(1..2, "x")]);
-        let after = TextEdit::rebase_all(old, new, &[edit(9..10, "y")]).unwrap_or_default();
-        assert_eq!(after, vec![edit(10..11, "y")]);
-        assert!(
-            TextEdit::rebase_all(old, new, &[edit(5..6, "z")]).is_none(),
-            "touches the change"
+        let edits = [edit(1..2, "x"), edit(5..6, "z"), edit(9..10, "y")];
+        assert_eq!(
+            TextEdit::rebase_each(old, new, &edits),
+            vec![
+                Rebased::Moved(edit(1..2, "x")),
+                // Touches the change: kept apart, after what the change wrote, with what it deleted.
+                Rebased::Colliding {
+                    at: 8,
+                    text: "z".to_owned(),
+                    deleted: "b".to_owned(),
+                },
+                Rebased::Moved(edit(10..11, "y")),
+            ]
         );
+        let unchanged = TextEdit::rebase_each(old, old, &edits[..1]);
+        assert_eq!(unchanged, vec![Rebased::Moved(edit(1..2, "x"))]);
+    }
+
+    #[test]
+    fn rebase_each_at_the_borders_of_the_change() {
+        let old = &Text::new("aaa\nbbb\nccc\n");
+        let new = &Text::new("aaa\nBBBB\nccc\n");
+        let colliding = |at: usize, text: &str, deleted: &str| Rebased::Colliding {
+            at,
+            text: text.to_owned(),
+            deleted: deleted.to_owned(),
+        };
+        // The change is 4..7 (`bbb`), written as `BBBB` (4..8 in the new text).
+        for (edit_, expected) in [
+            (edit(4..4, "x"), colliding(8, "x", "")),
+            (edit(7..7, "x"), colliding(8, "x", "")),
+            (edit(3..4, "x"), Rebased::Moved(edit(3..4, "x"))),
+            (edit(2..9, ""), colliding(2, "", "a\nbbb\nc")),
+            (edit(8..9, ""), Rebased::Moved(edit(9..10, ""))),
+        ] {
+            assert_eq!(
+                TextEdit::rebase_each(old, new, std::slice::from_ref(&edit_)),
+                vec![expected],
+                "{edit_:?}"
+            );
+        }
     }
 }

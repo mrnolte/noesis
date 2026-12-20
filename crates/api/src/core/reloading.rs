@@ -334,13 +334,15 @@ impl Core {
             .collect();
         {
             let session = &state.session;
-            let mut bases = session.lock_bases();
+            session.lock_editors().forget(
+                touched.iter().copied(),
+                changed.documents_removed.iter().copied(),
+            );
             let mut imports = session
                 .import_cache
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             for doc in &touched {
-                bases.remove(doc);
                 imports.remove(doc);
             }
         }

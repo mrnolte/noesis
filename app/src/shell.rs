@@ -20,7 +20,7 @@ use tauri_specta::Event;
 use crate::bridge::internal;
 use crate::splash::{Splash, TIMEOUT};
 use crate::state::{RecentProject, UserState};
-use crate::windows::{SPLASH, WELCOME, WindowOrigin, Windows};
+use crate::windows::{SPLASH, TOOL_PREFIX, WELCOME, WindowOrigin, Windows};
 
 /// The state of the shell, shared by all windows.
 pub struct Shell {
@@ -384,10 +384,18 @@ pub(crate) fn exit_if_done(app: &AppHandle) {
 }
 
 /// The page of this window is ready to draw: it shows, the start window closes, and a project window
-/// hides the welcome window.
+/// hides the welcome window. A tool window whose opening was given up meanwhile stays hidden until it is closed.
 #[tauri::command]
 #[specta::specta]
-pub fn ready(app: AppHandle, window: WebviewWindow, shell: State<'_, Shell>) {
+pub fn ready(
+    app: AppHandle,
+    window: WebviewWindow,
+    shell: State<'_, Shell>,
+    windows: State<'_, Windows>,
+) {
+    if window.label().starts_with(TOOL_PREFIX) && !windows.tool_ready(window.label()) {
+        return;
+    }
     let shown = window.show().and_then(|()| window.set_focus());
     if let Err(err) = shown {
         tracing::warn!(%err, label = window.label(), "cannot show the window");

@@ -144,6 +144,29 @@ fn excluding_a_file_keeps_the_other_values_of_an_inline_project_table() {
 }
 
 #[test]
+#[should_panic(expected = "reset must clear the effective rule")]
+fn resetting_a_rule_removes_a_key_with_surrounding_spaces() {
+    let (_dir, root) = folder();
+    project_file(&root, "[diagnostics.rules]\n\" owl.punning \" = false\n");
+    assert!(diagnostics(&root).rules.contains_key("owl.punning"));
+    set_project_rule(&root, "owl.punning", None).unwrap();
+    assert!(
+        !diagnostics(&root).rules.contains_key("owl.punning"),
+        "reset must clear the effective rule"
+    );
+}
+
+#[test]
+#[should_panic(expected = "unrelated exclusions must stay intact")]
+fn moving_a_file_preserves_unrelated_duplicate_exclusions() {
+    let (_dir, root) = folder();
+    project_file(&root, "[project]\nexclude = ['c.ttl', './c.ttl']\n");
+    let moves = [(key(&root, "a.ttl"), key(&root, "b.ttl"))];
+    let plan = settings::with_file_moved(&root, &moves).unwrap();
+    assert!(plan.is_empty(), "unrelated exclusions must stay intact");
+}
+
+#[test]
 fn resetting_a_rule_keeps_the_other_rules_of_an_inline_table() {
     let (_dir, root) = folder();
     project_file(

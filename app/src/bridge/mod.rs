@@ -24,7 +24,9 @@ use api::files::{
 use api::refactor::{
     DeletePreview, MovePreview, NewEntityApplied, NewEntityDto, NewEntityPreview, ReparentDto,
 };
-use api::source::{EntitySourceView, InputDto, InputResult, SourceDecorations, SourceView};
+use api::source::{
+    EditorId, EntitySourceView, InputDto, InputResult, OpenedSource, SourceDecorations,
+};
 use api::view::{
     DocumentView, EntityKindDto, EntityKinds, EntityMatches, EntityPage, EntityPatch, EntityPath,
     EntityScope, ImportPathsView, LinkTarget, NamespaceView, OntologyPatch, ReferenceView,
@@ -143,6 +145,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             project::focus_lost,
             crate::close::request_close,
             crate::close::answer_close,
+            crate::close::answer_settle,
             edit::execute,
             edit::add_declarations,
             edit::accept_read_back,
@@ -183,7 +186,8 @@ pub fn builder() -> Builder<tauri::Wry> {
             files::delete_files,
             edit::move_in_text,
             views::value_types,
-            source::view_source,
+            source::open_source,
+            source::close_source,
             source::source_decorations,
             source::input_text,
             source::view_entity_source,
@@ -235,6 +239,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         .events(collect_events![
             crate::stream::CoreEvent,
             crate::close::CloseRequestedEvent,
+            crate::close::SettleRequestedEvent,
             shell::RecentChangedEvent,
             shell::UiSettingsChangedEvent,
             shell::WelcomeShownEvent,
@@ -311,6 +316,20 @@ pub fn startup(
         data_view_bench: window.label() == MAIN && startup.data_view_bench.is_some(),
         origin: windows.origin(window.label()),
     }
+}
+
+/// The answer of another window to this command, `None` without one until `expires` or if nobody can give it any more.
+pub(crate) async fn answer_until<T: Send + 'static>(
+    expires: std::time::Instant,
+    reply: std::sync::mpsc::Receiver<T>,
+) -> Result<Option<T>, ErrorDto> {
+    tauri::async_runtime::spawn_blocking(move || {
+        reply
+            .recv_timeout(expires.saturating_duration_since(std::time::Instant::now()))
+            .ok()
+    })
+    .await
+    .map_err(|err| internal(err.to_string()))
 }
 
 /// Brings the window `label` to the front.

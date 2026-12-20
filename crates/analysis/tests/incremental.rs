@@ -218,3 +218,188 @@ fn label_groups_follow_changed_labels_and_declarations() {
     }
     assert!(grouped, "no label group was ever found");
 }
+
+#[test]
+fn overlapping_cycles_with_undeclared_neighbors_survive_a_declaration() {
+    check_overlapping_cycles("");
+}
+
+#[test]
+#[should_panic(expected = "declaring the shared class lost a cycle")]
+fn overlapping_cycles_survive_a_declaration() {
+    check_overlapping_cycles("Declaration(Class(:B)) Declaration(Class(:C))");
+}
+
+fn check_overlapping_cycles(neighbors: &str) {
+    let text = format!(
+        "Ontology(<http://e/o> {neighbors} SubClassOf(:A :B) SubClassOf(:B :A) SubClassOf(:A :C) SubClassOf(:C :A))"
+    );
+    let mut f = fixture(&[(true, &text)]);
+    let mut analysis = f.analysis();
+    let cycles = |a: &Analysis| {
+        common::of(a, analysis::ids::MODELING_CLASS_CYCLE)
+            .into_iter()
+            .map(|finding| finding.key.clone())
+            .collect::<Vec<_>>()
+    };
+    let before = cycles(&analysis);
+    assert_eq!(before.len(), 2);
+    let declaration = parse(&format!(
+        "{}Ontology(Declaration(Class(:A)))",
+        common::PREFIXES
+    ))
+    .components
+    .into_iter()
+    .find(|c| matches!(c.component, model::Component::DeclareClass(_)))
+    .unwrap_or_else(|| panic!("missing class"));
+    common::edit(&mut f, &mut analysis, |change, docs| {
+        let doc = docs[0];
+        let key = change
+            .document_mut(doc)
+            .unwrap_or_else(|| panic!("missing document"))
+            .store_mut()
+            .insert(declaration)
+            .unwrap_or_else(|e| panic!("insert: {e:?}"));
+        (vec![], vec![AxiomId { doc, key }])
+    });
+    let rebuilt = f.analysis();
+    assert_eq!(cycles(&rebuilt), before);
+    assert_eq!(
+        cycles(&analysis),
+        before,
+        "declaring the shared class lost a cycle"
+    );
+    assert_eq!(all(&analysis), all(&rebuilt));
+}
+
+#[test]
+#[should_panic(expected = "suggestion still comes from an excluded document")]
+fn excluding_a_library_updates_similar_names() {
+    let f = fixture(&[
+        (
+            true,
+            "Ontology(<http://e/o> Import(<http://e/lib>) Declaration(Class(:Animal)) SubClassOf(:Animal :Catt))",
+        ),
+        (true, "Ontology(<http://e/lib> Declaration(Class(:Cat)))"),
+    ]);
+    let snapshot = f.snapshot();
+    let mut analysis = f.analysis();
+    let name = "http://e/Catt";
+    assert_eq!(similar_of(&analysis, name), ["http://e/Cat"]);
+    let mut context = f.context();
+    context.project.remove(&f.docs[1]);
+    let rebuilt = Analysis::new(context.clone(), &snapshot);
+    assert!(similar_of(&rebuilt, name).is_empty());
+    analysis.reconcile(context, &snapshot, &snapshot);
+    assert_eq!(
+        similar_of(&analysis, name),
+        similar_of(&rebuilt, name),
+        "suggestion still comes from an excluded document"
+    );
+    assert_eq!(all(&analysis), all(&rebuilt));
+}
+
+#[test]
+#[should_panic(expected = "newly used import still marked unused")]
+fn import_usage_follows_each_branch_of_a_diamond() {
+    let f = fixture(&[
+        (
+            true,
+            "Ontology(<http://e/a> Import(<http://e/b>) Import(<http://e/c>) Declaration(Class(:Animal)) SubClassOf(:Animal :Cat))",
+        ),
+        (false, "Ontology(<http://e/b> Import(<http://e/d>))"),
+        (false, "Ontology(<http://e/c> Import(<http://e/d>))"),
+        (false, "Ontology(<http://e/d> Declaration(Class(:Cat)))"),
+    ]);
+    let snapshot = f.snapshot();
+    let resolved = f.context();
+    let mut before = resolved.clone();
+    before.imports.get_mut(&f.docs[1]).expect("imports")[0].doc = None;
+    assert_eq!(before.closure(f.docs[0]), resolved.closure(f.docs[0]));
+    let unused = |a: &Analysis| {
+        common::of(a, analysis::ids::IMPORT_UNUSED)
+            .into_iter()
+            .map(|finding| finding.key.clone())
+            .collect::<Vec<_>>()
+    };
+    let mut analysis = Analysis::new(before, &snapshot);
+    assert_eq!(unused(&analysis).len(), 1);
+    let rebuilt = f.analysis();
+    assert!(unused(&rebuilt).is_empty());
+    analysis.reconcile(resolved, &snapshot, &snapshot);
+    assert_eq!(
+        unused(&analysis),
+        unused(&rebuilt),
+        "newly used import still marked unused"
+    );
+    assert_eq!(all(&analysis), all(&rebuilt));
+}
+
+#[test]
+#[should_panic(expected = "binding was unused before its last use disappeared")]
+fn a_prefix_becomes_unused_only_after_its_last_use() {
+    let mut f = fixture(&[(
+        true,
+        "Prefix(go:=<http://purl.obolibrary.org/obo/GO_>) Ontology(<http://e/o> Declaration(Class(go:0008150)))",
+    )]);
+    let mut analysis = f.analysis();
+    let unused = |a: &Analysis| {
+        common::of(a, analysis::ids::PREFIX_UNUSED).iter().any(|finding|
+        matches!(&finding.kind, analysis::FindingKind::UnusedPrefix { name, .. } if name == "go"))
+    };
+    let before = unused(&analysis);
+    common::edit(&mut f, &mut analysis, |change, docs| {
+        let doc = docs[0];
+        let store = change.document_mut(doc).expect("document").store_mut();
+        let key = store
+            .by_kind(model::ComponentKind::DeclareClass)
+            .next()
+            .expect("class");
+        store.remove(key).expect("remove");
+        (vec![AxiomId { doc, key }], vec![])
+    });
+    assert!(unused(&analysis));
+    assert_eq!(all(&analysis), all(&f.analysis()));
+    assert!(
+        !before,
+        "binding was unused before its last use disappeared"
+    );
+}
+
+#[test]
+#[should_panic(expected = "joining the two domains did not trigger a finding")]
+fn multiple_domains_follow_a_new_import_path() {
+    let f = fixture(&[
+        (
+            true,
+            "Ontology(<http://e/a> Import(<http://e/b>) Import(<http://e/c>))",
+        ),
+        (
+            true,
+            "Ontology(<http://e/b> Declaration(ObjectProperty(:p)) ObjectPropertyDomain(:p :Dog))",
+        ),
+        (true, "Ontology(<http://e/c> ObjectPropertyDomain(:p :Cat))"),
+    ]);
+    let snapshot = f.snapshot();
+    let mut before = f.context();
+    before
+        .imports
+        .get_mut(&f.docs[0])
+        .expect("imports")
+        .iter_mut()
+        .find(|i| i.iri == "http://e/c")
+        .expect("branch")
+        .doc = None;
+    let mut analysis = Analysis::new(before, &snapshot);
+    let count = |a: &Analysis| common::of(a, analysis::ids::MODELING_MULTIPLE_DOMAINS).len();
+    assert_eq!(count(&analysis), 0);
+    let rebuilt = f.analysis();
+    assert_eq!(count(&rebuilt), 1);
+    analysis.reconcile(f.context(), &snapshot, &snapshot);
+    assert_eq!(
+        count(&analysis),
+        1,
+        "joining the two domains did not trigger a finding"
+    );
+    assert_eq!(all(&analysis), all(&rebuilt));
+}

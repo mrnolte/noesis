@@ -15,6 +15,7 @@ import {
   type DiagnosticsChanged,
   type ModelChanged,
   type ProjectInfo,
+  type ScreenPoint,
   type TaskStatusDto,
   type UndoStateDto,
 } from "../api/bindings";
@@ -43,6 +44,7 @@ export type NewEntityContext =
   | { type: "any"; kind: EntityKindDto }
   | { type: "kind"; kind: EntityKindDto }
   | { type: "below"; kind: EntityKindDto; parent: string; name: string };
+import { holdPage } from "./modal";
 import { transferOf } from "./transfer";
 import type { MenuEntry } from "./menu";
 import { applyTabDrop, type TabDrop } from "./tabdrop";
@@ -481,19 +483,20 @@ export class Workspace {
   private unlisten: (() => void)[] = [];
 
   /** Starts listening to the events of this window's core (each window has its own) and takes the state they start
-   *  from; resolves when both are there, so that what the window asks next is not older than its events. A tool
-   *  window in its own window (`focusSave` false) leaves auto-save to its project window. */
-  async listen({ focusSave = true }: { focusSave?: boolean } = {}): Promise<void> {
-    // The window lost the focus to another application: auto-save.
+   *  from; resolves when both are there, so that what the window asks next is not older than its events. */
+  async listen(): Promise<void> {
+    // The window lost the focus: its own text files and, as the core decides, the documents are saved by themselves,
+    // in every window alike.
     const blur = () => {
-      if (!focusSave) return;
-      this.saving.focusLost();
+      void this.saving.focusLost();
       this.texts.focusLost();
     };
     globalThis.addEventListener("blur", blur);
     this.unlisten.push(() => globalThis.removeEventListener("blur", blur));
     const closing = events.closeRequestedEvent(getCurrentWebviewWindow()).listen(({ payload }) => this.saving.closeRequested(payload));
     this.unlisten.push(() => void closing.then((stop) => stop()));
+    const settling = events.settleRequestedEvent(getCurrentWebviewWindow()).listen(({ payload }) => void this.saving.settleRequested(payload.attempt));
+    this.unlisten.push(() => void settling.then((stop) => stop()));
     const stream = new EventStream({
       event: (event) => this.coreEvent(event),
       state: (state, resync) => {
@@ -1293,7 +1296,7 @@ export class Workspace {
       ready();
       return;
     }
-    const settled = Promise.all(pending.map((queue) => queue.settle(false).catch(() => {})));
+    const settled = session.settle({ editors: pending });
     void Promise.race([settled.then(() => true), session.ended.then(() => false)])
       .then((completed) => completed ? ready() : cancel());
   }
@@ -1915,6 +1918,11 @@ export class Workspace {
     else if (opened && !this.showsFile(path)) session.texts.release(path);
   }
 
+  /** Hold the origin only once the user has answered any question about leaving the source. */
+  detach(tab: Tab, at: ScreenPoint | null = null) {
+    return this.transfer(tab, (sent) => holdPage(() => call(commands.openEditorWindow([sent], at))));
+  }
+
   /** Sends a tab after checking its local text. The origin closes only if the checked state still
    *  matches when the destination accepts it. Returns whether the tab stays at the origin. */
   transfer(tab: Tab, send: (sent: TabTransfer) => Promise<unknown>): Promise<boolean> {
@@ -1924,7 +1932,12 @@ export class Workspace {
     return new Promise((resolve) => {
       this.guardTabRemoval([tab], "Move", async (commit) => {
         const path = tab.target.type === "file" ? tab.target.path : null;
-        const text = path === null ? null : (session.texts.get(path)?.text ?? null);
+        const buffer = path === null ? undefined : session.texts.get(path);
+        if (path !== null && buffer?.writing) {
+          await session.texts.waitForWrites(path);
+          if (!stays() || session.texts.get(path) !== buffer) return resolve(stays());
+        }
+        const text = buffer?.text ?? null;
         try {
           await send(transferOf(tab, path === null ? null : session.texts.unsavedOf(path)));
           if (!stays()) return resolve(false);
@@ -1987,10 +2000,18 @@ export class Workspace {
   /** The paths of the documents whose source editors hold text the core did not take: it is in no model and no file,
    *  so closing the window or the project asks as for unsaved text. */
   untakenPaths(): string[] {
-    const docs = new Set([...this.inputs].filter((input) => input.holdsUntaken()).map((input) => input.doc));
-    return this.infos()
-      .filter((d) => docs.has(d.id))
-      .map((d) => d.path.path);
+    return [...this.untakenMarks().keys()];
+  }
+
+  /** Several source editors can have independent drafts for the same document. */
+  untakenMarks(): Map<string, object[]> {
+    const marks = new Map<string, object[]>();
+    const inputs = [...this.inputs].filter((input) => input.holdsUntaken());
+    for (const doc of this.infos()) {
+      const edits = inputs.filter((input) => input.doc === doc.id).map((input) => input.inputMark);
+      if (edits.length) marks.set(doc.path.path, edits);
+    }
+    return marks;
   }
 
   tab(id: string | null): Tab | undefined {

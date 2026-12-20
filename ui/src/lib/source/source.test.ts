@@ -20,7 +20,7 @@ const TEXT = "@prefix : <http://e/a#> .\n:A a <http://www.w3.org/2002/07/owl#Cla
 
 function source(partial: boolean): SourceView {
   return {
-    revision: partial ? 4 : 5,
+    version: partial ? 4 : 5,
     partial,
     doc: { id: 3, name: "a.ttl", path: shownAt("/p/a.ttl"), editable: true, dirty: false, origin: { type: "Project" } } as SourceView["doc"],
     format: "Turtle",
@@ -54,12 +54,98 @@ function mapped(): ModelChanged {
 }
 
 describe("source editor", () => {
+  it("other_document_change_keeps_colors", async () => {
+    let asked = 0;
+    mockIPC(
+      (cmd, args) => {
+        if (cmd === "open_source") return { editor: 1, view: source(false) };
+        if (cmd === "source_decorations") {
+          asked++;
+          // The version of document 3's text, which another document's change leaves as it is.
+          return { version: 5, doc: (args as { doc: number }).doc, highlights: [{ from: 0, to: 7, capture: "keyword" }], folds: [], broken: [], problems: [], provisional: false };
+        }
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("main");
+    ws = new Workspace();
+    ws.listen();
+    ws.project = { revision: 5, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
+    ws.openTab({ type: "ontology", doc: 3 });
+    const tab = ws.tab(ws.active);
+    if (!tab) throw new Error("no tab");
+    tab.mode = "source";
+    mountTest(SourceEditor, { target: document.body, props: { ws, tab } });
+    await until(() => document.querySelector(".cm-kw") !== null);
+    const before = asked;
+    // Document 4 changes, at a later revision; then the problems change and the colors are asked for again.
+    await emitCore("ModelChanged", { ...mapped(), revision: 9, texts: [4], changed_docs: [4], rerender: false });
+    await emitCore("DiagnosticsChanged", { revision: 9, added: [], removed: [], changed: [], all: true });
+    await until(() => asked > before);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(document.querySelector(".cm-kw")).not.toBeNull();
+  });
+
+  it("two_views_type_in_turn_without_loss", async () => {
+    let text = "abc";
+    let version = 5;
+    let editors = 0;
+    const opened: number[] = [];
+    mockIPC(
+      (cmd, args) => {
+        if (cmd === "open_source") {
+          const a = args as { editor: number | null };
+          const editor = a.editor ?? ++editors;
+          opened.push(editor);
+          return { editor, view: { ...source(false), text, version } };
+        }
+        if (cmd === "input_text") {
+          const input = (args as { input: { editor: number; seq: number; edits: { from: number; to: number; text: string }[] } }).input;
+          for (const e of [...input.edits].reverse()) text = text.slice(0, e.from) + e.text + text.slice(e.to);
+          version++;
+          void emitCore("ModelChanged", { ...mapped(), revision: version, texts: [3], changed_docs: [3], rerender: false, input: { editor: input.editor, seq: input.seq } });
+          return { diagnostics: [], seq: input.seq, version, applied: true, resync: null, joined: [], drafts: [], message: null };
+        }
+        if (cmd === "source_decorations") return { version, highlights: [], folds: [], broken: [], problems: [], provisional: false };
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("main");
+    ws = new Workspace();
+    ws.listen();
+    ws.project = { revision: 5, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
+    ws.openTab({ type: "ontology", doc: 3 });
+    const tab = ws.tab(ws.active);
+    if (!tab) throw new Error("no tab");
+    tab.mode = "source";
+    const other = { ...tab, id: `${tab.id}-right` };
+    const left = document.createElement("div");
+    const right = document.createElement("div");
+    document.body.append(left, right);
+    mountTest(SourceEditor, { target: left, props: { ws, tab } });
+    mountTest(SourceEditor, { target: right, props: { ws, tab: other } });
+    await until(() => ws?.sources.size === 2);
+    const a = ws.sources.get(tab.id);
+    const b = ws.sources.get(other.id);
+    if (!a || !b) throw new Error("no editors");
+    a.dispatch({ changes: { from: 3, insert: "A" } });
+    await until(() => b.state.doc.toString() === "abcA");
+    // B types with its own first number; A must not take it for its own input.
+    b.dispatch({ changes: { from: 0, insert: "B" } });
+    await until(() => a.state.doc.toString() === "BabcA");
+    a.dispatch({ changes: { from: 5, insert: "C" } });
+    await until(() => text === "BabcAC");
+    await until(() => b.state.doc.toString() === "BabcAC");
+  });
+
   it("source_text_shows_while_mapping_and_becomes_editable", async () => {
     const answer = { current: source(true) };
     mockIPC(
       (cmd) => {
-        if (cmd === "view_source") return answer.current;
-        if (cmd === "source_decorations") return { revision: answer.current.revision, highlights: [], folds: [], broken: [] };
+        if (cmd === "open_source") return { editor: 1, view: answer.current };
+        if (cmd === "source_decorations") return { version: answer.current.version, highlights: [], folds: [], broken: [] };
         return null;
       },
       { shouldMockEvents: true },
@@ -92,9 +178,9 @@ describe("source editor", () => {
     const from = TEXT.indexOf(":A a");
     mockIPC(
       (cmd, args) => {
-        if (cmd === "view_source") return source(false);
+        if (cmd === "open_source") return { editor: 1, view: source(false) };
         if (cmd === "source_decorations") {
-          return { revision: 5, highlights: [], folds: [], broken: [], problems: [{ from, to: from + 2, severity: "Warning", ids: ["d1"] }] };
+          return { version: 5, highlights: [], folds: [], broken: [], problems: [{ from, to: from + 2, severity: "Warning", ids: ["d1"] }] };
         }
         if (cmd === "diagnostics_by_id") return lookUp();
         return other(cmd, args);
@@ -193,10 +279,10 @@ describe("source editor", () => {
     let asked = 0;
     mockIPC(
       (cmd) => {
-        if (cmd === "view_source") return source(true);
+        if (cmd === "open_source") return { editor: 1, view: source(true) };
         if (cmd === "source_decorations") {
           asked += 1;
-          return { revision: 4, highlights: [], folds: [], broken: [], problems: [], provisional: true };
+          return { version: 4, highlights: [], folds: [], broken: [], problems: [], provisional: true };
         }
         return null;
       },

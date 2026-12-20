@@ -7,7 +7,7 @@
   import type { Place } from "../actions/context";
   import { enterPlace, leavePlace } from "../actions/place.svelte";
   import { onDestroy, onMount, untrack } from "svelte";
-  import { Annotation, Compartment, EditorState, RangeSetBuilder, type Extension } from "@codemirror/state";
+  import { Annotation, ChangeSet, Compartment, EditorState, RangeSetBuilder, type Extension } from "@codemirror/state";
   import {
     Decoration,
     EditorView,
@@ -27,7 +27,10 @@
   import { icons } from "../icons";
   import type { Tab, Workspace } from "../shell/workspace.svelte";
   import { brokenTooltips, decorationField, folds, requestRange, setPart } from "./decorations";
-  import { external, InputQueue, type Untaken } from "./input";
+  import { external, InputQueue, typedDrafts, type Kept, type Untaken } from "./input";
+  import { addDrafts, drafts, draftsOf } from "./drafts";
+  import { DRAFT_MENU } from "../actions/draft";
+  import { entries } from "../actions/menus";
   import { editorTheme, setStripe } from "./theme";
   import { setUntaken, untaken, untakenRanges } from "./untaken";
   import "./highlight.css";
@@ -47,7 +50,10 @@
   let queue: InputQueue | null = null;
   /** The tab `queue` is registered for in `ws.sourceInputs`. */
   let queueTab: string | null = null;
-  let textRevision = 0;
+  /** The version of the text shown: of the document's text, or the revision of an entity's source. */
+  let textVersion = 0;
+  /** The core's editor of the document shown; its input has a base of its own. */
+  let editor: number | null = null;
   let stale = false;
   /** The text shows as it was read, its mapping still runs: read-only, loaded anew once it is mapped. */
   let partial = false;
@@ -65,6 +71,9 @@
   /** One ticket per load of a target: what is asked about the text shown (its colors, marks, a new text, the next
    *  problem) counts only while no other load came and the editor is there. */
   const loads = new Requests();
+  /** What `refresh` asks: only the latest answer counts. A lock changes without a new version of the text, so the
+   *  version does not order the answers. */
+  const refreshes = new Requests();
   let shownTicket: Ticket | null = null;
   /** A text was mounted: until then the skeleton shows. */
   let mounted = $state(false);
@@ -154,6 +163,18 @@
     }
   }
 
+  function editability(readOnly: boolean): Extension {
+    return [EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)];
+  }
+
+  /** Follows whether the core takes input for the shown document now, and why not; the text and its drafts stay. */
+  function follow(source: { editable: boolean; reason: string | null }) {
+    reason = source.reason;
+    if (view && view.state.readOnly === source.editable) {
+      view.dispatch({ effects: editable.reconfigure(editability(!source.editable)) });
+    }
+  }
+
   function editorExtensions(readOnly: boolean, extra: Extension[] = []): Extension[] {
     return [
       lineNumbers(),
@@ -166,6 +187,7 @@
       folds(),
       brokenTooltips(),
       untaken(),
+      drafts((view, draft) => entries(DRAFT_MENU, { ws, view, draft })),
       keymap.of([
         { key: "Mod-z", run: () => (void ws.step("undo"), true) },
         { key: "Mod-y", run: () => (void ws.step("redo"), true) },
@@ -175,14 +197,20 @@
         ...foldKeymap,
         ...defaultKeymap,
       ]),
-      editable.of([EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)]),
+      editable.of(editability(readOnly)),
       editorTheme,
       EditorView.lineWrapping,
       EditorView.updateListener.of((update) => {
         if (update.docChanged && queue) {
           for (const tr of update.transactions) {
-            if (tr.docChanged && !tr.annotation(fromCore)) queue.push(tr.changes);
+            if (tr.docChanged && !tr.annotation(fromCore)) queue.push(tr.changes, tr.startState.doc);
           }
+        }
+        // Drafts count as input not taken: saving and closing see them, and the tab is marked.
+        const count = draftsOf(update.state).length;
+        if (queue && count !== draftsOf(update.startState).length) {
+          queue.setDrafts(count);
+          ws.textsChanged();
         }
         if (update.viewportChanged || update.docChanged) requestDecorations();
       }),
@@ -221,9 +249,9 @@
     const { from, to } = requestRange(view.viewport, view.state.doc.length);
     try {
       const part = await call(commands.sourceDecorations(target.doc, from, to));
-      // Only an answer for the text the editor has: of its target, no input open, the revision of the editor's text.
+      // Only an answer for the text the editor has: of its target, no input open, the version of the editor's text.
       if (!ticket.current) return;
-      if (view && part.revision === (queue?.base ?? textRevision) && !(queue && queue.busy())) {
+      if (view && part.version === (queue?.base ?? textVersion) && !(queue && queue.busy())) {
         view.dispatch({ effects: setPart.of({ ...part, from, to }) });
       }
     } catch {
@@ -240,6 +268,8 @@
     const session = ws.session;
     if (old) {
       old.release((all) => {
+        // Its input is answered: unless the editor shows its document again, the core's editor ends.
+        if (old.editor !== editor) closeEditor(old.editor);
         if (!session.inputs.delete(old)) return;
         if (!session.alive) return;
         if (!all) ws.notify({ kind: "warning", text: `Input Not Taken Discarded: ${ws.fileName(old.doc)}` });
@@ -260,26 +290,36 @@
     }
   }
 
-  /** The input of `doc`, from the text at `revision`. What the core does not take stays in the editor, marked, and is
-   *  said as a refused command is; it goes out again with the next change. */
-  function inputOf(doc: number, revision: number, text: string): InputQueue {
+  /** The input of `doc` through the core's editor `id`, from the text at `version`. What the core does not take
+   *  stays in the editor, marked, and is said as a refused command is; it goes out again with the next change. */
+  function inputOf(doc: number, id: number, version: number): InputQueue {
     const session = ws.session;
     const tab = current;
     const made: InputQueue = new InputQueue(
       doc,
-      revision,
-      text,
+      id,
+      version,
       (input) => call(commands.inputText(input)),
-      (text, revision) => take(text, revision),
+      (text, version, kept) => take(text, version, kept),
       {
         busyChanged: (busy) => {
           if (session.alive && queue === made) tab.sourceBusy = busy;
         },
         refused: (result, ranges) => notTaken(made, reasonOf(result), result.diagnostics, ranges),
         failed: (err, ranges) => notTaken(made, err instanceof Error ? err.message : String(err), [], ranges),
+        joined: (positions) => {
+          if (made !== queue || !view) return;
+          view.dispatch({ changes: made.joinChange(positions, view.state.doc.length), annotations: fromCore.of(true) });
+        },
         taken: () => {
           if (made === queue) view?.dispatch({ effects: setUntaken.of(null) });
           if (session.alive) ws.textsChanged();
+        },
+        kept: (message) => {
+          if (made === queue) view?.dispatch({ effects: setUntaken.of(null) });
+          if (!session.alive) return;
+          ws.notify({ kind: "warning", text: `Input Kept as Draft: ${message}` });
+          ws.textsChanged();
         },
         reset: (message) => {
           if (made === queue) view?.dispatch({ effects: setUntaken.of(null) });
@@ -319,19 +359,55 @@
     view.focus();
   }
 
+  /** The drafts of `state` moved onto `text`, the text the editor shows next; with input open also that. */
+  function carryDrafts(state: EditorState, text: string) {
+    const spec = external(state, text);
+    const change = spec ? ChangeSet.of(spec.changes, state.doc.length) : null;
+    const carried = draftsOf(state).map(({ at, text, deleted }) => ({ at: change ? change.mapPos(at, -1) : at, text, deleted }));
+    return spec && queue?.busy() ? [...difference(state, spec.changes), ...carried] : carried;
+  }
+
+  /** What the editor has in place of the core's text, as a draft. */
+  function difference(state: EditorState, { from, to, insert }: { from: number; to: number; insert: string }) {
+    return [{ at: from, text: state.doc.sliceString(from, to), deleted: insert }];
+  }
+
+  /** Ends the core's editor `id`, which no queue and no text of this editor needs any more. */
+  function closeEditor(id: number) {
+    // Without a project or a window the core's editor has ended with it.
+    void call(commands.closeSource(id)).catch(() => {});
+  }
+
+  /** The core's editor is `next` now; the one before ends once its queue is answered, or now without one. */
+  function adopt(next: number | null) {
+    const old = editor;
+    editor = next;
+    if (old !== null && old !== next && queue?.editor !== old) closeEditor(old);
+  }
+
   async function loadDocument(doc: number, ticket: Ticket) {
     const key = loading;
     try {
-      const source = await call(commands.viewSource(doc));
-      if (!ticket.current) return;
+      // Each load has a core editor of its own, so that the numbers of its input name it alone.
+      const opened = await call(commands.openSource(doc, null));
+      if (!ticket.current) {
+        closeEditor(opened.editor);
+        return;
+      }
+      adopt(opened.editor);
+      const source = opened.view;
       reason = source.reason;
       language = source.language;
-      textRevision = source.revision;
+      textVersion = source.version;
       partial = source.partial;
-      // Loaded anew for the same target (its text was mapped): the editor stays where it was.
+      // Loaded anew for the same target (its text was mapped): the editor stays where it was, its drafts with it.
       const scroll = shown === key ? (view?.scrollDOM.scrollTop ?? 0) : 0;
-      replaceQueue(source.editable ? inputOf(doc, source.revision, source.text) : null);
+      const carried = shown === key && view ? carryDrafts(view.state, source.text) : [];
+      if (shown === key && view) queue?.handOver();
+      // Also while the document is read-only: its drafts count as input not taken, and it may become editable.
+      replaceQueue(inputOf(doc, opened.editor, source.version));
       mount(source.text, editorExtensions(!source.editable), ticket);
+      if (view && carried.length > 0) view.dispatch({ effects: addDrafts.of(carried) });
       if (view && scroll > 0) view.scrollDOM.scrollTop = scroll;
       requestDecorations();
     } catch (err) {
@@ -339,29 +415,56 @@
     }
   }
 
-  /** Takes the core's text as the smallest change: cursor and scroll position map through it. */
-  function take(text: string, revision: number) {
-    textRevision = revision;
-    queue?.rebase(revision, text.length);
-    if (!view) return;
-    const spec = external(view.state, text);
-    if (spec) view.dispatch({ ...spec, annotations: fromCore.of(true) });
+  /** Takes the core's text as the smallest change: cursor and scroll position map through it. What the editor
+   *  `kept` stays as drafts at its place. */
+  function take(text: string, version: number, kept: Kept | null = null): boolean {
+    textVersion = version;
+    queue?.rebase(version);
+    if (!view) return false;
+    const state = view.state;
+    const spec = external(state, text);
+    // The editor's own drafts, in its text now: where the core placed nothing, what differs from the core's text
+    // (with what the core has there); else what was typed meanwhile.
+    const whole = () => (spec ? difference(state, spec.changes) : []);
+    const own = kept?.drafts === null ? whole() : kept?.typed ? typedDrafts(kept.typed, state.doc) : [];
+    const change = spec ? ChangeSet.of(spec.changes, state.doc.length) : null;
+    const placed = [...own.map((d) => ({ ...d, at: change ? change.mapPos(d.at, -1) : d.at })), ...(kept?.drafts ?? [])];
+    if (spec || placed.length > 0) {
+      view.dispatch({ ...(spec ?? {}), effects: placed.length > 0 ? addDrafts.of(placed) : [], annotations: fromCore.of(true) });
+    }
     requestDecorations();
+    return placed.length > 0;
   }
 
-  async function refresh(doc: number) {
+  /** Brings the shown text of `doc` and whether it takes input up to date. With input open the text waits for its
+   *  answer; whether it takes input does not, if that changed (`relocked`) or the editor is locked. */
+  async function refresh(doc: number, relocked = false) {
     const ticket = shownTicket;
     if (!ticket) return;
-    if (queue?.busy()) {
+    // Each new text asked for is a further base of the core's editor, which keeps only a few, and open input needs
+    // its own. A locked editor asks all the same, or it could miss that it takes input again.
+    if (queue?.busy() && !relocked && !view?.state.readOnly) {
       stale = true;
       return;
     }
-    stale = false;
+    const request = refreshes.next();
     try {
-      const source = await call(commands.viewSource(doc));
+      const opened = await call(commands.openSource(doc, editor));
       if (!ticket.current) return;
-      if (source.revision >= textRevision && !queue?.busy()) take(source.text, source.revision);
-      else if (queue?.busy()) stale = true;
+      if (opened.editor !== editor) {
+        // The core's editor ended (its document went, or it was closed): load anew.
+        closeEditor(opened.editor);
+        void loadDocument(doc, ticket);
+        return;
+      }
+      if (!request.current) return;
+      const source = opened.view;
+      follow(source);
+      if (queue?.busy()) stale = true;
+      else {
+        stale = false;
+        if (source.version >= textVersion) take(source.text, source.version);
+      }
     } catch {
       // The next event tries again.
     }
@@ -442,12 +545,13 @@
       if (!ticket.current) return;
       reason = "The source of an entity is read-only in this version; edit it in the structured editor";
       language = "manchester";
-      textRevision = source.revision;
+      textVersion = source.revision;
+      adopt(null);
       replaceQueue(null);
       const scroll = shown === key ? (view?.scrollDOM.scrollTop ?? 0) : 0;
       mount(source.text, editorExtensions(true, entityExtensions(source)), ticket);
       view?.dispatch({
-        effects: setPart.of({ revision: source.revision, highlights: source.highlights, folds: source.folds, broken: [] }),
+        effects: setPart.of({ version: source.revision, highlights: source.highlights, folds: source.folds, broken: [] }),
       });
       if (view) view.scrollDOM.scrollTop = scroll;
       colored = true;
@@ -469,7 +573,7 @@
     if (uncolored) clearTimeout(uncolored);
     uncolored = setTimeout(() => (colored = true), UNCOLORED_MS);
     const ticket = loads.next();
-    if (queue && shown !== key) await queue.settle().catch(() => {});
+    if (queue && shown !== key) await ws.session.settle({ editors: [queue], retry: true });
     if (!ticket.current) return;
     if (of.type === "ontology") await loadDocument(of.doc, ticket);
     else if (of.type === "entity") await loadEntity(of.iri, ticket);
@@ -484,20 +588,20 @@
       return;
     }
     const doc = target.doc;
-    if (!event.texts.includes(doc) && !event.documents_added.includes(doc)) return;
+    // Moved also when its lock changed: the editor follows it.
+    if (![event.texts, event.documents_added, event.documents_moved].some((docs) => docs.includes(doc))) return;
     // Its text was mapped: editable now, with its colors.
     if (partial && !queue?.busy()) {
       void loadDocument(doc, shownTicket ?? loads.next());
       return;
     }
-    if (event.input !== null && queue && event.input <= queue.last()) {
-      // Our own input: its answer moved the base already; the decorations follow.
-      textRevision = Math.max(textRevision, event.revision);
+    if (event.input !== null && queue && event.input.editor === queue.editor && event.input.seq <= queue.last()) {
+      // Our own input: its answer moves the base; the decorations follow.
       if (!queue.busy() && stale) void refresh(doc);
       else requestDecorations();
       return;
     }
-    void refresh(doc);
+    void refresh(doc, event.documents_moved.includes(doc));
   }
 
   // A new target after the first: load it.
@@ -525,6 +629,8 @@
       ws.steppers.delete(current.id);
       // No answer acts on this editor any more, nor makes a queue; what was typed still goes out.
       loads.end();
+      refreshes.end();
+      adopt(null);
       replaceQueue(null);
       if (decorationTimer) clearTimeout(decorationTimer);
       if (uncolored) clearTimeout(uncolored);
@@ -596,26 +702,6 @@
     padding: 8px 18px;
     margin: 0;
   }
-  .host :global(.sq-error),
-  .host :global(.sq-warning),
-  .host :global(.sq-weak) {
-    text-decoration-line: underline;
-    text-underline-offset: 4px;
-    text-decoration-thickness: 1px;
-    text-decoration-skip-ink: none;
-  }
-  .host :global(.sq-error) {
-    text-decoration-style: wavy;
-    text-decoration-color: var(--squiggle-error);
-  }
-  .host :global(.sq-warning) {
-    text-decoration-style: wavy;
-    text-decoration-color: var(--squiggle-warning);
-  }
-  .host :global(.sq-weak) {
-    text-decoration-style: dashed;
-    text-decoration-color: var(--squiggle-weak);
-  }
   .host :global(.cm-broken) {
     text-decoration: underline wavy var(--squiggle-error);
     text-underline-offset: 4px;
@@ -630,6 +716,34 @@
   .host :global(.cm-not-taken-gap) {
     border-left: 2px solid var(--squiggle-error);
     margin-left: -1px;
+  }
+  /* A draft: typed input the core did not place, beside the text, with its actions. */
+  .host :global(.cm-draft) {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin: 0 4px;
+    padding: 0 4px;
+    border: 1px dashed var(--squiggle-error);
+    border-radius: var(--radius-small);
+    background: var(--bg-error);
+    font-family: var(--font-ui);
+    font-size: 0.85em;
+  }
+  .host :global(.cm-draft-label) {
+    white-space: pre;
+  }
+  .host :global(.cm-draft-action) {
+    border: none;
+    background: none;
+    color: var(--link);
+    font: inherit;
+    padding: 0 2px;
+    cursor: pointer;
+  }
+  .host :global(.cm-draft-action:disabled) {
+    color: var(--text-faint);
+    cursor: default;
   }
   .host :global(.cm-ro-line) {
     background: var(--bg-child);

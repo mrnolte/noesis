@@ -2,11 +2,12 @@
 // External text uses one replacement between the common prefix and suffix to preserve selection.
 
 import { ChangeSet, type EditorState, type Text } from "@codemirror/state";
-import type { InputDto, InputResult, TextEditDto } from "../api/bindings";
+import type { DraftDto, InputDto, InputResult, TextEditDto } from "../api/bindings";
+import { editorText } from "../text/lineBreaks";
 
 const DEBOUNCE = 150;
 
-/** The edits of `changes`, in positions of the text before them (UTF-16, as JavaScript strings count). */
+/** The edits of `changes`, in editor positions of the text before them (UTF-16, each line break one unit). */
 export function editsOf(changes: ChangeSet): TextEditDto[] {
   const edits: TextEditDto[] = [];
   changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
@@ -33,8 +34,23 @@ export function smallestChange(old: string, next: string): { from: number; to: n
 
 /** The transaction spec that turns the text of `state` into `next` as the smallest change; the selection maps. */
 export function external(state: EditorState, next: string) {
-  const change = smallestChange(state.doc.toString(), next);
+  const change = smallestChange(state.doc.toString(), editorText(next));
   return change === null ? null : { changes: change };
+}
+
+/** What the editor keeps when it takes the core's text: the drafts the core returned (`null`: it placed nothing, the
+ *  editor keeps its whole text as one) and what was typed meanwhile, which also becomes drafts, as the change that
+ *  undoes it in the editor's text ([`typedDrafts`]). */
+export type Kept = { drafts: DraftDto[] | null; typed: ChangeSet | null };
+
+/** What was typed meanwhile as drafts in `text`, the editor's text after it: what was written where, with what it
+ *  deleted. `undo` turns `text` back into the text before the typing, and so knows what was deleted. */
+export function typedDrafts(undo: ChangeSet, text: Text): { at: number; text: string; deleted: string }[] {
+  const out: { at: number; text: string; deleted: string }[] = [];
+  undo.iterChanges((from, to, _fromB, _toB, deleted) => {
+    out.push({ at: from, text: text.sliceString(from, to), deleted: deleted.toString() });
+  });
+  return out;
 }
 
 /** A range of the editor text (UTF-16) whose input the core did not take; empty where text was deleted. */
@@ -57,7 +73,11 @@ interface InputHooks {
   failed?: (err: unknown, ranges: Untaken[]) => void;
   /** The core refused the input for what it says: it stays as not taken. */
   refused?: (result: InputResult, ranges: Untaken[]) => void;
-  /** The core took the input, with all that was not taken before. */
+  /** The core took the input and joined line breaks at these positions ([`InputQueue.joinChange`]). */
+  joined?: (positions: number[]) => void;
+  /** The editor kept input as drafts when it took the core's text, for this reason. */
+  kept?: (message: string) => void;
+  /** The core took the input, with all that was not taken before; what it returned as drafts stays. */
   taken?: () => void;
   /** The core's text replaced what was typed (it no longer fits the core's text), for `message`. */
   reset?: (message: string) => void;
@@ -78,49 +98,60 @@ function rangesOf(changes: ChangeSet, later: ChangeSet | null): Untaken[] {
 }
 
 export class InputQueue {
-  /** The revision of the text the next input is based on. */
+  /** The version of the text the next input is based on. */
   base: number;
   /** The ontology document the input is for. */
   readonly doc: number;
+  /** The core's editor the input is for. */
+  readonly editor: number;
   private seq = 0;
   private mark: object = {};
   /** Changes typed since the last input went out. */
   private pending: ChangeSet | null = null;
+  /** What turns the editor's text back into the one before `pending`; `null` without `pending`. */
+  private undo: ChangeSet | null = null;
   /** Changes that went out but were not taken (refused or not arrived): they stay, in front of what is typed later,
    *  and go out with the next change (not by themselves, which would be refused the same way again and again). */
   private notTaken: ChangeSet | null = null;
   /** The input in flight holds changes not taken before. */
   private resending = false;
-  private length: number;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private flight: Promise<void> | null = null;
   /** No editor shows the text any more: what is collected still goes out, the core's text goes to nobody. */
   private released = false;
   /** The session ended: nothing goes out any more. */
   private over = false;
-  /** `settle` sends: what is typed meanwhile waits for it, not for the pause. */
-  private settling = false;
+  /** The editor kept what was open as drafts ([`InputQueue.handOver`]). */
+  private handedOver = false;
+  /** How many `settle` calls send: what is typed meanwhile waits for them, not for the pause. */
+  private settling = 0;
+
+  /** The number of drafts the editor holds: typed input the core did not place, which never goes out by itself. */
+  private drafts = 0;
+  /** Input came back as drafts, or was typed meanwhile, after the editor went: nobody holds it, the release says so. */
+  private lost = false;
 
   private send: (input: InputDto) => Promise<InputResult>;
-  private resync: (text: string, revision: number) => void;
+  private resync: (text: string, version: number, kept: Kept) => boolean;
   private hooks: InputHooks;
   private delay: number;
 
   constructor(
     doc: number,
+    editor: number,
     base: number,
-    text: Text | string,
     send: (input: InputDto) => Promise<InputResult>,
-    resync: (text: string, revision: number) => void,
+    /** Takes the core's text; whether the editor kept anything as drafts. */
+    resync: (text: string, version: number, kept: Kept) => boolean,
     hooks: InputHooks = {},
   ) {
     this.doc = doc;
+    this.editor = editor;
     this.send = send;
     this.resync = resync;
     this.hooks = hooks;
     this.delay = hooks.delay ?? DEBOUNCE;
     this.base = base;
-    this.length = typeof text === "string" ? text.length : text.length;
   }
 
   /** Whether input is open: collected, in flight, or not taken. Until changes not taken go out again, the editor's
@@ -131,7 +162,21 @@ export class InputQueue {
 
   /** Whether the editor holds text the core did not take: it is in no model and no file. */
   holdsUntaken(): boolean {
-    return this.notTaken !== null || this.resending;
+    return this.notTaken !== null || this.resending || this.drafts > 0;
+  }
+
+  /** The editor holds `count` drafts now. */
+  setDrafts(count: number) {
+    this.drafts = count;
+  }
+
+  /** The editor is built anew and keeps all open input as drafts, which its next queue counts: this one sends and
+   *  reports nothing more, not even for an input in flight. */
+  handOver() {
+    this.end();
+    this.handedOver = true;
+    this.resending = false;
+    this.drafts = 0;
   }
 
   /** Changes identity on every local edit, including edits during the debounce. */
@@ -154,12 +199,13 @@ export class InputQueue {
     return this.seq;
   }
 
-  /** Takes changes the user made; they go out 150 ms after the last one. */
-  push(changes: ChangeSet) {
+  /** Takes changes the user made to `before`; they go out 150 ms after the last one. */
+  push(changes: ChangeSet, before: Text) {
     if (this.over) return;
     this.mark = {};
+    const undo = changes.invert(before);
+    this.undo = this.pending === null || this.undo === null ? undo : undo.compose(this.undo);
     this.pending = this.pending === null ? changes : this.pending.compose(changes);
-    this.length = changes.newLength;
     this.hooks.busyChanged?.(true);
     this.schedule();
   }
@@ -183,10 +229,11 @@ export class InputQueue {
     if (fresh === null && (old === null || !again)) return;
     const changes = old === null ? (fresh as ChangeSet) : fresh === null ? old : old.compose(fresh);
     this.pending = null;
+    this.undo = null;
     this.notTaken = null;
     this.resending = old !== null;
     this.seq += 1;
-    const input: InputDto = { doc: this.doc, seq: this.seq, base: this.base, edits: editsOf(changes) };
+    const input: InputDto = { editor: this.editor, seq: this.seq, base: this.base, edits: editsOf(changes) };
     this.flight = (async () => {
       try {
         const result = await this.send(input);
@@ -194,19 +241,28 @@ export class InputQueue {
         // Answered: what the hooks ask about held input counts from here on.
         this.resending = false;
         if (result.resync !== null) {
-          // The text no longer fits the core's: the editor takes the core's; what was typed meanwhile is gone.
+          // The text no longer fits the core's: the editor takes the core's. What it typed that is not in it, and
+          // what was typed meanwhile, stays with it as drafts.
+          const kept: Kept = { drafts: result.drafts, typed: this.undo };
           this.pending = null;
+          this.undo = null;
           if (this.timer) clearTimeout(this.timer);
           this.timer = null;
-          this.base = result.revision;
-          if (!this.released) this.resync(result.resync, result.revision);
-          this.hooks.reset?.(result.message ?? "");
+          this.base = result.version;
+          const keeps = this.released
+            ? kept.drafts === null || kept.drafts.length > 0 || kept.typed !== null
+            : this.resync(result.resync, result.version, kept);
+          if (this.released && keeps) this.lost = true;
+          if (result.applied) this.hooks.taken?.();
+          if (keeps) this.hooks.kept?.(result.message ?? "");
+          else this.hooks.reset?.(result.message ?? "");
         } else if (!result.applied) {
           // Refused for what it says: the base stays, the text stays the editor's.
           this.notTaken = changes;
           this.hooks.refused?.(result, rangesOf(changes, this.pending));
         } else {
-          this.base = result.revision;
+          this.base = result.version;
+          if (result.joined.length > 0 && !this.released) this.hooks.joined?.(result.joined);
           this.hooks.taken?.();
         }
       } catch (err) {
@@ -215,7 +271,7 @@ export class InputQueue {
         this.notTaken = changes;
         this.hooks.failed?.(err, rangesOf(changes, this.pending));
         // Typed meanwhile goes out after the pause, with it; while settling, right after.
-        if (!this.settling && this.pending !== null && this.timer === null) this.schedule();
+        if (this.settling === 0 && this.pending !== null && this.timer === null) this.schedule();
         throw err;
       } finally {
         this.resending = false;
@@ -232,7 +288,7 @@ export class InputQueue {
   async settle(retryUntaken = true): Promise<void> {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    this.settling = true;
+    this.settling++;
     try {
       while (!this.over && this.busy()) {
         if (this.flight) {
@@ -243,8 +299,10 @@ export class InputQueue {
         await this.flush(retryUntaken);
         if (this.notTaken !== null) throw new NotTaken();
       }
+      // Drafts never go out by themselves: what is settled is incomplete while there are any.
+      if (!this.over && (this.drafts > 0 || this.lost)) throw new NotTaken();
     } finally {
-      this.settling = false;
+      this.settling--;
     }
   }
 
@@ -253,15 +311,14 @@ export class InputQueue {
   release(done: (taken: boolean) => void) {
     this.released = true;
     void this.settle().then(
-      () => done(!this.over),
+      () => done(!this.over || this.handedOver),
       () => done(false),
     );
   }
 
-  /** The editor took a new text of the core at `revision`. */
-  rebase(revision: number, length: number) {
-    this.base = revision;
-    this.length = length;
+  /** The editor took a new text of the core at `version`. */
+  rebase(version: number) {
+    this.base = version;
   }
 
   /** End the queue after its session ends or its local edits are discarded. */
@@ -270,11 +327,23 @@ export class InputQueue {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.pending = null;
+    this.undo = null;
     this.notTaken = null;
   }
 
-  /** The length of the editor text after the collected changes. */
-  textLength(): number {
-    return this.length;
+  /** The core took the input and its text has one line break less at each of `positions` (editor positions of the
+   *  text after the input, ascending), where it joined two into one `\r\n`: the change that makes the editor's text,
+   *  now `length` long, follow; what was typed since moves past it. */
+  joinChange(positions: readonly number[], length: number): ChangeSet {
+    const before = this.pending ? this.pending.length : length;
+    const join = ChangeSet.of(
+      positions.map((at) => ({ from: at, to: at + 1 })),
+      before,
+    );
+    if (!this.pending) return join;
+    const now = join.map(this.pending);
+    this.pending = this.pending.map(join);
+    this.undo = this.undo?.map(now) ?? null;
+    return now;
   }
 }

@@ -1,3 +1,4 @@
+import { emit } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ProjectInfo } from "../lib/api/bindings";
@@ -41,7 +42,7 @@ function core(asked: (from: unknown) => void, startup: Record<string, unknown>):
 describe("windows of a project", () => {
   it("popups_of_an_editor_window_look_up_references_from_the_current_ontology", async () => {
     let from: unknown = "not asked";
-    const calls = core((f) => (from = f), { editor_startup: { owner: "main", part: null, tabs: [] } });
+    const calls = core((f) => (from = f), { editor_startup: { owner: "main", drop_id: null, part: null, tabs: [] } });
     mockWindows("editor-1");
     mountTest(EditorPage, { target: document.body });
     // Started: it has the project.
@@ -53,12 +54,66 @@ describe("windows of a project", () => {
 
   it("popups_of_a_tool_window_look_up_references_from_the_current_ontology", async () => {
     let from: unknown = "not asked";
-    const calls = core((f) => (from = f), { tool_startup: { id: "classes", slot: "lt" } });
-    mockWindows("tool-main-classes");
+    const calls = core((f) => (from = f), { tool_startup: { id: "classes", slot: "lt", owner: "main", active: null } });
+    mockWindows("tool-main-1");
     mountTest(ToolPage, { target: document.body });
     await until(() => calls.includes("ready"));
     invalidateAnswers();
     await answerFor({ type: "entity", iri: "http://e/A" }, 5);
     expect(from).toBe(3);
+  });
+
+  /** The tool window of the classes A and B; its project window shows A when the window asks what to start with. */
+  function classesTool(onStartup: () => Promise<void>) {
+    const node = (name: string) => ({ iri: `http://e/${name}`, name, shown: { text: name, lang: null }, kind: "Class", imported: false, origin: "Current", children: 0 });
+    const entity = (name: string) => ({ type: "Entity", iri: `http://e/${name}`, name, kind: "Class" });
+    const calls: string[] = [];
+    mockIPC(
+      async (cmd) => {
+        calls.push(cmd);
+        if (cmd === "project_info") return project;
+        if (cmd === "undo_state") return { revision: 5, undo: null, redo: null, undo_len: 0, redo_len: 0 };
+        if (cmd === "stream_state") return { seq: 0, tasks: { revision: 5, tasks: [] } };
+        if (cmd === "entity_kinds") return { revision: 5, kinds: [{ kind: "Class", count: 2 }] };
+        if (cmd === "entity_children") return { revision: 5, total: 2, offset: 0, nodes: [node("A"), node("B")] };
+        if (cmd !== "tool_startup") return null;
+        await onStartup();
+        return { id: "classes", slot: "lt", owner: "main", active: entity("A") };
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("tool-main-1");
+    mountTest(ToolPage, { target: document.body });
+    return { calls, entity };
+  }
+  const marked = () => [...document.querySelectorAll('[role="treeitem"].cur')].map((row) => row.textContent?.trim());
+
+  it("a_tool_window_starts_with_the_active_tab_of_its_project_window", async () => {
+    classesTool(async () => {});
+    await until(() => marked().length > 0);
+    expect(marked()).toEqual([expect.stringContaining("A")]);
+  });
+
+  it("a_change_of_the_active_tab_while_a_tool_window_starts_counts", async () => {
+    const tool = classesTool(() => emit("active-target-event", { target: tool.entity("B") }));
+    await until(() => marked().length > 0);
+    expect(marked()).toEqual([expect.stringContaining("B")]);
+  });
+
+  it("a_tool_window_that_cannot_start_closes_instead_of_staying_hidden", async () => {
+    const calls: string[] = [];
+    mockIPC(
+      (cmd) => {
+        calls.push(cmd);
+        if (cmd === "tool_startup") return { id: "classes", slot: "lt", owner: "main", active: null };
+        if (cmd === "project_info") return Promise.reject(new Error("no project"));
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("tool-main-1");
+    mountTest(ToolPage, { target: document.body });
+    await until(() => calls.includes("plugin:window|close"));
+    expect(calls).not.toContain("ready");
   });
 });

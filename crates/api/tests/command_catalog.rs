@@ -312,10 +312,11 @@ fn every_catalog_command_via_api_undoes_and_redoes() {
     // MoveInText changes the text only: `move_in_text_changes_the_text_only`.
     // ApplyTextEdits: typing in the source view.
     undoable(&open, "ApplyTextEdits", |open| {
-        let source = open
+        let opened = open
             .core
-            .view_source(o)
+            .open_source(o, "main", None)
             .unwrap_or_else(|e| panic!("source: {e}"));
+        let source = &opened.view;
         let at = source
             .text
             .find(":C a owl:Class")
@@ -325,9 +326,9 @@ fn every_catalog_command_via_api_undoes_and_redoes() {
         let result = open
             .core
             .input_text(InputDto {
-                doc: o.into(),
+                editor: opened.editor,
                 seq: 1,
-                base: source.revision,
+                base: source.version,
                 edits: vec![TextEditDto {
                     from: at,
                     to: at,

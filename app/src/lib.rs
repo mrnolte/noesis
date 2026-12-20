@@ -132,6 +132,10 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
                     .app_handle()
                     .state::<Windows>()
                     .set_unsaved_texts(window.label(), Vec::new());
+                // Its source editors end with it; an editor window's are on its project window's core.
+                if let Some(core) = windows.core(label) {
+                    core.close_sources_of(label);
+                }
                 close::gone(window.app_handle(), window.label());
                 tools::closed(window.app_handle(), window.label());
                 editors::closed(window.app_handle(), window.label());

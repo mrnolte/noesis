@@ -453,6 +453,20 @@ fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
 }
 
 #[test]
+#[should_panic(expected = "production code after tests must be checked")]
+fn namespace_spelling_resumes_after_an_inline_test_module() {
+    let owl = VOCABULARY_NAMESPACES[0];
+    let source = format!(
+        "#[cfg(test)]\nmod tests {{\n    const A: &str = \"{owl}\";\n}}\nconst B: &str = \"{owl}\";\n"
+    );
+    assert_eq!(
+        spelled_namespaces(&source),
+        [5],
+        "production code after tests must be checked"
+    );
+}
+
+#[test]
 fn namespace_spelling_counts_code_outside_the_test_module_only() {
     let owl = VOCABULARY_NAMESPACES[0];
     let source = format!(

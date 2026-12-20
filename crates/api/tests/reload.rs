@@ -304,6 +304,51 @@ fn new_deleted_and_renamed_files() {
 }
 
 #[test]
+#[should_panic(expected = "restored disk bytes must clear the external conflict")]
+fn returning_to_the_saved_bytes_clears_the_external_conflict() {
+    let folder = project(&[("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    change(&core, b);
+    let mine = text(&core, b);
+    let path = folder.write("b.ttl", &with_d(B_TTL));
+    reload(&core, &[&path]);
+    assert_eq!(core.externally_changed(), [b]);
+    folder.write("b.ttl", B_TTL);
+    reload(&core, &[&path]);
+    assert_eq!(text(&core, b), mine);
+    assert!(
+        core.externally_changed().is_empty(),
+        "restored disk bytes must clear the external conflict"
+    );
+}
+
+#[test]
+#[should_panic(expected = "the single file must return after recreation")]
+fn recreating_the_single_file_restores_it_without_loading_its_siblings() {
+    let folder = project(&[("b.ttl", B_TTL), ("a.ttl", A_TTL)]);
+    let path = folder.path.join("b.ttl");
+    let core = core();
+    let info = core
+        .open_project(&path, &options(&folder.path, false))
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(info.documents.len(), 1);
+    fs::remove_file(&path).unwrap_or_else(|e| panic!("{e}"));
+    reload(&core, &[&path]);
+    folder.write("b.ttl", &with_d(B_TTL));
+    reload(&core, &[&path, &folder.path.join("a.ttl")]);
+    let now = core.project_info().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        now.documents.len(),
+        1,
+        "the single file must return after recreation"
+    );
+    assert_eq!(text(&core, doc(&now, "b.ttl")), with_d(B_TTL));
+}
+
+#[test]
 fn dirty_document_is_not_reloaded_but_reported() {
     let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
     let core = core();
@@ -375,6 +420,36 @@ fn event_lists_only_changed_axioms() {
         "http://www.w3.org/2002/07/owl#Thing",
     ];
     assert_eq!(event.changed_iris, iris.map(str::to_owned));
+}
+
+#[test]
+#[should_panic(expected = "reload missed write protection")]
+fn reload_picks_up_write_protection_without_a_content_change() {
+    let folder = project(&[("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    let path = folder.path.join("b.ttl");
+    let protected = || {
+        core.snapshots()
+            .latest()
+            .document(b)
+            .is_some_and(|d| d.editable().contains(model::ReadOnlyReason::WriteProtected))
+    };
+    assert!(!protected());
+    let original = fs::metadata(&path)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .permissions();
+    let mut permissions = original.clone();
+    permissions.set_readonly(true);
+    fs::set_permissions(&path, permissions).unwrap_or_else(|e| panic!("{e}"));
+    let result = core.reload(std::slice::from_ref(&path), &ReloadOptions::default());
+    let locked = protected();
+    fs::set_permissions(&path, original).unwrap_or_else(|e| panic!("{e}"));
+    result.unwrap_or_else(|e| panic!("{e}"));
+    assert!(locked, "reload missed write protection");
+    reload(&core, &[&path]);
+    assert!(!protected());
 }
 
 #[test]
@@ -592,6 +667,106 @@ fn followed(events: &Receiver<Event>) -> Vec<api::EntriesFollowed> {
             _ => None,
         })
         .collect()
+}
+
+#[test]
+#[should_panic(expected = "the later reload must own the source text")]
+fn reload_before_open_registers_its_mapping_keeps_the_new_source() {
+    let folder = project(&[("b.ttl", B_TTL)]);
+    let core = core();
+    let mapping = core.hold_source_mapping();
+    let published = tasks::pause::hold("load.published");
+    let opening = {
+        let core = core.clone();
+        let root = folder.path.clone();
+        thread::spawn(move || core.open_project(&root, &options(&root, false)))
+    };
+    assert!(published.reached(GUARD));
+    let path = folder.write("b.ttl", &with_d(B_TTL));
+    core.reload(&[path], &ReloadOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    published.release();
+    let info = opening
+        .join()
+        .unwrap_or_else(|_| panic!("opening panicked"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    drop(mapping);
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        text(&core, doc(&info, "b.ttl")),
+        with_d(B_TTL),
+        "the later reload must own the source text"
+    );
+}
+
+#[test]
+#[should_panic(expected = "a kept document must not gain a duplicate path")]
+fn editing_during_a_format_change_keeps_one_document_at_the_path() {
+    let folder = project(&[("c.owl", C_OWL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let id = doc(&info, "c.owl");
+    let path = folder.write("c.owl", C_OWX);
+    let hold = tasks::pause::hold("reload.started");
+    let loading = {
+        let core = core.clone();
+        thread::spawn(move || core.reload(&[path], &ReloadOptions::default()))
+    };
+    assert!(hold.reached(GUARD));
+    change(&core, id);
+    hold.release();
+    let report = loading
+        .join()
+        .unwrap_or_else(|_| panic!("reload panicked"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report.externally_changed, [id]);
+    let now = core.project_info().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        now.documents.len(),
+        1,
+        "a kept document must not gain a duplicate path"
+    );
+    assert_eq!(doc(&now, "c.owl"), id);
+}
+
+#[test]
+#[should_panic(expected = "a previous project must not undo the current move")]
+fn a_move_token_cannot_undo_settings_in_the_next_project() {
+    let core = core();
+    let move_file = |folder: &Folder| {
+        fs::create_dir_all(folder.path.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+        folder.write(
+            ".noesis/settings.toml",
+            "[[language.target]]\nfile = \"b.ttl\"\nontology = \"EL\"\n",
+        );
+        open(&core, folder, false);
+        let events = core.subscribe();
+        let old = folder.path.join("b.ttl");
+        let new = folder.path.join("moved.ttl");
+        fs::rename(&old, &new).unwrap_or_else(|e| panic!("{e}"));
+        reload(&core, &[&old, &new]);
+        followed(&events)
+            .first()
+            .and_then(|event| event.token)
+            .unwrap_or_else(|| panic!("missing undo token"))
+    };
+    let first = project(&[("b.ttl", B_TTL)]);
+    let second = project(&[("b.ttl", B_TTL)]);
+    let stale = move_file(&first);
+    core.close_project(&CloseOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let current = move_file(&second);
+    let settings = second.path.join(".noesis/settings.toml");
+    let before = fs::read(&settings).unwrap_or_else(|e| panic!("{e}"));
+    let rejected = core.undo_followed(stale).is_err();
+    let after = fs::read(&settings).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        rejected && before == after,
+        "a previous project must not undo the current move: {stale}, {current}, rejected={rejected}, changed={}",
+        before != after
+    );
+    core.undo_followed(current)
+        .unwrap_or_else(|e| panic!("{e}"));
 }
 
 #[test]

@@ -109,6 +109,22 @@ export class ProjectSession {
     });
   }
 
+  /** Wait for the selected editors. Read the result again after an asynchronous save:
+   * editors can join the session or acquire drafts while the writer runs. */
+  async settle(scope: { docs?: number[] | null; editors?: SourceInput[]; retry?: boolean } = {}) {
+    const selected = () => (scope.editors ?? [...this.inputs]).filter((input) =>
+      !scope.docs || scope.docs.includes(input.doc));
+    await Promise.all(selected().map((input) => input.settle(scope.retry ?? false).catch(() => {})));
+    return {
+      get drafts() {
+        return selected().filter((input) => input.holdsUntaken());
+      },
+      get complete() {
+        return !selected().some((input) => input.holdsUntaken() || input.hasPending());
+      },
+    };
+  }
+
   /** The project leaves the window: questions, texts and timers of it go. */
   end() {
     this.alive = false;

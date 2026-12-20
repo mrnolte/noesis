@@ -5,9 +5,10 @@
 <script lang="ts">
   import { app } from "../lib/actions/platform.svelte";
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { commands, events, type ToolStartup, type ToolTarget } from "../lib/api/bindings";
   import { call } from "../lib/api/core";
+  import { logError } from "../lib/shell/errors";
   import WindowButtons from "../lib/shell/WindowButtons.svelte";
   import { targetOf, toolTargetOf } from "../lib/shell/transfer";
   import ViewHost from "../lib/shell/ViewHost.svelte";
@@ -38,20 +39,29 @@
 
   onMount(() => {
     const window = getCurrentWebviewWindow();
+    const mirror = (target: ToolTarget | null) => ws.mirrorActive(target === null ? null : targetOf(target).target);
+    /** Whether a change of the active tab was heard: newer than what the window starts with. */
+    let heard = false;
     const active = events.activeTargetEvent(window).listen(({ payload }) => {
-      const target = payload.target;
-      ws.mirrorActive(target === null ? null : targetOf(target).target);
+      heard = true;
+      mirror(payload.target);
     });
     void (async () => {
       // Its first questions only after it hears the events of the core, from the state it starts with.
-      await ws.listen({ focusSave: false });
+      await Promise.all([ws.listen(), active]);
       const started = await commands.toolStartup();
-      if (!started || !isTool(started.id)) return;
+      if (!started || !isTool(started.id)) throw new Error(`no tool window ${started?.id ?? ""}`);
       ws.adopt(await call(commands.projectInfo()));
+      if (!heard) mirror(started.active);
       layout = new RemoteLayout(started.id, RemoteLayout.slot(started.slot), (change) => void call(commands.changeTool(change)).catch(() => {}));
       startup = started;
-      void commands.ready().catch(() => {});
-    })().catch((err) => ws.report(err));
+      await tick();
+      await commands.ready();
+    })().catch((err) => {
+      // Nobody sees this window yet: without it, the project window docks the tool again and says so.
+      logError(err, "tool window");
+      void window.close().catch(() => {});
+    });
     return () => {
       void active.then((stop) => stop()).catch(() => {});
       ws.stop();

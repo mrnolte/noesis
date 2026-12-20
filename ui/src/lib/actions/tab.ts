@@ -1,8 +1,6 @@
 // The actions on tabs and on what a tab shows: the Window menu, the ⋮ and context menu of a tab and the ⋮ menu of the
 // focus mode.
 
-import { commands } from "../api/bindings";
-import { call } from "../api/core";
 import { isAbsolute } from "../paths";
 import { changeUiSetting } from "../settings.svelte";
 import { wideTablesMenu } from "../shell/menu";
@@ -294,7 +292,7 @@ export const moveToNewWindow = defineAction<TabMenuContext>({
   group: "Tabs",
   scope: "app",
   run: (c) => {
-    if (c.on) void c.ws.transfer(c.on, (sent) => call(commands.openEditorWindow([sent], null)));
+    if (c.on) void c.ws.detach(c.on);
   },
 });
 

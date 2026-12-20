@@ -1,4 +1,4 @@
-//! Tool windows in windows of their own (mode „Window“): a window `tool-<owner>-<id>` with
+//! Tool windows in windows of their own (mode „Window“): a window `tool-<owner>-<n>` with
 //! the page `tool.html`, on the core of its project window. Clicks in it open tabs in the project window, the
 //! project window tells it which target its active tab shows, and changes from its ⋮ menu go back to the project
 //! window, which owns the layout. × in such a window docks the tool window again.
@@ -10,8 +10,8 @@ use specta::Type;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_specta::Event;
 
-use crate::bridge::{focus, internal};
-use crate::windows::Windows;
+use crate::bridge::{answer_until, focus, internal};
+use crate::windows::{ToolOpening, ToolStart, Windows};
 
 /// What a click in a tool window opens in its project window, and what the active tab of the project window shows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -76,6 +76,8 @@ pub struct ToolStartup {
     pub slot: String,
     /// The label of the project window.
     pub owner: String,
+    /// What the active tab of the project window shows; later changes come as [`ActiveTargetEvent`].
+    pub active: Option<ToolTarget>,
 }
 
 /// To a project window: open `target` in a tab (a click in one of its tool windows).
@@ -106,7 +108,8 @@ pub struct ActiveTargetEvent {
 
 /// Opens tool window `id` of this project window in a window of its own, or brings that window to the front; `at`
 /// places it on the screen (logical px; dragged out of the project window), else it opens where it was
-/// last time. Async: a window made in a synchronous command blocks under Windows.
+/// last time. Answers once its page shows the tool, or with an error and no window left; also without an error if this
+/// project window closed it meanwhile. Async: a window made in a synchronous command blocks under Windows.
 #[tauri::command]
 #[specta::specta]
 pub async fn open_tool_window(
@@ -118,14 +121,44 @@ pub async fn open_tool_window(
     slot: String,
     at: Option<ScreenPoint>,
 ) -> Result<(), ErrorDto> {
-    let label = Windows::tool_label(window.label(), &id);
-    if app.get_webview_window(&label).is_some() {
-        focus(&app, &label);
-        return Ok(());
-    }
-    windows.add_tool(window.label(), &id, &slot);
-    let mut builder = crate::shell::window_builder(&app, &label, "tool.html")
-        .title(&title)
+    let (label, expires, reply) = match windows.open_tool(window.label(), &id, &slot) {
+        ToolOpening::Open(label) => {
+            focus(&app, &label);
+            return Ok(());
+        }
+        ToolOpening::Starting => return Ok(()),
+        ToolOpening::New {
+            label,
+            expires,
+            reply,
+        } => (label, expires, reply),
+    };
+    let started = match build(&app, &label, window.label(), &id, &title, at) {
+        Ok(()) => answer_until(expires, reply).await,
+        Err(err) => Err(internal(err.to_string())),
+    };
+    let result = match started {
+        Ok(Some(ToolStart::Ready)) => return Ok(()),
+        Ok(Some(ToolStart::Closed)) => Ok(()),
+        Ok(None) => Err(internal("Its Window Did Not Start".to_owned())),
+        Err(err) => Err(err),
+    };
+    // Also when it was closed: its window may have been built only after that.
+    windows.remove_tool(&label);
+    destroy(&app, &label);
+    result
+}
+
+fn build(
+    app: &AppHandle,
+    label: &str,
+    owner: &str,
+    id: &str,
+    title: &str,
+    at: Option<ScreenPoint>,
+) -> tauri::Result<()> {
+    let mut builder = crate::shell::window_builder(app, label, "tool.html")
+        .title(title)
         .inner_size(360.0, 560.0);
     let geometry = match at {
         Some(at) => {
@@ -134,10 +167,10 @@ pub async fn open_tool_window(
         }
         None => app
             .state::<crate::workspace::Workspaces>()
-            .tool_geometry(window.label(), &id),
+            .tool_geometry(owner, id),
     };
     builder = crate::workspace::place(
-        &app,
+        app,
         builder,
         geometry,
         crate::profile::WindowSize {
@@ -145,12 +178,16 @@ pub async fn open_tool_window(
             height: 200.0,
         },
     );
-    let built = builder.build();
-    if let Err(err) = built {
-        windows.remove_tool(&label);
-        return Err(internal(err.to_string()));
+    builder.build().map(drop)
+}
+
+/// Closes the window `label` if it is there.
+fn destroy(app: &AppHandle, label: &str) {
+    if let Some(window) = app.get_webview_window(label)
+        && let Err(err) = window.destroy()
+    {
+        tracing::warn!(%err, label, "cannot close the tool window");
     }
-    Ok(())
 }
 
 /// Closes the window of tool window `id` of this project window: it docked again or was hidden there. No event
@@ -163,9 +200,9 @@ pub async fn close_tool_window(
     windows: State<'_, Windows>,
     id: String,
 ) -> Result<(), ErrorDto> {
-    let label = Windows::tool_label(window.label(), &id);
-    windows.remove_tool(&label);
-    if let Some(tool) = app.get_webview_window(&label) {
+    if let Some(label) = windows.close_tool(window.label(), &id)
+        && let Some(tool) = app.get_webview_window(&label)
+    {
         tool.destroy().map_err(|err| internal(err.to_string()))?;
     }
     Ok(())
@@ -178,6 +215,7 @@ pub fn tool_startup(window: WebviewWindow, windows: State<'_, Windows>) -> Optio
     windows.tool(window.label()).map(|tool| ToolStartup {
         id: tool.id,
         slot: tool.slot,
+        active: windows.active(&tool.owner),
         owner: tool.owner,
     })
 }
@@ -238,7 +276,8 @@ pub fn change_tool(
     .map_err(|err| internal(err.to_string()))
 }
 
-/// The active tab of this project window shows `target`: its tool windows in own windows mark it.
+/// The active tab of this project window shows `target`: its tool windows in own windows mark it, also those that
+/// start later.
 #[tauri::command]
 #[specta::specta]
 pub fn set_active_target(
@@ -247,6 +286,8 @@ pub fn set_active_target(
     windows: State<'_, Windows>,
     target: Option<ToolTarget>,
 ) -> Result<(), ErrorDto> {
+    // Kept first: a tool window that starts now reads it or hears the event.
+    windows.set_active(window.label(), target.clone());
     for label in windows.tools_of(window.label()) {
         ActiveTargetEvent {
             target: target.clone(),
@@ -257,11 +298,14 @@ pub fn set_active_target(
     Ok(())
 }
 
-/// The window `label` was closed. A tool window closed by its × (not by its project window) docks there again. A
-/// project window takes its tool windows with it.
+/// The window `label` was closed. A tool window closed by its × (not by its project window) docks there again; one
+/// that was still starting has the failed opening say so. A project window takes its tool windows with it.
 pub(crate) fn closed(app: &AppHandle, label: &str) {
     let windows = app.state::<Windows>();
-    if let Some(tool) = windows.remove_tool(label) {
+    if let Some((tool, shown)) = windows.remove_tool(label) {
+        if !shown {
+            return;
+        }
         let docked = ToolChangeEvent {
             id: tool.id,
             change: ToolChange::Dock,
@@ -273,10 +317,6 @@ pub(crate) fn closed(app: &AppHandle, label: &str) {
     }
     for tool in windows.tools_of(label) {
         windows.remove_tool(&tool);
-        if let Some(window) = app.get_webview_window(&tool)
-            && let Err(err) = window.destroy()
-        {
-            tracing::warn!(%err, label = tool, "cannot close the tool window");
-        }
+        destroy(app, &tool);
     }
 }

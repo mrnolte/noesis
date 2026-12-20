@@ -139,6 +139,23 @@ describe("moving a tab to another window", () => {
     expect(w.tab("iri:http://e/b")).toBe(again);
   });
 
+  it("a_failed_editor_start_releases_the_origin_with_its_draft", async () => {
+    const sent = deferred<null>();
+    mockIPC((cmd) => cmd === "open_editor_window" ? sent.promise : null);
+    const w = workspace();
+    const draft = { text: "latest", saved: "disk", hash: "h" };
+    w.openTab({ type: "file", path: "notes.md" });
+    w.texts.seed("notes.md", draft);
+    moveToNewWindow(w);
+    const held = document.body.hasAttribute("inert");
+    sent.reject(new Error("startup timed out"));
+    await until(() => w.notifications.list.length > 0);
+    expect(w.tab("file:notes.md")).toBeDefined();
+    expect(w.texts.unsavedOf("notes.md")).toEqual(draft);
+    expect(document.body.hasAttribute("inert")).toBe(false);
+    expect(held).toBe(true);
+  });
+
   it("a_moved_tab_closes_once_it_arrived", async () => {
     const sent = deferred<null>();
     mockIPC((cmd) => (cmd === "open_editor_window" ? sent.promise : null));

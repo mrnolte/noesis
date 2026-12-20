@@ -54,10 +54,12 @@ interface Calls {
 }
 
 /** Mounts the ontology tab of mfg; `edit` answers `edit_field` (a thrown object is an error of the core). */
-async function mountMfg(view: OntologyView = annotated(), edit?: (edit: FieldEditDto) => unknown): Promise<Calls> {
+async function mountMfg(view: OntologyView = annotated(), edit?: (edit: FieldEditDto) => unknown, extra?: (cmd: string, args: unknown) => unknown): Promise<Calls> {
   const calls: Calls = { edits: [], links: [] };
   mockIPC(
     (cmd, args) => {
+      const answer = extra?.(cmd, args);
+      if (answer !== undefined) return answer;
       switch (cmd) {
         case "view_ontology":
           return view;
@@ -100,6 +102,84 @@ function fieldError(message: string, part: "Text" | "Name") {
 }
 
 describe("ontology view polish", () => {
+  async function switchWithPrefix(openMenu: boolean) {
+    const view = annotated();
+    let loading = false;
+    const calls = await mountMfg(view, undefined, (cmd, args) => {
+      if (cmd === "view_ontology" && (args as { doc: number }).doc === 7) {
+        loading = true;
+        return new Promise(() => {});
+      }
+    });
+    const tab = ws?.tab(ws.active);
+    if (!ws || !tab) throw new Error("no tab");
+    ws.know([{ ...view.doc, id: 7, name: "other", path: shownAt("/p/other.ttl") }]);
+    if (openMenu) {
+      const cell = document.querySelector<HTMLElement>('.cell[data-key="p:bfo"]');
+      if (!cell) throw new Error("missing prefix");
+      cell.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      await until(() => document.querySelector(".menu-pop") !== null);
+    }
+    tab.target = { type: "ontology", doc: 7 };
+    tab.key = "doc:7";
+    await until(() => loading);
+    return calls;
+  }
+
+  it.fails("a_visible_prefix_cannot_be_renamed_in_the_next_ontology", async () => {
+    const calls = await switchWithPrefix(false);
+    document.querySelector<HTMLElement>('.cell[data-key="p:bfo"] [aria-label="Edit Prefix Name"]')?.click();
+    await tick();
+    const box = document.querySelector<HTMLElement>('[contenteditable][aria-label="Prefix Name"]');
+    if (box) {
+      box.textContent = "renamed:";
+      box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await tick();
+    }
+    expect(calls.edits).toEqual([]);
+  });
+
+  it.fails("open_prefix_menu_cannot_delete_in_the_next_ontology", async () => {
+    const calls = await switchWithPrefix(true);
+    const item = [...document.querySelectorAll<HTMLButtonElement>(".menu-pop .mi")].find((b) => b.textContent?.includes("Delete"));
+    item?.click();
+    await tick();
+    expect(calls.edits).toEqual([]);
+  });
+
+  it.fails("prefix_button_cannot_delete_in_the_next_ontology", async () => {
+    const calls = await switchWithPrefix(false);
+    document.querySelector<HTMLButtonElement>('.cell[data-key="p:bfo"] [aria-label="Delete Prefix"]')?.click();
+    await tick();
+    expect(calls.edits).toEqual([]);
+  });
+
+  it.fails("alt_up_cannot_move_a_prefix_in_the_next_ontology_while_it_loads", async () => {
+    const view = annotated();
+    const moves: unknown[] = [];
+    let loading = false;
+    await mountMfg(view, undefined, (cmd, args) => {
+      if (cmd === "view_ontology" && (args as { doc: number }).doc === 7) {
+        loading = true;
+        return new Promise(() => {});
+      }
+      if (cmd === "move_in_text") moves.push(args);
+    });
+    const tab = ws?.tab(ws.active);
+    if (!ws || !tab) throw new Error("no tab");
+    ws.know([{ ...view.doc, id: 7, name: "other", path: shownAt("/p/other.ttl") }]);
+    const prefix = () => document.querySelector<HTMLElement>('.cell[data-key="p:bfo"]');
+    await until(() => prefix() !== null);
+    tab.target = { type: "ontology", doc: 7 };
+    tab.key = "doc:7";
+    await until(() => loading);
+    const cell = prefix();
+    cell?.focus();
+    cell?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true, cancelable: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(moves).toEqual([]);
+  });
+
   it("compact_empty_imports_and_read_only_groups", () => {
     const source = mfgView();
     source.imports = [];

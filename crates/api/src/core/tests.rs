@@ -132,6 +132,50 @@ fn entity_index_after_close_during_build_does_not_hang() {
     assert!(matches!(again, Some(Ok(()))), "{again:?}");
 }
 
+#[test]
+fn input_planned_before_a_lock_comes_back_as_a_draft() {
+    let (_dir, root) = folder(&[("a.ttl", A_TTL)]);
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    let info = core
+        .open_project(&root, &options(&root))
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    let opened = core
+        .open_source(info.documents[0].id, "main", None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let hold = tasks::pause::hold("input.planned");
+    let typing = {
+        let core = core.clone();
+        let end = opened.view.text.len();
+        let input = InputDto {
+            editor: opened.editor,
+            seq: 1,
+            base: opened.view.version,
+            edits: vec![crate::source::TextEditDto {
+                from: end,
+                to: end,
+                text: "# x\n".to_owned(),
+            }],
+        };
+        thread::spawn(move || core.input_text(input))
+    };
+    assert!(hold.reached(GUARD));
+    core.set_setting(
+        crate::Layer::Project,
+        crate::options::PROJECT_LOCKED.key(),
+        Some(crate::SettingValueDto::List(vec!["a.ttl".to_owned()])),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    hold.release();
+    let result = typing
+        .join()
+        .unwrap_or_else(|_| panic!("joins"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!result.applied, "{result:?}");
+    assert_eq!(result.message.as_deref(), Some("The document is read-only"));
+    assert_eq!(result.drafts.map(|d| d.len()), Some(1));
+}
+
 fn named(name: &str) -> String {
     format!("[project]\nname = \"{name}\"\n")
 }

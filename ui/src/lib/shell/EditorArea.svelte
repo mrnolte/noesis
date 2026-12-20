@@ -174,11 +174,10 @@
     };
     const drop = (value: TabDrop) => {
       if (value.type === "remote" || value.type === "window") {
-        void ws.transfer(tab, (sent) =>
-          value.type === "remote"
-            ? call(commands.dropTab(value.label, sent, screen(value.x, value.y)))
-            : call(commands.openEditorWindow([sent], screen(value.x - 80, value.y - 20))),
-        ).then((stays) => {
+        const moving = value.type === "remote"
+          ? ws.transfer(tab, (sent) => call(commands.dropTab(value.label, sent, screen(value.x, value.y))))
+          : ws.detach(tab, screen(value.x - 80, value.y - 20));
+        void moving.then((stays) => {
           if (stays) reopen();
         });
       } else {

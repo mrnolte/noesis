@@ -11,7 +11,7 @@ function marks(state: EditorState): string[] {
 }
 
 function part(from: number, to: number, highlights: [number, number, string][]): Part {
-  return { revision: 1, from, to, highlights: highlights.map(([f, t, capture]) => ({ from: f, to: t, capture })), folds: [], broken: [] };
+  return { version: 1, from, to, highlights: highlights.map(([f, t, capture]) => ({ from: f, to: t, capture })), folds: [], broken: [] };
 }
 
 describe("source decorations", () => {
@@ -26,7 +26,7 @@ describe("source decorations", () => {
     state = state.update({ effects: setPart.of(part(50, 200, [[55, 58, "comment"], [150, 160, "number"]])) }).state;
     expect(marks(state)).toEqual(["0-5:cm-kw", "55-58:cm-com", "150-160:cm-num"]);
     // A part of the whole text (an entity's source) replaces all.
-    state = state.update({ effects: setPart.of({ revision: 2, highlights: [{ from: 1, to: 2, capture: "string" }], folds: [], broken: [] }) }).state;
+    state = state.update({ effects: setPart.of({ version: 2, highlights: [{ from: 1, to: 2, capture: "string" }], folds: [], broken: [] }) }).state;
     expect(marks(state)).toEqual(["1-2:cm-str"]);
   });
 });
@@ -35,7 +35,7 @@ describe("problem marks", () => {
   it("source_problem_marks", () => {
     const doc = Text.of(["x".repeat(100)]);
     const marked = build(doc, {
-      revision: 1,
+      version: 1,
       highlights: [],
       folds: [],
       broken: [],
@@ -86,7 +86,7 @@ describe("decorations through edits", () => {
     let state = EditorState.create({ doc: "abc\ndef\nghi", extensions: [decorationField] });
     state = state.update({
       effects: setPart.of({
-        revision: 1,
+        version: 1,
         highlights: [{ from: 4, to: 7, capture: "string" }],
         folds: [{ from: 4, to: 11 }],
         broken: [{ range: { from: 8, to: 9 }, region: { from: 8, to: 11 }, line: 3, message: "x" }],
@@ -103,10 +103,10 @@ describe("decorations through edits", () => {
 
   it("a_part_merged_after_an_edit_keeps_the_moved_ranges_outside_it", () => {
     let state = EditorState.create({ doc: "abc\ndef\nghi", extensions: [decorationField] });
-    state = state.update({ effects: setPart.of({ revision: 1, highlights: [], folds: [{ from: 8, to: 11 }], broken: [] }) }).state;
+    state = state.update({ effects: setPart.of({ version: 1, highlights: [], folds: [{ from: 8, to: 11 }], broken: [] }) }).state;
     // A CRLF typed is one line break in the editor's text.
     state = state.update({ changes: { from: 0, insert: "\r\n" } }).state;
-    state = state.update({ effects: setPart.of({ revision: 2, from: 0, to: 3, highlights: [], folds: [{ from: 0, to: 2 }], broken: [] }) }).state;
+    state = state.update({ effects: setPart.of({ version: 2, from: 0, to: 3, highlights: [], folds: [{ from: 0, to: 2 }], broken: [] }) }).state;
     expect(state.field(decorationField).part?.folds).toEqual([
       { from: 9, to: 12 },
       { from: 0, to: 2 },
@@ -115,7 +115,7 @@ describe("decorations through edits", () => {
 
   it("a_deleted_region_folds_nothing", () => {
     let state = EditorState.create({ doc: "abc\ndef\nghi", extensions: [decorationField] });
-    state = state.update({ effects: setPart.of({ revision: 1, highlights: [], folds: [{ from: 4, to: 11 }], broken: [] }) }).state;
+    state = state.update({ effects: setPart.of({ version: 1, highlights: [], folds: [{ from: 4, to: 11 }], broken: [] }) }).state;
     state = state.update({ changes: { from: 3, to: 11 } }).state;
     expect(state.field(decorationField).part?.folds).toEqual([]);
   });
