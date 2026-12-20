@@ -14,6 +14,26 @@ use crate::project::{SettingsError, read_text};
 /// version is read as far as understood and never written.
 pub(crate) const CURRENT_VERSION: i64 = 1;
 
+/// A planned change of a settings file: the bytes it was planned on and the bytes it makes. Written only over the
+/// file still holding `before`, so that a change made meanwhile by someone else is neither lost nor undone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Planned {
+    /// The file as read for planning; `None` if there was none.
+    pub before: Option<Vec<u8>>,
+    /// The file as the change leaves it.
+    pub after: Vec<u8>,
+}
+
+impl Planned {
+    /// Whether the change leaves the file as it was: no file stays no file (an empty plan), and the same bytes stay.
+    pub fn changes_nothing(&self) -> bool {
+        match &self.before {
+            Some(before) => *before == self.after,
+            None => self.after.is_empty(),
+        }
+    }
+}
+
 /// A settings file read for a change. It is written with the line ends it had.
 pub(crate) struct SettingsDocument {
     path: Utf8PathBuf,
@@ -52,10 +72,22 @@ impl SettingsDocument {
         &self.doc
     }
 
-    /// The text of the file as read: what a change that changes nothing plans. Looking up tables may already have
+    /// The file as read, unchanged: what a change that changes nothing plans. Looking up tables may already have
     /// brought them into the form Noesis writes; this text does not have it.
-    pub(crate) fn unchanged(&self) -> Vec<u8> {
-        self.original.clone().unwrap_or_default().into_bytes()
+    pub(crate) fn unchanged(&self) -> Planned {
+        let before = self.original.clone().map(String::into_bytes);
+        Planned {
+            after: before.clone().unwrap_or_default(),
+            before,
+        }
+    }
+
+    /// The change as planned so far, on the file as read.
+    pub(crate) fn planned(&self) -> Planned {
+        Planned {
+            before: self.original.clone().map(String::into_bytes),
+            after: self.bytes(),
+        }
     }
 
     /// The table at `keys`, created where missing (tables above it implicit, so that only the innermost gets a
@@ -130,6 +162,16 @@ impl SettingsDocument {
             .ok_or_else(|| not_a(&path, &[parent, &[key]].concat(), "an array of tables"))
     }
 
+    /// Removes the other spellings of the entry `parts` (the names of the tables down to it, then its own) that the
+    /// readers take for it, so that a change of the entry is not undone by one of them: a quoted key holding dots in
+    /// place of several names, and, with `trimmed`, its own name with spaces around. The spelling Noesis writes stays,
+    /// in any form of table. For `["diagnostics", "groups", "naming"]` these are `"diagnostics.groups" = { naming =
+    /// … }` and `[diagnostics] "groups.naming" = …`, and with `trimmed` also `" naming "` in any of the tables.
+    /// Returns whether one went.
+    pub(crate) fn remove_other_spellings(&mut self, parts: &[&str], trimmed: bool) -> bool {
+        remove_spellings(self.doc.as_table_mut(), parts, trimmed, true)
+    }
+
     /// Removes the tables and arrays of tables along `keys` that are empty, innermost first, up to the first one
     /// that is not: what a removal left behind.
     pub(crate) fn prune(&mut self, keys: &[&str]) {
@@ -152,7 +194,7 @@ impl SettingsDocument {
 
     /// The text of the file with the changes, with CRLF line ends if the file had them. A changed file without
     /// `version` gets one, first.
-    pub(crate) fn bytes(&self) -> Vec<u8> {
+    fn bytes(&self) -> Vec<u8> {
         let bytes = self.text_of(&self.doc);
         let unchanged = match &self.original {
             Some(original) => original.as_bytes() == bytes.as_slice(),
@@ -235,6 +277,38 @@ fn take_header(doc: &mut DocumentMut) -> Option<String> {
     let (header, rest) = split(decor.prefix()?.as_str()?)?;
     decor.set_prefix(rest);
     Some(header)
+}
+
+/// Removes from `table` the spellings of the entry `parts` below it, as [`SettingsDocument::remove_other_spellings`]
+/// says; `written` while every name so far was a key of its own, as Noesis writes it.
+fn remove_spellings(
+    table: &mut dyn TableLike,
+    parts: &[&str],
+    trimmed: bool,
+    written: bool,
+) -> bool {
+    let mut removed = false;
+    for taken in 1..=parts.len() {
+        let name = parts[..taken].join(".");
+        let written = written && taken == 1;
+        if taken < parts.len() {
+            if let Some(inner) = table.get_mut(&name).and_then(Item::as_table_like_mut) {
+                removed |= remove_spellings(inner, &parts[taken..], trimmed, written);
+            }
+            continue;
+        }
+        let spellings: Vec<String> = table
+            .iter()
+            .map(|(key, _)| key)
+            .filter(|key| *key == name || (trimmed && key.trim() == name))
+            .filter(|key| !(written && *key == name))
+            .map(str::to_owned)
+            .collect();
+        for key in spellings {
+            removed |= table.remove(&key).is_some();
+        }
+    }
+    removed
 }
 
 /// Sets `key` of `table` to `item`; an existing key keeps its place and the comments around it.

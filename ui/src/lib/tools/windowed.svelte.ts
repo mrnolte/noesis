@@ -57,8 +57,10 @@ export interface ToolWindowHost {
 export class ToolWindows {
   private readonly layout: ToolLayout;
   private readonly host: ToolWindowHost;
-  /** The tool windows that have a window or get one. */
-  private readonly open = new Set<ToolId>();
+  /** The tool windows that have a window or get one, each with the attempt that opens it: the answer to an earlier
+   *  attempt, in this project or one before, changes nothing. */
+  private readonly open = new Map<ToolId, number>();
+  private attempts = 0;
   /** The last closing of each window: the next one of the same tool window opens after it. */
   private readonly closing = new Map<ToolId, Promise<void>>();
   private root: string | null = null;
@@ -71,27 +73,30 @@ export class ToolWindows {
   /** Exactly the tool windows in mode „Window“ have one; another project (`root`) starts them anew. */
   sync(root: string | null) {
     if (root !== this.root) {
-      for (const id of [...this.open]) this.close(id);
+      for (const id of [...this.open.keys()]) this.close(id);
       this.root = root;
     }
     if (root === null) return;
-    const { opening, closing } = windowsToSync(this.layout, this.open);
+    const { opening, closing } = windowsToSync(this.layout, new Set(this.open.keys()));
     for (const id of closing) this.close(id);
     for (const id of opening) {
-      this.open.add(id);
+      this.open.set(id, ++this.attempts);
       void this.show(id);
     }
   }
 
-  /** Shows the window of `id` in front. */
+  /** Shows the window of `id` in front, as part of the attempt that opens it now. */
   async show(id: ToolId) {
+    const attempt = this.open.get(id);
+    if (attempt === undefined) return;
     await this.closing.get(id);
-    if (!this.open.has(id)) return;
+    if (this.open.get(id) !== attempt) return;
     try {
       await this.host.open(id);
     } catch (error) {
-      // Hidden or docked meanwhile: nothing is missing.
-      if (!this.open.delete(id)) return;
+      // Hidden, docked or opened anew meanwhile: nothing is missing.
+      if (this.open.get(id) !== attempt) return;
+      this.open.delete(id);
       applyChange(this.layout, id, { type: "Dock" });
       this.host.failed(id, error);
       return;

@@ -39,8 +39,9 @@ pub struct Known {
 pub struct Previous {
     /// The project folder.
     pub root: Utf8PathBuf,
-    /// Whether the project is a single file: new files in the folder do not join it.
-    pub single_file: bool,
+    /// The file a project opened as a single file was opened from: new files in its folder do not join it, and the
+    /// file itself comes back once it is there again, also after it was gone; `None` for a project folder.
+    pub single_file: Option<Utf8PathBuf>,
     /// The documents loaded.
     pub known: Vec<Known>,
     /// How the imports resolved; web imports are not fetched again.
@@ -113,7 +114,7 @@ pub fn reload(
     let mut catalog_files: BTreeSet<Utf8PathBuf> = previous.catalogs.into_iter().collect();
     catalog_files.extend(changed.iter().filter(|path| is_catalog(path)).cloned());
     let (web, mut loader) = setup(options, root.clone(), &catalog_files)?;
-    loader.single_file = previous.single_file;
+    loader.single_file = previous.single_file.is_some();
 
     // The documents loaded before: those under a changed path are read again, unless they are gone.
     let mut gone: Vec<Known> = Vec::new();
@@ -151,7 +152,12 @@ pub fn reload(
 
     // New project files: under a changed path, or failed before.
     let mut candidates: BTreeSet<Utf8PathBuf> = BTreeSet::new();
-    if !previous.single_file {
+    if let Some(file) = &previous.single_file {
+        let file = absolute(file).unwrap_or_else(|_| file.clone());
+        if file.is_file() {
+            candidates.insert(file);
+        }
+    } else {
         for path in &changed {
             if path.is_dir() && path.starts_with(&root) {
                 if let Ok((ontologies, _)) = project_files(path) {

@@ -240,8 +240,8 @@ describe("workspace", () => {
   it("a_task_whose_end_the_window_missed_leaves_the_status_bar", async () => {
     const task = (id: number) => ({ id, parent: null, title: `Task ${id}` }) as unknown as TaskStatusDto;
     const states: StreamState[] = [
-      { seq: 0, tasks: { revision: 6, tasks: [] } },
-      { seq: 3, tasks: { revision: 6, tasks: [] } },
+      { seq: 0, tasks: { revision: 6, tasks: [] }, followed: null },
+      { seq: 3, tasks: { revision: 6, tasks: [] }, followed: null },
     ];
     mockIPC(
       (cmd) => {
@@ -262,9 +262,42 @@ describe("workspace", () => {
     await until(() => ws?.tasks.length === 0 && ws.resyncs === 1);
   });
 
+  it("a_missed_settings_change_is_offered_once_with_the_undo_still_valid", async () => {
+    const moved = { id: 8, token: 8, moves: [{ from: { path: "/a/b.ttl", relative: "b.ttl" }, to: { path: "/a/c.ttl", relative: "c.ttl" } }], error: null };
+    const states: StreamState[] = [
+      { seq: 0, tasks: { revision: 6, tasks: [] }, followed: null },
+      { seq: 3, tasks: { revision: 6, tasks: [] }, followed: moved },
+    ];
+    const undone: unknown[] = [];
+    mockIPC(
+      (cmd, args) => {
+        if (cmd === "stream_state") return states.shift();
+        if (cmd === "project_info") return project(6, "/a", [0, 1]);
+        if (cmd === "undo_state") return undoState(6, "Edit");
+        if (cmd === "undo_followed") undone.push(args);
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("main");
+    ws = opened();
+    await ws.listen();
+    // Event 2, an earlier move with token 7, is lost; event 3 shows the gap and the state offers the move still valid.
+    await emit("core-event", { seq: 3, event: { type: "EntriesFollowed", payload: moved } });
+    await until(() => ws?.resyncs === 1);
+    await emit("core-event", { seq: 3, event: { type: "EntriesFollowed", payload: moved } });
+    const offered = ws.notifications.list.filter((n) => n.text.startsWith("Settings Follow Moved"));
+    expect(offered.map((n) => [n.text, n.count])).toEqual([["Settings Follow Moved File: b.ttl → c.ttl", 1]]);
+    offered[0]?.actions[0]?.run();
+    await until(() => undone.length === 1);
+    expect(undone).toEqual([{ token: 8 }]);
+  });
+
   it("the_status_bar_starts_with_the_tasks_running_before_the_window_listened", async () => {
     const task = (id: number) => ({ id, parent: null, title: `Task ${id}` }) as unknown as TaskStatusDto;
-    mockIPC((cmd) => (cmd === "stream_state" ? { seq: 7, tasks: { revision: 6, tasks: [task(4)] } } : null), { shouldMockEvents: true });
+    mockIPC((cmd) => (cmd === "stream_state" ? { seq: 7, tasks: { revision: 6, tasks: [task(4)] }, followed: null } : null), {
+      shouldMockEvents: true,
+    });
     mockWindows("main");
     ws = opened();
     await ws.listen();

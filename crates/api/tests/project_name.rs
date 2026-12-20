@@ -149,7 +149,13 @@ fn single_file_rejects_project_settings() {
         core.suppress_diagnostic(&diagnostic.id, SuppressScope::File)
             .map(drop),
     );
-    refused("unsuppress", core.unsuppress(0).map(drop));
+    let shown = api::SuppressionDto {
+        index: 0,
+        rule: diagnostic.rule.to_string(),
+        file: "a.ttl".to_owned(),
+        at: None,
+    };
+    refused("unsuppress", core.unsuppress(&shown).map(drop));
     let doc = info.documents[0].id;
     refused(
         "targets",

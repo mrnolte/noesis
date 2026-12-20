@@ -218,6 +218,7 @@ fn added_removed_and_moved_documents_in_one_revision() {
                 editable: Editable::default(),
                 parsed: ontology(3, &["N"]),
                 pending: false,
+                replaces: None,
             }],
             removed: BTreeSet::from([a, ro]),
             moved: vec![commands::MovedDocument {
@@ -229,7 +230,7 @@ fn added_removed_and_moved_documents_in_one_revision() {
         })
         .unwrap_or_else(|r| panic!("{r}"));
     assert_eq!(writer.revision().raw(), revision.raw() + 1);
-    let [new] = applied.added[..] else {
+    let [Some(new)] = applied.added[..] else {
         panic!("{:?}", applied.added)
     };
     let snapshot = writer.snapshot();
@@ -514,6 +515,48 @@ fn a_deleted_file_keeps_its_document_with_unsaved_changes() {
         })
         .unwrap_or_else(|r| panic!("{r}"));
     assert_eq!(discarded.changed.documents_removed, BTreeSet::from([a]));
+}
+
+#[test]
+fn a_document_changed_after_planning_keeps_its_place_against_another_format() {
+    let (mut writer, a, b, ro) = writer();
+    let path = version(&writer, a).path().to_owned();
+    let replacement = |unsaved| ExternalChange {
+        added: vec![AddedDocument {
+            path: path.clone(),
+            editable: Editable::default(),
+            parsed: ontology(9, &["N"]),
+            pending: false,
+            replaces: Some(a),
+        }],
+        unsaved,
+        ..ExternalChange::default()
+    };
+    let planned = replacement(Unsaved::Keep);
+    // Changed after the change was planned, before the writer applies it.
+    add_to(&mut writer, a, "Y");
+    let revision = writer.revision();
+    let applied = writer
+        .apply_external(planned)
+        .unwrap_or_else(|r| panic!("{r}"));
+    assert_eq!(applied.kept, BTreeSet::from([a]));
+    assert_eq!(applied.added, [None]);
+    assert_eq!(writer.revision(), revision);
+    let ids = |writer: &Writer| -> BTreeSet<DocId> {
+        writer.snapshot().documents().map(|d| d.id()).collect()
+    };
+    assert_eq!(ids(&writer), BTreeSet::from([a, b, ro]));
+    assert!(version(&writer, a).dirty());
+
+    let applied = writer
+        .apply_external(replacement(Unsaved::Discard))
+        .unwrap_or_else(|r| panic!("{r}"));
+    let [Some(new)] = applied.added[..] else {
+        panic!("{:?}", applied.added)
+    };
+    assert_eq!(applied.changed.documents_removed, BTreeSet::from([a]));
+    assert_eq!(ids(&writer), BTreeSet::from([new, b, ro]));
+    assert_eq!(version(&writer, new).path(), path);
 }
 
 proptest! {

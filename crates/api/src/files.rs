@@ -580,7 +580,7 @@ pub(crate) fn inspect(
             let path = resolver::absolute(&state.root.join(given))
                 .unwrap_or_else(|_| Utf8PathBuf::from(given));
             let entry = docs.entry(&state.root, &path, path.is_dir());
-            let relative = if state.single_file {
+            let relative = if state.single_file.is_some() {
                 None
             } else {
                 crate::paths::ShownPath::new(&state.root, &path)
@@ -598,7 +598,7 @@ pub(crate) fn inspect(
         })
         .collect();
     InspectedPaths {
-        addable: !state.single_file,
+        addable: state.single_file.is_none(),
         paths,
     }
 }

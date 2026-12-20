@@ -204,6 +204,22 @@ pub(crate) struct Change {
     pub(crate) path: Utf8PathBuf,
     pub(crate) before: Option<Node>,
     pub(crate) after: Option<Node>,
+    /// Undone and redone only over the file it left, also one it made: a change someone made since is a conflict,
+    /// never taken. Without it a file it made goes, whatever it holds by then, and comes back so on redo.
+    pub(crate) exact: bool,
+}
+
+impl Change {
+    /// The planned change of the settings file `path`: written, undone and redone only over the bytes it was planned
+    /// on or left.
+    pub(crate) fn planned(path: Utf8PathBuf, planned: settings::Planned) -> Change {
+        Change {
+            path,
+            before: planned.before.map(Node::File),
+            after: Some(Node::File(planned.after)),
+            exact: true,
+        }
+    }
 }
 
 /// A step on files.
@@ -384,10 +400,12 @@ impl FileStep {
     ) -> Result<Vec<Utf8PathBuf>, ApiError> {
         for change in &self.changes {
             let want = if undo { &change.before } else { &change.after };
-            if matches!(
+            let file = |node: &Option<Node>| matches!(node, None | Some(Node::File(_)));
+            let rewritten = matches!(
                 (&change.before, &change.after),
                 (Some(Node::File(_)), Some(Node::File(_)))
-            ) {
+            );
+            if rewritten || (change.exact && file(&change.before) && file(&change.after)) {
                 let expected = if undo { &change.after } else { &change.before };
                 if &capture(&change.path)? != expected {
                     return Err(ApiError::Conflict(change.path.clone()));
@@ -458,6 +476,7 @@ fn put(
         path,
         before,
         after,
+        ..
     } = change;
     let (want, other) = if undo {
         (before, after)
@@ -745,6 +764,7 @@ pub(crate) fn plan_new_file(
                 path,
                 before: None,
                 after: Some(node),
+                exact: false,
             }],
         },
         rel,
@@ -1098,6 +1118,7 @@ pub(crate) fn plan_delete_files(
             path: path.clone(),
             before: None,
             after: None,
+            exact: false,
         })
         .collect();
     let label = match targets.as_slice() {
@@ -1163,6 +1184,7 @@ mod tests {
                     "a".to_owned(),
                     Node::File(b"a".to_vec()),
                 )])),
+                exact: false,
             }],
         };
         step.apply(false, None, true)
@@ -1181,12 +1203,14 @@ mod tests {
                     path: root.join("x.toml"),
                     before: Some(Node::File(b"old".to_vec())),
                     after: Some(Node::File(b"new".to_vec())),
+                    exact: false,
                 },
                 Change {
                     // Cannot be written: a NUL in its name.
                     path: root.join("b\0c"),
                     before: None,
                     after: Some(Node::File(b"b".to_vec())),
+                    exact: false,
                 },
             ],
         };
@@ -1238,6 +1262,7 @@ mod tests {
                     path: root.join("new/deep/x.txt"),
                     before: None,
                     after: Some(Node::File(b"x".to_vec())),
+                    exact: false,
                 },
                 Change {
                     path: root.join("f"),
@@ -1247,6 +1272,7 @@ mod tests {
                         ("a".to_owned(), Node::File(b"a".to_vec())),
                         ("b\0c".to_owned(), Node::File(b"b".to_vec())),
                     ])),
+                    exact: false,
                 },
             ],
         };

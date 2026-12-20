@@ -198,6 +198,63 @@ fn setting_written_through_the_core_sends_one_event_and_undoes() {
 }
 
 #[test]
+fn an_option_set_while_another_changes_the_file_keeps_their_change() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::none());
+    open(&core, &f.project, false);
+    let file = project_settings(&f.project);
+    write(&file, "# ours\n[load]\nmap_read_only_on_demand = false\n");
+    let planned = tasks::pause::hold("settings.planned");
+    let setting = {
+        let core = core.clone();
+        std::thread::spawn(move || {
+            core.set_setting(
+                Layer::Project,
+                options::WRITE_READ_BACK.key(),
+                Some(SettingValueDto::Bool(false)),
+            )
+        })
+    };
+    assert!(planned.reached(GUARD));
+    // Someone else changes another option between planning and writing.
+    let theirs =
+        "# ours\n[load]\nmap_read_only_on_demand = false\n\n[project]\nname = \"Theirs\"\n";
+    write(&file, theirs);
+    planned.release();
+    setting
+        .join()
+        .unwrap_or_else(|_| panic!("setting panicked"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let text = fs::read_to_string(&file).unwrap_or_default();
+    assert!(text.contains("name = \"Theirs\""), "{text}");
+    assert!(text.contains("read_back = false"), "{text}");
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(fs::read_to_string(&file).unwrap_or_default(), theirs);
+}
+
+#[test]
+fn undoing_a_new_settings_file_keeps_a_change_made_to_it_since() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::none());
+    open(&core, &f.project, false);
+    let file = project_settings(&f.project);
+    assert!(!file.exists());
+    core.set_setting(
+        Layer::Project,
+        options::WRITE_READ_BACK.key(),
+        Some(SettingValueDto::Bool(false)),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let theirs = format!(
+        "{}[project]\nname = \"Theirs\"\n",
+        fs::read_to_string(&file).unwrap_or_default()
+    );
+    write(&file, &theirs);
+    assert!(matches!(core.undo(), Err(api::ApiError::Conflict(_))));
+    assert_eq!(fs::read_to_string(&file).unwrap_or_default(), theirs);
+}
+
+#[test]
 fn user_settings_written_by_one_core_reach_another() {
     let f = fixture();
     let user = UserSettings::at(f.user.clone());

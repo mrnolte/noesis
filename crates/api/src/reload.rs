@@ -67,7 +67,7 @@ pub(crate) fn previous(
         .collect();
     resolver::Previous {
         root: state.root.clone(),
-        single_file: state.single_file,
+        single_file: state.single_file.clone(),
         known,
         imports: state.imports.iter().cloned().collect(),
         catalogs: state.catalogs.keys().cloned().collect(),
@@ -133,6 +133,8 @@ struct New {
     editable: model::Editable,
     parsed: ParsedOntology,
     source: Option<PendingSource>,
+    /// The document of the same file in its former format, which it takes the place of.
+    replaces: Option<DocId>,
 }
 
 /// What a reload changes, by document id: kept until the writer took it, since a stale attempt is computed again.
@@ -160,7 +162,7 @@ pub(crate) struct Attempt {
 
 impl Plan {
     /// Builds a plan from the resolver result and the latest snapshot. A document whose file now
-    /// holds another format is removed and added anew.
+    /// holds another format is replaced by a new one.
     pub(crate) fn new(state: &ProjectState, found: resolver::Reload, snapshot: &Snapshot) -> Plan {
         let id = |path: &Utf8PathBuf| {
             state
@@ -213,14 +215,14 @@ impl Plan {
                         editable: loaded.editable,
                     });
                 }
-                other => {
-                    plan.removed.extend(other);
+                replaces => {
                     plan.added.push(New {
                         path: loaded.path,
                         origin: loaded.origin,
                         editable: loaded.editable,
                         parsed,
                         source: loaded.source,
+                        replaces,
                     });
                 }
             }
@@ -233,6 +235,7 @@ impl Plan {
                 editable: loaded.editable,
                 parsed,
                 source: loaded.source,
+                replaces: None,
             });
         }
         plan.follow_locks(state, snapshot);
@@ -251,8 +254,12 @@ impl Plan {
             moved.editable = lock(&moved.path, moved.editable);
         }
         let moved: BTreeSet<DocId> = self.moved.iter().map(|(m, _)| m.doc).collect();
+        let replaced: BTreeSet<DocId> = self.added.iter().filter_map(|new| new.replaces).collect();
         for info in &state.documents {
-            if moved.contains(&info.id) || self.removed.contains(&info.id) {
+            if moved.contains(&info.id)
+                || self.removed.contains(&info.id)
+                || replaced.contains(&info.id)
+            {
                 continue;
             }
             let Some(document) = snapshot.document(info.id) else {
@@ -288,6 +295,7 @@ impl Plan {
                     editable: new.editable,
                     parsed: new.parsed.clone(),
                     pending: new.source.is_some(),
+                    replaces: new.replaces,
                 })
                 .collect(),
             removed: self.removed.iter().copied().collect(),
@@ -304,23 +312,30 @@ impl Plan {
             .map(|(_, origin)| origin)
     }
 
-    /// The infos of the added documents, which got the ids `ids` in order.
-    pub(crate) fn added_infos(&self, ids: &[DocId]) -> Vec<DocumentRecord> {
+    /// The infos of the added documents, which got the ids `ids` in order (`None`: not added).
+    pub(crate) fn added_infos(&self, ids: &[Option<DocId>]) -> Vec<DocumentRecord> {
         self.added
             .iter()
             .zip(ids)
-            .map(|(new, id)| DocumentRecord::new(*id, new.path.clone(), origin(&new.origin)))
+            .filter_map(|(new, id)| {
+                Some(DocumentRecord::new(
+                    (*id)?,
+                    new.path.clone(),
+                    origin(&new.origin),
+                ))
+            })
             .collect()
     }
 
-    /// The source texts to map after the writer took the plan: of the documents read again that it made pending
-    /// (`texts`), and of the added ones (`ids`). The documents read again without a text are returned apart; those
-    /// the writer `kept` as they were are in neither.
+    /// The source texts to map after the writer took the plan, leaving `snapshot`: of the documents read again that
+    /// it made pending (`texts`), and of the added ones (`ids`). The documents read again without a text are returned
+    /// apart; those the writer `kept` as they were are in neither.
     pub(crate) fn take_sources(
         &mut self,
+        snapshot: &Snapshot,
         texts: &BTreeSet<DocId>,
         kept: &BTreeSet<DocId>,
-        ids: &[DocId],
+        ids: &[Option<DocId>],
     ) -> (Vec<Pending>, Vec<DocId>) {
         let mut pending = Vec::new();
         let mut without = Vec::new();
@@ -331,26 +346,30 @@ impl Plan {
             .filter(|read| !kept.contains(&read.doc))
         {
             match read.source.take() {
-                Some(source) if texts.contains(&read.doc) => pending.push(Pending {
-                    doc: read.doc,
-                    name: name(&read.path),
+                Some(source) if texts.contains(&read.doc) => pending.extend(Pending::of(
+                    snapshot,
+                    read.doc,
+                    name(&read.path),
                     source,
-                    components: read.parsed.components.clone(),
-                    editable: read.editable.is_editable(),
-                }),
+                    read.parsed.components.clone(),
+                    read.editable.is_editable(),
+                )),
                 Some(_) => {}
                 None => without.push(read.doc),
             }
         }
         for (new, id) in self.added.iter_mut().zip(ids) {
-            if let Some(source) = new.source.take() {
-                pending.push(Pending {
-                    doc: *id,
-                    name: name(&new.path),
+            if let Some(id) = id
+                && let Some(source) = new.source.take()
+            {
+                pending.extend(Pending::of(
+                    snapshot,
+                    *id,
+                    name(&new.path),
                     source,
-                    components: new.parsed.components.clone(),
-                    editable: new.editable.is_editable(),
-                });
+                    new.parsed.components.clone(),
+                    new.editable.is_editable(),
+                ));
             }
         }
         (pending, without)
@@ -417,19 +436,21 @@ impl Attempt {
         }
     }
 
-    /// Leaves out the documents `docs`: they have unsaved changes.
+    /// Leaves out the documents `docs`: they have unsaved changes. One a new document replaces stays in the
+    /// attempt, so that the ids of the added ones keep their order; the writer keeps it as it is.
     pub(crate) fn without(mut self, docs: &BTreeSet<DocId>) -> Attempt {
         self.read.retain(|(doc, ..)| !docs.contains(doc));
         self.removed.retain(|doc| !docs.contains(doc));
         self
     }
 
-    /// The documents the attempt reads again or removes.
+    /// The documents the attempt reads again, removes or replaces.
     pub(crate) fn touched(&self) -> impl Iterator<Item = DocId> + '_ {
         self.read
             .iter()
             .map(|(doc, ..)| *doc)
             .chain(self.removed.iter().copied())
+            .chain(self.added.iter().filter_map(|new| new.replaces))
     }
 }
 

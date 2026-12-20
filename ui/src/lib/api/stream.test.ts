@@ -5,7 +5,7 @@ import type { CoreEventKind, StreamState, TaskStatusDto, UiError } from "./bindi
 import { EventStream } from "./stream";
 
 const status = (id: number) => ({ id, title: `Task ${id}` }) as unknown as TaskStatusDto;
-const state = (seq: number, ...tasks: number[]): StreamState => ({ seq, tasks: { revision: 0, tasks: tasks.map(status) } });
+const state = (seq: number, ...tasks: number[]): StreamState => ({ seq, tasks: { revision: 0, tasks: tasks.map(status) }, followed: null });
 const finished = (id: number) => ({ type: "TaskProgress", payload: { type: "Finished", id } }) as unknown as CoreEventKind;
 const renamed = (name: string): CoreEventKind => ({ type: "ProjectRenamed", payload: { name } });
 
@@ -62,12 +62,12 @@ describe("event stream", () => {
     stream.stop();
   });
 
-  test.fails("a gap preserves a received settings undo token exactly once", async () => {
+  test("a gap preserves a received settings undo token exactly once", async () => {
     answers.push(state(0), state(2));
     const { stream, heard } = harness();
     const from = { path: "/p/a.ttl", relative: "a.ttl" };
     const to = { path: "/p/b.ttl", relative: "b.ttl" };
-    const event: CoreEventKind = { type: "EntriesFollowed", payload: { token: 7, moves: [{ from, to }], error: null } };
+    const event: CoreEventKind = { type: "EntriesFollowed", payload: { id: 7, token: 7, moves: [{ from, to }], error: null } };
     await stream.start();
     // Event 1 was lost. The task snapshot at 2 has no record of the undo token.
     await emit("core-event", { seq: 2, event });
@@ -75,6 +75,33 @@ describe("event stream", () => {
     await emit("core-event", { seq: 2, event });
     stream.stop();
     expect(heard).toEqual([event]);
+  });
+
+  test("notices received in a gap reach the window once, also in a later gap", async () => {
+    const asked: ((state: StreamState) => void)[] = [];
+    mockIPC((cmd) => (cmd === "stream_state" ? new Promise<StreamState>((resolve) => asked.push(resolve)) : null), { shouldMockEvents: true });
+    const answer = async (seq: number) => {
+      await settle();
+      asked.shift()?.(state(seq));
+      await settle();
+    };
+    const { stream, heard } = harness();
+    const externally = { type: "ExternallyChanged", payload: { revision: 1, changed: [], resolved: [] } } as unknown as CoreEventKind;
+    const failed = { type: "AutoSaveFailed", payload: { revision: 1, saved: [], failed: [] } } as unknown as CoreEventKind;
+    const started = stream.start();
+    await answer(0);
+    await started;
+    // Event 1 is lost; 2 and 3 come while the state at 3, which holds neither notice, is asked for.
+    await emit("core-event", { seq: 2, event: externally });
+    await emit("core-event", { seq: 3, event: failed });
+    await answer(3);
+    expect(heard).toEqual([externally, failed]);
+    // Event 4 is lost; 3 comes again while the next state is asked for.
+    await emit("core-event", { seq: 5, event: renamed("E") });
+    await emit("core-event", { seq: 3, event: failed });
+    await answer(6);
+    expect(heard).toEqual([externally, failed]);
+    stream.stop();
   });
 
   test("events the state already holds are dropped", async () => {

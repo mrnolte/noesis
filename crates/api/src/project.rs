@@ -132,8 +132,9 @@ pub(crate) struct ProjectState {
     pub(crate) imports: crate::imports::Resolutions,
     /// How the project was opened; reloading resolves with the same options.
     pub(crate) options: OpenOptions,
-    /// Whether the project is a single file: new files in its folder do not join it.
-    pub(crate) single_file: bool,
+    /// The file a project opened as a single file was opened from: new files in its folder do not join it, the file
+    /// comes back if it was gone; `None` for a project folder.
+    pub(crate) single_file: Option<Utf8PathBuf>,
     /// The name without one in the settings: the folder's, or the file's for a single file.
     pub(crate) default_name: String,
     /// How entities are named: the rendering of the settings with the content
@@ -294,7 +295,7 @@ pub(crate) fn open_error(err: OpenError) -> ApiError {
     }
 }
 
-/// A document whose source text is still to be mapped.
+/// A document whose source text is still to be mapped, on the version the writer step that made it pending left.
 pub(crate) struct Pending {
     pub(crate) doc: DocId,
     /// The file name, for the title of the task.
@@ -304,6 +305,34 @@ pub(crate) struct Pending {
     pub(crate) components: Vec<Arc<Comp>>,
     /// Whether the document can be edited.
     pub(crate) editable: bool,
+    /// The document as that writer step left it: the text is mapped on it, and the writer takes the text only
+    /// while the document is still in this version.
+    pub(crate) version: Arc<Document>,
+    /// The revision of that writer step: of two mappings of the document, the later step's owns the text.
+    pub(crate) generation: u64,
+}
+
+impl Pending {
+    /// The source text `source` of `doc` to map, as the writer step that ended in `snapshot` made it pending; `None`
+    /// if the document is not in it.
+    pub(crate) fn of(
+        snapshot: &Snapshot,
+        doc: DocId,
+        name: String,
+        source: PendingSource,
+        components: Vec<Arc<Comp>>,
+        editable: bool,
+    ) -> Option<Pending> {
+        Some(Pending {
+            version: snapshot.document(doc)?.clone(),
+            generation: snapshot.revision().raw(),
+            doc,
+            name,
+            source,
+            components,
+            editable,
+        })
+    }
 }
 
 /// Adds the loaded documents to `writer`, those with a source text as pending; returns them in
@@ -313,7 +342,7 @@ pub(crate) fn add_documents(
     documents: Vec<resolver::LoadedDocument>,
 ) -> (Vec<DocumentRecord>, Vec<Pending>) {
     let mut out = Vec::with_capacity(documents.len());
-    let mut pending = Vec::new();
+    let mut sources = Vec::new();
     for doc in documents {
         let path = doc.path.clone();
         let id = match doc.source {
@@ -322,13 +351,8 @@ pub(crate) fn add_documents(
                 let editable = doc.editable.is_editable();
                 let id =
                     writer.add_document_pending(path.clone(), doc.editable, doc.parsed, &source);
-                pending.push(Pending {
-                    doc: id,
-                    name: path.file_name().unwrap_or(path.as_str()).to_owned(),
-                    source,
-                    components,
-                    editable,
-                });
+                let name = path.file_name().unwrap_or(path.as_str()).to_owned();
+                sources.push((id, name, source, components, editable));
                 id
             }
             None => writer.add_document(path.clone(), doc.editable, doc.parsed),
@@ -343,17 +367,25 @@ pub(crate) fn add_documents(
         };
         out.push(DocumentRecord::new(id, path, origin));
     }
+    let snapshot = writer.snapshot();
+    let pending = sources
+        .into_iter()
+        .filter_map(|(doc, name, source, components, editable)| {
+            Pending::of(&snapshot, doc, name, source, components, editable)
+        })
+        .collect();
     (out, pending)
 }
 
-/// Maps the source texts of `pending` on their documents in `snapshot`, as children of the group „Map Source
-/// Texts“: not cancellable, medium priority, each weighted by its text. With `read_only_on_demand`, the mapping of a
+/// Maps the source texts of `pending` on their versions, as children of the group „Map Source Texts“: not
+/// cancellable, medium priority, each weighted by its text. A text whose document a later writer step made pending
+/// again, or that was forgotten, is left out; one removed but not forgotten yet runs, and the writer refuses it, as
+/// its version is gone. With `read_only_on_demand`, the mapping of a
 /// read-only document is put off until it is raised ([`Mapping::defer`]). `deliver` gives what hands a text to the
 /// writer. The group and each task name their documents in `docs`.
 pub(crate) fn map_sources(
     tasks: &TaskManager,
     docs: &TaskDocs,
-    snapshot: &Snapshot,
     mapping: &Arc<Mapping>,
     pending: Vec<Pending>,
     read_only_on_demand: bool,
@@ -361,17 +393,20 @@ pub(crate) fn map_sources(
 ) -> Vec<TaskHandle<()>> {
     let mut now = Vec::with_capacity(pending.len());
     for p in pending {
-        let Some(version) = snapshot.document(p.doc).cloned() else {
+        let (doc, generation) = (p.doc, p.generation);
+        if !mapping.register(
+            doc,
+            generation,
+            (p.source.text().clone(), p.source.language()),
+        ) {
             continue;
-        };
-        let doc = p.doc;
-        let generation = mapping.register(doc, (p.source.text().clone(), p.source.language()));
+        }
         let task = MapSource {
             title: format!("Map {}", p.name),
             doc,
             source: p.source,
             components: p.components,
-            version,
+            version: p.version,
             mapping: Arc::downgrade(mapping),
             generation,
             deliver: deliver(),
@@ -433,7 +468,7 @@ impl ProjectState {
         settings: settings::Settings,
     ) -> ProjectState {
         let target = resolver::absolute(target).unwrap_or_else(|_| target.to_owned());
-        let single_file = target.is_file();
+        let single_file = target.is_file().then(|| target.clone());
         let (names, languages, project_languages) = naming(&settings, &options.system_languages);
         ProjectState {
             web: Arc::default(),
@@ -488,7 +523,6 @@ impl Project {
         let handles = map_sources(
             &tasks,
             &TaskDocs::default(),
-            &writer.snapshot(),
             &mapping,
             pending,
             false,
@@ -607,7 +641,7 @@ impl ProjectState {
     /// The folder whose `.noesis/` holds the project's settings: the project folder. `None` for a project opened as a
     /// single file: the folder around it belongs to no project, so no settings are read from or written to it.
     pub(crate) fn settings_root(&self) -> Option<&Utf8Path> {
-        (!self.single_file).then_some(self.root.as_path())
+        self.single_file.is_none().then_some(self.root.as_path())
     }
 
     /// The settings file `name` (`settings::PROJECT_SETTINGS`, `settings::SUPPRESSIONS`) of the project, if it has

@@ -284,6 +284,7 @@ fn catalog_change(file: &Utf8Path, edit: &CatalogEdit) -> Result<Change, ApiErro
         path: file.to_owned(),
         before: before.map(Node::File),
         after: Some(Node::File(after.into_bytes())),
+        exact: true,
     })
 }
 
@@ -314,13 +315,11 @@ pub(crate) fn plan(
             if !key.is_inside() {
                 return Err(ApiError::OutsideProject(path.to_string()));
             }
-            let file = root.join(settings::PROJECT_SETTINGS);
-            let after = settings::with_excluded_project_file(root, &key)?;
-            changes.push(Change {
-                path: file.clone(),
-                before: bytes(&file)?.map(Node::File),
-                after: Some(Node::File(after)),
-            });
+            let planned = settings::with_excluded_project_file(root, &key)?;
+            changes.push(Change::planned(
+                root.join(settings::PROJECT_SETTINGS),
+                planned,
+            ));
         }
         Operation::Catalog { file, edit } => changes.push(catalog_change(file, edit)?),
         Operation::Folder(path) => {
@@ -331,6 +330,7 @@ pub(crate) fn plan(
                 path: path.clone(),
                 before: None,
                 after: Some(Node::Folder(Vec::new())),
+                exact: false,
             });
         }
         Operation::Map { iri, catalog } => {
@@ -374,6 +374,7 @@ pub(crate) fn plan(
                     path: target.clone(),
                     before: None,
                     after: Some(Node::File(content)),
+                    exact: false,
                 });
             }
             changes.push(catalog_change(
