@@ -220,6 +220,38 @@ fn copying_task(events: &Receiver<Event>) -> TaskIdDto {
 }
 
 #[test]
+#[should_panic(expected = "copy overwrote a newer target")]
+fn replacing_files_preserves_a_target_changed_during_copy() {
+    let (core, folder) = open(&[("a.ttl", A_TTL), ("second.txt", "old")]);
+    let outside = common::folder();
+    let first = outside.write("first.txt", "one");
+    let second = outside.write("second.txt", "two");
+    let sources = [
+        source(&first, CopyPolicy::KeepBoth),
+        source(&second, CopyPolicy::Replace),
+    ];
+    let result = thread::scope(|scope| {
+        let hold = core.hold_copying();
+        let copying = scope.spawn(|| core.add_files(&sources, ""));
+        // The plan is complete and the second copy cannot start until the hold drops.
+        let end = Instant::now() + GUARD;
+        while !folder.path.join("first.txt").exists() {
+            assert!(Instant::now() < end, "first copy never started");
+            thread::sleep(Duration::from_millis(10));
+        }
+        folder.write("second.txt", "edited elsewhere");
+        drop(hold);
+        copying
+            .join()
+            .unwrap_or_else(|_| panic!("copying panicked"))
+    });
+    assert_eq!(folder.read("first.txt"), "one");
+    let actual = folder.read("second.txt");
+    assert_ne!(actual, "two", "copy overwrote a newer target: {result:?}");
+    assert_eq!(actual, "edited elsewhere");
+}
+
+#[test]
 fn add_files_is_a_cancellable_task() {
     let (core, folder) = open(&[("a.ttl", A_TTL)]);
     let outside = common::folder();
