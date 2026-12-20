@@ -63,7 +63,7 @@ pub use diagnostic::{
     Anchor, Diagnostic, InputKind, Location, QuickFix, QuickFixKind, QuickFixPreview, RichText,
     Segment, Severity, SuppressScope, SuppressionDto, position, rules,
 };
-pub use diff::{ChangedComponent, DiffReport, diff};
+pub use diff::{ChangedComponent, DiffReport, DiffVerdict, UnreadRegion, diff};
 pub use error::{ApiError, Refused};
 pub use event::{
     AxiomChanges, DiagnosticsChanged, EntityIndexReady, EntriesFollowed, Event, ExternallyChanged,
@@ -85,7 +85,7 @@ pub use save::{
     AutoSave, DiskChange, FileVersionDto, MergeReport, MergedDocument, SaveErrorCode, SaveErrorDto,
     SaveReport, SaveRequest,
 };
-pub use settings::{Layer, UnsavedOnClose, options, user_settings_file};
+pub use settings::{Layer, USER_SETTINGS, UnsavedOnClose, options, user_settings_file};
 pub use settings_dto::{SettingSpecDto, SettingValueDto, settings_schema};
 pub use stats::{Counts, DocumentStats, Stats};
 pub use user_settings::UserSettings;

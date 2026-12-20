@@ -106,6 +106,7 @@ mod writer;
 use diagnostics::{IndexKey, Shown};
 use entities::EntityIndexCache;
 use lifecycle::{open_session, outside};
+use project_files::Refreshed;
 use saving::run_auto_save;
 use steps::Waiting;
 use writer::{deliver_to_writer, run_writer};

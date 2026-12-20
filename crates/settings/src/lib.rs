@@ -22,7 +22,7 @@ mod suppressions;
 mod value;
 pub mod workspace;
 
-pub use change::{plan, plan_value, user_settings_file, write, write_value};
+pub use change::{USER_SETTINGS, plan, plan_value, user_settings_file, write, write_value};
 pub use diagnostics::{
     DiagnosticSettings, RuleSetting, SEVERITIES, with_project_group, with_project_rule,
 };

@@ -15,7 +15,7 @@
   import { annotationLines, MANY } from "./layout";
   import { icons } from "../icons";
 
-  let { answer, tagClass, onrefresh, refreshing = false }: { answer: Answer; tagClass: (doc: number) => string; onrefresh?: (iri: string) => void; refreshing?: boolean } = $props();
+  let { answer, tagClass, onrefresh, refreshing = false }: { answer: Answer; tagClass: (doc: number) => string; onrefresh?: (address: string) => void; refreshing?: boolean } = $props();
 
   /** The lines whose values all show. */
   let all: Set<string> = $state(new Set());
@@ -138,7 +138,7 @@
     <!-- Where it comes from, as one sentence with the file below. -->
     <div class="pl"><OriginLine origin={originOf(view.source, view.cached_ms, view.doc.path)} />
       {#if onrefresh && view.source?.type === "Web" && view.cached_ms !== null}
-        {@const iri = view.source.iri}<button type="button" class="ib sm" disabled={refreshing} aria-label="Refresh {iri}" title="Refresh: Fetch Again from the Web" onclick={() => onrefresh?.(iri)}>{@html icons.refresh}</button>
+        {@const address = view.source.address}<button type="button" class="ib sm" disabled={refreshing} aria-label="Refresh {address}" title="Refresh: Fetch Again from the Web" onclick={() => onrefresh?.(address)}>{@html icons.refresh}</button>
       {/if}
     </div>
   </div>
@@ -170,7 +170,7 @@
   <div class="pop-lines">
     <div class="pl"><OriginLine origin={originOf(view.source, view.info.cached_ms, null, view.info.reason)} />
       {#if onrefresh && view.source.type === "Web" && view.info.cached_ms !== null}
-        {@const iri = view.iri}<button type="button" class="ib sm" disabled={refreshing} aria-label="Refresh {iri}" title="Refresh: Fetch Again from the Web" onclick={() => onrefresh?.(iri)}>{@html icons.refresh}</button>
+        {@const address = view.source.address}<button type="button" class="ib sm" disabled={refreshing} aria-label="Refresh {view.iri}" title="Refresh: Fetch Again from the Web" onclick={() => onrefresh?.(address)}>{@html icons.refresh}</button>
       {/if}
     </div>
     {@render importPaths(view.paths, "Import Path", "Import Paths")}

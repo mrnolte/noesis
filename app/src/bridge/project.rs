@@ -215,17 +215,17 @@ pub async fn merge_external(
     blocking(&windows, &window, move |core| core.merge_external(&docs)).await
 }
 
-/// Fetches the web import `iri` anew into the cache and reloads it („Refresh“).
+/// Fetches the web imports fetched at `address` anew into the cache and reloads them („Refresh“).
 /// Returns the revision after it.
 #[tauri::command]
 #[specta::specta]
 pub async fn refresh_import(
     window: WebviewWindow,
     windows: State<'_, Windows>,
-    iri: String,
+    address: String,
 ) -> Result<RevisionDto, ErrorDto> {
     blocking(&windows, &window, move |core| {
-        core.refresh_import(&iri).map(|report| report.revision)
+        core.refresh_import(&address).map(|report| report.revision)
     })
     .await
 }

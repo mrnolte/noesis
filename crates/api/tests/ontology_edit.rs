@@ -5,11 +5,14 @@ mod common;
 
 use common::{Folder, folder};
 use std::fs;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
 use api::edit::{FieldEditDto, FieldPart, FieldTarget, FieldValueDto, OntologyGroup};
 use api::view::{ImportSource, OntologyView, Row, ValueTypeDto};
 use api::{ApiError, Core, DocId, OpenOptions, ProjectInfo, SaveRequest};
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
+use testkit::http::{Reply, Server};
 
 struct Open {
     core: Core,
@@ -403,43 +406,6 @@ fn import_info_catalog_of_unresolved() {
     );
 }
 
-fn server(body: std::sync::Arc<std::sync::Mutex<String>>) -> String {
-    responding(move || {
-        let body = body
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/turtle\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        )
-    })
-}
-
-fn responding(reply: impl Fn() -> String + Send + 'static) -> String {
-    use std::io::{BufRead, BufReader, Write as _};
-    let listener =
-        std::net::TcpListener::bind("127.0.0.1:0").unwrap_or_else(|e| panic!("binds: {e}"));
-    let port = listener
-        .local_addr()
-        .unwrap_or_else(|e| panic!("address: {e}"))
-        .port();
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let response = reply();
-            std::thread::spawn(move || {
-                let mut reader = BufReader::new(&stream);
-                let mut line = String::new();
-                while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
-                    line.clear();
-                }
-                let mut out = &stream;
-                let _ = out.write_all(response.as_bytes());
-            });
-        }
-    });
-    format!("http://127.0.0.1:{port}/b")
-}
-
 fn web_ontology(label: &str) -> String {
     format!(
         "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n\
@@ -447,20 +413,54 @@ fn web_ontology(label: &str) -> String {
     )
 }
 
+/// What a server answers next; the test changes it while the server runs.
+#[derive(Clone)]
+struct Next<T>(Arc<Mutex<T>>);
+
+impl<T: Clone> Next<T> {
+    fn new(value: T) -> Next<T> {
+        Next(Arc::new(Mutex::new(value)))
+    }
+
+    fn get(&self) -> T {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set(&self, value: T) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = value;
+    }
+}
+
+/// A server answering every request with the ontology labelled `label`.
+fn labelled(label: &Next<&'static str>) -> Server {
+    let label = label.clone();
+    Server::start(move |_| Reply::ok("text/turtle", &web_ontology(label.get())))
+}
+
+/// The title of the first import of `file`.
+fn import_title(project: &Open, file: &str) -> Option<String> {
+    view(project, doc(project, file)).imports[0]
+        .info
+        .title
+        .clone()
+}
+
+/// Refreshes the first import of `file` as its view offers it.
+fn refresh(project: &Open, file: &str) -> Result<api::ReloadReport, ApiError> {
+    match &view(project, doc(project, file)).imports[0].source {
+        ImportSource::Web { address, .. } => project.core.refresh_import(address),
+        other => panic!("no web import: {other:?}"),
+    }
+}
+
 #[test]
 fn offline_refresh_of_a_catalog_import_contacts_neither_server() {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    let calls = Arc::new(AtomicUsize::new(0));
-    let endpoint = || {
-        let count = Arc::clone(&calls);
-        responding(move || {
-            count.fetch_add(1, Ordering::SeqCst);
-            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
-        })
-    };
-    let iri = endpoint();
-    let target = endpoint();
+    let original = Server::start(|_| Reply::status(404));
+    let mapped = Server::start(|_| Reply::status(404));
+    let target = mapped.url("/b");
     let dir = folder();
     let cache = folder();
     resolver::Cache::new(cache.path.join("cache"))
@@ -475,17 +475,29 @@ fn offline_refresh_of_a_catalog_import_contacts_neither_server() {
             std::time::SystemTime::now(),
         )
         .expect("seed cache");
-    let project = open_import(&dir, &iri, Some(&target), Some(cache));
-    let title = || {
-        view(&project, doc(&project, "o.ttl")).imports[0]
-            .info
-            .title
-            .clone()
-    };
-    assert_eq!(title().as_deref(), Some("Cached"));
-    assert!(project.core.refresh_import(&iri).is_err());
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
-    assert_eq!(title().as_deref(), Some("Cached"));
+    let project = open_import(&dir, &original.url("/b"), Some(&target), Some(cache));
+    assert_eq!(import_title(&project, "o.ttl").as_deref(), Some("Cached"));
+    assert!(refresh(&project, "o.ttl").is_err());
+    assert!(original.requests().is_empty() && mapped.requests().is_empty());
+    assert_eq!(import_title(&project, "o.ttl").as_deref(), Some("Cached"));
+}
+
+/// An ontology `file` in `dir` importing `iri`, which the catalog beside it maps to `target`.
+fn write_import(dir: &Utf8Path, file: &str, iri: &str, target: Option<&str>) {
+    if let Some(target) = target {
+        fs::write(
+            dir.join("catalog-v001.xml"),
+            format!(r#"<catalog xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog"><uri name="{iri}" uri="{target}"/></catalog>"#),
+        )
+        .unwrap_or_else(|e| panic!("catalog: {e:?}"));
+    }
+    fs::write(
+        dir.join(file),
+        format!(
+            "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n<http://example.org/{file}> a owl:Ontology ;\n    owl:imports <{iri}> .\n"
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
 }
 
 fn open_import(
@@ -494,23 +506,13 @@ fn open_import(
     target: Option<&str>,
     offline_cache: Option<Folder>,
 ) -> Open {
-    if let Some(target) = target {
-        fs::write(
-            dir.path.join("catalog-v001.xml"),
-            format!(r#"<catalog xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog"><uri name="{iri}" uri="{target}"/></catalog>"#),
-        )
-        .unwrap_or_else(|e| panic!("catalog: {e:?}"));
-    }
-    fs::write(
-        dir.path.join("o.ttl"),
-        format!(
-            "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n<http://example.org/o> a owl:Ontology ;\n    owl:imports <{iri}> .\n"
-        ),
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
-    let core = Core::new().unwrap_or_else(|e| panic!("core: {e}"));
+    write_import(&dir.path, "o.ttl", iri, target);
     let offline = offline_cache.is_some();
-    let cache = offline_cache.unwrap_or_else(folder);
+    open_online(dir, offline_cache.unwrap_or_else(folder), offline)
+}
+
+fn open_online(dir: &Folder, cache: Folder, offline: bool) -> Open {
+    let core = Core::new().unwrap_or_else(|e| panic!("core: {e}"));
     let info = core
         .open_project(
             &dir.path,
@@ -529,175 +531,329 @@ fn open_import(
     }
 }
 
-#[test]
-#[should_panic(expected = "refresh contacted the original IRI")]
-fn refresh_uses_the_catalog_target() {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    let calls = Arc::new(AtomicUsize::new(0));
-    let count = Arc::clone(&calls);
-    let iri = responding(move || {
-        count.fetch_add(1, Ordering::SeqCst);
-        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
-    });
-    let body = Arc::new(std::sync::Mutex::new(web_ontology("One")));
-    let target = server(Arc::clone(&body));
-    let dir = folder();
-    let project = open_import(&dir, &iri, Some(&target), None);
-    let title = || {
-        view(&project, doc(&project, "o.ttl")).imports[0]
-            .info
-            .title
-            .clone()
-    };
-    assert_eq!(title().as_deref(), Some("One"));
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
-    *body.lock().expect("lock") = web_ontology("Two");
-    let result = project.core.refresh_import(&iri);
-    assert_eq!(
-        calls.load(Ordering::SeqCst),
-        0,
-        "refresh contacted the original IRI"
-    );
-    result.expect("refresh");
-    assert_eq!(title().as_deref(), Some("Two"));
+/// A copy of the cache folder `cache`.
+fn copy_of(cache: &Folder) -> Folder {
+    fn copy(from: &Utf8Path, to: &Utf8Path) {
+        fs::create_dir_all(to).unwrap_or_else(|e| panic!("{e}"));
+        for entry in from.read_dir_utf8().unwrap_or_else(|e| panic!("{e}")) {
+            let entry = entry.unwrap_or_else(|e| panic!("{e}"));
+            let to = to.join(entry.file_name());
+            if entry.path().is_dir() {
+                copy(entry.path(), &to);
+            } else {
+                fs::copy(entry.path(), &to).unwrap_or_else(|e| panic!("{e}"));
+            }
+        }
+    }
+    let to = folder();
+    copy(&cache.path, &to.path);
+    to
 }
 
 #[test]
-#[should_panic(expected = "model kept the previous redirect target")]
+fn refresh_uses_the_catalog_target() {
+    let original = Server::start(|_| Reply::status(404));
+    let label = Next::new("One");
+    let mapped = labelled(&label);
+    let dir = folder();
+    let project = open_import(&dir, &original.url("/b"), Some(&mapped.url("/b")), None);
+    assert_eq!(import_title(&project, "o.ttl").as_deref(), Some("One"));
+    assert!(original.requests().is_empty());
+    label.set("Two");
+    let result = refresh(&project, "o.ttl");
+    assert!(
+        original.requests().is_empty(),
+        "refresh contacted the original IRI"
+    );
+    result.expect("refresh");
+    assert_eq!(import_title(&project, "o.ttl").as_deref(), Some("Two"));
+}
+
+#[test]
 fn refresh_follows_a_changed_redirect_in_the_model() {
-    use std::sync::{Arc, Mutex};
-    let first = server(Arc::new(Mutex::new(web_ontology("One"))));
-    let second = server(Arc::new(Mutex::new(web_ontology("Two"))));
-    let target = Arc::new(Mutex::new(first));
-    let location = Arc::clone(&target);
-    let iri = responding(move || {
-        let url = location.lock().expect("lock");
-        format!(
-            "HTTP/1.1 302 Found\r\nLocation: {url}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-        )
-    });
+    let first = labelled(&Next::new("One"));
+    let second = labelled(&Next::new("Two"));
+    let target = Next::new(first.url("/b"));
+    let location = target.clone();
+    let redirecting =
+        Server::start(move |_| Reply::status(302).header("Location", &location.get()));
+    let iri = redirecting.url("/b");
     let dir = folder();
     let project = open_import(&dir, &iri, None, None);
-    let title = || {
-        view(&project, doc(&project, "o.ttl")).imports[0]
-            .info
-            .title
-            .clone()
-    };
-    assert_eq!(title().as_deref(), Some("One"));
-    *target.lock().expect("lock") = second.clone();
-    project.core.refresh_import(&iri).expect("refresh");
+    assert_eq!(import_title(&project, "o.ttl").as_deref(), Some("One"));
+    target.set(second.url("/b"));
+    refresh(&project, "o.ttl").expect("refresh");
     let cache = resolver::Cache::new(project._cache.path.join("cache"));
-    assert_eq!(cache.lookup(&iri).expect("cached").iri, second);
+    assert_eq!(cache.lookup(&iri).expect("cached").iri, second.url("/b"));
     assert_eq!(
-        title().as_deref(),
+        import_title(&project, "o.ttl").as_deref(),
         Some("Two"),
         "model kept the previous redirect target"
     );
+    assert_eq!(
+        project
+            .core
+            .project_info()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .documents
+            .len(),
+        2,
+        "nothing imports the previous target any more"
+    );
+}
+
+/// The problems of imports that resolve only from the web, each with the folder it is reported in, by folder.
+fn web_only(project: &Open) -> Vec<(String, api::Diagnostic)> {
+    let mut found: Vec<(String, api::Diagnostic)> = project
+        .core
+        .check()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .diagnostics
+        .iter()
+        .filter(|d| d.rule == "catalog.no-local-copy")
+        .filter_map(|d| {
+            let folder = d.location()?.file.parent()?.file_name()?.to_owned();
+            Some((folder, d.clone()))
+        })
+        .collect();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
+#[test]
+fn a_local_copy_takes_the_target_of_its_own_catalog() {
+    let server = Server::start(|request| {
+        let title = if request.path == "/one" {
+            "One"
+        } else {
+            "Other"
+        };
+        Reply::ok("text/turtle", &web_ontology(title))
+    });
+    let iri = server.url("/shared");
+    let dir = folder();
+    for sub in ["one", "two"] {
+        let path = dir.path.join(sub);
+        fs::create_dir(&path).unwrap_or_else(|e| panic!("{e}"));
+        write_import(
+            &path,
+            &format!("{sub}.ttl"),
+            &iri,
+            Some(&server.url(&format!("/{sub}"))),
+        );
+    }
+    let project = open_online(&dir, folder(), false);
+    let problems = web_only(&project);
+    let (folder, problem) = &problems[1];
+    assert_eq!(folder, "two");
+    let fix = &problem.fixes[0].key;
+    let preview = project
+        .core
+        .preview_quick_fix(&problem.id, fix, None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    project
+        .core
+        .apply_quick_fix(&problem.id, fix, None, &preview.key)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let source = |file: &str| {
+        view(&project, doc(&project, file)).imports[0]
+            .source
+            .clone()
+    };
+    assert!(matches!(source("one.ttl"), ImportSource::Web { .. }));
+    assert!(
+        matches!(source("two.ttl"), ImportSource::Catalog { .. }),
+        "{:?}",
+        source("two.ttl")
+    );
+    assert_eq!(import_title(&project, "one.ttl").as_deref(), Some("One"));
+    assert_eq!(import_title(&project, "two.ttl").as_deref(), Some("Other"));
+}
+
+/// Two catalogs send one IRI to `/one` and `/two`. `/one` redirects to `/v1`, then to `/v2`, then answers itself; every
+/// resource has the same ETag.
+#[test]
+fn refresh_keeps_imports_of_one_iri_with_two_catalog_targets_apart() {
+    let redirect = Next::new(Some("/v1"));
+    let location = redirect.clone();
+    let server = Server::start(move |request| {
+        let title = match (request.path.as_str(), location.get()) {
+            ("/one", Some(to)) => return Reply::status(302).header("Location", to),
+            ("/one", None) => "Own",
+            ("/v1", _) => "One",
+            ("/v2", _) => "Two",
+            ("/two", _) => "Other",
+            _ => return Reply::status(404),
+        };
+        if request.headers.contains_key("if-none-match") {
+            return Reply::status(304);
+        }
+        Reply::ok("text/turtle", &web_ontology(title)).header("ETag", "\"1\"")
+    });
+    let iri = server.url("/shared");
+    let dir = folder();
+    for sub in ["one", "two"] {
+        let path = dir.path.join(sub);
+        fs::create_dir(&path).unwrap_or_else(|e| panic!("{e}"));
+        write_import(
+            &path,
+            &format!("{sub}.ttl"),
+            &iri,
+            Some(&server.url(&format!("/{sub}"))),
+        );
+    }
+    let project = open_online(&dir, folder(), false);
+    let titles =
+        || ["one.ttl", "two.ttl"].map(|file| import_title(&project, file).unwrap_or_default());
+    let reported = || -> Vec<String> {
+        web_only(&project)
+            .into_iter()
+            .map(|(folder, _)| folder)
+            .collect()
+    };
+    let asked = |from: usize| {
+        server.requests()[from..]
+            .iter()
+            .map(|r| (r.path.clone(), r.headers.get("if-none-match").cloned()))
+            .collect::<Vec<_>>()
+    };
+    let plain = |path: &str| (path.to_owned(), None);
+    let known = |path: &str| (path.to_owned(), Some("\"1\"".to_owned()));
+    assert_eq!(titles(), ["One", "Other"]);
+    assert_eq!(reported(), ["one", "two"]);
+
+    let mut seen = server.requests().len();
+    refresh(&project, "one.ttl").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(asked(seen), [plain("/one"), known("/v1")]);
+    assert_eq!(titles(), ["One", "Other"]);
+
+    for (to, title, requests) in [
+        (Some("/v2"), "Two", vec![plain("/one"), plain("/v2")]),
+        (None, "Own", vec![plain("/one")]),
+        // Back to a resource still in the cache: confirmed there, and the import leads to it again.
+        (Some("/v1"), "One", vec![known("/one"), known("/v1")]),
+        (None, "Own", vec![known("/one")]),
+    ] {
+        redirect.set(to);
+        seen = server.requests().len();
+        refresh(&project, "one.ttl").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(asked(seen), requests, "{title}");
+        assert_eq!(titles(), [title, "Other"]);
+        assert_eq!(reported(), ["one", "two"], "{title}");
+        let info = project
+            .core
+            .project_info()
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(info.documents.len(), 4, "{title}");
+        // What a fresh start finds in the cache is what the model shows.
+        let reopened = open_online(&dir, copy_of(&project._cache), true);
+        assert_eq!(import_title(&reopened, "one.ttl").as_deref(), Some(title));
+    }
+    seen = server.requests().len();
+    refresh(&project, "two.ttl").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(asked(seen), [known("/two")]);
+    assert_eq!(titles(), ["Own", "Other"]);
+}
+
+#[test]
+fn a_late_refresh_does_not_reach_the_next_project() {
+    let (arrived, arrival) = mpsc::channel();
+    let (go, wait) = mpsc::channel::<()>();
+    let (arrived, wait) = (Mutex::new(arrived), Mutex::new(wait));
+    let calls = AtomicUsize::new(0);
+    let server = Server::start(move |_| {
+        if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            return Reply::ok("text/turtle", &web_ontology("One"));
+        }
+        let _ = arrived.lock().expect("lock").send(());
+        let _ = wait.lock().expect("lock").recv();
+        Reply::ok("text/turtle", &web_ontology("Two"))
+    });
+    let first = folder();
+    let iri = server.url("/b");
+    let project = open_import(&first, &iri, None, None);
+    let refreshing = {
+        let core = project.core.clone();
+        let iri = iri.clone();
+        std::thread::spawn(move || core.refresh_import(&iri))
+    };
+    arrival
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the refresh asks the server");
+    let second = folder();
+    write_import(&second.path, "o.ttl", "http://example.org/none", None);
+    project
+        .core
+        .close_project(&api::CloseOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    project
+        .core
+        .open_project(
+            &second.path,
+            &OpenOptions {
+                offline: true,
+                cache: Some(project._cache.path.join("cache")),
+                ..OpenOptions::default()
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    project
+        .core
+        .wait_for_sources()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let before = project.core.snapshots().latest().revision();
+    go.send(()).expect("server waits");
+    let result = refreshing
+        .join()
+        .unwrap_or_else(|_| panic!("refresh panicked"));
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(project.core.snapshots().latest().revision(), before);
 }
 
 #[test]
 fn refresh_import() {
     // „Refresh“ asks the server again although the cache entry is fresh, and the import shows the new content.
-    let body = std::sync::Arc::new(std::sync::Mutex::new(web_ontology("One")));
-    let iri = server(std::sync::Arc::clone(&body));
+    let label = Next::new("One");
+    let server = labelled(&label);
     let dir = folder();
-    let project = open_import(&dir, &iri, None, None);
-    let o = doc(&project, "o.ttl");
-    let title = |project: &Open| {
-        view(project, o)
-            .imports
-            .into_iter()
-            .find(|i| i.iri == iri)
-            .and_then(|i| i.info.title)
-    };
-    assert_eq!(title(&project).as_deref(), Some("One"));
-    *body
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = web_ontology("Two");
-    project
-        .core
-        .refresh_import(&iri)
-        .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(title(&project).as_deref(), Some("Two"));
+    let project = open_import(&dir, &server.url("/b"), None, None);
+    assert_eq!(import_title(&project, "o.ttl").as_deref(), Some("One"));
+    label.set("Two");
+    refresh(&project, "o.ttl").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(import_title(&project, "o.ttl").as_deref(), Some("Two"));
+    assert!(
+        project.core.refresh_import("http://example.org/b").is_err(),
+        "nothing was fetched there"
+    );
 }
 
 #[test]
 fn revalidation_updates_displayed_cache_time() {
-    use std::io::{BufRead, BufReader, Write as _};
     use std::time::{Duration, SystemTime};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap_or_else(|e| panic!("{e}"));
-    let iri = format!(
-        "http://{}/b",
-        listener.local_addr().unwrap_or_else(|e| panic!("{e}"))
-    );
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let mut reader = BufReader::new(&stream);
-            let mut line = String::new();
-            let mut conditional = false;
-            while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
-                conditional |= line.to_ascii_lowercase().starts_with("if-none-match:");
-                line.clear();
-            }
-            let mut out = &stream;
-            if conditional {
-                let _ = write!(
-                    out,
-                    "HTTP/1.1 304 Not Modified\r\nConnection: close\r\n\r\n"
-                );
-            } else {
-                let body = web_ontology("One");
-                let _ = write!(
-                    out,
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/turtle\r\nETag: \"one\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-            }
+    let server = Server::start(|request| {
+        if request.headers.contains_key("if-none-match") {
+            Reply::status(304)
+        } else {
+            Reply::ok("text/turtle", &web_ontology("One")).header("ETag", "\"one\"")
         }
     });
+    let iri = server.url("/b");
     let dir = folder();
-    let cache = folder();
-    fs::write(dir.path.join("o.ttl"), format!("@prefix owl: <http://www.w3.org/2002/07/owl#> .\n<http://example.org/o> a owl:Ontology ; owl:imports <{iri}> .\n")).unwrap_or_else(|e| panic!("{e}"));
-    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
-    let cache_path = cache.path.join("cache");
-    let info = core
-        .open_project(
-            &dir.path,
-            &OpenOptions {
-                offline: false,
-                cache: Some(cache_path.clone()),
-                ..OpenOptions::default()
-            },
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
-    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
-    let project = Open {
-        core,
-        info,
-        _cache: cache,
-    };
-    let cache = resolver::Cache::new(cache_path);
+    let project = open_import(&dir, &iri, None, None);
+    let cache = resolver::Cache::new(project._cache.path.join("cache"));
     let entry = cache
         .lookup(&iri)
         .unwrap_or_else(|| panic!("cache missing"));
     cache
         .touch(&entry, SystemTime::now() - Duration::from_secs(3600))
         .unwrap_or_else(|e| panic!("{e}"));
-    let doc = doc(&project, "o.ttl");
     let cached = || {
-        view(&project, doc)
-            .imports
-            .into_iter()
-            .find(|i| i.iri == iri)
-            .and_then(|i| i.info.cached_ms)
+        view(&project, doc(&project, "o.ttl")).imports[0]
+            .info
+            .cached_ms
             .unwrap_or_default()
     };
     let before = cached();
-    project
-        .core
-        .refresh_import(&iri)
-        .unwrap_or_else(|e| panic!("{e}"));
+    refresh(&project, "o.ttl").unwrap_or_else(|e| panic!("{e}"));
     assert!(cached() > before + 3_000_000);
 }

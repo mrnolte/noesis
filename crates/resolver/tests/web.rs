@@ -4,7 +4,8 @@ mod common;
 
 #[test]
 fn web_probe_accepts_html_and_rdf_and_skips_offline_misses() {
-    use common::{Folder, Reply, Server};
+    use common::Folder;
+    use testkit::http::{Reply, Server};
     let server = Server::start(|request| {
         let (status, content_type, body) = match request.path.as_str() {
             "/html" => (200, "text/html", "<html>Ontology</html>"),
@@ -46,8 +47,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use common::{Folder, Reply, Server};
+use common::Folder;
 use resolver::{Attempt, Cache, Obtained, Web, WebOptions};
+use testkit::http::{Reply, Server};
 
 const TTL: &str =
     "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n<http://e/o> a owl:Ontology .\n";
@@ -297,7 +299,6 @@ fn probe_accepts_media_types_in_any_case() {
 }
 
 #[test]
-#[should_panic(expected = "revalidated the old target after the redirect ended")]
 fn validators_belong_to_the_final_resource() {
     let calls = AtomicUsize::new(0);
     let server = Server::start(move |request| match request.path.as_str() {
@@ -327,5 +328,79 @@ fn validators_belong_to_the_final_resource() {
     assert_eq!(
         std::fs::read_to_string(entry.content).expect("body"),
         TTL.replace("/o>", "/new>")
+    );
+}
+
+#[test]
+fn redirects_are_followed_wherever_they_lead_on_the_web() {
+    let other = Server::start(|_| Reply::ok("text/turtle", TTL));
+    let absolute = other.url("/absolute");
+    let scheme_relative = other.url("/relative").replacen("http:", "", 1);
+    let server = Server::start(move |request| {
+        let to = match request.path.as_str() {
+            "/folder/sibling" => "found?a=1",
+            "/folder/fragment" => "/found#part",
+            "/folder/absolute" => &absolute,
+            "/folder/scheme-relative" => &scheme_relative,
+            _ => return Reply::ok("text/turtle", TTL),
+        };
+        Reply::status(307).header("Location", to)
+    });
+    let folder = Folder::new();
+    let web = web(&folder, quick());
+    for (from, to) in [
+        ("/folder/sibling", server.url("/folder/found?a=1")),
+        ("/folder/fragment", server.url("/found")),
+        ("/folder/absolute", other.url("/absolute")),
+        ("/folder/scheme-relative", other.url("/relative")),
+    ] {
+        let (entry, _) = web.get(&server.url(from)).expect(from);
+        assert_eq!(entry.iri, to);
+    }
+}
+
+#[test]
+fn redirects_and_answers_that_lead_nowhere_end_with_an_error() {
+    let server = Server::start(|request| match request.path.as_str() {
+        "/loop" => Reply::status(302).header("Location", "/loop"),
+        "/mail" => Reply::status(302).header("Location", "mailto:a@example.org"),
+        "/nowhere" => Reply::status(302),
+        _ => Reply::status(304),
+    });
+    let folder = Folder::new();
+    let web = web(&folder, quick());
+    let failed = |path: &str| web.get(&server.url(path)).map(|_| ()).expect_err(path);
+    assert_eq!(
+        failed("/loop"),
+        Attempt::Network {
+            message: "too many redirects".to_owned()
+        }
+    );
+    assert_eq!(server.requests().len(), 11, "ten redirects are followed");
+    assert!(matches!(failed("/mail"), Attempt::Network { message } if message.contains("mailto:")));
+    assert_eq!(failed("/nowhere"), Attempt::Http { status: 302 });
+    assert_eq!(failed("/unasked"), Attempt::Http { status: 304 });
+}
+
+#[test]
+fn the_timeout_covers_all_redirects_together() {
+    let server = Server::start(|request| {
+        let step: u32 = request.path.trim_start_matches('/').parse().unwrap_or(0);
+        Reply {
+            delay: Duration::from_millis(250),
+            ..Reply::status(302).header("Location", &format!("/{}", step + 1))
+        }
+    });
+    let folder = Folder::new();
+    let options = WebOptions {
+        timeout: Duration::from_millis(700),
+        ..WebOptions::default()
+    };
+    let result = web(&folder, options).get(&server.url("/0"));
+    assert!(matches!(result, Err(Attempt::Network { .. })), "{result:?}");
+    assert!(
+        server.requests().len() <= 4,
+        "{:?}",
+        server.requests().len()
     );
 }

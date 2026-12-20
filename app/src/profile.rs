@@ -63,7 +63,7 @@ impl Dirs {
                 data: Some(profile.join("data")),
                 log: Some(profile.join("log")),
                 webview: Some(profile.join("webview")),
-                settings: Some(profile.join("settings.toml")),
+                settings: Some(profile.join(api::USER_SETTINGS)),
             },
             None => {
                 let (data, log, settings) = system();

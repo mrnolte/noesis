@@ -6,7 +6,7 @@
 //! file whose bytes are as before is not read again; a deleted file and a new one with its bytes are a
 //! move. A file loaded before that fails to read again keeps its document and is reported.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::sync::Arc;
 
@@ -14,12 +14,13 @@ use camino::{Utf8Path, Utf8PathBuf};
 use model::{ContentHash, Editable, ParsedOntology};
 use tasks::TaskGroup;
 
+use crate::cache::CacheEntry;
 use crate::catalogs::CatalogFile;
-use crate::path::{absolute, is_catalog, project_files};
-use crate::problem::Problem;
+use crate::path::{CATALOG_FILE, absolute, project_files};
+use crate::problem::{Problem, WebSource};
 use crate::project::{
     Before, Import, LoadedDocument, Loader, OpenError, Origin, ProjectOptions, Resolution, State,
-    editable, loaded_document, setup, sort_documents, sort_problems,
+    cache_folder, editable, loaded_document, setup, sort_documents, sort_problems,
 };
 
 /// A document loaded before.
@@ -46,7 +47,10 @@ pub struct Previous {
     pub known: Vec<Known>,
     /// How the imports resolved; web imports are not fetched again.
     pub imports: Vec<Import>,
-    /// The catalogs read.
+    /// What was fetched anew since, by the address fetched ([`Resolution::Web::fetch`]): imports fetching it take
+    /// this result, wherever its redirects led before.
+    pub refreshed: BTreeMap<String, (CacheEntry, WebSource)>,
+    /// The catalogs read; those outside the project are read again only where something still leads to them.
     pub catalogs: Vec<Utf8PathBuf>,
     /// The project files that failed to load: they are tried again.
     pub failed: Vec<Utf8PathBuf>,
@@ -104,6 +108,7 @@ pub fn reload(
     let root = previous.root;
     let changed: BTreeSet<Utf8PathBuf> = changed
         .iter()
+        .chain(previous.refreshed.values().map(|(entry, _)| &entry.content))
         .map(|path| absolute(path).unwrap_or_else(|_| path.clone()))
         .collect();
     let (reread, keep) = (previous.reread, previous.keep);
@@ -111,10 +116,34 @@ pub fn reload(
         !keep.contains(path)
             && (reread.contains(path) || changed.iter().any(|c| path.starts_with(c)))
     };
+    // What lies under the changed paths; a single file is the project whatever else changed.
+    let mut candidates: BTreeSet<Utf8PathBuf> = BTreeSet::new();
     let mut catalog_files: BTreeSet<Utf8PathBuf> = previous.catalogs.into_iter().collect();
-    catalog_files.extend(changed.iter().filter(|path| is_catalog(path)).cloned());
-    let (web, mut loader) = setup(options, root.clone(), &catalog_files)?;
-    loader.single_file = previous.single_file.is_some();
+    let cache = cache_folder(options)?;
+    if let Some(file) = &previous.single_file {
+        let file = absolute(file).unwrap_or_else(|_| file.clone());
+        if file.is_file() {
+            candidates.insert(file);
+        }
+        catalog_files.insert(root.join(CATALOG_FILE));
+    }
+    for path in changed.iter().filter(|_| previous.single_file.is_none()) {
+        if path.is_dir() && path.starts_with(&root) {
+            if let Ok((ontologies, catalogs)) = project_files(path, &cache) {
+                candidates.extend(ontologies);
+                catalog_files.extend(catalogs);
+            }
+        } else if path.is_file() {
+            candidates.insert(path.clone());
+            catalog_files.insert(path.clone());
+        }
+    }
+    let (web, mut loader) = setup(
+        options,
+        root,
+        previous.single_file.is_some(),
+        &catalog_files,
+    )?;
 
     // The documents loaded before: those under a changed path are read again, unless they are gone.
     let mut gone: Vec<Known> = Vec::new();
@@ -151,23 +180,6 @@ pub fn reload(
     }
 
     // New project files: under a changed path, or failed before.
-    let mut candidates: BTreeSet<Utf8PathBuf> = BTreeSet::new();
-    if let Some(file) = &previous.single_file {
-        let file = absolute(file).unwrap_or_else(|_| file.clone());
-        if file.is_file() {
-            candidates.insert(file);
-        }
-    } else {
-        for path in &changed {
-            if path.is_dir() && path.starts_with(&root) {
-                if let Ok((ontologies, _)) = project_files(path) {
-                    candidates.extend(ontologies);
-                }
-            } else if path.is_file() {
-                candidates.insert(path.clone());
-            }
-        }
-    }
     candidates.extend(previous.failed.into_iter().filter(|path| path.is_file()));
     candidates.retain(|path| !loader.by_path.contains_key(path) && loader.admits(path));
 
@@ -216,24 +228,38 @@ pub fn reload(
         }
     }
 
+    for (fetch, (entry, source)) in previous.refreshed {
+        let (unit, new) = loader.unit(entry.content, Origin::Web(source.clone()));
+        if new {
+            pending.push(unit);
+        } else {
+            loader.units[unit].origin = Origin::Web(source);
+        }
+        loader.fetched.insert(fetch, Ok(unit));
+    }
     // Web imports resolved before are not fetched again: under the address fetched, and under the address a redirect
     // ended at, which an import added now may name.
     let Loader {
         fetched, by_path, ..
     } = &mut loader;
-    for import in &previous.imports {
-        if let Resolution::Web { file, fetch, .. } = &import.resolution
-            && let Some(&unit) = by_path.get(file)
-        {
-            fetched.insert(fetch.clone(), Ok(unit));
-        }
+    let before = || {
+        previous
+            .imports
+            .iter()
+            .filter_map(|import| match &import.resolution {
+                Resolution::Web {
+                    file,
+                    fetch,
+                    source,
+                } => Some((*by_path.get(file)?, fetch, source)),
+                _ => None,
+            })
+    };
+    for (unit, fetch, _) in before() {
+        fetched.entry(fetch.clone()).or_insert(Ok(unit));
     }
-    for import in &previous.imports {
-        if let Resolution::Web { fetch, source, .. } = &import.resolution
-            && let Some(Ok(unit)) = fetched.get(fetch).cloned()
-        {
-            fetched.entry(source.iri.clone()).or_insert(Ok(unit));
-        }
+    for (unit, _, source) in before() {
+        fetched.entry(source.iri.clone()).or_insert(Ok(unit));
     }
 
     loader.close(pending, resolve, &web, group)?;

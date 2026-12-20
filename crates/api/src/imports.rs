@@ -46,8 +46,12 @@ impl Resolutions {
 
     /// How the import of `iri` in the file `from` resolved; `None` for one added since loading.
     pub(crate) fn of(&self, from: &Utf8Path, iri: &str) -> Option<&Resolution> {
-        let index = *self.by_edge.get(from)?.get(iri)?;
-        self.all.get(index).map(|import| &import.resolution)
+        self.import(from, iri).map(|import| &import.resolution)
+    }
+
+    /// The import of `iri` in the file `from`; `None` for one added since loading.
+    pub(crate) fn import(&self, from: &Utf8Path, iri: &str) -> Option<&Import> {
+        self.all.get(*self.by_edge.get(from)?.get(iri)?)
     }
 
     /// The first import that resolved to the file `file`.
@@ -67,14 +71,11 @@ impl Resolutions {
         )
     }
 
-    /// The file in the cache of the first import from the web of `iri`, named as imported or as fetched.
-    pub(crate) fn web_file_of(&self, iri: &str) -> Option<&Utf8Path> {
-        self.all.iter().find_map(|i| match &i.resolution {
-            Resolution::Web { file, source, .. } if i.iri == iri || source.iri == iri => {
-                Some(file.as_path())
-            }
-            _ => None,
-        })
+    /// Whether an import was fetched from the web at `address`.
+    pub(crate) fn fetches(&self, address: &str) -> bool {
+        self.all
+            .iter()
+            .any(|i| matches!(&i.resolution, Resolution::Web { fetch, .. } if fetch == address))
     }
 
     /// Whether these are the resolutions of exactly the imports of `snapshot`: none was added or removed since.

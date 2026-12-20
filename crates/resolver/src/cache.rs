@@ -92,7 +92,12 @@ impl Cache {
         let target = fs::read_to_string(alias)
             .ok()
             .map(|text| text.trim().to_owned());
-        let iri = target.as_deref().unwrap_or(iri);
+        self.entry(target.as_deref().unwrap_or(iri))
+    }
+
+    /// The entry of the resource `iri` itself, like [`lookup`](Cache::lookup) but without following an alias: the one
+    /// whose ETag and date a request for `iri` may name.
+    pub fn entry(&self, iri: &str) -> Option<CacheEntry> {
         let folder = self.dir.join(key(iri));
         let meta = fs::read_to_string(folder.join(META)).ok()?;
         let entry = parse_meta(&meta, &folder)?;
@@ -127,16 +132,35 @@ impl Cache {
                 let _ = fs::remove_file(old.path());
             }
         }
-        let alias = self.dir.join(format!("{}.alias", key(response.requested)));
-        if response.requested != response.iri {
-            write(&alias, response.iri.as_bytes())?;
+        self.lead(response.requested, response.iri)?;
+        Ok(entry)
+    }
+
+    /// Records that the request for `requested` ended at `entry`, which the server confirmed at `now` (HTTP 304), and
+    /// returns the updated entry ([`touch`](Cache::touch)).
+    pub fn confirm(
+        &self,
+        requested: &str,
+        entry: &CacheEntry,
+        now: SystemTime,
+    ) -> io::Result<CacheEntry> {
+        let entry = self.touch(entry, now)?;
+        self.lead(requested, &entry.iri)?;
+        Ok(entry)
+    }
+
+    /// Makes `requested` lead to the entry of `iri`: through an alias, or through none if they are the same.
+    fn lead(&self, requested: &str, iri: &str) -> io::Result<()> {
+        let alias = self.dir.join(format!("{}.alias", key(requested)));
+        if requested != iri {
+            write(&alias, iri.as_bytes())?;
         } else if alias.exists()
             && let Err(err) = fs::remove_file(&alias)
         {
-            // The entry is stored; a lookup through the stale alias finds the old target until the next store.
+            // The entry is there; a lookup through the stale alias finds the old target until the next request.
             tracing::warn!(%alias, %err, "cannot remove a cache alias");
         }
-        Ok(entry)
+        Ok(())
     }
 
     /// Records that `entry` was confirmed at `now` (HTTP 304) and returns the updated entry: the entry the cache

@@ -87,6 +87,9 @@ pub struct Import {
     pub iri: String,
     /// How it resolved.
     pub resolution: Resolution,
+    /// The catalog asked first for it, if a catalog entry sends it to the web, also if nothing came from there: only a
+    /// mapping in this catalog takes the import elsewhere for sure.
+    pub sent_by: Option<Utf8PathBuf>,
 }
 
 /// How an import resolved.
@@ -159,29 +162,38 @@ pub enum OpenError {
     Cancelled,
 }
 
-/// The web access and the loader of the project at `root` with the catalogs `catalog_files` that are files (one
-/// deleted meanwhile is left out): the one setup of opening and reloading.
+/// The web access and the loader of the project at `root`, a single file or a folder, with those of `catalog_files`
+/// that are catalogs of the project ([`Loader::starts_at`]) and still files: the one setup of opening and reloading.
 pub(crate) fn setup(
     options: &ProjectOptions,
     root: Utf8PathBuf,
+    single_file: bool,
     catalog_files: impl IntoIterator<Item = impl AsRef<Utf8Path>>,
 ) -> Result<(Web, Loader), OpenError> {
+    let cache = cache_folder(options)?;
+    let web = Web::new(Cache::new(cache.clone()), &options.web);
+    let mut loader = Loader::new(root, cache);
+    loader.single_file = single_file;
+    loader.excluded = options.excluded.clone();
+    for catalog in catalog_files {
+        let catalog = catalog.as_ref();
+        if loader.starts_at(catalog) && catalog.is_file() {
+            loader.catalogs.load(catalog);
+        }
+    }
+    Ok((web, loader))
+}
+
+/// The cache folder of `options`, absolute. What lies in it is never a file of the project, also where the folder is
+/// below the project folder: its files are web documents. Compared by its lexical path like every path key here
+/// ([`absolute`]): a link or another letter case naming the same folder is not recognised.
+pub(crate) fn cache_folder(options: &ProjectOptions) -> Result<Utf8PathBuf, OpenError> {
     let cache = options
         .cache
         .clone()
         .or_else(Cache::default_dir)
         .ok_or(OpenError::NoCacheFolder)?;
-    let web = Web::new(Cache::new(cache), &options.web);
-    let mut catalogs = Catalogs::default();
-    for catalog in catalog_files {
-        let catalog = catalog.as_ref();
-        if catalog.is_file() {
-            catalogs.load(catalog);
-        }
-    }
-    let mut loader = Loader::new(root, catalogs);
-    loader.excluded = options.excluded.clone();
-    Ok((web, loader))
+    Ok(absolute(&cache).unwrap_or(cache))
 }
 
 /// Opens the project in folder `target`, or the single file `target` (its folder is the root then), with the file
@@ -200,23 +212,18 @@ pub fn open(
     let target = absolute(target).map_err(io_error)?;
     let meta = fs::metadata(&target).map_err(io_error)?;
     let (root, files, catalog_files) = if meta.is_dir() {
-        let (files, catalogs) = project_files(&target).map_err(io_error)?;
+        let (files, catalogs) =
+            project_files(&target, &cache_folder(options)?).map_err(io_error)?;
         (target, files, catalogs)
     } else {
         let root = target
             .parent()
             .map(Utf8Path::to_owned)
             .unwrap_or_else(|| target.clone());
-        let catalog = root.join(CATALOG_FILE);
-        let catalogs = if catalog.is_file() {
-            vec![catalog]
-        } else {
-            Vec::new()
-        };
+        let catalogs = vec![root.join(CATALOG_FILE)];
         (root, vec![target], catalogs)
     };
-    let (web, mut loader) = setup(options, root, &catalog_files)?;
-    loader.single_file = !meta.is_dir();
+    let (web, mut loader) = setup(options, root, !meta.is_dir(), &catalog_files)?;
     let files: Vec<Utf8PathBuf> = files
         .into_iter()
         .filter(|file| loader.admits(file))
@@ -297,7 +304,10 @@ enum Target {
     Web {
         fetch: String,
         attempts: Vec<Attempt>,
+        /// The catalog nearest to the importing document.
         catalog: Option<Utf8PathBuf>,
+        /// The catalog entry that sends the import there.
+        entry: Option<(Utf8PathBuf, usize)>,
     },
     Unresolved(Vec<Attempt>),
 }
@@ -326,11 +336,14 @@ pub(crate) struct Loader {
     /// map from an import to what it loaded.
     pub(crate) fetched: HashMap<String, Result<usize, Attempt>>,
     pub(crate) catalogs: Catalogs,
+    /// The cache folder ([`cache_folder`]).
+    pub(crate) cache: Utf8PathBuf,
 }
 
 impl Loader {
-    pub(crate) fn new(root: Utf8PathBuf, catalogs: Catalogs) -> Loader {
+    fn new(root: Utf8PathBuf, cache: Utf8PathBuf) -> Loader {
         Loader {
+            cache,
             excluded: BTreeSet::new(),
             single_file: false,
             root,
@@ -338,7 +351,7 @@ impl Loader {
             by_path: HashMap::new(),
             edges: Vec::new(),
             fetched: HashMap::new(),
-            catalogs,
+            catalogs: Catalogs::default(),
         }
     }
 
@@ -382,9 +395,12 @@ impl Loader {
                 let result = result
                     .unwrap_or_else(|message| Err(Attempt::Network { message }))
                     .map(|(entry, source)| {
-                        let (unit, new) = self.unit(entry.content, Origin::Web(source));
+                        let (unit, new) = self.unit(entry.content, Origin::Web(source.clone()));
                         if new {
                             next.push(unit);
+                        } else if !matches!(self.units[unit].origin, Origin::Web(_)) {
+                            // A catalog reached the cache file first: it is still the web's copy.
+                            self.units[unit].origin = Origin::Web(source);
                         }
                         unit
                     });
@@ -547,6 +563,7 @@ impl Loader {
                     fetch: candidate.target,
                     attempts,
                     catalog: chain.first().cloned(),
+                    entry: Some((candidate.catalog, candidate.line)),
                 };
             }
         }
@@ -574,6 +591,7 @@ impl Loader {
                 fetch: iri.to_owned(),
                 attempts,
                 catalog: chain.first().cloned(),
+                entry: None,
             };
         }
         attempts.push(Attempt::NotHttp);
@@ -581,15 +599,31 @@ impl Loader {
     }
 
     /// Whether `path` is a file the project loads by itself: not excluded, and in a folder project an ontology file
-    /// below the root, not in a skipped folder. Opening and reloading ask only this.
+    /// below the root, not in a skipped folder or the cache. Opening and reloading ask only this.
     pub(crate) fn admits(&self, path: &Utf8Path) -> bool {
         !self.excluded.contains(path)
-            && (self.single_file || (is_project_path(&self.root, path) && !is_catalog(path)))
+            && (self.single_file
+                || (is_project_path(&self.root, path)
+                    && !is_catalog(path)
+                    && !path.starts_with(&self.cache)))
     }
 
-    /// Where the file `path` comes from, by its place: below the root and not excluded is the project.
+    /// Whether `path` is a catalog of the project itself, where reading catalogs starts; the others are reached from
+    /// these or from documents outside the project. Opening finds the same ones by listing the folder.
+    pub(crate) fn starts_at(&self, path: &Utf8Path) -> bool {
+        if self.single_file {
+            return path == self.root.join(CATALOG_FILE);
+        }
+        is_catalog(path) && is_project_path(&self.root, path) && !path.starts_with(&self.cache)
+    }
+
+    /// Where the file `path` comes from, by its place: below the root, not excluded and not in the cache is the
+    /// project.
     pub(crate) fn origin_of(&self, path: &Utf8Path) -> Origin {
-        if path.starts_with(&self.root) && !self.excluded.contains(path) {
+        if path.starts_with(&self.root)
+            && !self.excluded.contains(path)
+            && !path.starts_with(&self.cache)
+        {
             Origin::Project
         } else {
             Origin::External
@@ -746,6 +780,30 @@ impl Loader {
     /// failed to read.
     pub(crate) fn report(&self, reached: &BTreeSet<usize>) -> (Vec<Import>, Vec<Problem>) {
         let mut problems = self.catalogs.check(&self.root);
+        // An entry an import resolved through is used, though catalogs asked before it from the project root on map the
+        // same: the importing document asks a nearer catalog first.
+        let used: BTreeSet<(&Utf8Path, usize)> = self
+            .edges
+            .iter()
+            .filter(|edge| reached.contains(&edge.from))
+            .filter_map(|edge| match &edge.target {
+                Target::Unit {
+                    via: Via::Catalog { catalog, line },
+                    ..
+                } => Some((catalog.as_path(), *line)),
+                Target::Web {
+                    entry: Some((catalog, line)),
+                    ..
+                } => Some((catalog.as_path(), *line)),
+                _ => None,
+            })
+            .collect();
+        problems.retain(|problem| {
+            !matches!(problem.kind, ProblemKind::CatalogShadowed { .. })
+                || problem
+                    .line
+                    .is_none_or(|line| !used.contains(&(problem.file.as_path(), line)))
+        });
         // Validate even unused mappings when their target is loaded: conflicts are project
         // problems, independent of which imports happened to consult the entry.
         for file in self.catalogs.files() {
@@ -781,7 +839,10 @@ impl Loader {
             }
         }
         let mut imports = Vec::new();
-        let mut web: BTreeMap<String, (Utf8PathBuf, Vec<Utf8PathBuf>, WebSource)> = BTreeMap::new();
+        // The importers of each web import, by IRI, the file it is reported at and the unit it led to: catalogs may
+        // send one IRI to several addresses.
+        let mut web: BTreeMap<(String, Utf8PathBuf, usize), (Vec<Utf8PathBuf>, WebSource)> =
+            BTreeMap::new();
         for edge in self.edges.iter().filter(|e| reached.contains(&e.from)) {
             let from = &self.units[edge.from].path;
             let resolution = match &edge.target {
@@ -801,21 +862,19 @@ impl Loader {
                     fetch,
                     attempts,
                     catalog,
+                    ..
                 } => match self.fetched.get(fetch) {
                     Some(Ok(unit)) => {
                         let u = &self.units[*unit];
                         let Origin::Web(source) = &u.origin else {
                             continue;
                         };
-                        let entry = web.entry(edge.iri.clone()).or_insert_with(|| {
-                            (
-                                catalog.clone().unwrap_or_else(|| from.clone()),
-                                Vec::new(),
-                                source.clone(),
-                            )
-                        });
-                        if !entry.1.contains(from) {
-                            entry.1.push(from.clone());
+                        let place = catalog.clone().unwrap_or_else(|| from.clone());
+                        let (importers, _) = web
+                            .entry((edge.iri.clone(), place, *unit))
+                            .or_insert_with(|| (Vec::new(), source.clone()));
+                        if !importers.contains(from) {
+                            importers.push(from.clone());
                         }
                         Resolution::Web {
                             file: u.path.clone(),
@@ -852,9 +911,17 @@ impl Loader {
                 from: from.clone(),
                 iri: edge.iri.clone(),
                 resolution,
+                sent_by: match &edge.target {
+                    Target::Web {
+                        catalog,
+                        entry: Some(_),
+                        ..
+                    } => catalog.clone(),
+                    _ => None,
+                },
             });
         }
-        for (iri, (file, importers, source)) in web {
+        for ((iri, file, _), (importers, source)) in web {
             problems.push(Problem {
                 kind: ProblemKind::NoLocalCopy {
                     iri,
@@ -942,7 +1009,7 @@ pub(crate) fn editable(path: &Utf8Path, origin: &Origin) -> Editable {
     editable
 }
 
-fn is_http(iri: &str) -> bool {
+pub(crate) fn is_http(iri: &str) -> bool {
     iri.starts_with("http://") || iri.starts_with("https://")
 }
 

@@ -61,19 +61,19 @@
     return null;
   }
 
-  /** Web imports being fetched anew: their button turns until the reload is done. */
+  /** The addresses of web imports being fetched anew: their button turns until the reload is done. */
   let refreshing: string[] = $state([]);
-  async function refresh(iri: string) {
-    if (refreshing.includes(iri)) return;
-    refreshing = [...refreshing, iri];
+  async function refresh(address: string) {
+    if (refreshing.includes(address)) return;
+    refreshing = [...refreshing, address];
     try {
-      await call(commands.refreshImport(iri));
+      await call(commands.refreshImport(address));
       // The file in the cache is new even when its content is not: the view reads when it was written.
       ctx.reload();
     } catch (err) {
       ctx.ws.report(err);
     } finally {
-      refreshing = refreshing.filter((i) => i !== iri);
+      refreshing = refreshing.filter((i) => i !== address);
     }
   }
 
@@ -110,7 +110,7 @@ Cached ${ago(info.cached_ms)}` : file;
     } else if (entry?.type === "import") {
       if (what === "edit" && entry.imp.row.fields.length > 0) editingPart = "value";
       if (what === "delete" && editable) removeImport(entry.imp);
-      if (what === "refresh") void refresh(entry.imp.iri);
+      if (what === "refresh" && entry.imp.source.type === "Web") void refresh(entry.imp.source.address);
     } else if (entry?.type === "prefix" && editable && !entry.prefix.built_in) {
       if (what === "edit") editingPart = "value";
       if (what === "name") editingPart = "name";
@@ -142,15 +142,16 @@ Cached ${ago(info.cached_ms)}` : file;
     {:else if info.cached_ms !== null}
       <span class="cached">Cached {ago(info.cached_ms)}</span>
       {#if src.type === "Web"}
+        {@const address = src.address}
         <button
           type="button"
           class="ib sm refresh"
-          class:turning={refreshing.includes(iri)}
+          class:turning={refreshing.includes(address)}
           class:still={motion() === 0}
-          disabled={refreshing.includes(iri)}
+          disabled={refreshing.includes(address)}
           title="Refresh: Fetch Again from the Web"
           aria-label="Refresh {iri}"
-          onclick={() => void refresh(iri)}>{@html icons.refresh}</button
+          onclick={() => void refresh(address)}>{@html icons.refresh}</button
         >
       {/if}
     {:else if info.path !== null}
@@ -248,11 +249,11 @@ Cached ${ago(info.cached_ms)}` : file;
     <!-- Where the ontology comes from, apart from what Noesis derives: beside
          the IRIs if there is room, else beneath them. The file is this tab's own: no Ctrl+click. -->
     <div class="obox" role="group" aria-label="Source"><OriginLine origin={entry.origin} fileLink={false} />
-      {#if entry.refreshIri}
-        {@const iri = entry.refreshIri}
-        <button type="button" class="ib sm refresh" class:turning={refreshing.includes(iri)} class:still={motion() === 0}
-          disabled={refreshing.includes(iri)} title="Refresh: Fetch Again from the Web" aria-label="Refresh {iri}"
-          onclick={() => void refresh(iri)}>{@html icons.refresh}</button>
+      {#if entry.refreshAddress}
+        {@const address = entry.refreshAddress}
+        <button type="button" class="ib sm refresh" class:turning={refreshing.includes(address)} class:still={motion() === 0}
+          disabled={refreshing.includes(address)} title="Refresh: Fetch Again from the Web" aria-label="Refresh {address}"
+          onclick={() => void refresh(address)}>{@html icons.refresh}</button>
       {/if}
     </div>
     </div>

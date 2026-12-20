@@ -285,6 +285,8 @@ pub struct ExternalEntry {
     pub via: Option<String>,
     /// When a web import was fetched, in milliseconds since the Unix epoch.
     pub fetched: Option<u64>,
+    /// For a web import the address fetched, which [`Core::refresh_import`](crate::Core::refresh_import) takes.
+    pub address: Option<String>,
 }
 
 /// The loaded files outside the project folder.
@@ -325,6 +327,10 @@ pub(crate) fn external(state: &ProjectState, snapshot: &Snapshot) -> ExternalFil
                 via: None,
                 fetched: crate::view::cached_at(import.map(|i| &i.resolution))
                     .or_else(|| Some(millis(fetched))),
+                address: import.and_then(|i| match &i.resolution {
+                    resolver::Resolution::Web { fetch, .. } => Some(fetch.clone()),
+                    _ => None,
+                }),
             }),
             _ => files.push(ExternalEntry {
                 name: info.path.file_name().unwrap_or_default().to_owned(),
@@ -338,6 +344,7 @@ pub(crate) fn external(state: &ProjectState, snapshot: &Snapshot) -> ExternalFil
                     _ => None,
                 }),
                 fetched: None,
+                address: None,
             }),
         }
     }

@@ -11,6 +11,7 @@ const _: &str = env!("NOESIS_CHECKOUT");
 pub mod bench;
 pub mod compare;
 pub mod data_view_bench;
+pub mod http;
 pub mod large_project;
 pub mod stages;
 

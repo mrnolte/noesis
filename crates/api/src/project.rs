@@ -262,7 +262,8 @@ pub(crate) struct WebAccess {
 }
 
 /// The web access of opening with `options` under `settings`: what `options` sets overrides the settings; without a
-/// folder in either, the user's cache folder.
+/// folder in either, the user's cache folder. The folder is absolute, so that opening, probes and refreshes use the
+/// same one whatever the current folder is later.
 pub(crate) fn web_options(options: &OpenOptions, settings: &settings::Settings) -> WebAccess {
     use settings::options::{CACHE_FOLDER, CACHE_MAX_AGE_DAYS, CACHE_OFFLINE, CACHE_TIMEOUT};
     const DAY: u64 = 24 * 60 * 60;
@@ -283,7 +284,8 @@ pub(crate) fn web_options(options: &OpenOptions, settings: &settings::Settings) 
                     .as_deref()
                     .and_then(crate::settings_checks::cache_folder)
             })
-            .or_else(resolver::Cache::default_dir),
+            .or_else(resolver::Cache::default_dir)
+            .map(|folder| resolver::absolute(&folder).unwrap_or(folder)),
     }
 }
 
@@ -746,6 +748,20 @@ mod tests {
         let web = web_options(&options, &set);
         assert!(web.web.offline);
         assert_eq!(web.web.timeout, Duration::from_secs(3));
-        assert_eq!(web.cache, Some(Utf8PathBuf::from("/flag")));
+        assert_eq!(web.cache, resolver::absolute(Utf8Path::new("/flag")).ok());
+    }
+
+    #[test]
+    fn a_relative_cache_flag_names_one_folder_for_good() {
+        let options = OpenOptions {
+            cache: Some(Utf8PathBuf::from("web-cache")),
+            ..OpenOptions::default()
+        };
+        let (_dir, defaults) = user_settings("");
+        let cache = web_options(&options, &defaults).cache;
+        let cwd = std::env::current_dir().unwrap_or_else(|e| panic!("{e}"));
+        let expected = Utf8PathBuf::from_path_buf(cwd.join("web-cache"))
+            .unwrap_or_else(|p| panic!("{}", p.display()));
+        assert_eq!(cache, Some(expected));
     }
 }

@@ -34,7 +34,7 @@ export type Entry =
   | { type: "indirect"; imp: IndirectImport }
   | { type: "prefix"; prefix: PrefixRow }
   /** The IRIs of an ontology and where it comes from. */
-  | { type: "ids"; ontologyIri: string | null; versionIri: string | null; origin: Origin; refreshIri: string | null }
+  | { type: "ids"; ontologyIri: string | null; versionIri: string | null; origin: Origin; refreshAddress: string | null }
   /** Its figures, in a group of their own below the annotations. */
   | { type: "metrics"; metrics: Metric[] }
   /** All declarations of an entity as one entry of tags; made by `segment`, not by the arrangement. */
@@ -352,7 +352,7 @@ function ontologySections(
     ontologyIri: string | null;
     versionIri: string | null;
     origin: Origin;
-    refreshIri: string | null;
+    refreshAddress: string | null;
     metrics: Metric[];
     annotations: VGroup;
     gca: VGroup;
@@ -371,7 +371,7 @@ function ontologySections(
           title: "Header",
           bare: true,
           add: null,
-          entries: [{ type: "ids", ontologyIri: view.ontologyIri, versionIri: view.versionIri, origin: view.origin, refreshIri: view.refreshIri }],
+          entries: [{ type: "ids", ontologyIri: view.ontologyIri, versionIri: view.versionIri, origin: view.origin, refreshAddress: view.refreshAddress }],
         },
         view.annotations,
         { id: "header.metrics", title: "Metrics", bare: false, add: null, entries: [{ type: "metrics", metrics: view.metrics }] },
@@ -455,7 +455,7 @@ export function arrangeOntology(view: OntologyView): Arranged {
       ontologyIri: view.header.ontology_iri,
       versionIri: view.header.version_iri,
       origin: originOf(view.source, view.cached_ms, view.doc.path),
-      refreshIri: view.source?.type === "Web" && view.cached_ms !== null ? view.source.iri : null,
+      refreshAddress: view.source?.type === "Web" && view.cached_ms !== null ? view.source.address : null,
       metrics: view.header.metrics,
       annotations: ontologyGroup(null, { ...ANNOTATIONS, add }, ids(view.header.annotations), rows, changed),
       gca: ontologyGroup(null, { ...GCA, add: view.doc.editable ? "Expression" : null }, view.general_class_axiom_ids, rows, changed),
@@ -506,7 +506,7 @@ export function patchOntology(previous: Arranged, patch: OntologyPatch): Arrange
         ontologyIri: patch.ontology_iri,
         versionIri: patch.version_iri,
         origin: originOf(patch.source, patch.cached_ms, patch.doc.path),
-        refreshIri: patch.source?.type === "Web" && patch.cached_ms !== null ? patch.source.iri : null,
+        refreshAddress: patch.source?.type === "Web" && patch.cached_ms !== null ? patch.source.address : null,
         metrics: patch.metrics,
         annotations: ontologyGroup(previous, { ...ANNOTATIONS, add }, patch.annotations, rows, changed),
         gca: ontologyGroup(previous, { ...GCA, add: patch.doc.editable ? "Expression" : null }, patch.general_class_axioms, rows, changed),

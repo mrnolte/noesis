@@ -19,8 +19,17 @@ struct Run {
     stderr: String,
 }
 
+/// Runs `noesis` with `args` under an empty profile: the settings of whoever runs the tests do not reach them.
 fn noesis(args: &[&str]) -> Run {
+    let profile = folder();
+    noesis_in(&profile.path, args)
+}
+
+/// Runs `noesis` with `args` under the profile folder `profile`.
+fn noesis_in(profile: &Utf8Path, args: &[&str]) -> Run {
     let output = Command::new(BIN)
+        .arg("--profile")
+        .arg(profile)
         .args(args)
         .output()
         .unwrap_or_else(|e| panic!("noesis starts: {e}"));
@@ -273,6 +282,85 @@ fn diff_mfg_v2() {
     insta::assert_snapshot!(stdout);
 }
 
+/// A file with a broken block is never equal to another, even if the rest of it is.
+#[test]
+fn a_diff_with_a_broken_block_is_incomplete() {
+    const TURTLE: (&str, &str, &str) = (
+        "ttl",
+        "@prefix : <http://e/> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n<http://e/o> a owl:Ontology .\n:A a owl:Class .\n",
+        ":B a owl:Class ; ; [ .\n",
+    );
+    const FUNCTIONAL: (&str, &str, &str) = (
+        "ofn",
+        "Prefix(:=<http://e/>)\nOntology(<http://e/o>\nDeclaration(Class(:A))\n",
+        "SubClassOff(:B :A)\n",
+    );
+    for (extension, text, broken) in [TURTLE, FUNCTIONAL] {
+        let folder = folder();
+        let write = |name: &str, text: &str| {
+            let file = folder.path.join(name).join(format!("o.{extension}"));
+            fs::create_dir_all(folder.path.join(name)).unwrap_or_else(|e| panic!("{e}"));
+            let end = if extension == "ofn" { ")\n" } else { "" };
+            fs::write(&file, format!("{text}{end}")).unwrap_or_else(|e| panic!("{e}"));
+            file
+        };
+        let whole = write("whole", text);
+        let same = write("same", text);
+        let defect = write("defect", &format!("{text}{broken}"));
+        let other = write(
+            "other",
+            &text
+                .replace("Class(:A)", "Class(:C)")
+                .replace(":A a owl:Class", ":C a owl:Class"),
+        );
+        let crlf = write("crlf", "");
+        let bytes = fs::read_to_string(&defect).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(&crlf, format!("\u{feff}{}", bytes.replace('\n', "\r\n")))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let line = text.lines().count() + 1;
+        let cache = folder.path.join("cache");
+        let run = |old: &Utf8Path, new: &Utf8Path| {
+            noesis(&[
+                "diff",
+                old.as_str(),
+                new.as_str(),
+                "--offline",
+                "--cache",
+                cache.as_str(),
+            ])
+        };
+        assert_eq!(run(&whole, &same).code, Some(0), "{extension}");
+        assert_eq!(run(&whole, &other).code, Some(1), "{extension}");
+        for (old, new, count) in [
+            (&defect, &whole, 1),
+            (&whole, &defect, 1),
+            (&defect, &defect, 2),
+            (&defect, &other, 1),
+        ] {
+            let run = run(old, new);
+            assert_eq!(run.code, Some(2), "{extension}: {}", run.stdout);
+            assert_eq!(
+                run.stderr.matches(&format!("{defect}:{line}:")).count(),
+                count,
+                "{extension}: {}",
+                run.stderr
+            );
+        }
+        let windows = run(&crlf, &whole);
+        assert_eq!(windows.code, Some(2), "{extension}");
+        assert!(
+            windows.stderr.contains(&format!("{crlf}:{line}:")),
+            "{extension}: {}",
+            windows.stderr
+        );
+        // What reads is compared all the same.
+        assert!(
+            run(&defect, &other).stdout.contains("1 added"),
+            "{extension}"
+        );
+    }
+}
+
 #[test]
 fn diff_of_equal_files_is_empty() {
     let cache = folder();
@@ -477,5 +565,105 @@ fn format_to_rdf_adds_missing_declarations_only_when_asked() {
     assert!(
         text.contains("owl#ObjectProperty") && text.contains("owl#DatatypeProperty"),
         "{text}"
+    );
+}
+
+/// A profile whose user settings are `toml`.
+fn profile(toml: &str) -> Folder {
+    let profile = folder();
+    fs::write(profile.path.join("settings.toml"), toml).unwrap_or_else(|e| panic!("{e}"));
+    profile
+}
+
+/// Every command reads the user settings of its profile: offline there, none fetches, the diff on both sides.
+#[test]
+fn offline_user_setting_keeps_every_command_off_the_network() {
+    let server = testkit::http::Server::start(|_| {
+        testkit::http::Reply::ok(
+            "text/turtle",
+            "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n<http://e/web> a owl:Ontology .\n",
+        )
+    });
+    let project = folder();
+    let ontology = |iri: &str| {
+        format!(
+            "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n<{iri}> a owl:Ontology ; owl:imports <{}> .\n",
+            server.url("/web")
+        )
+    };
+    let old = project.path.join("old.ttl");
+    let new = project.path.join("new.ttl");
+    fs::write(&old, ontology("http://e/old")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(&new, ontology("http://e/new")).unwrap_or_else(|e| panic!("{e}"));
+    let cache = folder();
+    let offline = profile(&format!(
+        "[cache]\noffline = true\nfolder = '{}'\n",
+        cache.path
+    ));
+    let commands: [Vec<&str>; 4] = [
+        vec!["check", old.as_str()],
+        vec!["stats", old.as_str()],
+        vec!["format", old.as_str(), "--check"],
+        vec!["diff", old.as_str(), new.as_str()],
+    ];
+    for command in &commands {
+        let run = noesis_in(&offline.path, command);
+        assert_ne!(run.code, Some(2), "{command:?}: {}", run.stderr);
+        assert_eq!(server.requests().len(), 0, "{command:?} went online");
+    }
+    // Each command under a profile without the setting fetches: the count above is not blind.
+    for command in &commands {
+        let online_cache = folder();
+        let online = profile(&format!("[cache]\nfolder = '{}'\n", online_cache.path));
+        let before = server.requests().len();
+        let run = noesis_in(&online.path, command);
+        assert_ne!(run.code, Some(2), "{command:?}: {}", run.stderr);
+        assert!(
+            server.requests().len() > before,
+            "{command:?} fetches online"
+        );
+    }
+}
+
+/// The settings file of the user running the tests is not read under a profile: with an offline setting there, a
+/// command under an empty profile still fetches.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_profile_hides_the_settings_of_the_user() {
+    let server = testkit::http::Server::start(|_| {
+        testkit::http::Reply::ok(
+            "text/turtle",
+            "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n<http://e/web> a owl:Ontology .\n",
+        )
+    });
+    let project = folder();
+    let file = project.path.join("a.ttl");
+    fs::write(
+        &file,
+        format!(
+            "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n<http://e/a> a owl:Ontology ; owl:imports <{}> .\n",
+            server.url("/web")
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let config = folder();
+    fs::create_dir_all(config.path.join("noesis")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        config.path.join("noesis/settings.toml"),
+        "[cache]\noffline = true\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let (cache, profile) = (folder(), folder());
+    let output = Command::new(BIN)
+        .env("XDG_CONFIG_HOME", &config.path)
+        .args(["--profile", profile.path.as_str(), "stats", file.as_str()])
+        .args(["--cache", cache.path.as_str()])
+        .output()
+        .unwrap_or_else(|e| panic!("noesis starts: {e}"));
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        server.requests().len(),
+        1,
+        "the user's offline setting leaked"
     );
 }

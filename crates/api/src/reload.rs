@@ -1,7 +1,7 @@
 //! Resolver inputs and writer plans for reloading changed files.
 //! [`Core::reload`](crate::Core::reload) coordinates resolution, retries and source mapping.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -70,6 +70,7 @@ pub(crate) fn previous(
         single_file: state.single_file.clone(),
         known,
         imports: state.imports.iter().cloned().collect(),
+        refreshed: BTreeMap::new(),
         catalogs: state.catalogs.keys().cloned().collect(),
         failed: state
             .problems
@@ -310,6 +311,20 @@ impl Plan {
             .iter()
             .find(|(moved, _)| moved.doc == doc)
             .map(|(_, origin)| origin)
+    }
+
+    /// Where the web document cached in `file` comes from, as its imports found it now.
+    pub(crate) fn web_origin(&self, file: &Utf8Path) -> Option<Origin> {
+        self.imports
+            .iter()
+            .find_map(|import| match &import.resolution {
+                resolver::Resolution::Web {
+                    file: cached,
+                    source,
+                    ..
+                } if cached == file => Some(origin(&resolver::Origin::Web(source.clone()))),
+                _ => None,
+            })
     }
 
     /// The infos of the added documents, which got the ids `ids` in order (`None`: not added).

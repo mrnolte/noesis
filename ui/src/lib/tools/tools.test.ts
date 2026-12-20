@@ -461,9 +461,11 @@ describe("tool windows", () => {
 
   it("external_files_and_online_resources", async () => {
     // Only roots that are not empty; read-only; a double click opens.
-    const lib = { name: "lib.ttl", path: "/lib/lib.ttl", doc: 5, iri: "http://e/lib", via: "catalog-v001.xml", fetched: null };
+    const lib = { name: "lib.ttl", path: "/lib/lib.ttl", doc: 5, iri: "http://e/lib", via: "catalog-v001.xml", fetched: null, address: null };
     let web: unknown[] = [];
-    mockIPC((cmd) => {
+    const refreshed: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "refresh_import") return refreshed.push(args);
       if (cmd === "project_files")
         return { revision: 1, folder: "", entries: [{ name: "mfg.ttl", path: "mfg.ttl", kind: "Ontology", doc: 3, editable: true, current: true, new_file_folder: "", has_children: false }] };
       if (cmd === "project_external") return { revision: 1, files: [lib], web };
@@ -485,11 +487,17 @@ describe("tool windows", () => {
     row?.closest<HTMLElement>(".tmain")?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     expect(ws.tab(ws.active)?.target).toEqual({ type: "ontology", doc: 5 });
     // A web import comes with the next model change.
-    web = [{ name: "http://e/web", path: "/cache/x.ttl", doc: 6, iri: "http://e/web", via: null, fetched: Date.now() - 2 * 3600 * 1000 }];
+    web = [{ name: "http://e/web", path: "/cache/x.ttl", doc: 6, iri: "http://mapped/v2", via: null, fetched: Date.now() - 2 * 3600 * 1000, address: "http://mapped/web" }];
     const model = ws.treeModels.get("project") as unknown as { refresh(): Promise<void> } | undefined;
     await model?.refresh();
     await until(() => texts().some((t) => t.startsWith("OnlineResources")));
     expect(texts().find((t) => t.startsWith("OnlineResources"))).toBe("OnlineResources1");
+    [...document.querySelectorAll<HTMLElement>('[data-tool="project"] .tchev')].at(-1)?.click();
+    const button = () => document.querySelector<HTMLButtonElement>('[data-tool="project"] button[aria-label^="Refresh "]');
+    await until(() => button() !== null);
+    button()?.click();
+    await until(() => refreshed.length === 1);
+    expect(refreshed).toEqual([{ address: "http://mapped/web" }]);
   });
 
   it("double_click_other_file_opens_text_tab", async () => {

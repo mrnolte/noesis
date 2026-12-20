@@ -19,6 +19,15 @@ pub struct ChangedComponent {
     pub stage: &'static str,
 }
 
+/// A place in one of the files that could not be read, so its content is missing from the comparison.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadRegion {
+    /// The file as given.
+    pub path: Utf8PathBuf,
+    /// The line of the first error, counted from 1.
+    pub line: usize,
+}
+
 /// What changed between two versions of a document; components in Functional Syntax, each list sorted.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiffReport {
@@ -34,20 +43,45 @@ pub struct DiffReport {
     pub added: Vec<String>,
     /// Components matched with a changed one.
     pub changed: Vec<ChangedComponent>,
+    /// What neither list covers: the broken blocks of the old file, then of the new one, in text order. Errors in
+    /// imported files do not count.
+    pub unread: Vec<UnreadRegion>,
+}
+
+/// What a [`DiffReport`] says about the files as a whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiffVerdict {
+    /// The files hold the same components.
+    Equal,
+    /// The files hold different components.
+    Different,
+    /// Part of a file could not be read: what was read is compared, but says nothing about the files.
+    Incomplete,
 }
 
 impl DiffReport {
-    /// Whether the files hold the same components.
-    pub fn is_empty(&self) -> bool {
-        self.removed.is_empty() && self.added.is_empty() && self.changed.is_empty()
+    /// What the comparison says about the files.
+    pub fn verdict(&self) -> DiffVerdict {
+        if !self.unread.is_empty() {
+            DiffVerdict::Incomplete
+        } else if self.removed.is_empty() && self.added.is_empty() && self.changed.is_empty() {
+            DiffVerdict::Equal
+        } else {
+            DiffVerdict::Different
+        }
     }
 }
 
-/// The structural diff of the ontology files `old` and `new`. Each is opened as a project of its own,
-/// with its import closure, so that both read as when opened in Noesis.
-pub fn diff(old: &Utf8Path, new: &Utf8Path, options: &OpenOptions) -> Result<DiffReport, ApiError> {
-    let old_project = Project::open(old, options)?;
-    let new_project = Project::open(new, options)?;
+/// The structural diff of the ontology files `old` and `new`. Each is opened as a project of its own, with its import
+/// closure and the user's settings `user` under its project's, so that both read as when opened in Noesis.
+pub fn diff(
+    old: &Utf8Path,
+    new: &Utf8Path,
+    options: &OpenOptions,
+    user: &crate::UserSettings,
+) -> Result<DiffReport, ApiError> {
+    let old_project = Project::open_with(old, options, user)?;
+    let new_project = Project::open_with(new, options, user)?;
     let old_doc = loaded(&old_project, old)?;
     let new_doc = loaded(&new_project, new)?;
     let new_components: Vec<Arc<Comp>> = new_doc
@@ -82,7 +116,30 @@ pub fn diff(old: &Utf8Path, new: &Utf8Path, options: &OpenOptions) -> Result<Dif
         removed,
         added,
         changed,
+        unread: [(&old_project, old), (&new_project, new)]
+            .into_iter()
+            .flat_map(|(project, path)| unread(project, path))
+            .collect(),
     })
+}
+
+/// The broken regions of the document `path` of `project`.
+fn unread(project: &Project, path: &Utf8Path) -> Vec<UnreadRegion> {
+    let (_, sources) = project.snapshots().latest_with_sources();
+    project
+        .document(path)
+        .and_then(|info| sources.get(info.id))
+        .map(|source| {
+            source
+                .broken()
+                .iter()
+                .map(|broken| UnreadRegion {
+                    path: path.to_owned(),
+                    line: broken.line(source.text()),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn loaded(project: &Project, path: &Utf8Path) -> Result<Arc<model::Document>, ApiError> {

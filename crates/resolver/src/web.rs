@@ -1,13 +1,13 @@
 //! Ontologies from the web, through the cache.
 
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
-use ureq::ResponseExt;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 use crate::cache::{Cache, CacheEntry, Response};
 use crate::problem::{Attempt, Obtained, WebSource};
+use crate::project::is_http;
 
 /// Media types asked for, most preferred first (content negotiation).
 const ACCEPT: &str = "text/turtle, application/rdf+xml;q=0.9, application/owl+xml;q=0.8, \
@@ -15,6 +15,9 @@ const ACCEPT: &str = "text/turtle, application/rdf+xml;q=0.9, application/owl+xm
 
 /// Size limit of one download (GO base is about 160 MB).
 const MAX_BYTES: u64 = 2 << 30;
+
+/// How many redirects one fetch follows.
+const MAX_REDIRECTS: usize = 10;
 
 /// How web imports are fetched.
 #[derive(Clone, Debug)]
@@ -48,6 +51,7 @@ impl Default for WebOptions {
 pub struct Web {
     cache: Cache,
     agent: Option<ureq::Agent>,
+    timeout: Duration,
     max_age: Duration,
 }
 
@@ -87,7 +91,8 @@ impl Web {
     pub fn new(cache: Cache, options: &WebOptions) -> Web {
         Web {
             cache,
-            agent: (!options.offline).then(|| agent(options.timeout)),
+            agent: (!options.offline).then(agent),
+            timeout: options.timeout,
             max_age: options.max_age,
         }
     }
@@ -100,7 +105,7 @@ impl Web {
     /// The content of `iri`: from the cache while valid, else asked from the server (conditionally, if cached).
     /// Offline or after a fetch failure, an existing entry is used even when stale; an offline miss fails.
     pub fn get(&self, iri: &str) -> Result<(CacheEntry, WebSource), Attempt> {
-        if !(iri.starts_with("http://") || iri.starts_with("https://")) {
+        if !is_http(iri) {
             return Err(Attempt::NotHttp);
         }
         let now = SystemTime::now();
@@ -110,14 +115,8 @@ impl Web {
                 .is_ok_and(|age| age > self.max_age)
         };
         let from_cache = |entry: CacheEntry| {
-            let source = WebSource {
-                iri: entry.iri.clone(),
-                fetched: entry.fetched,
-                how: Obtained::Cached {
-                    stale: stale(&entry),
-                },
-            };
-            (entry, source)
+            let stale = stale(&entry);
+            obtained(entry, Obtained::Cached { stale })
         };
         let Some(agent) = &self.agent else {
             return cached.map(from_cache).ok_or(Attempt::Offline);
@@ -127,7 +126,7 @@ impl Web {
         {
             return Ok(from_cache(entry.clone()));
         }
-        match self.fetch(agent, iri, cached.as_ref(), now) {
+        match self.fetch(agent, iri, now) {
             Ok(found) => Ok(found),
             Err(attempt) => match cached {
                 // The server cannot be asked: the cache serves.
@@ -143,106 +142,138 @@ impl Web {
     /// Asks the server for `iri` again however old the cache entry is („Refresh“), conditionally if cached;
     /// offline it fails with [`Attempt::Offline`].
     pub fn refresh(&self, iri: &str) -> Result<(CacheEntry, WebSource), Attempt> {
-        if !(iri.starts_with("http://") || iri.starts_with("https://")) {
+        if !is_http(iri) {
             return Err(Attempt::NotHttp);
         }
         let agent = self.agent.as_ref().ok_or(Attempt::Offline)?;
-        let cached = self.cache.lookup(iri);
-        self.fetch(agent, iri, cached.as_ref(), SystemTime::now())
+        self.fetch(agent, iri, SystemTime::now())
     }
 
+    /// Asks the server for `iri`, redirect by redirect: each address is asked conditionally with the entry of its own
+    /// resource, so that a 304 confirms that resource and no other.
     fn fetch(
         &self,
         agent: &ureq::Agent,
         iri: &str,
-        cached: Option<&CacheEntry>,
         now: SystemTime,
     ) -> Result<(CacheEntry, WebSource), Attempt> {
-        let mut request = agent.get(iri).header("Accept", ACCEPT);
-        if let Some(entry) = cached {
-            if let Some(etag) = &entry.etag {
-                request = request.header("If-None-Match", etag);
+        let started = Instant::now();
+        let mut address = normal(iri)?;
+        for _ in 0..=MAX_REDIRECTS {
+            let cached = self.cache.entry(&address);
+            let left = self
+                .timeout
+                .checked_sub(started.elapsed())
+                .filter(|left| !left.is_zero())
+                .ok_or_else(|| network("the server took too long to answer"))?;
+            let mut request = agent
+                .get(&address)
+                .config()
+                .timeout_global(Some(left))
+                .build()
+                .header("Accept", ACCEPT);
+            if let Some(entry) = &cached {
+                if let Some(etag) = &entry.etag {
+                    request = request.header("If-None-Match", etag);
+                }
+                if let Some(date) = &entry.last_modified {
+                    request = request.header("If-Modified-Since", date);
+                }
             }
-            if let Some(date) = &entry.last_modified {
-                request = request.header("If-Modified-Since", date);
-            }
-        }
-        let mut response = request.call().map_err(|err| Attempt::Network {
-            message: err.to_string(),
-        })?;
-        let status = response.status().as_u16();
-        let header = |name: &str| {
-            response
-                .headers()
-                .get(name)
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_owned)
-        };
-        if status == 304
-            && let Some(entry) = cached
-        {
-            let entry = self.cache.touch(entry, now).map_err(cache_error)?;
-            let source = WebSource {
-                iri: entry.iri.clone(),
-                fetched: entry.fetched,
-                how: Obtained::Revalidated,
+            let mut response = request.call().map_err(network)?;
+            let status = response.status().as_u16();
+            let header = |name: &str| {
+                response
+                    .headers()
+                    .get(name)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned)
             };
-            return Ok((entry, source));
+            match (status, cached) {
+                (200, _) => {}
+                (304, Some(entry)) => {
+                    let entry = self.cache.confirm(iri, &entry, now).map_err(cache_error)?;
+                    return Ok(obtained(entry, Obtained::Revalidated));
+                }
+                (301 | 302 | 303 | 307 | 308, _) => {
+                    let location = header("Location").ok_or(Attempt::Http { status })?;
+                    let next = oxiri::Iri::parse_unchecked(address.as_str())
+                        .resolve_unchecked(&location)
+                        .into_inner();
+                    if !is_http(&next) {
+                        return Err(network(format!("cannot follow a redirect to {next}")));
+                    }
+                    address = normal(&next)?;
+                    continue;
+                }
+                _ => return Err(Attempt::Http { status }),
+            }
+            let etag = header("ETag");
+            let last_modified = header("Last-Modified");
+            let content_type = header("Content-Type");
+            let bytes = response
+                .body_mut()
+                .with_config()
+                .limit(MAX_BYTES)
+                .read_to_vec()
+                .map_err(network)?;
+            let entry = self
+                .cache
+                .store(
+                    &Response {
+                        requested: iri,
+                        iri: &address,
+                        bytes: &bytes,
+                        etag,
+                        last_modified,
+                        content_type,
+                    },
+                    now,
+                )
+                .map_err(cache_error)?;
+            return Ok(obtained(entry, Obtained::Fetched));
         }
-        if status != 200 {
-            return Err(Attempt::Http { status });
-        }
-        let final_iri = response.get_uri().to_string();
-        let etag = header("ETag");
-        let last_modified = header("Last-Modified");
-        let content_type = header("Content-Type");
-        let bytes = response
-            .body_mut()
-            .with_config()
-            .limit(MAX_BYTES)
-            .read_to_vec()
-            .map_err(|err| Attempt::Network {
-                message: err.to_string(),
-            })?;
-        let entry = self
-            .cache
-            .store(
-                &Response {
-                    requested: iri,
-                    iri: &final_iri,
-                    bytes: &bytes,
-                    etag,
-                    last_modified,
-                    content_type,
-                },
-                now,
-            )
-            .map_err(cache_error)?;
-        let source = WebSource {
-            iri: entry.iri.clone(),
-            fetched: entry.fetched,
-            how: Obtained::Fetched,
-        };
-        Ok((entry, source))
+        Err(network("too many redirects"))
+    }
+}
+
+/// `entry` with its source, obtained as `how` says.
+fn obtained(entry: CacheEntry, how: Obtained) -> (CacheEntry, WebSource) {
+    let source = WebSource {
+        iri: entry.iri.clone(),
+        fetched: entry.fetched,
+        how,
+    };
+    (entry, source)
+}
+
+/// `iri` as the address requested, which names the resource in the cache: without fragment, with a path.
+fn normal(iri: &str) -> Result<String, Attempt> {
+    iri.parse::<ureq::http::Uri>()
+        .map(|uri| uri.to_string())
+        .map_err(network)
+}
+
+fn network(err: impl std::fmt::Display) -> Attempt {
+    Attempt::Network {
+        message: err.to_string(),
     }
 }
 
 fn cache_error(err: std::io::Error) -> Attempt {
-    Attempt::Network {
-        message: format!("the cache cannot be written: {err}"),
-    }
+    network(format!("the cache cannot be written: {err}"))
 }
 
-fn agent(timeout: Duration) -> ureq::Agent {
+/// Follows no redirect itself: [`Web::fetch`] does.
+fn agent() -> ureq::Agent {
     let tls = TlsConfig::builder()
         .provider(TlsProvider::Rustls)
         .root_certs(RootCerts::PlatformVerifier)
         .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
         .build();
     ureq::Agent::config_builder()
-        .timeout_global(Some(timeout))
         .http_status_as_error(false)
-        .max_redirects(10)
+        .max_redirects(0)
         .user_agent(concat!("Noesis/", env!("CARGO_PKG_VERSION")))
         .tls_config(tls)
         .build()

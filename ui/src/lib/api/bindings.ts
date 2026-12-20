@@ -269,10 +269,10 @@ doc: DocIdDto | null } | null, ErrorDto>(__TAURI_INVOKE("problem_group_of", { pa
 	 */
 	reloadDocuments: (docs: DocIdDto[], discardUnsaved: boolean) => typedError<RevisionDto, ErrorDto>(__TAURI_INVOKE("reload_documents", { docs, discardUnsaved })),
 	/**
-	 *  Fetches the web import `iri` anew into the cache and reloads it („Refresh“).
+	 *  Fetches the web imports fetched at `address` anew into the cache and reloads them („Refresh“).
 	 *  Returns the revision after it.
 	 */
-	refreshImport: (iri: string) => typedError<RevisionDto, ErrorDto>(__TAURI_INVOKE("refresh_import", { iri })),
+	refreshImport: (address: string) => typedError<RevisionDto, ErrorDto>(__TAURI_INVOKE("refresh_import", { address })),
 	/**  The window lost the focus: auto-save if set so. */
 	focusLost: () => typedError<null, ErrorDto>(__TAURI_INVOKE("focus_lost")),
 	/**
@@ -1441,6 +1441,8 @@ export type ExternalEntry = {
 	via: string | null,
 	/**  When a web import was fetched, in milliseconds since the Unix epoch. */
 	fetched: number | null,
+	/**  For a web import the address fetched, which [`Core::refresh_import`](crate::Core::refresh_import) takes. */
+	address: string | null,
 };
 
 /**  The loaded files outside the project folder. */
@@ -1853,7 +1855,12 @@ file: ShownPath } |
 /**  The file in the cache. */
 file: ShownPath; 
 /**  The IRI after redirects. */
-iri: string } | 
+iri: string; 
+/**
+ *  The address fetched, the imported IRI or where a catalog sends it: what
+ *  [`Core::refresh_import`](crate::Core::refresh_import) takes.
+ */
+address: string } | 
 /**  Not resolved; `noesis check` and the problems view say why. */
 { type: "Unresolved"; 
 /**
