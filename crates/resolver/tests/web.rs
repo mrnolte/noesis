@@ -295,3 +295,37 @@ fn probe_accepts_media_types_in_any_case() {
         assert_eq!(web.probe(&url), Some(true), "{media}");
     }
 }
+
+#[test]
+#[should_panic(expected = "revalidated the old target after the redirect ended")]
+fn validators_belong_to_the_final_resource() {
+    let calls = AtomicUsize::new(0);
+    let server = Server::start(move |request| match request.path.as_str() {
+        "/old" => Reply::ok("text/turtle", TTL).header("ETag", "\"1\""),
+        "/a" if calls.fetch_add(1, Ordering::SeqCst) == 0 => {
+            Reply::status(302).header("Location", "/old")
+        }
+        "/a" if request
+            .headers
+            .get("if-none-match")
+            .is_some_and(|tag| tag == "\"1\"") =>
+        {
+            Reply::status(304)
+        }
+        "/a" => Reply::ok("text/turtle", &TTL.replace("/o>", "/new>")).header("ETag", "\"1\""),
+        _ => Reply::status(404),
+    });
+    let folder = Folder::new();
+    let web = web(&folder, quick());
+    let iri = server.url("/a");
+    assert_eq!(web.get(&iri).expect("first").0.iri, server.url("/old"));
+    let (entry, _) = web.refresh(&iri).expect("refresh");
+    assert_eq!(
+        entry.iri, iri,
+        "revalidated the old target after the redirect ended"
+    );
+    assert_eq!(
+        std::fs::read_to_string(entry.content).expect("body"),
+        TTL.replace("/o>", "/new>")
+    );
+}

@@ -146,6 +146,42 @@ const CRLF: &str = "@prefix ex: <urn:x:> .\r\n@prefix owl: <http://www.w3.org/20
     <urn:x:o> a owl:Ontology .\r\n# 😀 ü\r\nex:AB a owl:Class .\r\n";
 
 #[test]
+#[should_panic(expected = "undo skipped the file step")]
+fn undo_after_cancelled_typing_reaches_the_file_step() {
+    let project = Project::of(&[("main.ttl", CRLF)]);
+    let doc = project.doc("main.ttl");
+    project.set_prefix(doc, "extra");
+    let core = &project.core;
+    core.new_file(&api::fileops::NewFileDto {
+        kind: api::fileops::NewFileKind::Text,
+        folder: String::new(),
+        name: "notes.md".to_owned(),
+        format: None,
+        ontology_iri: None,
+        set_current: false,
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    let path = project.dir.path.join("notes.md");
+    assert!(path.is_file());
+    let opened = project.editor(doc);
+    let at = editor_at(&opened.view.text, "B a owl:Class");
+    let first = project.input(opened.editor, 1, opened.view.version, &[(at, at, "X")]);
+    assert!(first.applied);
+    let second = project.input(opened.editor, 2, first.version, &[(at, at + 1, "")]);
+    assert!(second.applied);
+    assert_eq!(project.source(doc).text, opened.view.text);
+    assert_eq!(
+        core.undo_state().unwrap_or_else(|e| panic!("{e}")).undo_len,
+        3
+    );
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(!path.exists(), "undo skipped the file step");
+    assert_eq!(project.source(doc).text, opened.view.text);
+    core.redo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(path.is_file());
+}
+
+#[test]
 fn input_on_crlf_text_lands_where_typed() {
     let project = Project::of(&[("main.ttl", CRLF)]);
     let main = project.doc("main.ttl");

@@ -107,6 +107,25 @@ describe("tool windows in windows of their own", () => {
     expect(asked).toEqual(["open project", "close project", "open project"]);
   });
 
+  it.fails("an_old_opening_failure_cannot_dock_the_next_projects_window", async () => {
+    const layout = new ToolLayout();
+    const { windows, asked, answers, failures } = controlled(layout);
+    layout.setMode("project", "window");
+    windows.sync("/p");
+    await settle();
+    windows.sync("/q");
+    await settle();
+    answers[1].resolve();
+    await settle();
+    expect(asked).toEqual(["open project", "close project", "open project"]);
+    answers[2].resolve();
+    await settle();
+    answers[0].reject("previous window failed to start");
+    await settle();
+    expect(layout.tools.project.mode).toBe("window");
+    expect(failures).toEqual([]);
+  });
+
   it("window_menu_changes_the_owner_layout", () => {
     const sent: ToolChange[] = [];
     const remote = new RemoteLayout("entities", "lb", (change) => sent.push(change));
