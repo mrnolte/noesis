@@ -1,7 +1,7 @@
 // One UI-owned buffer per file and window, shared by its tabs. The core performs file I/O.
 // Clean buffers reload disk changes silently; dirty buffers ask before overwriting.
 
-import { commands, type UnsavedText } from "../api/bindings";
+import { commands, type FileVersionDto, type UnsavedText } from "../api/bindings";
 import { call, CoreError } from "../api/core";
 import { isAbsolute, parentOf } from "../paths";
 import { Requests, type Ticket } from "../async/requests";
@@ -37,10 +37,15 @@ class TextBuffer {
   saved = $state("");
   /** The hash of the file as last read or written; `null` if the file is gone. */
   hash: string | null = $state(null);
-  /** The file changed on disk while the text had changes of its own: saving asks first. */
-  external = $state(false);
-  /** The write under way, and the one save waiting behind it that every save asked meanwhile shares. */
-  writing = $state.raw<{ running: Promise<boolean>; next: Promise<boolean> | null; overwrite: boolean } | null>(null);
+  /** What the file holds after it changed on disk while the text had changes of its own: saving asks first. */
+  external: FileVersionDto | null = $state(null);
+  /** The write under way, and the one save waiting behind it that every save asked meanwhile shares, with the version
+   *  on disk the user agreed to overwrite. */
+  writing = $state.raw<{
+    running: Promise<boolean>;
+    next: Promise<boolean> | null;
+    overwrite: FileVersionDto | null;
+  } | null>(null);
 
   constructor(path: string) {
     this.path = path;
@@ -58,8 +63,9 @@ interface TextHost {
   /** A message in the status bar. */
   notify(notice: { kind: "info" | "warning"; text: string }): void;
   report(err: unknown): void;
-  /** Saving found the file changed on disk: the user picks „Overwrite“ or „Reload“. */
-  askConflict(path: string): void;
+  /** Saving found the file changed on disk, to what `disk` holds: the user picks „Overwrite“ (of that version) or
+   *  „Reload“. */
+  askConflict(path: string, disk: FileVersionDto): void;
   /** A buffer's unsaved state changed: tabs show their dot, the app knows whether closing must ask. */
   changed(): void;
 }
@@ -162,16 +168,17 @@ export class TextBuffers {
     this.scheduleIdle();
   }
 
-  /** Saves `path`; `overwrite` writes over a change on disk („Overwrite“). `false` if it is not saved (yet). While a
-   *  write of the file is under way, the save waits for it and then writes the text as it is then; saves asked
-   *  meanwhile share that one write. It does not write when the text went meanwhile (closed without saving), nor
-   *  after the write before it failed, unless it overwrites: that one said why already. */
-  save(path: string, overwrite = false): Promise<boolean> {
+  /** Saves `path`; `overwrite` writes over the version on disk the user agreed to („Overwrite“), not over a later
+   *  one. `false` if it is not saved (yet). While a write of the file is under way, the save waits for it and then
+   *  writes the text as it is then; saves asked meanwhile share that one write. It does not write when the text went
+   *  meanwhile (closed without saving), nor after the write before it failed, unless it overwrites: that one said why
+   *  already. */
+  save(path: string, overwrite: FileVersionDto | null = null): Promise<boolean> {
     const buffer = this.buffers[path];
     if (!buffer) return Promise.resolve(true);
     const writing = buffer.writing;
     if (writing === null) return this.startWrite(buffer, overwrite);
-    writing.overwrite ||= overwrite;
+    writing.overwrite = overwrite ?? writing.overwrite;
     writing.next ??= writing.running.then((saved) => {
       const gone = this.buffers[buffer.path] !== buffer;
       if (gone || (!saved && !writing.overwrite)) {
@@ -184,9 +191,9 @@ export class TextBuffers {
   }
 
   /** Writes `buffer` now, as the one write of it under way. */
-  private startWrite(buffer: TextBuffer, overwrite: boolean): Promise<boolean> {
+  private startWrite(buffer: TextBuffer, overwrite: FileVersionDto | null): Promise<boolean> {
     const running = this.write(buffer, overwrite);
-    const writing = { running, next: null, overwrite: false };
+    const writing = { running, next: null, overwrite: null };
     buffer.writing = writing;
     // Registered before any waiting save: that one finds the write done and takes over.
     void running.finally(() => {
@@ -208,28 +215,28 @@ export class TextBuffers {
     }
   }
 
-  private async write(buffer: TextBuffer, overwrite: boolean): Promise<boolean> {
+  private async write(buffer: TextBuffer, overwrite: FileVersionDto | null): Promise<boolean> {
     const path = buffer.path;
     if (buffer.text === buffer.saved && !overwrite) return true;
     if (buffer.external && !overwrite) {
-      this.host.askConflict(path);
+      this.host.askConflict(path, buffer.external);
       return false;
     }
     const text = buffer.text;
     buffer.cancelReads();
     try {
-      // A file gone meanwhile is written anew.
-      const hash = await call(commands.writeFile(path, text, overwrite ? null : buffer.hash));
+      // The file as last read or written; one that is gone is written anew.
+      const hash = await call(commands.writeFile(path, text, overwrite ?? { hash: buffer.hash }));
       buffer.cancelReads();
       buffer.saved = text;
       buffer.hash = hash;
-      buffer.external = false;
+      buffer.external = null;
       return true;
     } catch (err) {
       if (this.get(path) !== buffer) return false;
-      if (err instanceof CoreError && err.error.code === "Conflict") {
-        buffer.external = true;
-        this.host.askConflict(path);
+      if (err instanceof CoreError && err.error.code === "Conflict" && err.error.disk) {
+        buffer.external = err.error.disk;
+        this.host.askConflict(path, err.error.disk);
       } else {
         this.host.report(err);
       }
@@ -267,27 +274,31 @@ export class TextBuffers {
       if (!current()) return;
       if (buffer.reloadMark !== null) {
         if (buffer.reloadMark !== buffer.inputMark || buffer.writing) {
-          this.host.askConflict(path);
+          this.host.askConflict(path, { hash: file.hash });
           return;
         }
       } else {
-        if (file.hash === buffer.hash) return;
+        // Back as last read or written: no conflict left.
+        if (file.hash === buffer.hash) {
+          buffer.external = null;
+          return;
+        }
         if (buffer.dirty) {
-          buffer.external = true;
+          buffer.external = { hash: file.hash };
           return;
         }
       }
       buffer.text = file.text;
       buffer.saved = file.text;
       buffer.hash = file.hash;
-      buffer.external = false;
+      buffer.external = null;
       this.host.changed();
     } catch (err) {
       if (!current()) return;
       if (buffer.reloadMark !== null) this.host.report(err);
       else if (err instanceof CoreError && err.error.code === "NotFound") {
         buffer.hash = null;
-        buffer.external = false;
+        buffer.external = null;
       }
     } finally {
       if (current()) buffer.reloadMark = null;

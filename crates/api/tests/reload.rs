@@ -304,7 +304,6 @@ fn new_deleted_and_renamed_files() {
 }
 
 #[test]
-#[should_panic(expected = "restored disk bytes must clear the external conflict")]
 fn returning_to_the_saved_bytes_clears_the_external_conflict() {
     let folder = project(&[("b.ttl", B_TTL)]);
     let core = core();
@@ -312,6 +311,7 @@ fn returning_to_the_saved_bytes_clears_the_external_conflict() {
     let b = doc(&info, "b.ttl");
     change(&core, b);
     let mine = text(&core, b);
+    let events = core.subscribe();
     let path = folder.write("b.ttl", &with_d(B_TTL));
     reload(&core, &[&path]);
     assert_eq!(core.externally_changed(), [b]);
@@ -322,6 +322,18 @@ fn returning_to_the_saved_bytes_clears_the_external_conflict() {
         core.externally_changed().is_empty(),
         "restored disk bytes must clear the external conflict"
     );
+    let told: Vec<(usize, Vec<api::dto::DocIdDto>)> = events
+        .try_iter()
+        .filter_map(|e| match e {
+            Event::ExternallyChanged(changed) => Some((changed.changed.len(), changed.resolved)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(told, vec![(1, vec![]), (0, vec![b.into()])]);
+    // Changed again: to be decided again.
+    let path = folder.write("b.ttl", &with_d(B_TTL));
+    reload(&core, &[&path]);
+    assert_eq!(core.externally_changed(), [b]);
 }
 
 #[test]
@@ -366,7 +378,13 @@ fn dirty_document_is_not_reloaded_but_reported() {
     let reported: Vec<_> = events
         .try_iter()
         .filter_map(|e| match e {
-            Event::ExternallyChanged(changed) => Some(changed.docs),
+            Event::ExternallyChanged(changed) => Some(
+                changed
+                    .changed
+                    .into_iter()
+                    .map(|c| c.doc)
+                    .collect::<Vec<_>>(),
+            ),
             _ => None,
         })
         .collect();

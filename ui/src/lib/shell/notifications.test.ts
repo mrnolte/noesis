@@ -172,7 +172,7 @@ describe("notifications", () => {
       selectInEntities: () => {},
     };
     ws.report(
-      new CoreError({ diagnostics: [], code: "SyntaxError", message: "/p/mfg.ttl has a syntax error in line 3; fix it first", rejection: null, field: null, unsaved: null, path: "/p/mfg.ttl", declarations: null }),
+      new CoreError({ diagnostics: [], code: "SyntaxError", message: "/p/mfg.ttl has a syntax error in line 3; fix it first", rejection: null, field: null, unsaved: null, path: "/p/mfg.ttl", declarations: null, disk: null }),
     );
     const error = ws.notifications.balloons[0];
     expect(error.kind).toBe("error");

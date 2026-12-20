@@ -104,7 +104,7 @@ export class ProjectSession {
       report: (err) => {
         if (this.alive) ws.report(err);
       },
-      askConflict: (path) => this.saving.show({ type: "textConflict", path }),
+      askConflict: (path, disk) => this.saving.show({ type: "textConflict", path, disk }),
       changed: () => ws.textsChanged(),
     });
   }

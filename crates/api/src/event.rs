@@ -127,15 +127,16 @@ pub struct FilesChanged {
     pub folders: Vec<String>,
 }
 
-/// Documents with unsaved changes whose files changed on disk: the UI asks what to keep.
+/// Documents with unsaved changes whose files changed on disk: the UI asks what to keep. Each comes with what its
+/// file holds now; a later event for the same document replaces it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct ExternallyChanged {
     /// The revision the documents are at.
     pub revision: RevisionDto,
-    /// The documents.
-    pub docs: Vec<DocIdDto>,
-    /// Those of them whose files are gone.
-    pub deleted: Vec<DocIdDto>,
+    /// The documents whose files changed, each with its version on disk now.
+    pub changed: Vec<crate::save::DiskChange>,
+    /// The documents whose files are back as last read or written: nothing left to decide.
+    pub resolved: Vec<DocIdDto>,
 }
 
 /// What a change did to the model. A transaction without effect sends none.

@@ -23,15 +23,17 @@ mod common;
 
 const REWRITE: SaveOptions = SaveOptions {
     allow_rewrite: true,
-    overwrite_external: false,
+    overwrite: None,
     read_back: model::ReadBack::Check,
 };
 
-const OVERWRITE: SaveOptions = SaveOptions {
-    allow_rewrite: true,
-    overwrite_external: true,
-    read_back: model::ReadBack::Check,
-};
+/// Overwrites whatever the file holds: the version is read right before saving.
+fn overwrite(path: &Utf8Path) -> SaveOptions {
+    SaveOptions {
+        overwrite: Some(must(save::FileVersion::read(path))),
+        ..REWRITE
+    }
+}
 
 /// The value of `result`; panics with the error.
 fn must<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
@@ -259,7 +261,7 @@ fn save_is_atomic_original_survives_failure() {
     let missing = path.parent().unwrap().join("missing");
     job.path = missing.join("o.ofn");
     assert!(matches!(
-        save::write(&job, &OVERWRITE),
+        save::write(&job, &overwrite(&job.path)),
         Err(SaveError::Io { .. })
     ));
     assert!(!missing.exists());
@@ -268,7 +270,7 @@ fn save_is_atomic_original_survives_failure() {
     let original = fs::read(&path).unwrap();
     fs::remove_file(&path).unwrap();
     fs::create_dir(&path).unwrap();
-    let result = save::save_now(&mut writer, doc, &OVERWRITE, &[]);
+    let result = save::save_now(&mut writer, doc, &REWRITE, &[]);
     assert!(matches!(result, Err(SaveError::Io { .. })), "{result:?}");
     assert!(path.is_dir());
     assert_eq!(fs::read_dir(&path).unwrap().count(), 0);
@@ -404,7 +406,7 @@ fn unsupported_encoding_is_not_saved() {
     let mut writer = Writer::new();
     let doc = open(&mut writer, &path);
     touch(&mut writer, doc, "B");
-    let result = save::save_now(&mut writer, doc, &OVERWRITE, &[]);
+    let result = save::save_now(&mut writer, doc, &overwrite(&path), &[]);
     assert!(
         matches!(&result, Err(SaveError::UnsupportedEncoding { encoding, .. }) if encoding.to_string() == "ISO-8859-1"),
         "{result:?}"
@@ -467,12 +469,44 @@ fn overwrite_after_confirmation() {
         let (_dir, path, mut writer, doc) = opened(corpus);
         touch(&mut writer, doc, "A");
         fs::write(&path, b"changed elsewhere").unwrap();
-        let state = save::save_now(&mut writer, doc, &OVERWRITE, &[])
+        let state = save::save_now(&mut writer, doc, &overwrite(&path), &[])
             .unwrap()
             .unwrap();
         let saved = fs::read(&path).unwrap();
         assert!(state.matches(&saved), "{corpus}");
         assert!(!dirty(&writer, doc), "{corpus}");
+        assert_reads_back(&writer, doc);
+    }
+}
+
+#[test]
+fn a_confirmation_covers_only_the_version_it_was_given_for() {
+    for gone in [false, true] {
+        let (_dir, path, mut writer, doc) = opened("edge-cases/ttl/comments.ttl");
+        touch(&mut writer, doc, "A");
+        if gone {
+            fs::remove_file(&path).unwrap();
+        } else {
+            fs::write(&path, b"seen by the user").unwrap();
+        }
+        let confirmed = overwrite(&path);
+        // Another program writes once more before the save.
+        fs::write(&path, b"never seen").unwrap();
+        let result = save::save_now(&mut writer, doc, &confirmed, &[]);
+        assert!(
+            matches!(&result, Err(SaveError::ExternallyChanged { found, .. }) if *found == ContentHash::of(b"never seen")),
+            "{result:?}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"never seen");
+        assert!(dirty(&writer, doc));
+        // Gone again, as the user saw it: the confirmation holds.
+        if !gone {
+            continue;
+        }
+        fs::remove_file(&path).unwrap();
+        save::save_now(&mut writer, doc, &confirmed, &[])
+            .unwrap()
+            .unwrap();
         assert_reads_back(&writer, doc);
     }
 }
@@ -488,7 +522,7 @@ fn deleted_file_counts_as_changed() {
         "{result:?}"
     );
     assert!(!path.exists());
-    save::save_now(&mut writer, doc, &OVERWRITE, &[])
+    save::save_now(&mut writer, doc, &overwrite(&path), &[])
         .unwrap()
         .unwrap();
     assert_reads_back(&writer, doc);
@@ -623,10 +657,10 @@ fn read_only_document_is_not_saved() {
     let mut writer = Writer::new();
     let editable = [ReadOnlyReason::WriteProtected].into_iter().collect();
     let doc = open_as(&mut writer, &path, editable);
-    let result = save::save_now(&mut writer, doc, &OVERWRITE, &[]);
+    let result = save::save_now(&mut writer, doc, &overwrite(&path), &[]);
     assert!(matches!(result, Err(SaveError::ReadOnly(_))), "{result:?}");
     let unknown = DocId::from_raw(99);
-    let result = save::save_now(&mut writer, unknown, &OVERWRITE, &[]);
+    let result = save::save_now(&mut writer, unknown, &overwrite(&path), &[]);
     assert!(matches!(result, Err(SaveError::UnknownDocument(d)) if d == unknown));
     drop(dir);
 }

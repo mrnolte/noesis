@@ -15,6 +15,23 @@ impl ContentHash {
         ContentHash(*blake3::hash(bytes).as_bytes())
     }
 
+    /// The hash written as by its [`Display`](fmt::Display): 64 lowercase hex digits; `None` for anything else.
+    pub fn parse(text: &str) -> Option<ContentHash> {
+        let digit = |b: u8| match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            _ => None,
+        };
+        if text.len() != 64 {
+            return None;
+        }
+        let mut bytes = [0; 32];
+        for (byte, pair) in bytes.iter_mut().zip(text.as_bytes().chunks(2)) {
+            *byte = digit(pair[0])? << 4 | digit(pair[1])?;
+        }
+        Some(ContentHash(bytes))
+    }
+
     /// The 32 bytes of the hash.
     pub fn as_bytes(&self) -> &[u8; 32] {
         &self.0
@@ -280,6 +297,18 @@ impl FileState {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn a_hash_reads_back_from_its_text_only() {
+        let hash = ContentHash::of(b"x");
+        let text = hash.to_string();
+        assert_eq!(ContentHash::parse(&text), Some(hash));
+        assert_eq!(ContentHash::parse(&text.to_uppercase()), None);
+        assert_eq!(ContentHash::parse(&text[1..]), None);
+        assert_eq!(ContentHash::parse(&format!("{}g", &text[1..])), None);
+        assert_eq!(ContentHash::parse(&format!("+{}", &text[1..])), None);
+        assert_eq!(ContentHash::parse(&"é".repeat(32)), None);
+    }
 
     #[test]
     fn line_end_is_the_prevailing_one() {

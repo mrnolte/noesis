@@ -3,13 +3,17 @@
 
 use std::fs;
 use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
 
 use api::dto::{CommandDto, TransactionDto};
 use api::fileops::{NewFileDto, NewFileFormat, NewFileKind};
 use api::refactor::CheckCode;
-use api::trash::FolderTrash;
+use api::trash::{FolderTrash, RestoreError, Trash, TrashError, TrashedItem};
 use api::{Core, CoreOptions, OpenOptions};
 use camino::Utf8PathBuf;
+
+const GUARD: Duration = Duration::from_secs(20);
 
 const O_TTL: &str = r#"@prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
@@ -46,6 +50,21 @@ fn open(files: &[(&str, &str)]) -> Open {
 /// A project of `files`, opened by a core whose steps on files delete into a trash folder of the test, or with
 /// `trash` false into memory.
 fn open_with(files: &[(&str, &str)], trash: bool) -> Open {
+    open_as(files, trash, "")
+}
+
+/// [`open_with`] for a user whose settings file holds `user`.
+fn open_as(files: &[(&str, &str)], trash: bool, user: &str) -> Open {
+    let wrap = |folder: Arc<FolderTrash>| folder as Arc<dyn Trash>;
+    open_trash(files, trash.then_some(&wrap), user)
+}
+
+/// [`open_as`] with the trash folder of the test behind `wrap`, which may make it misbehave.
+fn open_trash(
+    files: &[(&str, &str)],
+    wrap: Option<&dyn Fn(Arc<FolderTrash>) -> Arc<dyn Trash>>,
+    user: &str,
+) -> Open {
     let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
     let root = Utf8PathBuf::from_path_buf(dir.path().to_owned())
         .unwrap_or_else(|p| panic!("{}", p.display()));
@@ -62,9 +81,12 @@ fn open_with(files: &[(&str, &str)], trash: bool) -> Open {
         Utf8PathBuf::from_path_buf(cache.path().join("trash"))
             .unwrap_or_else(|p| panic!("{}", p.display())),
     ));
+    let user_file = Utf8PathBuf::from_path_buf(cache.path().join("settings.toml"))
+        .unwrap_or_else(|p| panic!("{}", p.display()));
+    fs::write(&user_file, user).unwrap_or_else(|e| panic!("{e}"));
     let core = Core::with(CoreOptions {
-        trash: trash.then(|| Arc::clone(&folder_trash) as Arc<dyn api::trash::Trash>),
-        ..CoreOptions::default()
+        trash: wrap.map(|wrap| wrap(Arc::clone(&folder_trash))),
+        user_settings: api::UserSettings::at(user_file),
     })
     .unwrap_or_else(|e| panic!("{e}"));
     core.open_project(
@@ -121,12 +143,11 @@ fn new(kind: NewFileKind, folder: &str, name: &str) -> NewFileDto {
 #[test]
 #[should_panic(expected = "old deletion entered new history")]
 fn a_late_delete_does_not_enter_the_next_projects_history() {
-    use api::trash::{RestoreError, Trash, TrashedItem};
     use camino::Utf8Path;
 
     struct PausedTrash(FolderTrash);
     impl Trash for PausedTrash {
-        fn trash(&self, path: &Utf8Path) -> Result<TrashedItem, String> {
+        fn trash(&self, path: &Utf8Path) -> Result<TrashedItem, TrashError> {
             let item = self.0.trash(path)?;
             tasks::pause::point("trash.moved");
             Ok(item)
@@ -164,7 +185,7 @@ fn a_late_delete_does_not_enter_the_next_projects_history() {
     let hold = tasks::pause::hold("trash.moved");
     let deleting = {
         let core = core.clone();
-        std::thread::spawn(move || core.delete_files(&["notes.md".to_owned()]))
+        std::thread::spawn(move || delete_shown(&core, &["notes.md".to_owned()]))
     };
     assert!(hold.reached(std::time::Duration::from_secs(20)));
     assert!(!root.join("first/notes.md").exists());
@@ -364,10 +385,7 @@ fn delete_files_consequences() {
 #[test]
 fn delete_ontology_file_undo_restores_document() {
     let open = open(&[("o.ttl", O_TTL), ("user.ttl", USER_TTL)]);
-    let label = open
-        .core
-        .delete_files(&["o.ttl".to_owned()])
-        .unwrap_or_else(|e| panic!("{e}"));
+    let label = delete_shown(&open.core, &["o.ttl".to_owned()]).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(label, "Delete o.ttl");
     assert!(!open.root.join("o.ttl").exists());
     assert_eq!(files(&open), vec!["user.ttl"]);
@@ -400,9 +418,7 @@ fn file_steps_keep_their_place_among_model_steps() {
             .unwrap_or_else(|e| panic!("{e}"));
     };
     prefix("a");
-    open.core
-        .delete_files(&["p".to_owned()])
-        .unwrap_or_else(|e| panic!("{e}"));
+    delete_shown(&open.core, &["p".to_owned()]).unwrap_or_else(|e| panic!("{e}"));
     prefix("b");
     let undo = |expected: &str| {
         assert_eq!(
@@ -459,9 +475,7 @@ fn delete_catalog_undo_redo() {
         notes.contains("http://example.org/o in user.ttl resolves through it"),
         "{notes}"
     );
-    open.core
-        .delete_files(&["catalog-v001.xml".to_owned()])
-        .unwrap_or_else(|e| panic!("{e}"));
+    delete_shown(&open.core, &["catalog-v001.xml".to_owned()]).unwrap_or_else(|e| panic!("{e}"));
     assert!(!open.root.join("catalog-v001.xml").exists());
     open.core.undo().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
@@ -484,8 +498,7 @@ fn delete_files_to_trash_undo_restores() {
         .preview_delete_files(&["o.ttl".to_owned(), "docs".to_owned()])
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(preview.trash);
-    open.core
-        .delete_files(&["o.ttl".to_owned(), "docs".to_owned()])
+    delete_shown(&open.core, &["o.ttl".to_owned(), "docs".to_owned()])
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(!open.root.join("o.ttl").exists());
     assert!(!open.root.join("docs").exists());
@@ -516,13 +529,146 @@ fn files_removed_by_a_step_go_to_the_trash_given_at_creation() {
         .preview_delete_files(&["notes.md".to_owned()])
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(preview.trash);
-    open.core
-        .delete_files(&["notes.md".to_owned()])
-        .unwrap_or_else(|e| panic!("{e}"));
+    delete_shown(&open.core, &["notes.md".to_owned()]).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(open.trash.items().len(), 1);
     open.core.undo().unwrap_or_else(|e| panic!("{e}"));
     assert!(open.trash.items().is_empty());
     assert!(open.root.join("notes.md").exists());
+}
+
+/// Deletes `paths` as the preview the user saw says.
+fn delete_shown(core: &Core, paths: &[String]) -> Result<String, api::ApiError> {
+    let preview = core.preview_delete_files(paths)?;
+    core.delete_files(paths, &preview.key)
+}
+
+/// Deletes `name` as one step.
+fn delete(open: &Open, name: &str) {
+    delete_shown(&open.core, &[name.to_owned()]).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// How many steps on files the core keeps.
+fn kept(open: &Open) -> usize {
+    open.core
+        .kept_file_steps()
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// A user setting for the undo depth.
+fn depth(depth: u32) -> String {
+    format!("[editor]\nundo_depth = {depth}\n")
+}
+
+#[test]
+fn a_trimmed_step_on_files_lets_go_of_what_it_kept() {
+    let open = open_as(&[("a.md", "a"), ("b.md", "b")], false, &depth(1));
+    delete(&open, "a.md");
+    assert_eq!(kept(&open), 1);
+    delete(&open, "b.md");
+    assert_eq!(kept(&open), 1);
+}
+
+#[test]
+fn a_cleared_redo_lets_go_of_what_its_steps_on_files_kept() {
+    let open = open_as(&[("a.md", "a"), ("b.md", "b")], false, "");
+    delete(&open, "a.md");
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(open.root.join("a.md").exists());
+    assert_eq!(kept(&open), 1, "the redo step keeps it");
+    delete(&open, "b.md");
+    assert_eq!(kept(&open), 1, "only the new step");
+}
+
+#[test]
+fn with_undo_off_deleting_keeps_nothing_and_says_so() {
+    let open = open_as(&[("a.md", "a")], false, &depth(0));
+    let preview = open
+        .core
+        .preview_delete_files(&["a.md".to_owned()])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!preview.undoable && !preview.trash);
+    delete(&open, "a.md");
+    assert!(!open.root.join("a.md").exists());
+    assert_eq!(kept(&open), 0);
+    assert_eq!(
+        open.core
+            .undo_state()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .undo_len,
+        0
+    );
+    let on = open_as(&[("a.md", "a")], false, "");
+    assert!(
+        on.core
+            .preview_delete_files(&["a.md".to_owned()])
+            .is_ok_and(|p| p.undoable)
+    );
+}
+
+#[test]
+fn two_undos_at_once_each_take_their_own_step() {
+    let open = open(&[("o.ttl", O_TTL), ("a.md", "a"), ("b.md", "b")]);
+    delete(&open, "a.md");
+    delete(&open, "b.md");
+    let hold = tasks::pause::hold("history.file_step");
+    let undo = || {
+        let core = open.core.clone();
+        thread::spawn(move || core.undo())
+    };
+    let first = undo();
+    assert!(hold.reached(GUARD));
+    let second = undo();
+    thread::sleep(Duration::from_millis(200));
+    assert!(!second.is_finished(), "the second undo went ahead");
+    hold.release();
+    for undoing in [first, second] {
+        undoing
+            .join()
+            .unwrap_or_else(|_| panic!("panicked"))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    assert!(open.root.join("a.md").exists() && open.root.join("b.md").exists());
+    let state = open.core.undo_state().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((state.undo_len, state.redo_len), (0, 2));
+}
+
+#[test]
+fn a_model_step_made_while_files_are_put_back_stays_on_top() {
+    let open = open(&[("o.ttl", O_TTL), ("a.md", "a")]);
+    let doc = open
+        .core
+        .project_info()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .documents[0]
+        .id;
+    delete(&open, "a.md");
+    let hold = tasks::pause::hold("history.file_step");
+    let undoing = {
+        let core = open.core.clone();
+        thread::spawn(move || core.undo())
+    };
+    assert!(hold.reached(GUARD));
+    open.core
+        .execute(TransactionDto {
+            label: "Prefix x".to_owned(),
+            commands: vec![CommandDto::SetPrefix {
+                doc: doc.into(),
+                prefix: "x".to_owned(),
+                namespace: "http://example.org/x#".to_owned(),
+            }],
+            expected: open.core.snapshots().latest().revision().into(),
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    hold.release();
+    undoing
+        .join()
+        .unwrap_or_else(|_| panic!("panicked"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(open.root.join("a.md").exists());
+    let state = open.core.undo_state().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(state.undo.as_deref(), Some("Prefix x"));
+    assert_eq!((state.undo_len, state.redo_len), (1, 0));
+    assert_eq!(kept(&open), 0);
 }
 
 #[test]
@@ -533,9 +679,7 @@ fn core_without_trash_keeps_removed_files_for_undo() {
         .preview_delete_files(&["notes.md".to_owned()])
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(!preview.trash);
-    open.core
-        .delete_files(&["notes.md".to_owned()])
-        .unwrap_or_else(|e| panic!("{e}"));
+    delete_shown(&open.core, &["notes.md".to_owned()]).unwrap_or_else(|e| panic!("{e}"));
     assert!(!open.root.join("notes.md").exists());
     assert!(open.trash.items().is_empty());
     open.core.undo().unwrap_or_else(|e| panic!("{e}"));
@@ -546,36 +690,161 @@ fn core_without_trash_keeps_removed_files_for_undo() {
 }
 
 #[test]
-#[should_panic(expected = "failed undo must preserve the first file")]
+fn deleting_is_for_the_preview_the_user_saw() {
+    let open = open(&[("o.ttl", O_TTL), ("p/x.md", "x")]);
+    let info = open.core.project_info().unwrap_or_else(|e| panic!("{e}"));
+    let doc = info.documents[0].id;
+    let paths = ["o.ttl".to_owned(), "p".to_owned()];
+    let seen = open
+        .core
+        .preview_delete_files(&paths)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let preview = || {
+        open.core
+            .preview_delete_files(&paths)
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    assert_eq!(preview().key, seen.key, "the same preview, the same key");
+    // A file replaced by another of the same name is another preview.
+    fs::write(open.root.join("p/x.md"), "another x").unwrap_or_else(|e| panic!("{e}"));
+    assert_ne!(preview().key, seen.key);
+    let seen = preview();
+    // Meanwhile the ontology gets unsaved changes in another window, and the folder another file.
+    open.core
+        .execute(TransactionDto {
+            label: "Prefix x".to_owned(),
+            commands: vec![CommandDto::SetPrefix {
+                doc: doc.into(),
+                prefix: "x".to_owned(),
+                namespace: "http://example.org/x#".to_owned(),
+            }],
+            expected: open.core.snapshots().latest().revision().into(),
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    let result = open.core.delete_files(&paths, &seen.key);
+    assert!(
+        matches!(result, Err(api::ApiError::PreviewChanged)),
+        "{result:?}"
+    );
+    assert!(open.root.join("o.ttl").exists() && open.root.join("p/x.md").exists());
+    let again = open
+        .core
+        .preview_delete_files(&paths)
+        .unwrap_or_else(|e| panic!("{e}"));
+    fs::write(open.root.join("p/y.md"), "y").unwrap_or_else(|e| panic!("{e}"));
+    let result = open.core.delete_files(&paths, &again.key);
+    assert!(
+        matches!(result, Err(api::ApiError::PreviewChanged)),
+        "{result:?}"
+    );
+    assert!(open.root.join("p/y.md").exists());
+    delete_shown(&open.core, &paths).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!open.root.join("o.ttl").exists() && !open.root.join("p").exists());
+}
+
+#[test]
 fn failed_batch_undo_keeps_the_first_file_recoverable() {
     let open = open(&[("o.ttl", O_TTL), ("a.md", "first"), ("b.md", "second")]);
-    open.core
-        .delete_files(&["a.md".to_owned(), "b.md".to_owned()])
+    delete_shown(&open.core, &["a.md".to_owned(), "b.md".to_owned()])
         .unwrap_or_else(|e| panic!("{e}"));
     let items = open.trash.items();
     assert_eq!(items.len(), 2);
     let second = items
         .iter()
         .find(|path| fs::read_to_string(path).is_ok_and(|text| text == "second"))
+        .cloned()
         .unwrap_or_else(|| panic!("missing second trash entry"));
-    fs::remove_file(second).unwrap_or_else(|e| panic!("{e}"));
+    fs::remove_file(&second).unwrap_or_else(|e| panic!("{e}"));
     assert!(open.core.undo().is_err());
-    let mut remaining = open.trash.items();
-    remaining.push(open.root.join("a.md"));
-    assert!(
-        remaining
-            .iter()
-            .any(|path| fs::read_to_string(path).is_ok_and(|text| text == "first")),
-        "failed undo must preserve the first file"
+    // a.md came back and went to the trash again: there, and undo still finds it once b.md is back.
+    assert!(!open.root.join("a.md").exists());
+    let first = open
+        .trash
+        .items()
+        .into_iter()
+        .find(|path| fs::read_to_string(path).is_ok_and(|text| text == "first"));
+    assert!(first.is_some(), "failed undo must preserve the first file");
+    fs::write(&second, "second").unwrap_or_else(|e| panic!("{e}"));
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        fs::read_to_string(open.root.join("a.md")).unwrap_or_default(),
+        "first"
+    );
+    assert_eq!(
+        fs::read_to_string(open.root.join("b.md")).unwrap_or_default(),
+        "second"
+    );
+}
+
+/// A trash that moves an item, then cannot say where it went; meanwhile another program makes a file of the same
+/// name.
+struct LosingTrash(Arc<FolderTrash>);
+
+impl Trash for LosingTrash {
+    fn trash(&self, path: &camino::Utf8Path) -> Result<TrashedItem, TrashError> {
+        self.0.trash(path)?;
+        fs::write(path, "someone else's").unwrap_or_else(|e| panic!("{e}"));
+        Err(TrashError::Untracked(
+            "the list of the trash failed".to_owned(),
+        ))
+    }
+
+    fn restore(&self, item: &TrashedItem, to: &camino::Utf8Path) -> Result<(), RestoreError> {
+        self.0.restore(item, to)
+    }
+}
+
+/// A trash that refuses everything.
+struct RefusingTrash;
+
+impl Trash for RefusingTrash {
+    fn trash(&self, _: &camino::Utf8Path) -> Result<TrashedItem, TrashError> {
+        Err(TrashError::Refused("no trash here".to_owned()))
+    }
+
+    fn restore(&self, _: &TrashedItem, _: &camino::Utf8Path) -> Result<(), RestoreError> {
+        Err(RestoreError::Gone)
+    }
+}
+
+#[test]
+fn what_the_trash_refuses_is_kept_in_memory() {
+    let wrap = |_: Arc<FolderTrash>| Arc::new(RefusingTrash) as Arc<dyn Trash>;
+    let open = open_trash(&[("o.ttl", O_TTL), ("a.md", "mine")], Some(&wrap), "");
+    delete_shown(&open.core, &["a.md".to_owned()]).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!open.root.join("a.md").exists());
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        fs::read_to_string(open.root.join("a.md")).unwrap_or_else(|e| panic!("{e}")),
+        "mine"
+    );
+}
+
+#[test]
+fn an_item_the_trash_cannot_find_again_stops_the_step() {
+    let wrap = |folder: Arc<FolderTrash>| Arc::new(LosingTrash(folder)) as Arc<dyn Trash>;
+    let open = open_trash(&[("o.ttl", O_TTL), ("a.md", "mine")], Some(&wrap), "");
+    let result = delete_shown(&open.core, &["a.md".to_owned()]);
+    assert!(result.is_err(), "{result:?}");
+    // The other program's file stays, and the moved one is in the trash.
+    assert_eq!(
+        fs::read_to_string(open.root.join("a.md")).unwrap_or_default(),
+        "someone else's"
+    );
+    assert_eq!(open.trash.items().len(), 1);
+    assert_eq!(
+        open.core
+            .undo_state()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .undo_len,
+        0
     );
 }
 
 #[test]
 fn undo_when_gone_from_trash_refuses() {
     let open = open(&[("o.ttl", O_TTL), ("notes.md", "hello")]);
-    open.core
-        .delete_files(&["notes.md".to_owned()])
-        .unwrap_or_else(|e| panic!("{e}"));
+    delete_shown(&open.core, &["notes.md".to_owned()]).unwrap_or_else(|e| panic!("{e}"));
     // The user empties the trash.
     for item in open.trash.items() {
         fs::remove_file(&item).unwrap_or_else(|e| panic!("{e}"));
@@ -694,9 +963,7 @@ fn new_ontology_with_markup_characters_in_its_iri_reads_back() {
 fn undo_after_reopening_does_not_touch_the_old_project() {
     for replace in [true, false] {
         let a = open(&[("o.ttl", O_TTL)]);
-        a.core
-            .delete_files(&["o.ttl".to_owned()])
-            .unwrap_or_else(|e| panic!("{e}"));
+        delete_shown(&a.core, &["o.ttl".to_owned()]).unwrap_or_else(|e| panic!("{e}"));
         assert!(!a.root.join("o.ttl").exists());
         let b_dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let b = Utf8PathBuf::from_path_buf(b_dir.path().to_owned())
@@ -728,9 +995,7 @@ fn undo_after_reopening_does_not_touch_the_old_project() {
 #[test]
 fn failed_reload_after_undo_keeps_the_stack() {
     let a = open(&[("o.ttl", O_TTL), ("notes.md", "notes")]);
-    a.core
-        .delete_files(&["o.ttl".to_owned()])
-        .unwrap_or_else(|e| panic!("{e}"));
+    delete_shown(&a.core, &["o.ttl".to_owned()]).unwrap_or_else(|e| panic!("{e}"));
     let hold = tasks::pause::hold("reload.started");
     let undoing = {
         let core = a.core.clone();

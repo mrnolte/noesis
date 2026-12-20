@@ -19,6 +19,20 @@ pub(crate) fn done<T>(outcome: Outcome<T>) -> Result<Arc<T>, ApiError> {
     }
 }
 
+/// Waits for the task of `handle` and takes what its work gave from `slot`, its error too; a task that ended before
+/// its work ran (cancelled, stopped) gives the error of its end.
+pub(crate) fn settled<T>(
+    handle: &TaskHandle<()>,
+    slot: &Mutex<Option<Result<T, ApiError>>>,
+) -> Result<T, ApiError> {
+    let outcome = handle.wait();
+    match slot.lock().unwrap_or_else(PoisonError::into_inner).take() {
+        Some(result) => result,
+        None => done(outcome)
+            .and_then(|_| Err(ApiError::TaskFailed("the task gave no result".to_owned()))),
+    }
+}
+
 /// Waits for `handle` and takes its result out of the slot it was handed over in; a second take is an error.
 pub(crate) fn taken<T>(handle: &TaskHandle<Mutex<Option<T>>>) -> Result<T, ApiError> {
     done(handle.wait())?

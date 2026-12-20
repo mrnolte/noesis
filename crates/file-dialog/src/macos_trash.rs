@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use objc2::rc::Retained;
 use objc2_foundation::{NSFileManager, NSString, NSURL};
 
-/// Moves `path` to the trash and returns where it is there.
-pub fn trash(path: &Path) -> Result<PathBuf, String> {
+/// Moves `path` to the trash and returns where it is there; `None` if it moved but the system did not say where.
+pub fn trash(path: &Path) -> Result<Option<PathBuf>, String> {
     let text = path
         .to_str()
         .ok_or_else(|| format!("{} is not UTF-8", path.display()))?;
@@ -16,8 +16,7 @@ pub fn trash(path: &Path) -> Result<PathBuf, String> {
     NSFileManager::defaultManager()
         .trashItemAtURL_resultingItemURL_error(&url, Some(&mut resulting))
         .map_err(|err| err.localizedDescription().to_string())?;
-    resulting
+    Ok(resulting
         .and_then(|url| url.path())
-        .map(|path| PathBuf::from(path.to_string()))
-        .ok_or_else(|| "the trash gave no path".to_owned())
+        .map(|path| PathBuf::from(path.to_string())))
 }

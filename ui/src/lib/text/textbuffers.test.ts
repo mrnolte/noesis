@@ -20,6 +20,11 @@ class Disk {
   unsavedText: string[][] = [];
   settled: unknown[] = [];
 
+  /** The version of `path` as the core gives it. */
+  version(path: string): { hash: string | null } {
+    return { hash: this.files.has(path) ? this.hash(path) : null };
+  }
+
   hash(path: string): string {
     return `h:${this.files.get(path)}`;
   }
@@ -27,7 +32,7 @@ class Disk {
   mock() {
     mockIPC(
       (cmd, args) => {
-        const a = args as { path: string; text: string; expected: string | null; files: string[] };
+        const a = args as { path: string; text: string; expected: { hash: string | null }; files: string[] };
         switch (cmd) {
           case "read_file": {
             const text = this.files.get(a.path);
@@ -35,10 +40,10 @@ class Disk {
             return { path: a.path, text, hash: this.hash(a.path) };
           }
           case "write_file": {
-            if (a.expected !== null && (!this.files.has(a.path) || a.expected !== this.hash(a.path))) {
-              throw { code: "Conflict", message: "changed", rejection: null, field: null, unsaved: null };
+            if (a.expected.hash !== this.version(a.path).hash) {
+              throw { code: "Conflict", message: "changed", rejection: null, field: null, unsaved: null, disk: this.version(a.path) };
             }
-            this.writes.push({ path: a.path, text: a.text, expected: a.expected });
+            this.writes.push({ path: a.path, text: a.text, expected: a.expected.hash });
             this.files.set(a.path, a.text);
             return this.hash(a.path);
           }
@@ -140,10 +145,15 @@ describe("text tab", () => {
     disk.files.set("docs/notes.md", "theirs");
     ws.texts.edit("docs/notes.md", "three");
     expect(await ws.texts.save("docs/notes.md")).toBe(false);
-    expect(ws.saving.dialog).toMatchObject({ type: "textConflict", path: "docs/notes.md" });
-    await ws.saving.overwrite("docs/notes.md");
+    expect(ws.saving.dialog).toMatchObject({ type: "textConflict", path: "docs/notes.md", disk: { hash: "h:theirs" } });
+    // Changed once more while the question shows: „Overwrite“ was for the version before, so it asks again.
+    disk.files.set("docs/notes.md", "theirs, again");
+    await ws.saving.overwrite("docs/notes.md", { hash: "h:theirs" });
+    expect(disk.files.get("docs/notes.md")).toBe("theirs, again");
+    expect(ws.saving.dialog).toMatchObject({ type: "textConflict", disk: { hash: "h:theirs, again" } });
+    await ws.saving.overwrite("docs/notes.md", { hash: "h:theirs, again" });
     expect(disk.files.get("docs/notes.md")).toBe("three");
-    expect(disk.writes.at(-1)?.expected).toBeNull();
+    expect(disk.writes.at(-1)?.expected).toBe("h:theirs, again");
     // Closing with changes, „Don't Save“: it closes, the text goes; nothing is written.
     ws.texts.edit("docs/notes.md", "four");
     ws.closeTab(id);
@@ -236,8 +246,15 @@ describe("text tab", () => {
     await until(() => ws.texts.get("docs/n.md")?.text === "two");
     expect(ws.texts.get("docs/n.md")?.dirty).toBe(false);
     expect(ws.texts.get("docs/m.md")?.text).toBe("mine, changed");
-    expect(ws.texts.get("docs/m.md")?.external).toBe(true);
+    expect(ws.texts.get("docs/m.md")?.external).toEqual({ hash: "h:theirs" });
     expect(ws.saving.dialog).toBeNull();
+    // Back as it was read: no conflict is left; changed again, there is one.
+    disk.files.set("docs/m.md", "mine");
+    ws.filesChanged(["docs"]);
+    await until(() => ws.texts.get("docs/m.md")?.external === null);
+    disk.files.set("docs/m.md", "theirs");
+    ws.filesChanged(["docs"]);
+    await until(() => ws.texts.get("docs/m.md")?.external !== null);
     // „Reload“ takes the text on disk.
     await ws.saving.reloadText("docs/m.md");
     expect(ws.texts.get("docs/m.md")?.text).toBe("theirs");
@@ -250,6 +267,16 @@ describe("text tab", () => {
     ws.texts.edit("docs/n.md", "three");
     expect(await ws.texts.save("docs/n.md")).toBe(true);
     expect(disk.files.get("docs/n.md")).toBe("three");
+    // Gone, then made again by another program before its event: saving does not overwrite it, it asks.
+    disk.files.delete("docs/n.md");
+    ws.filesChanged(["docs"]);
+    await until(() => ws.texts.get("docs/n.md")?.hash === null);
+    disk.files.set("docs/n.md", "made again");
+    ws.texts.edit("docs/n.md", "four");
+    expect(await ws.texts.save("docs/n.md")).toBe(false);
+    expect(disk.files.get("docs/n.md")).toBe("made again");
+    expect(ws.saving.dialog).toMatchObject({ type: "textConflict", path: "docs/n.md", disk: { hash: "h:made again" } });
+    ws.saving.dismiss();
     // Other folders are not read again.
     expect(folderOf("docs/n.md")).toBe("docs");
     expect(folderOf("n.md")).toBe("");

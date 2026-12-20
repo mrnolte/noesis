@@ -5,7 +5,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { commands, type DeleteFilesPreview } from "../api/bindings";
-  import { call } from "../api/core";
+  import { call, CoreError } from "../api/core";
   import { icons } from "../icons";
   import { DialogAction } from "./dialogs.svelte";
   import Dialog from "./Dialog.svelte";
@@ -16,10 +16,12 @@
   let { ws, paths, onclose }: { ws: Workspace; paths: string[]; onclose: () => void } = $props();
 
   let preview = $state<DeleteFilesPreview | null>(null);
+  /** Whether the preview showing replaced one that was out of date when the user confirmed it. */
+  let renewed = $state(false);
   const action = new DialogAction();
   const shown = mounted();
 
-  onMount(() => {
+  function load() {
     const session = ws.session;
     void call(commands.previewDeleteFiles(paths))
       .then((p) => (preview = p))
@@ -28,18 +30,34 @@
         ws.report(err);
         onclose();
       });
-  });
+  }
+
+  onMount(load);
 
   const blocked = $derived(preview === null || preview.checks.some((c) => c.blocker));
+  /** Neither undo nor the trash brings them back. */
+  const forGood = $derived(preview !== null && !preview.undoable && !preview.trash);
   const title = $derived(paths.length === 1 ? `Delete ${fileName(paths[0])}` : `Delete ${paths.length} Files`);
 
   async function run() {
-    if (blocked) return;
+    if (blocked || preview === null) return;
     // Taken now: Cancel clears what the props are read from, and the deletion goes on without the dialog.
     const files = paths;
+    const key = preview.key;
     const session = ws.session;
     await action.run(async () => {
-      await call(commands.deleteFiles(files));
+      try {
+        await call(commands.deleteFiles(files, key));
+      } catch (err) {
+        if (!(err instanceof CoreError && err.error.code === "PreviewChanged")) throw err;
+        // Nothing was deleted: the user looks at what deleting means now.
+        if (session.alive && shown()) {
+          preview = null;
+          renewed = true;
+          load();
+        }
+        return;
+      }
       if (!session.alive) return;
       try {
         await ws.forgetFiles(files);
@@ -71,17 +89,24 @@
           </ul>
         </div>
       {/each}
+      {#if renewed}<div class="chk">Changed since the preview; this is what deleting means now.</div>{/if}
       {#each preview.checks as check, i (i)}<div class="chk" class:block={check.blocker}>{check.message}</div>{/each}
-      <!-- Undo storage depends on native trash support. -->
-      <div class="muted">
-        {#if preview.trash}Moves {paths.length === 1 ? "it" : "them"} to the trash; Edit ▸ Undo brings {paths.length === 1 ? "it" : "them"} back.{:else}Kept
-          in memory until Noesis closes; Edit ▸ Undo brings {paths.length === 1 ? "it" : "them"} back.{/if}
-      </div>
+      {@const them = paths.length === 1 ? "it" : "them"}
+      {#if !preview.undoable}
+        <div class="muted">
+          Undo is turned off: Edit ▸ Undo cannot bring {them} back.{#if forGood} {paths.length === 1 ? "It is" : "They are"}
+            deleted for good.{:else} {paths.length === 1 ? "It goes" : "They go"} to the trash.{/if}
+        </div>
+      {:else if preview.trash}
+        <div class="muted">Moves {them} to the trash; Edit ▸ Undo brings {them} back.</div>
+      {:else}
+        <div class="muted">Kept in memory until Noesis closes; Edit ▸ Undo brings {them} back.</div>
+      {/if}
     {/if}
   </div>
   {#snippet footer()}
     <button type="button" class="btn" onclick={onclose}>Cancel</button>
-    <button type="button" class="btn pri" disabled={blocked || action.busy} onclick={() => void run()}>Delete</button>
+    <button type="button" class="btn pri" disabled={blocked || action.busy} onclick={() => void run()}>{forGood ? "Delete for Good" : "Delete"}</button>
   {/snippet}
 </Dialog>
 

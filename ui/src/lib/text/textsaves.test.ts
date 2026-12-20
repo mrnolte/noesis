@@ -26,14 +26,14 @@ const host = () => ({ notify: vi.fn(), report: vi.fn(), askConflict: vi.fn(), ch
 
 /** Buffers over a disk whose writes answer when the test says; `written` holds what each write carried. */
 function buffers() {
-  const writes: { text: string; done: ReturnType<typeof deferred<string>> }[] = [];
+  const writes: { text: string; expected: string | null; done: ReturnType<typeof deferred<string>> }[] = [];
   mockWindows("main");
   mockIPC((cmd, args) => {
-    const a = args as { path: string; text: string };
+    const a = args as { path: string; text: string; expected: { hash: string | null } };
     if (cmd === "read_file") return { path: a.path, text: "zero", hash: "h0" };
     if (cmd === "write_file") {
       const done = deferred<string>();
-      writes.push({ text: a.text, done });
+      writes.push({ text: a.text, expected: a.expected.hash, done });
       return done.promise;
     }
     return null;
@@ -132,7 +132,7 @@ describe("saving text files", () => {
     await loading;
     const buffer = texts.get("a");
     expect([buffer?.text, buffer?.saved, buffer?.dirty]).toEqual(["newer", "zero", true]);
-    expect(page.askConflict).toHaveBeenCalledWith("a");
+    expect(page.askConflict).toHaveBeenCalledWith("a", { hash: "h1" });
   });
 
   it("an_old_reload_cannot_report_success_for_a_reopened_buffer", async () => {
@@ -314,17 +314,18 @@ describe("saving text files", () => {
     const first = texts.save("a");
     const second = texts.save("a");
     await settle();
-    writes[0].done.reject({ code: "Conflict", message: "changed on disk" });
+    writes[0].done.reject({ code: "Conflict", message: "changed on disk", disk: { hash: "theirs" } });
     expect(await Promise.all([first, second])).toEqual([false, false]);
     expect(writes).toHaveLength(1);
-    // „Overwrite“ asked while a plain write runs: it writes after that one, over the disk.
-    const plain = texts.save("a", true);
+    // „Overwrite“ asked while a plain write runs: it writes after that one, over the version on disk it was for.
+    const plain = texts.save("a", { hash: "theirs" });
     texts.edit("a", "two");
-    const over = texts.save("a", true);
+    const over = texts.save("a", { hash: "theirs" });
     await settle();
     writes[1].done.resolve("h1");
     await settle();
     expect(writes.map((w) => w.text)).toEqual(["one", "one", "two"]);
+    expect(writes.map((w) => w.expected)).toEqual(["h0", "theirs", "theirs"]);
     writes[2].done.resolve("h2");
     expect(await Promise.all([plain, over])).toEqual([true, true]);
     expect(texts.get("a")).toMatchObject({ saved: "two", hash: "h2" });

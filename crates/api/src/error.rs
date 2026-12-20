@@ -142,9 +142,22 @@ pub enum ApiError {
         /// The paths that are not as before the step.
         left: Vec<Utf8PathBuf>,
     },
-    /// The file changed on disk since it was read; it was not written.
+    /// A step on files found the path not as it left it, or something in the way; nothing was changed. Writes of a
+    /// file in a version the user saw fail with [`ChangedOnDisk`](ApiError::ChangedOnDisk), which says what the file
+    /// holds.
     #[error("{0} changed on disk")]
     Conflict(Utf8PathBuf),
+    /// What a change means is no longer what its preview said; nothing changed, the user looks again.
+    #[error("Changed since the preview; look again")]
+    PreviewChanged,
+    /// The file is not in the version a write expected, but in `disk`; it was not written.
+    #[error("{path} changed on disk")]
+    ChangedOnDisk {
+        /// The file.
+        path: Utf8PathBuf,
+        /// What it holds now.
+        disk: commands::save::FileVersion,
+    },
     /// The format needs declarations of entities that neither the document nor its imports declare. With a
     /// `token`, the change waits for [`Core::add_declarations`](crate::Core::add_declarations).
     #[error("{format} needs declarations of {}", iris.join(", "))]

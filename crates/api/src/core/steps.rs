@@ -1,6 +1,7 @@
 //! Transactions on the model: execute, undo and redo, and what the writer refuses.
 
 use super::*;
+use commands::Side;
 
 impl Core {
     /// Applies `tx` on the writer thread; a rejection is an error with the structured reason.
@@ -13,36 +14,55 @@ impl Core {
 
     /// Undoes the latest step; without one, the answer has no effect and names the current revision.
     pub fn undo(&self) -> Result<AppliedDto, ApiError> {
-        self.inner.tasks.user_input();
-        let (state, _) = self.request(|reply| Request::UndoState { reply })?;
-        // A step on files first puts the files back; the writer then only moves it, before reloading, so that a
-        // failed reload leaves the step on the side the files are on.
-        let paths = match state.undo_external {
-            Some(token) => Some(self.file_step(token, true)?),
-            None => None,
-        };
-        let (result, revision) = self.request(|reply| Request::Undo { reply })?;
-        let applied = self.step(result.map_err(|r| self.rejected(r, &[]))?, revision)?;
-        if let Some(paths) = paths {
-            self.after_files(&paths)?;
-        }
-        Ok(applied)
+        self.history_step(Side::Undo)
     }
 
     /// Redoes the latest undone step, with the same ids.
     pub fn redo(&self) -> Result<AppliedDto, ApiError> {
+        self.history_step(Side::Redo)
+    }
+
+    /// Undoes or redoes the latest step. A step on files is reserved, does its work on the files, and the writer
+    /// then moves exactly that step, before reloading, so that a failed reload leaves the step on the side the files
+    /// are on. A step on files that fails stays where it is.
+    fn history_step(&self, side: Side) -> Result<AppliedDto, ApiError> {
         self.inner.tasks.user_input();
-        let (state, _) = self.request(|reply| Request::UndoState { reply })?;
-        let paths = match state.redo_external {
-            Some(token) => Some(self.file_step(token, false)?),
-            None => None,
+        let plain = || {
+            let (result, revision) = self.request(|reply| match side {
+                Side::Undo => Request::Undo { reply },
+                Side::Redo => Request::Redo { reply },
+            })?;
+            self.step(result.map_err(|r| self.rejected(r, &[]))?, revision)
         };
-        let (result, revision) = self.request(|reply| Request::Redo { reply })?;
-        let applied = self.step(result.map_err(|r| self.rejected(r, &[]))?, revision)?;
-        if let Some(paths) = paths {
-            self.after_files(&paths)?;
-        }
-        Ok(applied)
+        let Ok(state) = self.project() else {
+            return plain();
+        };
+        let session = Arc::clone(&state.session);
+        drop(state);
+        let _one = session
+            .history
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some((token, label)) =
+            self.request(|reply| Request::ReserveExternal { side, reply })?
+        else {
+            return plain();
+        };
+        let mut reservation = Reservation {
+            core: self,
+            side,
+            token,
+            label,
+            ended: false,
+        };
+        tasks::pause::point("history.file_step");
+        let done = self.file_step(&session, token, side == Side::Undo);
+        reservation.end(done.is_ok())?;
+        self.after_files(&done?)?;
+        Ok(AppliedDto {
+            label: reservation.label.clone(),
+            ..AppliedDto::none(self.inner.snapshots.latest().revision())
+        })
     }
 
     /// Applies the transaction that was refused for missing declarations under `token`, with the declarations
@@ -283,6 +303,37 @@ impl Core {
             }
             None => AppliedDto::none(revision),
         })
+    }
+}
+
+/// A step on files reserved by [`Core::history_step`]: ended once its work is done, or as not done if it is dropped
+/// before, so that no reservation outlives its caller.
+struct Reservation<'a> {
+    core: &'a Core,
+    side: Side,
+    token: u64,
+    label: String,
+    ended: bool,
+}
+
+impl Reservation<'_> {
+    fn end(&mut self, done: bool) -> Result<(), ApiError> {
+        self.ended = true;
+        self.core.request(|reply| Request::FinishExternal {
+            side: self.side,
+            token: self.token,
+            label: self.label.clone(),
+            done,
+            reply,
+        })
+    }
+}
+
+impl Drop for Reservation<'_> {
+    fn drop(&mut self) {
+        if !self.ended {
+            let _ = self.end(false);
+        }
     }
 }
 

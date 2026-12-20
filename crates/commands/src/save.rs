@@ -22,10 +22,48 @@ pub struct SaveOptions {
     /// The user agreed that a document without format-preserving output is rewritten canonically. The
     /// UI asks once per document; remembering the answer is up to API and UI.
     pub allow_rewrite: bool,
-    /// The user chose „Meine behalten“: write even though the file changed or vanished since it was read.
-    pub overwrite_external: bool,
+    /// The version of the file the user agreed to overwrite („Keep Mine“), besides the one last read or written.
+    /// A file that changed again is not overwritten.
+    pub overwrite: Option<FileVersion>,
     /// Whether a document written anew is read back before it is saved (`write.read_back`).
     pub read_back: model::ReadBack,
+}
+
+/// What a file holds, as far as replacing it goes: its content, or that there is none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FileVersion {
+    /// The file holds the bytes with this hash.
+    Content(ContentHash),
+    /// There is no file.
+    Missing,
+}
+
+impl FileVersion {
+    /// The version of a file holding `content` (`None`: no file).
+    pub fn of(content: Option<&[u8]>) -> FileVersion {
+        content.map_or(FileVersion::Missing, |bytes| {
+            FileVersion::Content(ContentHash::of(bytes))
+        })
+    }
+
+    /// The version of the file `path` now. Only a file that is not there is [`Missing`](FileVersion::Missing); one
+    /// that cannot be read is an error, never taken for gone.
+    pub fn read(path: &Utf8Path) -> io::Result<FileVersion> {
+        match std::fs::read(path) {
+            Ok(bytes) => Ok(FileVersion::Content(ContentHash::of(&bytes))),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(FileVersion::Missing),
+            Err(err) => Err(err),
+        }
+    }
+}
+
+/// What a write may replace.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Replaces {
+    /// The file only in one of these versions: as last read or written, or as the user agreed to overwrite it.
+    OneOf(Vec<FileVersion>),
+    /// Whatever the file holds, or none: the user named it as the target of a new file.
+    Anything,
 }
 
 /// The bytes of a document, ready to be written to its file.
@@ -88,6 +126,8 @@ pub enum SaveError {
     ExternallyChanged {
         /// The file.
         path: Utf8PathBuf,
+        /// The hash of what it holds now.
+        found: ContentHash,
     },
     /// The file vanished since it was last read or written.
     #[error("{path} was deleted or moved by another program")]
@@ -103,6 +143,18 @@ pub enum SaveError {
         /// The error.
         source: io::Error,
     },
+}
+
+impl SaveError {
+    /// What the file holds, where the file was not in a version the save may replace: the version a confirmation to
+    /// overwrite is for.
+    pub fn disk(&self) -> Option<FileVersion> {
+        match self {
+            SaveError::ExternallyChanged { found, .. } => Some(FileVersion::Content(*found)),
+            SaveError::ExternallyDeleted { .. } => Some(FileVersion::Missing),
+            _ => None,
+        }
+    }
 }
 
 /// The bytes to save `doc` with, built from `snapshot` and `sources` of the same revision; `None` if the document
@@ -178,47 +230,49 @@ impl From<WriteError> for SaveError {
 
 /// Writes `job` to its file atomically and returns the file's new state.
 ///
-/// First checks that the file is still the one last read or written, unless
-/// [`SaveOptions::overwrite_external`]. A file that already holds the bytes is left alone. Otherwise the
+/// The file must still be the one last read or written, or the version the user agreed to overwrite
+/// ([`SaveOptions::overwrite`]). A file that already holds the bytes is left alone. Otherwise the
 /// bytes go to a temporary file in the same folder, which is flushed to disk and renamed onto the file; a symbolic
 /// link is written through to its target. On any error the file is as it was and no temporary file is left.
 pub fn write(job: &SaveJob, options: &SaveOptions) -> Result<FileState, SaveError> {
-    let expected = (!options.overwrite_external).then_some(job.expected);
-    let file = write_bytes(&job.path, &job.bytes, expected)?;
+    let mut versions = vec![FileVersion::Content(job.expected)];
+    versions.extend(options.overwrite);
+    let file = write_bytes(&job.path, &job.bytes, &Replaces::OneOf(versions))?;
     tracing::debug!(path = %job.path, bytes = job.bytes.len(), rewrite = job.rewrite, "saved");
     Ok(file)
 }
 
 /// Writes `bytes` to the file `path` atomically, as [`write()`] does for a document: for files written apart from
-/// saving a document, e.g. by `noesis format`. `expected` is the hash of the file as read; a file with another hash
-/// or a missing file is refused. With `None` the file is written whatever it holds, or created.
+/// saving a document, e.g. by `noesis format`. A file in a version `replaces` does not allow is refused; checked
+/// before the bytes are written and again right before the file is replaced. A file that holds the bytes already
+/// passes.
 pub fn write_bytes(
     path: &Utf8Path,
     bytes: &[u8],
-    expected: Option<ContentHash>,
+    replaces: &Replaces,
 ) -> Result<FileState, SaveError> {
     let io_error = |source| SaveError::Io {
         path: path.to_owned(),
         source,
     };
-    atomic_file::write_checked(
-        path,
-        bytes,
-        &atomic_file::Policy::PROJECT_FILE,
-        |current| match (current, expected) {
-            (Some(current), Some(expected))
-                if current != bytes && ContentHash::of(current) != expected =>
+    atomic_file::write_checked(path, bytes, &atomic_file::Policy::PROJECT_FILE, |current| {
+        match replaces {
+            Replaces::OneOf(versions)
+                if current != Some(bytes) && !versions.contains(&FileVersion::of(current)) =>
             {
-                Err(SaveError::ExternallyChanged {
-                    path: path.to_owned(),
+                Err(match current {
+                    Some(current) => SaveError::ExternallyChanged {
+                        path: path.to_owned(),
+                        found: ContentHash::of(current),
+                    },
+                    None => SaveError::ExternallyDeleted {
+                        path: path.to_owned(),
+                    },
                 })
             }
-            (None, Some(_)) => Err(SaveError::ExternallyDeleted {
-                path: path.to_owned(),
-            }),
             _ => Ok(()),
-        },
-    )
+        }
+    })
     .map_err(|err| match err {
         atomic_file::Error::Refused(err) => err,
         atomic_file::Error::Io(source) => io_error(source),

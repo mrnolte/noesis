@@ -259,8 +259,8 @@ doc: DocIdDto | null } | null, ErrorDto>(__TAURI_INVOKE("problem_group_of", { pa
 	save: (docs: DocIdDto[], request: SaveRequest) => typedError<SaveReport, ErrorDto>(__TAURI_INVOKE("save", { docs, request })),
 	/**  Saves every document with unsaved changes („Save All“). */
 	saveAll: (request: SaveRequest) => typedError<SaveReport, ErrorDto>(__TAURI_INVOKE("save_all", { request })),
-	/**  „Keep Mine“ for documents whose files changed on disk: the next save overwrites the files. */
-	keepMine: (docs: DocIdDto[]) => typedError<null, ErrorDto>(__TAURI_INVOKE("keep_mine", { docs })),
+	/**  „Keep Mine“ for documents whose files changed on disk: the next save overwrites the files in the versions seen. */
+	keepMine: (seen: DiskChange[]) => typedError<null, ErrorDto>(__TAURI_INVOKE("keep_mine", { seen })),
 	/**  „Merge“ for documents whose files changed on disk: three-way on components, mine wins conflicts. */
 	mergeExternal: (docs: DocIdDto[]) => typedError<MergeReport, ErrorDto>(__TAURI_INVOKE("merge_external", { docs })),
 	/**
@@ -380,7 +380,7 @@ doc: DocIdDto | null } | null, ErrorDto>(__TAURI_INVOKE("problem_group_of", { pa
 	/**  What deleting files would mean. */
 	previewDeleteFiles: (paths: string[]) => typedError<DeleteFilesPreview, ErrorDto>(__TAURI_INVOKE("preview_delete_files", { paths })),
 	/**  Deletes files and folders as one undo step; returns its label. */
-	deleteFiles: (paths: string[]) => typedError<string, ErrorDto>(__TAURI_INVOKE("delete_files", { paths })),
+	deleteFiles: (paths: string[], key: string) => typedError<string, ErrorDto>(__TAURI_INVOKE("delete_files", { paths, key })),
 	/**  Moves a row in the source text. */
 	moveInText: (doc: DocIdDto, item: TextItemDto, before: 
 /**  A component of the document. */
@@ -532,8 +532,8 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 	inspectPaths: (paths: string[]) => typedError<InspectedPaths, ErrorDto>(__TAURI_INVOKE("inspect_paths", { paths })),
 	/**  The text of a file for the text tab: relative to the project folder or absolute. */
 	readFile: (path: string) => typedError<FileText, ErrorDto>(__TAURI_INVOKE("read_file", { path })),
-	/**  Writes the text tab's text to its file; with `expected`, only if the file still has that hash. */
-	writeFile: (path: string, text: string, expected: string | null) => typedError<string, ErrorDto>(__TAURI_INVOKE("write_file", { path, text, expected })),
+	/**  Writes the text tab's text to its file, only if the file is in the version `expected`. */
+	writeFile: (path: string, text: string, expected: FileVersionDto) => typedError<string, ErrorDto>(__TAURI_INVOKE("write_file", { path, text, expected })),
 	/**  The names of `sources` that `folder` of the project has already. */
 	addConflicts: (sources: string[], folder: string) => typedError<string[], ErrorDto>(__TAURI_INVOKE("add_conflicts", { sources, folder })),
 	/**  Copies files and folders into `folder` of the project, as a task. */
@@ -758,6 +758,8 @@ export type CheckCode =
 "NothingToDo" | 
 /**  Too large to keep for undo. */
 "TooLarge" | 
+/**  Holds what cannot be kept for undo as it is: a link, or a name that is not UTF-8. */
+"CannotKeep" | 
 /**  The settings for new entities do not apply. */
 "Settings" | 
 /**  The IRI names an entity of another kind (punning). */
@@ -925,6 +927,13 @@ export type DeleteFilesPreview = {
 	checks: Check[],
 	/**  Whether the files go to the trash; else they are kept in memory for undo. */
 	trash: boolean,
+	/**  Whether Edit ▸ Undo can bring them back: off with an undo depth of 0, which the trash does not change. */
+	undoable: boolean,
+	/**
+	 *  What the files, their consequences and the checks were: deleting is for this preview only
+	 *  ([`Core::delete_files`](crate::Core::delete_files)).
+	 */
+	key: string,
 };
 
 /**  What deleting entities would do. */
@@ -986,6 +995,17 @@ export type DiagnosticsChanged = {
 	changed: string[],
 	/**  Whether every diagnostic may have changed. */
 	all: boolean,
+};
+
+/**
+ *  A document whose file changed on disk while it had unsaved changes, with what the file holds: what the user
+ *  decides about.
+ */
+export type DiskChange = {
+	/**  The document. */
+	doc: DocIdDto,
+	/**  What its file holds. */
+	disk: FileVersionDto,
 };
 
 /**  A document of the session ([`DocId`]). */
@@ -1355,6 +1375,8 @@ export type ErrorCode =
 "TooLarge" | 
 /**  The file changed on disk since it was read. */
 "Conflict" | 
+/**  What a change means is no longer what its preview said: the UI shows the preview again. */
+"PreviewChanged" | 
 /**  A step on files failed and some paths could not be put back. */
 "RollbackFailed" | 
 /**  The request is blocked or impossible; the message says why. */
@@ -1383,6 +1405,11 @@ export type ErrorDto = {
 	path: string | null,
 	/**  The declarations a change waits for, for [`ErrorCode::MissingDeclarations`]. */
 	declarations: MissingDeclarationsDto | null,
+	/**
+	 *  What the file holds now, where a write found it in another version than expected: the version an
+	 *  overwrite the user agrees to is for.
+	 */
+	disk: FileVersionDto | null,
 };
 
 /**  What an ontology or catalog from outside the project does when dropped on the editor. */
@@ -1421,14 +1448,17 @@ export type ExternalFiles = {
 	web: ExternalEntry[],
 };
 
-/**  Documents with unsaved changes whose files changed on disk: the UI asks what to keep. */
+/**
+ *  Documents with unsaved changes whose files changed on disk: the UI asks what to keep. Each comes with what its
+ *  file holds now; a later event for the same document replaces it.
+ */
 export type ExternallyChanged = {
 	/**  The revision the documents are at. */
 	revision: RevisionDto,
-	/**  The documents. */
-	docs: DocIdDto[],
-	/**  Those of them whose files are gone. */
-	deleted: DocIdDto[],
+	/**  The documents whose files changed, each with its version on disk now. */
+	changed: DiskChange[],
+	/**  The documents whose files are back as last read or written: nothing left to decide. */
+	resolved: DocIdDto[],
 };
 
 /**  An editable field of a row. */
@@ -1655,6 +1685,15 @@ export type FileText = {
 	text: string,
 	/**  The hash of the bytes read, for [`Core::write_file`](crate::Core::write_file). */
 	hash: string,
+};
+
+/**
+ *  A version of a file on disk as the UI holds it: the hash of its content, without one if there is no file. The
+ *  version the user saw is what a confirmation to overwrite is for.
+ */
+export type FileVersionDto = {
+	/**  The hash of the content; without one, there is no file. */
+	hash: string | null,
 };
 
 /**  Folders of the project whose entries may have changed. */
@@ -2115,6 +2154,8 @@ export type MergeReport = {
 	revision: RevisionDto,
 	/**  The documents merged, each with the number of changes where it was kept against its file. */
 	merged: MergedDocument[],
+	/**  The documents not merged, each with the reason; their files are still to be decided about. */
+	failed: SaveErrorDto[],
 };
 
 /**  One merged document. */
@@ -3058,6 +3099,11 @@ export type SaveErrorDto = {
 	code: SaveErrorCode,
 	/**  What went wrong, in one sentence. */
 	message: string,
+	/**
+	 *  What the file holds now, for [`SaveErrorCode::ExternallyChanged`] and [`SaveErrorCode::ExternallyDeleted`]:
+	 *  the version a „Keep Mine“ is for.
+	 */
+	disk: FileVersionDto | null,
 };
 
 /**  What saving did. */

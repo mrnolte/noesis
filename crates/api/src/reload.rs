@@ -2,7 +2,7 @@
 //! [`Core::reload`](crate::Core::reload) coordinates resolution, retries and source mapping.
 
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use commands::{AddedDocument, ExternalChange, MovedDocument, Reloaded, Unsaved};
@@ -30,7 +30,7 @@ pub struct ReloadOptions {
 pub struct ReloadReport {
     /// The revision after it.
     pub revision: RevisionDto,
-    /// Documents with unsaved changes whose files changed; they were not reloaded.
+    /// Documents with unsaved changes whose files changed or could not be read; they were not reloaded.
     pub externally_changed: Vec<DocId>,
 }
 
@@ -430,6 +430,39 @@ impl Attempt {
             .iter()
             .map(|(doc, ..)| *doc)
             .chain(self.removed.iter().copied())
+    }
+}
+
+/// Work that may fail, done as a task of a group: an error ends the task as failed, with its message, and the error
+/// itself goes to whoever waits ([`crate::task::settled`]), as a result would.
+pub(crate) struct Fallible<T> {
+    pub(crate) title: String,
+    pub(crate) kind: TaskKind,
+    pub(crate) work: Box<dyn FnOnce() -> Result<T, ApiError> + Send>,
+    pub(crate) slot: Arc<Mutex<Option<Result<T, ApiError>>>>,
+}
+
+impl<T: Send + 'static> Task for Fallible<T> {
+    type Output = ();
+
+    fn title(&self) -> String {
+        self.title.clone()
+    }
+
+    fn kind(&self) -> TaskKind {
+        self.kind
+    }
+
+    fn run(self: Box<Self>, ctx: &TaskCtx<Self::Output>) -> Result<Self::Output, TaskError> {
+        ctx.checkpoint()?;
+        ctx.indeterminate();
+        let result = (self.work)();
+        let failed = result.as_ref().err().map(ToString::to_string);
+        *self.slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+        match failed {
+            Some(message) => Err(TaskError::Failed(message)),
+            None => Ok(()),
+        }
     }
 }
 

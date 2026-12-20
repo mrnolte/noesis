@@ -37,7 +37,8 @@ function report(failed: SaveErrorDto[], saved: number[] = []): SaveReport {
 }
 
 function failure(doc: number, code: SaveErrorDto["code"]): SaveErrorDto {
-  return { doc, path: doc === 1 ? "/p/a.ttl" : "/p/o.ofn", code, message: `${code}` };
+  const disk = code === "ExternallyChanged" ? { hash: `h${doc}` } : code === "ExternallyDeleted" ? { hash: null } : null;
+  return { doc, path: doc === 1 ? "/p/a.ttl" : "/p/o.ofn", code, message: `${code}`, disk };
 }
 
 /** A workspace with the project `/p` and the save dialogs mounted. */
@@ -469,7 +470,7 @@ describe("saving", () => {
         case "reload_documents":
           return 6;
         case "merge_external":
-          return { revision: 7, merged: [{ doc: 1, conflicts: 2 }] };
+          return { revision: 7, merged: [{ doc: 1, conflicts: 2 }], failed: [] };
         case "save":
           return report([], [1]);
         default:
@@ -477,7 +478,7 @@ describe("saving", () => {
       }
     });
     const w = opened();
-    const external = () => w.saving.externally({ revision: 5, docs: [1], deleted: [] });
+    const external = () => w.saving.externally({ revision: 5, changed: [{ doc: 1, disk: { hash: "h1" } }], resolved: [] });
 
     external();
     flushSync();
@@ -500,12 +501,85 @@ describe("saving", () => {
 
     // A deleted file cannot be merged; keeping mine recreates it.
     w.saving.dismiss();
-    w.saving.externally({ revision: 8, docs: [1], deleted: [1] });
+    w.saving.externally({ revision: 8, changed: [{ doc: 1, disk: { hash: null } }], resolved: [] });
     flushSync();
     expect(title()).toBe("a.ttl Deleted on Disk");
     expect(document.body.textContent).not.toContain("Merge");
     button("Keep Mine (Recreate File on Save)").click();
     await until(() => calls.filter(([cmd]) => cmd === "keep_mine").length === 2);
+  });
+
+  it("keep_mine_answers_only_for_the_documents_it_showed", async () => {
+    const calls: [string, unknown][] = [];
+    mockIPC((cmd, args) => {
+      calls.push([cmd, args]);
+      if (cmd === "save_all") return report([failure(1, "ExternallyChanged")]);
+      return cmd === "save" ? report([], [1]) : null;
+    });
+    const w = opened();
+    await w.saving.saveAll();
+    flushSync();
+    // While the question about a.ttl shows, o.ofn is deleted on disk: it waits for its own question.
+    w.saving.externally({ revision: 6, changed: [{ doc: 2, disk: { hash: null } }], resolved: [] });
+    flushSync();
+    expect(title()).toBe("a.ttl Changed on Disk");
+    button("Keep Mine (Overwrite File on Save)").click();
+    await until(() => calls.some(([cmd]) => cmd === "save"));
+    expect(calls.filter(([cmd]) => cmd === "keep_mine" || cmd === "save")).toEqual([
+      ["keep_mine", { seen: [{ doc: 1, disk: { hash: "h1" } }] }],
+      ["save", { docs: [1], request: { allowRewrite: false } }],
+    ]);
+    flushSync();
+    expect(title()).toBe("o.ofn Deleted on Disk");
+    expect(w.externallyChanged).not.toContain(1);
+  });
+
+  it("a_document_leaves_a_question_about_several_when_its_file_changes_again", async () => {
+    mockIPC(() => null);
+    const w = opened();
+    w.saving.externally({ revision: 5, changed: [{ doc: 1, disk: { hash: "h1" } }, { doc: 2, disk: { hash: "h2" } }], resolved: [] });
+    flushSync();
+    expect(title()).toBe("2 Files Changed on Disk");
+    // o.ofn is deleted while the question shows: the question is about a.ttl alone, o.ofn waits for its own.
+    w.saving.externally({ revision: 6, changed: [{ doc: 2, disk: { hash: null } }], resolved: [] });
+    flushSync();
+    expect(title()).toBe("a.ttl Changed on Disk");
+    w.saving.dismiss();
+    flushSync();
+    expect(title()).toBe("o.ofn Deleted on Disk");
+  });
+
+  it("a_question_follows_its_document_and_goes_when_the_file_is_back", async () => {
+    mockIPC(() => null);
+    const w = opened();
+    w.saving.externally({ revision: 5, changed: [{ doc: 1, disk: { hash: null } }], resolved: [] });
+    flushSync();
+    expect(title()).toBe("a.ttl Deleted on Disk");
+    // Made again: the question is about a changed file now, with Merge.
+    w.saving.externally({ revision: 6, changed: [{ doc: 1, disk: { hash: "h2" } }], resolved: [] });
+    flushSync();
+    expect(title()).toBe("a.ttl Changed on Disk");
+    expect(button("Merge")).toBeTruthy();
+    expect(w.saving.dialog).toMatchObject({ changes: [{ doc: 1, disk: { hash: "h2" } }] });
+    // Back as last read: nothing is left to ask.
+    w.saving.externally({ revision: 7, changed: [], resolved: [1] });
+    flushSync();
+    expect(w.saving.dialog).toBeNull();
+  });
+
+  it("a_document_merge_could_not_take_stays_to_be_decided", async () => {
+    mockIPC((cmd) =>
+      cmd === "merge_external"
+        ? { revision: 7, merged: [{ doc: 1, conflicts: 0 }], failed: [{ ...failure(2, "Io"), message: "o.ofn does not read at line 3" }] }
+        : null,
+    );
+    const w = opened();
+    w.externallyChanged = [1, 2];
+    await w.saving.merge([1, 2]);
+    flushSync();
+    expect(title()).toBe("o.ofn Not Merged");
+    expect(document.body.textContent).toContain("does not read at line 3");
+    expect(w.externallyChanged).toEqual([2]);
   });
 
   it("keep_mine_after_refused_save_saves_at_once", async () => {

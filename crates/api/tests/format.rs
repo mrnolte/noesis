@@ -176,3 +176,59 @@ fn format_errors_are_reported() {
     // Nothing was written.
     assert_eq!(fs::read(&file).unwrap_or_else(|e| panic!("{e}")), before);
 }
+
+/// Another name for `file` in its folder: a link where the system makes one without rights, else the name in
+/// capitals on a volume that ignores case. `None` where neither is at hand.
+fn alias_of(file: &Utf8PathBuf) -> Option<Utf8PathBuf> {
+    #[cfg(unix)]
+    {
+        let alias = file.with_file_name("alias.ttl");
+        std::os::unix::fs::symlink(file, &alias).ok()?;
+        Some(alias)
+    }
+    #[cfg(not(unix))]
+    {
+        let alias = file.with_file_name(file.file_name()?.to_uppercase());
+        alias.exists().then_some(alias)
+    }
+}
+
+#[test]
+fn another_name_for_the_source_gets_the_same_protection() {
+    use api::ApiError;
+    let messy = "@prefix : <http://example.org/o#> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n<http://example.org/o> a owl:Ontology .\n:A   a    owl:Class .\n";
+    for locked in [true, false] {
+        let folder = common::folder();
+        let file = folder.path.join("o.ttl");
+        fs::write(&file, messy).unwrap_or_else(|e| panic!("{e}"));
+        if locked {
+            fs::create_dir(folder.path.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+            fs::write(
+                folder.path.join(".noesis/settings.toml"),
+                "[project]\nlocked = [\"o.ttl\"]\n",
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+        }
+        let project =
+            Project::open(&folder.path, &OpenOptions::default()).unwrap_or_else(|e| panic!("{e}"));
+        let Some(alias) = alias_of(&file) else {
+            return;
+        };
+        let request = FormatRequest {
+            output: Some(alias.clone()),
+            ..FormatRequest::default()
+        };
+        if locked {
+            let result = project.format(&file, &request);
+            assert!(matches!(result, Err(ApiError::ReadOnly(_))), "{result:?}");
+            assert_eq!(fs::read_to_string(&file).unwrap_or_default(), messy);
+            continue;
+        }
+        // Changed after loading: not overwritten through the other name either.
+        let theirs = format!("{messy}:B a owl:Class .\n");
+        fs::write(&file, &theirs).unwrap_or_else(|e| panic!("{e}"));
+        let result = project.format(&file, &request);
+        assert!(matches!(result, Err(ApiError::Save(_))), "{result:?}");
+        assert_eq!(fs::read_to_string(&file).unwrap_or_default(), theirs);
+    }
+}

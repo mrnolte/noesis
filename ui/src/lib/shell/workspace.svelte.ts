@@ -531,7 +531,9 @@ export class Workspace {
       case "EntriesFollowed":
         return this.followed(event.payload);
       case "SettingsChanged":
-        // What shows follows from the events the change brings (model, diagnostics, name).
+        // What shows follows from the events the change brings (model, diagnostics, name); the undo depth trims the
+        // history without one.
+        void this.loadUndo();
         return;
       case "EntityIndexReady":
         for (const listener of this.indexListeners) listener(event.payload.revision);
@@ -643,9 +645,7 @@ export class Workspace {
   private external(event: ModelChanged) {
     this.undoForgotten = event.undo_forgotten;
     const reloaded = new Set([...event.changed_docs, ...event.documents_removed]);
-    if (this.externallyChanged.some((doc) => reloaded.has(doc))) {
-      this.externallyChanged = this.externallyChanged.filter((doc) => !reloaded.has(doc));
-    }
+    this.saving.settled([...reloaded]);
     // Added and moved files are named once the project knows them; each file once, also if it came and changed.
     const known = event.documents_added.length > 0 || event.documents_moved.length > 0 ? this.loadProject() : Promise.resolve();
     for (const doc of event.documents_moved) void this.loadDocument(doc);
@@ -664,7 +664,7 @@ export class Workspace {
 
   /** Documents with unsaved changes whose files changed on disk: the user decides. */
   private externally(event: ExternallyChanged) {
-    const next = new Set([...this.externallyChanged, ...event.docs]);
+    const next = new Set([...this.externallyChanged, ...event.changed.map((c) => c.doc)]);
     this.externallyChanged = [...next];
     this.saving.externally(event);
   }

@@ -18,7 +18,7 @@
 //! writer record the new file state; [`Core::merge_external`] merges files changed on disk into documents with
 //! unsaved changes. The core saves by itself as [`AutoSave`] says.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::sync::Weak;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use commands::merge::{External, MergeRejection, Merged};
-use commands::save::{SaveJob, SaveOptions};
+use commands::save::{FileVersion, SaveJob, SaveOptions};
 use commands::{
     Applied, ChangeSet, Coalesce, Command, ExternalApplied, ExternalChange, ExternalRejection,
     PlannedInput, Rejection, Snapshots, Transaction, UndoState, Unsaved, Writer,
@@ -70,8 +70,8 @@ use crate::project::{
 };
 use crate::reload::{self, ReloadOptions, ReloadReport, Work};
 use crate::save::{
-    AutoSave, Choices, Hold, MergeReport, MergedDocument, OwnWrites, SaveErrorCode, SaveErrorDto,
-    SaveReport, SaveRequest,
+    AutoSave, Choices, DiskChange, Hold, MergeReport, MergedDocument, OwnWrites, SaveErrorCode,
+    SaveErrorDto, SaveReport, SaveRequest,
 };
 use crate::source::{
     DraftDto, EditorId, EntitySourceView, InputDto, InputRef, InputResult, LineOrigin,
@@ -187,6 +187,8 @@ struct Inner {
     reloading: Mutex<()>,
     /// The files being written by saving.
     own_writes: OwnWrites,
+    /// One write per file at a time.
+    turns: Arc<crate::save::Turns>,
     /// The user's settings.
     user_settings: crate::UserSettings,
     /// Hears changes of the user's settings while the core lives.
@@ -202,6 +204,9 @@ struct Inner {
     /// How often a save by itself was asked for, for tests.
     #[cfg(any(test, feature = "test-hooks"))]
     auto_saves_asked: AtomicU64,
+    /// How many rounds of saving by itself ended, reports sent, for tests.
+    #[cfg(any(test, feature = "test-hooks"))]
+    auto_save_rounds: AtomicU64,
     /// Holds on saving, for tests.
     save_hold: Arc<Hold>,
     /// Holds on copying files into the project after its first file, for tests.
@@ -234,8 +239,9 @@ pub(crate) struct Session {
     watcher: Mutex<Option<resolver::watch::Watcher>>,
     /// The settings in effect: the user's and the project's, as last read.
     settings: RwLock<Arc<settings::Settings>>,
-    /// Documents with unsaved changes whose files changed on disk and were not reloaded.
-    externally_changed: Mutex<BTreeSet<DocId>>,
+    /// Documents with unsaved changes whose files changed on disk and were not reloaded, with what the files held
+    /// when the change was seen.
+    externally_changed: Mutex<BTreeMap<DocId, FileVersion>>,
     /// What the user decided about saving documents.
     choices: Mutex<Choices>,
     /// The last transaction refused for something the user decides about, until they do
@@ -272,8 +278,10 @@ pub(crate) struct Session {
     language_details: Arc<crate::language_details::DetailsCache>,
     /// The keyed components of documents, for finding saved axioms.
     keys: KeyCache,
-    /// The steps on files of the undo and redo stacks, by token, and the last token.
-    file_steps: Mutex<(u64, HashMap<u64, crate::fileops::FileStep>)>,
+    /// The steps on files of the undo and redo stacks, by token; freed when the writer drops their entries.
+    file_steps: Mutex<HashMap<u64, crate::fileops::FileStep>>,
+    /// Held while undo or redo moves through the history, or a step on files is made: one at a time.
+    history: Mutex<()>,
     /// The settings entries that followed moved files, by token, until taken back, and the last token.
     followed: Mutex<(u64, HashMap<u64, crate::fileops::FileStep>)>,
 }
@@ -285,6 +293,17 @@ impl std::fmt::Debug for Session {
 }
 
 impl Session {
+    /// Lets go of the steps on files `tokens`, whose entries the writer dropped.
+    pub(crate) fn forget_file_steps(&self, tokens: &[u64]) {
+        let mut steps = self
+            .file_steps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        for token in tokens {
+            steps.remove(token);
+        }
+    }
+
     /// A session whose settings are `settings`.
     pub(crate) fn with_settings(settings: settings::Settings) -> Session {
         Session {
@@ -376,6 +395,20 @@ enum Request {
     RecordExternal {
         label: String,
         token: u64,
+        undoable: bool,
+        reply: Sender<()>,
+    },
+    /// Reserves the external step on top of a stack: its token and label.
+    ReserveExternal {
+        side: commands::Side,
+        reply: Sender<Option<(u64, String)>>,
+    },
+    /// Ends the reservation of an external step; `done` if the core did its work.
+    FinishExternal {
+        side: commands::Side,
+        token: u64,
+        label: String,
+        done: bool,
         reply: Sender<()>,
     },
     /// Applies files changed on disk: `build` makes the change on the writer's latest snapshot.
@@ -555,6 +588,7 @@ impl Core {
                 mapping,
                 reloading: Mutex::new(()),
                 own_writes: OwnWrites::default(),
+                turns: Arc::default(),
                 user_settings: options.user_settings.clone(),
                 _user_listener: Arc::clone(&user_listener),
                 in_effect: Mutex::new(None),
@@ -562,6 +596,8 @@ impl Core {
                 auto_save_again: AtomicBool::new(false),
                 #[cfg(any(test, feature = "test-hooks"))]
                 auto_saves_asked: AtomicU64::new(0),
+                #[cfg(any(test, feature = "test-hooks"))]
+                auto_save_rounds: AtomicU64::new(0),
                 save_hold: Arc::default(),
                 copy_hold: Arc::default(),
                 diagnostic_generation: AtomicU64::new(0),
