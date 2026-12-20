@@ -174,9 +174,9 @@ pub struct ProblemGroup {
 /// The groups of the Problems window.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct ProblemSummary {
-    /// The revision checked.
+    /// The latest revision.
     pub revision: RevisionDto,
-    /// Whether source texts are still being mapped after opening: the list may be incomplete.
+    /// Whether that revision is still being checked: the problems are those of an older one, or what was found so far.
     pub partial: bool,
     /// Project first, then the files by path; groups without a problem the filter lets through are left out.
     pub groups: Vec<ProblemGroup>,
@@ -195,9 +195,9 @@ pub struct ProblemSummary {
 /// window.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct ViewProblemGroup {
-    /// The revision checked.
+    /// The latest revision.
     pub revision: RevisionDto,
-    /// Whether source texts are still being mapped after opening: the list may be incomplete.
+    /// As [`ProblemSummary::partial`].
     pub partial: bool,
     /// The problems listed, by severity.
     pub counts: SeverityCounts,
@@ -208,7 +208,7 @@ pub struct ViewProblemGroup {
 /// One page of a group.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct ProblemPage {
-    /// The revision checked.
+    /// The latest revision.
     pub revision: RevisionDto,
     /// How many problems the group has under the filter.
     pub total: usize,
@@ -286,7 +286,7 @@ pub(crate) struct DiagnosticIndex {
     /// Per document the places with a range, without information, by start.
     ranges: HashMap<DocId, Vec<RangeHit>>,
     groups: Vec<Group>,
-    /// The source texts the places were found in (by address), `None` without them.
+    /// The source texts the places were found in, `None` without them.
     texts: Option<TextsKey>,
     /// What the search looks in, per diagnostic; made at the first search.
     search: std::sync::OnceLock<Vec<String>>,
@@ -294,15 +294,30 @@ pub(crate) struct DiagnosticIndex {
     stand: u64,
 }
 
-/// The source texts of the documents by address: a text that changes, changes its address.
-pub(crate) type TextsKey = Vec<(DocId, usize)>;
+/// The versions of the source texts of the documents: a text that changes is another `Arc`. The weak references keep
+/// its address from being given to a newer text.
+#[derive(Clone)]
+pub(crate) struct TextsKey(Vec<(DocId, std::sync::Weak<syntax::SourceText>)>);
+
+impl PartialEq for TextsKey {
+    fn eq(&self, other: &TextsKey) -> bool {
+        self.0.len() == other.0.len()
+            && self
+                .0
+                .iter()
+                .zip(&other.0)
+                .all(|((a, v), (b, w))| a == b && std::sync::Weak::ptr_eq(v, w))
+    }
+}
 
 /// The key of `sources`.
 pub(crate) fn texts_key(sources: &syntax::Sources) -> TextsKey {
-    sources
-        .iter()
-        .map(|(doc, text)| (doc, std::sync::Arc::as_ptr(text) as usize))
-        .collect()
+    TextsKey(
+        sources
+            .iter()
+            .map(|(doc, text)| (doc, std::sync::Arc::downgrade(text)))
+            .collect(),
+    )
 }
 
 /// A place with a range in a source text.

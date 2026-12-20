@@ -19,21 +19,34 @@ impl Shown {
 }
 
 /// What the diagnostic index was built for: the model (so that mapping the source texts, which moves the revision and
-/// not the model, keeps it), the project state (by address) and the generation of resets.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// not the model, keeps it), the project state and the generation of resets.
+#[derive(Clone)]
 pub(super) struct IndexKey {
     pub(super) model: crate::language::key::ModelKey,
-    pub(super) state: usize,
+    state: std::sync::Weak<ProjectState>,
     generation: u64,
+}
+
+impl PartialEq for IndexKey {
+    fn eq(&self, other: &IndexKey) -> bool {
+        self.generation == other.generation
+            && std::sync::Weak::ptr_eq(&self.state, &other.state)
+            && self.model == other.model
+    }
 }
 
 impl IndexKey {
     fn of(state: &Arc<ProjectState>, snapshot: &model::Snapshot, generation: u64) -> IndexKey {
         IndexKey {
             model: crate::language::key::ModelKey::of(snapshot),
-            state: Arc::as_ptr(state) as usize,
+            state: Arc::downgrade(state),
             generation,
         }
+    }
+
+    /// Whether it is of the project state `state`, of whatever model.
+    pub(super) fn is_of(&self, state: &ProjectState) -> bool {
+        std::ptr::eq(self.state.as_ptr(), state)
     }
 }
 
@@ -202,7 +215,7 @@ impl Core {
             .unwrap_or_else(PoisonError::into_inner);
         if shown
             .as_ref()
-            .is_some_and(|shown| shown.whole && shown.key.state == key.state)
+            .is_some_and(|shown| shown.whole && shown.key.is_of(state))
         {
             return;
         }
@@ -346,8 +359,9 @@ impl Core {
     }
 
     /// Like [`Core::diagnostic_index`], but never waits for a build: while the findings are being built (on a task,
-    /// in the background), the answer is the index of an older revision, or for the first one only the problems
-    /// that need no rules (resolver, syntax), with `partial` true. The build ends with `DiagnosticsChanged { all }`.
+    /// in the background), the answer is the index of an older model, or for the first one what is found so far, else
+    /// only the problems that need no rules (resolver, syntax). `partial` is true for each of them: only problems
+    /// built for the latest model count as checked. The build ends with `DiagnosticsChanged { all }`.
     pub(super) fn diagnostic_index_soon(
         &self,
     ) -> Result<(RevisionDto, bool, Arc<DiagnosticIndex>), ApiError> {
@@ -359,8 +373,8 @@ impl Core {
         let texts = crate::diagnostic::view::texts_key(&sources);
         let mut places_missing = false;
         // Of this project, of whatever model, never the findings of another one: the whole findings of an older
-        // revision stand for the time being (the check of the new one shows as a task); what the open tabs show is
-        // found first and counts while nothing whole is there.
+        // revision stand for the time being; what the open tabs show is found first and counts while nothing whole
+        // is there.
         let shown = {
             let shown = state
                 .session
@@ -374,11 +388,9 @@ impl Core {
                         return Ok((snapshot.revision().into(), false, Arc::clone(&shown.index)));
                     }
                     places_missing = true;
-                    Some((true, Arc::clone(&shown.index)))
+                    Some(Arc::clone(&shown.index))
                 }
-                Some(shown) if shown.key.state == key.state => {
-                    Some((shown.whole, Arc::clone(&shown.index)))
-                }
+                Some(shown) if shown.key.is_of(&state) => Some(Arc::clone(&shown.index)),
                 Some(_) | None => None,
             }
         };
@@ -436,12 +448,7 @@ impl Core {
                     .unwrap_or_else(PoisonError::into_inner) = failure.map(|why| (key, why));
             });
         }
-        // The places only missing: the problems are all there.
-        if places_missing && let Some((_, index)) = shown {
-            return Ok((snapshot.revision().into(), false, index));
-        }
-        let whole = shown.as_ref().is_some_and(|(whole, _)| *whole);
-        let index = shown.map(|(_, index)| index).unwrap_or_else(|| {
+        let index = shown.unwrap_or_else(|| {
             Arc::new(DiagnosticIndex::new(
                 state.check_with(
                     &snapshot,
@@ -451,7 +458,8 @@ impl Core {
                 &state.root,
             ))
         });
-        Ok((snapshot.revision().into(), !whole, index))
+        // Only the places missing: the problems are all there.
+        Ok((snapshot.revision().into(), !places_missing, index))
     }
 
     /// Tries the check again after it failed: forgets the failure and builds anew.
@@ -864,19 +872,68 @@ impl Core {
     }
 
     /// Sets the targets of the ontology `doc` (`side` Ontology) or of its imports closure: profiles (`EL`) and at most
-    /// one description logic name (`ALC`); empty removes them. One undoable step on `.noesis/settings.toml`; `None` if
-    /// the targets are those set already (nothing changes, nothing runs). A text that is no target fails with
+    /// one description logic name (`ALC`); empty removes them. `expected` are the targets the choice was made on: if
+    /// the settings file has others by now, nothing is written and the answer names them. One undoable step on
+    /// `.noesis/settings.toml`; none if the targets are those set already. A text that is no target fails with
     /// [`ApiError::Invalid`].
     pub fn set_language_targets(
         &self,
         doc: DocId,
         side: crate::language::TargetSide,
+        expected: &[String],
         targets: &[String],
-    ) -> Result<Option<AppliedDto>, ApiError> {
+    ) -> Result<crate::language::TargetsSet, ApiError> {
+        use crate::language::{TargetSide, TargetsSet};
         self.inner.tasks.user_input();
         let state = self.project()?;
         let root = state.settings_to_change()?;
-        let parsed = targets
+        let expected = Self::targets_written(expected)?;
+        let target = Self::targets_written(targets)?;
+        let file = self.target_file(&state, doc)?;
+        let label = if target.is_empty() {
+            "Remove Targets".to_owned()
+        } else {
+            format!("Set Targets {}", target.join(", "))
+        };
+        // What the file had instead of `expected`, if it did.
+        let found: std::cell::RefCell<Option<Vec<String>>> = std::cell::RefCell::default();
+        let applied = self.settings_step(&root.join(settings::PROJECT_SETTINGS), label, || {
+            settings::with_language_target_changed(root, &file, |entry| {
+                let (ontology, closure) =
+                    crate::diagnostic::language::read_entry(entry).unwrap_or_default();
+                let (shown, texts) = match side {
+                    TargetSide::Ontology => (ontology, &mut entry.ontology),
+                    TargetSide::Closure => (closure, &mut entry.closure),
+                };
+                let shown: Vec<String> = shown.iter().map(ToString::to_string).collect();
+                if shown != expected {
+                    let changed = ApiError::Conflict(root.join(settings::PROJECT_SETTINGS));
+                    *found.borrow_mut() = Some(shown);
+                    return Err(changed);
+                }
+                // The same targets in any order or spelling stay as they are written.
+                if shown != target || texts.len() != target.len() {
+                    texts.clone_from(&target);
+                }
+                Ok(())
+            })
+        });
+        if let Some(current) = found.into_inner() {
+            return Ok(TargetsSet::Changed { current });
+        }
+        let applied = applied?;
+        if applied.effect {
+            self.check_language(&state, &self.inner.snapshots.latest());
+            self.inner
+                .events
+                .send(&Event::LanguageChanged(LanguageChanged { doc: doc.into() }));
+        }
+        Ok(TargetsSet::Set { applied })
+    }
+
+    /// `texts` as targets in their order, each as Noesis writes it.
+    fn targets_written(texts: &[String]) -> Result<Vec<String>, ApiError> {
+        let parsed = texts
             .iter()
             .map(|t| t.trim())
             .filter(|t| !t.is_empty())
@@ -888,53 +945,11 @@ impl Core {
                 })
             })
             .collect::<Result<Vec<_>, ApiError>>()?;
-        let target: Vec<String> = crate::diagnostic::language::order(parsed)
+        Ok(crate::diagnostic::language::order(parsed)
             .map_err(|why| ApiError::Invalid(format!("Targets with {why}")))?
             .iter()
             .map(ToString::to_string)
-            .collect();
-        let file = self.target_file(&state, doc)?;
-        let mut entry = state
-            .settings()
-            .language_targets()
-            .into_iter()
-            .find(|t| t.file == file)
-            .unwrap_or_else(|| settings::LanguageTarget {
-                file,
-                ontology: Vec::new(),
-                closure: Vec::new(),
-            });
-        let now = match side {
-            crate::language::TargetSide::Ontology => &mut entry.ontology,
-            crate::language::TargetSide::Closure => &mut entry.closure,
-        };
-        // The same targets as written (in any order or spelling): nothing to do.
-        let written: Vec<String> = crate::diagnostic::language::order(
-            now.iter()
-                .filter_map(|t| t.parse::<model::language::Target>().ok())
-                .collect(),
-        )
-        .unwrap_or_default()
-        .iter()
-        .map(ToString::to_string)
-        .collect();
-        if written == target && now.len() == target.len() {
-            return Ok(None);
-        }
-        now.clone_from(&target);
-        let label = if target.is_empty() {
-            "Remove Targets".to_owned()
-        } else {
-            format!("Set Targets {}", target.join(", "))
-        };
-        let applied = self.settings_step(&root.join(settings::PROJECT_SETTINGS), label, || {
-            Ok(settings::with_language_target(root, &entry)?)
-        })?;
-        self.check_language(&state, &self.inner.snapshots.latest());
-        self.inner
-            .events
-            .send(&Event::LanguageChanged(LanguageChanged { doc: doc.into() }));
-        Ok(Some(applied))
+            .collect())
     }
 
     /// `text` read as a target: as Noesis writes it (`EL`, `SHIQ(D)`), or [`ApiError::Invalid`] with why

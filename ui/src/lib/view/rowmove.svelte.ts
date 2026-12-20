@@ -36,7 +36,7 @@ export class RowMoves {
   /** Whether the row of `item` moves in the text: only rows of the ordered groups of an editable ontology. */
   readonly orderFor = (item: Item): Order | null => {
     const { view, target, ws } = this.s;
-    if (item.type !== "entry" || !view?.reorder || target.type !== "ontology") return null;
+    if (item.type !== "entry" || !this.s.live || !view?.reorder || target.type !== "ontology") return null;
     const editable = ws.documents.get(target.doc)?.editable ?? false;
     return orderOf(item.group, item.group.entries.indexOf(item.entry), view.reorder, editable);
   };
@@ -44,7 +44,7 @@ export class RowMoves {
   /** Sends a move of the text; the view follows with the event. */
   private send(move: { item: TextItemDto; before: TextItemDto | null } | null) {
     const { view, target, ws } = this.s;
-    if (!move || !view || target.type !== "ontology") return;
+    if (!move || !view || !this.s.live || target.type !== "ontology") return;
     void call(commands.moveInText(target.doc, move.item, move.before, view.revision)).catch((err) => ws.report(err));
   }
 
@@ -91,6 +91,7 @@ export class RowMoves {
     }
     const group = item.group;
     const index = group.entries.indexOf(item.entry);
+    const key = this.s.current.key;
     const root = this.s.list?.element();
     if (!root) return;
     // The rows of the group in sight, with their place among the rows that move.
@@ -118,7 +119,10 @@ export class RowMoves {
         const y = j < visible.length ? visible[j].top : last.bottom;
         return { value: gap, label: "Move Here", preview: { x: first.left + 8, y: y - 1, w: first.width - 16, h: 2 } };
       },
-      (to) => this.send(moveTo(group, index, to.value)),
+      // Dropped after the tab went to another target: the gap is none of its view.
+      (to) => {
+        if (this.s.current.key === key) this.send(moveTo(group, index, to.value));
+      },
     );
   };
 

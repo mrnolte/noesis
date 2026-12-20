@@ -29,7 +29,7 @@ function key(node: Element, name: string) {
 const editor = () => document.querySelector<HTMLElement>("[contenteditable]");
 
 describe("answers to row fields", () => {
-  it.fails("a_successful_commit_preserves_text_entered_while_waiting", async () => {
+  it("a_successful_commit_preserves_text_entered_while_waiting", async () => {
     const pending = deferred<FieldError | null>();
     const sent: string[] = [];
     mountTest(FieldBox, {
@@ -52,7 +52,7 @@ describe("answers to row fields", () => {
     expect(editor()?.textContent).toBe("first plus more");
   });
 
-  it.fails("a_rejection_does_not_mark_text_typed_after_submit_as_invalid", async () => {
+  it("a_rejection_does_not_mark_text_typed_after_submit_as_invalid", async () => {
     const pending = deferred<FieldError | null>();
     mountTest(FieldBox, {
       target: document.body,
@@ -69,6 +69,47 @@ describe("answers to row fields", () => {
     await settle();
     expect(editor()?.textContent).toBe("corrected");
     expect(editor()?.getAttribute("aria-invalid")).toBe("false");
+  });
+
+  it("text_typed_while_waiting_goes_out_after_the_field_was_left", async () => {
+    const answers = [deferred<FieldError | null>(), deferred<FieldError | null>()];
+    const sent: string[] = [];
+    mountTest(FieldBox, {
+      target: document.body,
+      props: { editing: true, text: "old", editable: true, label: "Value", oncommit: (text: string) => (sent.push(text), answers[sent.length - 1].promise) },
+    });
+    await settle();
+    const box = editor()!;
+    box.textContent = "first";
+    key(box, "Enter");
+    await tick();
+    box.textContent = "second";
+    box.blur();
+    answers[0].resolve(null);
+    await settle();
+    expect(sent).toEqual(["first", "second"]);
+    answers[1].resolve(null);
+    await settle();
+    expect(editor()).toBeNull();
+  });
+
+  it("typing_back_to_the_first_text_while_waiting_is_a_change_again", async () => {
+    const answers = [deferred<FieldError | null>(), deferred<FieldError | null>()];
+    const sent: string[] = [];
+    mountTest(FieldBox, {
+      target: document.body,
+      props: { editing: true, text: "old", editable: true, label: "Value", oncommit: (text: string) => (sent.push(text), answers[sent.length - 1].promise) },
+    });
+    await settle();
+    const box = editor()!;
+    box.textContent = "new";
+    key(box, "Enter");
+    await tick();
+    box.textContent = "old";
+    box.blur();
+    answers[0].resolve(null);
+    await settle();
+    expect(sent).toEqual(["new", "old"]);
   });
 
   it("a_commit_answered_after_cancel_leaves_the_editing_begun_since_open", async () => {

@@ -54,7 +54,7 @@ pub use catalog::{
 };
 pub use duplicates::DuplicateStatement;
 pub use file_format::{apply_file_format, load};
-pub use frame_text::{FramePart, FrameText, OTHER_FRAMES, frame_text};
+pub use frame_text::{EntityFrame, FramePart, FrameText, OTHER_FRAMES, frame_text};
 pub use input::{
     DocumentInput, InputPlan, LoadingTree, ReadError, ReparseError, Reparsed, input_document,
     read_functional_pending, read_loading_pending, read_tolerant, read_tree, read_tree_pending,

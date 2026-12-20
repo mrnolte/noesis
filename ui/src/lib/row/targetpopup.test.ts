@@ -15,7 +15,7 @@ function deferred<T>() {
   return { resolve, promise };
 }
 
-function mountPopup(read: (text: string) => Promise<string> | string, current: string[] = []) {
+function mountPopup(read: (text: string) => Promise<string> | string, current: string[] = [], found: (string[] | null)[] = []) {
   const asked: string[] = [];
   mockIPC((cmd, args) => {
     if (cmd !== "read_language_target") return null;
@@ -24,9 +24,15 @@ function mountPopup(read: (text: string) => Promise<string> | string, current: s
     return read(text);
   });
   const applied: string[][] = [];
+  const expected: string[][] = [];
+  const state = { closed: false };
   const anchor = document.createElement("button");
   document.body.append(anchor);
-  mountTest(TargetPopup, { target: document.body, props: { heading: "Target", current, anchor, onapply: (t: string[]) => applied.push(t), onclose: () => {} } });
+  mountTest(TargetPopup, { target: document.body, props: { heading: "Target", current, anchor, onapply: async (t: string[], e: string[]) => {
+        applied.push(t);
+        expected.push(e);
+        return found.shift() ?? null;
+      }, onclose: () => (state.closed = true) } });
   const input = document.querySelector<HTMLInputElement>('[role="dialog"] .in');
   if (!input) throw new Error("no field");
   const type = (text: string) => {
@@ -35,10 +41,39 @@ function mountPopup(read: (text: string) => Promise<string> | string, current: s
     flushSync();
   };
   const ok = () => document.querySelector<HTMLButtonElement>('[role="dialog"] .btn.pri');
-  return { asked, applied, input, type, ok };
+  return { asked, applied, expected, state, input, type, ok };
 }
 
 describe("target popup", () => {
+  it("targets_changed_before_the_write_join_the_choice_and_need_confirmation", async () => {
+    // EL and ALC when it opened; meanwhile EL went, RL and SHIQ came.
+    const popup = mountPopup((text) => text, ["EL", "ALC"], [["RL", "SHIQ"], null]);
+    await until(() => popup.ok()?.disabled === false);
+    document.querySelectorAll<HTMLButtonElement>('[role="dialog"] .mi')[2].click();
+    flushSync();
+    popup.ok()?.click();
+    await until(() => document.querySelector('[role="dialog"] .changed') !== null);
+    expect(popup.state.closed).toBe(false);
+    expect(popup.applied).toEqual([["EL", "QL", "ALC"]]);
+    await until(() => popup.ok()?.disabled === false);
+    popup.ok()?.click();
+    await until(() => popup.state.closed);
+    expect(popup.applied[1]).toEqual(["QL", "RL", "SHIQ"]);
+    expect(popup.expected).toEqual([["EL", "ALC"], ["RL", "SHIQ"]]);
+  });
+
+  it("a_name_typed_stays_when_another_one_is_set_elsewhere", async () => {
+    const popup = mountPopup((text) => text, ["ALC"], [["SHIQ"], null]);
+    popup.type("ALCI");
+    await until(() => popup.ok()?.disabled === false);
+    popup.ok()?.click();
+    await until(() => document.querySelector('[role="dialog"] .changed') !== null);
+    expect(popup.input.value).toBe("ALCI");
+    popup.ok()?.click();
+    await until(() => popup.state.closed);
+    expect(popup.applied[1]).toEqual(["ALCI"]);
+  });
+
   it("a_name_being_read_again_cannot_be_applied_with_the_earlier_answer", async () => {
     const later = deferred<string>();
     const popup = mountPopup((text) => (text === "ALC" ? "ALC" : later.promise));

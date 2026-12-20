@@ -159,7 +159,7 @@ fn single_file_rejects_project_settings() {
     let doc = info.documents[0].id;
     refused(
         "targets",
-        core.set_language_targets(doc, TargetSide::Ontology, &["EL".to_owned()])
+        core.set_language_targets(doc, TargetSide::Ontology, &[], &["EL".to_owned()])
             .map(drop),
     );
     assert!(

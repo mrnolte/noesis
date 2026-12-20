@@ -48,7 +48,7 @@ impl Core {
                     cache: Arc::clone(&state.session.language),
                     docs: Box::new(move || {
                         let inner = weak.upgrade()?;
-                        Core { inner }.language_documents(doc)
+                        Some(Core { inner }.language_documents(doc)?.1)
                     }),
                     announce: Box::new(move |doc| {
                         events.send(&Event::LanguageChanged(LanguageChanged { doc }));
@@ -95,8 +95,8 @@ impl Core {
             .document(doc)
             .ok_or(ApiError::UnknownDocument(doc))?;
         let scope = Self::scope_of(side);
-        let (details, pending) = self.details_of(&state, doc, scope);
-        let pass = self.language_filter(filter)?;
+        let (details, pending) = self.details_of(&state, &snapshot, doc, scope);
+        let pass = self.language_filter(&snapshot, filter)?;
         let (groups, filtered) = details
             .as_ref()
             .map(|details| crate::language_details::groups(details, &pass))
@@ -128,7 +128,8 @@ impl Core {
     }
 
     /// `limit` items of the group `key` from `offset` under `filter`: axioms with their
-    /// rows, violations with what they say.
+    /// rows, violations with what they say. While they are computed for the latest model, the page is `pending` and
+    /// empty: the older ones would be read in a model they are not of.
     pub fn language_page(
         &self,
         doc: DocId,
@@ -143,15 +144,16 @@ impl Core {
         let state = self.project()?;
         let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
         let scope = Self::scope_of(side);
-        let (details, _) = self.details_of(&state, doc, scope);
-        let Some(details) = details else {
+        let (details, pending) = self.details_of(&state, &snapshot, doc, scope);
+        let Some(details) = details.filter(|_| !pending) else {
             return Ok(LanguagePage {
                 revision: snapshot.revision().into(),
+                pending: true,
                 total: 0,
                 items: Vec::new(),
             });
         };
-        let pass = self.language_filter(filter)?;
+        let pass = self.language_filter(&snapshot, filter)?;
         let items: Vec<(Place, Option<&model::language::Described>)> = match key {
             LanguageGroupKey::Construct { letter } => {
                 let construct = model::language::construct(letter)
@@ -225,6 +227,7 @@ impl Core {
             .collect();
         Ok(LanguagePage {
             revision: snapshot.revision().into(),
+            pending: false,
             total: items.len(),
             items: page,
         })
@@ -238,27 +241,27 @@ impl Core {
     }
 
     /// The details of `doc` in `scope` as kept, and whether they are pending; starts a task if they do not fit the
-    /// latest model.
+    /// model of `snapshot`, the latest.
     fn details_of(
         &self,
         state: &Arc<ProjectState>,
+        snapshot: &model::Snapshot,
         doc: DocId,
         scope: model::language::Scope,
     ) -> (Option<Arc<crate::language_details::Details>>, bool) {
         use crate::language::key::ModelKey;
         use crate::language_details::{Building, compute};
-        let snapshot = self.inner.snapshots.latest();
         let session = Arc::clone(&state.session);
         let details = session.language_details.get(doc, scope);
         let fits = details
             .as_ref()
-            .is_some_and(|d| d.model == ModelKey::of(&snapshot));
+            .is_some_and(|d| d.model == ModelKey::of(snapshot));
         if !fits && let Some(reservation) = session.language_details.start(doc, scope) {
             let language = Arc::clone(&session.language);
             let weak = Arc::downgrade(&self.inner);
             let closed = Arc::clone(&state.closed);
             let events = self.inner.events.clone();
-            let name = crate::names::doc_label(&snapshot, doc);
+            let name = crate::names::doc_label(snapshot, doc);
             self.inner.tasks.submit(Building {
                 name,
                 reservation,
@@ -266,8 +269,7 @@ impl Core {
                     let core = Core {
                         inner: weak.upgrade()?,
                     };
-                    let snapshot = core.inner.snapshots.latest();
-                    let docs = core.language_documents(doc)?;
+                    let (snapshot, docs) = core.language_documents(doc)?;
                     let stop = move || closed.load(Ordering::SeqCst);
                     language
                         .with(doc, scope, docs, &stop, |language| {
@@ -288,6 +290,7 @@ impl Core {
     /// an ontology view its document), within the ontologies of its scope.
     fn language_filter(
         &self,
+        snapshot: &model::Snapshot,
         filter: &crate::language_details::LanguageFilter,
     ) -> Result<LanguagePass, ApiError> {
         use crate::language::key::Place;
@@ -296,7 +299,7 @@ impl Core {
             scope: filter.scope.clone(),
             ..ProblemFilter::default()
         })?;
-        let snapshot = self.inner.snapshots.latest();
+        let snapshot = snapshot.clone();
         let views = filter.views.clone().map(|views| {
             let mut comps: HashSet<AxiomId> = HashSet::new();
             let mut shown_docs: HashSet<DocId> = HashSet::new();
@@ -389,10 +392,11 @@ impl Core {
             snapshot: Box::new(move || {
                 core(&w1).map_or_else(model::Snapshot::default, |c| c.inner.snapshots.latest())
             }),
-            closure: Box::new(move |doc| core(&w2)?.language_documents(doc)),
+            closure: Box::new(move |doc| Some(core(&w2)?.language_documents(doc)?.1)),
             language: Box::new(move |doc, scope, f| {
                 use crate::language::Computed;
-                let Some(docs) = core(&w3).and_then(|core| core.language_documents(doc)) else {
+                let Some((_, docs)) = core(&w3).and_then(|core| core.language_documents(doc))
+                else {
                     return Computed::Gone;
                 };
                 let closed = Arc::clone(&closed);
@@ -435,10 +439,7 @@ impl Core {
                 .shown
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            if let Some(shown) = shown
-                .as_mut()
-                .filter(|shown| shown.key.state == Arc::as_ptr(&state) as usize)
-            {
+            if let Some(shown) = shown.as_mut().filter(|shown| shown.key.is_of(&state)) {
                 let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
                 let new = state.language_diagnostics(&snapshot, &sources);
                 shown.index = Arc::new(shown.index.replacing(
@@ -451,11 +452,15 @@ impl Core {
         self.diagnostics_announce();
     }
 
-    /// The import closure of `doc` in the latest snapshot, `doc` first; `None` if it is gone.
-    fn language_documents(&self, doc: DocId) -> Option<Vec<(DocId, Arc<model::Document>)>> {
+    /// The latest snapshot and the import closure of `doc` in it, `doc` first; `None` if it is gone.
+    fn language_documents(
+        &self,
+        doc: DocId,
+    ) -> Option<(model::Snapshot, crate::language::key::Closure)> {
         let state = self.project().ok()?;
         let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
         snapshot.document(doc)?;
-        Some(Imports::new(&state, &snapshot, &sources).closure_documents(doc))
+        let docs = Imports::new(&state, &snapshot, &sources).closure_documents(doc);
+        Some((snapshot, docs))
     }
 }

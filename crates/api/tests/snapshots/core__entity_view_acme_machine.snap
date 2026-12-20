@@ -42,6 +42,7 @@ expression: json(&view)
     "Class"
   ],
   "name": "Machine",
+  "outside": [],
   "partial": false,
   "revision": 9,
   "sections": [

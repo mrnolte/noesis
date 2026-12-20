@@ -917,7 +917,7 @@ fn go_language_first_runs() {
     };
     while events.try_recv().is_ok() {}
     let start = Instant::now();
-    core.set_language_targets(doc, TargetSide::Closure, &["EL".to_owned()])
+    core.set_language_targets(doc, TargetSide::Closure, &[], &["EL".to_owned()])
         .unwrap_or_else(|e| panic!("{e}"));
     println!("target set: {:?}", start.elapsed());
     let mut told = Instant::now();

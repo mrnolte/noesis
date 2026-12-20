@@ -13,7 +13,7 @@ use super::{
     DocRef, EntityKindDto, FieldKind, ImportRow, ImportSource, IndirectImport, Metric, NameDto,
     PrefixRow, Row, general_class_axiom_rows, view_entity_rows, view_ontology,
 };
-use crate::dto::{AxiomIdDto, RevisionDto};
+use crate::dto::{AxiomIdDto, DocIdDto, RevisionDto};
 use crate::error::ApiError;
 use crate::project::ProjectState;
 
@@ -61,6 +61,8 @@ pub struct EntityPatch {
     pub imported_from: Option<super::ImportedFrom>,
     /// The documents the view collects from.
     pub documents: Vec<DocRef>,
+    /// As [`EntityView::outside`](super::EntityView::outside).
+    pub outside: Vec<DocIdDto>,
     /// The sections with the row ids of each group.
     pub sections: Vec<SectionOrder>,
     /// The rows asked for that the view still has.
@@ -154,6 +156,7 @@ pub(crate) fn entity_patch(
         editable: view.editable,
         imported_from: view.imported_from,
         documents: view.documents,
+        outside: view.outside,
         sections,
         rows,
     })

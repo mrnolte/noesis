@@ -1,6 +1,6 @@
 <!-- Inline text editing with stable display geometry. Enter/blur commits; Escape cancels. External changes stay visible as a hint without replacing the draft. Unchanged Ctrl/Cmd+click follows the underlying reference. -->
 <script lang="ts">
-  import { onDestroy, tick, type Snippet } from "svelte";
+  import { onDestroy, tick, untrack, type Snippet } from "svelte";
   import type { FieldError } from "../api/bindings";
   import { Requests, type Ticket } from "../async/requests";
   import { icons } from "../icons";
@@ -32,7 +32,8 @@
     multiline?: boolean;
     label: string;
     placeholder?: string;
-    oncommit: (text: string) => Promise<FieldError | null>;
+    /** Commits `text`; `moved` says whether the field holds another text by now, which an owner must not close. */
+    oncommit: (text: string, moved: () => boolean) => Promise<FieldError | null>;
     oncancel?: () => void;
     display?: Snippet;
     outside?: boolean;
@@ -58,18 +59,21 @@
   let session: Ticket = sessions.next();
   /** A commit of the current session waits for its answer. */
   let busy = false;
+  /** The core took a commit, whose text the owner has not brought yet: the next one is no change from elsewhere. */
+  let awaited = $state(false);
   let cancelled = false;
   /** Where the click that started editing was, for the caret. */
   let clickAt: { x: number; y: number } | null = null;
 
   // The text the core had when editing started; a newer one means the row changed elsewhere.
-  const changedElsewhere = $derived(editing && text !== start);
+  const changedElsewhere = $derived(editing && !awaited && text !== start);
 
   $effect(() => {
     if (editing && box && box.dataset.started !== "1") {
       box.dataset.started = "1";
       session = sessions.next();
       busy = false;
+      awaited = false;
       start = text;
       box.textContent = text;
       error = problem;
@@ -88,6 +92,15 @@
         selection.addRange(range);
       }
     }
+  });
+
+  $effect(() => {
+    const now = text;
+    untrack(() => {
+      if (!awaited) return;
+      awaited = false;
+      start = now;
+    });
   });
 
   function begin(event: MouseEvent) {
@@ -152,10 +165,24 @@
       return;
     }
     const ticket = session;
+    const moved = () => ticket.current && (box?.textContent ?? "") !== draft;
     busy = true;
+    // Typed on while the answer was out, and the field left since: that text goes out too.
+    let again = false;
     try {
-      const result = await oncommit(draft);
+      const result = await oncommit(draft, moved);
       if (!ticket.current) return;
+      if (moved()) {
+        // The answer is about another text: the field keeps the newer one, without the error of the older.
+        error = null;
+        // What was taken is what the field starts from now, also before the owner brings it.
+        if (result === null) {
+          awaited = text === start;
+          start = awaited ? draft : text;
+        }
+        again = box !== document.activeElement;
+        return;
+      }
       error = result;
       if (result === null) editing = false;
       else {
@@ -164,6 +191,7 @@
       }
     } finally {
       if (ticket.current) busy = false;
+      if (again) void commit();
     }
   }
 

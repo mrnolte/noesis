@@ -1,10 +1,10 @@
 //! The source text of an entity tab: a virtual Manchester file with the
-//! frame of the entity over the documents of the closure, and the axioms of other frames below a separator. Every
-//! line knows the document it comes from. The virtual file is read-only.
+//! frame of the entity over the documents of the closure, one for each kind it is, and the axioms of other frames
+//! below a separator. Every line knows the document it comes from. The virtual file is read-only.
 //!
 //! Each component is written by Horned-OWL ([`model::manchester`]), as in a Manchester document; its entries in the
-//! frame of the entity go into the sections of one frame, everything else (frames of other entities, misc axioms)
-//! below.
+//! frames of the entity go into the sections of one frame per kind, everything else (frames of other entities, misc
+//! axioms) below.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -43,6 +43,15 @@ const SECTIONS: [&str; 20] = [
     "Rule:",
 ];
 
+/// A frame of the entity: one for each kind it is.
+#[derive(Clone, Copy, Debug)]
+pub struct EntityFrame {
+    /// The kind.
+    pub kind: EntityKind,
+    /// The document of the head line: the one that declares the entity as this kind.
+    pub head: Option<DocId>,
+}
+
 /// One component of the closure for the frame text.
 pub struct FramePart<'a> {
     /// Its document.
@@ -55,6 +64,9 @@ pub struct FramePart<'a> {
     pub own: bool,
 }
 
+/// The sections of a frame by their place in [`SECTIONS`]: keyword and entries, each with its document.
+type Sections = BTreeMap<usize, (String, Vec<(DocId, String)>)>;
+
 /// The virtual source text of an entity.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrameText {
@@ -65,19 +77,19 @@ pub struct FrameText {
     pub origins: Vec<Option<DocId>>,
 }
 
-/// The frame text of the entity `iri` of `kind` (its name `name` in `prefixes`) from `parts`; `head` is the
-/// document of the head line (the declaring one).
+/// The frame text of the entity `iri` (its name `name` in `prefixes`) from `parts`, with the entries of each of its
+/// `frames` below the head line of that kind. Annotations are about the IRI, whatever it is: they stand once, in the
+/// first frame. A frame that no document declares and no part fills is left out, unless it is the only one.
 pub fn frame_text(
-    kind: EntityKind,
+    frames: &[EntityFrame],
     iri: &Iri,
     name: &str,
-    head: Option<DocId>,
     parts: &[FramePart<'_>],
     prefixes: &[(String, String)],
 ) -> FrameText {
     let names: HashMap<String, String> = prefixes.iter().cloned().collect();
-    // Entries of the frame by section, and the blocks of other frames, each with its document.
-    let mut sections: BTreeMap<usize, (String, Vec<(DocId, String)>)> = BTreeMap::new();
+    // Entries of the frames by section, and the blocks of other frames, each with its document.
+    let mut sections: Vec<Sections> = vec![Sections::new(); frames.len()];
     let mut others: Vec<(DocId, String)> = Vec::new();
     for part in parts {
         let Ok(output) = render_with_declarations(part.comp, part.store, prefixes) else {
@@ -95,10 +107,11 @@ pub fn frame_text(
         };
         let text = tree.text();
         let mut placed = false;
+        let mut annotated = false;
         let mut nodes = BlockNodes::new(&tree);
         for block in tree.blocks() {
             match block.kind {
-                BlockKind::Frame(_) => {
+                BlockKind::Frame(kind) => {
                     let Some(view) = nodes.node(&block).and_then(|node| view(node, &block)) else {
                         continue;
                     };
@@ -108,11 +121,26 @@ pub fn frame_text(
                         .and_then(|s| expand(&text.slice(s.clone()), &names));
                     let mine = subject.as_deref() == Some(iri.as_ref());
                     if mine && part.own {
+                        let own = frames
+                            .iter()
+                            .position(|f| model::frame::frame_keyword(f.kind) == kind.keyword())
+                            .unwrap_or_default();
+                        let mut has_annotations = false;
                         for (keyword, entry) in entries_of(&tree, &view, false) {
                             let order = SECTIONS
                                 .iter()
                                 .position(|s| *s == keyword)
                                 .unwrap_or(SECTIONS.len());
+                            let annotation = order == 0;
+                            // Written again for the next kind of the IRI.
+                            if annotation && annotated {
+                                continue;
+                            }
+                            has_annotations |= annotation;
+                            let Some(sections) = sections.get_mut(if annotation { 0 } else { own })
+                            else {
+                                continue;
+                            };
                             sections
                                 .entry(order)
                                 .or_insert_with(|| (keyword.clone(), Vec::new()))
@@ -120,6 +148,7 @@ pub fn frame_text(
                                 .push((part.doc, entry));
                             placed = true;
                         }
+                        annotated |= has_annotations;
                     } else if view.has_sections() && !mine {
                         others.push((
                             part.doc,
@@ -147,19 +176,30 @@ pub fn frame_text(
     }
 
     let mut out = Lines::default();
-    out.push(
-        head,
-        &format!("{} {name}", model::frame::frame_keyword(kind)),
-    );
-    for (keyword, entries) in sections.into_values() {
-        out.push(None, &format!("    {keyword}"));
-        let last = entries.len().saturating_sub(1);
-        for (i, (doc, entry)) in entries.into_iter().enumerate() {
-            let comma = if i < last { "," } else { "" };
-            out.push(
-                Some(doc),
-                &format!("        {}{comma}", indent(&entry, "        ")),
-            );
+    let mut shown: Vec<(&EntityFrame, Sections)> = frames.iter().zip(sections).collect();
+    if shown.iter().any(|(frame, sections)| says(frame, sections)) {
+        shown.retain(|(frame, sections)| says(frame, sections));
+    } else {
+        shown.truncate(1);
+    }
+    for (i, (frame, sections)) in shown.into_iter().enumerate() {
+        if i > 0 {
+            out.push(None, "");
+        }
+        out.push(
+            frame.head,
+            &format!("{} {name}", model::frame::frame_keyword(frame.kind)),
+        );
+        for (keyword, entries) in sections.into_values() {
+            out.push(None, &format!("    {keyword}"));
+            let last = entries.len().saturating_sub(1);
+            for (i, (doc, entry)) in entries.into_iter().enumerate() {
+                let comma = if i < last { "," } else { "" };
+                out.push(
+                    Some(doc),
+                    &format!("        {}{comma}", indent(&entry, "        ")),
+                );
+            }
         }
     }
     if !others.is_empty() {
@@ -174,6 +214,11 @@ pub fn frame_text(
         text: out.text,
         origins: out.origins,
     }
+}
+
+/// Whether `frame` has a declaration or entries.
+fn says(frame: &EntityFrame, sections: &Sections) -> bool {
+    frame.head.is_some() || !sections.is_empty()
 }
 
 /// The text of an entry on its lines after the first, indented by `by`.
@@ -260,7 +305,11 @@ ObjectProperty: hasPart
                 own: true,
             })
             .collect();
-        let frame = frame_text(EntityKind::Class, &c, "C", Some(doc), &parts, &prefixes);
+        let frames = [EntityFrame {
+            kind: EntityKind::Class,
+            head: Some(doc),
+        }];
+        let frame = frame_text(&frames, &c, "C", &parts, &prefixes);
         let lines: Vec<&str> = frame.text.lines().collect();
         assert_eq!(lines[0], "Class: C", "{}", frame.text);
         assert!(frame.text.contains("    SubClassOf:\n"), "{}", frame.text);
@@ -313,7 +362,11 @@ ObjectProperty: hasPart
                     != model::frame::Slot::Usage,
             })
             .collect();
-        let frame = frame_text(EntityKind::Class, &a, "A", Some(doc), &parts, &prefixes);
+        let frames = [EntityFrame {
+            kind: EntityKind::Class,
+            head: Some(doc),
+        }];
+        let frame = frame_text(&frames, &a, "A", &parts, &prefixes);
         let (own, other) = frame
             .text
             .split_once(OTHER_FRAMES)

@@ -28,7 +28,7 @@ pub use diagnostics::{
 };
 pub use document::Planned;
 pub use key::FileKey;
-pub use language::{LanguageTarget, with_language_target};
+pub use language::{LanguageTarget, with_language_target, with_language_target_changed};
 pub use layers::{At, Check, Checks, LayerFile, Problem, ProblemKind, ProjectLayers, Settings};
 pub use moved::{FollowedEntries, with_file_moved};
 pub use options::{

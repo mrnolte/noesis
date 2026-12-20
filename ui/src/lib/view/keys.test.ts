@@ -22,6 +22,7 @@ function keysAt(focus: (items: ReturnType<typeof flatten>) => string, targets?: 
     editing: { key: null, outside: false },
     rows: new Map([[current.focus, { act: (what: string) => done.push(`act ${what}`) }]]),
     target: { type: "ontology", doc: 3 },
+    live: true,
     ws: { rejected: [], documents: new Map([[3, { editable: true }]]) },
     list: undefined,
     focusAt: async (i: number) => void done.push(`focus ${items[i].key}`),

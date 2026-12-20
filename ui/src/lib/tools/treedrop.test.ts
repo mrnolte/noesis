@@ -4,7 +4,7 @@ import { treeDrop, type DraggedEntity } from "./treedrop";
 const a: DraggedEntity = { iri: "http://e/A", kind: "Class", from: "http://e/B" };
 
 describe("dragging in the entity tree", () => {
-  it.fails("copying_to_the_current_parent_offers_no_drop", () => {
+  it("copying_to_the_current_parent_offers_no_drop", () => {
     const parent = { type: "entity", iri: "http://e/B", kind: "Class", name: "B" } as const;
     expect(treeDrop([a], parent, true)).toBeNull();
   });

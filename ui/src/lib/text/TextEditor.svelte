@@ -8,7 +8,7 @@
   import { EditorView, drawSelection, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
   import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
   import { external } from "../source/input";
-  import { applyEditorEdits, editorText, type EditorEdit } from "./lineBreaks";
+  import { applyEditorEdits, breaksFrom, editorText, fileText, lineBreaks, type EditorEdit } from "./lineBreaks";
   import { editorTheme } from "../source/theme";
   import type { Tab, Workspace } from "../shell/workspace.svelte";
   import Skeleton from "../view/Skeleton.svelte";
@@ -28,6 +28,15 @@
 
   const path = $derived(tab.target.type === "file" ? tab.target.path : "");
 
+  /** `to` takes `text`, the buffer's, as the smallest change, outside its undo history. */
+  function follow(to: EditorView, text: string) {
+    to.dispatch({
+      ...external(to.state, text),
+      effects: breaksFrom(text),
+      annotations: [fromBuffer.of(true), Transaction.addToHistory.of(false)],
+    });
+  }
+
   function mount(file: string, text: string) {
     view?.destroy();
     if (!host) return;
@@ -39,6 +48,7 @@
         extensions: [
           lineNumbers(),
           history(),
+          lineBreaks(text),
           drawSelection(),
           highlightActiveLine(),
           keymap.of([...historyKeymap, ...defaultKeymap]),
@@ -47,8 +57,8 @@
           EditorView.updateListener.of((update) => {
             if (!update.docChanged || update.transactions.every((tr) => tr.annotation(fromBuffer))) return;
             const edits: EditorEdit[] = [];
-            update.changes.iterChanges((from, to, _fromB, _toB, inserted) => {
-              edits.push({ from, to, text: inserted.toString() });
+            update.changes.iterChanges((from, to, fromB, toB) => {
+              edits.push({ from, to, text: fileText(update.state, fromB, toB), exact: true });
             });
             const applied = applyEditorEdits(mirrored, edits);
             mirrored = applied.text;
@@ -60,8 +70,7 @@
               const at = update.view;
               queueMicrotask(() => {
                 if (at !== view || editorText(mirrored) === at.state.doc.toString()) return;
-                const spec = external(at.state, mirrored);
-                if (spec) at.dispatch({ ...spec, annotations: [fromBuffer.of(true), Transaction.addToHistory.of(false)] });
+                follow(at, mirrored);
               });
             }
             // Typed in the preview tab: it stays as a tab of its own.
@@ -95,8 +104,7 @@
     untrack(() => {
       if (!view || mirrored === text) return;
       mirrored = text;
-      const spec = external(view.state, text);
-      if (spec) view.dispatch({ ...spec, annotations: [fromBuffer.of(true), Transaction.addToHistory.of(false)] });
+      follow(view, text);
     });
   });
 

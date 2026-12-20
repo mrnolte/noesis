@@ -110,7 +110,7 @@
     };
   }
 
-  async function commitValue(text: string) {
+  async function commitValue(text: string, moved: () => boolean) {
     const kind = props.mode === "add" || props.mode === "addNested" ? addKind : field?.kind;
     const value: FieldValueDto =
       kind === "Annotation" ? annotationValue({ value: text, type: pending?.type }) : { type: "Text", text };
@@ -118,7 +118,7 @@
     const error = await ctx.edit(target(), value);
     if (ticket.current && error === null) {
       pending = null;
-      closeAdd();
+      if (!moved()) closeAdd();
     }
     return error;
   }

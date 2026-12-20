@@ -1,6 +1,6 @@
 import { flushSync } from "svelte";
 import { EditorView } from "@codemirror/view";
-import { undo } from "@codemirror/commands";
+import { redo, undo } from "@codemirror/commands";
 import { afterEach, describe, expect, it } from "vitest";
 import TextEditor from "./TextEditor.svelte";
 import type { Tab, Workspace } from "../shell/workspace.svelte";
@@ -48,7 +48,7 @@ describe("text editor", () => {
     expect(edited).toEqual(["a\r\nb\nc\r\nd", "A\r\nb\nc\r\nd"]);
   });
 
-  it.fails("undo_restores_the_original_break_in_a_mixed_file", async () => {
+  it("undo_restores_the_original_break_in_a_mixed_file", async () => {
     const { ws, arrive } = workspace();
     const edited: string[] = [];
     (ws.texts as { edit: (path: string, text: string) => void }).edit = (_path, text) => edited.push(text);
@@ -65,6 +65,84 @@ describe("text editor", () => {
     expect(undo(view)).toBe(true);
     expect(view.state.doc.toString()).toBe("a\nb\nc");
     expect(edited.at(-1)).toBe(original);
+  });
+
+  /** An editor of `a.txt` with `text`, whose buffer holds what the editor makes of it. */
+  async function opened(text: string) {
+    const texts = reactive<Record<string, string>>({ "a.txt": text });
+    const ws = {
+      texts: {
+        open: async (path: string) => path in texts,
+        get: (path: string) => (path in texts ? { text: texts[path] } : undefined),
+        edit: (path: string, now: string) => (texts[path] = now),
+      },
+      keepOpen: () => undefined,
+    } as unknown as Workspace;
+    const open = async () => {
+      const target = document.createElement("div");
+      document.body.append(target);
+      const tab = reactive({ id: "t", target: { type: "file", path: "a.txt" }, preview: false }) as unknown as Tab;
+      mountTest(TextEditor, { target, props: { ws, tab } });
+      await until(() => target.querySelector(".cm-editor") !== null);
+      return EditorView.findFromDOM(target.querySelector(".cm-editor") as HTMLElement)!;
+    };
+    return { texts, open };
+  }
+
+  it("undo_and_redo_keep_each_line_break_of_the_file", async () => {
+    const original = "a\r\nb\nc\rd\r\n😀";
+    const { texts, open } = await opened(original);
+    const view = await open();
+    // Grouped deletions, one undo step: `\n`, then `\r` joined to it from behind, then a new line typed.
+    view.dispatch({ changes: { from: 5, to: 6 }, userEvent: "delete.backward" });
+    view.dispatch({ changes: { from: 3, to: 4 }, userEvent: "delete.backward" });
+    const deleted = texts["a.txt"];
+    expect(deleted).toBe("a\r\nbcd\r\n😀");
+    view.dispatch({ changes: { from: 0, to: 2, insert: "x\ny\n" }, userEvent: "input.paste" });
+    expect(texts["a.txt"]).toBe("x\r\ny\r\nbcd\r\n😀");
+    while (undo(view));
+    expect(texts["a.txt"]).toBe(original);
+    while (redo(view));
+    expect(texts["a.txt"]).toBe("x\r\ny\r\nbcd\r\n😀");
+    while (undo(view));
+    expect(texts["a.txt"]).toBe(original);
+  });
+
+  it("undo_brings_back_the_only_line_break_of_the_file", async () => {
+    const { texts, open } = await opened("a\r\nb");
+    const view = await open();
+    view.dispatch({ changes: { from: 1, to: 2 }, userEvent: "delete" });
+    expect(texts["a.txt"]).toBe("ab");
+    undo(view);
+    expect(texts["a.txt"]).toBe("a\r\nb");
+  });
+
+  it("undo_after_two_line_breaks_joined_into_one_keeps_editor_and_file_alike", async () => {
+    const { texts, open } = await opened("a\rx\nb");
+    const view = await open();
+    view.dispatch({ changes: { from: 2, to: 3 }, userEvent: "delete" });
+    await until(() => view.state.doc.lines === 2);
+    expect(texts["a.txt"]).toBe("a\r\nb");
+    undo(view);
+    await Promise.resolve();
+    expect(texts["a.txt"].replace(/\r\n|\r/g, "\n")).toBe(view.state.doc.toString());
+    expect(texts["a.txt"]).toContain("x");
+  });
+
+  it("undo_keeps_the_line_breaks_after_an_edit_in_another_view", async () => {
+    const { texts, open } = await opened("a\r\nb\nc");
+    const first = await open();
+    const second = await open();
+    first.dispatch({ changes: { from: 3, to: 4 }, userEvent: "delete" });
+    flushSync();
+    expect(second.state.doc.toString()).toBe("a\nbc");
+    second.dispatch({ changes: { from: 0, insert: "top\n" }, userEvent: "input" });
+    flushSync();
+    expect(first.state.doc.toString()).toBe("top\na\nbc");
+    undo(first);
+    flushSync();
+    expect(texts["a.txt"]).toBe("top\r\na\r\nb\nc");
+    expect(second.state.doc.toString()).toBe("top\na\nb\nc");
   });
 
   it("crlf_text_from_the_buffer_keeps_typing_in_place", async () => {

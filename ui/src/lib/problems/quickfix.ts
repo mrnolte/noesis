@@ -138,36 +138,42 @@ export async function runFix(ws: Workspace, d: Diagnostic, index: number): Promi
 
 /** Hides `d` at its place or in its file; one undoable step. */
 export async function suppress(ws: Workspace, d: Diagnostic, scope: "Here" | "File"): Promise<boolean> {
+  const session = ws.session;
   try {
     await call(commands.suppressDiagnostic(d.id, scope));
-    await ws.loadUndo();
+    if (session.alive) await ws.loadUndo();
     return true;
   } catch (err) {
-    ws.report(err);
+    if (session.alive) ws.report(err);
     return false;
   }
 }
 
 /** Switches the rule of `d` on or off in the project settings; one undoable step. */
 async function switchRule(ws: Workspace, d: Diagnostic, enabled: boolean): Promise<void> {
+  const session = ws.session;
   await call(commands.setDiagnosticRule(d.rule, enabled, null));
-  await ws.loadUndo();
+  if (session.alive) await ws.loadUndo();
 }
 
 /** Switches the rule of `d` off in the project settings: one undoable step, and the notification switches it on
  *  again (another step). */
 export async function switchRuleOff(ws: Workspace, d: Diagnostic): Promise<boolean> {
+  const session = ws.session;
   try {
     await switchRule(ws, d, false);
+    if (!session.alive) return true;
     ws.notify({
       kind: "info",
       text: `Rule ${d.rule} Disabled`,
       label: "Enable",
-      action: () => void switchRule(ws, d, true).catch((err) => ws.report(err)),
+      action: () => {
+        if (session.alive) void switchRule(ws, d, true).catch((err) => session.alive && ws.report(err));
+      },
     });
     return true;
   } catch (err) {
-    ws.report(err);
+    if (session.alive) ws.report(err);
     return false;
   }
 }
@@ -192,12 +198,15 @@ export function problemIds(marked: HTMLElement[]): string[] {
   return [...new Set(marked.flatMap((m) => m.dataset.problems?.split(" ").filter(Boolean) ?? []))];
 }
 
-/** The problems `ids` as they are now, with their fixes; `null` if the lookup failed, which is reported. */
+/** The problems `ids` as they are now, with their fixes; `null` if the lookup failed, which is reported, or the
+ *  project left the window meanwhile. */
 export async function problemsNow(ws: Workspace, ids: string[]): Promise<Diagnostic[] | null> {
+  const session = ws.session;
   try {
-    return await call(commands.diagnosticsById(ids));
+    const found = await call(commands.diagnosticsById(ids));
+    return session.alive ? found : null;
   } catch (err) {
-    ws.report(err);
+    if (session.alive) ws.report(err);
     return null;
   }
 }

@@ -22,6 +22,7 @@ expression: json(&view)
     "Class"
   ],
   "name": "pizza:Margherita",
+  "outside": [],
   "partial": false,
   "revision": 3,
   "sections": [

@@ -85,8 +85,6 @@ pub struct BrokenDto {
     pub range: RangeDto,
     /// The whole region, in editor positions.
     pub region: RangeDto,
-    /// The line of the first error, from 1.
-    pub line: usize,
     /// What is wrong.
     pub message: String,
 }
@@ -321,7 +319,6 @@ pub(crate) fn decorations(
             BrokenDto {
                 range: range(&first),
                 region: range(&b.range),
-                line: b.line(source.text()),
                 message,
             }
         })

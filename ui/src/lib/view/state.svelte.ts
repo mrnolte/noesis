@@ -14,15 +14,18 @@ import { Selection } from "../select/selection.svelte";
 import { EXTERNAL_CHANGE, type Tab, type Workspace } from "../shell/workspace.svelte";
 import { axiomOfKey, flatten, type Item } from "./flatten";
 import type { RowInfo } from "./menus";
-import { arrangeEntity, arrangeOntology, axiomKey, countRows, onlyDocuments, onlyRows, patchEntity, patchOntology, pending, withRows, type Arranged } from "./model";
+import { arrangeEntity, arrangeOntology, axiomKey, countRows, onlyDocuments, onlyRows, patchEntity, patchOntology, pending, rowsOf, withRows, type Arranged } from "./model";
 import { TableScroll } from "./tables.svelte";
 
 /** Above this many changed axioms a full load is cheaper than a patch. */
 const PATCH_LIMIT = 200;
 /** How long the view of the old target shows while the new one loads. */
 export const STALE_MS = 300;
-/** How long `settled` waits for a later view before it gives up waiting. */
+/** How long `settled` waits for a later view before it gives up waiting, and a view for the event of a change its
+ *  answers know already before it loads anew. */
 const SETTLE_MS = 400;
+/** How many placeholders one request fills; the next ones follow with its answer. */
+const FILL = 200;
 
 /** A row in the DOM that acts on keys and menu entries. */
 export interface RowControl {
@@ -35,7 +38,10 @@ export class ViewState {
   // Raw: the view is replaced as a whole; deep proxies of 10 000 rows would cost more than a frame.
   view = $state.raw<Arranged | null>(null);
   /** The target key `view` shows. */
-  shown: string | null = null;
+  shown = $state.raw<string | null>(null);
+  /** Whether the view shows what the tab points at. While the view of another target is on its way, the old one shows
+   *  and takes no changes. */
+  readonly live = $derived.by(() => this.shown === this.tab().key);
   /** The view of the old target showed long enough: the skeleton shows until the new one is there. */
   overdue = $state(false);
   error = $state("");
@@ -62,6 +68,16 @@ export class ViewState {
   /** Placeholders asked for, by axiom (`doc:key`), each once per view: a new view (a load) has the content of its
    *  first rows only again, so its placeholders are asked for anew. */
   private readonly asked = new WeakMap<Arranged["rows"], Set<string>>();
+  /** The latest change told by an event. */
+  private heard = 0;
+  /** The changes told that the view does not have yet, with the rows they name: a patch asks for all of them, so any
+   *  answer brings the view up to its revision, in whatever order the answers come. */
+  private behind: { revision: number; ids: AxiomIdDto[] }[] = [];
+  /** The revision the view is right for: its own, or a later one whose changes do not concern it. */
+  private through = 0;
+  /** The change a load was repeated for, as it answered without it. */
+  private chased = 0;
+  private catchingUp: ReturnType<typeof setTimeout> | null = null;
   private filling: ReturnType<typeof setTimeout> | null = null;
   /** The parts of a patch's script time while a measurement listens: flattening and the height index. */
   private parts: { flatten: number; index: number } | null = null;
@@ -155,7 +171,7 @@ export class ViewState {
   readonly fill = (start: number, end: number) => {
     const ref = this.viewRef();
     const view = this.view;
-    if (ref === null || !view) return;
+    if (ref === null || !view || !this.live) return;
     const of = view.rows;
     let mine = this.asked.get(of);
     if (mine === undefined) {
@@ -166,11 +182,15 @@ export class ViewState {
     const wanted: AxiomIdDto[] = [];
     for (let i = Math.max(0, start - 50); i < Math.min(items.length, end + 50); i++) {
       const it = items[i];
-      if (it.type !== "entry" || it.entry.type !== "row" || !pending(it.entry.row)) continue;
-      const axiom = axiomKey(it.entry.row.id);
-      if (mine.has(axiom)) continue;
-      mine.add(axiom);
-      wanted.push(it.entry.row.id);
+      if (it.type !== "entry") continue;
+      for (const row of rowsOf(it.entry)) {
+        if (wanted.length >= FILL) break;
+        if (!pending(row)) continue;
+        const axiom = axiomKey(row.id);
+        if (mine.has(axiom)) continue;
+        mine.add(axiom);
+        wanted.push(row.id);
+      }
     }
     if (wanted.length === 0) return;
     const key = this.current.key;
@@ -181,13 +201,16 @@ export class ViewState {
       .then((answer) => {
         // Another view meanwhile asks for its own placeholders.
         if (!this.view || this.current.key !== key || this.view.rows !== of) return;
-        // Older than the view: asked for again.
-        if (answer.revision < this.view.revision) {
+        // Of another revision than the view: asked for again, after the patch if the view is the older one.
+        const at = Math.max(this.view.revision, this.through);
+        if (answer.revision !== at) {
           forget();
-          this.fillSoon();
+          if (answer.revision < at) this.fillSoon();
+          else this.catchUp(answer.revision);
           return;
         }
         this.view = withRows(this.view, answer.rows);
+        if (wanted.length >= FILL) this.fillSoon();
       })
       .catch(forget);
   };
@@ -209,6 +232,7 @@ export class ViewState {
         // Deleted rows the new view does not have any more are done.
         for (const axiom of [...this.removing]) if (!next.rows.has(axiom)) this.removing.delete(axiom);
         this.shown = key;
+        this.reached(next.revision);
         this.overdue = false;
         void this.problems.load(this.viewRef);
         this.ws.know(next.documents);
@@ -221,6 +245,11 @@ export class ViewState {
         }
       }
       this.error = "";
+      // A change told while this was on its way, which the answer does not have.
+      if (next.revision < this.heard && this.chased < this.heard) {
+        this.chased = this.heard;
+        void this.load();
+      }
     } catch (err) {
       if (key !== current.key) return;
       // The entity it showed is gone: the tab closes.
@@ -248,6 +277,7 @@ export class ViewState {
     this.editing.key = null;
     this.editing.outside = false;
     this.error = "";
+    this.behind = [];
     const key = this.current.key;
     if (this.overdueTimer) clearTimeout(this.overdueTimer);
     this.overdueTimer = setTimeout(() => {
@@ -266,8 +296,58 @@ export class ViewState {
     if (this.target.type === "entity") current.readOnly = !view.head.editable;
   };
 
+  /** The view has all changes up to `revision`. */
+  private reached(revision: number) {
+    this.behind = this.behind.filter((change) => change.revision > revision);
+    this.through = Math.max(this.through, revision);
+  }
+
+  /** An answer knows the change `revision`, the view not yet: its event brings it, as a rule. Without one, the view
+   *  loads anew. */
+  private catchUp(revision: number) {
+    if (this.catchingUp) clearTimeout(this.catchingUp);
+    this.catchingUp = setTimeout(() => {
+      this.catchingUp = null;
+      if (this.through < revision) void this.load();
+      else this.fillSoon();
+    }, SETTLE_MS);
+  }
+
+  /** Asks for the view at its latest revision, with the rows of all changes it does not have yet, and takes the answer
+   *  if it brings the view further and tells nothing beyond the changes told. When the answer came and the view was
+   *  arranged, if it was taken. */
+  private readonly advance = async (key: string): Promise<{ data: number; arranged: number } | null> => {
+    const target = this.target;
+    if (target.type === "file") return null;
+    const asked = new Set(this.behind);
+    const ids = [...new Map(this.behind.flatMap((change) => change.ids).map((id) => [axiomKey(id), id])).values()];
+    const answer =
+      target.type === "entity"
+        ? { of: "entity" as const, patch: await call(commands.viewEntityPatch(target.iri, ids)) }
+        : { of: "ontology" as const, patch: await call(commands.viewOntologyPatch(target.doc, ids)) };
+    const data = performance.now();
+    const revision = answer.patch.revision;
+    if (!this.view || this.shown !== key || this.current.key !== key || revision < this.view.revision) return null;
+    if (revision > Math.max(this.heard, this.view.revision)) {
+      this.catchUp(revision);
+      return null;
+    }
+    // A change told since, whose rows this answer does not have: the request made for it brings both.
+    if (this.behind.some((change) => change.revision <= revision && !asked.has(change))) return null;
+    this.parts = this.ws.onPatched ? { flatten: 0, index: 0 } : null;
+    this.view = answer.of === "entity" ? patchEntity(this.view, answer.patch) : patchOntology(this.view, answer.patch);
+    this.reached(revision);
+    this.viewChanged();
+    const arranged = performance.now();
+    this.ws.know(answer.patch.documents);
+    this.fillSoon();
+    return { data, arranged };
+  };
+
   /** Follows a model change: a patch of the rows it names, or a load for large changes. */
   readonly patch = async (event: ModelChanged, received: number) => {
+    const before = Math.max(this.heard, this.view?.revision ?? 0);
+    this.heard = Math.max(this.heard, event.revision);
     if (!this.view) return this.load();
     // The view of the target before is still shown; the load under way brings the current state.
     const current = this.current;
@@ -282,37 +362,21 @@ export class ViewState {
     }
     const ids: AxiomIdDto[] = [...event.axioms.added, ...event.axioms.replaced];
     const total = ids.length + event.axioms.removed.length;
-    if (event.rerender || total > PATCH_LIMIT) {
+    if (total === 0 && !event.rerender && event.texts.length === 0 && event.changed_docs.length === 0) {
+      // Nothing of the view changed: it is right for this revision too, if it was for the one before.
+      if (this.behind.length === 0 && Math.max(this.through, this.view.revision) >= before) this.through = event.revision;
+      return;
+    }
+    if (event.revision > this.view.revision) this.behind.push({ revision: event.revision, ids });
+    const open = this.behind.reduce((n, change) => n + change.ids.length, event.axioms.removed.length);
+    if (event.rerender || open > PATCH_LIMIT) {
       await this.load();
       return;
     }
-    if (total === 0 && event.texts.length === 0 && event.changed_docs.length === 0) return;
-    const target = this.target;
-    if (target.type === "file") return;
+    if (this.target.type === "file") return;
     try {
-      if (target.type === "entity") {
-        const answer = await call(commands.viewEntityPatch(target.iri, ids));
-        const data = performance.now();
-        if (this.view && this.shown === key && answer.revision >= this.view.revision) {
-          this.parts = this.ws.onPatched ? { flatten: 0, index: 0 } : null;
-          this.view = patchEntity(this.view, answer);
-          this.viewChanged();
-          const arranged = performance.now();
-          this.ws.know(answer.documents);
-          await this.painted(received, data, arranged, total);
-        }
-      } else {
-        const answer = await call(commands.viewOntologyPatch(target.doc, ids));
-        const data = performance.now();
-        if (this.view && this.shown === key && answer.revision >= this.view.revision) {
-          this.parts = this.ws.onPatched ? { flatten: 0, index: 0 } : null;
-          this.view = patchOntology(this.view, answer);
-          this.viewChanged();
-          const arranged = performance.now();
-          this.ws.know(answer.documents);
-          await this.painted(received, data, arranged, total);
-        }
-      }
+      const taken = await this.advance(key);
+      if (taken) await this.painted(received, taken.data, taken.arranged, total);
       this.update();
       for (const id of event.axioms.removed) this.removing.delete(axiomKey(id));
     } catch (err) {
@@ -326,14 +390,9 @@ export class ViewState {
    *  telling shared names apart; a patch without rows brings name and title. */
   readonly renamed = async () => {
     const key = this.current.key;
-    const target = this.target;
-    if (target.type !== "entity" || !this.view || this.shown !== key) return;
+    if (this.target.type !== "entity" || !this.view || this.shown !== key) return;
     try {
-      const answer = await call(commands.viewEntityPatch(target.iri, []));
-      if (this.view && this.shown === key && answer.revision >= this.view.revision) {
-        this.view = patchEntity(this.view, answer);
-        this.update();
-      }
+      if (await this.advance(key)) this.update();
     } catch {
       // The entity is gone: the next model change closes the tab.
     }
@@ -409,6 +468,7 @@ export class ViewState {
   readonly dispose = () => {
     if (this.filling) clearTimeout(this.filling);
     if (this.overdueTimer) clearTimeout(this.overdueTimer);
+    if (this.catchingUp) clearTimeout(this.catchingUp);
     for (const waiter of this.waiters) waiter.done();
     this.waiters = [];
   };

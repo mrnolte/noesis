@@ -7,19 +7,42 @@ use syntax::Sources;
 
 use super::{Diagnostic, QuickFix, QuickFixKind, RichText, Severity, locate::Locator, rules};
 
-fn touch(t: &Touch) -> Target {
+/// Where `t` is. A changed header does not say which field changed: it is the one the rejected `commands` set, the
+/// ontology as a whole if they set both or none.
+fn touch(t: &Touch, commands: &[Vec<Target>]) -> Target {
     match t {
         Touch::Component(id) => Target::Component { id: *id, iri: None },
-        Touch::Header(doc) => Target::Header {
-            doc: *doc,
-            part: HeaderPart::OntologyIri,
-        },
+        Touch::Header(doc) => {
+            let mut fields = distinct(
+                commands
+                    .iter()
+                    .flatten()
+                    .filter(|target| matches!(target, Target::Header { doc: d, .. } if d == doc))
+                    .cloned()
+                    .collect(),
+            );
+            match fields.pop() {
+                Some(field) if fields.is_empty() => field,
+                _ => Target::Document(*doc),
+            }
+        }
         Touch::Prefix(doc, name) => Target::Prefix {
             doc: *doc,
             name: name.clone(),
         },
         Touch::Text(doc) => Target::Document(*doc),
     }
+}
+
+/// `items` without repetitions, in their order.
+fn distinct<T: PartialEq>(items: Vec<T>) -> Vec<T> {
+    let mut out: Vec<T> = Vec::with_capacity(items.len());
+    for item in items {
+        if !out.contains(&item) {
+            out.push(item);
+        }
+    }
+    out
 }
 
 fn violation(kind: &ViolationKind) -> Option<Target> {
@@ -66,7 +89,7 @@ pub(crate) fn diagnostics(
     };
     let make = |rule, targets: Vec<Target>, detail: String| {
         let key = format!("{targets:?}|{detail}");
-        let mut locations: Vec<_> = targets.iter().map(|t| locator.locate(t)).collect();
+        let mut locations = distinct(targets.iter().map(|t| locator.locate(t)).collect());
         if locations.is_empty() {
             if let Some(doc) = fallback() {
                 locations.push(locator.locate(&Target::Document(doc)));
@@ -74,7 +97,6 @@ pub(crate) fn diagnostics(
                 locations.push(super::Location::nowhere());
             }
         }
-        locations.dedup();
         let mut d = Diagnostic::new(
             rule,
             Severity::Error,
@@ -97,6 +119,8 @@ pub(crate) fn diagnostics(
         d
     };
     let docs = |docs: Vec<DocId>| docs.into_iter().map(Target::Document).collect();
+    // A rejection that does not say what conflicts is about what the commands meant to change.
+    let asked = || commands.iter().flatten().cloned().collect::<Vec<_>>();
     match rejection {
         Rejection::Invalid(violations) => violations
             .iter()
@@ -118,14 +142,16 @@ pub(crate) fn diagnostics(
         Rejection::Conflict { cause, .. } => vec![make(
             rules::COMMAND_CONFLICT,
             match cause {
-                ConflictCause::Overlap(touches) => touches.iter().map(touch).collect(),
-                ConflictCause::HistoryExpired => Vec::new(),
+                ConflictCause::Overlap(touches) => {
+                    touches.iter().map(|t| touch(t, commands)).collect()
+                }
+                ConflictCause::HistoryExpired => asked(),
             },
             cause.to_string(),
         )],
         Rejection::UnknownRevision { .. } => vec![make(
             rules::COMMAND_CONFLICT,
-            Vec::new(),
+            asked(),
             rejection.to_string(),
         )],
         Rejection::SourcePending(doc) => vec![make(

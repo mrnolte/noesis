@@ -1,6 +1,7 @@
 import { EditorState, Text } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
-import { build, decorationField, requestRange, setPart, type Part } from "./decorations";
+import { brokenTooltip, build, decorationField, requestRange, setPart, type Part } from "./decorations";
 
 /** The marks of `state` as `from-to:class`. */
 function marks(state: EditorState): string[] {
@@ -82,6 +83,19 @@ describe("provisional decorations", () => {
 });
 
 describe("decorations through edits", () => {
+  it("the_message_of_a_broken_region_names_its_line_in_the_text_as_it_is", () => {
+    const view = new EditorView({ state: EditorState.create({ doc: "abc\ndef\nghi", extensions: [decorationField] }) });
+    const said = (at: number) => brokenTooltip(view, at)?.create(view).dom.textContent;
+    view.dispatch({ effects: setPart.of({ version: 1, highlights: [], folds: [], broken: [{ range: { from: 8, to: 9 }, region: { from: 8, to: 11 }, message: "x" }] }) });
+    expect(said(8)).toBe("x (line 3)");
+    view.dispatch({ changes: { from: 0, insert: "new\n" } });
+    expect(said(12)).toBe("x (line 4)");
+    view.dispatch({ changes: { from: 0, to: 8 } });
+    expect(said(4)).toBe("x (line 2)");
+    expect(brokenTooltip(view, 0)).toBeNull();
+    view.destroy();
+  });
+
   it("folds_and_broken_regions_move_with_the_text_as_its_marks_do", () => {
     let state = EditorState.create({ doc: "abc\ndef\nghi", extensions: [decorationField] });
     state = state.update({
@@ -89,7 +103,7 @@ describe("decorations through edits", () => {
         version: 1,
         highlights: [{ from: 4, to: 7, capture: "string" }],
         folds: [{ from: 4, to: 11 }],
-        broken: [{ range: { from: 8, to: 9 }, region: { from: 8, to: 11 }, line: 3, message: "x" }],
+        broken: [{ range: { from: 8, to: 9 }, region: { from: 8, to: 11 }, message: "x" }],
       }),
     }).state;
     // Two characters before everything, one emoji (two UTF-16 units) inside the fold.
@@ -98,7 +112,7 @@ describe("decorations through edits", () => {
     expect(field.set.iter().from).toBe(6);
     expect(field.part?.highlights).toEqual([{ from: 6, to: 11, capture: "string" }]);
     expect(field.part?.folds).toEqual([{ from: 6, to: 15 }]);
-    expect(field.part?.broken).toEqual([{ range: { from: 12, to: 13 }, region: { from: 12, to: 15 }, line: 3, message: "x" }]);
+    expect(field.part?.broken).toEqual([{ range: { from: 12, to: 13 }, region: { from: 12, to: 15 }, message: "x" }]);
   });
 
   it("a_part_merged_after_an_edit_keeps_the_moved_ranges_outside_it", () => {

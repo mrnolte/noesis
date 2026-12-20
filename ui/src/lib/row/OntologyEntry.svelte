@@ -204,9 +204,10 @@ Cached ${ago(info.cached_ms)}` : file;
         label="Prefix Namespace"
         placeholder="Namespace IRI"
         bind:editing={valueEdit.get, valueEdit.set}
-        oncommit={async (text) => {
+        oncommit={async (text, moved) => {
           const error = await ctx.edit({ type: "Prefix", doc, name: null }, { type: "Prefix", name: newName, namespace: text });
           if (error === null) {
+            if (moved()) return null;
             newName = "";
             ctx.adding("prefixes", false);
           } else if (error.part === "Name") {

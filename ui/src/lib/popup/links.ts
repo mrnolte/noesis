@@ -16,14 +16,17 @@ export function openTarget(ws: Workspace, target: HoverTarget) {
   else if (target.type === "namespace") void followLink(ws, target.namespace);
 }
 
+/** Opens where `href` leads, in the project it was followed in. */
 export async function followLink(ws: Workspace, href: string) {
+  const session = ws.session;
   try {
     const target = await call(commands.followLink(href));
+    if (!session.alive) return;
     if (target.type === "Entity") ws.openTab({ type: "entity", iri: target.iri });
     else if (target.type === "Document") ws.openTab({ type: "ontology", doc: target.doc });
     else if (target.type === "Web") await call(commands.openLink(target.href));
   } catch (err) {
-    ws.report(err);
+    if (session.alive) ws.report(err);
   }
 }
 

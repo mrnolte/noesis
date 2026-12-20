@@ -59,6 +59,11 @@ export function draftsOf(state: EditorState): readonly Draft[] {
   return state.field(draftField, false) ?? [];
 }
 
+/** The draft `id` as `state` has it now: typing moves it; `null` once it is applied or discarded. */
+export function draftIn(state: EditorState, id: number): Draft | null {
+  return draftsOf(state).find((draft) => draft.id === id) ?? null;
+}
+
 /** What a draft says of itself: what was typed, or what was deleted where nothing was typed. */
 export function draftLabel(draft: Draft): string {
   const short = (text: string) => {
@@ -69,8 +74,8 @@ export function draftLabel(draft: Draft): string {
   return draft.text !== "" ? `Your Input: ${short(draft.text)}` : `Deleted: ${short(draft.deleted)}`;
 }
 
-/** The buttons of a draft in `view`. */
-export type DraftMenu = (view: EditorView, draft: Draft) => MenuEntry[];
+/** The buttons of the draft `id` in `view`. They stay while the draft moves, so they name it by its id alone. */
+export type DraftMenu = (view: EditorView, id: number) => MenuEntry[];
 
 class DraftWidget extends WidgetType {
   constructor(
@@ -96,7 +101,7 @@ class DraftWidget extends WidgetType {
     box.setAttribute("aria-labelledby", label.id);
     label.textContent = draftLabel(this.draft);
     box.append(label);
-    for (const entry of this.menu(view, this.draft)) {
+    for (const entry of this.menu(view, this.draft.id)) {
       if (entry.kind !== "item") continue;
       const button = document.createElement("button");
       button.type = "button";

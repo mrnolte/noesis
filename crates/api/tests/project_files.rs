@@ -1038,7 +1038,12 @@ fn undoing_a_delete_keeps_a_linked_file_linked() {
         .documents[0]
         .id;
     a.core
-        .set_language_targets(doc, api::language::TargetSide::Ontology, &["EL".to_owned()])
+        .set_language_targets(
+            doc,
+            api::language::TargetSide::Ontology,
+            &[],
+            &["EL".to_owned()],
+        )
         .unwrap_or_else(|e| panic!("{e}"));
     let linked = || fs::symlink_metadata(&settings).is_ok_and(|m| m.file_type().is_symlink());
     assert!(linked());

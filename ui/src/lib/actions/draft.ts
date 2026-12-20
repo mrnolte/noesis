@@ -2,16 +2,19 @@
 
 import type { EditorView } from "@codemirror/view";
 import type { Workspace } from "../shell/workspace.svelte";
-import { type Draft, draftApplicable, draftRange, removeDraft } from "../source/drafts";
+import { type Draft, draftApplicable, draftIn, draftRange, removeDraft } from "../source/drafts";
 import { defineAction } from "./action";
 import type { MenuLayout } from "./menus";
 
-/** A draft, the editor that shows it and its window. */
+/** The draft `id`, the editor that shows it and its window. */
 export interface DraftContext {
   ws: Workspace;
   view: EditorView;
-  draft: Draft;
+  id: number;
 }
+
+const draftNow = (c: DraftContext): Draft | null => draftIn(c.view.state, c.id);
+const GONE = "The Draft Is Gone";
 
 export const applyDraftAgain = defineAction<DraftContext>({
   id: "draft.applyAgain",
@@ -19,14 +22,18 @@ export const applyDraftAgain = defineAction<DraftContext>({
   group: "Source",
   scope: "app",
   tip: "Types the draft into the text as it is now, in place of what it deleted where that is still there",
-  enabled: (c) =>
-    c.view.state.readOnly
-      ? "The Text Is Read-Only"
-      : draftApplicable(c.draft, c.view.state) || "The Deleted Text Is No Longer There",
+  enabled: (c) => {
+    if (c.view.state.readOnly) return "The Text Is Read-Only";
+    const draft = draftNow(c);
+    if (draft === null) return GONE;
+    return draftApplicable(draft, c.view.state) || "The Deleted Text Is No Longer There";
+  },
   run: (c) => {
-    const range = draftRange(c.draft, c.view.state.doc);
-    if (!range || !draftApplicable(c.draft, c.view.state)) return;
-    c.view.dispatch({ changes: { ...range, insert: c.draft.text }, effects: removeDraft.of(c.draft.id), userEvent: "input" });
+    const draft = draftNow(c);
+    if (draft === null || !draftApplicable(draft, c.view.state)) return;
+    const range = draftRange(draft, c.view.state.doc);
+    if (!range) return;
+    c.view.dispatch({ changes: { ...range, insert: draft.text }, effects: removeDraft.of(draft.id), userEvent: "input" });
     c.view.focus();
   },
 });
@@ -36,7 +43,10 @@ export const copyDraft = defineAction<DraftContext>({
   name: "Copy",
   group: "Source",
   scope: "app",
-  run: (c) => void c.ws.copyText(c.draft.text !== "" ? c.draft.text : c.draft.deleted),
+  run: (c) => {
+    const draft = draftNow(c);
+    if (draft !== null) void c.ws.copyText(draft.text !== "" ? draft.text : draft.deleted);
+  },
 });
 
 export const discardDraft = defineAction<DraftContext>({
@@ -45,7 +55,8 @@ export const discardDraft = defineAction<DraftContext>({
   group: "Source",
   scope: "app",
   run: (c) => {
-    c.view.dispatch({ effects: removeDraft.of(c.draft.id) });
+    if (draftNow(c) === null) return;
+    c.view.dispatch({ effects: removeDraft.of(c.id) });
     c.view.focus();
   },
 });
