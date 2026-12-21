@@ -21,6 +21,9 @@ type Corpus = "acme-mfg" | "pizza";
 interface StartOptions {
   /** The corpus project to copy and open; `null` starts without a project (welcome window). */
   project: Corpus | null;
+  /** Opens this file of the copied project (relative to it) instead of its folder: a project of one file. Needs
+   *  `project`. */
+  file?: string;
   /** The inner size of the project windows. */
   size?: { width: number; height: number };
   /** More arguments for the WebView (WebView2 only), e.g. for the scenes. */
@@ -180,7 +183,8 @@ export async function startApp(options: StartOptions): Promise<App> {
   const size = options.size ?? { width: 1280, height: 800 };
   // Values after `=`: msedgedriver puts `--` before every argument without one.
   const args = [`--profile=${join(dir, "profile")}`, `--window-size=${size.width}x${size.height}`];
-  if (project) args.push(`--project=${project}`);
+  if (options.file && !project) throw new Error("`file` needs `project`");
+  if (project) args.push(`--project=${options.file ? join(project, options.file) : project}`);
 
   const port = await freePort();
   const nativePort = await freePort();
