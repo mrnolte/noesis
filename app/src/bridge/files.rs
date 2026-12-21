@@ -172,7 +172,7 @@ pub async fn write_file(
     .await
 }
 
-/// The names of `sources` that `folder` of the project has already.
+/// The sources whose names `folder` of the project has already, each by its index, with what is there.
 #[tauri::command]
 #[specta::specta]
 pub async fn add_conflicts(
@@ -180,7 +180,7 @@ pub async fn add_conflicts(
     windows: State<'_, Windows>,
     sources: Vec<String>,
     folder: String,
-) -> Result<Vec<String>, ErrorDto> {
+) -> Result<Vec<api::files::AddConflict>, ErrorDto> {
     blocking(&windows, &window, move |core| {
         core.add_conflicts(&sources, &folder)
     })

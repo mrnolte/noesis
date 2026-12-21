@@ -10,19 +10,33 @@ impl Core {
     /// overwritten unless the user chose „Keep Mine“ for it ([`keep_mine`](Core::keep_mine)); a document
     /// without format-preserving output needs `request.allow_rewrite` once. Call it outside the task pools.
     pub fn save(&self, docs: &[DocId], request: &SaveRequest) -> Result<SaveReport, ApiError> {
-        if request.allow_rewrite {
-            self.session()
-                .lock_choices()
-                .rewrite
-                .extend(docs.iter().copied());
-        }
-        self.save_documents(docs)
+        let state = self.project()?;
+        self.save_in(&state, docs, request)
     }
 
     /// Saves every document of the project with unsaved changes, like [`save`](Core::save) („Save All“).
     pub fn save_all(&self, request: &SaveRequest) -> Result<SaveReport, ApiError> {
-        let docs = self.unsaved()?;
-        self.save(&docs, request)
+        let state = self.project()?;
+        let docs = unsaved_in(&state, &self.inner.snapshots.latest());
+        self.save_in(&state, &docs, request)
+    }
+
+    /// [`save`](Core::save) for the project of `state`: the whole save stays with that opening, so a project opened
+    /// meanwhile has none of its documents written by it.
+    fn save_in(
+        &self,
+        state: &Arc<ProjectState>,
+        docs: &[DocId],
+        request: &SaveRequest,
+    ) -> Result<SaveReport, ApiError> {
+        if request.allow_rewrite {
+            state
+                .session
+                .lock_choices()
+                .rewrite
+                .extend(docs.iter().copied());
+        }
+        self.save_documents(state, docs)
     }
 
     /// The documents the user agreed may be rewritten in a new layout, for the saved UI state.
@@ -223,7 +237,7 @@ impl Core {
             match result {
                 Ok(done) => {
                     self.applied(&done.applied);
-                    self.forget_external(doc);
+                    Self::forget_external(&state.session, doc);
                     merged.push(MergedDocument {
                         doc: doc.into(),
                         conflicts: u32::try_from(done.conflicts).unwrap_or(u32::MAX),
@@ -250,13 +264,18 @@ impl Core {
         AutoSave::of(&self.settings())
     }
 
-    /// The window lost the focus: with [`AutoSave::on_focus_loss`], the core saves in the background.
+    /// The window lost the focus: with [`AutoSave::on_focus_loss`], the core saves the open project in the
+    /// background; a request still waiting when that project closes saves nothing.
     pub fn focus_lost(&self) {
+        let Ok(state) = self.project() else {
+            return;
+        };
         if self.auto_save().on_focus_loss {
             let core = self.clone();
+            let session = Arc::clone(&state.session);
             let spawned = thread::Builder::new()
                 .name("auto-save-now".to_owned())
-                .spawn(move || core.save_by_itself());
+                .spawn(move || core.save_by_itself(&session));
             if let Err(err) = spawned {
                 tracing::warn!(%err, "cannot start auto-save");
             }
@@ -281,44 +300,80 @@ impl Core {
         self.inner.save_hold.hold()
     }
 
-    /// Saves the documents with unsaved changes that need no question, as often as asked: a request while a save
-    /// runs leaves one more round to it, which finds the documents unsaved by then.
-    fn save_by_itself(&self) {
-        let again = &self.inner.auto_save_again;
-        // Sequentially consistent: a request that finds the lock taken, and the holder that unlocks and then looks for
-        // requests, cannot both miss each other.
-        again.store(true, Ordering::SeqCst);
+    /// Saves the documents of the project opening `session` with unsaved changes that need no question, as often as
+    /// asked: a request while a save runs leaves one more round for its session to it, which finds the documents
+    /// unsaved by then. Rounds of a session that is no longer open save nothing.
+    fn save_by_itself(&self, session: &Arc<Session>) {
+        {
+            let mut asked = self.lock_auto_save_asked();
+            if !asked.iter().any(|s| Arc::ptr_eq(s, session)) {
+                asked.push(Arc::clone(session));
+            }
+        }
         #[cfg(any(test, feature = "test-hooks"))]
         self.inner.auto_saves_asked.fetch_add(1, Ordering::SeqCst);
-        while again.load(Ordering::SeqCst) {
-            let one = match self.inner.auto_saving.try_lock() {
-                Ok(one) => one,
-                // A round that panicked must not end saving by itself for good.
-                Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-                Err(std::sync::TryLockError::WouldBlock) => return,
-            };
-            while again.swap(false, Ordering::SeqCst) {
-                self.save_round();
-                #[cfg(any(test, feature = "test-hooks"))]
-                self.inner.auto_save_rounds.fetch_add(1, Ordering::SeqCst);
+        let one = match self.inner.auto_saving.try_lock() {
+            Ok(one) => one,
+            // A round that panicked must not end saving by itself for good.
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            // The holder takes the request: it looks for one before it lets go.
+            Err(std::sync::TryLockError::WouldBlock) => return,
+        };
+        loop {
+            let mut asked = self.lock_auto_save_asked();
+            if asked.is_empty() {
+                // Let go while no request can come in between: a later one finds the lock free.
+                drop(one);
+                drop(asked);
+                return;
             }
-            drop(one);
+            let next = asked.remove(0);
+            drop(asked);
+            self.save_round(&next);
+            #[cfg(any(test, feature = "test-hooks"))]
+            self.inner.auto_save_rounds.fetch_add(1, Ordering::SeqCst);
         }
     }
 
-    /// One round of saving by itself: the documents with unsaved changes that need no question, not those whose
-    /// files changed on disk, nor those that need a confirmation first. Reports other failures as an event.
-    fn save_round(&self) {
-        let Ok(docs) = self.unsaved() else {
+    fn lock_auto_save_asked(&self) -> std::sync::MutexGuard<'_, Vec<Arc<Session>>> {
+        self.inner
+            .auto_save_asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The open project if it is the opening of `session`; [`ApiError::NoProject`] once another one is open.
+    pub(super) fn project_of(&self, session: &Arc<Session>) -> Result<Arc<ProjectState>, ApiError> {
+        let state = self.project()?;
+        if Arc::ptr_eq(&state.session, session) {
+            Ok(state)
+        } else {
+            Err(ApiError::NoProject)
+        }
+    }
+
+    /// One round of saving by itself for the project opening `session`: its documents with unsaved changes that need
+    /// no question, not those whose files changed on disk, nor those that need a confirmation first. Reports other
+    /// failures as an event, while the project is still open.
+    fn save_round(&self, session: &Arc<Session>) {
+        let Ok(state) = self.project_of(session) else {
             return;
         };
-        let skip = self.externally_changed();
+        let docs = unsaved_in(&state, &self.inner.snapshots.latest());
+        let skip = state
+            .session
+            .externally_changed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .keys()
+            .copied()
+            .collect::<BTreeSet<DocId>>();
         let docs: Vec<DocId> = docs.into_iter().filter(|doc| !skip.contains(doc)).collect();
         if docs.is_empty() {
             return;
         }
         tracing::debug!(?docs, "auto-save");
-        let mut report = match self.save_documents(&docs) {
+        let mut report = match self.save_documents(&state, &docs) {
             Ok(report) => report,
             Err(err) => {
                 tracing::debug!(%err, "auto-save failed");
@@ -330,6 +385,10 @@ impl Core {
             .iter()
             .filter_map(|e| e.disk.clone().map(|disk| DiskChange { doc: e.doc, disk }))
             .collect();
+        // What it says is about a project that is no longer open.
+        if self.project_of(session).is_err() {
+            return;
+        }
         if !changed.is_empty() {
             self.inner
                 .events
@@ -360,20 +419,16 @@ impl Core {
     /// The documents of the project with unsaved changes.
     pub(super) fn unsaved(&self) -> Result<Vec<DocId>, ApiError> {
         let state = self.project()?;
-        let snapshot = self.inner.snapshots.latest();
-        let dirty: BTreeSet<DocId> = commands::save::dirty_documents(&snapshot)
-            .into_iter()
-            .collect();
-        Ok(state
-            .documents
-            .iter()
-            .map(|info| info.id)
-            .filter(|doc| dirty.contains(doc))
-            .collect())
+        Ok(unsaved_in(&state, &self.inner.snapshots.latest()))
     }
 
-    fn save_documents(&self, docs: &[DocId]) -> Result<SaveReport, ApiError> {
-        let state = self.project()?;
+    /// Saves `docs` of the project of `state`; each save ends with [`ApiError::NoProject`] once another project is
+    /// open.
+    fn save_documents(
+        &self,
+        state: &Arc<ProjectState>,
+        docs: &[DocId],
+    ) -> Result<SaveReport, ApiError> {
         let mut report = SaveReport {
             revision: self.inner.snapshots.latest().revision().into(),
             saved: Vec::new(),
@@ -381,7 +436,7 @@ impl Core {
         };
         let mut ready = Vec::with_capacity(docs.len());
         for doc in docs {
-            let path = path_of(&state, *doc)?.to_owned();
+            let path = path_of(state, *doc)?.to_owned();
             tasks::pause::point("save.mapping");
             match self.inner.mapping.wait(&BTreeSet::from([*doc])) {
                 Ok(()) => ready.push((*doc, path)),
@@ -399,6 +454,7 @@ impl Core {
                 .into_iter()
                 .map(|(doc, path)| {
                     let core = self.clone();
+                    let session = Arc::clone(&state.session);
                     let file = crate::names::path_label(&path).to_owned();
                     let slot = Arc::new(Mutex::new(None));
                     // A save that fails ends its task as failed, so the task list says what the report says.
@@ -406,7 +462,7 @@ impl Core {
                         crate::reload::Fallible {
                             title: format!("Save {file}"),
                             kind: TaskKind::Save,
-                            work: Box::new(move || core.save_one(doc)),
+                            work: Box::new(move || core.save_one(&session, doc)),
                             slot: Arc::clone(&slot),
                         },
                         1,
@@ -441,11 +497,13 @@ impl Core {
 
     /// Saves `doc` on a task: prepare, write, record; `false` if it had no unsaved
     /// changes.
-    fn save_one(&self, doc: DocId) -> Result<bool, ApiError> {
-        let state = self.project()?;
+    fn save_one(&self, session: &Arc<Session>, doc: DocId) -> Result<bool, ApiError> {
+        let state = self.project_of(session)?;
         // Before the snapshot: a save of the file under way is recorded by then.
         let _turn = self.inner.turns.take([path_of(&state, doc)?]);
         let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
+        // Taken after the snapshot too: a project opened in between is not the one this save is for.
+        let state = self.project_of(session)?;
         let (allow_rewrite, overwrite) = {
             let choices = state.session.lock_choices();
             (
@@ -479,13 +537,12 @@ impl Core {
             });
         self.inner.own_writes.remove(&path, hash);
         result?;
-        self.forget_external(doc);
+        Self::forget_external(&state.session, doc);
         Ok(true)
     }
 
-    /// `doc` is not externally changed any more: saved, merged or reloaded.
-    fn forget_external(&self, doc: DocId) {
-        let session = self.session();
+    /// `doc` of the project opening `session` is not externally changed any more: saved, merged or reloaded.
+    fn forget_external(session: &Session, doc: DocId) {
         session.lock_choices().overwrite.remove(&doc);
         session
             .externally_changed
@@ -502,6 +559,19 @@ impl Core {
     }
 }
 
+/// The documents of the project `state` with unsaved changes in `snapshot`.
+fn unsaved_in(state: &ProjectState, snapshot: &model::Snapshot) -> Vec<DocId> {
+    let dirty: BTreeSet<DocId> = commands::save::dirty_documents(snapshot)
+        .into_iter()
+        .collect();
+    state
+        .documents
+        .iter()
+        .map(|info| info.id)
+        .filter(|doc| dirty.contains(doc))
+        .collect()
+}
+
 /// The file of `doc` in the project `state`.
 fn path_of(state: &ProjectState, doc: DocId) -> Result<&Utf8Path, ApiError> {
     state
@@ -516,11 +586,12 @@ fn path_of(state: &ProjectState, doc: DocId) -> Result<&Utf8Path, ApiError> {
 const AUTO_SAVE_IDLE_WAIT: Duration = Duration::from_secs(3600);
 
 /// Saves after the quiet time of [`AutoSave::after_idle`]: each change of a document restarts the clock with the
-/// quiet time the settings give then, and the save is skipped if they no longer ask for it. Ends with the core.
+/// quiet time the settings give then, for the project open then, and the save is skipped if they no longer ask for
+/// it. Ends with the core.
 pub(super) fn run_auto_save(core: &Weak<Inner>, events: &Receiver<Event>) {
-    let mut due: Option<Instant> = None;
+    let mut due: Option<(Instant, Weak<Session>)> = None;
     loop {
-        let wait = due.map_or(AUTO_SAVE_IDLE_WAIT, |due| {
+        let wait = due.as_ref().map_or(AUTO_SAVE_IDLE_WAIT, |(due, _)| {
             due.saturating_duration_since(Instant::now())
         });
         match events.recv_timeout(wait) {
@@ -528,21 +599,31 @@ pub(super) fn run_auto_save(core: &Weak<Inner>, events: &Receiver<Event>) {
                 let Some(inner) = core.upgrade() else {
                     return;
                 };
-                let idle = Core { inner }.auto_save().idle();
-                due = idle.map(|idle| Instant::now() + idle);
+                let core = Core { inner };
+                due = match (core.auto_save().idle(), core.project()) {
+                    (Some(idle), Ok(state)) => {
+                        Some((Instant::now() + idle, Arc::downgrade(&state.session)))
+                    }
+                    _ => None,
+                };
             }
             Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
         }
         // Checked after every event too: task progress may never let the wait time out.
-        if due.is_some_and(|due| due <= Instant::now()) {
-            due = None;
+        if due.as_ref().is_some_and(|(due, _)| *due <= Instant::now()) {
+            let Some((_, session)) = due.take() else {
+                continue;
+            };
             let Some(inner) = core.upgrade() else {
                 return;
             };
             let core = Core { inner };
-            if core.auto_save().idle().is_some() {
-                core.save_by_itself();
+            // A session gone with its project has nothing left to save.
+            if let Some(session) = session.upgrade()
+                && core.auto_save().idle().is_some()
+            {
+                core.save_by_itself(&session);
             }
         }
     }

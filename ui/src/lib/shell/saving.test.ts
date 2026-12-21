@@ -111,7 +111,7 @@ describe("saving", () => {
     expect(calls).toEqual(["input_text", "save_all"]);
   });
 
-  it.fails("a_save_waiting_for_input_stops_when_its_session_ends", async () => {
+  it("a_save_waiting_for_input_stops_when_its_session_ends", async () => {
     const calls: string[] = [];
     mockIPC((cmd) => {
       calls.push(cmd);
@@ -595,6 +595,27 @@ describe("saving", () => {
     button("Keep Mine (Recreate File on Save)").click();
     await until(() => calls.includes("save"));
     expect(calls.indexOf("keep_mine")).toBeLessThan(calls.indexOf("save"));
+  });
+
+  it("a_late_keep_mine_answer_saves_nothing_after_its_session_ends", async () => {
+    const calls: string[] = [];
+    let answer!: () => void;
+    mockIPC((cmd) => {
+      calls.push(cmd);
+      if (cmd === "save_all") return report([failure(1, "ExternallyDeleted")]);
+      if (cmd === "keep_mine") return new Promise<null>((resolve) => { answer = () => resolve(null); });
+      return cmd === "save" ? report([], [1]) : null;
+    });
+    const w = opened();
+    await w.saving.saveAll();
+    flushSync();
+    const session = w.session;
+    button("Keep Mine (Recreate File on Save)").click();
+    await until(() => answer !== undefined);
+    session.end();
+    answer();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(calls).not.toContain("save");
   });
 
   it("hint_once_per_document", async () => {

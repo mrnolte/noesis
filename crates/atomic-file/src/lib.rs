@@ -296,6 +296,43 @@ fn empty_temporary(
     builder.tempfile_in(dir)
 }
 
+/// Makes the new file `target` with what `fill` writes to it and `permissions`, and returns what `fill` returned. The
+/// content goes to a temporary file in the folder of `target` first, which takes the name only once it is complete
+/// and synced, and never replaces anything: if there is something at `target` by then, it stays as it is, the
+/// temporary file goes, and the error is [`io::ErrorKind::AlreadyExists`]. So `target` never shows a part of the
+/// content, and a failure removes nothing but the temporary file.
+pub fn create_new<T>(
+    target: impl AsRef<Path>,
+    permissions: Option<fs::Permissions>,
+    fill: impl FnOnce(&mut fs::File) -> io::Result<T>,
+) -> io::Result<T> {
+    let target = target.as_ref();
+    if fs::symlink_metadata(target).is_ok() {
+        return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+    }
+    let dir = folder(target);
+    let mut temp = empty_temporary(dir, false, &Policy::PROJECT_FILE)?;
+    let filled = fill(temp.as_file_mut())?;
+    // A read-only temporary file could not be deleted on failure under Windows: there the flag comes after.
+    if let Some(permissions) = &permissions
+        && cfg!(unix)
+    {
+        temp.as_file().set_permissions(permissions.clone())?;
+    }
+    temp.as_file().sync_all()?;
+    let file = temp.persist_noclobber(target).map_err(|err| err.error)?;
+    if let Some(permissions) = permissions
+        && !cfg!(unix)
+        && let Err(err) = file.set_permissions(permissions)
+    {
+        tracing::warn!(path = %target.display(), %err, "cannot set the permissions of the new file");
+    }
+    if let Err(err) = sync_dir(dir) {
+        tracing::warn!(dir = %dir.display(), %err, "cannot flush the folder after writing");
+    }
+    Ok(filled)
+}
+
 /// Whether `err` says another process holds the file, which may pass shortly.
 fn is_locked(err: &io::Error) -> bool {
     // ERROR_ACCESS_DENIED (5), ERROR_SHARING_VIOLATION (32), ERROR_LOCK_VIOLATION (33).
@@ -317,6 +354,41 @@ fn sync_dir(_dir: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_file_appears_only_complete_and_never_over_another() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let target = dir.path().join("new.txt");
+        let written = create_new(&target, None, |file| {
+            file.write_all(b"one")?;
+            // Nothing shows under the name while it is written; another program takes it meanwhile.
+            assert!(!target.exists());
+            fs::write(&target, b"theirs")?;
+            file.write_all(b"two")
+        });
+        assert_eq!(
+            written.map_err(|e| e.kind()).err(),
+            Some(io::ErrorKind::AlreadyExists)
+        );
+        assert_eq!(fs::read(&target).unwrap_or_default(), b"theirs");
+        assert!(leftovers(dir.path()).is_empty());
+        // Without anything there, it is made.
+        let other = dir.path().join("other.txt");
+        create_new(&other, None, |file| file.write_all(b"mine")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(fs::read(&other).unwrap_or_default(), b"mine");
+    }
+
+    #[test]
+    fn a_failed_fill_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let target = dir.path().join("new.txt");
+        let failed = create_new(&target, None, |_| -> io::Result<()> {
+            Err(io::Error::other("source gone"))
+        });
+        assert!(failed.is_err());
+        assert!(!target.exists());
+        assert!(leftovers(dir.path()).is_empty());
+    }
 
     fn leftovers(dir: &Path) -> Vec<String> {
         fs::read_dir(dir)

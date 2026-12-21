@@ -742,6 +742,26 @@ fn net_zero_input_is_skipped_by_undo() {
     assert_eq!(lens(&writer), (0, 1));
 }
 
+#[test]
+fn undo_stops_at_an_external_step_below_input_without_effect() {
+    let (mut writer, a, _, _) = writer();
+    set_prefix(&mut writer, a, 1);
+    writer.record_external("Delete x.ttl".to_owned(), 7, true);
+    let id = key_of(&writer.snapshot(), a, &declare_class("A"));
+    let t0 = Instant::now();
+    type_in(&mut writer, id, "Ab", "k", t0);
+    type_in(&mut writer, id, "A", "k", ms(t0, 100));
+    assert_eq!(writer.reserve_external(Side::Undo), None);
+    let prefixed = content(&writer.snapshot());
+    // The typed entry goes; the step on files is left to its caller, the prefix stays.
+    assert!(writer.undo().unwrap_or_else(|e| panic!("{e}")).is_none());
+    assert_eq!(content(&writer.snapshot()), prefixed);
+    assert_eq!(writer.reserve_external(Side::Undo).map(|(t, _)| t), Some(7));
+    writer.finish_external(Side::Undo, 7, "Delete x.ttl", true);
+    assert_eq!(undo(&mut writer).inverse.label, "Prefix 1");
+    assert_eq!(lens(&writer), (0, 2));
+}
+
 // --- Property: undo and redo follow a reference model ---
 
 /// One step of the property test.

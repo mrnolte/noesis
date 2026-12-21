@@ -200,8 +200,9 @@ struct Inner {
     in_effect: Mutex<Option<Arc<settings::Settings>>>,
     /// One auto-save at a time.
     auto_saving: Mutex<()>,
-    /// A save by itself was asked for: the one running, or the next, saves again with the documents unsaved then.
-    auto_save_again: AtomicBool,
+    /// The project openings a save by itself was asked for, each once: the round running, or the next, saves each
+    /// again with the documents unsaved then.
+    auto_save_asked: Mutex<Vec<Arc<Session>>>,
     /// How often a save by itself was asked for, for tests.
     #[cfg(any(test, feature = "test-hooks"))]
     auto_saves_asked: AtomicU64,
@@ -401,12 +402,13 @@ enum Request {
     UndoState {
         reply: Sender<(UndoState, Revision)>,
     },
-    /// Records an external step.
+    /// Records an external step in the history of `session`, while it is the open project's; `false` if not.
     RecordExternal {
+        session: Arc<Session>,
         label: String,
         token: u64,
         undoable: bool,
-        reply: Sender<()>,
+        reply: Sender<bool>,
     },
     /// Reserves the external step on top of a stack: its token and label.
     ReserveExternal {
@@ -604,7 +606,7 @@ impl Core {
                 _user_listener: Arc::clone(&user_listener),
                 in_effect: Mutex::new(None),
                 auto_saving: Mutex::new(()),
-                auto_save_again: AtomicBool::new(false),
+                auto_save_asked: Mutex::new(Vec::new()),
                 #[cfg(any(test, feature = "test-hooks"))]
                 auto_saves_asked: AtomicU64::new(0),
                 #[cfg(any(test, feature = "test-hooks"))]

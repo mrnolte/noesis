@@ -728,12 +728,13 @@ impl Writer {
     }
 
     /// Applies the top entry of `side` on the latest revision and moves it to the other stack. An external step on
-    /// top stays: its work is its caller's ([`reserve_external`](Writer::reserve_external)).
+    /// top stays: its work is its caller's ([`reserve_external`](Writer::reserve_external)). So does one that comes
+    /// on top once the steps without effect above it are dropped: `Ok(None)`, and the caller reserves it, so that no
+    /// older step is reached past it.
     fn step(&mut self, side: Side) -> Result<Option<Applied>, Rejection> {
-        if self.undo.top_is_external(side) {
-            return Ok(None);
-        }
-        while let Some(entry) = self.undo.pop(side) {
+        while !self.undo.top_is_external(side)
+            && let Some(entry) = self.undo.pop(side)
+        {
             let tx = Transaction {
                 expected: self.ws.revision(),
                 ..entry.inverse.clone()

@@ -182,6 +182,21 @@ pub struct AddSource {
     pub path: String,
     /// What to do if its name is taken in the target folder.
     pub policy: CopyPolicy,
+    /// With [`CopyPolicy::Replace`] of a file: the version of the file there the user agreed to replace, as
+    /// [`AddConflict::version`] gave it. A file there in another version stays and the source is
+    /// [skipped](SkipReason::TargetChanged). Without it, the version found when the copy is planned.
+    pub confirmed: Option<crate::save::FileVersionDto>,
+}
+
+/// A source whose name is taken in the target folder: what the question before copying is about.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct AddConflict {
+    /// The source it is about, as an index into the sources asked about.
+    pub source: u32,
+    /// The name taken.
+    pub name: String,
+    /// What is there now: the version of a file, `None` for a folder (or anything else that is no file).
+    pub version: Option<crate::save::FileVersionDto>,
 }
 
 /// A file or folder copied into the project.
@@ -215,6 +230,10 @@ pub enum SkipReason {
     Unreadable,
     /// Its target appeared while copying; it was not overwritten.
     TargetExists,
+    /// The file it was to replace is no longer the one the user agreed to replace; it stays.
+    TargetChanged,
+    /// Its target lies behind a link in the project folder, which may lead out of it; nothing was written there.
+    LinkedTarget,
 }
 
 /// The documents of the project's own files by path.
@@ -680,25 +699,68 @@ pub(crate) fn write(
     }
 }
 
-/// The names of `sources` (absolute) that `folder` of the project has already.
+/// The sources (absolute) whose names `folder` of the project has already, each with its index and what is there.
 pub(crate) fn conflicts(
     root: &Utf8Path,
     sources: &[String],
     folder: &str,
-) -> Result<Vec<String>, ApiError> {
+) -> Result<Vec<AddConflict>, ApiError> {
     let dir = inside(root, folder)?;
-    Ok(sources
-        .iter()
-        .filter_map(|source| Utf8Path::new(source).file_name())
-        .filter(|name| dir.join(name).exists())
-        .map(str::to_owned)
-        .collect())
+    let mut found = Vec::new();
+    for (index, source) in sources.iter().enumerate() {
+        let Some(name) = Utf8Path::new(source).file_name() else {
+            continue;
+        };
+        let target = dir.join(name);
+        let Ok(meta) = fs::metadata(&target) else {
+            continue;
+        };
+        let version = if meta.is_file() {
+            let version =
+                commands::save::FileVersion::read(&target).map_err(|err| ApiError::Io {
+                    path: target.clone(),
+                    source: err,
+                })?;
+            Some(version.into())
+        } else {
+            None
+        };
+        found.push(AddConflict {
+            source: u32::try_from(index).unwrap_or(u32::MAX),
+            name: name.to_owned(),
+            version,
+        });
+    }
+    Ok(found)
+}
+
+/// Whether `path` lies behind a link below `root`: `path` itself or a folder between `root` and it is a link
+/// (on Windows also a junction). What is written there may land outside the project.
+pub(crate) fn behind_link(root: &Utf8Path, path: &Utf8Path) -> bool {
+    let Ok(rest) = path.strip_prefix(root) else {
+        return true;
+    };
+    let mut at = root.to_owned();
+    for part in rest.components() {
+        at.push(part);
+        match fs::symlink_metadata(&at) {
+            Ok(meta) if meta.file_type().is_symlink() => return true,
+            Ok(_) => {}
+            // What is not there yet is made by the copy itself.
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return false,
+            // What cannot be looked at may be a link: not written through.
+            Err(_) => return true,
+        }
+    }
+    false
 }
 
 /// What copying files into the project does: the sources are decided before the copying task starts, what is in
 /// source folders is [collected](AddPlan::collect) by the task, where it can be cancelled.
 #[derive(Debug, Default)]
 pub(crate) struct AddPlan {
+    /// The project folder: nothing is written behind a link below it.
+    pub(crate) root: Utf8PathBuf,
     /// Source folders still to read.
     walks: Vec<Walk>,
     /// The folders to create, parents first.
@@ -729,8 +791,9 @@ struct Walk {
 pub(crate) struct CopyFile {
     pub(crate) from: Utf8PathBuf,
     pub(crate) to: Utf8PathBuf,
-    /// Whether a file there is replaced; else the copy is new and a file that appeared meanwhile stays.
-    pub(crate) replace: bool,
+    /// The version of the file there that is replaced; `None`: the copy is new and a file that appeared meanwhile
+    /// stays.
+    pub(crate) replace: Option<commands::save::FileVersion>,
     /// The source it belongs to, in [`AddPlan::added`].
     pub(crate) source: usize,
     /// Whether it is the source itself, not a file in a source folder.
@@ -746,7 +809,10 @@ impl AddPlan {
         folder: &str,
     ) -> Result<AddPlan, ApiError> {
         let dir = inside(root, folder)?;
-        let mut plan = AddPlan::default();
+        let mut plan = AddPlan {
+            root: root.to_owned(),
+            ..AddPlan::default()
+        };
         for source in sources {
             let from =
                 resolver::absolute(Utf8Path::new(&source.path)).map_err(|err| ApiError::Io {
@@ -772,6 +838,15 @@ impl AddPlan {
                 path: None,
                 skipped: Vec::new(),
             });
+            if behind_link(root, &dir) {
+                plan.skip(
+                    index,
+                    &from,
+                    SkipReason::LinkedTarget,
+                    Some(dir.to_string()),
+                );
+                continue;
+            }
             let mut to = dir.join(name);
             let mut replace = false;
             if plan.is_reserved(&to) {
@@ -804,6 +879,17 @@ impl AddPlan {
                     source: index,
                 });
             } else {
+                let replace = if replace {
+                    match replaced_version(&to, source.confirmed.as_ref())? {
+                        Ok(version) => Some(version),
+                        Err(found) => {
+                            plan.skip(index, &from, SkipReason::TargetChanged, Some(found));
+                            continue;
+                        }
+                    }
+                } else {
+                    None
+                };
                 plan.reserve(&to);
                 plan.bytes += meta.len();
                 plan.files.push(CopyFile {
@@ -940,7 +1026,17 @@ impl AddPlan {
                 }
                 self.reserve(&target);
                 self.bytes += meta.len();
-                let replace = merge && target.exists();
+                let replace = if merge && target.exists() {
+                    match commands::save::FileVersion::read(&target) {
+                        Ok(version) => Some(version),
+                        Err(err) => {
+                            self.skip(index, path, SkipReason::Unreadable, Some(err.to_string()));
+                            continue;
+                        }
+                    }
+                } else {
+                    None
+                };
                 self.files.push(CopyFile {
                     from: path.to_owned(),
                     to: target,
@@ -954,25 +1050,38 @@ impl AddPlan {
     }
 }
 
+/// The version of the file `to` that replacing it may replace: `confirmed` if it still holds that one, else what it
+/// holds now. `Err` with what it holds when that is not the confirmed version.
+fn replaced_version(
+    to: &Utf8Path,
+    confirmed: Option<&crate::save::FileVersionDto>,
+) -> Result<Result<commands::save::FileVersion, String>, ApiError> {
+    let now = commands::save::FileVersion::read(to).map_err(|err| ApiError::Io {
+        path: to.to_owned(),
+        source: err,
+    })?;
+    let Some(confirmed) = confirmed else {
+        return Ok(Ok(now));
+    };
+    if confirmed.version()? == now {
+        Ok(Ok(now))
+    } else {
+        Ok(Err(to.to_string()))
+    }
+}
+
 /// Copies `from` to `to`, which must not exist yet ([`io::ErrorKind::AlreadyExists`] otherwise); returns the bytes
-/// copied. A copy that fails halfway is removed.
+/// copied. The bytes and permissions go to a temporary file in the folder of `to` first, which then takes the name
+/// without replacing anything: `to` never shows a part of the copy, and a file another program puts there meanwhile
+/// is neither changed nor removed.
 pub(crate) fn copy_new(from: &Utf8Path, to: &Utf8Path) -> io::Result<u64> {
     let mut source = fs::File::open(from)?;
-    let mut target = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(to)?;
-    let copied = io::copy(&mut source, &mut target)
-        .and_then(|n| target.sync_all().map(|()| n))
-        .and_then(|n| {
-            let permissions = source.metadata()?.permissions();
-            fs::set_permissions(to, permissions).map(|()| n)
-        });
-    if copied.is_err() {
-        drop(target);
-        let _ = fs::remove_file(to);
-    }
-    copied
+    let permissions = source.metadata()?.permissions();
+    atomic_file::create_new(to, Some(permissions), |target| {
+        let copied = io::copy(&mut source, target)?;
+        tasks::pause::point("copy.written");
+        Ok(copied)
+    })
 }
 
 /// The address of `path` in the project tree of `root`, which the UI sends back: its [`FileKey`](settings::FileKey).

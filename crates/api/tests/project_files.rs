@@ -141,7 +141,6 @@ fn new(kind: NewFileKind, folder: &str, name: &str) -> NewFileDto {
 }
 
 #[test]
-#[should_panic(expected = "old deletion entered new history")]
 fn a_late_delete_does_not_enter_the_next_projects_history() {
     use camino::Utf8Path;
 
@@ -203,6 +202,19 @@ fn a_late_delete_does_not_enter_the_next_projects_history() {
         "second"
     );
     assert_eq!(depth(), 0, "old deletion entered new history: {result:?}");
+    // The file is gone from the first project, and the answer says the step cannot be undone.
+    assert!(!root.join("first/notes.md").exists());
+    let err = result.err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(err.contains("cannot be undone"), "{err}");
+    // A step of the second project is undone as usual.
+    delete_shown(&core, &["notes.md".to_owned()]).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(depth(), 1);
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        fs::read_to_string(root.join("second/notes.md")).unwrap_or_default(),
+        "second"
+    );
+    assert_eq!(depth(), 0);
 }
 
 #[test]
@@ -1058,5 +1070,134 @@ fn undoing_a_delete_keeps_a_linked_file_linked() {
     assert_eq!(
         fs::read_to_string(a.root.join("shared.toml")).unwrap_or_default(),
         "# shared\n"
+    );
+}
+
+/// Sets the user's undo depth while the project is open.
+fn set_depth(open: &Open, depth: i32) {
+    open.core
+        .set_setting(
+            api::Layer::User,
+            api::options::EDITOR_UNDO_DEPTH.key(),
+            Some(api::SettingValueDto::Int(depth)),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn a_delete_previewed_with_undo_asks_again_once_undo_is_off() {
+    let open = open_with(&[("o.ttl", O_TTL), ("a.md", "mine")], false);
+    let paths = ["a.md".to_owned()];
+    let preview = open
+        .core
+        .preview_delete_files(&paths)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(preview.undoable);
+    set_depth(&open, 0);
+    let result = open.core.delete_files(&paths, &preview.key);
+    assert!(
+        matches!(result, Err(api::ApiError::PreviewChanged)),
+        "{result:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(open.root.join("a.md")).unwrap_or_default(),
+        "mine"
+    );
+    // Shown again without undo, it goes.
+    let preview = open
+        .core
+        .preview_delete_files(&paths)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!preview.undoable);
+    open.core
+        .delete_files(&paths, &preview.key)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!open.root.join("a.md").exists());
+}
+
+#[test]
+fn without_undo_a_file_the_trash_refuses_stays() {
+    let wrap = |_: Arc<FolderTrash>| Arc::new(RefusingTrash) as Arc<dyn Trash>;
+    let open = open_trash(
+        &[("o.ttl", O_TTL), ("a.md", "mine")],
+        Some(&wrap),
+        &depth(0),
+    );
+    let result = delete_shown(&open.core, &["a.md".to_owned()]);
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(
+        fs::read_to_string(open.root.join("a.md")).unwrap_or_default(),
+        "mine"
+    );
+}
+
+#[test]
+fn without_undo_a_failed_delete_of_two_files_puts_the_first_back() {
+    let open = open_as(
+        &[("o.ttl", O_TTL), ("a.md", "first"), ("sub/b.md", "second")],
+        false,
+        &depth(0),
+    );
+    let second = open.root.join("sub/b.md");
+    // The second file cannot be deleted.
+    #[cfg(windows)]
+    let _lock = {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0x1)
+            .open(&second)
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(open.root.join("sub"), fs::Permissions::from_mode(0o555))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let result = delete_shown(&open.core, &["a.md".to_owned(), "sub/b.md".to_owned()]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(open.root.join("sub"), fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(
+        fs::read_to_string(open.root.join("a.md")).unwrap_or_default(),
+        "first"
+    );
+    assert_eq!(fs::read_to_string(&second).unwrap_or_default(), "second");
+}
+
+#[test]
+fn what_the_trash_refuses_counts_against_one_limit_for_the_whole_step() {
+    let wrap = |_: Arc<FolderTrash>| Arc::new(RefusingTrash) as Arc<dyn Trash>;
+    let big = "x".repeat(40 * 1024 * 1024);
+    let open = open_trash(
+        &[("o.ttl", O_TTL), ("a.bin", &big), ("b.bin", &big)],
+        Some(&wrap),
+        "",
+    );
+    let result = delete_shown(&open.core, &["a.bin".to_owned(), "b.bin".to_owned()]);
+    assert!(
+        result
+            .as_ref()
+            .is_err_and(|e| e.to_string().contains("too large")),
+        "{result:?}"
+    );
+    for name in ["a.bin", "b.bin"] {
+        assert_eq!(
+            fs::metadata(open.root.join(name)).map(|m| m.len()).ok(),
+            Some(big.len() as u64),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        open.core
+            .undo_state()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .undo_len,
+        0
     );
 }

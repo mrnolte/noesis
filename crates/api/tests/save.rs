@@ -1039,7 +1039,6 @@ fn focus_loss_during_auto_save_saves_later_changes() {
 }
 
 #[test]
-#[should_panic(expected = "old focus loss wrote the new project")]
 fn pending_focus_loss_does_not_save_the_next_project() {
     let first = project(&[("a.ttl", A_TTL)]);
     let next = project(&[("other.ttl", A_TTL)]);
@@ -1068,13 +1067,21 @@ fn pending_focus_loss_does_not_save_the_next_project() {
     assert_eq!(next.read("other.ttl"), A_TTL);
     drop(hold);
 
-    // No focus loss in the new project. Watch for the old request writing its edit.
-    let end = Instant::now() + Duration::from_secs(2);
-    while next.read("other.ttl") == A_TTL && Instant::now() < end {
+    // No focus loss in the new project: the round the old request left ends without writing it.
+    let end = Instant::now() + GUARD;
+    while core.auto_save_rounds() < 2 {
+        assert!(Instant::now() < end, "the second round never ended");
         thread::sleep(Duration::from_millis(5));
     }
     let disk = next.read("other.ttl");
     assert_ne!(disk, edited, "old focus loss wrote the new project");
     assert_eq!(disk, A_TTL);
     assert!(dirty(&core, other));
+
+    // Its own focus loss saves it.
+    let events = core.subscribe();
+    core.focus_lost();
+    wait_saved(&events, other);
+    assert_eq!(next.read("other.ttl"), edited);
+    assert!(!dirty(&core, other));
 }

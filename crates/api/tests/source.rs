@@ -146,7 +146,6 @@ const CRLF: &str = "@prefix ex: <urn:x:> .\r\n@prefix owl: <http://www.w3.org/20
     <urn:x:o> a owl:Ontology .\r\n# 😀 ü\r\nex:AB a owl:Class .\r\n";
 
 #[test]
-#[should_panic(expected = "undo skipped the file step")]
 fn undo_after_cancelled_typing_reaches_the_file_step() {
     let project = Project::of(&[("main.ttl", CRLF)]);
     let doc = project.doc("main.ttl");
@@ -174,11 +173,20 @@ fn undo_after_cancelled_typing_reaches_the_file_step() {
         core.undo_state().unwrap_or_else(|e| panic!("{e}")).undo_len,
         3
     );
-    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    let undone = core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(undone.label, "New File notes.md");
     assert!(!path.exists(), "undo skipped the file step");
     assert_eq!(project.source(doc).text, opened.view.text);
     core.redo().unwrap_or_else(|e| panic!("{e}"));
     assert!(path.is_file());
+    // The step on files and then the prefix, in order.
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(!path.exists());
+    assert!(project.source(doc).text.contains("extra"));
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(!project.source(doc).text.contains("extra"));
+    let state = core.undo_state().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((state.undo_len, state.redo_len), (0, 2));
 }
 
 #[test]

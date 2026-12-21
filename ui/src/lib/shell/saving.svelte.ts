@@ -183,6 +183,8 @@ export class Saving {
     this.running++;
     try {
       const result = await this.session.settle({ docs, retry: true });
+      // The project closed while its input went out: the core has another one now, which this save is not for.
+      if (!this.session.alive) return false;
       const saved = this.handle(await save(), true);
       return !this.warnUntaken(result.drafts) && result.complete && saved;
     } catch (err) {

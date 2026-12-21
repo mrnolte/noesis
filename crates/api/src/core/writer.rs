@@ -226,14 +226,19 @@ pub(super) fn run_writer(
                 let _ = reply.send((result, writer.revision()));
             }
             Request::RecordExternal {
+                session,
                 label,
                 token,
                 undoable,
                 reply,
             } => {
-                writer.record_external(label, token, undoable);
-                free_dropped(&mut writer, project);
-                let _ = reply.send(());
+                // The history is the open project's: a step of a project closed meanwhile does not belong in it.
+                let open = open_session(project).is_some_and(|open| Arc::ptr_eq(&open, &session));
+                if open {
+                    writer.record_external(label, token, undoable);
+                    free_dropped(&mut writer, project);
+                }
+                let _ = reply.send(open);
             }
             Request::ReserveExternal { side, reply } => {
                 let _ = reply.send(writer.reserve_external(side));

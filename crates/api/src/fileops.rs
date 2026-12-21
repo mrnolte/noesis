@@ -438,14 +438,22 @@ impl FileStep {
             }
         }
         tasks::pause::point("file_step.checked");
-        let mut made: Vec<Vec<Utf8PathBuf>> = Vec::with_capacity(self.changes.len());
+        let keep = if keep { Keep::Undo } else { Keep::Rollback };
+        // One budget for the whole step: what each path keeps in memory adds up.
+        let mut budget = KEEP_LIMIT;
+        let mut made: Vec<Put> = Vec::with_capacity(self.changes.len());
         for at in 0..self.changes.len() {
-            match put(&mut self.changes[at], undo, trash, keep) {
-                Ok(parents) => made.push(parents),
+            match put(&mut self.changes[at], undo, trash, keep, &mut budget) {
+                Ok(done) => made.push(done),
                 Err(err) => {
                     let mut left = Vec::new();
                     for back in (0..at).rev() {
                         let change = &mut self.changes[back];
+                        // Gone without being kept: nothing to put back, so it is reported.
+                        if made[back].lost {
+                            left.push(change.path.clone());
+                            continue;
+                        }
                         let (made_here, was) = if undo {
                             (&change.before, &change.after)
                         } else {
@@ -456,15 +464,17 @@ impl FileStep {
                         // a file overwritten gets its content again.
                         let back_out = match (made_here, was) {
                             (Some(Node::File(_) | Node::Folder(_)), None) => {
-                                remove(&change.path).map(|()| Vec::new())
+                                remove(&change.path).map(|()| Vec::<Utf8PathBuf>::new())
                             }
                             // Taken back from the trash, overwritten, or emptied.
                             (Some(Node::Trashed(_)), None) | (Some(_), Some(_)) | (None, _) => {
-                                put(change, !undo, trash, keep)
+                                // Putting back writes what it held; nothing is taken, so nothing counts.
+                                let mut unlimited = u64::MAX;
+                                put(change, !undo, trash, keep, &mut unlimited).map(|_| Vec::new())
                             }
                         };
                         match back_out {
-                            Ok(_) => left.extend(remove_parents(&made[back])),
+                            Ok(_) => left.extend(remove_parents(&made[back].parents)),
                             Err(again) => {
                                 tracing::warn!(%again, path = %change.path, "cannot put back");
                                 left.push(change.path.clone());
@@ -486,14 +496,33 @@ impl FileStep {
     }
 }
 
-/// Puts the path of `change` into its state before (`undo`) or after; returns the folders made above it. On failure
-/// the path and its folders are as they were.
+/// What a step keeps of what it takes from a path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Keep {
+    /// Everything, for undo: what cannot be kept is not taken.
+    Undo,
+    /// What it can, only to put back if a later path of the step fails (undo is off); what it cannot keep goes and is
+    /// reported if the step has to be put back. A trash that was to take it and refuses stops it.
+    Rollback,
+}
+
+/// What [`put`] did to a path.
+struct Put {
+    /// The folders made above it.
+    parents: Vec<Utf8PathBuf>,
+    /// Whether what it held went without being kept.
+    lost: bool,
+}
+
+/// Puts the path of `change` into its state before (`undo`) or after; what it took is kept as `keep` says, in memory
+/// within `budget`, which it uses up. On failure the path and its folders are as they were.
 fn put(
     change: &mut Change,
     undo: bool,
     trash: Option<&dyn Trash>,
-    keep: bool,
-) -> Result<Vec<Utf8PathBuf>, ApiError> {
+    keep: Keep,
+    budget: &mut u64,
+) -> Result<Put, ApiError> {
     let Change {
         path,
         before,
@@ -525,7 +554,10 @@ fn put(
                 node => write_node(path, node, other.as_ref()),
             };
             match written {
-                Ok(()) => Ok(parents),
+                Ok(()) => Ok(Put {
+                    parents,
+                    lost: false,
+                }),
                 Err(err) => {
                     remove_parents(&parents);
                     Err(err)
@@ -533,20 +565,30 @@ fn put(
             }
         }
         None => {
-            if let Some(now) = take(path, trash, keep)? {
+            let (now, lost) = take(path, trash, keep, budget)?;
+            if let Some(now) = now {
                 *other = Some(now);
             }
-            Ok(Vec::new())
+            Ok(Put {
+                parents: Vec::new(),
+                lost,
+            })
         }
     }
 }
 
 /// Empties `path` and returns what it held: in `trash` unless it is an empty file or folder or the trash refuses,
-/// else in memory up to [`KEEP_LIMIT`]; without `keep` not at all. `None` if nothing was there or nothing is kept.
-fn take(path: &Utf8Path, trash: Option<&dyn Trash>, keep: bool) -> Result<Option<Node>, ApiError> {
+/// else in memory within `budget`, which it uses up. `None` if nothing was there or nothing is kept; with
+/// [`Keep::Rollback`] also what cannot be kept goes, and the flag says so.
+fn take(
+    path: &Utf8Path,
+    trash: Option<&dyn Trash>,
+    keep: Keep,
+    budget: &mut u64,
+) -> Result<(Option<Node>, bool), ApiError> {
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok((None, false)),
         Err(err) => return Err(io_error(path)(err)),
     };
     let empty = if meta.is_dir() {
@@ -556,7 +598,13 @@ fn take(path: &Utf8Path, trash: Option<&dyn Trash>, keep: bool) -> Result<Option
     };
     if !empty && let Some(trash) = trash {
         match trash.trash(path) {
-            Ok(item) => return Ok(Some(Node::Trashed(item))),
+            Ok(item) => return Ok((Some(Node::Trashed(item)), false)),
+            // Without undo the trash was all that could bring it back: it is not deleted for good instead.
+            Err(TrashError::Refused(err)) if keep == Keep::Rollback => {
+                return Err(ApiError::Invalid(format!(
+                    "The trash refused {path}, and without undo it would be gone for good; it stays ({err})"
+                )));
+            }
             Err(TrashError::Refused(err)) => tracing::warn!(%path, %err, "the trash refused"),
             // In the trash under an unknown name: nothing may come back over this path in its stead.
             Err(TrashError::Untracked(err)) => {
@@ -567,12 +615,12 @@ fn take(path: &Utf8Path, trash: Option<&dyn Trash>, keep: bool) -> Result<Option
             }
         }
     }
-    if !keep {
-        remove(path)?;
-        return Ok(None);
-    }
+    let lose = |path: &Utf8Path| remove(path).map(|()| (None, true));
     // A link would come back as a copy of what it points to.
     if meta.file_type().is_symlink() {
+        if keep == Keep::Rollback {
+            return lose(path);
+        }
         return Err(ApiError::Invalid(format!(
             "{path} is a link, which cannot be kept for undo"
         )));
@@ -584,15 +632,25 @@ fn take(path: &Utf8Path, trash: Option<&dyn Trash>, keep: bool) -> Result<Option
         })
     };
     // Measured before it is read: what is too large to keep is never held.
-    if size_below(path) > KEEP_LIMIT {
-        return Err(too_large());
+    if size_below(path) > *budget {
+        return if keep == Keep::Rollback {
+            lose(path)
+        } else {
+            Err(too_large())
+        };
     }
     let now = capture(path)?;
-    if now.as_ref().map_or(0, Node::size) > KEEP_LIMIT {
-        return Err(too_large());
+    let size = now.as_ref().map_or(0, Node::size);
+    if size > *budget {
+        return if keep == Keep::Rollback {
+            lose(path)
+        } else {
+            Err(too_large())
+        };
     }
+    *budget -= size;
     remove(path)?;
-    Ok(now)
+    Ok((now, false))
 }
 
 /// The path of `request` and what blocks it.
@@ -897,6 +955,7 @@ fn preview_key(
     files: &[FileConsequences],
     checks: &[Check],
     trash: bool,
+    undoable: bool,
     gone: &BTreeSet<Utf8PathBuf>,
 ) -> String {
     use std::fmt::Write as _;
@@ -917,7 +976,7 @@ fn preview_key(
             check.code, check.blocker, check.message
         );
     }
-    let _ = writeln!(text, "{trash}");
+    let _ = writeln!(text, "{trash}\t{undoable}");
     for file in gone {
         let (len, time) = stamp(file);
         let _ = writeln!(text, "{file}\t{len}\t{time:?}");
@@ -1105,7 +1164,7 @@ pub(crate) fn preview_delete_files(
             "More than 64 MB: too large to keep for undo; delete it outside Noesis",
         ));
     }
-    let key = preview_key(&files_out, &checks, trash, &gone);
+    let key = preview_key(&files_out, &checks, trash, undoable, &gone);
     DeleteFilesPreview {
         revision: snapshot.revision().into(),
         files: files_out,
@@ -1116,16 +1175,17 @@ pub(crate) fn preview_delete_files(
     }
 }
 
-/// The step that deletes `paths`; an error if a check blocks it, and [`ApiError::PreviewChanged`] if what deleting
-/// means is no longer the preview `key` the user saw.
+/// The step that deletes `paths`, with undo as `undoable` says; an error if a check blocks it, and
+/// [`ApiError::PreviewChanged`] if what deleting means is no longer the preview `key` the user saw, undo among it.
 pub(crate) fn plan_delete_files(
     state: &ProjectState,
     snapshot: &Snapshot,
     paths: &[String],
     trash: bool,
+    undoable: bool,
     key: &str,
 ) -> Result<FileStep, ApiError> {
-    let preview = preview_delete_files(state, snapshot, paths, trash, true);
+    let preview = preview_delete_files(state, snapshot, paths, trash, undoable);
     if preview.key != key {
         return Err(ApiError::PreviewChanged);
     }
