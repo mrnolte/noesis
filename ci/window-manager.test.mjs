@@ -83,3 +83,19 @@ test("by default a display without a supporting window has no window manager yet
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("by default a display whose root window names a supporting window has its window manager", () => {
+  const dir = mkdtempSync(join(tmpdir(), "noesis-wm-"));
+  try {
+    const bin = join(dir, "bin").replaceAll("\\", "/");
+    const manager = join(dir, "manager.sh").replaceAll("\\", "/");
+    mkdirSync(bin);
+    // As `xprop` answers once a window manager set the property after EWMH.
+    writeFileSync(join(bin, "xprop"), "#!/usr/bin/env bash\necho '_NET_SUPPORTING_WM_CHECK(WINDOW): window id # 0x200011'\n", { mode: 0o755 });
+    writeFileSync(manager, "#!/usr/bin/env bash\nexec sleep 30\n", { mode: 0o755 });
+    const result = run({ WINDOW_MANAGER: manager, WINDOW_MANAGER_READY: "", WINDOW_MANAGER_WAIT: "2", PATH: `${bin}:${process.env.PATH}` }, "bash", "-c", "exit 3");
+    assert.equal(result.status, 3, result.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

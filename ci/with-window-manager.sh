@@ -11,7 +11,8 @@ if [ -z "${WINDOW_MANAGER:-}" ]; then
   exec "$@"
 fi
 
-ready=${WINDOW_MANAGER_READY:-xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id'}
+# Quoted as a whole: in an unquoted default the quotes around the pattern would go.
+ready=${WINDOW_MANAGER_READY:-"xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id'"}
 wait=${WINDOW_MANAGER_WAIT:-10}
 "$WINDOW_MANAGER" &
 manager=$!
