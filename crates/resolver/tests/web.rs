@@ -102,6 +102,39 @@ fn cache_key_is_the_iri_after_redirects() {
 }
 
 #[test]
+#[should_panic(expected = "offline lookup followed the obsolete redirect")]
+fn a_redirect_target_loses_its_own_obsolete_alias() {
+    let calls = AtomicUsize::new(0);
+    let server = Server::start(move |request| match request.path.as_str() {
+        "/b" if calls.fetch_add(1, Ordering::SeqCst) == 0 => {
+            Reply::status(302).header("Location", "/c")
+        }
+        "/c" => Reply::ok("text/turtle", "<http://e/c> <http://e/p> 1 ."),
+        "/a" => Reply::status(302).header("Location", "/b"),
+        "/b" => Reply::ok("text/turtle", TTL),
+        _ => Reply::status(404),
+    });
+    let folder = Folder::new();
+    let online = web(&folder, quick());
+    let b = server.url("/b");
+    let (old, _) = online.get(&b).expect("first redirect");
+    assert_eq!(old.iri, server.url("/c"));
+    let (current, _) = online.get(&server.url("/a")).expect("new target");
+    assert_eq!(current.iri, b);
+    assert_ne!(current.hash, old.hash);
+    let offline = web(
+        &folder,
+        WebOptions {
+            offline: true,
+            ..quick()
+        },
+    );
+    let (found, _) = offline.get(&b).expect("cached target");
+    assert_ne!(found, old, "offline lookup followed the obsolete redirect");
+    assert_eq!(found, current);
+}
+
+#[test]
 fn conditional_request_with_etag() {
     let server = Server::start(|request| match request.headers.get("if-none-match") {
         Some(tag) if tag == "\"v1\"" => Reply::status(304),
