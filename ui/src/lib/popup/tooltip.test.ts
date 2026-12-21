@@ -66,6 +66,21 @@ describe("tooltips", () => {
     expect(tip?.hidden).toBe(true);
   });
 
+  it.fails("a_hidden_tab_does_not_open_a_delayed_tooltip", async () => {
+    vi.useFakeTimers();
+    installTooltips(document);
+    const pane = document.createElement("div");
+    const button = document.createElement("button");
+    button.title = "Close Tab";
+    pane.append(button);
+    document.body.append(pane);
+    const tip = document.querySelector<HTMLElement>(".tip");
+    button.dispatchEvent(new MouseEvent("pointerover", { bubbles: true, clientX: 10 }));
+    pane.hidden = true;
+    await vi.advanceTimersByTimeAsync(DELAY_MS);
+    expect(tip?.hidden).toBe(true);
+  });
+
   it("ui_tooltip_hides_with_its_element", async () => {
     vi.useFakeTimers();
     installTooltips(document);

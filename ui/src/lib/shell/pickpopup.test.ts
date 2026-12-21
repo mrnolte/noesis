@@ -11,6 +11,46 @@ afterEach(() => cleanUp());
 
 
 describe("pill popup", () => {
+  function picker() {
+    const picked: number[] = [];
+    const anchor = document.createElement("button");
+    document.body.append(anchor);
+    mountTest(PickPopup, {
+      target: document.body,
+      props: {
+        heading: "Move to",
+        targets: [{ id: 1, name: "First", tag: "a" }, { id: 2, name: "Second", tag: "b" }],
+        extra: [],
+        anchor,
+        onpick: (item: PickItem) => picked.push(item.id),
+        onclose: () => {},
+      },
+    });
+    flushSync();
+    return picked;
+  }
+
+  it.fails("enter_on_the_focused_ontology_never_picks_another", async () => {
+    const picked = picker();
+    await tick();
+    const second = document.querySelector<HTMLButtonElement>('.pick [data-id="2"]')!;
+    second.focus();
+    expect(document.activeElement).toBe(second);
+    // A synthetic key has no browser default action.
+    if (second.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))) {
+      second.click();
+    }
+    expect(picked).toEqual([2]);
+  });
+
+  it.fails("confirming_composition_in_the_filter_does_not_pick_an_ontology", async () => {
+    const picked = picker();
+    await tick();
+    const filter = document.querySelector<HTMLInputElement>('.pick input')!;
+    filter.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }));
+    expect(picked).toEqual([]);
+  });
+
   it("move_popup_filters_and_marks_imports", async () => {
     const targets: PickItem[] = [
       { id: 1, name: "SOMA-HOME-very-long-ontology-name", tag: "o-1" },

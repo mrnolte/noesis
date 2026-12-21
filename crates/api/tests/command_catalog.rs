@@ -754,6 +754,42 @@ fn tokens_text(tokens: &[api::view::TokenDto]) -> String {
 }
 
 #[test]
+#[should_panic(expected = "created an unpreviewed IRI")]
+fn creating_an_entity_respects_the_preview_after_a_namespace_change() {
+    let open = open(&[("o.ttl", O_TTL)]);
+    set_current(&open, Some(doc(&open, "o.ttl")));
+    let request = NewEntityDto {
+        kind: EntityKindDto::Class,
+        name: "Drill".to_owned(),
+        iri: None,
+        parent: None,
+        doc: None,
+    };
+    let shown = open
+        .core
+        .preview_new_entity(&request)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(shown.iri.as_deref(), Some("http://example.org/o#Drill"));
+    open.core
+        .set_setting(
+            api::Layer::Project,
+            "new_entities.namespace",
+            Some(api::SettingValueDto::Text(
+                "http://other.org/ns#".to_owned(),
+            )),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    let fresh = open
+        .core
+        .preview_new_entity(&request)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(fresh.iri.as_deref(), Some("http://other.org/ns#Drill"));
+    if let Ok(made) = open.core.new_entity(&request, shown.revision) {
+        assert_eq!(Some(made.iri), shown.iri, "created an unpreviewed IRI");
+    }
+}
+
+#[test]
 fn new_entity_goes_to_current_ontology() {
     let open = open(&[("o.ttl", O_TTL), ("o2.ttl", O2_TTL)]);
     let o2 = doc(&open, "o2.ttl");

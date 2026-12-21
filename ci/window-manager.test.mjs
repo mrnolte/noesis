@@ -1,7 +1,7 @@
 // `with-window-manager.sh` runs a command with an optional window manager beside it (`ui-tests.yml`).
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -17,6 +17,35 @@ function bash() {
 }
 
 const run = (env, ...command) => spawnSync(bash(), [script, ...command], { encoding: "utf8", env: { ...process.env, ...env } });
+
+test("a failed window manager prevents a successful run", (t) => {
+  const result = run({ WINDOW_MANAGER: "false" }, "true");
+  assert.ifError(result.error);
+  assert.equal(result.signal, null);
+  if (result.status === 0) t.todo("the wrapper ignores manager startup failure");
+  assert.notEqual(result.status, 0, result.stderr);
+});
+
+test("old screenshots cannot replace missing steps", (t) => {
+  const capture = join(script, "..", "shell-screenshots.sh");
+  const steps = readFileSync(capture, "utf8").match(/^steps=\(([^)]+)\)/m)[1].split(/\s+/);
+  assert.ok(steps.includes("welcome"));
+  const dir = mkdtempSync(join(tmpdir(), "noesis-pictures-"));
+  try {
+    // A successful app that emits no steps must fail even after a complete run.
+    const check = () => spawnSync(bash(), [capture, dir], { encoding: "utf8", env: { ...process.env, APP: "true" } });
+    const empty = check();
+    assert.equal(empty.status, 1, empty.stderr);
+    assert.match(empty.stderr, /missing picture: welcome/);
+    for (const step of steps) writeFileSync(join(dir, step + ".png"), "previous");
+    const reused = check();
+    if (reused.status === 0) t.todo("the check still accepts pictures from a previous run");
+    assert.equal(reused.status, 1, reused.stderr);
+    assert.match(reused.stderr, /missing picture: welcome/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("without a window manager the command runs alone with its exit code", () => {
   assert.equal(run({ WINDOW_MANAGER: "" }, "true").status, 0);
