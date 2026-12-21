@@ -252,6 +252,57 @@ describe("hover", () => {
     expect(hover.target).toMatchObject({ type: "entity", iri: "urn:a" });
   });
 
+  it.fails("back_supersedes_a_pending_link_in_the_same_popup", async () => {
+    const pending = deferred<HoverTarget | null>();
+    const hover = new Hover(() => {}, null, null, () => pending.promise);
+    detach = hover.attach(document);
+    const popup = document.createElement("div");
+    popup.dataset.popup = "";
+    popup.innerHTML = '<span data-href="urn:link">link</span>';
+    document.body.append(popup);
+    hover.showAt(anchor(), { type: "entity", iri: "urn:a" });
+    hover.swap({ type: "entity", iri: "urn:b" }, popup);
+    popup.querySelector("span")!.click();
+    hover.back();
+    pending.resolve({ type: "entity", iri: "urn:late" });
+    await pending.promise;
+    expect(hover.target).toEqual({ type: "entity", iri: "urn:a" });
+    expect(hover.history).toEqual([]);
+  });
+
+  it.fails("a_hidden_reference_cannot_open_after_the_hover_delay", async () => {
+    vi.useFakeTimers();
+    const element = anchor();
+    const hover = new Hover(() => {});
+    detach = hover.attach(document);
+    hover.over(element);
+    element.hidden = true;
+    await vi.advanceTimersByTimeAsync(OPEN_DELAY);
+    expect(hover.target).toBeNull();
+  });
+
+  it.fails("a_failed_link_lookup_releases_the_previous_popup", async () => {
+    vi.useFakeTimers();
+    const hover = new Hover(() => {}, null, null, async () => {
+      throw new Error("link lookup failed");
+    });
+    detach = hover.attach(document);
+    hover.showAt(anchor(), { type: "entity", iri: "urn:a" });
+    hover.out();
+    hover.over(anchor('data-href="urn:missing"'));
+    await vi.advanceTimersByTimeAsync(OPEN_DELAY + CLOSE_DELAY);
+    expect(hover.target).toBeNull();
+  });
+
+  it.fails("back_restores_the_original_click_hint", () => {
+    const hover = new Hover(() => {});
+    detach = hover.attach(document);
+    hover.showAt(anchor('data-ref="urn:a" data-click'), { type: "entity", iri: "urn:a" });
+    hover.swap({ type: "entity", iri: "urn:b" }, document.createElement("div"));
+    hover.back();
+    expect(hover.click).toBe(true);
+  });
+
   it("a_link_clicked_in_the_popup_and_resolved_after_it_closed_changes_nothing", async () => {
     const element = anchor();
     const pending = deferred<HoverTarget | null>();

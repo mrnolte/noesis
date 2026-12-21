@@ -121,6 +121,34 @@ describe("New Entity", () => {
     await until10(() => iri()?.value === "mfg:Drill");
   });
 
+  it.fails("a_preview_without_namespace_removes_the_previous_iri_tooltip", async () => {
+    const { tipOwner } = await import("../popup/tooltip");
+    mockIPC((cmd, args) => {
+      if (cmd !== "preview_new_entity") return null;
+      const doc = (args as { request: NewEntityDto }).request.doc ?? 1;
+      const iri = doc === 1 ? "http://e/mfg#Drill" : null;
+      return {
+        revision: 4, doc, generated: iri, generated_shown: iri, iri, axioms: [],
+        checks: iri ? [] : [{ code: "NoNamespace", blocker: true, message: "No namespace" }],
+      };
+    });
+    component = mountTest(NewEntity, {
+      target: document.body,
+      props: { ws: workspace(), context: { type: "kind", kind: "Class" }, onclose: () => {} },
+    });
+    flushSync();
+    input(document.querySelector('input[aria-label="Name"]'), "drill");
+    const field = () => document.querySelector<HTMLInputElement>('input[aria-label="IRI"]')!;
+    await until10(() => field().value === "http://e/mfg#Drill");
+    expect(tipOwner(field())?.getAttribute("data-tip")).toBe("http://e/mfg#Drill");
+    document.querySelector<HTMLButtonElement>('button[aria-label="Target Ontology"]')!.click();
+    flushSync();
+    document.querySelectorAll<HTMLButtonElement>(".mopt")[1].click();
+    await until10(() => document.querySelector(".ne .block")?.textContent === "No namespace");
+    expect(field().value).toBe("");
+    expect(tipOwner(field())?.getAttribute("data-tip")).not.toBe("http://e/mfg#Drill");
+  });
+
   it("target_is_the_current_ontology_until_another_is_chosen", async () => {
     const { asked, made } = mountNew({ type: "kind", kind: "Class" });
     const pick = () => document.querySelector<HTMLButtonElement>('button[aria-label="Target Ontology"]');
