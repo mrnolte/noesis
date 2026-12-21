@@ -15,6 +15,7 @@ use model::{ContentHash, Snapshot};
 use resolver::{FileKind, SKIPPED_FOLDERS, file_kind};
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use tasks::TaskError;
 
 use crate::dto::{DocIdDto, RevisionDto};
 use crate::error::ApiError;
@@ -694,9 +695,12 @@ pub(crate) fn conflicts(
         .collect())
 }
 
-/// What copying files into the project does, worked out before the copying task starts.
+/// What copying files into the project does: the sources are decided before the copying task starts, what is in
+/// source folders is [collected](AddPlan::collect) by the task, where it can be cancelled.
 #[derive(Debug, Default)]
 pub(crate) struct AddPlan {
+    /// Source folders still to read.
+    walks: Vec<Walk>,
     /// The folders to create, parents first.
     pub(crate) folders: Vec<Utf8PathBuf>,
     /// The files to copy.
@@ -707,6 +711,17 @@ pub(crate) struct AddPlan {
     pub(crate) added: Vec<AddedFile>,
     /// Every target planned so far, by place: no two copies of one job get the same.
     reserved: HashSet<String>,
+}
+
+/// A source folder still to read into an [`AddPlan`].
+#[derive(Debug)]
+struct Walk {
+    from: Utf8PathBuf,
+    to: Utf8PathBuf,
+    /// Whether files of the same name there are replaced.
+    merge: bool,
+    /// The source it belongs to, in [`AddPlan::added`].
+    source: usize,
 }
 
 /// One file to copy.
@@ -724,8 +739,7 @@ pub(crate) struct CopyFile {
 
 impl AddPlan {
     /// The plan for copying `sources` into `folder` of the project in `root`. A source that is not there, or a
-    /// folder that would go into itself, is refused. Inside folders, links to folders and unreadable entries are
-    /// skipped and reported; a link to a file is copied as its content.
+    /// folder that would go into itself, is refused. What is in source folders is left to [`collect`](Self::collect).
     pub(crate) fn new(
         root: &Utf8Path,
         sources: &[AddSource],
@@ -783,7 +797,12 @@ impl AddPlan {
                     });
                 }
                 plan.reserve(&to);
-                plan.folder(&from, &to, replace, index);
+                plan.walks.push(Walk {
+                    from,
+                    to: to.clone(),
+                    merge: replace,
+                    source: index,
+                });
             } else {
                 plan.reserve(&to);
                 plan.bytes += meta.len();
@@ -798,6 +817,34 @@ impl AddPlan {
             plan.added[index].path = Some(relative(root, &to));
         }
         Ok(plan)
+    }
+
+    /// Whether there is nothing to copy, before [`collect`](Self::collect).
+    pub(crate) fn is_empty(&self) -> bool {
+        self.files.is_empty() && self.walks.is_empty()
+    }
+
+    /// The number of sources that are copied, before [`collect`](Self::collect).
+    pub(crate) fn source_count(&self) -> usize {
+        self.files.len() + self.walks.len()
+    }
+
+    /// Whether a source is a folder, whose files are counted only by [`collect`](Self::collect).
+    pub(crate) fn has_folders(&self) -> bool {
+        !self.walks.is_empty()
+    }
+
+    /// Reads the source folders: everything in them joins the plan. Inside folders, links to folders and unreadable
+    /// entries are skipped and reported; a link to a file is copied as its content. Ends early with what
+    /// `checkpoint`, asked before each folder and entry, returns.
+    pub(crate) fn collect(
+        &mut self,
+        checkpoint: &mut dyn FnMut() -> Result<(), TaskError>,
+    ) -> Result<(), TaskError> {
+        for walk in std::mem::take(&mut self.walks) {
+            self.folder(&walk.from, &walk.to, walk.merge, walk.source, checkpoint)?;
+        }
+        Ok(())
     }
 
     fn reserve(&mut self, path: &Utf8Path) {
@@ -836,13 +883,22 @@ impl AddPlan {
 
     /// Adds the folder `from` with everything in it, copied to `to` for the source `index`; with `merge`, files
     /// there of the same name are replaced. Links to folders are not entered: the same rule as the file search.
-    fn folder(&mut self, from: &Utf8Path, to: &Utf8Path, merge: bool, index: usize) {
+    fn folder(
+        &mut self,
+        from: &Utf8Path,
+        to: &Utf8Path,
+        merge: bool,
+        index: usize,
+        checkpoint: &mut dyn FnMut() -> Result<(), TaskError>,
+    ) -> Result<(), TaskError> {
+        tasks::pause::point("copy.collecting");
+        checkpoint()?;
         self.folders.push(to.to_owned());
         let read = match from.read_dir_utf8() {
             Ok(read) => read,
             Err(err) => {
                 self.skip(index, from, SkipReason::Unreadable, Some(err.to_string()));
-                return;
+                return Ok(());
             }
         };
         let mut entries = Vec::new();
@@ -854,6 +910,7 @@ impl AddPlan {
         }
         entries.sort_by(|a, b| a.file_name().cmp(b.file_name()));
         for entry in entries {
+            checkpoint()?;
             let path = entry.path();
             let link = match entry.file_type() {
                 Ok(kind) => kind.is_symlink(),
@@ -876,7 +933,7 @@ impl AddPlan {
                     continue;
                 }
                 self.reserve(&target);
-                self.folder(path, &target, merge, index);
+                self.folder(path, &target, merge, index, checkpoint)?;
             } else {
                 if self.is_reserved(&target) {
                     target = self.free_name(to, entry.file_name(), false);
@@ -893,6 +950,7 @@ impl AddPlan {
                 });
             }
         }
+        Ok(())
     }
 }
 

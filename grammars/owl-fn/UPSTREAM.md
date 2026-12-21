@@ -15,6 +15,13 @@ and two grammar fixes (local changes 3 and 4).
 `LICENSE`, `grammar.js` (but see local changes 3 and 4), `tree-sitter.json`, `queries/*.scm`, `src/tree_sitter/*.h`,
 `test/corpus/statements.txt`. `src/parser.c`, `src/grammar.json` and `src/node-types.json` are regenerated.
 
+## Metadata of `tree-sitter.json`
+
+`tree-sitter.json` is upstream's as it stands and is kept so: `just grammars` reads it. Its `metadata` does not
+describe this copy: `"license": "ISC"`, the repository `tree-sitter/tree-sitter-owl-ms` (the Manchester grammar's
+name) and the description are what upstream left in the file, not this grammar's license or home. What applies is
+`LICENSE` (Apache-2.0), the source above and `/NOTICE`; `Cargo.toml` says the same.
+
 ## Local changes
 
 1. Rust binding: `bindings/rust/lib.rs` → `src/lib.rs`, `bindings/rust/build.rs` → `build.rs`. `lib.rs`

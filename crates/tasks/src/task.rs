@@ -65,7 +65,7 @@ pub enum Priority {
 /// Thread pool a task runs on.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Pool {
-    /// Computation on snapshots; one thread per core except the writer's.
+    /// Computation on snapshots; as many tasks at once as cores except the writer's.
     Compute,
     /// Loading, saving, Git and network.
     Io,

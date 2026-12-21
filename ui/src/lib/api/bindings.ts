@@ -71,8 +71,9 @@ export const commands = {
 	 */
 	chooseProject: () => typedError<string | null, ErrorDto>(__TAURI_INVOKE("choose_project")),
 	/**
-	 *  Shows the native open dialog for one ontology file, for the quick fixes that ask for a path; starts in the folder
-	 *  chosen last, else this window's project folder, else home. `None` if the user cancelled.
+	 *  Shows the native open dialog for one ontology file, for the quick fixes that ask for a path: no folder can be
+	 *  chosen there. Starts in the folder chosen last, else this window's project folder, else home. `None` if the user
+	 *  cancelled.
 	 */
 	chooseFile: (title: string) => typedError<string | null, ErrorDto>(__TAURI_INVOKE("choose_file", { title })),
 	/**

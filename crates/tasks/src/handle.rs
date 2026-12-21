@@ -83,17 +83,20 @@ impl<T> Slot<T> {
         lock(&self.outcome).clone()
     }
 
-    /// Replaces a pending or partial outcome; a final one stays.
-    pub(crate) fn set(&self, outcome: Outcome<T>) {
+    /// Replaces a pending or partial outcome; a final one stays. Returns the outcome replaced, or `outcome` if it was
+    /// refused, for the caller to free once it holds no lock: a result's destructor may take long or reach back.
+    #[must_use = "drop it outside every lock"]
+    pub(crate) fn set(&self, outcome: Outcome<T>) -> Outcome<T> {
         let mut current = lock(&self.outcome);
         if current.is_final() {
-            return;
+            return outcome;
         }
         let finished = outcome.is_final();
-        *current = outcome;
+        let replaced = std::mem::replace(&mut *current, outcome);
         if finished {
             self.finished.notify_all();
         }
+        replaced
     }
 
     pub(crate) fn wait(&self) -> Outcome<T> {

@@ -2,7 +2,8 @@
 // error of the pages (ResizeObserver loops, state changed in the middle of an update).
 
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { type App, appLog, startApp } from "../support/app";
+import { type App, startApp } from "../support/app";
+import { pageErrors, startLog } from "../support/startlog";
 import { leaveFocusMode, openEntity } from "../support/project";
 import { idle, switchTo } from "../support/ui";
 
@@ -25,7 +26,6 @@ test("flow_start_logs_no_page_error", async () => {
     await b.pause(500);
   }
   await b.pause(1000);
-  const log = appLog(app.dir, 100_000);
-  const errors = log.split("\n").filter((line) => line.includes(" ui: "));
-  expect(errors).toEqual([]);
+  // A log that is missing, empty or unreadable fails here: without it the start was not checked.
+  expect(pageErrors(startLog(app.dir))).toEqual([]);
 });

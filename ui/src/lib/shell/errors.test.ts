@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { UiError } from "../api/bindings";
-import { reportErrors } from "./errors";
+import { describe as describeError, logError, reportErrors } from "./errors";
 
 describe("errors of the UI", () => {
   it("ui_error_reaches_log", async () => {
@@ -36,5 +36,27 @@ describe("errors of the UI", () => {
     window.dispatchEvent(rejected);
     await Promise.resolve();
     expect(calls).toBe(1);
+  });
+
+  it("a_cyclic_object_without_prototype_is_described_safely", () => {
+    const reason = Object.create(null) as Record<string, unknown>;
+    reason.self = reason;
+    expect(describeError(reason)).toEqual({ message: "[object Object]", stack: null });
+  });
+
+  it("a_report_that_throws_raises_no_further_error", async () => {
+    const throwing = (): Promise<void> => {
+      throw new Error("bridge gone");
+    };
+    expect(() => logError("text", "test", throwing)).not.toThrow();
+    const cyclic = Object.create(null) as Record<string, unknown>;
+    cyclic.self = cyclic;
+    expect(() => logError(cyclic, "test", async () => {})).not.toThrow();
+    const target = new EventTarget() as unknown as Window;
+    reportErrors(target, throwing);
+    const rejected = new Event("unhandledrejection") as PromiseRejectionEvent;
+    Object.defineProperty(rejected, "reason", { value: cyclic });
+    expect(() => target.dispatchEvent(rejected)).not.toThrow();
+    expect(() => target.dispatchEvent(new ErrorEvent("error", { message: "x", error: cyclic }))).not.toThrow();
   });
 });

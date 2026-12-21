@@ -27,6 +27,13 @@ describe("ProgressBar", () => {
     expect(fill.style.width).toBe("43%");
   });
 
+  it("progress_bar_shows_full_only_when_all_is_done", () => {
+    const { bar, fill } = show({ value: 0.996, label: "Opening go" });
+    expect(bar.getAttribute("aria-valuenow")).toBe("99");
+    expect(bar.title).toBe("Opening go… 99 %");
+    expect(fill.style.width).toBe("99%");
+  });
+
   it("progress_bar_without_a_fraction_glides", () => {
     const { bar, fill } = show({ value: null, label: "Opening go" });
     expect(bar.classList.contains("indet")).toBe(true);

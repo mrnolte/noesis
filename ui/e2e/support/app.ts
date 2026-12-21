@@ -3,12 +3,13 @@
 // repository never changes; the folder goes away with `close`.
 
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { remote } from "webdriverio";
 import { idle, switchTo } from "./ui";
+import { newestLog } from "./startlog";
 import { elevated, POLICY_SWITCH, webviewDelivery, writePolicy } from "./webview";
 
 /** The root of the repository. */
@@ -128,13 +129,9 @@ async function waitForPort(port: number, ms: number): Promise<void> {
 
 /** The last `lines` lines of the app's newest log file in the profile below `dir`, for a failure's message. */
 export function appLog(dir: string, lines = 60): string {
-  const logs = join(dir, "profile", "log");
   try {
-    const newest = readdirSync(logs)
-      .map((name) => join(logs, name))
-      .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
-    if (!newest) return "app log: empty";
-    return `app log (${newest}), last ${lines} lines:\n${readFileSync(newest, "utf8").split("\n").slice(-lines).join("\n")}`;
+    const { path, text } = newestLog(dir);
+    return `app log (${path}), last ${lines} lines:\n${text.split("\n").slice(-lines).join("\n")}`;
   } catch (err) {
     return `app log: none (${String(err).split("\n")[0]})`;
   }

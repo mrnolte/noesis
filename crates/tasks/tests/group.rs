@@ -117,7 +117,6 @@ fn group_step_names_the_largest_running_child() {
 }
 
 #[test]
-#[should_panic(expected = "the group must report the accepted cancellation")]
 fn cancelling_a_closed_group_before_its_last_child_finishes() {
     let (manager, _clock) = manager(1, 1);
     let events = Events::of(&manager);
@@ -143,7 +142,53 @@ fn cancelling_a_closed_group_before_its_last_child_finishes() {
 }
 
 #[test]
-#[should_panic(expected = "an open group must not show full progress")]
+fn a_cancelled_group_dropped_unfinished_ends_as_cancelled() {
+    let (manager, _clock) = manager(1, 1);
+    let events = Events::of(&manager);
+    let group = manager.group("Open", TaskKind::Load, true);
+    let id = group.id();
+    let (task, ctl) = scripted("Load", TaskKind::Load);
+    let child = group.submit(task, 1);
+    ctl.started();
+    assert!(group.cancel());
+    // An early return on the cancellation, with the child still running.
+    drop(group);
+    assert!(!ctl.checkpoint());
+    assert!(matches!(child.wait(), Outcome::Cancelled));
+    let event = events.until(|e| matches!(e, TaskEvent::Finished { id: i, .. } if *i == id));
+    assert_eq!(
+        event,
+        TaskEvent::Finished {
+            id,
+            end: TaskEnd::Cancelled
+        }
+    );
+}
+
+#[test]
+fn a_failure_stands_when_the_group_is_cancelled_before_its_last_child_ends() {
+    let (manager, _clock) = manager(1, 1);
+    let events = Events::of(&manager);
+    let group = manager.group("Save", TaskKind::Load, true);
+    let id = group.id();
+    let (task, ctl) = scripted("Write", TaskKind::Load);
+    let child = group.submit(task, 1);
+    ctl.started();
+    group.fail("disk full");
+    assert!(manager.cancel(id));
+    assert!(!ctl.checkpoint());
+    assert!(matches!(child.wait(), Outcome::Cancelled));
+    let event = events.until(|e| matches!(e, TaskEvent::Finished { id: i, .. } if *i == id));
+    assert_eq!(
+        event,
+        TaskEvent::Finished {
+            id,
+            end: TaskEnd::Failed("disk full".to_owned())
+        }
+    );
+}
+
+#[test]
 fn progress_leaves_room_for_later_imports_after_many_single_files() {
     let (manager, _clock) = manager(1, 1);
     let group = manager.group("Open", TaskKind::Load, true);
@@ -272,8 +317,10 @@ fn dropped_group_ends() {
     assert!(
         matches!(events.next(), TaskEvent::Queued(s) if s.id == id && s.state == TaskState::Running)
     );
+    // Unfinished, as on an early return on an error: it did not succeed.
     drop(group);
-    events.until(|e| matches!(e, TaskEvent::Finished { id: i, end: TaskEnd::Done } if *i == id));
+    events
+        .until(|e| matches!(e, TaskEvent::Finished { id: i, end: TaskEnd::Failed(_) } if *i == id));
     assert!(manager.tasks().is_empty());
 }
 

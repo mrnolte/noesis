@@ -262,6 +262,29 @@ describe("workspace", () => {
     await until(() => ws?.tasks.length === 0 && ws.resyncs === 1);
   });
 
+  it("tasks_list_the_most_important_first_whatever_order_their_events_come_in", async () => {
+    const task = (id: number, priority: TaskStatusDto["priority"]) =>
+      ({ id, parent: null, title: `Task ${id}`, priority }) as unknown as TaskStatusDto;
+    mockIPC((cmd) => (cmd === "stream_state" ? { seq: 0, tasks: { revision: 6, tasks: [] }, followed: null } : null), {
+      shouldMockEvents: true,
+    });
+    mockWindows("main");
+    ws = opened();
+    await ws.listen();
+    const queued = (seq: number, status: TaskStatusDto) =>
+      emit("core-event", { seq, event: { type: "TaskProgress", payload: { type: "Queued", status } } });
+    // An index starts before a save, then another index after it.
+    await queued(1, task(1, "Low"));
+    await queued(2, task(2, "High"));
+    await queued(3, task(3, "Low"));
+    expect(ws.tasks.map((t) => t.id)).toEqual([2, 1, 3]);
+    // A change keeps the order; a raised priority moves the task up.
+    await emit("core-event", { seq: 4, event: { type: "TaskProgress", payload: { type: "Changed", status: task(1, "Low") } } });
+    expect(ws.tasks.map((t) => t.id)).toEqual([2, 1, 3]);
+    await emit("core-event", { seq: 5, event: { type: "TaskProgress", payload: { type: "Changed", status: task(3, "High") } } });
+    expect(ws.tasks.map((t) => t.id)).toEqual([2, 3, 1]);
+  });
+
   it("a_missed_settings_change_is_offered_once_with_the_undo_still_valid", async () => {
     const moved = { id: 8, token: 8, moves: [{ from: { path: "/a/b.ttl", relative: "b.ttl" }, to: { path: "/a/c.ttl", relative: "c.ttl" } }], error: null };
     const states: StreamState[] = [

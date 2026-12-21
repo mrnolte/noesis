@@ -289,6 +289,16 @@ pub(crate) fn web_options(options: &OpenOptions, settings: &settings::Settings) 
     }
 }
 
+/// Ends `group` as `result` says: done, failed with the error, or, when the work stopped because it was cancelled or
+/// its project closed, as a group left unfinished (cancelled if it was cancelled).
+pub(crate) fn end_group<T>(group: TaskGroup, result: &Result<T, ApiError>) {
+    match result {
+        Ok(_) => group.finish(),
+        Err(ApiError::Cancelled | ApiError::NoProject) => drop(group),
+        Err(err) => group.fail(err.to_string()),
+    }
+}
+
 /// The API error of `err`.
 pub(crate) fn open_error(err: OpenError) -> ApiError {
     match err {
@@ -512,8 +522,9 @@ impl Project {
         let tasks = TaskManager::new().map_err(ApiError::Tasks)?;
         let group = tasks.group(crate::names::open_task_title(target), TaskKind::Load, true);
         let settings = settings_of(user.layer(), target);
-        let mut loaded = load(target, options, &settings, &group)?;
-        group.finish();
+        let loaded = load(target, options, &settings, &group);
+        end_group(group, &loaded);
+        let mut loaded = loaded?;
         let mut state = ProjectState::new(&mut loaded, target, options, settings);
         let mut writer = Writer::new();
         let (documents, pending) = add_documents(&mut writer, loaded.documents);

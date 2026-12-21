@@ -283,6 +283,31 @@ fn add_files_is_a_cancellable_task() {
 }
 
 #[test]
+fn collecting_a_folder_to_copy_can_be_cancelled_before_anything_is_written() {
+    let (core, folder) = open(&[("a.ttl", A_TTL)]);
+    let outside = common::folder();
+    outside.write("pack/f0.txt", "0");
+    outside.write("pack/sub/f1.txt", "1");
+    let events = core.subscribe();
+    let hold = tasks::pause::hold("copy.collecting");
+    let pack = outside.path.join("pack");
+    let result = thread::scope(|scope| {
+        let copying = scope.spawn(|| core.add_files(&[source(&pack, CopyPolicy::KeepBoth)], ""));
+        assert!(hold.reached(GUARD), "the folder was not collected");
+        // While the folder is read, the copy is already a task that can be cancelled.
+        let id = copying_task(&events);
+        core.cancel_task(id.into())
+            .unwrap_or_else(|e| panic!("{e}"));
+        hold.release();
+        copying
+            .join()
+            .unwrap_or_else(|_| panic!("copying panicked"))
+    });
+    assert!(matches!(result, Err(ApiError::Cancelled)), "{result:?}");
+    assert!(!folder.path.join("pack").exists());
+}
+
+#[test]
 fn read_file_rejects_binary_non_utf8_and_large() {
     let (core, folder) = open(&[("a.ttl", A_TTL), ("notes.md", "# Notes\n")]);
     let text = core.read_file("notes.md").unwrap_or_else(|e| panic!("{e}"));

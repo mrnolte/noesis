@@ -1,7 +1,7 @@
 // `with-window-manager.sh` runs a command with an optional window manager beside it (`ui-tests.yml`).
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -29,11 +29,56 @@ test("the window manager runs while the command does and ends with it", () => {
     const started = join(dir, "started").replaceAll("\\", "/");
     const manager = join(dir, "manager.sh").replaceAll("\\", "/");
     writeFileSync(manager, `#!/usr/bin/env bash\necho $$ > '${started}'\nexec sleep 30\n`, { mode: 0o755 });
-    const result = run({ WINDOW_MANAGER: manager }, "bash", "-c", `test -s '${started}' && exit 3`);
+    const result = run({ WINDOW_MANAGER: manager, WINDOW_MANAGER_READY: `test -s '${started}'` }, "bash", "-c", `test -s '${started}' && exit 3`);
     assert.equal(result.status, 3, result.stderr);
     assert.ok(existsSync(started));
     const pid = execFileSync(bash(), ["-c", `cat '${started}'`], { encoding: "utf8" }).trim();
     assert.notEqual(spawnSync(bash(), ["-c", `kill -0 ${pid}`]).status, 0, "the window manager still runs");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a window manager that ends at start fails the run, whatever the command returns", () => {
+  const dir = mkdtempSync(join(tmpdir(), "noesis-wm-"));
+  try {
+    const manager = join(dir, "manager.sh").replaceAll("\\", "/");
+    writeFileSync(manager, "#!/usr/bin/env bash\nexit 4\n", { mode: 0o755 });
+    const result = run({ WINDOW_MANAGER: manager, WINDOW_MANAGER_READY: "false" }, "true");
+    assert.notEqual(result.status, 0, "a run without the requested window manager passed");
+    assert.match(result.stderr, /window manager/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the command waits until a window manager that starts slowly is ready", () => {
+  const dir = mkdtempSync(join(tmpdir(), "noesis-wm-"));
+  try {
+    const ready = join(dir, "ready").replaceAll("\\", "/");
+    const manager = join(dir, "manager.sh").replaceAll("\\", "/");
+    writeFileSync(manager, `#!/usr/bin/env bash\nsleep 2\ntouch '${ready}'\nexec sleep 30\n`, { mode: 0o755 });
+    const result = run({ WINDOW_MANAGER: manager, WINDOW_MANAGER_READY: `test -e '${ready}'` }, "bash", "-c", `test -e '${ready}' && exit 3`);
+    assert.equal(result.status, 3, result.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("by default a display without a supporting window has no window manager yet", () => {
+  const dir = mkdtempSync(join(tmpdir(), "noesis-wm-"));
+  try {
+    const bin = join(dir, "bin").replaceAll("\\", "/");
+    const manager = join(dir, "manager.sh").replaceAll("\\", "/");
+    mkdirSync(bin);
+    // As `xprop` answers before a window manager set the property: the text, but exit 0.
+    const asked = join(dir, "asked").replaceAll("\\", "/");
+    writeFileSync(join(bin, "xprop"), `#!/usr/bin/env bash\ntouch '${asked}'\necho '_NET_SUPPORTING_WM_CHECK:  not found.'\n`, { mode: 0o755 });
+    writeFileSync(manager, "#!/usr/bin/env bash\nexec sleep 30\n", { mode: 0o755 });
+    const result = run({ WINDOW_MANAGER: manager, WINDOW_MANAGER_READY: "", WINDOW_MANAGER_WAIT: "1", PATH: `${bin}:${process.env.PATH}` }, "true");
+    assert.notEqual(result.status, 0, "the command ran before the window manager was ready");
+    assert.match(result.stderr, /not ready/);
+    assert.ok(existsSync(asked), "the check did not ask xprop");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

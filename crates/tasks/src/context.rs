@@ -45,8 +45,10 @@ impl<T> TaskCtx<T> {
     /// Publishes a partial result; readers see it flagged as partial until the task ends.
     pub fn publish_partial(&self, value: T) {
         let slot = &self.slot;
-        self.inner
+        let replaced = self
+            .inner
             .partial(self.id, || slot.set(Outcome::Partial(Arc::new(value))));
+        drop(replaced);
     }
 
     /// Where the task may be cancelled or paused. Returns `Err(TaskError::Cancelled)` once the task is
@@ -66,6 +68,7 @@ impl<T> TaskCtx<T> {
             return;
         };
         let slot = &self.slot;
-        self.inner.finish(self.id, end, || slot.set(outcome));
+        let replaced = self.inner.finish(self.id, end, || slot.set(outcome));
+        drop(replaced);
     }
 }

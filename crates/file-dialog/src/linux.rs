@@ -1,5 +1,5 @@
-//! Linux: a GTK file chooser (action Open) with a button „Select Folder“ that takes the selected folder, or else
-//! the folder the chooser shows. Modal to the parent window, on the GTK main thread.
+//! Linux: a GTK file chooser (action Open), where folders may be chosen with a button „Select Folder“ that takes the
+//! selected folder, or else the folder the chooser shows. Modal to the parent window, on the GTK main thread.
 
 use std::path::PathBuf;
 
@@ -20,15 +20,23 @@ pub fn choose(
     if !gtk::is_initialized_main_thread() {
         return Err(Error::NotMainThread);
     }
-    let dialog = FileChooserDialog::with_buttons(
-        Some(request.title.as_str()),
-        parent,
-        FileChooserAction::Open,
+    let buttons: &[(&str, ResponseType)] = if request.folders {
         &[
             ("_Cancel", ResponseType::Cancel),
             (SELECT_FOLDER, SELECT_FOLDER_RESPONSE),
             ("_Open", ResponseType::Accept),
-        ],
+        ]
+    } else {
+        &[
+            ("_Cancel", ResponseType::Cancel),
+            ("_Open", ResponseType::Accept),
+        ]
+    };
+    let dialog = FileChooserDialog::with_buttons(
+        Some(request.title.as_str()),
+        parent,
+        FileChooserAction::Open,
+        buttons,
     );
     dialog.set_default_response(ResponseType::Accept);
     for filter in &request.filters {

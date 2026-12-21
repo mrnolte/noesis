@@ -691,6 +691,52 @@ pub fn set_user_setting(
         .map_err(ErrorDto::from)
 }
 
+/// What the open dialog may choose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Choose {
+    /// One file: what a path of a file is asked for.
+    File,
+    /// A file or a folder: a project.
+    FileOrFolder,
+}
+
+/// The open dialog for ontologies titled `title`, starting in `folder`: ontology files first, all files second, and
+/// folders only where `choose` lets them.
+fn open_request(title: String, folder: Option<PathBuf>, choose: Choose) -> file_dialog::Request {
+    file_dialog::Request {
+        title,
+        folder,
+        filters: vec![
+            file_dialog::Filter {
+                name: "Ontologies".to_owned(),
+                extensions: api::Format::extensions().map(str::to_owned).collect(),
+            },
+            file_dialog::Filter {
+                name: "All Files".to_owned(),
+                extensions: Vec::new(),
+            },
+        ],
+        folders: choose == Choose::FileOrFolder,
+    }
+}
+
+/// Where the open dialog of `window` starts: the folder chosen last, else the window's project folder, else home.
+fn start_folder(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    shell: &Shell,
+    windows: &Windows,
+) -> Option<PathBuf> {
+    let candidates = [
+        shell.user.last_folder().map(Utf8PathBuf::into_std_path_buf),
+        windows
+            .folder(window.label())
+            .map(Utf8PathBuf::into_std_path_buf),
+        app.path().home_dir().ok(),
+    ];
+    file_dialog::start_folder(candidates.into_iter().flatten())
+}
+
 /// Shows the native open dialog modal to this window and returns the chosen file or
 /// folder, or `None` if the user cancelled. Starts in the folder chosen last, else this window's project folder,
 /// else home; keeps the folder chosen.
@@ -702,27 +748,8 @@ pub async fn choose_project(
     shell: State<'_, Shell>,
     windows: State<'_, Windows>,
 ) -> Result<Option<String>, ErrorDto> {
-    let candidates = [
-        shell.user.last_folder().map(Utf8PathBuf::into_std_path_buf),
-        windows
-            .folder(window.label())
-            .map(Utf8PathBuf::into_std_path_buf),
-        app.path().home_dir().ok(),
-    ];
-    let request = file_dialog::Request {
-        title: OPEN_TITLE.to_owned(),
-        folder: file_dialog::start_folder(candidates.into_iter().flatten()),
-        filters: vec![
-            file_dialog::Filter {
-                name: "Ontologies".to_owned(),
-                extensions: api::Format::extensions().map(str::to_owned).collect(),
-            },
-            file_dialog::Filter {
-                name: "All Files".to_owned(),
-                extensions: Vec::new(),
-            },
-        ],
-    };
+    let start = start_folder(&app, &window, &shell, &windows);
+    let request = open_request(OPEN_TITLE.to_owned(), start, Choose::FileOrFolder);
     let chosen = show_dialog(&app, &window, request).await?;
     let Some(chosen) = chosen else {
         return Ok(None);
@@ -740,8 +767,9 @@ pub async fn choose_project(
     Ok(Some(chosen.into_string()))
 }
 
-/// Shows the native open dialog for one ontology file, for the quick fixes that ask for a path; starts in the folder
-/// chosen last, else this window's project folder, else home. `None` if the user cancelled.
+/// Shows the native open dialog for one ontology file, for the quick fixes that ask for a path: no folder can be
+/// chosen there. Starts in the folder chosen last, else this window's project folder, else home. `None` if the user
+/// cancelled.
 #[tauri::command]
 #[specta::specta]
 pub async fn choose_file(
@@ -751,27 +779,8 @@ pub async fn choose_file(
     windows: State<'_, Windows>,
     title: String,
 ) -> Result<Option<String>, ErrorDto> {
-    let candidates = [
-        shell.user.last_folder().map(Utf8PathBuf::into_std_path_buf),
-        windows
-            .folder(window.label())
-            .map(Utf8PathBuf::into_std_path_buf),
-        app.path().home_dir().ok(),
-    ];
-    let request = file_dialog::Request {
-        title,
-        folder: file_dialog::start_folder(candidates.into_iter().flatten()),
-        filters: vec![
-            file_dialog::Filter {
-                name: "Ontologies".to_owned(),
-                extensions: api::Format::extensions().map(str::to_owned).collect(),
-            },
-            file_dialog::Filter {
-                name: "All Files".to_owned(),
-                extensions: Vec::new(),
-            },
-        ],
-    };
+    let start = start_folder(&app, &window, &shell, &windows);
+    let request = open_request(title, start, Choose::File);
     let Some(chosen) = show_dialog(&app, &window, request).await? else {
         return Ok(None);
     };
@@ -895,8 +904,22 @@ pub(crate) fn exiting(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppInfo, Platform, Told, log_place, revealable};
+    use super::{AppInfo, Choose, Platform, Told, log_place, open_request, revealable};
     use std::sync::Mutex;
+
+    #[test]
+    fn only_the_project_dialog_offers_folders() {
+        let file = open_request("Map to Local File".to_owned(), None, Choose::File);
+        assert!(
+            !file.folders,
+            "a file was asked for, the dialog offers folders"
+        );
+        let project = open_request("Open".to_owned(), None, Choose::FileOrFolder);
+        assert!(project.folders);
+        // The same filters in both, all files last.
+        assert_eq!(file.filters, project.filters);
+        assert_eq!(file.panel_extensions(), None);
+    }
 
     #[test]
     fn reveal_needs_an_existing_absolute_path() {

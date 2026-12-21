@@ -19,7 +19,7 @@ use crate::task::{Pool, Priority, Task, TaskError, TaskId, TaskKind};
 /// How long after the last user input low-priority tasks stay paused, unless configured otherwise.
 pub const DEFAULT_IDLE: Duration = Duration::from_millis(500);
 
-/// Threads of the I/O pool unless configured otherwise.
+/// How many tasks of the I/O pool work at once unless configured otherwise ([`Config::io_threads`]).
 pub const DEFAULT_IO_THREADS: usize = 4;
 
 /// Progress alone is reported to subscribers at most once per interval and task.
@@ -31,11 +31,18 @@ const ETA_MIN_PROGRESS: f32 = 0.05;
 /// The remaining time is estimated only after this much active time.
 const ETA_MIN_ACTIVE: Duration = Duration::from_secs(1);
 
+/// The most a group shows while it has not ended: the largest `f32` below 1, which the fraction of a group that
+/// keeps gaining children would otherwise round up to.
+const GROUP_CEILING: f32 = 1.0 - f32::EPSILON / 2.0;
+
 /// Settings of a [`TaskManager`].
 pub struct Config {
-    /// Threads of the compute pool; at least one. Default: cores − 1, leaving one to the writer.
+    /// How many tasks of the compute pool work at once, paused ones not counted; at least one. Default: cores − 1,
+    /// leaving one to the writer. The pool has twice as many threads: the spare ones take more important work while
+    /// low-priority tasks pause on theirs.
     pub compute_threads: usize,
-    /// Threads of the I/O pool; at least one. Default: [`DEFAULT_IO_THREADS`].
+    /// How many tasks of the I/O pool work at once, as for the compute pool. Default:
+    /// [`DEFAULT_IO_THREADS`].
     pub io_threads: usize,
     /// Pause of low-priority tasks after user input. Default: [`DEFAULT_IDLE`].
     pub idle: Duration,
@@ -82,6 +89,9 @@ impl TaskManager {
                 shutdown: false,
                 subscribers: Vec::new(),
                 emitted: 0,
+                capacity: [config.compute_threads.max(1), config.io_threads.max(1)],
+                working: [0, 0],
+                paused: [0, 0],
             }),
             work: [Condvar::new(), Condvar::new()],
             pause: Condvar::new(),
@@ -101,11 +111,9 @@ impl TaskManager {
             workers: Vec::new(),
         };
         for pool in Pool::ALL {
-            let threads = match pool {
-                Pool::Compute => config.compute_threads,
-                Pool::Io => config.io_threads,
-            };
-            for n in 0..threads.max(1) {
+            // As many threads again for more important work while low-priority tasks pause on theirs.
+            let threads = 2 * lock(&manager.inner.state).capacity[pool.index()];
+            for n in 0..threads {
                 let inner = Arc::clone(&manager.inner);
                 let name = format!("task-{}-{n}", pool_name(pool));
                 let worker = thread::Builder::new()
@@ -293,6 +301,13 @@ struct State {
     subscribers: Vec<Sender<TaskEvent>>,
     /// The events sent so far.
     emitted: u64,
+    /// Per pool, how many of its tasks may start while others work; a paused task does not count. A start limit,
+    /// not a ceiling: a paused task that resumes works beside those that started meanwhile, on the pool's spare threads.
+    capacity: [usize; 2],
+    /// Per pool, its tasks that run and do not pause (groups do not count: they have no thread).
+    working: [usize; 2],
+    /// Per pool, its tasks that pause at a checkpoint.
+    paused: [usize; 2],
 }
 
 struct Record {
@@ -333,8 +348,31 @@ struct Group {
     live: usize,
     /// The step the caller reported.
     own_step: Option<String>,
-    /// Set once the caller is done with the group: it ends so with its last child.
-    closed: Option<TaskEnd>,
+    /// Set once the caller is done with the group; it ends with its last child.
+    closed: Option<Closing>,
+}
+
+/// How the caller closed a group. The group's end follows from it only when the group ends, so that a cancellation
+/// accepted in between still counts.
+#[derive(Clone, Debug)]
+pub(crate) enum Closing {
+    /// With all its work done.
+    Finished,
+    /// With an error that stands whether or not the group was cancelled.
+    Failed(String),
+    /// Dropped without being finished, e.g. by an early return on an error.
+    Abandoned,
+}
+
+impl Closing {
+    fn end(self, cancelled: bool) -> TaskEnd {
+        match self {
+            Closing::Failed(message) => TaskEnd::Failed(message),
+            _ if cancelled => TaskEnd::Cancelled,
+            Closing::Finished => TaskEnd::Done,
+            Closing::Abandoned => TaskEnd::Failed("stopped before it was finished".to_owned()),
+        }
+    }
 }
 
 impl Group {
@@ -418,7 +456,7 @@ impl Record {
         if group.total > 0 {
             #[allow(clippy::cast_possible_truncation)]
             let shown = group.shown as f32;
-            self.progress = Progress::Determinate(shown.clamp(0.0, 1.0));
+            self.progress = Progress::Determinate(shown.clamp(0.0, GROUP_CEILING));
         }
         self.step = running_step(group).or_else(|| group.own_step.clone());
     }
@@ -445,9 +483,17 @@ impl Record {
 }
 
 impl State {
-    fn end_group(&mut self, id: TaskId, end: TaskEnd) {
-        if let Some(record) = self.records.remove(&id) {
-            tracing::debug!(%id, title = %record.title, ?end, "group finished");
+    /// Ends the group `id` as `closing` and its cancellation say: the one place a group's end is decided.
+    fn end_group(&mut self, id: TaskId, closing: Closing) {
+        let Some(record) = self.records.remove(&id) else {
+            return;
+        };
+        let end = closing.end(record.cancelled);
+        match &end {
+            TaskEnd::Failed(message) => {
+                tracing::warn!(%id, title = %record.title, %message, "group failed");
+            }
+            _ => tracing::debug!(%id, title = %record.title, ?end, "group finished"),
         }
         self.emit(TaskEvent::Finished { id, end });
     }
@@ -474,13 +520,28 @@ impl State {
         (now < until).then_some(until)
     }
 
-    /// Removes the most important queued job of `pool`: highest priority, then earliest submitted.
+    /// Removes the most important queued job of `pool` that may start: highest priority, then earliest submitted.
+    /// A job starts while fewer than the pool's capacity work; a low-priority one only while that many do not even
+    /// with the paused ones, which keeps threads for the work the user waits for while paused tasks hold theirs.
     fn take_next(&mut self, pool: Pool) -> Option<(TaskId, Box<dyn Job>)> {
+        let working = self.working[pool.index()];
+        let paused = self.paused[pool.index()];
+        let capacity = self.capacity[pool.index()];
+        if working >= capacity {
+            return None;
+        }
+        let low_may_start = working + paused < capacity;
         let records = &self.records;
         let queue = &mut self.queues[pool.index()];
-        let (position, _) = queue.iter().enumerate().max_by_key(|(_, (id, _))| {
-            (records.get(id).map(|record| record.priority), Reverse(*id))
-        })?;
+        let (position, _) = queue
+            .iter()
+            .enumerate()
+            .filter_map(|(position, (id, _))| {
+                let priority = records.get(id).map(|record| record.priority);
+                (low_may_start || priority > Some(Priority::Low))
+                    .then_some((position, (priority, Reverse(*id))))
+            })
+            .max_by_key(|(_, key)| *key)?;
         Some(queue.remove(position))
     }
 }
@@ -562,6 +623,7 @@ impl Inner {
                 let mut state = lock(&self.state);
                 loop {
                     if let Some((id, job)) = state.take_next(pool) {
+                        state.working[pool.index()] += 1;
                         let now = self.clock.now();
                         let mut parent = None;
                         if let Some(record) = state.records.get_mut(&id) {
@@ -592,6 +654,10 @@ impl Inner {
                 }
             };
             job.run();
+            // Room for a job that waited for capacity.
+            if !lock(&self.state).queues[pool.index()].is_empty() {
+                self.work[pool.index()].notify_all();
+            }
         }
     }
 
@@ -669,6 +735,10 @@ impl Inner {
         }
         drop(state);
         self.pause.notify_all();
+        // A raised job may start where a low-priority one may not.
+        for work in &self.work {
+            work.notify_all();
+        }
         true
     }
 
@@ -698,8 +768,13 @@ impl Inner {
                     if record.state != TaskState::Paused {
                         record.state = TaskState::Paused;
                         record.paused_since = Some(now);
+                        let pool = record.kind.pool();
+                        state.working[pool.index()] -= 1;
+                        state.paused[pool.index()] += 1;
                         tracing::debug!(%id, "task paused");
                         state.changed(id, now);
+                        // Its thread waits here: another may take more important work meanwhile.
+                        self.work[pool.index()].notify_all();
                     }
                     // A real clock gets there by itself; a manual one wakes us when it advances.
                     state = self
@@ -714,6 +789,9 @@ impl Inner {
                         if let Some(since) = record.paused_since.take() {
                             record.paused_total += now.saturating_duration_since(since);
                         }
+                        let pool = record.kind.pool().index();
+                        state.paused[pool] -= 1;
+                        state.working[pool] += 1;
                         tracing::debug!(%id, "task resumed");
                         state.changed(id, now);
                     }
@@ -755,20 +833,32 @@ impl Inner {
         state.changed(id, now);
     }
 
-    /// Stores a partial result through `store` and tells subscribers, in one step so that they find it.
-    pub(crate) fn partial(&self, id: TaskId, store: impl FnOnce()) {
+    /// Stores a partial result through `store` and tells subscribers, in one step so that they find it. Returns what
+    /// `store` returns, to be freed after the lock.
+    pub(crate) fn partial<R>(&self, id: TaskId, store: impl FnOnce() -> R) -> Option<R> {
         let mut state = lock(&self.state);
-        if state.records.contains_key(&id) {
-            store();
-            state.emit(TaskEvent::Partial(id));
+        if !state.records.contains_key(&id) {
+            return None;
         }
+        let stored = store();
+        state.emit(TaskEvent::Partial(id));
+        Some(stored)
     }
 
     /// Retires the task, stores its outcome through `store` and tells subscribers, in one step: whoever sees the
-    /// outcome no longer finds the task among the running ones, and whoever gets `Finished` finds the outcome.
-    pub(crate) fn finish(&self, id: TaskId, end: TaskEnd, store: impl FnOnce()) {
+    /// outcome no longer finds the task among the running ones, and whoever gets `Finished` finds the outcome. Returns
+    /// what `store` returns, to be freed after the lock.
+    pub(crate) fn finish<R>(&self, id: TaskId, end: TaskEnd, store: impl FnOnce() -> R) -> R {
         let mut state = lock(&self.state);
         let parent = state.records.remove(&id).and_then(|record| {
+            let pool = record.kind.pool().index();
+            if record.group.is_none() {
+                match record.state {
+                    TaskState::Running => state.working[pool] -= 1,
+                    TaskState::Paused => state.paused[pool] -= 1,
+                    TaskState::Queued => {}
+                }
+            }
             match &end {
                 TaskEnd::Failed(message) => {
                     tracing::warn!(%id, title = %record.title, %message, "task failed");
@@ -777,11 +867,11 @@ impl Inner {
             }
             record.parent
         });
-        store();
+        let stored = store();
         state.emit(TaskEvent::Finished { id, end });
         // The group follows its child, and ends with its last one once it is closed.
         let Some((group, weight)) = parent else {
-            return;
+            return stored;
         };
         let mut ended = None;
         if let Some(record) = state.records.get_mut(&group)
@@ -800,26 +890,23 @@ impl Inner {
             Some(end) => state.end_group(group, end),
             None => state.changed(group, self.clock.now()),
         }
+        stored
     }
 
-    /// Closes the group `id`: it ends with `end` once its last child has ended, at once if none is left. A
-    /// cancelled group ends as cancelled unless it failed.
-    pub(crate) fn close_group(&self, id: TaskId, end: TaskEnd) {
+    /// Closes the group `id`: it ends as `closing` says once its last child has ended, at once if none is left.
+    pub(crate) fn close_group(&self, id: TaskId, closing: Closing) {
         let mut state = lock(&self.state);
-        let Some(record) = state.records.get_mut(&id) else {
-            return;
-        };
-        let end = match end {
-            TaskEnd::Done if record.cancelled => TaskEnd::Cancelled,
-            end => end,
-        };
-        let Some(info) = &mut record.group else {
+        let Some(info) = state
+            .records
+            .get_mut(&id)
+            .and_then(|record| record.group.as_mut())
+        else {
             return;
         };
         if info.live > 0 {
-            info.closed = Some(end);
+            info.closed = Some(closing);
         } else {
-            state.end_group(id, end);
+            state.end_group(id, closing);
         }
     }
 }
