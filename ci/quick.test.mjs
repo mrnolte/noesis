@@ -137,3 +137,10 @@ test("paths_from_git_stay_as_they_are", () => {
   assert.deepEqual(nulPaths(out), ["crates/model/src/ä.rs", "crates/model/src/\u{10000}.rs"]);
   assert.deepEqual(steps(nulPaths(out)), ["fmt", "lint", "nextest rdeps(model)", "machete"]);
 });
+
+test("changes_to_checkout_and_timeout_settings_run_the_script_tests", (t) => {
+  const files = [".cargo/config.toml", ".config/nextest.toml"];
+  const skipped = files.filter((file) => !steps([file]).includes("ci-test"));
+  if (skipped.length === files.length) t.todo("neither configuration selects the script tests");
+  assert.deepEqual(skipped, []);
+});

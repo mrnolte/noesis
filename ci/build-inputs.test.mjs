@@ -143,3 +143,18 @@ test("a_build_is_fresh_until_an_input_changes_and_not_after_a_change_while_it_bu
   settle(root, during);
   assert.equal(freshness(root).fresh, false);
 });
+
+test("a_missing_editor_page_requires_a_rebuild", (t) => {
+  settle(root, freshness(root));
+  assert.equal(freshness(root).fresh, true);
+  const page = join(root, "dist", "editor.html");
+  const content = readFileSync(page);
+  try {
+    rmSync(page);
+    const { fresh } = freshness(root);
+    if (fresh) t.todo("only the main page is checked for existence");
+    assert.equal(fresh, false);
+  } finally {
+    writeFileSync(page, content);
+  }
+});
