@@ -255,6 +255,99 @@ fn undoing_a_new_settings_file_keeps_a_change_made_to_it_since() {
 }
 
 #[test]
+fn undoing_a_setting_over_a_change_made_after_its_check_keeps_their_change() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::none());
+    open(&core, &f.project, false);
+    let file = project_settings(&f.project);
+    write(&file, "# ours\n");
+    core.set_setting(
+        Layer::Project,
+        options::WRITE_READ_BACK.key(),
+        Some(SettingValueDto::Bool(false)),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let checked = tasks::pause::hold("file_step.checked");
+    let undo = {
+        let core = core.clone();
+        std::thread::spawn(move || core.undo())
+    };
+    assert!(checked.reached(GUARD));
+    // Someone else changes the file after the step looked at it, before it is written.
+    let theirs = format!(
+        "{}[project]\nname = \"Theirs\"\n",
+        fs::read_to_string(&file).unwrap_or_default()
+    );
+    write(&file, &theirs);
+    checked.release();
+    let undone = undo.join().unwrap_or_else(|_| panic!("undo panicked"));
+    assert!(
+        matches!(undone, Err(api::ApiError::Conflict(_))),
+        "{undone:?}"
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap_or_default(), theirs);
+}
+
+#[test]
+fn a_user_option_set_while_another_changes_the_file_keeps_their_change() {
+    let f = fixture();
+    let user = UserSettings::at(f.user.clone());
+    write(&f.user, "# mine\n");
+    let planned = tasks::pause::hold("user_settings.planned");
+    let setting = {
+        let user = user.clone();
+        std::thread::spawn(move || {
+            user.set_value("popups.tooltip", Some(SettingValueDto::Int(1234)))
+        })
+    };
+    assert!(planned.reached(GUARD));
+    // Someone else changes another option in the file between planning and writing.
+    let theirs = "# mine\n[popups]\nhover_open = 4321\n";
+    write(&f.user, theirs);
+    planned.release();
+    setting
+        .join()
+        .unwrap_or_else(|_| panic!("setting panicked"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let text = fs::read_to_string(&f.user).unwrap_or_default();
+    assert!(text.contains("hover_open = 4321"), "{text}");
+    assert!(text.contains("tooltip = 1234"), "{text}");
+    let ui = UserSettings::at(f.user.clone()).ui();
+    assert_eq!((ui.hover_open_ms, ui.tooltip_ms), (4321, 1234));
+}
+
+#[test]
+fn a_user_option_changed_by_another_on_every_try_gives_up_and_keeps_their_change() {
+    let f = fixture();
+    let user = UserSettings::at(f.user.clone());
+    write(&f.user, "# mine\n");
+    let holds: Vec<_> = (0..3)
+        .map(|_| tasks::pause::hold("user_settings.planned"))
+        .collect();
+    let setting = {
+        let user = user.clone();
+        std::thread::spawn(move || {
+            user.set_value("popups.tooltip", Some(SettingValueDto::Int(1234)))
+        })
+    };
+    let mut theirs = String::new();
+    for (round, planned) in holds.into_iter().enumerate() {
+        assert!(planned.reached(GUARD), "round {round}");
+        theirs = format!("# mine\n[popups]\nhover_open = {}\n", 4000 + round);
+        write(&f.user, &theirs);
+        planned.release();
+    }
+    let result = setting
+        .join()
+        .unwrap_or_else(|_| panic!("setting panicked"));
+    assert!(
+        matches!(result, Err(api::ApiError::Conflict(_))),
+        "{result:?}"
+    );
+    assert_eq!(fs::read_to_string(&f.user).unwrap_or_default(), theirs);
+}
+
+#[test]
 fn user_settings_written_by_one_core_reach_another() {
     let f = fixture();
     let user = UserSettings::at(f.user.clone());

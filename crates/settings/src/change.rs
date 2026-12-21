@@ -1,4 +1,5 @@
-//! Changing one option in a settings file: [`plan`] gives the new bytes for an undoable step, [`write`] writes them.
+//! Changing one option in a settings file: [`plan`] gives the new bytes for an undoable step, [`write_planned`]
+//! writes them over the bytes they were planned on.
 
 use camino::{Utf8Path, Utf8PathBuf};
 use toml_edit::{Array, ArrayOfTables, Item, Table, value};
@@ -57,38 +58,33 @@ pub fn plan_value(
     Ok(doc.planned())
 }
 
-/// Sets `setting` to `value` in the file `path` (`None` removes it) and writes it atomically under `policy`.
-pub fn write<T: SettingValue>(
+/// Writes the plan `planned` of the file `path` atomically under `policy`, only over the bytes it was planned on:
+/// `Ok(false)` if someone changed the file since, which then stays as they left it. A plan that changes nothing
+/// writes nothing.
+pub fn write_planned(
     path: &Utf8Path,
-    setting: &Setting<T>,
-    value: Option<&T>,
+    planned: &Planned,
     policy: &atomic_file::Policy,
-) -> Result<(), SettingsError> {
-    write_value(
-        path,
-        setting.key(),
-        value.map(SettingValue::to_value),
-        policy,
-    )
-}
-
-/// As [`write`], for the option `key` in the shared form; `value` must be of the option's kind.
-pub fn write_value(
-    path: &Utf8Path,
-    key: &str,
-    value: Option<Value>,
-    policy: &atomic_file::Policy,
-) -> Result<(), SettingsError> {
-    let planned = plan_value(path, key, value)?;
+) -> Result<bool, SettingsError> {
     // A file that is not there holds nothing: planning nothing for it writes no file.
     if planned.changes_nothing() {
-        return Ok(());
+        return Ok(true);
     }
-    atomic_file::write(path, &planned.after, policy).map_err(|source| SettingsError::Io {
-        path: path.to_owned(),
-        source,
-    })?;
-    Ok(())
+    let unchanged = |now: Option<&[u8]>| {
+        if now == planned.before.as_deref() {
+            Ok(())
+        } else {
+            Err(())
+        }
+    };
+    match atomic_file::write_checked(path, &planned.after, policy, unchanged) {
+        Ok(_) => Ok(true),
+        Err(atomic_file::Error::Refused(())) => Ok(false),
+        Err(atomic_file::Error::Io(source)) => Err(SettingsError::Io {
+            path: path.to_owned(),
+            source,
+        }),
+    }
 }
 
 /// How `value` is written; `None` for a value that is written as no entry (an empty text).

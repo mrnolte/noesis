@@ -161,7 +161,7 @@ impl UserSettings {
         value: Option<crate::SettingValueDto>,
     ) -> Result<(), ApiError> {
         let value = crate::settings_dto::checked(Layer::User, key, value)?;
-        self.change(|path| settings::write_value(path, key, value, &atomic_file::Policy::PRIVATE))
+        self.change(|path| settings::plan_value(path, key, value.clone()))
     }
 
     /// Sets `setting` in the user's file (`None` removes it, so the default counts again), reads the file again and
@@ -171,7 +171,7 @@ impl UserSettings {
         setting: &Setting<T>,
         value: Option<&T>,
     ) -> Result<(), ApiError> {
-        self.change(|path| settings::write(path, setting, value, &atomic_file::Policy::PRIVATE))
+        self.change(|path| settings::plan(path, setting, value))
     }
 
     /// Writes `change` to the option it belongs to; an answer that asks again removes the option, whose default asks.
@@ -227,22 +227,37 @@ impl UserSettings {
         Ok(path.to_owned())
     }
 
-    /// The one way to change the user's file: `write` changes it, one change at a time; then the file is read again
-    /// and the listeners hear of it.
+    /// The one way to change the user's file, one change at a time: `plan` plans it on the file as it is, which is
+    /// written only over the bytes it was planned on; then the file is read again and the listeners hear of it. If
+    /// someone else changed the file between planning and writing, it is planned again on what it holds then, so that
+    /// their change stays, up to three times; then it fails with [`ApiError::Conflict`].
     fn change(
         &self,
-        write: impl FnOnce(&Utf8Path) -> Result<(), settings::SettingsError>,
+        plan: impl Fn(&Utf8Path) -> Result<settings::Planned, settings::SettingsError>,
     ) -> Result<(), ApiError> {
+        const TRIES: usize = 3;
         let path = self
             .path()
             .ok_or_else(|| ApiError::Invalid("There are no user settings to change".to_owned()))?;
         {
+            // One change of this process at a time; other programs are caught by the checked write.
             let _one = self
                 .inner
                 .writing
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            write(path)?;
+            let mut tries = 1;
+            loop {
+                let planned = plan(path)?;
+                tasks::pause::point("user_settings.planned");
+                if settings::write_planned(path, &planned, &atomic_file::Policy::PRIVATE)? {
+                    break;
+                }
+                if tries == TRIES {
+                    return Err(ApiError::Conflict(path.to_owned()));
+                }
+                tries += 1;
+            }
         }
         self.reread();
         Ok(())

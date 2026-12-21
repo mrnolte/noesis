@@ -12,6 +12,18 @@ use settings::{
     RuleSetting, SUPPRESSIONS, Settings, Suppression, options,
 };
 
+/// Sets `setting` in the file `path` as the app does: planned, then written over the bytes it was planned on.
+fn write_setting<T: settings::SettingValue>(
+    path: &Utf8Path,
+    setting: &settings::Setting<T>,
+    value: Option<&T>,
+    policy: &atomic_file::Policy,
+) -> Result<(), settings::SettingsError> {
+    let written = settings::write_planned(path, &settings::plan(path, setting, value)?, policy)?;
+    assert!(written, "{path} changed while it was written");
+    Ok(())
+}
+
 fn key(root: &Utf8Path, file: &str) -> FileKey {
     FileKey::of(root, Utf8Path::new(file))
 }
@@ -78,7 +90,7 @@ fn diagnostics(root: &Utf8Path) -> DiagnosticSettings {
 }
 
 fn set_name(root: &Utf8Path, name: Option<&str>) -> Result<(), settings::SettingsError> {
-    settings::write(
+    write_setting(
         &root.join(PROJECT_SETTINGS),
         &options::PROJECT_NAME,
         name.map(|name| Some(name.to_owned())).as_ref(),
@@ -90,7 +102,7 @@ fn set_user_missing_declarations(
     user: &Utf8Path,
     setting: MissingDeclarations,
 ) -> Result<(), settings::SettingsError> {
-    settings::write(
+    write_setting(
         user,
         &options::WRITE_MISSING_DECLARATIONS,
         Some(&setting),

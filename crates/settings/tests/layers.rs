@@ -11,6 +11,18 @@ use settings::{
     RuleSetting, Settings, options,
 };
 
+/// Sets `setting` in the file `path` as the app does: planned, then written over the bytes it was planned on.
+fn write_setting<T: settings::SettingValue>(
+    path: &Utf8Path,
+    setting: &settings::Setting<T>,
+    value: Option<&T>,
+    policy: &atomic_file::Policy,
+) -> Result<(), settings::SettingsError> {
+    let written = settings::write_planned(path, &settings::plan(path, setting, value)?, policy)?;
+    assert!(written, "{path} changed while it was written");
+    Ok(())
+}
+
 fn folder() -> (tempfile::TempDir, Utf8PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let root = Utf8PathBuf::from_path_buf(dir.path().to_owned()).unwrap();
@@ -241,7 +253,7 @@ fn newer_version_reads_but_refuses_writes() {
             "4:2 Unknown Noesis has no setting `future`.",
         ]
     );
-    let refused = settings::write(
+    let refused = write_setting(
         &project,
         &options::WRITE_READ_BACK,
         Some(&true),
@@ -262,7 +274,7 @@ fn first_change_writes_the_version() {
     let (_dir, root) = folder();
     let project = root.join(PROJECT_SETTINGS);
     let policy = atomic_file::Policy::PROJECT_SETTINGS;
-    settings::write(&project, &options::WRITE_READ_BACK, Some(&false), &policy).unwrap();
+    write_setting(&project, &options::WRITE_READ_BACK, Some(&false), &policy).unwrap();
     assert_eq!(
         fs::read_to_string(&project).unwrap(),
         "version = 1\n\n[write]\nread_back = false\n"
@@ -272,7 +284,7 @@ fn first_change_writes_the_version() {
         &project,
         "# team\n[load]\nmap_read_only_on_demand = false\n",
     );
-    settings::write(&project, &options::WRITE_READ_BACK, Some(&false), &policy).unwrap();
+    write_setting(&project, &options::WRITE_READ_BACK, Some(&false), &policy).unwrap();
     assert_eq!(
         fs::read_to_string(&project).unwrap(),
         "version = 1\n# team\n[load]\nmap_read_only_on_demand = false\n\n[write]\nread_back = false\n"
@@ -282,13 +294,13 @@ fn first_change_writes_the_version() {
         &project,
         "# Settings of the team\n\n[load]\nmap_read_only_on_demand = false\n",
     );
-    settings::write(&project, &options::WRITE_READ_BACK, Some(&false), &policy).unwrap();
+    write_setting(&project, &options::WRITE_READ_BACK, Some(&false), &policy).unwrap();
     assert_eq!(
         fs::read_to_string(&project).unwrap(),
         "# Settings of the team\nversion = 1\n\n[load]\nmap_read_only_on_demand = false\n\n[write]\nread_back = false\n"
     );
     write(&project, "# team\r\n\r\nname = 1\r\n");
-    settings::write(&project, &options::WRITE_READ_BACK, Some(&false), &policy).unwrap();
+    write_setting(&project, &options::WRITE_READ_BACK, Some(&false), &policy).unwrap();
     assert!(
         fs::read_to_string(&project)
             .unwrap()
@@ -313,7 +325,7 @@ fn reset_removes_the_key_at_that_layer_only() {
         &project,
         "version = 1\n[write]\nread_back = true\nmissing_declarations = \"add\"\n",
     );
-    settings::write(
+    write_setting(
         &project,
         &options::WRITE_READ_BACK,
         None,
@@ -350,7 +362,7 @@ fn reset_and_set_reach_the_option_in_every_spelling_read_for_it() {
             Layer::Project,
             "{text}"
         );
-        settings::write(&project, &options::WRITE_READ_BACK, None, &policy).unwrap();
+        write_setting(&project, &options::WRITE_READ_BACK, None, &policy).unwrap();
         let settings = read(&user, &root);
         let now = fs::read_to_string(&project).unwrap();
         assert!(!settings.get(&options::WRITE_READ_BACK), "{text} -> {now}");
@@ -361,7 +373,7 @@ fn reset_and_set_reach_the_option_in_every_spelling_read_for_it() {
         );
 
         write(&project, text);
-        settings::write(&project, &options::WRITE_READ_BACK, Some(&false), &policy).unwrap();
+        write_setting(&project, &options::WRITE_READ_BACK, Some(&false), &policy).unwrap();
         let settings = read(&user, &root);
         let now = fs::read_to_string(&project).unwrap();
         assert!(!settings.get(&options::WRITE_READ_BACK), "{text} -> {now}");
@@ -402,7 +414,7 @@ fn writing_a_broken_file_is_refused() {
     let project = root.join(PROJECT_SETTINGS);
     let text = "[write\nread_back = true\n";
     write(&project, text);
-    let refused = settings::write(
+    let refused = write_setting(
         &project,
         &options::WRITE_READ_BACK,
         Some(&false),
