@@ -40,16 +40,21 @@
     input?.focus();
     if (kind !== "Ontology") return;
     const session = ws.session;
+    // Ends with the dialog: formats or an error that come after it closed are nobody's.
+    let open = true;
     commands.newFileFormats().then(
       (named) => {
-        if (!session.alive) return;
+        if (!open || !session.alive) return;
         formats = named;
         if (!picked && named.length > 0) format = named[0].format;
       },
       (err) => {
-        if (session.alive) ws.report(err);
+        if (open && session.alive) ws.report(err);
       },
     );
+    return () => {
+      open = false;
+    };
   });
 
   const checked = checkedInput(

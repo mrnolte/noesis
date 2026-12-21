@@ -406,11 +406,9 @@ pub(crate) fn list(
     match dir.read_dir_utf8() {
         Ok(read) => {
             for entry in read.flatten() {
-                let Ok(kind) = entry.file_type() else {
+                let Some(EntryKind { is_dir, .. }) = EntryKind::of(&entry) else {
                     continue;
                 };
-                // A link to a folder counts as a folder.
-                let is_dir = kind.is_dir() || (kind.is_symlink() && entry.path().is_dir());
                 if is_dir && SKIPPED_FOLDERS.contains(&entry.file_name()) {
                     continue;
                 }
@@ -523,17 +521,37 @@ pub(crate) fn filter(
     }
 }
 
-/// Calls `each` with every file below `folder`, skipped folders left out.
+/// What an entry of a project folder is, as the file tree and the file search both see it.
+struct EntryKind {
+    /// A folder, also through a link: the tree shows it as one.
+    is_dir: bool,
+    /// A link.
+    link: bool,
+}
+
+impl EntryKind {
+    fn of(entry: &camino::Utf8DirEntry) -> Option<EntryKind> {
+        let kind = entry.file_type().ok()?;
+        let link = kind.is_symlink();
+        Some(EntryKind {
+            is_dir: kind.is_dir() || (link && entry.path().is_dir()),
+            link,
+        })
+    }
+}
+
+/// Calls `each` with every file below `folder`, skipped folders left out. Links to folders are neither files nor
+/// entered: what they lead to may be outside the project, or the project again.
 fn walk(folder: &Utf8Path, each: &mut impl FnMut(&Utf8Path)) {
     let Ok(read) = folder.read_dir_utf8() else {
         return;
     };
     for entry in read.flatten() {
-        let Ok(kind) = entry.file_type() else {
+        let Some(kind) = EntryKind::of(&entry) else {
             continue;
         };
-        if kind.is_dir() {
-            if !SKIPPED_FOLDERS.contains(&entry.file_name()) {
+        if kind.is_dir {
+            if !kind.link && !SKIPPED_FOLDERS.contains(&entry.file_name()) {
                 walk(entry.path(), each);
             }
         } else {

@@ -9,7 +9,7 @@
 
 import { Requests } from "../async/requests";
 import { uiSettings } from "../settings.svelte";
-import { whileShown } from "../shell/shown";
+import { shown, whileShown } from "../shell/shown";
 
 /** The diagnostics at the element (`data-problems`) come with a target: the popup shows them above its content.
  */
@@ -67,6 +67,8 @@ export class Hover {
   bounds: DOMRect | null = $state(null);
   /** The targets shown before, for „‹ Back“. */
   history: HoverTarget[] = $state([]);
+  /** For each of `history`, whether its reference opened with a plain click. */
+  private clicks: boolean[] = [];
   /** Set while the popup shows a target clicked in it: where it stands and the most it may grow to. */
   swapped: Swapped | null = $state(null);
   /** The reference opens with a plain click (`data-click`): „Click to Open“. */
@@ -206,6 +208,7 @@ export class Hover {
     const href = element.dataset.href;
     if (href === undefined || !this.resolve) return;
     event.preventDefault();
+    this.swaps.drop();
     const ticket = this.swaps.next();
     void this.resolve(href)
       .then((found) => {
@@ -214,22 +217,29 @@ export class Hover {
       .catch(() => {});
   }
 
-  /** Shows `target` in the popup `popup` in place of what it shows. */
+  /** Shows `target` in the popup `popup` in place of what it shows. A link clicked in the popup before and still
+   *  being resolved no longer counts. */
   swap(target: HoverTarget, popup: HTMLElement) {
+    this.swaps.drop();
     if (!this.target || same(this.target, target)) return;
     const box = popup.getBoundingClientRect();
     const above = this.rect !== null && box.top < this.rect.top;
     this.swapped = { left: box.left, top: box.top, bottom: box.bottom, width: box.width, height: box.height, above };
     this.history = [...this.history, this.target];
+    this.clicks = [...this.clicks, this.click];
     this.target = target;
     this.click = false;
   }
 
-  /** „‹ Back“: the target shown before. */
+  /** „‹ Back“: the target shown before, with its click hint; a link clicked in the popup and still being resolved
+   *  no longer counts. */
   back() {
+    this.swaps.drop();
     const previous = this.history.at(-1);
     if (!previous) return;
     this.history = this.history.slice(0, -1);
+    this.click = this.clicks.at(-1) ?? false;
+    this.clicks = this.clicks.slice(0, -1);
     this.target = previous;
   }
 
@@ -267,18 +277,21 @@ export class Hover {
         .then((found) => {
           if (!ticket.current || this.pinned) return;
           // A web link: a popup of another reference still open closes as when the pointer leaves it. The link stays
-          // the element waited on (also after a failure), so moving within it asks nothing again until it is left.
+          // the element waited on, so moving within it asks nothing again until it is left.
           if (!found) {
             if (this.target) this.scheduleClose();
             return;
           }
-          // The popup instead of the tooltip with the address.
+          this.waiting = null;
+          // The popup instead of the tooltip with the address, once it shows.
+          if (!this.show(element, found)) return;
           element.removeAttribute("title");
           element.removeAttribute("data-tip");
-          this.waiting = null;
-          this.show(element, found);
         })
-        .catch(() => {});
+        .catch(() => {
+          // As a link without a target in the project; a newer hover has its own answer.
+          if (ticket.current && !this.pinned && this.target) this.scheduleClose();
+        });
     }, delay);
   }
 
@@ -294,7 +307,7 @@ export class Hover {
     this.clear();
     this.element = element;
     this.target = null;
-    this.show(element, target);
+    if (!this.show(element, target)) return;
     this.pinned = true;
     this.position = position;
   }
@@ -310,20 +323,23 @@ export class Hover {
   }
 
   /** Shows the popup of `target` at `element`; a reference to what the popup already shows (its name, its IRI) leaves
-   *  it where it is. */
-  private show(element: HTMLElement, target: HoverTarget) {
-    if (!element.isConnected) return;
-    // The popup now belongs to `element`, also when it shows the same target already.
+   *  it where it is. `false` if `element` is gone or hidden (with its tab) by then: nothing opens. */
+  private show(element: HTMLElement, target: HoverTarget): boolean {
+    if (!shown(element)) return false;
+    // The popup now belongs to `element`, also when it shows the same target already, and says what a click on it
+    // does.
     this.element = element;
     this.unwatch?.();
     this.unwatch = whileShown(element, () => this.hide());
-    if (same(this.target, target)) return;
-    this.target = target;
     this.click = element.dataset.click !== undefined;
+    if (same(this.target, target)) return true;
+    this.target = target;
     this.rect = element.getBoundingClientRect();
     this.bounds = element.closest("[data-popup-bounds]")?.getBoundingClientRect() ?? null;
     this.history = [];
+    this.clicks = [];
     this.swapped = null;
+    return true;
   }
 
   /** The pointer left the reference. */
@@ -374,6 +390,7 @@ export class Hover {
     this.rect = null;
     this.bounds = null;
     this.history = [];
+    this.clicks = [];
     this.swapped = null;
     this.inPopup = false;
     this.pinned = false;

@@ -52,7 +52,7 @@ function title(): string | null {
 }
 
 describe("missing declarations", () => {
-  it.fails("a_new_declaration_question_starts_without_remembering", async () => {
+  it("a_new_declaration_question_starts_without_remembering", async () => {
     const calls: unknown[] = [];
     mockIPC((cmd, args) => {
       if (cmd === "add_declarations") {
@@ -75,12 +75,13 @@ describe("missing declarations", () => {
     expect(calls).toEqual([{ token: 8, remember: false }]);
   });
 
-  it.fails("keeps_the_pending_question_when_remembering_fails", async () => {
+  it("keeps_the_pending_question_when_remembering_fails", async () => {
     const calls: unknown[] = [];
     mockIPC((cmd, args) => {
       if (cmd === "add_declarations") {
         calls.push(args);
-        if (calls.length === 1) throw new Error("Cannot write settings");
+        // As the bridge says that the user's settings could not be written: the core keeps the change.
+        if (calls.length === 1) throw { code: "Io", message: "Cannot write settings", rejection: null, field: null, unsaved: null };
         return { revision: 6, changed: [], created: [] };
       }
       return null;
@@ -96,6 +97,41 @@ describe("missing declarations", () => {
     await w.declarations.add(false);
     expect(calls).toEqual([{ token: 7, remember: true }, { token: 7, remember: false }]);
     expect(w.declarations.question).toBeNull();
+  });
+
+  it("a_question_that_is_gone_is_not_asked_again", async () => {
+    mockIPC((cmd) => {
+      if (cmd === "add_declarations") {
+        throw { code: "Invalid", message: "The change waiting for a decision is gone", rejection: null, field: null, unsaved: null };
+      }
+      return null;
+    });
+    const w = opened();
+    w.report(missing(["http://e/p"], 7));
+    flushSync();
+    await w.declarations.add(true);
+    expect(w.declarations.question).toBeNull();
+  });
+
+  it("a_question_that_came_meanwhile_stays_when_remembering_the_old_one_fails", async () => {
+    let fail!: () => void;
+    mockIPC((cmd) => {
+      if (cmd === "add_declarations") {
+        return new Promise((_, reject) => {
+          fail = () => reject({ code: "Io", message: "Cannot write settings", rejection: null, field: null, unsaved: null });
+        });
+      }
+      return null;
+    });
+    const w = opened();
+    w.report(missing(["http://e/p"], 7));
+    flushSync();
+    const adding = w.declarations.add(true);
+    await until(() => fail !== undefined);
+    w.report(missing(["http://e/q"], 8));
+    fail();
+    await adding;
+    expect(w.declarations.question?.token).toBe(8);
   });
 
   it("asks with the IRIs and adds them, remembering the decision", async () => {

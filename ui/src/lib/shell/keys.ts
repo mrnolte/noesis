@@ -1,4 +1,10 @@
-// Which letter a shortcut key means.
+// Which letter a shortcut key means, and whether a key belongs to an input method.
+
+/** Whether `event` is part of an input method's composition (also the Enter that confirms it, which some systems
+ *  report only as key code 229): the composition's, never a command's. */
+export function composing(event: KeyboardEvent): boolean {
+  return event.isComposing || event.keyCode === 229;
+}
 
 /**
  * The letter of a shortcut key, in lower case: the letter the key types if it is a Latin one, whatever its case
@@ -7,7 +13,7 @@
  * while a character is typed: with AltGr (Ctrl+Alt on Windows, e.g. „€“) or in an input method.
  */
 export function shortcutLetter(event: KeyboardEvent): string | null {
-  if (event.isComposing || event.getModifierState?.("AltGraph")) return null;
+  if (composing(event) || event.getModifierState?.("AltGraph")) return null;
   if (/^[a-z]$/i.test(event.key)) return event.key.toLowerCase();
   const place = /^Key([A-Z])$/.exec(event.code);
   return place ? place[1].toLowerCase() : null;

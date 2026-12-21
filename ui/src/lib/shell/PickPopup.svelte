@@ -3,6 +3,7 @@
   import { icons } from "../icons";
   import AnchoredPopup from "../popup/AnchoredPopup.svelte";
   import { overlayScroll } from "../scroll/overlay";
+  import { composing } from "./keys";
   import type { MenuEntry } from "./menu";
 
   /** An entry: an ontology with its color class. `pending` while what it would do is not known yet; `blocked` says
@@ -57,7 +58,10 @@
     onclose();
   }
 
+  /** The keys of the filter: arrows move the marked entry, Enter picks it. A focused button acts on its own (Enter
+   *  clicks it), and a key that ends an input method's composition is the composition's, not the filter's. */
   function onkeydown(event: KeyboardEvent) {
+    if (composing(event)) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       if (usable.length === 0) return;
       active = (active + (event.key === "ArrowDown" ? 1 : -1) + usable.length) % usable.length;
@@ -69,9 +73,8 @@
 </script>
 
 <AnchoredPopup {anchor} label={heading} {heading} width={{ min: 240, max: 520 }} height={320} {onclose}>
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="pick" {onkeydown}>
-    <input class="in" bind:value={filter} placeholder="Filter Ontologies" aria-label="Filter Ontologies" spellcheck="false" />
+  <div class="pick">
+    <input class="in" {onkeydown} bind:value={filter} placeholder="Filter Ontologies" aria-label="Filter Ontologies" spellcheck="false" />
     <div class="list" role="listbox" aria-label="Target Ontology" use:overlayScroll bind:this={list}>
       {#each shown as target (target.id)}
         <button

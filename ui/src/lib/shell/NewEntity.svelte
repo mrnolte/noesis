@@ -56,17 +56,20 @@
 
   const iri = $derived(edited ?? preview?.generated_shown ?? "");
 
-  // Popup references can inspect the proposed entity before it exists.
+  // Popup references can inspect the proposed entity before it exists: only one the core previewed for the fields
+  // as they are now, so that an IRI never goes with a name it was not made from.
   $effect(() => {
-    const full = preview?.iri;
-    if (!full || name.trim() === "") return;
-    const doc = preview?.doc ?? null;
+    const current = checked.current;
+    const asked = request;
+    const full = current?.iri;
+    if (!current || !full || asked.name.trim() === "") return;
+    const doc = current.doc ?? null;
     setPlanned(full, {
       iri: full,
-      kind,
-      name: name.trim(),
+      kind: asked.kind,
+      name: asked.name.trim(),
       doc: doc === null ? null : { id: doc, name: docName(doc) },
-      axioms: preview?.axioms ?? [],
+      axioms: current.axioms,
     });
     return () => setPlanned(full, null);
   });
@@ -138,7 +141,7 @@
         tabindex={generate ? -1 : 0}
         spellcheck="false"
         aria-label="IRI"
-        title={preview?.iri ?? undefined}
+        data-tip={checked.current?.iri || undefined}
         oninput={(e) => (edited = (e.currentTarget as HTMLInputElement).value)}
       />
       <label class="gen"><input type="checkbox" checked={generate} onchange={(e) => setGenerate((e.currentTarget as HTMLInputElement).checked)} /> Generate IRI from Name</label>

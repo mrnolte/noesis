@@ -121,7 +121,7 @@ describe("New Entity", () => {
     await until10(() => iri()?.value === "mfg:Drill");
   });
 
-  it.fails("a_preview_without_namespace_removes_the_previous_iri_tooltip", async () => {
+  it("a_preview_without_namespace_removes_the_previous_iri_tooltip", async () => {
     const { tipOwner } = await import("../popup/tooltip");
     mockIPC((cmd, args) => {
       if (cmd !== "preview_new_entity") return null;
@@ -211,7 +211,7 @@ describe("New Entity", () => {
     expect(w.tabs.some((t) => t.target.type === "entity" && t.target.iri === "http://e/mfg#CuttingTool")).toBe(true);
   });
 
-  it.fails("a_planned_entity_never_pairs_an_old_iri_with_the_next_name", async () => {
+  it("a_planned_entity_never_pairs_an_old_iri_with_the_next_name", async () => {
     const { cachedAnswer } = await import("../popup/answers");
     mountNew({ type: "kind", kind: "Class" });
     const name = document.querySelector<HTMLInputElement>('input[aria-label="Name"]');
@@ -243,7 +243,7 @@ describe("New Entity", () => {
 });
 
 describe("Move Axioms", () => {
-  it.fails("a_move_preview_error_belongs_only_to_its_target", async () => {
+  it("a_move_preview_error_belongs_only_to_its_target", async () => {
     const asked: number[] = [];
     mockIPC((cmd, args) => {
       if (cmd !== "preview_move") return null;

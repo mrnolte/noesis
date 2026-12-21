@@ -255,7 +255,7 @@ describe("dialogs and their requests", () => {
     expect(w.report).not.toHaveBeenCalled();
   });
 
-  it.fails("a_closed_new_file_dialog_ignores_a_late_preview_error", async () => {
+  it("a_closed_new_file_dialog_ignores_a_late_preview_error", async () => {
     const preview = deferred<never>();
     const check = vi.fn(() => preview.promise);
     mockIPC((cmd) => cmd === "preview_new_file" ? check() : null);

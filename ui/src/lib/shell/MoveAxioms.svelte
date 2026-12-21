@@ -30,7 +30,6 @@
   // svelte-ignore state_referenced_locally
   let to = $state<number | null>(first ?? (ws.current !== null && !sources.has(ws.current) ? ws.current : null));
   let addImports = $state(true);
-  let error = $state("");
   const action = new DialogAction();
   let details = $state(false);
 
@@ -43,10 +42,12 @@
   const checked = checkedInput(
     () => request,
     (asked) => (asked === null ? Promise.resolve(null) : call(commands.previewMove(asked.ids, asked.to))),
-    (err) => (error = String(err)),
+    // Shown in the dialog as `failed`, for the target it was asked for only.
+    () => {},
     0,
   );
   const preview = $derived(checked.current);
+  const error = $derived(checked.failed === null ? "" : String(checked.failed));
 
   const blocked = $derived(preview === null || preview.checks.some((c) => c.blocker));
   const count = $derived(preview ? preview.moved.length + preview.removed.length : ids.length);

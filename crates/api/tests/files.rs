@@ -231,19 +231,7 @@ fn merging_a_folder_preserves_external_directories() {
     let external = common::folder();
     external.write("existing.txt", "untouched");
     let link = folder.path.join("pack/sub");
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&external.path, &link).expect("directory link");
-    #[cfg(windows)]
-    assert!(
-        std::process::Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command"])
-            .arg("New-Item -ItemType Junction -Path $env:LINK_PATH -Target $env:LINK_TARGET -ErrorAction Stop | Out-Null")
-            .env("LINK_PATH", &link)
-            .env("LINK_TARGET", &external.path)
-            .status()
-            .expect("create junction")
-            .success()
-    );
+    folder_link(&external.path, &link);
     let pack = outside.path.join("pack");
     let result = core.add_files(&[source(&pack, CopyPolicy::Replace)], "");
     assert_eq!(external.read("existing.txt"), "untouched");
@@ -902,4 +890,75 @@ fn project_entries_supply_the_folder_for_new_files() {
             destination
         );
     }
+}
+
+/// Makes `link` a link to the folder `target`: a junction under Windows.
+#[cfg(any(windows, unix))]
+fn folder_link(target: &Utf8Path, link: &Utf8Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap_or_else(|e| panic!("directory link: {e}"));
+    #[cfg(windows)]
+    assert!(
+        std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command"])
+            .arg("New-Item -ItemType Junction -Path $env:LINK_PATH -Target $env:LINK_TARGET -ErrorAction Stop | Out-Null")
+            .env("LINK_PATH", link)
+            .env("LINK_TARGET", target)
+            .status()
+            .unwrap_or_else(|e| panic!("create junction: {e}"))
+            .success()
+    );
+}
+
+#[cfg(any(windows, unix))]
+#[test]
+fn the_file_search_leaves_out_links_to_folders_the_tree_shows_as_folders() {
+    let (core, folder) = open(&[("a.ttl", A_TTL), ("archiv-notes.ttl", "notes")]);
+    let outside = common::folder();
+    outside.write("inside.ttl", "outside");
+    folder_link(&outside.path, &folder.path.join("archiv.ttl"));
+    let list = core.project_files("").unwrap_or_else(|e| panic!("{e}"));
+    let linked = list
+        .entries
+        .iter()
+        .find(|e| e.name == "archiv.ttl")
+        .unwrap_or_else(|| panic!("{list:?}"));
+    assert_eq!(linked.kind, FileEntryKind::Folder);
+    let found = core
+        .project_files_filter("archiv", 10)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        found
+            .entries
+            .iter()
+            .map(|e| e.path.as_str())
+            .collect::<Vec<_>>(),
+        ["archiv-notes.ttl"]
+    );
+    assert_eq!(found.total, 1);
+    // Nor is the folder behind it searched.
+    let inside = core
+        .project_files_filter("inside", 10)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(inside.total, 0);
+    // The limit counts files only.
+    let limited = core
+        .project_files_filter("ttl", 1)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(limited.total, 2);
+    assert_eq!(limited.entries.len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_file_search_finds_links_to_files() {
+    let (core, folder) = open(&[("a.ttl", A_TTL)]);
+    let outside = common::folder();
+    let file = outside.write("shared.txt", "shared");
+    std::os::unix::fs::symlink(&file, folder.path.join("shared-link.txt")).expect("file link");
+    let found = core
+        .project_files_filter("shared", 10)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(found.total, 1);
+    assert_eq!(found.entries[0].kind, FileEntryKind::Other);
 }
