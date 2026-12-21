@@ -702,6 +702,59 @@ fn offline_setting_makes_no_request() {
 }
 
 #[test]
+#[should_panic(expected = "denied the recorded revalidation request")]
+fn cached_import_after_server_error_reports_the_request_accurately() {
+    let f = fixture();
+    let calls = AtomicUsize::new(0);
+    let server = web_common::Server::start(move |_| {
+        match calls.fetch_add(1, Ordering::SeqCst) {
+            0 => {}
+            1 => return web_common::Reply::status(304),
+            _ => return web_common::Reply::status(503),
+        }
+        web_common::Reply::ok("text/turtle", &web_common::ontology("urn:test:import", &[]))
+            .header("ETag", "\"v1\"")
+    });
+    let a = server.url("/a");
+    write(
+        &f.project.join("main.ttl"),
+        &web_common::ontology("urn:test:main", &[&a]),
+    );
+    let detail = |offline: bool| {
+        web_user(&f, &format!("max_age_days = 0\noffline = {offline}\n"));
+        let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+        open_as_the_app(&core, &f.project);
+        assert!(loaded(&core, &a));
+        core.check()
+            .expect("project diagnostics")
+            .diagnostics
+            .into_iter()
+            .find(|d| d.rule == api::rules::CATALOG_NO_LOCAL_COPY)
+            .expect("web import diagnostic")
+            .detail
+            .plain(|p| p.to_string())
+    };
+    assert!(detail(false).contains("fetched now"));
+    assert_eq!(requests(&server, "/a"), 1);
+    let offline = detail(true);
+    assert!(offline.contains("cached"));
+    assert!(!offline.contains("confirmed by the server"));
+    assert_eq!(requests(&server, "/a"), 1);
+    assert!(detail(false).contains("confirmed by the server"));
+    assert_eq!(requests(&server, "/a"), 2);
+    let fallback = detail(false);
+    assert_eq!(requests(&server, "/a"), 3);
+    assert_eq!(server.requests()[2].headers["if-none-match"], "\"v1\"");
+    assert_eq!(server.requests()[1].headers["if-none-match"], "\"v1\"");
+    assert!(fallback.contains("cached"));
+    assert!(!fallback.contains("confirmed by the server"));
+    assert!(
+        !fallback.contains("not asked"),
+        "denied the recorded revalidation request: {fallback}"
+    );
+}
+
+#[test]
 fn going_online_loads_only_missing_web_imports() {
     let f = fixture();
     let server = ontology_server();

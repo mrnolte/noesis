@@ -158,6 +158,86 @@ fn conditional_request_with_etag() {
     assert_eq!(server.requests()[1].headers["if-none-match"], "\"v1\"");
 }
 
+/// Replace the cache entry after the conditional request left but before its answer arrives.
+fn change_during_request(folder: &Folder, status: u16) -> Server {
+    let cache = Cache::new(folder.path.join("cache"));
+    Server::start(move |request| {
+        if request.headers.get("if-none-match").map(String::as_str) != Some("\"v1\"") {
+            return Reply::ok("text/turtle", TTL).header("ETag", "\"v1\"");
+        }
+        let iri = format!("http://{}{}", request.headers["host"], request.path);
+        cache
+            .store(
+                &resolver::Response {
+                    requested: &iri,
+                    iri: &iri,
+                    bytes: b"<http://e/new> <http://e/p> 1 .",
+                    etag: Some("\"v2\"".to_owned()),
+                    content_type: Some("text/turtle".to_owned()),
+                    ..resolver::Response::default()
+                },
+                std::time::UNIX_EPOCH + Duration::from_secs(10),
+            )
+            .unwrap_or_else(|e| panic!("second writer: {e}"));
+        Reply::status(status)
+    })
+}
+
+#[test]
+#[should_panic(expected = "confirmed a different representation")]
+fn a_late_confirmation_only_applies_to_the_requested_version() {
+    let folder = Folder::new();
+    let server = change_during_request(&folder, 304);
+    let iri = server.url("/o");
+    let web = web(&folder, quick());
+    let (old, _) = web.get(&iri).expect("fetch");
+    let (entry, source) = web.refresh(&iri).expect("refresh");
+    assert_ne!(old.hash, entry.hash);
+    assert_eq!(entry.etag.as_deref(), Some("\"v2\""));
+    assert_eq!(
+        entry.checked,
+        std::time::UNIX_EPOCH + Duration::from_secs(10)
+    );
+    assert_eq!(web.cache().lookup(&iri), Some(entry));
+    assert_ne!(
+        source.how,
+        Obtained::Revalidated,
+        "confirmed a different representation"
+    );
+}
+
+#[test]
+#[should_panic(expected = "fallback returned old metadata for new bytes")]
+fn a_failed_request_uses_the_current_cached_version() {
+    let folder = Folder::new();
+    let server = change_during_request(&folder, 503);
+    let iri = server.url("/o");
+    let web = web(&folder, quick());
+    let old = web
+        .cache()
+        .store(
+            &resolver::Response {
+                requested: &iri,
+                iri: &iri,
+                bytes: TTL.as_bytes(),
+                etag: Some("\"v1\"".to_owned()),
+                content_type: Some("text/turtle".to_owned()),
+                ..resolver::Response::default()
+            },
+            std::time::UNIX_EPOCH,
+        )
+        .expect("expired entry");
+    let (fallback, _) = web.get(&iri).expect("fallback");
+    let current = web.cache().lookup(&iri).expect("new entry");
+    assert_ne!(old.hash, current.hash);
+    assert_eq!(fallback.content, current.content);
+    assert_ne!(
+        fallback.hash, old.hash,
+        "fallback returned old metadata for new bytes"
+    );
+    assert_eq!(fallback, current);
+}
+
 #[test]
 fn unreachable_server_uses_the_cache_without_error() {
     let calls = Arc::new(AtomicUsize::new(0));

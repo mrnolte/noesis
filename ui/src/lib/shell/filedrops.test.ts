@@ -361,6 +361,40 @@ describe("drops one after another", () => {
     expect(ws.notifications.list.some((n) => n.text.includes("disk full"))).toBe(true);
   });
 
+  it.fails("does_not_open_a_dropped_folder_after_the_project_closed", async () => {
+    const core = new Core();
+    core.paths.set("/far/pack", info("/far/pack", "Folder", null));
+    const { ws, drops, projects } = setup(core);
+    let release!: (opened: boolean) => void;
+    const opening = new Promise<boolean>((resolve) => { release = resolve; });
+    let started = false;
+    ws.texts.open = () => {
+      started = true;
+      return opening;
+    };
+    const pending = drops.drop(["/far/file.txt", "/far/pack"], at);
+    await until(() => started);
+    await ws.close();
+    release(true);
+    await pending;
+    expect(projects).toEqual([]);
+  });
+
+  it.fails("keeps_skip_for_a_unix_name_containing_a_backslash", async () => {
+    const core = new Core();
+    core.kept = "CopyIntoProject";
+    const name = "a\\b.ttl";
+    const path = `/far/${name}`;
+    core.taken = [name];
+    core.paths.set(path, info(path, "Ontology", null));
+    const { drops } = setup(core);
+    const pending = drops.drop([path], at);
+    await until(() => drops.conflict?.name === name);
+    drops.answerConflictQuestion("Skip", false);
+    await pending;
+    expect(core.copied[0].sources).toEqual([{ path, policy: "Skip" }]);
+  });
+
   it.fails("keeps_each_copy_decision_for_sources_with_the_same_name", async () => {
     const core = new Core();
     core.kept = "CopyIntoProject";
