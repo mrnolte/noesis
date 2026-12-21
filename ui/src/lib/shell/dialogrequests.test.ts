@@ -255,6 +255,26 @@ describe("dialogs and their requests", () => {
     expect(w.report).not.toHaveBeenCalled();
   });
 
+  it.fails("a_closed_new_file_dialog_ignores_a_late_preview_error", async () => {
+    const preview = deferred<never>();
+    const check = vi.fn(() => preview.promise);
+    mockIPC((cmd) => cmd === "preview_new_file" ? check() : null);
+    const w = workspace();
+    w.report = vi.fn();
+    host(w);
+    const request = w.dialog.replace({ type: "newFile", value: { kind: "Text", folder: "" } });
+    flushSync();
+    await until(() => check.mock.calls.length === 1);
+    w.dialog.close(request);
+    flushSync();
+    expect(document.querySelector(".nf")).toBeNull();
+    const failure = new Error("late file preview");
+    preview.reject(failure);
+    // Let the rejection pass through the bindings and the preview handler.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(w.report).not.toHaveBeenCalledWith(failure);
+  });
+
   it("a_late_close_of_a_replaced_new_file_dialog_leaves_the_new_request_open", async () => {
     mockIPC((cmd) => (cmd === "new_file_formats" ? [{ format: "Turtle", name: "Turtle" }] : null));
     const w = workspace();
