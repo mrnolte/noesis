@@ -700,6 +700,8 @@ impl ProjectState {
 
 #[cfg(test)]
 mod tests {
+    use tasks::TaskEnd;
+
     use super::*;
 
     /// The settings with the user file `text`; the folder lives as long as the settings are read.
@@ -725,6 +727,54 @@ mod tests {
         assert_eq!(web.max_age, Duration::from_secs(2 * 24 * 60 * 60));
         assert_eq!(web.timeout, Duration::from_millis(2500));
         assert!(web.offline);
+    }
+
+    /// How a group ended by [`end_group`] with `result` finishes, after a cancel if `cancelled`.
+    fn group_end(result: &Result<(), ApiError>, cancelled: bool) -> TaskEnd {
+        let manager = tasks::TaskManager::new().unwrap_or_else(|e| panic!("{e}"));
+        let events = manager.subscribe();
+        let group = manager.group("Reload p", TaskKind::Load, true);
+        let id = group.id();
+        if cancelled {
+            assert!(group.cancel());
+        }
+        end_group(group, result);
+        loop {
+            match events.recv_timeout(Duration::from_secs(10)) {
+                Ok(tasks::TaskEvent::Finished { id: ended, end }) if ended == id => return end,
+                Ok(_) => {}
+                Err(err) => panic!("no end of the group: {err}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_group_ends_as_the_result_of_its_work_says() {
+        let failure = || Err(ApiError::Open(resolver::OpenError::NoCacheFolder));
+        let message = failure().map_err(|e: ApiError| e.to_string()).unwrap_err();
+        for cancelled in [false, true] {
+            // A result cancelled late is no result.
+            let done = if cancelled {
+                TaskEnd::Cancelled
+            } else {
+                TaskEnd::Done
+            };
+            assert_eq!(group_end(&Ok(()), cancelled), done);
+            // Stopped work has no result: cancelled when it was cancelled, otherwise it did not succeed.
+            for stopped in [ApiError::Cancelled, ApiError::NoProject] {
+                let end = group_end(&Err(stopped), cancelled);
+                if cancelled {
+                    assert_eq!(end, TaskEnd::Cancelled);
+                } else {
+                    assert!(matches!(end, TaskEnd::Failed(_)), "{end:?}");
+                }
+            }
+            // A failure stays one, also after a cancel, with its text.
+            assert_eq!(
+                group_end(&failure(), cancelled),
+                TaskEnd::Failed(message.clone())
+            );
+        }
     }
 
     #[test]
