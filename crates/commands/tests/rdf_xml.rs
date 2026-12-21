@@ -520,6 +520,55 @@ fn rdf_xml_new_prefix() {
 }
 
 #[test]
+#[should_panic(expected = "InvalidPrefixName")]
+fn undo_restores_an_xml_prefix_starting_with_an_underscore() {
+    let text = OWLAPI.replace(
+        "     xmlns:rdfs=",
+        "     xmlns:_ex=\"http://example.org/x#\"\n     xmlns:rdfs=",
+    );
+    let (mut writer, doc) = open(&text);
+    assert_text_is_model(&writer, doc);
+    ok(apply(
+        &mut writer,
+        vec![Command::RemovePrefix {
+            doc,
+            prefix: "_ex".to_owned(),
+        }],
+    ));
+    assert!(!text_of(&writer, doc).contains("xmlns:_ex="));
+    assert!(writer.undo().unwrap().is_some());
+    assert_eq!(text_of(&writer, doc), text);
+    let snapshot = writer.snapshot();
+    let prefixes = some(snapshot.document(doc), "document").prefixes();
+    assert_eq!(prefixes.get("_ex"), Some("http://example.org/x#"));
+}
+
+#[test]
+#[should_panic(expected = "unused namespace retained")]
+fn removing_an_unused_xml_prefix_leaves_no_replacement() {
+    let namespace = "http://example.org/unused#";
+    let text = OWLAPI.replace(
+        "     xmlns:rdfs=",
+        &format!("     xmlns:ex=\"{namespace}\"\n     xmlns:rdfs="),
+    );
+    let (mut writer, doc) = open(&text);
+    ok(apply(
+        &mut writer,
+        vec![Command::RemovePrefix {
+            doc,
+            prefix: "ex".to_owned(),
+        }],
+    ));
+    assert_text_is_model(&writer, doc);
+    let new = text_of(&writer, doc);
+    assert!(!new.contains("xmlns:ex="));
+    assert!(!new.contains(namespace), "unused namespace retained: {new}");
+    let snapshot = writer.snapshot();
+    let prefixes = some(snapshot.document(doc), "document").prefixes();
+    assert!(prefixes.iter().all(|(_, ns)| ns != namespace));
+}
+
+#[test]
 fn rdf_xml_removed_prefix_in_use_like_owlapi() {
     let text = OWLAPI.replace(
         "<rdfs:label xml:lang=\"en\">a</rdfs:label>",
