@@ -706,13 +706,13 @@ fn offline_setting_makes_no_request() {
 fn cached_import_after_server_error_reports_the_request_accurately() {
     let f = fixture();
     let calls = AtomicUsize::new(0);
-    let server = web_common::Server::start(move |_| {
+    let server = testkit::http::Server::start(move |_| {
         match calls.fetch_add(1, Ordering::SeqCst) {
             0 => {}
-            1 => return web_common::Reply::status(304),
-            _ => return web_common::Reply::status(503),
+            1 => return testkit::http::Reply::status(304),
+            _ => return testkit::http::Reply::status(503),
         }
-        web_common::Reply::ok("text/turtle", &web_common::ontology("urn:test:import", &[]))
+        testkit::http::Reply::ok("text/turtle", &web_common::ontology("urn:test:import", &[]))
             .header("ETag", "\"v1\"")
     });
     let a = server.url("/a");
