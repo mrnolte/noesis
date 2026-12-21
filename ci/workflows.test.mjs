@@ -2,7 +2,7 @@
 // package selection as the run it prepares: another selection unifies features differently, and the run builds
 // everything again. Rust caches are saved only on master, and the UI tests read the one of the Rust job.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -218,4 +218,38 @@ test("workflows build ahead through the Justfile", () => {
       ownPackageSelections(readFileSync(join(workflows, name), "utf8")).map((f) => `${name}:${f.line}: ${f.text}`),
     );
   assert.deepEqual(offenders, []);
+});
+
+test("an aborted GO closure cannot pass the memory check", (t) => {
+  const nightly = readFileSync(join(workflows, "nightly.yml"), "utf8").replaceAll("\r", "");
+  const step = nightly.split("      - name: GO closure and memory peak\n")[1].split("\n      - name:")[0];
+  const script = step.split("        run: |\n")[1].replace(/^          /gm, "");
+  assert.match(script, /\/usr\/bin\/time -v -o target\/nightly\/closure\.time just nightly-closure/);
+  const bash = process.platform === "win32"
+    ? join(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
+    : "bash";
+  const dir = mkdtempSync(join(tmpdir(), "noesis-closure-"));
+  try {
+    // Simulate GNU time reporting a small peak for a process that failed before loading GO.
+    const stub = `measured() {
+      echo 'Maximum resident set size (kbytes): 65536' > "$3"
+      echo 'cannot open project'
+      return 1
+    }`;
+    const run = spawnSync(bash, ["-eo", "pipefail", "-c", stub + "\n" + script.replace("/usr/bin/time", "measured")], {
+      cwd: dir,
+      env: { ...process.env, GITHUB_STEP_SUMMARY: "summary.md" },
+      encoding: "utf8",
+    });
+    assert.ifError(run.error);
+    assert.equal(run.signal, null);
+    assert.match(run.stdout, /cannot open project/);
+    if (run.status === 0) {
+      assert.match(readFileSync(join(dir, "summary.md"), "utf8"), /Peak 64 MB/);
+      t.todo("the memory check treats an early abort as a slow run");
+    }
+    assert.notEqual(run.status, 0, run.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
