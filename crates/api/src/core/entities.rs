@@ -325,12 +325,14 @@ impl Core {
         crate::refactor::preview_new_entity(&state, &self.inner.snapshots.latest(), request)
     }
 
-    /// Makes a new entity in the current ontology as one transaction;
-    /// an [`ApiError::Invalid`] if its preview has a blocker.
+    /// Makes a new entity in the ontology `request` names, else in the current one, as one transaction, just as its
+    /// preview with the key `key` showed it. [`ApiError::PreviewChanged`] if the request means something else now (the
+    /// model or the settings changed), [`ApiError::Invalid`] if the preview has a blocker; nothing changes then.
     pub fn new_entity(
         &self,
         request: &crate::refactor::NewEntityDto,
         expected: RevisionDto,
+        key: &str,
     ) -> Result<crate::refactor::NewEntityApplied, ApiError> {
         self.inner.tasks.user_input();
         let state = self.project()?;
@@ -339,6 +341,7 @@ impl Core {
             &self.inner.snapshots.latest(),
             request,
             expected,
+            key,
         )?;
         Ok(crate::refactor::NewEntityApplied {
             applied: self.apply(tx)?,

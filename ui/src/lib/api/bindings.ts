@@ -345,8 +345,11 @@ doc: DocIdDto | null } | null, ErrorDto>(__TAURI_INVOKE("problem_group_of", { pa
 	copyToCurrent: (ids: AxiomIdDto[], expected: RevisionDto) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("copy_to_current", { ids, expected })),
 	/**  What a new entity would be. */
 	previewNewEntity: (request: NewEntityDto) => typedError<NewEntityPreview, ErrorDto>(__TAURI_INVOKE("preview_new_entity", { request })),
-	/**  Makes a new entity in the current ontology. */
-	newEntity: (request: NewEntityDto, expected: RevisionDto) => typedError<NewEntityApplied, ErrorDto>(__TAURI_INVOKE("new_entity", { request, expected })),
+	/**
+	 *  Makes a new entity in the ontology `request` names, else in the current one, just as its preview with the key `key`
+	 *  showed it; the error `PreviewChanged` if the request means something else now, and nothing changes.
+	 */
+	newEntity: (request: NewEntityDto, expected: RevisionDto, key: string) => typedError<NewEntityApplied, ErrorDto>(__TAURI_INVOKE("new_entity", { request, expected, key })),
 	/**  What moving axioms to another ontology would do. */
 	previewMove: (ids: AxiomIdDto[], to: DocIdDto) => typedError<MovePreview, ErrorDto>(__TAURI_INVOKE("preview_move", { ids, to })),
 	/**  Moves axioms to another ontology, with the suggested imports if `add_imports`. */
@@ -2377,6 +2380,11 @@ export type NewEntityPreview = {
 	axioms: TokenDto[][],
 	/**  What blocks it or should be known. */
 	checks: Check[],
+	/**
+	 *  What the preview shows, as a key: [`Core::new_entity`](crate::Core::new_entity) makes the entity only while
+	 *  the request still means this, whatever changed it (the model, the project's or the user's settings).
+	 */
+	key: string,
 };
 
 /**  A new file that was made. */

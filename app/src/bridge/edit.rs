@@ -123,7 +123,8 @@ pub async fn preview_new_entity(
     .await
 }
 
-/// Makes a new entity in the current ontology.
+/// Makes a new entity in the ontology `request` names, else in the current one, just as its preview with the key `key`
+/// showed it; the error `PreviewChanged` if the request means something else now, and nothing changes.
 #[tauri::command]
 #[specta::specta]
 pub async fn new_entity(
@@ -131,9 +132,10 @@ pub async fn new_entity(
     windows: State<'_, Windows>,
     request: NewEntityDto,
     expected: RevisionDto,
+    key: String,
 ) -> Result<NewEntityApplied, ErrorDto> {
     blocking(&windows, &window, move |core| {
-        core.new_entity(&request, expected)
+        core.new_entity(&request, expected, &key)
     })
     .await
 }

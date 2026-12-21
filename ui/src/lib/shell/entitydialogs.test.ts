@@ -3,7 +3,7 @@
 import { shownAt } from "../fixtures";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync, mount, tick } from "svelte";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MovePreview, NewEntityDto, NewEntityPreview } from "../api/bindings";
 import MoveAxioms from "./MoveAxioms.svelte";
 import NewEntity from "./NewEntity.svelte";
@@ -56,29 +56,40 @@ function input(element: HTMLInputElement | null, value: string) {
   flushSync();
 }
 
+/** The refusal of a change whose preview is out of date, as the bridge sends it. */
+const previewChanged = { diagnostics: [], code: "PreviewChanged", message: "changed", rejection: null, field: null, unsaved: null, path: null, declarations: null, disk: null };
+
 describe("New Entity", () => {
   function mountNew(context: NewEntityContext) {
     const asked: NewEntityDto[] = [];
     const made: NewEntityDto[] = [];
+    /** What the core goes by now; a test changes it as another window or a settings file would. */
+    const now = { revision: 4, namespace: "http://e/mfg#" };
+    /** The keys and revisions `new_entity` was called with, accepted or not. */
+    const sent: { key: string; expected: number }[] = [];
+    const keyOf = (request: NewEntityDto) => `key:${now.namespace}:${request.name}:${request.iri ?? ""}:${request.doc ?? ""}`;
     mockIPC((cmd, args) => {
       if (cmd === "preview_new_entity") {
         const request = (args as { request: NewEntityDto }).request;
         asked.push(request);
         const fragment = request.name.trim().replace(/\s+(\w)/g, (_, c: string) => c.toUpperCase());
-        const generated = `http://e/mfg#${fragment.charAt(0).toUpperCase()}${fragment.slice(1)}`;
+        const generated = `${now.namespace}${fragment.charAt(0).toUpperCase()}${fragment.slice(1)}`;
         const preview: NewEntityPreview = {
-          revision: 4,
+          revision: now.revision,
           doc: request.doc ?? 1,
           generated,
           generated_shown: generated.replace("http://e/mfg#", "mfg:"),
           iri: request.iri?.replace("mfg:", "http://e/mfg#") ?? generated,
           axioms: [[{ type: "Keyword", text: "Declaration" }]],
           checks: request.name.trim() === "" ? [{ code: "NameMissing", blocker: true, message: "Enter a name" }] : [],
+          key: keyOf(request),
         };
         return preview;
       }
       if (cmd === "new_entity") {
-        const request = (args as { request: NewEntityDto }).request;
+        const { request, expected, key } = args as { request: NewEntityDto; expected: number; key: string };
+        sent.push({ key, expected });
+        if (key !== keyOf(request) || expected !== now.revision) throw previewChanged;
         made.push(request);
         return { applied: { revision: 5, label: "New Class", effect: true, created: [] }, iri: request.iri ?? "http://e/mfg#CuttingTool" };
       }
@@ -88,7 +99,7 @@ describe("New Entity", () => {
     let closed = false;
     component = mountTest(NewEntity, { target: document.body, props: { ws: w, context, onclose: () => (closed = true) } });
     flushSync();
-    return { asked, made, closed: () => closed, w };
+    return { asked, made, sent, now, closed: () => closed, w };
   }
 
   it("title_follows_the_context", () => {
@@ -129,7 +140,7 @@ describe("New Entity", () => {
       const iri = doc === 1 ? "http://e/mfg#Drill" : null;
       return {
         revision: 4, doc, generated: iri, generated_shown: iri, iri, axioms: [],
-        checks: iri ? [] : [{ code: "NoNamespace", blocker: true, message: "No namespace" }],
+        checks: iri ? [] : [{ code: "NoNamespace", blocker: true, message: "No namespace" }], key: `key:${doc}`,
       };
     });
     component = mountTest(NewEntity, {
@@ -209,6 +220,49 @@ describe("New Entity", () => {
     await until10(() => closed());
     expect(made[0]).toMatchObject({ kind: "Class", name: "cutting tool", iri: null, parent: null });
     expect(w.tabs.some((t) => t.target.type === "entity" && t.target.iri === "http://e/mfg#CuttingTool")).toBe(true);
+  });
+
+  it("an_out_of_date_preview_is_shown_anew_before_the_entity_is_made", async () => {
+    const { asked, made, sent, now, closed, w } = mountNew({ type: "kind", kind: "Class" });
+    const create = () => [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Create");
+    const iri = () => document.querySelector<HTMLInputElement>('input[aria-label="IRI"]')?.value;
+    const hint = () => document.querySelector(".ne")?.textContent?.includes("Changed since the preview") === true;
+    input(document.querySelector('input[aria-label="Name"]'), "drill");
+    await until10(() => create()?.disabled === false);
+    expect(iri()).toBe("mfg:Drill");
+    now.namespace = "http://other/";
+    now.revision = 5;
+    const reported = vi.spyOn(w, "report");
+    create()?.click();
+    // The entity it would make now is shown, without a change of the fields.
+    await until10(() => iri() === "http://other/Drill" && create()?.disabled === false);
+    expect(hint()).toBe(true);
+    expect(made).toEqual([]);
+    expect(closed()).toBe(false);
+    expect(reported).not.toHaveBeenCalled();
+    expect(asked.map((r) => r.name)).toEqual(["drill", "drill"]);
+    create()?.click();
+    await until10(() => closed());
+    expect(sent).toEqual([
+      { key: "key:http://e/mfg#:drill::", expected: 4 },
+      { key: "key:http://other/:drill::", expected: 5 },
+    ]);
+    expect(made.length).toBe(1);
+  });
+
+  it("the_hint_at_a_renewed_preview_goes_with_the_next_input", async () => {
+    const { now } = mountNew({ type: "kind", kind: "Class" });
+    const create = () => [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Create");
+    const hint = () => document.querySelector(".ne")?.textContent?.includes("Changed since the preview") === true;
+    input(document.querySelector('input[aria-label="Name"]'), "drill");
+    await until10(() => create()?.disabled === false);
+    now.namespace = "http://other/";
+    create()?.click();
+    await until10(hint);
+    input(document.querySelector('input[aria-label="Name"]'), "saw");
+    expect(hint()).toBe(false);
+    await until10(() => create()?.disabled === false);
+    expect(hint()).toBe(false);
   });
 
   it("a_planned_entity_never_pairs_an_old_iri_with_the_next_name", async () => {
@@ -546,7 +600,7 @@ describe("files of the Project tool window", () => {
         return { revision: 4, files: [{ path: "a.ttl", kind: "Ontology", notes }], checks: [], trash: true, undoable: true, key: `k${previews}` };
       }
       if (cmd === "delete_files")
-        throw { diagnostics: [], code: "PreviewChanged", message: "changed", rejection: null, field: null, unsaved: null, path: null, declarations: null, disk: null };
+        throw previewChanged;
       return null;
     });
     const w = workspace();

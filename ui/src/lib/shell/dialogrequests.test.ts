@@ -320,7 +320,7 @@ describe("dialogs and their requests", () => {
   it("an_entity_created_after_the_project_closed_opens_no_tab_in_the_next", async () => {
     const made = deferred<unknown>();
     mockIPC((cmd) => {
-      if (cmd === "preview_new_entity") return { revision: 4, doc: 1, generated: "http://e/A", generated_shown: "e:A", iri: "http://e/A", axioms: [], checks: [] };
+      if (cmd === "preview_new_entity") return { revision: 4, doc: 1, generated: "http://e/A", generated_shown: "e:A", iri: "http://e/A", axioms: [], checks: [], key: "k" };
       if (cmd === "new_entity") return made.promise;
       return null;
     });

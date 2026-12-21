@@ -9,6 +9,8 @@ interface CheckedInput<Answer> {
   readonly current: Answer | null;
   /** Why the check of the input as it is now failed; `null` if it did not (yet). */
   readonly failed: unknown;
+  /** Drops the answer and asks about the same input again: what it is checked against changed. */
+  renew(): void;
 }
 
 /**
@@ -25,8 +27,10 @@ export function checkedInput<Input, Answer>(
   // Raw: the input is kept as it was asked, not as a reactive copy, so that it stays comparable by identity.
   let answer = $state.raw<{ asked: Input; value: Answer } | null>(null);
   let failure = $state.raw<{ asked: Input; err: unknown } | null>(null);
+  let renewals = $state(0);
   $effect(() => {
     const asked = input();
+    void renewals;
     // Ends with the next input and with the component: an answer that comes later is nobody's.
     let open = true;
     const timer = setTimeout(() => {
@@ -54,6 +58,10 @@ export function checkedInput<Input, Answer>(
     },
     get failed() {
       return failure !== null && failure.asked === input() ? failure.err : null;
+    },
+    renew() {
+      answer = null;
+      renewals += 1;
     },
   };
 }
