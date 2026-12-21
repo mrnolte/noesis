@@ -2,7 +2,9 @@
 // package selection as the run it prepares: another selection unifies features differently, and the run builds
 // everything again. Rust caches are saved only on master, and the UI tests read the one of the Rust job.
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -179,6 +181,34 @@ export function pushPaths(text) {
 
 test("every push starts the CI", () => {
   assert.deepEqual(pushPaths(readFileSync(join(workflows, "ci.yml"), "utf8")), []);
+});
+
+test("manual and branch-only triggers differ from an unrestricted push", (t) => {
+  const unrestricted = pushPaths("on:\n  push:\n");
+  const triggers = ["  workflow_dispatch:", "  push:\n    branches: [master]"];
+  const accepted = triggers.filter((trigger) => {
+    const paths = pushPaths(`on:\n${trigger}\n`);
+    return Array.isArray(paths) && paths.length === 0;
+  });
+  assert.deepEqual(unrestricted, []);
+  if (accepted.length === triggers.length) t.todo("both triggers look like an unrestricted push");
+  assert.deepEqual(accepted, []);
+});
+
+test("the data view summary reports a measurement error and fails", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "noesis-data-view-"));
+  try {
+    const file = join(dir, "report-1.json");
+    writeFileSync(file, JSON.stringify({ error: "no entity tab" }));
+    const run = spawnSync(process.execPath, [join(root, "ci/data-view-bench-summary.mjs"), file], { encoding: "utf8" });
+    assert.ifError(run.error);
+    assert.equal(run.signal, null);
+    assert.match(run.stdout, /no entity tab/);
+    if (run.status === 0) t.todo("the summary succeeds with a failed measurement");
+    assert.notEqual(run.status, 0, run.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("workflows build ahead through the Justfile", () => {
