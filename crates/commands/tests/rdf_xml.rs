@@ -1067,3 +1067,47 @@ fn removed_prefix_avoids_a_locally_rebound_alias() {
         }]
     });
 }
+
+fn add_label_to_class(body: &str) -> String {
+    let class = format!(r#"<owl:Class rdf:about="{EX}A">{body}</owl:Class>"#);
+    written(&xml_document("", &class), |doc| {
+        vec![Command::AddComponent {
+            doc,
+            component: label("A", RDFS_LABEL, "new"),
+        }]
+    })
+}
+
+#[test]
+#[should_panic(expected = "lost XML comment")]
+fn first_property_preserves_xml_comment() {
+    let new = add_label_to_class("<!-- review pending -->");
+    assert!(new.contains("<!-- review pending -->"), "lost XML comment");
+}
+
+#[test]
+#[should_panic(expected = "comment count was 2.")]
+fn adding_a_property_does_not_copy_xml_comments() {
+    let new = add_label_to_class(
+        "<rdfs:label>one</rdfs:label>\n<!-- second -->\n<rdfs:label>two</rdfs:label>",
+    );
+    let count = new.matches("<!-- second -->").count();
+    assert_eq!(count, 1, "comment count was {count}.");
+}
+
+#[test]
+#[should_panic(expected = "banner count was 2.")]
+fn two_properties_share_one_new_rubric_banner() {
+    let new = written(OWLAPI, |doc| {
+        ["p", "q"]
+            .map(|name| Command::AddComponent {
+                doc,
+                component: comp(DeclareObjectProperty(
+                    Build::new_arc().object_property(format!("{EX}{name}")),
+                )),
+            })
+            .into()
+    });
+    let count = new.matches("// Object Properties").count();
+    assert_eq!(count, 1, "banner count was {count}.");
+}
