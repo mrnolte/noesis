@@ -266,15 +266,19 @@
       const open = !ws.problemsUi.collapsed.includes(id);
       out.push({ type: "group", key: rowKey.group(id), group, open, total: total(group) });
       if (!open) continue;
+      // Pages of two states can both have a problem that moved over their border: it shows once, the place of the
+      // other waits for its page.
+      const shown = new Set<string>();
       for (let i = 0; i < total(group); i++) {
         const page = group.items ? undefined : pages.get(`${id}:${Math.floor(i / PAGE)}`);
         const answers = page !== undefined && page.query === query ? page : undefined;
         const d = group.items ? group.items[i] : answers?.items[i % PAGE];
         const stale = answers !== undefined && summary !== null && answers.state !== stateOf(summary);
-        if (!d) {
+        if (!d || shown.has(d.id)) {
           out.push({ type: "pending", key: rowKey.pending(id, i), group, index: i });
           continue;
         }
+        shown.add(d.id);
         out.push({ type: "problem", key: rowKey.problem(id, d), d, group, index: i, stale });
         for (const [j, at] of d.locations.slice(1).entries()) out.push({ type: "also", key: rowKey.also(id, d, j), d, at });
       }

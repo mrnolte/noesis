@@ -109,6 +109,38 @@ describe("tool window tree", () => {
     expect(labels(tree).slice(0, 5)).toEqual(["top", "  A", "    B", "    C", "    D"]);
   });
 
+  it("an_open_node_that_was_gone_has_its_children_again", async () => {
+    const kids = { ...KIDS };
+    const tree = new TreeModel(source(kids));
+    await tree.load();
+    await open(tree, "top", "A");
+    kids.top = ["L", "N", "X"];
+    await tree.refresh();
+    expect(labels(tree)).toEqual(["top", "  L", "  N", "  X"]);
+    kids.top = KIDS.top;
+    await tree.refresh();
+    expect(labels(tree).slice(0, 5)).toEqual(["top", "  A", "    B", "    C", "  L"]);
+  });
+
+  it("a_node_opened_during_a_reload_keeps_its_children", async () => {
+    const src = source();
+    const children = src.children;
+    const tree = new TreeModel(src);
+    await tree.load();
+    await open(tree, "top");
+    let release: () => void = () => {};
+    const slow = new Promise<void>((resolve) => (release = resolve));
+    src.children = async (node, offset, limit) => {
+      if (node === "top") await slow;
+      return children(node, offset, limit);
+    };
+    const reload = tree.refresh();
+    await open(tree, "top", "A");
+    release();
+    await reload;
+    expect(labels(tree)).toEqual(["top", "  A", "    B", "    C", "  L", "  N", "  X"]);
+  });
+
   it("filter_shows_flat_matches", async () => {
     const tree = new TreeModel(source());
     await tree.load();
