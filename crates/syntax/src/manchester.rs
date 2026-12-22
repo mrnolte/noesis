@@ -18,7 +18,7 @@ use model::{Comp, Format, LoadOptions, load};
 use std::borrow::Cow;
 
 use crate::SyntaxTree;
-use crate::blocks::{Block, BlockKind, FrameKind};
+use crate::blocks::{Block, BlockKind, FrameKind, error_touches};
 use crate::text::Text;
 
 /// Reads blocks and parts of blocks of one Manchester text.
@@ -170,9 +170,7 @@ fn context_parts(tree: &SyntaxTree, blocks: &[Block]) -> (String, Vec<String>) {
         .filter(|b| b.kind == BlockKind::Prefix)
         .filter(|b| {
             // An error touching the declaration makes it part of a broken region (see `input::broken_regions`).
-            !errors
-                .iter()
-                .any(|e| b.range.start <= e.range.end && e.range.start <= b.range.end)
+            !errors.iter().any(|e| error_touches(&e.range, &b.range))
         })
         .map(|b| text.slice(b.range.clone()))
         .collect();
