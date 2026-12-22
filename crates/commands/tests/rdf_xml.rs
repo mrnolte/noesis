@@ -520,6 +520,55 @@ fn rdf_xml_new_prefix() {
 }
 
 #[test]
+#[should_panic(expected = "InvalidPrefixName")]
+fn undo_restores_an_xml_prefix_starting_with_an_underscore() {
+    let text = OWLAPI.replace(
+        "     xmlns:rdfs=",
+        "     xmlns:_ex=\"http://example.org/x#\"\n     xmlns:rdfs=",
+    );
+    let (mut writer, doc) = open(&text);
+    assert_text_is_model(&writer, doc);
+    ok(apply(
+        &mut writer,
+        vec![Command::RemovePrefix {
+            doc,
+            prefix: "_ex".to_owned(),
+        }],
+    ));
+    assert!(!text_of(&writer, doc).contains("xmlns:_ex="));
+    assert!(writer.undo().unwrap().is_some());
+    assert_eq!(text_of(&writer, doc), text);
+    let snapshot = writer.snapshot();
+    let prefixes = some(snapshot.document(doc), "document").prefixes();
+    assert_eq!(prefixes.get("_ex"), Some("http://example.org/x#"));
+}
+
+#[test]
+#[should_panic(expected = "unused namespace retained")]
+fn removing_an_unused_xml_prefix_leaves_no_replacement() {
+    let namespace = "http://example.org/unused#";
+    let text = OWLAPI.replace(
+        "     xmlns:rdfs=",
+        &format!("     xmlns:ex=\"{namespace}\"\n     xmlns:rdfs="),
+    );
+    let (mut writer, doc) = open(&text);
+    ok(apply(
+        &mut writer,
+        vec![Command::RemovePrefix {
+            doc,
+            prefix: "ex".to_owned(),
+        }],
+    ));
+    assert_text_is_model(&writer, doc);
+    let new = text_of(&writer, doc);
+    assert!(!new.contains("xmlns:ex="));
+    assert!(!new.contains(namespace), "unused namespace retained: {new}");
+    let snapshot = writer.snapshot();
+    let prefixes = some(snapshot.document(doc), "document").prefixes();
+    assert!(prefixes.iter().all(|(_, ns)| ns != namespace));
+}
+
+#[test]
 fn rdf_xml_removed_prefix_in_use_like_owlapi() {
     let text = OWLAPI.replace(
         "<rdfs:label xml:lang=\"en\">a</rdfs:label>",
@@ -1017,4 +1066,48 @@ fn removed_prefix_avoids_a_locally_rebound_alias() {
             prefix: "ex".to_owned(),
         }]
     });
+}
+
+fn add_label_to_class(body: &str) -> String {
+    let class = format!(r#"<owl:Class rdf:about="{EX}A">{body}</owl:Class>"#);
+    written(&xml_document("", &class), |doc| {
+        vec![Command::AddComponent {
+            doc,
+            component: label("A", RDFS_LABEL, "new"),
+        }]
+    })
+}
+
+#[test]
+#[should_panic(expected = "lost XML comment")]
+fn first_property_preserves_xml_comment() {
+    let new = add_label_to_class("<!-- review pending -->");
+    assert!(new.contains("<!-- review pending -->"), "lost XML comment");
+}
+
+#[test]
+#[should_panic(expected = "comment count was 2.")]
+fn adding_a_property_does_not_copy_xml_comments() {
+    let new = add_label_to_class(
+        "<rdfs:label>one</rdfs:label>\n<!-- second -->\n<rdfs:label>two</rdfs:label>",
+    );
+    let count = new.matches("<!-- second -->").count();
+    assert_eq!(count, 1, "comment count was {count}.");
+}
+
+#[test]
+#[should_panic(expected = "banner count was 2.")]
+fn two_properties_share_one_new_rubric_banner() {
+    let new = written(OWLAPI, |doc| {
+        ["p", "q"]
+            .map(|name| Command::AddComponent {
+                doc,
+                component: comp(DeclareObjectProperty(
+                    Build::new_arc().object_property(format!("{EX}{name}")),
+                )),
+            })
+            .into()
+    });
+    let count = new.matches("// Object Properties").count();
+    assert_eq!(count, 1, "banner count was {count}.");
 }
