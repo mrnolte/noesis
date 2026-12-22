@@ -944,3 +944,26 @@ fn a_prefix_declared_over_two_lines_follows_a_change_of_its_second_line() {
         assert_model_follows_text(&writer, doc);
     }
 }
+
+/// Frames that use only the default prefix, beside another prefix that an input changes together with an error in
+/// or right after the declaration of the default prefix: the model follows the text as a fresh reading has it.
+#[test]
+fn an_error_at_a_prefix_declaration_keeps_text_and_model_together() {
+    let text = "Prefix: : <http://a/>\nPrefix: p: <http://b/>\nOntology: <http://o/>\n\n\
+                Class: :A\n\nClass: p:B\n";
+    let inputs = [
+        // The second declaration loses its keyword and follows the first on its line.
+        ("\nPrefix: p:", "p:"),
+        // The first has an error inside, the second another name.
+        (": <http://a/>\nPrefix: p:", ": , <http://a/>\nPrefix: q:"),
+    ];
+    for (from, to) in inputs {
+        let mut writer = Writer::new();
+        let doc = read_document(&mut writer, Format::Manchester, text);
+        type_over(&mut writer, doc, from, to);
+        assert_model_follows_text(&writer, doc);
+        writer.undo().unwrap();
+        assert_eq!(text_of(&writer, doc), text);
+        assert_model_follows_text(&writer, doc);
+    }
+}

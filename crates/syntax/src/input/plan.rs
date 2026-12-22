@@ -416,14 +416,22 @@ fn block_context(
     if words(&old_prefixes) != words(&new_prefixes) {
         prefixes_changed = true;
         // The names whose namespaces changed, from the declarations as read, however many lines each spans.
-        let by_name = |declared: Vec<(String, String)>| {
+        // Not from the whole text: a declaration left out of the reading still stands in its tree.
+        let header = match tree.language() {
+            SyntaxLanguage::Manchester => "\nOntology:\n",
+            _ => "",
+        };
+        let by_name = |lines: &[String]| {
             let mut names: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            let declared = crate::parse(tree.language(), lines.join("\n") + header)
+                .map(|read| read.prefixes())
+                .unwrap_or_default();
             for (name, namespace) in declared {
                 names.entry(name).or_default().push(namespace);
             }
             names
         };
-        let (old, new) = (by_name(source.tree().prefixes()), by_name(tree.prefixes()));
+        let (old, new) = (by_name(&old_prefixes), by_name(&new_prefixes));
         let names: BTreeSet<&String> = old.keys().chain(new.keys()).collect();
         for name in names
             .into_iter()
