@@ -8,7 +8,7 @@ afterEach(() => {
 });
 
 describe("list-side popups", () => {
-  it.fails("a_removed_row_does_not_open_a_delayed_popup", async () => {
+  it("a_removed_row_does_not_open_a_delayed_popup", async () => {
     const previous = uiSettings.current;
     vi.useFakeTimers();
     const dwell = new Dwell();

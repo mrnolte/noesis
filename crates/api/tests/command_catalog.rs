@@ -93,6 +93,20 @@ fn doc(open: &Open, file: &str) -> DocId {
         .unwrap_or_else(|| panic!("{file} not loaded: {:?}", open.info.documents))
 }
 
+/// Makes the entity `request` as the dialog does: with the key of the preview of it now.
+fn create(
+    open: &Open,
+    request: &NewEntityDto,
+    expected: RevisionDto,
+) -> Result<api::refactor::NewEntityApplied, api::ApiError> {
+    let key = open
+        .core
+        .preview_new_entity(request)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .key;
+    open.core.new_entity(request, expected, &key)
+}
+
 fn revision(open: &Open) -> RevisionDto {
     open.core.snapshots().latest().revision().into()
 }
@@ -325,33 +339,36 @@ fn every_catalog_command_via_api_undoes_and_redoes() {
         let at = source.text[..at].encode_utf16().count();
         let result = open
             .core
-            .input_text(InputDto {
-                editor: opened.editor,
-                seq: 1,
-                base: source.version,
-                edits: vec![TextEditDto {
-                    from: at,
-                    to: at,
-                    text: " ;\n    rdfs:label \"C\"".to_owned(),
-                }],
-            })
+            .input_text(
+                InputDto {
+                    editor: opened.editor,
+                    seq: 1,
+                    base: source.version,
+                    edits: vec![TextEditDto {
+                        from: at,
+                        to: at,
+                        text: " ;\n    rdfs:label \"C\"".to_owned(),
+                    }],
+                },
+                "main",
+            )
             .unwrap_or_else(|e| panic!("input: {e}"));
         assert!(result.applied, "{result:?}");
     });
     // AddComponent through „New Entity…“.
     undoable(&open, "New Entity", |open| {
-        open.core
-            .new_entity(
-                &NewEntityDto {
-                    kind: EntityKindDto::Class,
-                    name: "cutting tool".to_owned(),
-                    iri: None,
-                    parent: None,
-                    doc: None,
-                },
-                revision(open),
-            )
-            .unwrap_or_else(|e| panic!("new entity: {e}"));
+        create(
+            open,
+            &NewEntityDto {
+                kind: EntityKindDto::Class,
+                name: "cutting tool".to_owned(),
+                iri: None,
+                parent: None,
+                doc: None,
+            },
+            revision(open),
+        )
+        .unwrap_or_else(|e| panic!("new entity: {e}"));
     });
     // SetCurrentOntology: no undo step.
     let steps = open
@@ -612,10 +629,7 @@ fn edited_iri_wins() {
         Some("http://example.org/o#CuttingTool")
     );
     assert_eq!(p.iri.as_deref(), Some("http://example.org/other/Tool"));
-    let made = open
-        .core
-        .new_entity(&request, revision(&open))
-        .unwrap_or_else(|e| panic!("{e}"));
+    let made = create(&open, &request, revision(&open)).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(made.iri, "http://example.org/other/Tool");
     assert!(
         keys(&open, o)
@@ -658,7 +672,7 @@ fn generated_iri_with_invalid_namespace_is_blocked() {
         parent: None,
         doc: None,
     };
-    assert!(open.core.new_entity(&request, before).is_err());
+    assert!(create(&open, &request, before).is_err());
     assert_eq!(revision(&open), before);
     // The same IRI typed in blocks alike; a valid one passes both steps.
     let typed = preview_typed(&open, "http://bad host/#Tool");
@@ -728,18 +742,18 @@ fn label_in_first_content_language() {
     ]);
     let o = doc(&open, "o.ttl");
     set_current(&open, Some(o));
-    open.core
-        .new_entity(
-            &NewEntityDto {
-                kind: EntityKindDto::Class,
-                name: "cutting tool".to_owned(),
-                iri: None,
-                parent: None,
-                doc: None,
-            },
-            revision(&open),
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
+    create(
+        &open,
+        &NewEntityDto {
+            kind: EntityKindDto::Class,
+            name: "cutting tool".to_owned(),
+            iri: None,
+            parent: None,
+            doc: None,
+        },
+        revision(&open),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
     assert!(
         keys(&open, o)
             .iter()
@@ -754,7 +768,6 @@ fn tokens_text(tokens: &[api::view::TokenDto]) -> String {
 }
 
 #[test]
-#[should_panic(expected = "created an unpreviewed IRI")]
 fn creating_an_entity_respects_the_preview_after_a_namespace_change() {
     let open = open(&[("o.ttl", O_TTL)]);
     set_current(&open, Some(doc(&open, "o.ttl")));
@@ -784,9 +797,128 @@ fn creating_an_entity_respects_the_preview_after_a_namespace_change() {
         .preview_new_entity(&request)
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(fresh.iri.as_deref(), Some("http://other.org/ns#Drill"));
-    if let Ok(made) = open.core.new_entity(&request, shown.revision) {
-        assert_eq!(Some(made.iri), shown.iri, "created an unpreviewed IRI");
-    }
+    let before = revision(&open);
+    let result = open.core.new_entity(&request, shown.revision, &shown.key);
+    assert!(
+        matches!(result, Err(api::ApiError::PreviewChanged)),
+        "created an unpreviewed IRI: {result:?}"
+    );
+    assert_eq!(revision(&open), before, "the model stays");
+    // With the fresh preview it is made as shown.
+    let made = open
+        .core
+        .new_entity(&request, fresh.revision, &fresh.key)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(Some(made.iri), fresh.iri);
+}
+
+#[test]
+fn creating_an_entity_asks_again_once_the_label_rules_change() {
+    let open = open(&[("o.ttl", O_TTL)]);
+    set_current(&open, Some(doc(&open, "o.ttl")));
+    let request = NewEntityDto {
+        kind: EntityKindDto::Class,
+        name: "cutting tool".to_owned(),
+        iri: Some("http://example.org/o#Typed".to_owned()),
+        parent: None,
+        doc: None,
+    };
+    let (shown, fresh) = made_only_as_previewed_after(
+        &open,
+        &request,
+        "new_entities.label_case",
+        api::SettingValueDto::Text("lower".to_owned()),
+    );
+    // A typed IRI stays; the label it adds changes all the same.
+    assert_eq!(fresh, shown);
+}
+
+/// Previews `request`, sets the setting `key` to `value`, and checks that the entity is not made with the key of that
+/// preview but with the one of a fresh preview, and as that one shows it. The IRIs before and after.
+fn made_only_as_previewed_after(
+    open: &Open,
+    request: &NewEntityDto,
+    key: &str,
+    value: api::SettingValueDto,
+) -> (Option<String>, Option<String>) {
+    let preview = || {
+        open.core
+            .preview_new_entity(request)
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    let shown = preview();
+    open.core
+        .set_setting(api::Layer::Project, key, Some(value))
+        .unwrap_or_else(|e| panic!("{key}: {e}"));
+    let before = revision(open);
+    let result = open.core.new_entity(request, shown.revision, &shown.key);
+    assert!(
+        matches!(result, Err(api::ApiError::PreviewChanged)),
+        "{key}: {result:?}"
+    );
+    assert_eq!(revision(open), before, "{key}: the model stays");
+    let fresh = preview();
+    let made = open
+        .core
+        .new_entity(request, fresh.revision, &fresh.key)
+        .unwrap_or_else(|e| panic!("{key}: {e}"));
+    assert_eq!(Some(&made.iri), fresh.iri.as_ref(), "{key}");
+    (shown.iri, fresh.iri)
+}
+
+#[test]
+fn creating_an_entity_asks_again_once_the_separator_changes() {
+    let open = open(&[("o.ttl", O_TTL)]);
+    set_current(&open, Some(doc(&open, "o.ttl")));
+    let request = NewEntityDto {
+        kind: EntityKindDto::Class,
+        name: "cutting tool".to_owned(),
+        iri: None,
+        parent: None,
+        doc: None,
+    };
+    let (shown, fresh) = made_only_as_previewed_after(
+        &open,
+        &request,
+        "new_entities.separator",
+        api::SettingValueDto::Text("underscore".to_owned()),
+    );
+    assert_eq!(shown.as_deref(), Some("http://example.org/o#CuttingTool"));
+    assert_eq!(fresh.as_deref(), Some("http://example.org/o#Cutting_Tool"));
+}
+
+#[test]
+fn creating_an_entity_asks_again_only_once_the_namespace_of_its_own_ontology_changes() {
+    let open = open(&[("o.ttl", O_TTL), ("o2.ttl", O2_TTL)]);
+    set_current(&open, Some(doc(&open, "o.ttl")));
+    let into = |file: &str| NewEntityDto {
+        kind: EntityKindDto::Class,
+        name: "Drill".to_owned(),
+        iri: None,
+        parent: None,
+        doc: Some(doc(&open, file).into()),
+    };
+    let other = open
+        .core
+        .preview_new_entity(&into("o.ttl"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let (shown, fresh) = made_only_as_previewed_after(
+        &open,
+        &into("o2.ttl"),
+        "new_entities.namespaces",
+        api::SettingValueDto::Map(vec![(
+            "http://example.org/o2".to_owned(),
+            "http://other.org/two#".to_owned(),
+        )]),
+    );
+    assert_eq!(shown.as_deref(), Some("http://example.org/o2#Drill"));
+    assert_eq!(fresh.as_deref(), Some("http://other.org/two#Drill"));
+    // The rule of the one ontology leaves the preview of the other as it was.
+    let made = open
+        .core
+        .new_entity(&into("o.ttl"), other.revision, &other.key)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(made.iri, "http://example.org/o#Drill");
 }
 
 #[test]
@@ -796,19 +928,18 @@ fn new_entity_goes_to_current_ontology() {
     set_current(&open, Some(o2));
     let p = preview(&open, EntityKindDto::NamedIndividual, "press 7", None);
     assert_eq!(p.doc, Some(o2.into()));
-    let made = open
-        .core
-        .new_entity(
-            &NewEntityDto {
-                kind: EntityKindDto::NamedIndividual,
-                name: "press 7".to_owned(),
-                iri: None,
-                parent: None,
-                doc: None,
-            },
-            revision(&open),
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
+    let made = create(
+        &open,
+        &NewEntityDto {
+            kind: EntityKindDto::NamedIndividual,
+            name: "press 7".to_owned(),
+            iri: None,
+            parent: None,
+            doc: None,
+        },
+        revision(&open),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(made.iri, "http://example.org/o2#press7");
     assert_eq!(made.applied.created.len(), 2, "declaration and label");
     assert!(made.applied.created.iter().all(|id| id.doc == o2.into()));
@@ -821,7 +952,8 @@ fn no_current_ontology_blocks() {
     let p = preview(&open, EntityKindDto::Class, "x", None);
     assert_eq!(p.doc, None);
     assert!(!blockers(&p).is_empty());
-    let result = open.core.new_entity(
+    let result = create(
+        &open,
         &NewEntityDto {
             kind: EntityKindDto::Class,
             name: "x".to_owned(),
@@ -871,19 +1003,18 @@ fn new_entity_is_one_undo_step() {
     let o = doc(&open, "o.ttl");
     set_current(&open, Some(o));
     let before = open.core.undo_state().unwrap_or_else(|e| panic!("{e}"));
-    let made = open
-        .core
-        .new_entity(
-            &NewEntityDto {
-                kind: EntityKindDto::Class,
-                name: "drill".to_owned(),
-                iri: None,
-                parent: Some(format!("{O}B")),
-                doc: None,
-            },
-            revision(&open),
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
+    let made = create(
+        &open,
+        &NewEntityDto {
+            kind: EntityKindDto::Class,
+            name: "drill".to_owned(),
+            iri: None,
+            parent: Some(format!("{O}B")),
+            doc: None,
+        },
+        revision(&open),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
         made.applied.created.len(),
         3,
@@ -1320,9 +1451,7 @@ fn new_entity_into_a_chosen_ontology() {
     assert_eq!(p.doc, Some(o2.into()));
     // The namespace of the chosen ontology.
     assert_eq!(p.iri.as_deref(), Some("http://example.org/o2#Drill"));
-    open.core
-        .new_entity(&request, revision(&open))
-        .unwrap_or_else(|e| panic!("{e}"));
+    create(&open, &request, revision(&open)).unwrap_or_else(|e| panic!("{e}"));
     assert!(keys(&open, o2).iter().any(|k| k.contains("o2#Drill")));
     assert!(!keys(&open, o).iter().any(|k| k.contains("Drill")));
 }

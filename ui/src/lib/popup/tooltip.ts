@@ -4,7 +4,7 @@
 // shows it after a short delay. A line break in the text starts a new line.
 
 import { uiSettings } from "../settings.svelte";
-import { whileShown } from "../shell/shown";
+import { shown, whileShown } from "../shell/shown";
 
 /** Moving on to another element within this time after a tooltip hid shows the next one at once, in ms. */
 const SWITCH_MS = 300;
@@ -55,21 +55,30 @@ export function installTooltips(doc: Document = document) {
   /** Stops watching the owner of the tooltip shown: it hides with its owner. */
   let unwatch: (() => void) | null = null;
   // A title set anew while the pointer is on its element (e.g. „Copied“, „Expand“ → „Collapse“ after a click) moves
-  // at once, so the WebView never shows its own; the tooltip shown takes the new text.
+  // at once, so the WebView never shows its own; the tooltip shown takes the new text, and goes when its owner has
+  // none any more. A text that can go away is given as `data-tip` itself: a renderer that once set `title` does not
+  // know it moved and cannot take it back.
   const retitled =
     typeof MutationObserver === "function"
       ? new MutationObserver((records) => {
           for (const record of records) {
             if (record.target instanceof Element && record.target.hasAttribute("title")) tipOwner(record.target);
           }
-          if (owner && !tip.hidden) tip.textContent = owner.getAttribute("data-tip") ?? "";
+          if (!owner || tip.hidden) return;
+          const text = owner.getAttribute("data-tip");
+          if (text) tip.textContent = text;
+          else hide();
         })
       : null;
-  retitled?.observe(doc.documentElement, { attributes: true, attributeFilter: ["title"], subtree: true });
+  retitled?.observe(doc.documentElement, { attributes: true, attributeFilter: ["title", "data-tip"], subtree: true });
 
   function show() {
     timer = 0;
-    if (!owner || !owner.isConnected) return;
+    // Gone or hidden while the tooltip waited (its tab or section hidden): it does not show.
+    if (!owner || !shown(owner)) {
+      hide();
+      return;
+    }
     // Taken away meanwhile: a link that shows a context popup instead.
     const text = owner.getAttribute("data-tip");
     if (!text) return;

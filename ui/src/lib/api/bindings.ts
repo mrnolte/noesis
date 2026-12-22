@@ -345,8 +345,11 @@ doc: DocIdDto | null } | null, ErrorDto>(__TAURI_INVOKE("problem_group_of", { pa
 	copyToCurrent: (ids: AxiomIdDto[], expected: RevisionDto) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("copy_to_current", { ids, expected })),
 	/**  What a new entity would be. */
 	previewNewEntity: (request: NewEntityDto) => typedError<NewEntityPreview, ErrorDto>(__TAURI_INVOKE("preview_new_entity", { request })),
-	/**  Makes a new entity in the current ontology. */
-	newEntity: (request: NewEntityDto, expected: RevisionDto) => typedError<NewEntityApplied, ErrorDto>(__TAURI_INVOKE("new_entity", { request, expected })),
+	/**
+	 *  Makes a new entity in the ontology `request` names, else in the current one, just as its preview with the key `key`
+	 *  showed it; the error `PreviewChanged` if the request means something else now, and nothing changes.
+	 */
+	newEntity: (request: NewEntityDto, expected: RevisionDto, key: string) => typedError<NewEntityApplied, ErrorDto>(__TAURI_INVOKE("new_entity", { request, expected, key })),
 	/**  What moving axioms to another ontology would do. */
 	previewMove: (ids: AxiomIdDto[], to: DocIdDto) => typedError<MovePreview, ErrorDto>(__TAURI_INVOKE("preview_move", { ids, to })),
 	/**  Moves axioms to another ontology, with the suggested imports if `add_imports`. */
@@ -366,7 +369,7 @@ doc: DocIdDto | null } | null, ErrorDto>(__TAURI_INVOKE("problem_group_of", { pa
 	/**  What a new file would be. */
 	previewNewFile: (request: NewFileDto) => typedError<NewFilePreview, ErrorDto>(__TAURI_INVOKE("preview_new_file", { request })),
 	/**  Makes a file, folder, ontology or catalog as one undo step. */
-	newFile: (request: NewFileDto) => typedError<NewFileApplied, ErrorDto>(__TAURI_INVOKE("new_file", { request })),
+	newFile: (request: NewFileDto, key: string) => typedError<NewFileApplied, ErrorDto>(__TAURI_INVOKE("new_file", { request, key })),
 	/**  What deleting files would mean. */
 	previewDeleteFiles: (paths: string[]) => typedError<DeleteFilesPreview, ErrorDto>(__TAURI_INVOKE("preview_delete_files", { paths })),
 	/**  Deletes files and folders as one undo step; returns its label. */
@@ -389,7 +392,7 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 	closeSource: (editor: EditorId) => typedError<null, ErrorDto>(__TAURI_INVOKE("close_source", { editor })),
 	/**  Highlighting, folding and broken regions of a part of a source text. */
 	sourceDecorations: (doc: DocIdDto, from: number, to: number) => typedError<SourceDecorations, ErrorDto>(__TAURI_INVOKE("source_decorations", { doc, from, to })),
-	/**  Input in the source view. */
+	/**  Input in the source view of this window; an editor of another window takes none from it. */
 	inputText: (input: InputDto) => typedError<InputResult, ErrorDto>(__TAURI_INVOKE("input_text", { input })),
 	/**  The source of an entity tab, read-only. */
 	viewEntitySource: (iri: string) => typedError<EntitySourceView, ErrorDto>(__TAURI_INVOKE("view_entity_source", { iri })),
@@ -527,8 +530,8 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 	readFile: (path: string) => typedError<FileText, ErrorDto>(__TAURI_INVOKE("read_file", { path })),
 	/**  Writes the text tab's text to its file, only if the file is in the version `expected`. */
 	writeFile: (path: string, text: string, expected: FileVersionDto) => typedError<string, ErrorDto>(__TAURI_INVOKE("write_file", { path, text, expected })),
-	/**  The names of `sources` that `folder` of the project has already. */
-	addConflicts: (sources: string[], folder: string) => typedError<string[], ErrorDto>(__TAURI_INVOKE("add_conflicts", { sources, folder })),
+	/**  The sources whose names `folder` of the project has already, each by its index, with what is there. */
+	addConflicts: (sources: string[], folder: string) => typedError<AddConflict[], ErrorDto>(__TAURI_INVOKE("add_conflicts", { sources, folder })),
 	/**  Copies files and folders into `folder` of the project, as a task. */
 	addFiles: (sources: AddSource[], folder: string) => typedError<AddedFile[], ErrorDto>(__TAURI_INVOKE("add_files", { sources, folder })),
 	/**  Tells the app the files of the text tabs of `window` with unsaved changes, which closing it asks about. */
@@ -573,12 +576,28 @@ export type ActiveTargetEvent = {
 	target: ToolTarget | null,
 };
 
+/**  A source whose name is taken in the target folder: what the question before copying is about. */
+export type AddConflict = {
+	/**  The source it is about, as an index into the sources asked about. */
+	source: number,
+	/**  The name taken. */
+	name: string,
+	/**  What is there now: the version of a file, `None` for a folder (or anything else that is no file). */
+	version: FileVersionDto | null,
+};
+
 /**  A file or folder to copy into the project and what to do on a conflict. */
 export type AddSource = {
 	/**  The absolute path of the file or folder. */
 	path: string,
 	/**  What to do if its name is taken in the target folder. */
 	policy: CopyPolicy,
+	/**
+	 *  With [`CopyPolicy::Replace`] of a file: the version of the file there the user agreed to replace, as
+	 *  [`AddConflict::version`] gave it. A file there in another version stays and the source is
+	 *  [skipped](SkipReason::TargetChanged). Without it, the version found when the copy is planned.
+	 */
+	confirmed: FileVersionDto | null,
 };
 
 /**  A file or folder copied into the project. */
@@ -1459,8 +1478,11 @@ export type ExternallyChanged = {
 	revision: RevisionDto,
 	/**  The documents whose files changed, each with its version on disk now. */
 	changed: DiskChange[],
-	/**  The documents whose files are back as last read or written: nothing left to decide. */
-	resolved: DocIdDto[],
+	/**
+	 *  The versions nothing is left to decide about: written over, merged or taken, or the file is back as last read
+	 *  or written. A later version of the same file is not meant.
+	 */
+	resolved: DiskChange[],
 };
 
 /**  An editable field of a row. */
@@ -2361,6 +2383,11 @@ export type NewEntityPreview = {
 	axioms: TokenDto[][],
 	/**  What blocks it or should be known. */
 	checks: Check[],
+	/**
+	 *  What the preview shows, as a key: [`Core::new_entity`](crate::Core::new_entity) makes the entity only while
+	 *  the request still means this, whatever changed it (the model, the project's or the user's settings).
+	 */
+	key: string,
 };
 
 /**  A new file that was made. */
@@ -2421,6 +2448,8 @@ export type NewFilePreview = {
 	suggested_iri: string | null,
 	/**  What blocks it. */
 	checks: Check[],
+	/**  Names this preview: the file is only made with the key of what the request still means. */
+	key: string,
 };
 
 /**  A node of the tree of editor groups: a group, or a split of two nodes. */
@@ -3290,7 +3319,11 @@ export type SkipReason =
 /**  It could not be read. */
 "Unreadable" | 
 /**  Its target appeared while copying; it was not overwritten. */
-"TargetExists";
+"TargetExists" | 
+/**  The file it was to replace is no longer the one the user agreed to replace; it stays. */
+"TargetChanged" | 
+/**  Its target lies behind a link in the project folder, which may lead out of it; nothing was written there. */
+"LinkedTarget";
 
 /**  An entry of a copied folder that was not copied. */
 export type SkippedEntry = {

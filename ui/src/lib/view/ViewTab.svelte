@@ -516,7 +516,7 @@
           onclickcapture={(e) => onpress(e, it)}
           data-owner={owner(it) ?? undefined}
           data-key={it.key}
-          title={grip(it) === "why" && it.type === "entry" && it.group.id !== "imports.direct" ? (orderFor(it)?.reason ?? undefined) : undefined}
+          data-tip={grip(it) === "why" && it.type === "entry" && it.group.id !== "imports.direct" ? (orderFor(it)?.reason || undefined) : undefined}
           style={"group" in it ? columnStyle(it.group) : undefined}
           data-focus={reachable(it) ? it.key : undefined}
           tabindex={reachable(it) ? -1 : undefined}

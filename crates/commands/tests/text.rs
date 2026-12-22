@@ -1389,6 +1389,44 @@ fn a_declaration_in_an_import_is_enough() {
 }
 
 #[test]
+#[should_panic(expected = "MissingDeclarations")]
+fn a_new_imported_declaration_counts_in_the_same_transaction() {
+    let mut writer = Writer::new();
+    let doc = input::read_document(&mut writer, Format::Turtle, TURTLE);
+    let imported = writer.add_document(
+        "q.ofn".into(),
+        Default::default(),
+        parse(&format!("Ontology(<{EX}q>)")),
+    );
+    writer.set_import_closure(Arc::new(move |_, d| {
+        if d == doc {
+            vec![doc, imported]
+        } else {
+            vec![d]
+        }
+    }));
+    let change = tx(
+        &writer,
+        vec![
+            Command::AddComponent {
+                doc: imported,
+                component: declare_q(),
+            },
+            Command::AddComponent {
+                doc,
+                component: undeclared_restriction("C", "A"),
+            },
+        ],
+    );
+    let applied = writer.apply(change).unwrap();
+    assert_eq!(applied.created.len(), 2);
+    assert!(!text_of(&writer, doc).contains(":q a owl:ObjectProperty"));
+    assert!(ok(writer.undo()).is_some());
+    assert_eq!(text_of(&writer, doc), TURTLE);
+    assert!(ok(writer.redo()).is_some());
+}
+
+#[test]
 fn removing_a_declaration_still_in_use_is_rejected() {
     for (format, text) in [
         (Format::Turtle, TURTLE),

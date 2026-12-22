@@ -78,7 +78,7 @@ pub async fn source_next_problem(
     .await
 }
 
-/// Input in the source view.
+/// Input in the source view of this window; an editor of another window takes none from it.
 #[tauri::command]
 #[specta::specta]
 pub async fn input_text(
@@ -86,7 +86,11 @@ pub async fn input_text(
     windows: State<'_, Windows>,
     input: InputDto,
 ) -> Result<InputResult, ErrorDto> {
-    blocking(&windows, &window, move |core| core.input_text(input)).await
+    let owner = window.label().to_owned();
+    blocking(&windows, &window, move |core| {
+        core.input_text(input, &owner)
+    })
+    .await
 }
 
 /// The source of an entity tab, read-only.

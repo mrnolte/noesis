@@ -234,3 +234,20 @@ pub fn catalog() -> String {
          <uri name=\"{ONTOLOGY_B}\" uri=\"b.ttl\"/>\n</catalog>\n"
     )
 }
+
+#[test]
+#[should_panic(expected = "reported view size")]
+fn annotated_superclasses_add_rows_to_the_reported_total() {
+    let sizes = Sizes::default();
+    let plain = Sizes {
+        annotated: 0,
+        ..sizes
+    };
+    let (a, b) = files(sizes);
+    let (plain_a, plain_b) = files(plain);
+    assert_eq!(b, plain_b);
+    let named = |text: &str| text.matches(":Big rdfs:subClassOf :C").count();
+    let added = named(&a) - named(&plain_a);
+    assert_eq!(added, sizes.annotated);
+    assert_eq!(sizes.rows(), plain.rows() + added, "reported view size");
+}

@@ -41,6 +41,8 @@ export class ProjectSession {
   /** The names the core gave the documents, before two with the same name are told apart. */
   readonly rawNames = new Map<number, string>();
   undoState: UndoStateDto | null = $state(null);
+  /** The undo states asked for: a step on files moves without a new revision, so only the latest answer counts. */
+  readonly undoLoads = new Requests();
   /** The value types of the documents, for the fields of the views. */
   readonly valueTypes = new ValueTypesCache();
   /** The documents whose undo steps the last change on disk took; the status bar shows it. */

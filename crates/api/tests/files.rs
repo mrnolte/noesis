@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use api::dto::{ErrorDto, TaskEventDto, TaskIdDto};
-use api::files::{AddSource, CopyPolicy, FileEntryKind, TEXT_LIMIT};
+use api::files::{AddSource, CopyPolicy, FileEntryKind, SkipReason, TEXT_LIMIT};
 use api::{ApiError, Core, Event, FileVersionDto, OpenOptions};
 use camino::{Utf8Path, Utf8PathBuf};
 
@@ -62,7 +62,17 @@ fn source(path: &Utf8Path, policy: CopyPolicy) -> AddSource {
     AddSource {
         path: path.to_string(),
         policy,
+        confirmed: None,
     }
+}
+
+/// The names `add_conflicts` finds taken, in order.
+fn taken(core: &Core, sources: &[String], folder: &str) -> Vec<String> {
+    core.add_conflicts(sources, folder)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_iter()
+        .map(|c| c.name)
+        .collect()
 }
 
 #[test]
@@ -147,9 +157,7 @@ fn add_files_keep_both_replace_skip() {
     let n = outside.write("n.txt", "new");
     let m = outside.write("m.txt", "theirs");
     let a = outside.write("a.ttl", A_TTL);
-    let names = core
-        .add_conflicts(&[n.to_string(), m.to_string(), a.to_string()], "")
-        .unwrap_or_else(|e| panic!("{e}"));
+    let names = taken(&core, &[n.to_string(), m.to_string(), a.to_string()], "");
     assert_eq!(names, ["n.txt", "m.txt", "a.ttl"]);
     let added = core
         .add_files(
@@ -181,9 +189,13 @@ fn same_name_replacement_respects_the_skipped_source() {
         let first = outside.write("one/same.txt", "first");
         let second = outside.write("two/same.txt", "second");
         let paths = [first.to_string(), second.to_string()];
+        let conflicts = core.add_conflicts(&paths, "").expect("conflicts");
         assert_eq!(
-            core.add_conflicts(&paths, "").expect("conflicts"),
-            ["same.txt", "same.txt"]
+            conflicts
+                .iter()
+                .map(|c| (c.source, c.name.as_str()))
+                .collect::<Vec<_>>(),
+            [(0, "same.txt"), (1, "same.txt")]
         );
         let policy = if skip_first {
             CopyPolicy::Skip
@@ -212,7 +224,6 @@ fn same_name_replacement_respects_the_skipped_source() {
 
 #[cfg(any(windows, unix))]
 #[test]
-#[should_panic(expected = "merge wrote through a destination directory link")]
 fn merging_a_folder_preserves_external_directories() {
     let (core, folder) = open(&[("a.ttl", A_TTL), ("pack/local.txt", "local")]);
     let outside = common::folder();
@@ -220,19 +231,7 @@ fn merging_a_folder_preserves_external_directories() {
     let external = common::folder();
     external.write("existing.txt", "untouched");
     let link = folder.path.join("pack/sub");
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&external.path, &link).expect("directory link");
-    #[cfg(windows)]
-    assert!(
-        std::process::Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command"])
-            .arg("New-Item -ItemType Junction -Path $env:LINK_PATH -Target $env:LINK_TARGET -ErrorAction Stop | Out-Null")
-            .env("LINK_PATH", &link)
-            .env("LINK_TARGET", &external.path)
-            .status()
-            .expect("create junction")
-            .success()
-    );
+    folder_link(&external.path, &link);
     let pack = outside.path.join("pack");
     let result = core.add_files(&[source(&pack, CopyPolicy::Replace)], "");
     assert_eq!(external.read("existing.txt"), "untouched");
@@ -246,9 +245,149 @@ fn merging_a_folder_preserves_external_directories() {
         assert_eq!(external.read("new.txt"), "incoming");
         panic!("merge wrote through a destination directory link: {result:?}");
     }
-    if let Ok(added) = result {
-        assert!(!added[0].skipped.is_empty());
-    }
+    let added = result.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        added[0]
+            .skipped
+            .iter()
+            .map(|s| s.reason)
+            .collect::<Vec<_>>(),
+        [SkipReason::LinkedTarget]
+    );
+    // The link stays a link.
+    assert!(
+        fs::symlink_metadata(&link)
+            .expect("link")
+            .file_type()
+            .is_symlink()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn replacing_a_linked_file_leaves_the_file_behind_the_link() {
+    let (core, folder) = open(&[("a.ttl", A_TTL)]);
+    let outside = common::folder();
+    let incoming = outside.write("notes.txt", "incoming");
+    let external = common::folder();
+    let behind = external.write("notes.txt", "untouched");
+    std::os::unix::fs::symlink(&behind, folder.path.join("notes.txt")).expect("file link");
+    let added = core
+        .add_files(&[source(&incoming, CopyPolicy::Replace)], "")
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(external.read("notes.txt"), "untouched");
+    assert_eq!(added[0].path, None);
+    assert_eq!(added[0].skipped[0].reason, SkipReason::LinkedTarget);
+    assert!(
+        fs::symlink_metadata(folder.path.join("notes.txt"))
+            .expect("link")
+            .file_type()
+            .is_symlink()
+    );
+}
+
+#[test]
+fn merging_into_a_regular_subfolder_replaces_its_files() {
+    let (core, folder) = open(&[("a.ttl", A_TTL), ("pack/sub/new.txt", "old")]);
+    let outside = common::folder();
+    outside.write("pack/sub/new.txt", "incoming");
+    let added = core
+        .add_files(
+            &[source(&outside.path.join("pack"), CopyPolicy::Replace)],
+            "",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(added[0].skipped.is_empty(), "{added:?}");
+    assert_eq!(folder.read("pack/sub/new.txt"), "incoming");
+}
+
+#[test]
+fn replacing_a_file_changed_after_the_question_keeps_it() {
+    let (core, folder) = open(&[("a.ttl", A_TTL), ("same.txt", "old")]);
+    let outside = common::folder();
+    let incoming = outside.write("same.txt", "incoming");
+    let asked = core
+        .add_conflicts(&[incoming.to_string()], "")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let confirmed = asked[0].version.clone();
+    assert!(confirmed.is_some());
+    folder.write("same.txt", "edited elsewhere");
+    let replace = AddSource {
+        confirmed: confirmed.clone(),
+        ..source(&incoming, CopyPolicy::Replace)
+    };
+    let added = core
+        .add_files(&[replace], "")
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(folder.read("same.txt"), "edited elsewhere");
+    assert_eq!(added[0].path, None);
+    assert_eq!(added[0].skipped[0].reason, SkipReason::TargetChanged);
+    // Asked again, the version now is replaced.
+    let asked = core
+        .add_conflicts(&[incoming.to_string()], "")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let replace = AddSource {
+        confirmed: asked[0].version.clone(),
+        ..source(&incoming, CopyPolicy::Replace)
+    };
+    core.add_files(&[replace], "")
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(folder.read("same.txt"), "incoming");
+}
+
+#[test]
+fn a_new_copy_never_touches_a_file_put_at_its_name_meanwhile() {
+    let (core, folder) = open(&[("a.ttl", A_TTL)]);
+    let outside = common::folder();
+    let incoming = outside.write("new.txt", "incoming");
+    let hold = tasks::pause::hold("copy.written");
+    let result = thread::scope(|scope| {
+        let copying =
+            scope.spawn(|| core.add_files(&[source(&incoming, CopyPolicy::KeepBoth)], ""));
+        assert!(hold.reached(GUARD), "the copy never wrote");
+        // Nothing shows under the name yet; another program puts its file there.
+        assert!(!folder.path.join("new.txt").exists());
+        folder.write("new.txt", "theirs");
+        hold.release();
+        copying
+            .join()
+            .unwrap_or_else(|_| panic!("copying panicked"))
+    });
+    assert_eq!(folder.read("new.txt"), "theirs");
+    let added = result.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(added[0].path, None);
+    assert_eq!(added[0].skipped[0].reason, SkipReason::TargetExists);
+    // Only the own temporary file went.
+    let names: Vec<String> = fs::read_dir(&folder.path)
+        .expect("folder")
+        .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with(".noesis-"))
+        .collect();
+    assert!(names.is_empty(), "{names:?}");
+}
+
+#[test]
+fn a_new_copy_has_the_content_and_permissions_of_its_source() {
+    let (core, folder) = open(&[("a.ttl", A_TTL)]);
+    let outside = common::folder();
+    let incoming = outside.write("new.txt", "incoming");
+    let mut permissions = fs::metadata(&incoming).expect("source").permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&incoming, permissions).expect("read-only");
+    core.add_files(&[source(&incoming, CopyPolicy::KeepBoth)], "")
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(folder.read("new.txt"), "incoming");
+    let copied = folder.path.join("new.txt");
+    assert!(
+        fs::metadata(&copied)
+            .expect("copy")
+            .permissions()
+            .readonly()
+    );
+    let mut writable = fs::metadata(&copied).expect("copy").permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    writable.set_readonly(false);
+    fs::set_permissions(&copied, writable).expect("writable again");
 }
 
 #[test]
@@ -298,7 +437,6 @@ fn copying_task(events: &Receiver<Event>) -> TaskIdDto {
 }
 
 #[test]
-#[should_panic(expected = "copy overwrote a newer target")]
 fn replacing_files_preserves_a_target_changed_during_copy() {
     let (core, folder) = open(&[("a.ttl", A_TTL), ("second.txt", "old")]);
     let outside = common::folder();
@@ -327,6 +465,11 @@ fn replacing_files_preserves_a_target_changed_during_copy() {
     let actual = folder.read("second.txt");
     assert_ne!(actual, "two", "copy overwrote a newer target: {result:?}");
     assert_eq!(actual, "edited elsewhere");
+    // The first copy is reported as done, the second as left out.
+    let added = result.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(added[0].path.as_deref(), Some("first.txt"));
+    assert_eq!(added[1].path, None);
+    assert_eq!(added[1].skipped[0].reason, SkipReason::TargetChanged);
 }
 
 #[test]
@@ -747,4 +890,75 @@ fn project_entries_supply_the_folder_for_new_files() {
             destination
         );
     }
+}
+
+/// Makes `link` a link to the folder `target`: a junction under Windows.
+#[cfg(any(windows, unix))]
+fn folder_link(target: &Utf8Path, link: &Utf8Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap_or_else(|e| panic!("directory link: {e}"));
+    #[cfg(windows)]
+    assert!(
+        std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command"])
+            .arg("New-Item -ItemType Junction -Path $env:LINK_PATH -Target $env:LINK_TARGET -ErrorAction Stop | Out-Null")
+            .env("LINK_PATH", link)
+            .env("LINK_TARGET", target)
+            .status()
+            .unwrap_or_else(|e| panic!("create junction: {e}"))
+            .success()
+    );
+}
+
+#[cfg(any(windows, unix))]
+#[test]
+fn the_file_search_leaves_out_links_to_folders_the_tree_shows_as_folders() {
+    let (core, folder) = open(&[("a.ttl", A_TTL), ("archiv-notes.ttl", "notes")]);
+    let outside = common::folder();
+    outside.write("inside.ttl", "outside");
+    folder_link(&outside.path, &folder.path.join("archiv.ttl"));
+    let list = core.project_files("").unwrap_or_else(|e| panic!("{e}"));
+    let linked = list
+        .entries
+        .iter()
+        .find(|e| e.name == "archiv.ttl")
+        .unwrap_or_else(|| panic!("{list:?}"));
+    assert_eq!(linked.kind, FileEntryKind::Folder);
+    let found = core
+        .project_files_filter("archiv", 10)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        found
+            .entries
+            .iter()
+            .map(|e| e.path.as_str())
+            .collect::<Vec<_>>(),
+        ["archiv-notes.ttl"]
+    );
+    assert_eq!(found.total, 1);
+    // Nor is the folder behind it searched.
+    let inside = core
+        .project_files_filter("inside", 10)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(inside.total, 0);
+    // The limit counts files only.
+    let limited = core
+        .project_files_filter("ttl", 1)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(limited.total, 2);
+    assert_eq!(limited.entries.len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_file_search_finds_links_to_files() {
+    let (core, folder) = open(&[("a.ttl", A_TTL)]);
+    let outside = common::folder();
+    let file = outside.write("shared.txt", "shared");
+    std::os::unix::fs::symlink(&file, folder.path.join("shared-link.txt")).expect("file link");
+    let found = core
+        .project_files_filter("shared", 10)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(found.total, 1);
+    assert_eq!(found.entries[0].kind, FileEntryKind::Other);
 }

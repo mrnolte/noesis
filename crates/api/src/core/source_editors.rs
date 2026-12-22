@@ -118,20 +118,24 @@ impl SourceEditors {
         }
     }
 
-    /// The document of `editor`, if it is open, and the text it was handed at `version`, if it still has it.
+    /// The document of `editor`, if it is open in the window `owner`, and the text it was handed at `version`, if it
+    /// still has it.
     pub(crate) fn get(
         &self,
         editor: EditorId,
+        owner: &str,
         version: Revision,
     ) -> Option<(DocId, Option<Arc<SourceText>>)> {
-        self.editors.get(&editor).map(|open| {
-            let base = open
-                .bases
-                .iter()
-                .find(|(known, _)| *known == version)
-                .map(|(_, source)| Arc::clone(source));
-            (open.doc, base)
-        })
+        let open = self
+            .editors
+            .get(&editor)
+            .filter(|open| open.owner == owner)?;
+        let base = open
+            .bases
+            .iter()
+            .find(|(known, _)| *known == version)
+            .map(|(_, source)| Arc::clone(source));
+        Some((open.doc, base))
     }
 
     /// Ends `editor` of the window `owner`; another window's editor stays.
@@ -206,14 +210,14 @@ mod tests {
         }
         assert!(
             editors
-                .get(id, revision(1))
+                .get(id, "main", revision(1))
                 .is_some_and(|(_, base)| base.is_none()),
             "the oldest went"
         );
         for i in 2..=texts.len() as u64 {
             assert!(
                 editors
-                    .get(id, revision(i))
+                    .get(id, "main", revision(i))
                     .is_some_and(|(_, base)| base.is_some()),
                 "{i}"
             );
@@ -221,7 +225,7 @@ mod tests {
         editors.forget([doc(1)], []);
         assert!(
             editors
-                .get(id, revision(3))
+                .get(id, "main", revision(3))
                 .is_some_and(|(_, base)| base.is_none()),
             "reloaded: no base"
         );
@@ -241,13 +245,13 @@ mod tests {
             .unwrap_or_else(|| panic!("open"));
         editors.close(main, "editor-main-1");
         assert!(
-            editors.get(main, revision(1)).is_some(),
+            editors.get(main, "main", revision(1)).is_some(),
             "another window cannot close it"
         );
         editors.close_owner("editor-main-1");
-        assert!(editors.get(other, revision(1)).is_none());
+        assert!(editors.get(other, "editor-main-1", revision(1)).is_none());
         assert!(
-            editors.get(main, revision(1)).is_some(),
+            editors.get(main, "main", revision(1)).is_some(),
             "other windows' editors stay"
         );
         assert_eq!(
@@ -257,7 +261,7 @@ mod tests {
         );
         editors.forget([], [doc(2)]);
         assert!(
-            editors.get(gone, revision(1)).is_none(),
+            editors.get(gone, "main", revision(1)).is_none(),
             "its document went"
         );
         assert_ne!(

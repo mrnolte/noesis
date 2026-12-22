@@ -29,11 +29,19 @@ export async function treeRow(browser: Browser, title: string, text: string, lab
   return byText(browser, `[role="tree"][aria-label="${title}"] [role="treeitem"]`, label);
 }
 
-/** Opens the entity `label` (found with the filter `text`) from the tool window `title` in a tab. */
+/** Opens the entity `label` (found with the filter `text`) from the tool window `title` in a tab, and waits until its
+ *  view shows: another one that was open before does not count. */
 export async function openEntity(browser: Browser, title: string, text: string, label = text) {
   const row = await treeRow(browser, title, text, label);
   await row.doubleClick();
-  await browser.$('[role="tree"][aria-label^="' + label.split(" ")[0] + '"], .editor').waitForExist({ timeout: 10_000 });
+  const view = `.editor [role="tree"][aria-label=${JSON.stringify(label)}]`;
+  const shows = async () => {
+    for (const element of await browser.$$(view).getElements()) {
+      if (await element.isDisplayed().catch(() => false)) return true;
+    }
+    return false;
+  };
+  await until(browser, shows, `the view of ${label} shows`, 10_000);
 }
 
 /** A button in the head of the tool window `title` (they show when the pointer is over the window), e.g. „New…“. */

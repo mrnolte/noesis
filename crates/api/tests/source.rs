@@ -7,7 +7,10 @@ use std::fs;
 use api::SaveRequest;
 use api::dto::{CommandDto, RevisionDto, TransactionDto};
 use api::source::{EditorId, InputDto, InputResult, OpenedSource, SourceView, TextEditDto};
-use api::{Core, DocId, Event, Layer, OpenOptions, ProjectInfo, SettingValueDto, options};
+use api::{
+    ApiError, Core, DocId, Event, Layer, OpenOptions, ProjectInfo, ReloadOptions, SettingValueDto,
+    options,
+};
 use camino::Utf8PathBuf;
 use common::{Folder, folder};
 
@@ -85,6 +88,7 @@ impl Project {
             .unwrap_or_else(|e| panic!("{e}"))
     }
 
+    /// Input into `editor` of the window `main`.
     fn input(
         &self,
         editor: EditorId,
@@ -93,19 +97,22 @@ impl Project {
         edits: &[(usize, usize, &str)],
     ) -> InputResult {
         self.core
-            .input_text(InputDto {
-                editor,
-                seq,
-                base,
-                edits: edits
-                    .iter()
-                    .map(|&(from, to, text)| TextEditDto {
-                        from,
-                        to,
-                        text: text.to_owned(),
-                    })
-                    .collect(),
-            })
+            .input_text(
+                InputDto {
+                    editor,
+                    seq,
+                    base,
+                    edits: edits
+                        .iter()
+                        .map(|&(from, to, text)| TextEditDto {
+                            from,
+                            to,
+                            text: text.to_owned(),
+                        })
+                        .collect(),
+                },
+                "main",
+            )
             .unwrap_or_else(|e| panic!("{e}"))
     }
 
@@ -146,21 +153,22 @@ const CRLF: &str = "@prefix ex: <urn:x:> .\r\n@prefix owl: <http://www.w3.org/20
     <urn:x:o> a owl:Ontology .\r\n# 😀 ü\r\nex:AB a owl:Class .\r\n";
 
 #[test]
-#[should_panic(expected = "undo skipped the file step")]
 fn undo_after_cancelled_typing_reaches_the_file_step() {
     let project = Project::of(&[("main.ttl", CRLF)]);
     let doc = project.doc("main.ttl");
     project.set_prefix(doc, "extra");
     let core = &project.core;
-    core.new_file(&api::fileops::NewFileDto {
+    let request = api::fileops::NewFileDto {
         kind: api::fileops::NewFileKind::Text,
         folder: String::new(),
         name: "notes.md".to_owned(),
         format: None,
         ontology_iri: None,
         set_current: false,
-    })
-    .unwrap_or_else(|e| panic!("{e}"));
+    };
+    core.preview_new_file(&request)
+        .and_then(|preview| core.new_file(&request, &preview.key))
+        .unwrap_or_else(|e| panic!("{e}"));
     let path = project.dir.path.join("notes.md");
     assert!(path.is_file());
     let opened = project.editor(doc);
@@ -174,11 +182,20 @@ fn undo_after_cancelled_typing_reaches_the_file_step() {
         core.undo_state().unwrap_or_else(|e| panic!("{e}")).undo_len,
         3
     );
-    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    let undone = core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(undone.label, "New File notes.md");
     assert!(!path.exists(), "undo skipped the file step");
     assert_eq!(project.source(doc).text, opened.view.text);
     core.redo().unwrap_or_else(|e| panic!("{e}"));
     assert!(path.is_file());
+    // The step on files and then the prefix, in order.
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(!path.exists());
+    assert!(project.source(doc).text.contains("extra"));
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(!project.source(doc).text.contains("extra"));
+    let state = core.undo_state().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((state.undo_len, state.redo_len), (0, 2));
 }
 
 #[test]
@@ -322,6 +339,36 @@ fn decorations_count_crlf_as_one_unit() {
 const MAIN: &str = "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n\n<urn:x:o> a owl:Ontology .\n\n<urn:x:A> a owl:Class .\n";
 
 #[test]
+fn a_change_of_the_rights_alone_keeps_the_bases_of_the_editors() {
+    let project = Project::of(&[("main.ttl", MAIN)]);
+    let main = project.doc("main.ttl");
+    let opened = project.editor(main);
+    project.set_prefix(main, "ex");
+    let path = project.dir.path.join("main.ttl");
+    let before = fs::metadata(&path)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .permissions();
+    let mut protected = before.clone();
+    protected.set_readonly(true);
+    for permissions in [protected, before] {
+        fs::set_permissions(&path, permissions).unwrap_or_else(|e| panic!("{e}"));
+        project
+            .core
+            .reload(std::slice::from_ref(&path), &ReloadOptions::default())
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    // The text is the same: input on the one the editor has still moves onto the core's.
+    let at = editor_at(&opened.view.text, "<urn:x:A>");
+    let typed = project.input(
+        opened.editor,
+        1,
+        opened.view.version,
+        &[(at, at, "<urn:x:B> a owl:Class .\n")],
+    );
+    assert!(typed.applied && typed.resync.is_none(), "{typed:?}");
+}
+
+#[test]
 fn reading_a_view_keeps_the_base_of_other_editors() {
     let project = Project::of(&[("main.ttl", MAIN)]);
     let main = project.doc("main.ttl");
@@ -443,25 +490,27 @@ fn closed_editors_take_no_input() {
         .open_source(main, "detached", None)
         .unwrap_or_else(|e| panic!("{e}"));
     project.core.close_source(b.editor, "main");
-    assert!(
-        project
-            .input(b.editor, 1, b.view.version, &[(0, 0, "")])
-            .applied,
-        "another window cannot close it"
-    );
+    let input = |editor, base, text: &str| InputDto {
+        editor,
+        seq: 1,
+        base,
+        edits: vec![TextEditDto {
+            from: 0,
+            to: 0,
+            text: text.to_owned(),
+        }],
+    };
+    let taken = project
+        .core
+        .input_text(input(b.editor, b.view.version, ""), "detached")
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(taken.applied, "another window cannot close it");
     project.core.close_source(a.editor, "main");
     project.core.close_sources_of("detached");
-    for (editor, version) in [(a.editor, a.view.version), (b.editor, b.view.version)] {
-        let input = project.core.input_text(InputDto {
-            editor,
-            seq: 1,
-            base: version,
-            edits: vec![TextEditDto {
-                from: 0,
-                to: 0,
-                text: "# x\n".to_owned(),
-            }],
-        });
+    for (opened, owner) in [(&a, "main"), (&b, "detached")] {
+        let input = project
+            .core
+            .input_text(input(opened.editor, opened.view.version, "# x\n"), owner);
         assert!(input.is_err(), "{input:?}");
     }
     // A late answer to the closed window opens no editor.
@@ -472,6 +521,101 @@ fn closed_editors_take_no_input() {
         .open_source(main, "main", Some(b.editor))
         .unwrap_or_else(|e| panic!("{e}"));
     assert_ne!(again.editor, b.editor);
+}
+
+#[test]
+fn another_window_cannot_type_into_an_editor() {
+    let project = Project::of(&[("main.ttl", MAIN)]);
+    let main = project.doc("main.ttl");
+    let a = project.editor(main);
+    let b = project
+        .core
+        .open_source(main, "detached", None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let input = |seq, base, text: &str| InputDto {
+        editor: a.editor,
+        seq,
+        base,
+        edits: vec![TextEditDto {
+            from: 0,
+            to: 0,
+            text: text.to_owned(),
+        }],
+    };
+    // A second base, so that the refusal is seen to leave both.
+    let first = project
+        .core
+        .input_text(input(1, a.view.version, "# one\n"), "main")
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(first.applied, "{first:?}");
+    let before = (
+        project.core.snapshots().latest().revision(),
+        project.source(main),
+        project.core.undo_state().unwrap_or_else(|e| panic!("{e}")),
+    );
+    let events = project.core.subscribe();
+    for base in [
+        a.view.version,
+        first.version,
+        RevisionDto::from(model::Revision::from_raw(9999)),
+    ] {
+        let refused = project
+            .core
+            .input_text(input(2, base, "# foreign\n"), "detached");
+        assert!(
+            matches!(refused, Err(ApiError::SourceReadOnly(_))),
+            "taken from another window: {refused:?}"
+        );
+    }
+    assert_eq!(
+        (
+            project.core.snapshots().latest().revision(),
+            project.source(main),
+            project.core.undo_state().unwrap_or_else(|e| panic!("{e}")),
+        ),
+        before
+    );
+    let changed = events
+        .try_iter()
+        .any(|event| matches!(event, Event::ModelChanged(_)));
+    assert!(!changed, "a refused input changes nothing");
+    // The editor goes on from both of its bases, the other window in its own editor.
+    let second = project
+        .core
+        .input_text(input(2, first.version, "# two\n"), "main")
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(second.applied && second.resync.is_none(), "{second:?}");
+    // Away from what was typed since that base.
+    let at = |place: usize, mut input: InputDto| {
+        input.edits[0].from = place;
+        input.edits[0].to = place;
+        input
+    };
+    let own = project
+        .core
+        .input_text(
+            InputDto {
+                editor: b.editor,
+                ..at(
+                    MAIN.find("<urn:x:o>")
+                        .unwrap_or_else(|| panic!("no header")),
+                    input(1, b.view.version, "# own\n"),
+                )
+            },
+            "detached",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(own.applied, "{own:?}");
+    let older = project
+        .core
+        .input_text(
+            at(MAIN.len(), input(3, a.view.version, "# three\n")),
+            "main",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(older.applied, "{older:?}");
+    let text = project.source(main).text;
+    assert!(!text.contains("foreign"), "{text}");
 }
 
 #[test]

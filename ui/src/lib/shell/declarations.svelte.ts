@@ -2,7 +2,7 @@
 // until the user decides.
 
 import { commands, type ErrorDto } from "../api/bindings";
-import { call } from "../api/core";
+import { call, CoreError } from "../api/core";
 
 /** A change waiting for declarations: the IRIs to declare and the token the core keeps the change under. */
 type DeclarationsQuestion = { iris: string[]; token: number };
@@ -23,7 +23,9 @@ export class MissingDeclarations {
     return true;
   }
 
-  /** „Add Declarations“: the change applies with them; `remember` adds them without asking from now on. */
+  /** „Add Declarations“: the change applies with them; `remember` adds them without asking from now on. If the
+   *  decision cannot be kept (the settings cannot be written), the core keeps the change waiting, and so does the
+   *  question, unless another one came meanwhile: it can be added without remembering, or cancelled. */
   async add(remember: boolean) {
     const question = this.question;
     this.question = null;
@@ -31,6 +33,7 @@ export class MissingDeclarations {
     try {
       await call(commands.addDeclarations(question.token, remember));
     } catch (err) {
+      if (remember && this.question === null && err instanceof CoreError && err.error.code === "Io") this.question = question;
       this.report(err);
     }
   }

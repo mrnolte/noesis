@@ -97,7 +97,11 @@ impl Core {
 
     /// The names of `sources` that `folder` of the project (relative with `/`) has already, for the question
     /// before [`add_files`](Core::add_files).
-    pub fn add_conflicts(&self, sources: &[String], folder: &str) -> Result<Vec<String>, ApiError> {
+    pub fn add_conflicts(
+        &self,
+        sources: &[String],
+        folder: &str,
+    ) -> Result<Vec<files::AddConflict>, ApiError> {
         let state = self.project()?;
         files::conflicts(&state.root, sources, folder)
     }
@@ -185,9 +189,16 @@ impl Core {
         done
     }
 
-    /// Reloads `paths` after a step on files and tells the file tree.
-    pub(super) fn after_files(&self, paths: &[Utf8PathBuf]) -> Result<(), ApiError> {
-        let state = self.project()?;
+    /// Reloads `paths` after a step on files of the project opening `session` and tells the file tree; nothing once
+    /// another project is open, whose files the step did not touch.
+    pub(super) fn after_files(
+        &self,
+        session: &Arc<Session>,
+        paths: &[Utf8PathBuf],
+    ) -> Result<(), ApiError> {
+        let Ok(state) = self.project_of(session) else {
+            return Ok(());
+        };
         // The suppressions change what is shown, not what is loaded.
         let suppressions = state.settings_file(settings::SUPPRESSIONS);
         if paths.iter().all(|p| suppressions.as_ref() == Some(p)) {
@@ -225,23 +236,31 @@ impl Core {
         reloaded
     }
 
-    /// Carries out `step` forwards, reloads and records it on the undo stack.
-    pub(super) fn run_file_step(
+    /// Carries out `step` forwards, reloads and records it on the undo stack. If the project closes meanwhile, the
+    /// files stay changed, the step goes into no history and the error says so.
+    pub(super) fn run_file_step(&self, step: crate::fileops::FileStep) -> Result<String, ApiError> {
+        self.run_promised_file_step(step, None)
+    }
+
+    /// [`run_file_step`](Core::run_file_step) for a step whose preview said it can (`Some(true)`) or cannot be undone:
+    /// [`ApiError::PreviewChanged`] once undo was turned on or off since, before anything happens.
+    fn run_promised_file_step(
         &self,
         mut step: crate::fileops::FileStep,
+        undoable: Option<bool>,
     ) -> Result<String, ApiError> {
         let session = Arc::clone(&self.project()?.session);
-        let _one = session
-            .history
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _one = session.history_turn();
+        // With undo off, the step is dropped once recorded: what it takes is kept only to put it back on failure.
+        let keep = self.undo_on()?;
+        if undoable.is_some_and(|promised| promised != keep) {
+            return Err(ApiError::PreviewChanged);
+        }
         let trash = self.trash();
         let turn = self
             .inner
             .turns
             .take(step.changes.iter().map(|c| c.path.as_path()));
-        // With undo off, the step is dropped once recorded: nothing it takes is kept.
-        let keep = self.request(|reply| Request::UndoState { reply })?.0.depth > 0;
         let paths = step.apply(false, trash.as_deref(), keep)?;
         drop(turn);
         let label = step.label.clone();
@@ -253,17 +272,22 @@ impl Core {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(token, step);
         let recorded = self.request(|reply| Request::RecordExternal {
+            session: Arc::clone(&session),
             label: label.clone(),
             token,
             undoable: keep,
             reply,
         });
-        if recorded.is_err() {
+        if !matches!(recorded, Ok(true)) {
             session.forget_file_steps(&[token]);
         }
         // The step is done on disk: the project follows it either way.
-        let reloaded = self.after_files(&paths);
-        recorded?;
+        let reloaded = self.after_files(&session, &paths);
+        if !recorded? {
+            return Err(ApiError::TaskFailed(format!(
+                "{label} was done, but its project closed meanwhile: it cannot be undone"
+            )));
+        }
         reloaded?;
         Ok(label)
     }
@@ -282,15 +306,17 @@ impl Core {
     }
 
     /// Makes the file `request` as one undo step and loads a new ontology; with `set_current` it becomes
-    /// the current ontology.
+    /// the current ontology. [`ApiError::PreviewChanged`], and nothing happens, if it no longer means the preview with
+    /// `key` ([`preview_new_file`](Core::preview_new_file)).
     pub fn new_file(
         &self,
         request: &crate::fileops::NewFileDto,
+        key: &str,
     ) -> Result<crate::fileops::NewFileApplied, ApiError> {
         self.inner.tasks.user_input();
         let state = self.project()?;
         let (step, rel) =
-            crate::fileops::plan_new_file(&state, &self.inner.snapshots.latest(), request)?;
+            crate::fileops::plan_new_file(&state, &self.inner.snapshots.latest(), request, key)?;
         let path = step.changes.first().map(|c| c.path.clone());
         drop(state);
         let label = self.run_file_step(step)?;
@@ -326,7 +352,7 @@ impl Core {
             &self.inner.snapshots.latest(),
             paths,
             self.trash().is_some(),
-            self.request(|reply| Request::UndoState { reply })?.0.depth > 0,
+            self.undo_on()?,
         ))
     }
 
@@ -350,15 +376,22 @@ impl Core {
     pub fn delete_files(&self, paths: &[String], key: &str) -> Result<String, ApiError> {
         self.inner.tasks.user_input();
         let state = self.project()?;
+        let undoable = self.undo_on()?;
         let step = crate::fileops::plan_delete_files(
             &state,
             &self.inner.snapshots.latest(),
             paths,
             self.trash().is_some(),
+            undoable,
             key,
         )?;
         drop(state);
-        self.run_file_step(step)
+        self.run_promised_file_step(step, Some(undoable))
+    }
+
+    /// Whether undo is on: what a step on files keeps to undo it with, and what a preview promises.
+    fn undo_on(&self) -> Result<bool, ApiError> {
+        Ok(self.request(|reply| Request::UndoState { reply })?.0.depth > 0)
     }
 
     /// Copies the ontology of the web document `doc` into the project's `imports` folder and maps its IRI to the copy
@@ -482,36 +515,54 @@ impl Task for Copying {
         let failed = |path: &Utf8Path, err: &dyn std::fmt::Display| {
             TaskError::Failed(format!("{path}: {err}"))
         };
+        let mut added = plan.added;
+        let skip = |added: &mut Vec<AddedFile>,
+                    file: &crate::files::CopyFile,
+                    reason: crate::files::SkipReason| {
+            if file.whole {
+                added[file.source].path = None;
+            }
+            added[file.source].skipped.push(crate::files::SkippedEntry {
+                path: file.from.to_string(),
+                reason,
+                detail: Some(file.to.to_string()),
+            });
+        };
+        // A folder behind a link in the project is not made: what it holds would land where the link leads.
         for folder in &plan.folders {
             ctx.checkpoint()?;
-            std::fs::create_dir_all(folder).map_err(|err| failed(folder, &err))?;
+            if !crate::files::behind_link(&plan.root, folder) {
+                std::fs::create_dir_all(folder).map_err(|err| failed(folder, &err))?;
+            }
         }
         let total = plan.bytes.max(1) as f32;
         let mut done = 0u64;
-        let mut added = plan.added;
         for (i, file) in plan.files.iter().enumerate() {
             ctx.checkpoint()?;
             ctx.step(file.from.file_name().unwrap_or_default());
-            let size = if file.replace {
-                // Through a temporary file and a rename, as saving does: the watcher sees one change.
+            let size = if crate::files::behind_link(&plan.root, &file.to) {
+                skip(&mut added, file, crate::files::SkipReason::LinkedTarget);
+                0
+            } else if let Some(version) = &file.replace {
+                // Through a temporary file and a rename, as saving does: the watcher sees one change. Only over
+                // the version planned; one changed since stays.
                 let bytes = std::fs::read(&file.from).map_err(|err| failed(&file.from, &err))?;
                 let _turn = self.turns.take([file.to.as_path()]);
-                commands::save::write_bytes(&file.to, &bytes, &commands::save::Replaces::Anything)
-                    .map_err(|err| failed(&file.to, &err))?;
-                bytes.len() as u64
+                let replaces = commands::save::Replaces::OneOf(vec![*version]);
+                match commands::save::write_bytes(&file.to, &bytes, &replaces) {
+                    Ok(_) => bytes.len() as u64,
+                    Err(err) if err.disk().is_some() => {
+                        skip(&mut added, file, crate::files::SkipReason::TargetChanged);
+                        0
+                    }
+                    Err(err) => return Err(failed(&file.to, &err)),
+                }
             } else {
                 match crate::files::copy_new(&file.from, &file.to) {
                     Ok(size) => size,
                     // Someone made the file meanwhile: theirs stays.
                     Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-                        if file.whole {
-                            added[file.source].path = None;
-                        }
-                        added[file.source].skipped.push(crate::files::SkippedEntry {
-                            path: file.from.to_string(),
-                            reason: crate::files::SkipReason::TargetExists,
-                            detail: Some(file.to.to_string()),
-                        });
+                        skip(&mut added, file, crate::files::SkipReason::TargetExists);
                         0
                     }
                     Err(err) => return Err(failed(&file.to, &err)),

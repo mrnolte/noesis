@@ -30,7 +30,7 @@ describe("pill popup", () => {
     return picked;
   }
 
-  it.fails("enter_on_the_focused_ontology_never_picks_another", async () => {
+  it("enter_on_the_focused_ontology_never_picks_another", async () => {
     const picked = picker();
     await tick();
     const second = document.querySelector<HTMLButtonElement>('.pick [data-id="2"]')!;
@@ -43,12 +43,26 @@ describe("pill popup", () => {
     expect(picked).toEqual([2]);
   });
 
-  it.fails("confirming_composition_in_the_filter_does_not_pick_an_ontology", async () => {
+  it("confirming_composition_in_the_filter_does_not_pick_an_ontology", async () => {
     const picked = picker();
     await tick();
     const filter = document.querySelector<HTMLInputElement>('.pick input')!;
     filter.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }));
     expect(picked).toEqual([]);
+  });
+
+  it("enter_in_the_filter_picks_the_entry_the_arrows_marked", async () => {
+    const picked = picker();
+    await tick();
+    const filter = document.querySelector<HTMLInputElement>(".pick input")!;
+    // The test DOM does not scroll.
+    for (const option of document.querySelectorAll<HTMLElement>(".mopt")) option.scrollIntoView = () => {};
+    filter.focus();
+    filter.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    flushSync();
+    expect(document.querySelector(".mopt.on")?.getAttribute("data-id")).toBe("2");
+    filter.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    expect(picked).toEqual([2]);
   });
 
   it("move_popup_filters_and_marks_imports", async () => {

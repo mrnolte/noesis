@@ -20,7 +20,7 @@ use crate::apply::{self, Move, Progress};
 use crate::history::History;
 use crate::input::{InputHint, PlannedInput};
 use crate::merge;
-use crate::save::SaveJob;
+use crate::save::{SaveJob, SaveRecord};
 use crate::undo::{Entry, Restore, Side, TextStep, UndoStack};
 use crate::{
     Accept, Applied, ChangeSet, Coalesce, Command, ConflictCause, ExternalApplied, ExternalChange,
@@ -43,8 +43,6 @@ pub struct Writer {
     /// Each document as last read or written: a document without source text is clean when its content equals
     /// this version again. Also the base of the three-way merge.
     saved: BTreeMap<DocId, merge::Base>,
-    /// The generation of the next base in `saved`.
-    next_base: u64,
     /// The fingerprint of each source text as last read or written: a document with a source text is clean when its
     /// text has this fingerprint again.
     saved_texts: BTreeMap<DocId, Fingerprint>,
@@ -74,7 +72,6 @@ impl Writer {
             undo: UndoStack::default(),
             sources,
             saved: BTreeMap::new(),
-            next_base: 0,
             saved_texts: BTreeMap::new(),
             pending: BTreeSet::new(),
             imports: Arc::new(|_, doc| vec![doc]),
@@ -408,17 +405,11 @@ impl Writer {
         })
     }
 
-    /// Makes `version` the base of `doc`: a new one, even if its content is the base's.
+    /// Makes `version` the base of `doc` from the latest revision on, which the caller made for it: a new base, even
+    /// if its content is the one before's.
     fn set_saved(&mut self, doc: DocId, version: Arc<Document>) {
-        let generation = self.next_base;
-        self.next_base += 1;
-        self.saved.insert(
-            doc,
-            merge::Base {
-                version,
-                generation,
-            },
-        );
+        let since = self.ws.revision();
+        self.saved.insert(doc, merge::Base { version, since });
     }
 
     /// Forgets what the writer keeps beside the model for the removed document `doc`.
@@ -560,13 +551,24 @@ impl Writer {
 
     /// Records that `job` was written and the file now is in the state `file`: the document
     /// takes the new file state and is clean, unless it changed since the job's revision (input while saving).
-    /// Creates a revision but no undo step; the undo stack stays. Returns `false` if the document is no
-    /// longer in the workspace.
-    pub fn mark_saved(&mut self, job: &SaveJob, file: FileState) -> bool {
+    /// Creates a revision but no undo step; the undo stack stays.
+    ///
+    /// Only a job that started from the document's base counts: if the file was read again or merged since
+    /// ([`SaveRecord::Superseded`]), what was read is newer than what the job wrote, and everything stays. A
+    /// document that moved meanwhile, with the bytes it was last read or written as, is still the one the job wrote.
+    pub fn mark_saved(&mut self, job: &SaveJob, file: FileState) -> SaveRecord {
         let doc = job.doc;
         let Some(current) = self.ws.snapshot().document(doc).cloned() else {
-            return false;
+            return SaveRecord::Removed;
         };
+        if self
+            .saved
+            .get(&doc)
+            .is_some_and(|base| base.since > job.revision)
+        {
+            tracing::debug!(%doc, "the file was read again since it was written; the save is not recorded");
+            return SaveRecord::Superseded;
+        }
         let dirty = match (self.sources.get(doc), job.fingerprint) {
             (Some(source), Some(written)) => source.fingerprint() != written,
             (Some(source), None) => !file.matches_chunks(source.text().chunks().map(str::as_bytes)),
@@ -593,7 +595,7 @@ impl Writer {
             ..ChangeSet::default()
         };
         self.publish(snapshot, changed);
-        true
+        SaveRecord::Recorded
     }
 
     /// The version of `doc` as last read or written: the base of a merge.
@@ -613,7 +615,7 @@ impl Writer {
         let doc = external.doc;
         let stale = merge::MergeRejection::Stale(doc);
         let base = self.saved.get(&doc).ok_or(stale.clone())?;
-        if base.generation != external.base.generation {
+        if base.since != external.base.since {
             return Err(stale);
         }
         let mine = self.ws.snapshot().document(doc).cloned().ok_or(stale)?;
@@ -728,12 +730,13 @@ impl Writer {
     }
 
     /// Applies the top entry of `side` on the latest revision and moves it to the other stack. An external step on
-    /// top stays: its work is its caller's ([`reserve_external`](Writer::reserve_external)).
+    /// top stays: its work is its caller's ([`reserve_external`](Writer::reserve_external)). So does one that comes
+    /// on top once the steps without effect above it are dropped: `Ok(None)`, and the caller reserves it, so that no
+    /// older step is reached past it.
     fn step(&mut self, side: Side) -> Result<Option<Applied>, Rejection> {
-        if self.undo.top_is_external(side) {
-            return Ok(None);
-        }
-        while let Some(entry) = self.undo.pop(side) {
+        while !self.undo.top_is_external(side)
+            && let Some(entry) = self.undo.pop(side)
+        {
             let tx = Transaction {
                 expected: self.ws.revision(),
                 ..entry.inverse.clone()

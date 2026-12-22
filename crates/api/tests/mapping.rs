@@ -545,16 +545,19 @@ fn close_releases_documents() {
         .unwrap_or_else(|e| panic!("{e}"));
     let source = &opened.view;
     let input = core
-        .input_text(api::source::InputDto {
-            editor: opened.editor,
-            seq: 1,
-            base: source.version,
-            edits: vec![api::source::TextEditDto {
-                from: 0,
-                to: 0,
-                text: "# edited\n".to_owned(),
-            }],
-        })
+        .input_text(
+            api::source::InputDto {
+                editor: opened.editor,
+                seq: 1,
+                base: source.version,
+                edits: vec![api::source::TextEditDto {
+                    from: 0,
+                    to: 0,
+                    text: "# edited\n".to_owned(),
+                }],
+            },
+            "main",
+        )
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(input.applied, "{input:?}");
     let documents: Vec<std::sync::Weak<_>> = info

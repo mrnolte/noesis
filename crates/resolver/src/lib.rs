@@ -23,7 +23,7 @@ pub use path::{
 };
 pub use problem::{Attempt, Obtained, Problem, ProblemKind, WebSource};
 pub use project::{
-    Import, LoadedDocument, OpenError, Origin, Project, ProjectOptions, Resolution, open,
+    Import, LoadedDocument, OpenError, Origin, Project, ProjectOptions, Resolution, editable, open,
 };
 pub use reload::{Known, Moved, Previous, Reload, reload};
 pub use web::{DEFAULT_MAX_AGE, DEFAULT_TIMEOUT, Web, WebOptions};

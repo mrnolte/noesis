@@ -736,3 +736,14 @@ fn reload_does_not_fetch_a_catalog_redirected_import_again() {
     assert_eq!(fetched("http://e/x"), Some(server.url("/old")));
     assert!(fetched(&target).is_some(), "{:?}", reloaded.imports);
 }
+
+#[test]
+fn a_file_that_is_gone_says_nothing_about_its_rights() {
+    let folder = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let path = Utf8PathBuf::from_path_buf(folder.path().join("gone.ttl"))
+        .unwrap_or_else(|p| panic!("{}", p.display()));
+    assert!(resolver::editable(&path, &resolver::Origin::Project).is_err());
+    std::fs::write(&path, "").unwrap_or_else(|e| panic!("{e}"));
+    let rights = resolver::editable(&path, &resolver::Origin::Project);
+    assert!(rights.is_ok_and(|rights| rights == model::Editable::default()));
+}

@@ -239,13 +239,14 @@ impl Plan {
                 replaces: None,
             });
         }
-        plan.follow_locks(state, snapshot);
+        plan.follow_rights(state, snapshot);
         plan
     }
 
-    /// Makes every document as locked as the settings say now, also one whose file did not change: a document whose
-    /// lock changed counts as moved to where it is.
-    fn follow_locks(&mut self, state: &ProjectState, snapshot: &Snapshot) {
+    /// Makes every document as editable as its file and the settings say now, also one whose content did not change or
+    /// is kept for its unsaved changes: a document whose rights changed counts as moved to where it is. A file that is
+    /// gone or cannot be looked at says nothing about them.
+    fn follow_rights(&mut self, state: &ProjectState, snapshot: &Snapshot) {
         let settings = state.settings();
         let lock = |path: &Utf8Path, editable| crate::project::locked(&settings, path, editable);
         for new in &mut self.added {
@@ -266,7 +267,9 @@ impl Plan {
             let Some(document) = snapshot.document(info.id) else {
                 continue;
             };
-            let editable = lock(&info.path, document.editable());
+            let by_file = resolver::editable(&info.path, &resolver_origin(&info.origin))
+                .unwrap_or_else(|_| document.editable());
+            let editable = lock(&info.path, by_file);
             if editable != document.editable() {
                 self.moved.push((
                     MovedDocument {

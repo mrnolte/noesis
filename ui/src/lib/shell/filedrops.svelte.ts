@@ -4,6 +4,7 @@
 import {
   commands,
   type AddedFile,
+  type AddSource,
   type CopyPolicy,
   type ExternalDrop,
   type PathInfo,
@@ -171,28 +172,28 @@ export class FileDrops {
     if (first) this.ws.reveal?.(first);
   }
 
-  /** Copies `sources` into `folder` of the project, asking about every taken name (or once for all). */
+  /** Copies `sources` into `folder` of the project, asking about every taken name (or once for all). Each answer
+   *  belongs to the source it was asked for, by its place among the sources, and a replacement to the version of the
+   *  file the question was about. */
   private async copy(sources: string[], folder: string): Promise<AddedFile[]> {
     const taken = await call(commands.addConflicts(sources, folder));
     if (!this.alive()) return [];
-    const policies = new Map<string, CopyPolicy>();
+    const copies: AddSource[] = sources.map((path) => ({ path, policy: "KeepBoth", confirmed: null }));
     let all: CopyPolicy | null = null;
-    for (const [i, name] of taken.entries()) {
+    for (const [i, conflict] of taken.entries()) {
+      const copy = copies[conflict.source];
+      if (!copy) continue;
+      copy.confirmed = conflict.version;
       if (all !== null) {
-        policies.set(name, all);
+        copy.policy = all;
         continue;
       }
-      const answer = await this.askConflict({ name, more: i < taken.length - 1 });
+      const answer = await this.askConflict({ name: conflict.name, more: i < taken.length - 1 });
       if (answer.policy === null || !this.alive()) return [];
-      policies.set(name, answer.policy);
+      copy.policy = answer.policy;
       if (answer.all) all = answer.policy;
     }
-    const added = await call(
-      commands.addFiles(
-        sources.map((path) => ({ path, policy: policies.get(fileName(path)) ?? "KeepBoth" })),
-        folder,
-      ),
-    );
+    const added = await call(commands.addFiles(copies, folder));
     if (!this.alive()) return [];
     const skipped = added.flatMap((a) => a.skipped);
     if (skipped.length > 0) {
@@ -200,6 +201,8 @@ export class FileDrops {
         FolderLink: "Link to a Folder",
         Unreadable: "Unreadable",
         TargetExists: "Already There",
+        TargetChanged: "Changed Meanwhile",
+        LinkedTarget: "Behind a Link",
       };
       const list = skipped.map((s) => `${fileName(s.path)} (${why[s.reason]})`).join(", ");
       this.ws.notify({ kind: "warning", text: `Not Copied: ${list}` });
@@ -251,6 +254,8 @@ export class FileDrops {
       return tab ? [tab] : [];
     });
     await this.openTabs(targets, place);
+    // Opening the tabs waits for the files: the project may have closed meanwhile, and its drop opens nothing more.
+    if (!this.alive()) return;
     if (asProject) this.openAsProject(asProject.path, asProject.name);
     if (folder) this.openAsProject(folder.path, folder.name);
   }

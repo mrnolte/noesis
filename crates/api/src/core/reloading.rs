@@ -71,9 +71,8 @@ impl Core {
     /// The documents with unsaved changes whose files changed on disk and were not reloaded.
     pub fn externally_changed(&self) -> Vec<DocId> {
         self.session()
-            .externally_changed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .disk_versions()
+            .asked()
             .keys()
             .copied()
             .collect()
@@ -84,9 +83,8 @@ impl Core {
     #[cfg(any(test, feature = "test-hooks"))]
     pub fn disk_changes(&self) -> Vec<DiskChange> {
         self.session()
-            .externally_changed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .disk_versions()
+            .asked()
             .iter()
             .map(|(doc, disk)| DiskChange {
                 doc: (*doc).into(),
@@ -117,6 +115,39 @@ impl Core {
             .reloading
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        let (mut report, mut again) = self.reload_once(paths, reread, refreshed, options)?;
+        while !again.is_empty() {
+            let paths: Vec<Utf8PathBuf> = again.values().cloned().collect();
+            // Without discarding: what was typed since was not agreed to go.
+            let next = self.reload_once(&paths, BTreeSet::new(), None, &ReloadOptions::default());
+            let (next, more) = match next {
+                Ok(next) => next,
+                Err(err) => {
+                    // What the passes before did stands.
+                    tracing::warn!(%err, "cannot read again what changed while reloading");
+                    break;
+                }
+            };
+            report.revision = next.revision;
+            report
+                .externally_changed
+                .retain(|doc| !again.contains_key(doc));
+            report.externally_changed.extend(next.externally_changed);
+            again = more;
+        }
+        Ok(report)
+    }
+
+    /// One pass of [`reload_with`](Core::reload_with), which holds `reloading`: also the documents whose files it did
+    /// not see as they are by now (a save was recorded or found a newer version meanwhile), with their files. They are
+    /// read again; each further pass needs another save during the one before, so this ends.
+    fn reload_once(
+        &self,
+        paths: &[Utf8PathBuf],
+        reread: BTreeSet<Utf8PathBuf>,
+        refreshed: Option<Refreshed>,
+        options: &ReloadOptions,
+    ) -> Result<(ReloadReport, BTreeMap<DocId, Utf8PathBuf>), ApiError> {
         let state = self.project()?;
         if refreshed
             .as_ref()
@@ -147,7 +178,8 @@ impl Core {
         // nothing to decide.
         let mut kept = BTreeSet::new();
         let mut seen = BTreeMap::new();
-        let mut resolved = BTreeSet::new();
+        // What is asked about files that are taken: a version found later is not settled by it.
+        let asked = state.session.disk_versions().asked().clone();
         if !options.discard_unsaved {
             for info in &state.documents {
                 let Some(document) = snapshot.document(info.id) else {
@@ -158,13 +190,12 @@ impl Core {
                 if !affected || own.contains(&info.path) || !document.dirty() {
                     continue;
                 }
-                match FileVersion::read(&info.path) {
-                    Ok(FileVersion::Content(hash)) if hash == document.file().hash => {
-                        resolved.insert(info.id);
-                    }
-                    Ok(version) => {
-                        kept.insert(info.id);
-                        seen.insert(info.id, version);
+                match Seen::read(&state.session, document) {
+                    Ok(found) => {
+                        if !found.is_base() {
+                            kept.insert(info.id);
+                        }
+                        seen.insert(info.id, found);
                     }
                     Err(err) => {
                         tracing::warn!(path = %info.path, %err, "cannot read a changed file; kept");
@@ -247,85 +278,57 @@ impl Core {
         let (mut plan, (applied, after)) = applied?;
         // Changed while the writer applied it: kept as well.
         skipped.extend(&applied.kept);
-        self.reloaded(&state, &mut plan, &applied, &after)?;
-        let revision = self.inner.snapshots.latest().revision();
-        self.report_external(&state, &skipped, seen, &resolved, revision);
-        Ok(ReloadReport {
-            revision: revision.into(),
+        let mut again = self.reloaded(&state, &mut plan, &applied, &after, &asked)?;
+        again.extend(self.report_external(&state, &skipped, seen));
+        let report = ReloadReport {
+            revision: self.inner.snapshots.latest().revision().into(),
             externally_changed: skipped.into_iter().collect(),
-        })
+        };
+        Ok((report, again))
     }
 
-    /// Records and reports the documents `skipped` with unsaved changes whose files changed (`seen`: their versions as
-    /// read, the others are read now), and those whose files are back as last read or written (`resolved`). A file
-    /// that cannot be read is not reported (the next save finds it); one in the version the user decided about
-    /// already is not asked about again.
+    /// Records and reports what the reload saw of the files of documents with unsaved changes ([`reload_saw`], which
+    /// says what comes back): those `skipped`, whose files are read now unless `seen`, and the others `seen`. A file
+    /// that cannot be read is not reported (the next save finds it).
+    ///
+    /// [`reload_saw`]: Core::reload_saw
     fn report_external(
         &self,
         state: &ProjectState,
         skipped: &BTreeSet<DocId>,
-        mut seen: BTreeMap<DocId, FileVersion>,
-        resolved: &BTreeSet<DocId>,
-        revision: Revision,
-    ) {
-        for info in &state.documents {
-            if skipped.contains(&info.id) && !seen.contains_key(&info.id) {
-                match FileVersion::read(&info.path) {
-                    Ok(version) => {
-                        seen.insert(info.id, version);
-                    }
-                    Err(err) => {
-                        tracing::warn!(path = %info.path, %err, "cannot read a changed file")
-                    }
+        mut seen: BTreeMap<DocId, Seen>,
+    ) -> BTreeMap<DocId, Utf8PathBuf> {
+        let snapshot = self.inner.snapshots.latest();
+        for doc in skipped {
+            if seen.contains_key(doc) {
+                continue;
+            }
+            let Some(document) = snapshot.document(*doc) else {
+                continue;
+            };
+            match Seen::read(&state.session, document) {
+                Ok(found) => {
+                    seen.insert(*doc, found);
+                }
+                Err(err) => {
+                    tracing::warn!(path = %document.path(), %err, "cannot read a changed file")
                 }
             }
         }
-        let session = &state.session;
-        let mut changed = Vec::new();
-        let mut cleared = Vec::new();
-        {
-            let mut externally = session
-                .externally_changed
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            let mut choices = session.lock_choices();
-            for (doc, version) in seen {
-                if choices.overwrite.get(&doc) == Some(&version) {
-                    continue;
-                }
-                externally.insert(doc, version);
-                changed.push(DiskChange {
-                    doc: doc.into(),
-                    disk: version.into(),
-                });
-            }
-            for doc in resolved {
-                choices.overwrite.remove(doc);
-                if externally.remove(doc).is_some() {
-                    cleared.push(DocIdDto::from(*doc));
-                }
-            }
-        }
-        if !changed.is_empty() || !cleared.is_empty() {
-            self.inner
-                .events
-                .send(&Event::ExternallyChanged(ExternallyChanged {
-                    revision: revision.into(),
-                    changed,
-                    resolved: cleared,
-                }));
-        }
+        self.reload_saw(&state.session, seen)
     }
 
     /// Takes over what the writer applied of `plan` for the project `state`, leaving `snapshot`: the new project
-    /// state, the source texts to map, caches and watched files.
-    pub(super) fn reloaded(
+    /// state, the source texts to map, caches and watched files. `asked`: what was asked about the files before they
+    /// were read. Returns the documents to read again, with their files: a newer version of theirs was found since.
+    fn reloaded(
         &self,
         state: &Arc<ProjectState>,
         plan: &mut reload::Plan,
         applied: &ExternalApplied,
         snapshot: &model::Snapshot,
-    ) -> Result<(), ApiError> {
+        asked: &BTreeMap<DocId, FileVersion>,
+    ) -> Result<BTreeMap<DocId, Utf8PathBuf>, ApiError> {
         let changed = &applied.changed;
         // Where moved files were and are, for the settings entries that name them.
         let moves: Vec<(settings::FileKey, settings::FileKey)> = match state.settings_root() {
@@ -431,10 +434,27 @@ impl Core {
             .into_iter()
             .chain(changed.moved.iter().copied())
             .collect();
+        // One whose rights changed where it is still has the same text and the same file to decide about.
+        let settled: BTreeSet<DocId> = {
+            let before: HashMap<DocId, &Utf8Path> = state
+                .documents
+                .iter()
+                .map(|info| (info.id, info.path.as_path()))
+                .collect();
+            let content = changed.documents();
+            touched
+                .iter()
+                .copied()
+                .filter(|doc| {
+                    content.contains(doc)
+                        || before.get(doc).copied() != snapshot.document(*doc).map(|d| d.path())
+                })
+                .collect()
+        };
         {
             let session = &state.session;
             session.lock_editors().forget(
-                touched.iter().copied(),
+                settled.iter().copied(),
                 changed.documents_removed.iter().copied(),
             );
             let mut imports = session
@@ -453,17 +473,22 @@ impl Core {
         state.session.derived.clear();
         state.session.language.clear();
         state.session.language_details.clear();
+        let mut again = BTreeMap::new();
         {
-            let session = &state.session;
-            let mut externally = session
-                .externally_changed
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            let mut choices = session.lock_choices();
-            for doc in &touched {
-                externally.remove(doc);
-                choices.overwrite.remove(doc);
+            let mut versions = state.session.disk_versions();
+            let mut resolved = Vec::new();
+            for doc in &settled {
+                let now = versions.known(*doc).asked;
+                resolved.extend(versions.settle(*doc, |_| true));
+                if now.is_some()
+                    && now != asked.get(doc).copied()
+                    && let Some(document) = snapshot.document(*doc)
+                    && now != Some(FileVersion::Content(document.file().hash))
+                {
+                    again.insert(*doc, document.path().to_owned());
+                }
             }
+            self.tell_disk_versions(&versions, Vec::new(), resolved);
         }
         if let Some(watcher) = state
             .session
@@ -487,7 +512,7 @@ impl Core {
             self.follow_moves(&next, &moves);
         }
         self.diagnostics_reset();
-        Ok(())
+        Ok(again)
     }
 
     /// Writes the settings entries that name the files of `moves` (from, to) to name their new places: one step on

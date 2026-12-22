@@ -3,6 +3,20 @@
 use super::*;
 use commands::Side;
 
+impl Session {
+    /// The turn to move through the history or to make a step on files: one at a time.
+    pub(super) fn history_turn(&self) -> std::sync::MutexGuard<'_, ()> {
+        match self.history.try_lock() {
+            Ok(turn) => turn,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                tasks::pause::point("history.waiting");
+                self.history.lock().unwrap_or_else(PoisonError::into_inner)
+            }
+        }
+    }
+}
+
 impl Core {
     /// Applies `tx` on the writer thread; a rejection is an error with the structured reason.
     /// If a document it changes is still being mapped after opening, it waits for that first.
@@ -24,29 +38,36 @@ impl Core {
 
     /// Undoes or redoes the latest step. A step on files is reserved, does its work on the files, and the writer
     /// then moves exactly that step, before reloading, so that a failed reload leaves the step on the side the files
-    /// are on. A step on files that fails stays where it is.
+    /// are on. A step on files that fails stays where it is. One that the writer reaches by dropping steps without
+    /// effect is the step taken too.
     fn history_step(&self, side: Side) -> Result<AppliedDto, ApiError> {
         self.inner.tasks.user_input();
         let plain = || {
-            let (result, revision) = self.request(|reply| match side {
+            self.request(|reply| match side {
                 Side::Undo => Request::Undo { reply },
                 Side::Redo => Request::Redo { reply },
-            })?;
-            self.step(result.map_err(|r| self.rejected(r, &[]))?, revision)
+            })
         };
         let Ok(state) = self.project() else {
-            return plain();
+            let (result, revision) = plain()?;
+            return self.step(result.map_err(|r| self.rejected(r, &[]))?, revision);
         };
         let session = Arc::clone(&state.session);
         drop(state);
-        let _one = session
-            .history
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let Some((token, label)) =
-            self.request(|reply| Request::ReserveExternal { side, reply })?
-        else {
-            return plain();
+        let _one = session.history_turn();
+        let reserve = || self.request(|reply| Request::ReserveExternal { side, reply });
+        let (token, label) = match reserve()? {
+            Some(reserved) => reserved,
+            None => match plain()? {
+                // Nothing applied: the steps dropped on the way may have left a step on files on top.
+                (Ok(None), revision) => match reserve()? {
+                    Some(reserved) => reserved,
+                    None => return self.step(None, revision),
+                },
+                (result, revision) => {
+                    return self.step(result.map_err(|r| self.rejected(r, &[]))?, revision);
+                }
+            },
         };
         let mut reservation = Reservation {
             core: self,
@@ -58,7 +79,7 @@ impl Core {
         tasks::pause::point("history.file_step");
         let done = self.file_step(&session, token, side == Side::Undo);
         reservation.end(done.is_ok())?;
-        self.after_files(&done?)?;
+        self.after_files(&session, &done?)?;
         Ok(AppliedDto {
             label: reservation.label.clone(),
             ..AppliedDto::none(self.inner.snapshots.latest().revision())

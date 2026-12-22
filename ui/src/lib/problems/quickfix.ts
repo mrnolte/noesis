@@ -2,7 +2,7 @@
 // The core plans and applies one undoable step; input and multi-component changes ask for confirmation.
 
 import { commands, type Diagnostic, type QuickFixPreview, type RichText } from "../api/bindings";
-import { call, CoreError } from "../api/core";
+import { call, previewChanged } from "../api/core";
 import type { Workspace } from "../shell/workspace.svelte";
 import type { FixDialog } from "./dialogs";
 import type { DialogRequests, QuickfixRequest } from "../shell/dialogs.svelte";
@@ -44,11 +44,6 @@ function askInput(owner: DialogRequests, d: Diagnostic, index: number): Promise<
 
 function askPreview(owner: DialogRequests, title: string, preview: QuickFixPreview, changed: boolean): Promise<boolean> {
   return ask<boolean>(owner, (resolve) => ({ type: "preview", title, preview, changed, resolve })).then((yes) => yes === true);
-}
-
-/** Whether the error says the fix no longer does what was shown: in the menu, or in its preview. */
-function changed(err: unknown): boolean {
-  return err instanceof CoreError && err.error.code === "PreviewChanged";
 }
 
 /**
@@ -97,7 +92,7 @@ export async function runFix(ws: Workspace, d: Diagnostic, index: number): Promi
     try {
       preview = await plan();
     } catch (err) {
-      if (!current() || !changed(err)) throw err;
+      if (!current() || !previewChanged(err)) throw err;
       const now = await again();
       if (now === null || !current()) return false;
       key = now;
@@ -117,7 +112,7 @@ export async function runFix(ws: Workspace, d: Diagnostic, index: number): Promi
       await call(commands.applyQuickFix(d.id, key, input, preview.key));
     } catch (err) {
       if (!current()) return false;
-      if (!changed(err)) throw err;
+      if (!previewChanged(err)) throw err;
       const now = await again();
       if (now === null || !current()) return false;
       key = now;

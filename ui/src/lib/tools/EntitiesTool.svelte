@@ -350,7 +350,7 @@
         <span class="tright"><span class="n">{item.count}</span></span>
       {:else}
         <span class="kb kb-{item.node.kind}" aria-hidden="true">{badgeLetter(item.node.kind)}</span>
-        <span class="tt" class:ro={item.node.imported} class:own={ws.markDeclared && item.node.origin === "Current"} class:out={ws.markDeclared && item.node.origin === "Outside"} data-iri={item.node.iri} title={item.node.shown.text === item.node.name ? undefined : item.node.name}
+        <span class="tt" class:ro={item.node.imported} class:own={ws.markDeclared && item.node.origin === "Current"} class:out={ws.markDeclared && item.node.origin === "Outside"} data-iri={item.node.iri} data-tip={item.node.shown.text === item.node.name ? undefined : item.node.name}
           ><Hit text={shownName(item.node)} query={model.filtered?.text} /></span
         >
         {#if item.node.imported}<span class="tright"

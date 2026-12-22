@@ -53,8 +53,17 @@ class Core {
           case "change_ui_setting":
             this.kept = (a.change as { externalDrop: ExternalDrop | null }).externalDrop;
             return null;
-          case "add_conflicts":
-            return this.taken;
+          case "add_conflicts": {
+            // As the core names them: after the last `/`, a backslash is part of a Unix name.
+            const left = [...this.taken];
+            return (a.sources as string[]).flatMap((path, source) => {
+              const name = path.split("/").pop() ?? path;
+              const at = left.indexOf(name);
+              if (at < 0) return [];
+              left.splice(at, 1);
+              return [{ source, name, version: { hash: `h${source}` } }];
+            });
+          }
           case "add_files": {
             if (this.failing) throw new Error("disk full");
             const sources = a.sources as AddSource[];
@@ -129,8 +138,8 @@ describe("files from the Explorer", () => {
     expect(core.copied).toEqual([
       {
         sources: [
-          { path: "/far/a.ttl", policy: "KeepBoth" },
-          { path: "/far/catalog-v001.xml", policy: "KeepBoth" },
+          { path: "/far/a.ttl", policy: "KeepBoth", confirmed: null },
+          { path: "/far/catalog-v001.xml", policy: "KeepBoth", confirmed: null },
         ],
         folder: "",
       },
@@ -236,8 +245,8 @@ describe("files from the Explorer", () => {
     expect(core.copied).toEqual([
       {
         sources: [
-          { path: "/far/x.ttl", policy: "KeepBoth" },
-          { path: "/far/pack", policy: "KeepBoth" },
+          { path: "/far/x.ttl", policy: "KeepBoth", confirmed: null },
+          { path: "/far/pack", policy: "KeepBoth", confirmed: null },
         ],
         folder: "imports",
       },
@@ -361,7 +370,7 @@ describe("drops one after another", () => {
     expect(ws.notifications.list.some((n) => n.text.includes("disk full"))).toBe(true);
   });
 
-  it.fails("does_not_open_a_dropped_folder_after_the_project_closed", async () => {
+  it("does_not_open_a_dropped_folder_after_the_project_closed", async () => {
     const core = new Core();
     core.paths.set("/far/pack", info("/far/pack", "Folder", null));
     const { ws, drops, projects } = setup(core);
@@ -380,7 +389,16 @@ describe("drops one after another", () => {
     expect(projects).toEqual([]);
   });
 
-  it.fails("keeps_skip_for_a_unix_name_containing_a_backslash", async () => {
+  it("opens_a_dropped_folder_after_the_files_while_the_project_stays", async () => {
+    const core = new Core();
+    core.paths.set("/far/pack", info("/far/pack", "Folder", null));
+    const { ws, drops, projects } = setup(core);
+    ws.texts.open = async () => true;
+    await drops.drop(["/far/file.txt", "/far/pack"], at);
+    expect(projects).toEqual(["/far/pack"]);
+  });
+
+  it("keeps_skip_for_a_unix_name_containing_a_backslash", async () => {
     const core = new Core();
     core.kept = "CopyIntoProject";
     const name = "a\\b.ttl";
@@ -392,10 +410,10 @@ describe("drops one after another", () => {
     await until(() => drops.conflict?.name === name);
     drops.answerConflictQuestion("Skip", false);
     await pending;
-    expect(core.copied[0].sources).toEqual([{ path, policy: "Skip" }]);
+    expect(core.copied[0].sources).toEqual([{ path, policy: "Skip", confirmed: { hash: "h0" } }]);
   });
 
-  it.fails("keeps_each_copy_decision_for_sources_with_the_same_name", async () => {
+  it("keeps_each_copy_decision_for_sources_with_the_same_name", async () => {
     const core = new Core();
     core.kept = "CopyIntoProject";
     core.taken = ["a.ttl", "a.ttl"];
@@ -409,8 +427,8 @@ describe("drops one after another", () => {
     drops.answerConflictQuestion("Replace", false);
     await pending;
     expect(core.copied[0].sources).toEqual([
-      { path: paths[0], policy: "Skip" },
-      { path: paths[1], policy: "Replace" },
+      { path: paths[0], policy: "Skip", confirmed: { hash: "h0" } },
+      { path: paths[1], policy: "Replace", confirmed: { hash: "h1" } },
     ]);
   });
 

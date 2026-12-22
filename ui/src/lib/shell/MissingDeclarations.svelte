@@ -8,18 +8,18 @@
 
   let { declarations }: { declarations: MissingDeclarations } = $props();
 
-  let remember = $state(false);
+  /** The question „Remember My Decision“ was ticked for: a new question starts without it. */
+  let rememberFor: number | null = $state(null);
 
   const question = $derived(declarations.question);
+  const remember = $derived(question !== null && rememberFor === question.token);
 
   function add() {
     void declarations.add(remember);
-    remember = false;
   }
 
   function cancel() {
     declarations.cancel();
-    remember = false;
   }
 </script>
 
@@ -33,7 +33,11 @@
     <ul class="iris">
       {#each question.iris as iri, i (i)}<li>{iri}</li>{/each}
     </ul>
-    <label class="check"><input type="checkbox" bind:checked={remember} /> Remember My Decision</label>
+    <label class="check"><input
+        type="checkbox"
+        checked={remember}
+        onchange={(e) => (rememberFor = e.currentTarget.checked ? question.token : null)}
+      /> Remember My Decision</label>
     {#snippet footer()}
       <button type="button" class="btn" onclick={cancel}>Cancel</button>
       <button type="button" class="btn pri" onclick={add}>{count === 1 ? "Add Declaration" : "Add Declarations"}</button>

@@ -10,7 +10,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
-use model::{AxiomId, Comp, DocDiff, DocId, Document, FileState, ParsedOntology};
+use model::{AxiomId, Comp, DocDiff, DocId, Document, FileState, ParsedOntology, Revision};
 
 use crate::Command;
 
@@ -22,7 +22,9 @@ pub const LABEL: &str = "Merge External Changes";
 #[derive(Clone, Debug)]
 pub struct Base {
     pub(crate) version: Arc<Document>,
-    pub(crate) generation: u64,
+    /// The first revision with this base. Each base comes with a revision of its own, so it tells the bases of a
+    /// document apart, and whether something made at a revision started from this one.
+    pub(crate) since: Revision,
 }
 
 impl Base {

@@ -82,7 +82,7 @@ impl QuickFix {
 /// The key of a fix or a preview: its title and what it does.
 pub(super) fn key_of(title: &RichText, does: &dyn std::fmt::Debug) -> String {
     let text = format!("{}\u{1f}{does:?}", title.plain(|p| p.to_string()));
-    model::ContentHash::of(text.as_bytes()).to_string()
+    crate::refactor::preview_key(&text)
 }
 
 /// What a quick fix would change.

@@ -11,7 +11,7 @@
   import { onMount } from "svelte";
   import { setPlanned } from "../popup/answers";
   import { commands, type EntityKindDto, type NewEntityDto } from "../api/bindings";
-  import { call } from "../api/core";
+  import { call, previewChanged } from "../api/core";
   import { icons } from "../icons";
   import Tokens from "../row/Tokens.svelte";
   import { badgeLetter, KIND_ORDER, KINDS, subName } from "../kinds";
@@ -56,17 +56,20 @@
 
   const iri = $derived(edited ?? preview?.generated_shown ?? "");
 
-  // Popup references can inspect the proposed entity before it exists.
+  // Popup references can inspect the proposed entity before it exists: only one the core previewed for the fields
+  // as they are now, so that an IRI never goes with a name it was not made from.
   $effect(() => {
-    const full = preview?.iri;
-    if (!full || name.trim() === "") return;
-    const doc = preview?.doc ?? null;
+    const current = checked.current;
+    const asked = request;
+    const full = current?.iri;
+    if (!current || !full || asked.name.trim() === "") return;
+    const doc = current.doc ?? null;
     setPlanned(full, {
       iri: full,
-      kind,
-      name: name.trim(),
+      kind: asked.kind,
+      name: asked.name.trim(),
       doc: doc === null ? null : { id: doc, name: docName(doc) },
-      axioms: preview?.axioms ?? [],
+      axioms: current.axioms,
     });
     return () => setPlanned(full, null);
   });
@@ -91,7 +94,18 @@
     const title = name.trim();
     const session = ws.session;
     await action.run(async () => {
-      const made = await call(commands.newEntity(request, checked.current?.revision ?? ws.revision));
+      const asked = request;
+      const shown = checked.current;
+      if (shown === null) return;
+      let made;
+      try {
+        made = await call(commands.newEntity(asked, shown.revision, shown.key));
+      } catch (err) {
+        if (!previewChanged(err)) throw err;
+        // Nothing was made: the user looks at what these fields mean now.
+        if (session.alive && asked === request) checked.renew();
+        return;
+      }
       if (!session.alive) return;
       onclose();
       ws.lastKind = madeKind;
@@ -138,7 +152,7 @@
         tabindex={generate ? -1 : 0}
         spellcheck="false"
         aria-label="IRI"
-        title={preview?.iri ?? undefined}
+        data-tip={checked.current?.iri || undefined}
         oninput={(e) => (edited = (e.currentTarget as HTMLInputElement).value)}
       />
       <label class="gen"><input type="checkbox" checked={generate} onchange={(e) => setGenerate((e.currentTarget as HTMLInputElement).checked)} /> Generate IRI from Name</label>
@@ -196,6 +210,7 @@
         {/if}
       </div>
     {/if}
+    {#if checked.renewed}<div class="chk">Changed since the preview; this is what it makes now.</div>{/if}
     {#each shownBlockers as check, i (i)}<div class="chk block">{check.message}</div>{/each}
     {#each warnings as check, i (i)}<div class="chk">{check.message}</div>{/each}
   </div>

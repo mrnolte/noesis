@@ -3,7 +3,7 @@
 import { shownAt } from "../fixtures";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync, mount, tick } from "svelte";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MovePreview, NewEntityDto, NewEntityPreview } from "../api/bindings";
 import MoveAxioms from "./MoveAxioms.svelte";
 import NewEntity from "./NewEntity.svelte";
@@ -56,29 +56,40 @@ function input(element: HTMLInputElement | null, value: string) {
   flushSync();
 }
 
+/** The refusal of a change whose preview is out of date, as the bridge sends it. */
+const previewChanged = { diagnostics: [], code: "PreviewChanged", message: "changed", rejection: null, field: null, unsaved: null, path: null, declarations: null, disk: null };
+
 describe("New Entity", () => {
   function mountNew(context: NewEntityContext) {
     const asked: NewEntityDto[] = [];
     const made: NewEntityDto[] = [];
+    /** What the core goes by now; a test changes it as another window or a settings file would. */
+    const now = { revision: 4, namespace: "http://e/mfg#" };
+    /** The keys and revisions `new_entity` was called with, accepted or not. */
+    const sent: { key: string; expected: number }[] = [];
+    const keyOf = (request: NewEntityDto) => `key:${now.namespace}:${request.name}:${request.iri ?? ""}:${request.doc ?? ""}`;
     mockIPC((cmd, args) => {
       if (cmd === "preview_new_entity") {
         const request = (args as { request: NewEntityDto }).request;
         asked.push(request);
         const fragment = request.name.trim().replace(/\s+(\w)/g, (_, c: string) => c.toUpperCase());
-        const generated = `http://e/mfg#${fragment.charAt(0).toUpperCase()}${fragment.slice(1)}`;
+        const generated = `${now.namespace}${fragment.charAt(0).toUpperCase()}${fragment.slice(1)}`;
         const preview: NewEntityPreview = {
-          revision: 4,
+          revision: now.revision,
           doc: request.doc ?? 1,
           generated,
           generated_shown: generated.replace("http://e/mfg#", "mfg:"),
           iri: request.iri?.replace("mfg:", "http://e/mfg#") ?? generated,
           axioms: [[{ type: "Keyword", text: "Declaration" }]],
           checks: request.name.trim() === "" ? [{ code: "NameMissing", blocker: true, message: "Enter a name" }] : [],
+          key: keyOf(request),
         };
         return preview;
       }
       if (cmd === "new_entity") {
-        const request = (args as { request: NewEntityDto }).request;
+        const { request, expected, key } = args as { request: NewEntityDto; expected: number; key: string };
+        sent.push({ key, expected });
+        if (key !== keyOf(request) || expected !== now.revision) throw previewChanged;
         made.push(request);
         return { applied: { revision: 5, label: "New Class", effect: true, created: [] }, iri: request.iri ?? "http://e/mfg#CuttingTool" };
       }
@@ -88,7 +99,7 @@ describe("New Entity", () => {
     let closed = false;
     component = mountTest(NewEntity, { target: document.body, props: { ws: w, context, onclose: () => (closed = true) } });
     flushSync();
-    return { asked, made, closed: () => closed, w };
+    return { asked, made, sent, now, closed: () => closed, w };
   }
 
   it("title_follows_the_context", () => {
@@ -121,7 +132,7 @@ describe("New Entity", () => {
     await until10(() => iri()?.value === "mfg:Drill");
   });
 
-  it.fails("a_preview_without_namespace_removes_the_previous_iri_tooltip", async () => {
+  it("a_preview_without_namespace_removes_the_previous_iri_tooltip", async () => {
     const { tipOwner } = await import("../popup/tooltip");
     mockIPC((cmd, args) => {
       if (cmd !== "preview_new_entity") return null;
@@ -129,7 +140,7 @@ describe("New Entity", () => {
       const iri = doc === 1 ? "http://e/mfg#Drill" : null;
       return {
         revision: 4, doc, generated: iri, generated_shown: iri, iri, axioms: [],
-        checks: iri ? [] : [{ code: "NoNamespace", blocker: true, message: "No namespace" }],
+        checks: iri ? [] : [{ code: "NoNamespace", blocker: true, message: "No namespace" }], key: `key:${doc}`,
       };
     });
     component = mountTest(NewEntity, {
@@ -211,7 +222,69 @@ describe("New Entity", () => {
     expect(w.tabs.some((t) => t.target.type === "entity" && t.target.iri === "http://e/mfg#CuttingTool")).toBe(true);
   });
 
-  it.fails("a_planned_entity_never_pairs_an_old_iri_with_the_next_name", async () => {
+  it("an_out_of_date_preview_is_shown_anew_before_the_entity_is_made", async () => {
+    const { asked, made, sent, now, closed, w } = mountNew({ type: "kind", kind: "Class" });
+    const create = () => [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Create");
+    const iri = () => document.querySelector<HTMLInputElement>('input[aria-label="IRI"]')?.value;
+    const hint = () => document.querySelector(".ne")?.textContent?.includes("Changed since the preview") === true;
+    input(document.querySelector('input[aria-label="Name"]'), "drill");
+    await until10(() => create()?.disabled === false);
+    expect(iri()).toBe("mfg:Drill");
+    now.namespace = "http://other/";
+    now.revision = 5;
+    const reported = vi.spyOn(w, "report");
+    create()?.click();
+    // The entity it would make now is shown, without a change of the fields.
+    await until10(() => iri() === "http://other/Drill" && create()?.disabled === false);
+    expect(hint()).toBe(true);
+    expect(made).toEqual([]);
+    expect(closed()).toBe(false);
+    expect(reported).not.toHaveBeenCalled();
+    expect(asked.map((r) => r.name)).toEqual(["drill", "drill"]);
+    create()?.click();
+    await until10(() => closed());
+    expect(sent).toEqual([
+      { key: "key:http://e/mfg#:drill::", expected: 4 },
+      { key: "key:http://other/:drill::", expected: 5 },
+    ]);
+    expect(made.length).toBe(1);
+  });
+
+  it("the_iri_stays_while_an_out_of_date_preview_is_asked_for_again", async () => {
+    const { asked, now } = mountNew({ type: "kind", kind: "Class" });
+    const create = () => [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Create");
+    const iri = () => document.querySelector<HTMLInputElement>('input[aria-label="IRI"]')?.value;
+    input(document.querySelector('input[aria-label="Name"]'), "drill");
+    await until10(() => create()?.disabled === false);
+    now.namespace = "http://other/";
+    create()?.click();
+    await until10(() => create()?.textContent === "Create" && create()?.disabled === true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    flushSync();
+    expect(asked.length).toBe(1);
+    expect(iri()).toBe("mfg:Drill");
+    // An IRI written by hand starts from the one shown.
+    document.querySelector<HTMLInputElement>('.gen input[type="checkbox"]')?.click();
+    flushSync();
+    expect(iri()).toBe("mfg:Drill");
+  });
+
+  it("the_hint_at_a_renewed_preview_goes_with_the_next_input", async () => {
+    const { now } = mountNew({ type: "kind", kind: "Class" });
+    const create = () => [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Create");
+    const hint = () => document.querySelector(".ne")?.textContent?.includes("Changed since the preview") === true;
+    input(document.querySelector('input[aria-label="Name"]'), "drill");
+    await until10(() => create()?.disabled === false);
+    now.namespace = "http://other/";
+    create()?.click();
+    await until10(hint);
+    input(document.querySelector('input[aria-label="Name"]'), "saw");
+    expect(hint()).toBe(false);
+    await until10(() => create()?.disabled === false);
+    expect(hint()).toBe(false);
+  });
+
+  it("a_planned_entity_never_pairs_an_old_iri_with_the_next_name", async () => {
     const { cachedAnswer } = await import("../popup/answers");
     mountNew({ type: "kind", kind: "Class" });
     const name = document.querySelector<HTMLInputElement>('input[aria-label="Name"]');
@@ -243,7 +316,7 @@ describe("New Entity", () => {
 });
 
 describe("Move Axioms", () => {
-  it.fails("a_move_preview_error_belongs_only_to_its_target", async () => {
+  it("a_move_preview_error_belongs_only_to_its_target", async () => {
     const asked: number[] = [];
     mockIPC((cmd, args) => {
       if (cmd !== "preview_move") return null;
@@ -373,6 +446,7 @@ describe("files of the Project tool window", () => {
           path: `mods/${request.name}.${request.format === "RdfXml" ? "owl" : "ttl"}`,
           suggested_iri: `http://e/${request.name}`,
           checks: request.name === "" ? [{ code: "NameMissing", blocker: true, message: "Enter a name" }] : [],
+          key: "k",
         };
       }
       if (cmd === "new_file") {
@@ -407,7 +481,7 @@ describe("files of the Project tool window", () => {
     const made: unknown[] = [];
     mockIPC((cmd, args) => {
       if (cmd === "new_file_formats") return [{ format: "Functional", name: "Functional Syntax" }, { format: "Turtle", name: "Turtle" }];
-      if (cmd === "preview_new_file") return { path: "mods/x.ofn", suggested_iri: "http://e/x", checks: [] };
+      if (cmd === "preview_new_file") return { path: "mods/x.ofn", suggested_iri: "http://e/x", checks: [], key: "k" };
       if (cmd === "new_file") made.push((args as { request: unknown }).request);
       return null;
     });
@@ -423,6 +497,59 @@ describe("files of the Project tool window", () => {
     expect(made[0]).toMatchObject({ format: "Functional" });
   });
 
+  it("an_out_of_date_preview_of_a_new_file_is_shown_anew_before_it_is_made", async () => {
+    /** What the core goes by now: the folder of the current ontology's IRI. */
+    let base = "http://e/";
+    const keyOf = (iri: string | null) => `key:${iri ?? base}`;
+    const sent: { iri: string | null; key: string }[] = [];
+    let previews = 0;
+    mockIPC((cmd, args) => {
+      if (cmd === "new_file_formats") return [{ format: "Turtle", name: "Turtle" }];
+      const request = (args as { request: { ontology_iri: string | null } }).request;
+      if (cmd === "preview_new_file") {
+        previews++;
+        return { path: "x.ttl", suggested_iri: `${base}x`, checks: [], key: keyOf(request.ontology_iri) };
+      }
+      if (cmd === "new_file") {
+        const { key } = args as { key: string };
+        sent.push({ iri: request.ontology_iri, key });
+        if (key !== keyOf(request.ontology_iri)) throw previewChanged;
+        return { path: "x.ttl", doc: null, label: "New Ontology x.ttl" };
+      }
+      return null;
+    });
+    const w = workspace();
+    const reported = vi.spyOn(w, "report");
+    let closed = false;
+    const NewFile = (await import("./NewFile.svelte")).default;
+    component = mountTest(NewFile, { target: document.body, props: { ws: w, kind: "Ontology", folder: "", onclose: () => (closed = true) } });
+    flushSync();
+    const create = () => [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Create");
+    const iri = () => document.querySelector<HTMLInputElement>('input[aria-label="Ontology IRI"]')?.value;
+    const hint = () => document.querySelector(".nf")?.textContent?.includes("Changed since the preview") === true;
+    input(document.querySelector('input[aria-label="Name"]'), "x");
+    await until10(() => create()?.disabled === false);
+    expect(iri()).toBe("http://e/x");
+    // Another ontology becomes the current one in another window.
+    base = "http://other/";
+    const before = previews;
+    create()?.click();
+    await until10(() => iri() === "http://other/x" && create()?.disabled === false);
+    expect(previews).toBe(before + 1);
+    expect(hint()).toBe(true);
+    expect(closed).toBe(false);
+    expect(sent).toEqual([{ iri: null, key: "key:http://e/" }]);
+    // An IRI written by hand stays, whatever the current ontology is.
+    input(document.querySelector('input[aria-label="Ontology IRI"]'), "http://mine/x");
+    expect(hint()).toBe(false);
+    await until10(() => create()?.disabled === false);
+    base = "http://third/";
+    create()?.click();
+    await until10(() => closed);
+    expect(sent[1]).toEqual({ iri: "http://mine/x", key: "key:http://mine/x" });
+    expect(reported).not.toHaveBeenCalled();
+  });
+
   it("new_file_waits_for_the_preview_of_its_name", async () => {
     const made: unknown[] = [];
     mockIPC((cmd, args) => {
@@ -433,6 +560,7 @@ describe("files of the Project tool window", () => {
           path: `mods/${request.name}`,
           suggested_iri: null,
           checks: taken ? [{ code: "Exists", blocker: true, message: "mods/taken.md exists already" }] : [],
+          key: request.name,
         };
       }
       if (cmd === "new_file") made.push((args as { request: unknown }).request);
@@ -458,7 +586,7 @@ describe("files of the Project tool window", () => {
   it("new_folder_closes_without_error", async () => {
     for (const kind of ["Folder", "Text", "Catalog"] as const) {
       mockIPC((cmd) => {
-        if (cmd === "preview_new_file") return { path: "mods/x", suggested_iri: null, checks: [] };
+        if (cmd === "preview_new_file") return { path: "mods/x", suggested_iri: null, checks: [], key: "k" };
         if (cmd === "new_file") return { path: "mods/x", doc: null, label: `New ${kind} x` };
         if (cmd === "undo_state") return { revision: 4, undo: `New ${kind} x`, redo: null, undo_len: 1, redo_len: 0 };
         if (cmd === "read_file") return { path: "mods/x", text: "", hash: "h" };
@@ -546,7 +674,7 @@ describe("files of the Project tool window", () => {
         return { revision: 4, files: [{ path: "a.ttl", kind: "Ontology", notes }], checks: [], trash: true, undoable: true, key: `k${previews}` };
       }
       if (cmd === "delete_files")
-        throw { diagnostics: [], code: "PreviewChanged", message: "changed", rejection: null, field: null, unsaved: null, path: null, declarations: null, disk: null };
+        throw previewChanged;
       return null;
     });
     const w = workspace();

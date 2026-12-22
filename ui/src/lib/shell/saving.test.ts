@@ -111,7 +111,7 @@ describe("saving", () => {
     expect(calls).toEqual(["input_text", "save_all"]);
   });
 
-  it.fails("a_save_waiting_for_input_stops_when_its_session_ends", async () => {
+  it("a_save_waiting_for_input_stops_when_its_session_ends", async () => {
     const calls: string[] = [];
     mockIPC((cmd) => {
       calls.push(cmd);
@@ -562,9 +562,41 @@ describe("saving", () => {
     expect(button("Merge")).toBeTruthy();
     expect(w.saving.dialog).toMatchObject({ changes: [{ doc: 1, disk: { hash: "h2" } }] });
     // Back as last read: nothing is left to ask.
-    w.saving.externally({ revision: 7, changed: [], resolved: [1] });
+    w.saving.externally({ revision: 7, changed: [], resolved: [{ doc: 1, disk: { hash: "h2" } }] });
     flushSync();
     expect(w.saving.dialog).toBeNull();
+  });
+
+  it("a_version_settled_late_leaves_the_question_about_a_newer_one", async () => {
+    mockIPC(() => null);
+    const w = opened();
+    const at = (hash: string) => ({ doc: 1, disk: { hash } });
+    w.externallyChanged = [1];
+    w.saving.externally({ revision: 5, changed: [at("h1")], resolved: [] });
+    w.saving.externally({ revision: 6, changed: [at("h2")], resolved: [] });
+    w.saving.externally({ revision: 6, changed: [], resolved: [at("h1")] });
+    expect(w.saving.dialog).toMatchObject({ type: "external", changes: [at("h2")] });
+    expect(w.externallyChanged).toEqual([1]);
+    w.saving.externally({ revision: 7, changed: [], resolved: [at("h2")] });
+    expect(w.saving.dialog).toBeNull();
+    expect(w.externallyChanged).toEqual([]);
+  });
+
+  it("a_merge_of_a_newer_version_than_the_one_asked_about_leaves_no_question", async () => {
+    const at = (hash: string) => ({ doc: 1, disk: { hash } });
+    const w = opened();
+    mockIPC((cmd) => {
+      if (cmd !== "merge_external") return null;
+      // The file changed again before the answer went out: the core knows it, and merges what it reads.
+      w.saving.externally({ revision: 6, changed: [at("h2")], resolved: [] });
+      w.saving.externally({ revision: 7, changed: [], resolved: [at("h2")] });
+      return { revision: 7, merged: [{ doc: 1, conflicts: 0 }], failed: [] };
+    });
+    w.externallyChanged = [1];
+    w.saving.externally({ revision: 5, changed: [at("h1")], resolved: [] });
+    await w.saving.merge([1]);
+    expect(w.saving.dialog).toBeNull();
+    expect(w.externallyChanged).toEqual([]);
   });
 
   it("a_document_merge_could_not_take_stays_to_be_decided", async () => {
@@ -582,6 +614,40 @@ describe("saving", () => {
     expect(w.externallyChanged).toEqual([2]);
   });
 
+  it("a_question_that_comes_while_another_is_answered_stays", async () => {
+    const answers: { click: string; command: string; answer: unknown }[] = [
+      { click: "Merge", command: "merge_external", answer: { revision: 7, merged: [{ doc: 1, conflicts: 0 }], failed: [] } },
+      { click: "Take External Changes and Discard Mine", command: "reload_documents", answer: null },
+    ];
+    for (const { click, command, answer } of answers) {
+      let resolve: (answer: unknown) => void = () => {};
+      const pending = new Promise<unknown>((r) => (resolve = r));
+      let asked = false;
+      mockIPC((cmd) => {
+        if (cmd !== command) return null;
+        asked = true;
+        return pending;
+      });
+      const w = opened();
+      w.externallyChanged = [1];
+      w.saving.externally({ revision: 5, changed: [{ doc: 1, disk: { hash: "h1" } }], resolved: [] });
+      flushSync();
+      button(click).click();
+      await until(() => asked);
+      // The file changes once more before the answer to the first version is there.
+      w.saving.externally({ revision: 6, changed: [{ doc: 1, disk: { hash: "h2" } }], resolved: [] });
+      resolve(answer);
+      // The answer is taken once the marks of the documents are renewed after it.
+      await pending;
+      await new Promise((done) => setTimeout(done, 0));
+      flushSync();
+      expect(w.saving.dialog, command).toMatchObject({ type: "external", changes: [{ doc: 1, disk: { hash: "h2" } }] });
+      expect(w.externallyChanged, command).toEqual([1]);
+      w.stop();
+      cleanUp();
+    }
+  });
+
   it("keep_mine_after_refused_save_saves_at_once", async () => {
     const calls: string[] = [];
     mockIPC((cmd) => {
@@ -595,6 +661,27 @@ describe("saving", () => {
     button("Keep Mine (Recreate File on Save)").click();
     await until(() => calls.includes("save"));
     expect(calls.indexOf("keep_mine")).toBeLessThan(calls.indexOf("save"));
+  });
+
+  it("a_late_keep_mine_answer_saves_nothing_after_its_session_ends", async () => {
+    const calls: string[] = [];
+    let answer!: () => void;
+    mockIPC((cmd) => {
+      calls.push(cmd);
+      if (cmd === "save_all") return report([failure(1, "ExternallyDeleted")]);
+      if (cmd === "keep_mine") return new Promise<null>((resolve) => { answer = () => resolve(null); });
+      return cmd === "save" ? report([], [1]) : null;
+    });
+    const w = opened();
+    await w.saving.saveAll();
+    flushSync();
+    const session = w.session;
+    button("Keep Mine (Recreate File on Save)").click();
+    await until(() => answer !== undefined);
+    session.end();
+    answer();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(calls).not.toContain("save");
   });
 
   it("hint_once_per_document", async () => {

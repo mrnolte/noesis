@@ -87,6 +87,17 @@ pub struct SaveJob {
     pub(crate) fingerprint: Option<syntax::Fingerprint>,
 }
 
+/// What became of the record that a job was written ([`Writer::mark_saved`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveRecord {
+    /// The document knows its file as written.
+    Recorded,
+    /// The document has a newer file than the one written: nothing changed.
+    Superseded,
+    /// The document is no longer in the workspace.
+    Removed,
+}
+
 /// Why a document was not saved.
 #[derive(Debug, thiserror::Error)]
 pub enum SaveError {

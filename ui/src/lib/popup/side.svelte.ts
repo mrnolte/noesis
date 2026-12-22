@@ -3,7 +3,7 @@
 import { getContext, setContext } from "svelte";
 import type { HoverTarget } from "./hover.svelte";
 import { uiSettings } from "../settings.svelte";
-import { whileShown } from "../shell/shown";
+import { shown, whileShown } from "../shell/shown";
 
 interface PopupContext {
   revision(): number;
@@ -53,6 +53,8 @@ export class Dwell {
   }
 
   private show(target: HoverTarget, row: HTMLElement) {
+    // Gone or hidden while the pointer rested on it: nothing opens.
+    if (!shown(row)) return;
     this.target = target;
     this.row = row;
     this.unwatch?.();

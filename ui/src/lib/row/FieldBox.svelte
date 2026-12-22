@@ -1,5 +1,6 @@
 <!-- Inline text editing with stable display geometry. Enter/blur commits; Escape cancels. External changes stay visible as a hint without replacing the draft. Unchanged Ctrl/Cmd+click follows the underlying reference. -->
 <script lang="ts">
+  import { composing } from "../shell/keys";
   import { onDestroy, tick, untrack, type Snippet } from "svelte";
   import type { FieldError } from "../api/bindings";
   import { Requests, type Ticket } from "../async/requests";
@@ -209,6 +210,7 @@
 
   function onkeydown(event: KeyboardEvent) {
     event.stopPropagation();
+    if (composing(event)) return;
     if (event.key === "Escape") {
       event.preventDefault();
       cancel();

@@ -66,7 +66,7 @@ describe("tooltips", () => {
     expect(tip?.hidden).toBe(true);
   });
 
-  it.fails("a_hidden_tab_does_not_open_a_delayed_tooltip", async () => {
+  it("a_hidden_tab_does_not_open_a_delayed_tooltip", async () => {
     vi.useFakeTimers();
     installTooltips(document);
     const pane = document.createElement("div");
