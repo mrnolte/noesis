@@ -587,12 +587,15 @@ impl Core {
         let view = view_entity(&state, &snapshot, &sources, iri)?;
         let entity = model::iri(iri);
         let scope = entity_scope_of(&state, &snapshot, &sources, &entity);
-        let kind = view
-            .kinds
-            .first()
-            .map_or(model::EntityKind::Class, |k| (*k).into());
+        let kinds: Vec<model::EntityKind> = match view.kinds.as_slice() {
+            [] => vec![model::EntityKind::Class],
+            kinds => kinds.iter().map(|k| (*k).into()).collect(),
+        };
+        let mut frames: Vec<syntax::EntityFrame> = kinds
+            .into_iter()
+            .map(|kind| syntax::EntityFrame { kind, head: None })
+            .collect();
         let mut comps = Vec::new();
-        let mut head = None;
         for doc in &scope {
             let Some(document) = snapshot.document(*doc) else {
                 continue;
@@ -601,8 +604,11 @@ impl Core {
             for key in store.by_iri(&entity) {
                 if let Some(comp) = store.get(key) {
                     let slot = model::frame::place(comp, &entity, document.prefixes()).slot;
-                    if slot == model::frame::Slot::Declaration && head.is_none() {
-                        head = Some(*doc);
+                    if slot == model::frame::Slot::Declaration
+                        && let Some((kind, _)) = model::store::declared(&comp.component)
+                        && let Some(frame) = frames.iter_mut().find(|f| f.kind == kind)
+                    {
+                        frame.head.get_or_insert(*doc);
                     }
                     let own = !matches!(
                         slot,
@@ -612,9 +618,11 @@ impl Core {
                 }
             }
         }
+        // The kinds declared here first: what is said of the IRI whatever it is stands in the first frame.
+        frames.sort_by_key(|frame| frame.head.is_none());
         let prefixes_doc = snapshot
             .current_ontology()
-            .or(head)
+            .or_else(|| frames.iter().find_map(|frame| frame.head))
             .and_then(|d| snapshot.document(d));
         let prefixes = prefixes_doc
             .map(|d| model::tokens::with_built_in(d.prefixes()))
@@ -628,7 +636,7 @@ impl Core {
                 own: *own,
             })
             .collect();
-        let frame = syntax::frame_text(kind, &entity, &view.name, head, &parts, &prefixes);
+        let frame = syntax::frame_text(&frames, &entity, &view.name, &parts, &prefixes);
         let (highlights, folds) = whole_text(&frame.text, syntax::SyntaxLanguage::Manchester);
         let lines = frame
             .origins

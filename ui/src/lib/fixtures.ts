@@ -45,6 +45,7 @@ export function patchOf(view: EntityView, ids: AxiomIdDto[]): EntityPatch {
     editable: view.editable,
     imported_from: view.imported_from,
     documents: view.documents,
+    outside: view.outside,
     sections: view.sections.map((s) => ({
       id: s.id,
       title: s.title,
@@ -78,6 +79,7 @@ export function machineView(revision = 4): EntityView {
     kinds: ["Class"],
     editable: true,
     imported_from: null,
+    outside: [],
     documents: [
       { id: 0, name: "bfo-2020", path: shownAt("/p/imports/bfo-2020.owl"), editable: false, dirty: false },
       { id: 3, name: "mfg", path: shownAt("/p/ontologies/mfg.ttl"), editable: true, dirty: false },

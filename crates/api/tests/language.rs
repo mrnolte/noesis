@@ -279,7 +279,7 @@ fn target_alc_warns_on_inverse() {
         "no target yet"
     );
     open.core
-        .set_language_targets(inv, TargetSide::Ontology, &["ALC".to_owned()])
+        .set_language_targets(inv, TargetSide::Ontology, &[], &["ALC".to_owned()])
         .unwrap_or_else(|e| panic!("{e}"));
     let found = problems(&open, "project.profile-exceeded");
     assert_eq!(found.len(), 1, "{found:?}");
@@ -301,7 +301,7 @@ fn target_alc_warns_on_inverse() {
     assert!(problems(&open, "project.profile-exceeded").is_empty());
     assert!(
         open.core
-            .set_language_targets(inv, TargetSide::Ontology, &["ALX".to_owned()])
+            .set_language_targets(inv, TargetSide::Ontology, &[], &["ALX".to_owned()])
             .is_err()
     );
 }
@@ -328,7 +328,7 @@ fn clearing_targets_with_duplicates_undoes_and_redoes() {
     };
     assert_eq!(targets(&open), ["EL"]);
     open.core
-        .set_language_targets(inv, TargetSide::Ontology, &[])
+        .set_language_targets(inv, TargetSide::Ontology, &["EL".to_owned()], &[])
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(targets(&open), Vec::<String>::new());
     open.core.undo().unwrap_or_else(|e| panic!("{e}"));
@@ -368,15 +368,19 @@ fn language_target_written_absolute_inside_project_is_found() {
 /// Targets on one side are checked independently; reordering or repeating them changes nothing.
 #[test]
 fn several_targets_each_warn_and_the_same_again_is_nothing() {
-    use api::language::TargetSide;
+    use api::language::{TargetSide, TargetsSet};
     let open = project(&[("inv.ofn", INVERSE)]);
     let inv = doc(&open, "inv.ofn");
-    let set = |targets: &[&str]| {
-        let targets: Vec<String> = targets.iter().map(|t| (*t).to_owned()).collect();
+    let set = |expected: &[&str], targets: &[&str]| {
+        let texts = |t: &[&str]| t.iter().map(|t| (*t).to_owned()).collect::<Vec<String>>();
         open.core
-            .set_language_targets(inv, TargetSide::Ontology, &targets)
+            .set_language_targets(inv, TargetSide::Ontology, &texts(expected), &texts(targets))
+            .map(|set| match set {
+                TargetsSet::Set { applied } => applied.effect,
+                TargetsSet::Changed { current } => panic!("changed to {current:?}"),
+            })
     };
-    assert!(set(&["ALC", "EL"]).unwrap().is_some());
+    assert!(set(&[], &["ALC", "EL"]).unwrap());
     let found = problems(&open, "project.profile-exceeded");
     assert!(
         found.iter().any(|m| m.contains("beyond the target ALC")),
@@ -394,13 +398,13 @@ fn several_targets_each_warn_and_the_same_again_is_nothing() {
         .collect();
     assert_eq!(texts, ["EL", "ALC"], "profiles first");
     // The same in another order: no step, no run.
-    assert!(set(&["ALC", "EL"]).unwrap().is_none());
-    assert!(set(&["EL", "ALC"]).unwrap().is_none());
+    assert!(!set(&["ALC", "EL"], &["ALC", "EL"]).unwrap());
+    assert!(!set(&["EL", "ALC"], &["EL", "ALC"]).unwrap());
     // Two names are no target.
-    assert!(set(&["ALC", "SHIQ"]).is_err());
+    assert!(set(&["EL", "ALC"], &["ALC", "SHIQ"]).is_err());
     // None at all: removed; again: nothing.
-    assert!(set(&[]).unwrap().is_some());
-    assert!(set(&[]).unwrap().is_none());
+    assert!(set(&["EL", "ALC"], &[]).unwrap());
+    assert!(!set(&[], &[]).unwrap());
     assert!(problems(&open, "project.profile-exceeded").is_empty());
 }
 
@@ -410,7 +414,7 @@ fn profile_target_el_warns_on_only() {
     let open = project(&[("inv.ofn", INVERSE)]);
     let inv = doc(&open, "inv.ofn");
     open.core
-        .set_language_targets(inv, TargetSide::Ontology, &["EL".to_owned()])
+        .set_language_targets(inv, TargetSide::Ontology, &[], &["EL".to_owned()])
         .unwrap_or_else(|e| panic!("{e}"));
     let found = problems(&open, "project.profile-exceeded");
     // Both `only` axioms are outside EL; the inverse is one more.
@@ -444,7 +448,7 @@ SubClassOf(:A ObjectMaxCardinality(1 :p))
     use api::language::TargetSide;
     let card = doc(&open, "card.ofn");
     open.core
-        .set_language_targets(card, TargetSide::Ontology, &["DL".to_owned()])
+        .set_language_targets(card, TargetSide::Ontology, &[], &["DL".to_owned()])
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(problems(&open, "owl.profile-violation").len(), 1);
     assert!(problems(&open, "project.profile-exceeded").is_empty());
@@ -493,7 +497,7 @@ Import(<http://example.com/lib>)",
         .problem_summary(&api::ProblemFilter::default())
         .unwrap_or_else(|e| panic!("{e}"));
     open.core
-        .set_language_targets(main, TargetSide::Closure, &["ALC".to_owned()])
+        .set_language_targets(main, TargetSide::Closure, &[], &["ALC".to_owned()])
         .unwrap_or_else(|e| panic!("{e}"));
     // The Problems window has them without a whole check: from the index as the task tells them.
     let start = Instant::now();
@@ -571,13 +575,90 @@ fn target_violations_come_without_waiting() {
         let _ = open.events.recv_timeout(Duration::from_millis(100));
     };
     open.core
-        .set_language_targets(inv, TargetSide::Ontology, &["ALC".to_owned()])
+        .set_language_targets(inv, TargetSide::Ontology, &[], &["ALC".to_owned()])
         .unwrap_or_else(|e| panic!("{e}"));
     let start = Instant::now();
     while warnings(&open) <= base {
         assert!(start.elapsed() < Duration::from_secs(30), "never told");
         let _ = open.events.recv_timeout(Duration::from_millis(200));
     }
+}
+
+/// Targets chosen on others than the settings file holds by now write nothing, whether the change came before the
+/// call or between its plan and the file; the other side's targets stay as they are in the file.
+#[test]
+fn targets_changed_elsewhere_are_not_overwritten() {
+    use api::language::{TargetSide, TargetsSet};
+    let settings = |ontology: &str| {
+        format!(
+            "[[language.target]]\nfile = \"inv.ofn\"\nontology = {ontology}\nclosure = \"DL\"\n"
+        )
+    };
+    let open = project(&[
+        ("inv.ofn", INVERSE),
+        (".noesis/settings.toml", &settings("\"EL\"")),
+    ]);
+    let inv = doc(&open, "inv.ofn");
+    let file = open.info.root.join(".noesis/settings.toml");
+    let texts = |t: &[&str]| t.iter().map(|t| (*t).to_owned()).collect::<Vec<String>>();
+    let set = |expected: &[&str], targets: &[&str]| {
+        open.core
+            .set_language_targets(inv, TargetSide::Ontology, &texts(expected), &texts(targets))
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    let changed = |current: &[&str]| TargetsSet::Changed {
+        current: texts(current),
+    };
+    // Added elsewhere, before the project reads the file again.
+    let added = settings("[\"EL\", \"RL\"]");
+    fs::write(&file, &added).unwrap();
+    assert_eq!(set(&["EL"], &["EL", "QL"]), changed(&["EL", "RL"]));
+    assert_eq!(fs::read_to_string(&file).unwrap(), added);
+    // Removed elsewhere between the plan and the write.
+    let hold = tasks::pause::hold("settings.planned");
+    let removed = settings("\"RL\"");
+    let answer = std::thread::scope(|scope| {
+        let setting = scope.spawn(|| set(&["EL", "RL"], &["EL", "QL", "RL"]));
+        assert!(hold.reached(Duration::from_secs(10)));
+        fs::write(&file, &removed).unwrap();
+        hold.release();
+        setting.join().unwrap()
+    });
+    assert_eq!(answer, changed(&["RL"]));
+    assert_eq!(fs::read_to_string(&file).unwrap(), removed);
+    assert!(open.core.undo_state().unwrap().undo.is_none());
+    // Confirmed on what is there now.
+    assert!(matches!(set(&["RL"], &["QL", "RL"]), TargetsSet::Set { applied } if applied.effect));
+    let written = fs::read_to_string(&file).unwrap();
+    assert!(
+        written.contains("ontology = [\"QL\", \"RL\"]") && written.contains("closure = \"DL\""),
+        "{written}"
+    );
+}
+
+/// Targets written with space around them are the ones shown: they can be changed.
+#[test]
+fn targets_written_with_space_can_be_changed() {
+    use api::language::{TargetSide, TargetsSet};
+    let open = project(&[
+        ("inv.ofn", INVERSE),
+        (
+            ".noesis/settings.toml",
+            "[[language.target]]\nfile = \"inv.ofn\"\nontology = [\" EL\", \"\"]\n",
+        ),
+    ]);
+    let inv = doc(&open, "inv.ofn");
+    let shown: Vec<String> = settled(&open, inv)
+        .document_targets
+        .into_iter()
+        .map(|t| t.text)
+        .collect();
+    assert_eq!(shown, ["EL"]);
+    let set = open
+        .core
+        .set_language_targets(inv, TargetSide::Ontology, &shown, &["QL".to_owned()])
+        .unwrap();
+    assert!(matches!(set, TargetsSet::Set { .. }), "{set:?}");
 }
 
 /// The details of the Language window for `doc`, once they are computed.
@@ -776,7 +857,7 @@ fn target_problems_show_where_they_lead() {
     let open = project(&[("inv.ofn", INVERSE)]);
     let inv = doc(&open, "inv.ofn");
     open.core
-        .set_language_targets(inv, TargetSide::Ontology, &["EL".to_owned()])
+        .set_language_targets(inv, TargetSide::Ontology, &[], &["EL".to_owned()])
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(!problems(&open, "project.profile-exceeded").is_empty());
     let missing = shown_where_they_lead(&open, Some("project.profile-exceeded"));
@@ -807,7 +888,9 @@ fn every_problem_of_acme_mfg_shows_where_it_leads() {
     let docs: Vec<DocId> = open.info.documents.iter().map(|d| d.id).collect();
     for d in docs {
         for side in [TargetSide::Ontology, TargetSide::Closure] {
-            let _ = open.core.set_language_targets(d, side, &["ALC".to_owned()]);
+            let _ = open
+                .core
+                .set_language_targets(d, side, &[], &["ALC".to_owned()]);
         }
     }
     assert!(!problems(&open, "project.profile-exceeded").is_empty());
@@ -933,7 +1016,6 @@ fn language_problem_of_a_punning_is_in_its_ontology() {
 }
 
 #[test]
-#[should_panic(expected = "removed axiom counted on the current language page")]
 fn language_page_does_not_count_removed_constructs_as_current() {
     use api::language::TargetSide;
     use api::language_details::LanguageGroupKey;
@@ -968,7 +1050,6 @@ fn language_page_does_not_count_removed_constructs_as_current() {
 }
 
 #[test]
-#[should_panic(expected = "one imported axiom counted multiple times")]
 fn import_summary_counts_axioms_once_for_multiple_profile_violations() {
     use api::language::TargetSide;
     let dir = folder();
@@ -994,7 +1075,7 @@ fn import_summary_counts_axioms_once_for_multiple_profile_violations() {
     let open = open(&root, vec![dir]);
     let main = doc(&open, "main.ofn");
     open.core
-        .set_language_targets(main, TargetSide::Closure, &["EL".to_owned()])
+        .set_language_targets(main, TargetSide::Closure, &[], &["EL".to_owned()])
         .unwrap();
     let found = problems(&open, "project.profile-exceeded");
     let snapshot = open.core.snapshots().latest();
@@ -1026,7 +1107,6 @@ fn import_summary_counts_axioms_once_for_multiple_profile_violations() {
 }
 
 #[test]
-#[should_panic(expected = "new axiom paired with the old violation")]
 fn language_page_pairs_the_replaced_axiom_with_its_current_violation() {
     use api::edit::{FieldEditDto, FieldTarget, FieldValueDto};
     use api::language::TargetSide;

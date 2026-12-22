@@ -32,6 +32,6 @@ export function treeDrop(dragged: DraggedEntity[], over: TreeOver | null, copy: 
     return { to: null, copy: false, label: "Move to Top Level" };
   }
   if (dragged.some((d) => d.iri === over.iri)) return null;
-  if (!copy && dragged.every((d) => d.from === over.iri)) return null;
+  if (dragged.every((d) => d.from === over.iri)) return null;
   return { to: over.iri, copy, label: `${copy ? "Add" : "Move"} under ${over.name}` };
 }

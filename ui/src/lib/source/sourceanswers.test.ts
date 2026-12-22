@@ -4,10 +4,10 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync, tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
-import type { InputDto } from "../api/bindings";
+import type { InputDto, ModelChanged } from "../api/bindings";
 import { Workspace, type Tab } from "../shell/workspace.svelte";
 import SourceEditor from "./SourceEditor.svelte";
-import { cleanUp, mountTest, unmountTest, until } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, unmountTest, until } from "../../test/helpers";
 
 let ws: Workspace | null = null;
 afterEach(() =>
@@ -50,6 +50,92 @@ function workspace(answer: (cmd: string, args: Record<string, unknown>) => unkno
   tab.mode = "source";
   return { w, tab };
 }
+
+function changed(revision: number, part: Partial<ModelChanged> = {}): ModelChanged {
+  return {
+    revision, label: "Edit", changed_docs: [3], changed_iris: [], headers: [], prefixes: [], texts: [3], saved: [],
+    current_ontology: false, current: null, documents_added: [], documents_removed: [], documents_moved: [], undo_forgotten: [],
+    axioms: { added: [], removed: [], replaced: [] }, rerender: false, input: null, ...part,
+  };
+}
+
+describe("changes while a source loads", () => {
+  it("a_text_mapped_before_its_first_load_answers_is_loaded_again", async () => {
+    const first = deferred<unknown>();
+    let reads = 0;
+    const { w, tab } = workspace((cmd, a) => {
+      if (cmd !== "open_source") return null;
+      reads++;
+      return reads === 1 ? first.promise : { editor: reads, view: { ...source(a.doc as number, "abcdef mapped"), version: 6 } };
+    });
+    await w.listen();
+    mountTest(SourceEditor, { target: document.body, props: { ws: w, tab } });
+    await until(() => reads === 1);
+    await emitCore("ModelChanged", changed(6, { changed_docs: [], rerender: true }));
+    // The answer is from before: the text was not mapped then.
+    first.resolve({ editor: 1, view: { ...source(3), partial: true, editable: false, reason: "Mapping" } });
+    await until(() => w.sources.get(tab.id)?.state.doc.toString() === "abcdef mapped");
+    expect(w.sources.get(tab.id)?.state.readOnly).toBe(false);
+    expect(reads).toBe(2);
+  });
+
+  it("a_change_of_the_target_before_does_not_load_the_next_one_twice", async () => {
+    const second = deferred<unknown>();
+    const reads: unknown[] = [];
+    const { w, tab } = workspace((cmd, a) => {
+      if (cmd !== "open_source") return null;
+      reads.push(a.doc);
+      return a.doc === 4 ? second.promise : { editor: 1, view: source(3) };
+    });
+    await w.listen();
+    mountTest(SourceEditor, { target: document.body, props: { ws: w, tab } });
+    await until(() => w.sources.size === 1);
+    tab.target = { type: "ontology", doc: 4 };
+    tab.key = "ontology:4";
+    flushSync();
+    await until(() => reads.includes(4));
+    await emitCore("ModelChanged", changed(6));
+    second.resolve({ editor: 2, view: source(4, "other") });
+    await until(() => w.sources.get(tab.id)?.state.doc.toString() === "other");
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(reads).toEqual([3, 4]);
+  });
+
+  it("the_source_of_an_entity_shows_the_latest_answer_whatever_the_order", async () => {
+    const entity = (revision: number, text: string) => ({ revision, iri: "urn:a", text, lines: text.split("\n").map(() => ({ doc: null, editable: false })), highlights: [], folds: [], documents: [] });
+    const six = deferred<unknown>();
+    const failing = deferred<unknown>();
+    let reads = 0;
+    const { w, tab } = workspace((cmd) => {
+      if (cmd !== "view_entity_source") return null;
+      reads++;
+      if (reads === 2) return six.promise;
+      if (reads === 4) return failing.promise.then(() => Promise.reject({ code: "UnknownEntity", message: "gone" }));
+      return entity(reads === 1 ? 5 : reads === 3 ? 7 : 9, `text ${reads}`);
+    });
+    tab.target = { type: "entity", iri: "urn:a" };
+    tab.key = "entity:urn:a";
+    await w.listen();
+    mountTest(SourceEditor, { target: document.body, props: { ws: w, tab } });
+    const text = () => w.sources.get(tab.id)?.state.doc.toString();
+    await until(() => text() === "text 1");
+    await emitCore("ModelChanged", changed(6));
+    await emitCore("ModelChanged", changed(7));
+    await until(() => text() === "text 3");
+    six.resolve(entity(6, "text 2"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(text()).toBe("text 3");
+    // An error of an older question neither closes the tab nor shows.
+    await emitCore("ModelChanged", changed(8));
+    await emitCore("ModelChanged", changed(9));
+    await until(() => text() === "text 5");
+    failing.resolve(null);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(text()).toBe("text 5");
+    expect(w.tab(tab.id)).toBeDefined();
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+});
 
 describe("source editor answers", () => {
   it("colors_of_the_document_shown_before_do_not_reach_the_one_shown_now", async () => {

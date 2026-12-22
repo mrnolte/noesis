@@ -2,8 +2,8 @@
 //!
 //! Each finding belongs to one scope: an IRI, a document, a component, a label or a cycle. An update collects the
 //! scopes a change touches (the IRIs of the changed components, their documents, the components themselves, the
-//! labels they give or take) and computes only those again. Counters per document (IRIs per namespace, IRIs of each
-//! import, names per convention) follow the same IRIs: what an IRI contributes before and after the change.
+//! labels they give or take) and computes only those again. What is counted per document (its IRIs, those of each
+//! import, names per convention) follows the same IRIs: what an IRI contributes before and after the change.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -121,6 +121,17 @@ struct Touched {
     text_properties_changed: bool,
     /// Kinds of entities declared or undeclared in a project document.
     declared_kinds: BTreeSet<model::EntityKind>,
+    /// Classes whose named superclasses, or the axioms that state them, changed.
+    edges: BTreeSet<Iri>,
+}
+
+/// What a change of the context touches besides the components of the affected documents.
+#[derive(Default)]
+struct ContextChange {
+    /// The project documents before the change.
+    project: BTreeSet<DocId>,
+    /// Properties with a domain or range in a document that some project document now sees, or no longer sees.
+    properties: HashSet<Iri>,
 }
 
 /// The progress of indexing a change, told per component and weighted by the relative cost of the steps (facts 1,
@@ -202,12 +213,22 @@ pub(crate) enum Scope {
 /// Counters of a project document.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DocCounts {
-    /// Distinct IRIs of the document by namespace ([`names::namespace`]).
-    pub namespaces: HashMap<String, u32>,
+    /// The IRIs of the document, in order: those below a prefix are neighbors.
+    pub iris: BTreeSet<Iri>,
     /// Distinct IRIs of the document declared in the closure of each import (by imported IRI).
     pub imports: HashMap<String, u32>,
     /// Entities declared in the document by naming convention (P22).
     pub conventions: BTreeMap<&'static str, BTreeSet<Iri>>,
+}
+
+impl DocCounts {
+    /// Whether an IRI of the document starts with `namespace`, wherever that ends (`…/obo/GO_`, `urn:example:`).
+    pub fn uses_namespace(&self, namespace: &str) -> bool {
+        self.iris
+            .range(model::iri(namespace)..)
+            .next()
+            .is_some_and(|iri| iri.starts_with(namespace))
+    }
 }
 
 /// What one IRI contributes to the counters of one document.
@@ -230,6 +251,9 @@ pub struct Analysis {
     /// Shared: holders of a finding need no copy of it.
     findings: HashMap<Scope, Vec<Arc<Finding>>>,
     ids: HashMap<FindingId, Scope>,
+    /// The cycle found from each class that is on one.
+    cycle_of: HashMap<Iri, Vec<Iri>>,
+    /// The cycles of `cycle_of` by member.
     cycles: HashMap<Iri, BTreeSet<Vec<Iri>>>,
 }
 
@@ -319,22 +343,59 @@ impl Analysis {
             .chain(new.documents())
             .map(|d| d.id())
             .collect();
+        let closures: HashMap<DocId, Vec<DocId>> = docs
+            .iter()
+            .map(|doc| (*doc, context.closure(*doc)))
+            .collect();
+        let same_closure = |doc: &DocId| self.closure(*doc) == closure_in(&closures, *doc);
         let affected: BTreeSet<_> = docs
             .iter()
             .copied()
             .filter(|doc| {
                 self.context.project.contains(doc) != context.project.contains(doc)
                     || self.context.imports.get(doc) != context.imports.get(doc)
-                    || self.context.closure(*doc) != context.closure(*doc)
+                    || !same_closure(doc)
+                    // The same documents may be reached through another import.
+                    || context
+                        .imports
+                        .get(doc)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|import| import.doc)
+                        .any(|target| !same_closure(&target))
                     || (self.context.languages != context.languages
                         && (self.context.project.contains(doc) || context.project.contains(doc)))
             })
             .collect();
-        self.context = context;
-        self.closures = docs
+        // Documents a project document sees now and did not, or the other way round.
+        let mut sight_changed: HashSet<DocId> = HashSet::new();
+        for doc in &affected {
+            let seen = |project: &BTreeSet<DocId>, closure: Vec<DocId>| -> HashSet<DocId> {
+                if project.contains(doc) {
+                    closure.into_iter().collect()
+                } else {
+                    HashSet::new()
+                }
+            };
+            let before = seen(&self.context.project, self.closure(*doc));
+            let after = seen(&context.project, closure_in(&closures, *doc));
+            sight_changed.extend(before.symmetric_difference(&after));
+        }
+        let properties = self
+            .index
+            .properties
             .iter()
-            .map(|doc| (*doc, self.context.closure(*doc)))
+            .filter(|(_, property)| {
+                property
+                    .domains
+                    .keys()
+                    .chain(property.ranges.keys())
+                    .any(|id| sight_changed.contains(&id.doc))
+            })
+            .map(|(iri, _)| iri.clone())
             .collect();
+        let former = std::mem::replace(&mut self.context, context);
+        self.closures = closures;
         // The old counters under the new import context, before following the actual model delta.
         for doc in &affected {
             self.counts.remove(doc);
@@ -378,7 +439,11 @@ impl Analysis {
                 }
             }
         }
-        self.update_with(old, new, &delta, hooks)
+        let change = ContextChange {
+            project: former.project,
+            properties,
+        };
+        self.follow(old, new, &delta, change, hooks)
     }
 
     /// Calls `part` with the name of each part of the findings and a function that copies the part, to measure its
@@ -408,6 +473,7 @@ impl Analysis {
             )
         });
         part("finding ids", &|| copy(&self.ids));
+        part("cycle of", &|| copy(&self.cycle_of));
         part("cycles", &|| copy(&self.cycles));
         let index = &self.index;
         part("index: namespaces", &|| copy(&index.namespaces));
@@ -447,8 +513,7 @@ impl Analysis {
         )
     }
 
-    /// Like [`Analysis::update`], telling `progress` how many of the scopes to check are done as it goes. The steps:
-    /// what the change touches, the index and counters after it, the scopes to check again, and checking them.
+    /// Like [`Analysis::update`], telling `progress` how many of the scopes to check are done as it goes.
     pub fn update_with(
         &mut self,
         old: &Snapshot,
@@ -456,24 +521,47 @@ impl Analysis {
         delta: &Delta,
         hooks: &mut Hooks<'_>,
     ) -> Changes {
+        self.follow(old, new, delta, ContextChange::default(), hooks)
+    }
+
+    /// Follows `delta` and `change`. The steps: what they touch, the index and counters after it, the scopes to
+    /// check again, and checking them.
+    fn follow(
+        &mut self,
+        old: &Snapshot,
+        new: &Snapshot,
+        delta: &Delta,
+        change: ContextChange,
+        hooks: &mut Hooks<'_>,
+    ) -> Changes {
         let mut progress = IndexProgress::new(delta);
-        let Some(mut touched) = self.touched(old, new, delta, hooks, &mut progress) else {
+        let Some(mut touched) =
+            self.touched(old, new, delta, &change.project, hooks, &mut progress)
+        else {
             return Changes::default();
         };
+        touched.iris.extend(change.properties);
         if !self.recount(old, new, &mut touched, hooks, &mut progress) {
             return Changes::default();
         }
+        let edges = std::mem::take(&mut touched.edges);
         let scopes = self.scopes(new, touched);
-        self.check(new, scopes, hooks)
+        let Some(mut changes) = self.check(new, scopes, hooks) else {
+            return Changes::default();
+        };
+        self.follow_cycles(&edges, &mut changes);
+        normalize(&mut changes);
+        changes
     }
 
-    /// What `delta` touches: its components that exist, and the IRIs, documents, labels and subjects they name;
-    /// `None` if `hooks` stopped it.
+    /// What `delta` touches: its components that exist, and the IRIs, documents, labels and subjects they name, with
+    /// `former` the project documents before a change of the context; `None` if `hooks` stopped it.
     fn touched(
         &self,
         old: &Snapshot,
         new: &Snapshot,
         delta: &Delta,
+        former: &BTreeSet<DocId>,
         hooks: &mut Hooks<'_>,
         progress: &mut IndexProgress,
     ) -> Option<Touched> {
@@ -524,10 +612,15 @@ impl Analysis {
                     }
                     model::facts::Shape::OntologyId { .. } => touched.rebuild_owners = true,
                     model::facts::Shape::Declaration => {
-                        if self.context.project.contains(&id.doc)
+                        if (self.context.project.contains(&id.doc) || former.contains(&id.doc))
                             && let Some((kind, _)) = model::store::declared(&comp.component)
                         {
                             touched.declared_kinds.insert(kind);
+                        }
+                    }
+                    model::facts::Shape::SubClassOf { sub, sup } => {
+                        if let (Some(sub), Some(_)) = (&sub.named, &sup.named) {
+                            touched.edges.insert(sub.clone());
                         }
                     }
                     model::facts::Shape::SubPropertyOf {
@@ -683,9 +776,6 @@ impl Analysis {
             labels.extend(self.label_keys_of(new, iri));
             if !names::is_built_in(iri) {
                 scopes.insert(Scope::Iri(iri.clone()));
-                if let Some(cycles) = self.cycles.get(iri) {
-                    scopes.extend(cycles.iter().cloned().map(Scope::Cycle));
-                }
             }
         }
         scopes.extend(docs.into_iter().map(Scope::Doc));
@@ -718,10 +808,14 @@ impl Analysis {
         scopes
     }
 
-    /// Computes the findings of `scopes` again, those `hooks` wants first, and the cycles found through them.
-    fn check(&mut self, new: &Snapshot, scopes: BTreeSet<Scope>, hooks: &mut Hooks<'_>) -> Changes {
+    /// Computes the findings of `scopes` again, those `hooks` wants first; `None` if `hooks` stopped it.
+    fn check(
+        &mut self,
+        new: &Snapshot,
+        scopes: BTreeSet<Scope>,
+        hooks: &mut Hooks<'_>,
+    ) -> Option<Changes> {
         let mut changes = Changes::default();
-        let mut cycle_scopes: Vec<Vec<Iri>> = Vec::new();
         // Publish findings for visible scopes before checking the rest.
         let mut wanted = (hooks.wanted)().unwrap_or_default();
         let mut scopes: Vec<Scope> = scopes.into_iter().collect();
@@ -749,7 +843,7 @@ impl Analysis {
             if done % step == 0 {
                 (hooks.progress)(Phase::Check, done, total);
                 if (hooks.stop)() {
-                    return changes;
+                    return None;
                 }
                 // A tab opened meanwhile: what it shows and is not checked yet goes next, and is told right after.
                 if let Some(now) = (hooks.wanted)() {
@@ -768,79 +862,92 @@ impl Analysis {
                 next = later((hooks.early)(self));
             }
             let scope = scopes[done].clone();
-            let old_findings = self.findings.remove(&scope).unwrap_or_default();
-            if let Scope::Cycle(members) = &scope {
-                for member in members {
-                    if let Some(set) = self.cycles.get_mut(member) {
-                        set.remove(members);
-                        if set.is_empty() {
-                            self.cycles.remove(member);
-                        }
-                    }
-                }
-            }
-            let mut new_findings = match &scope {
-                Scope::Iri(iri) => {
-                    if let Some(cycle) = rules::cycle(self, new, iri) {
-                        cycle_scopes.push(cycle);
-                    }
-                    rules::entity(self, new, iri)
-                }
+            let found = match &scope {
+                Scope::Iri(iri) => rules::entity(self, new, iri),
                 Scope::Doc(doc) => rules::document(self, new, *doc),
                 Scope::Comp(id) => rules::component(self, new, *id),
                 Scope::Label(key) => rules::label(self, new, key),
                 Scope::Subject(iri) => rules::subject(self, new, iri),
-                Scope::Cycle(_) => Vec::new(),
+                Scope::Cycle(members) => rules::cycle_findings(self, members),
             };
-            new_findings.sort_by(|a, b| a.key.cmp(&b.key));
-            let new_findings = shared(new_findings);
-            self.record(&mut changes, &old_findings, &new_findings);
-            for finding in &old_findings {
-                if self.ids.get(&finding.id()) == Some(&scope) {
-                    self.ids.remove(&finding.id());
-                }
-            }
-            for finding in &new_findings {
-                self.ids.insert(finding.id(), scope.clone());
-            }
-            if !new_findings.is_empty() {
-                self.findings.insert(scope, new_findings);
-            }
+            self.replace(scope, found, &mut changes);
         }
         if !told {
             (hooks.early)(self);
         }
-        // Cycles found through a touched class; one scope per cycle, whichever class found it.
-        for members in cycle_scopes {
-            let scope = Scope::Cycle(members.clone());
-            if self.findings.contains_key(&scope) {
-                continue;
-            }
-            let findings = shared(rules::cycle_findings(self, new, &members));
-            self.record(&mut changes, &[], &findings);
-            for member in &members {
-                self.cycles
-                    .entry(member.clone())
-                    .or_default()
-                    .insert(members.clone());
-            }
-            for finding in &findings {
-                self.ids.insert(finding.id(), scope.clone());
-            }
-            if !findings.is_empty() {
-                self.findings.insert(scope, findings);
+        Some(changes)
+    }
+
+    /// Holds `found` as the findings of `scope` instead of those so far.
+    fn replace(&mut self, scope: Scope, mut found: Vec<Finding>, changes: &mut Changes) {
+        found.sort_by(|a, b| a.key.cmp(&b.key));
+        let found = shared(found);
+        let former = self.findings.remove(&scope).unwrap_or_default();
+        self.record(changes, &former, &found);
+        for finding in &former {
+            if self.ids.get(&finding.id()) == Some(&scope) {
+                self.ids.remove(&finding.id());
             }
         }
-        normalize(&mut changes);
-        changes
+        for finding in &found {
+            self.ids.insert(finding.id(), scope.clone());
+        }
+        if !found.is_empty() {
+            self.findings.insert(scope, found);
+        }
+    }
+
+    /// Follows changed superclass edges of the classes `edges` in the cycles. Each class on a cycle reports one, so
+    /// a class needs its own again if the cycle it reports loses an edge (its members are those of a cycle through
+    /// a changed class) or if it can reach a new edge and come back (it is in one component with a changed class).
+    fn follow_cycles(&mut self, edges: &BTreeSet<Iri>, changes: &mut Changes) {
+        let mut scopes: BTreeSet<Vec<Iri>> = edges
+            .iter()
+            .filter_map(|class| self.cycles.get(class))
+            .flatten()
+            .cloned()
+            .collect();
+        let mut classes: BTreeSet<Iri> = scopes.iter().flatten().cloned().collect();
+        classes.extend(rules::classes_in_cycles(&self.index.supers, edges));
+        classes.retain(|class| !names::is_built_in(class));
+        for class in classes {
+            let cycle = rules::cycle(self, &class);
+            if cycle.as_ref() == self.cycle_of.get(&class) {
+                continue;
+            }
+            scopes.extend(cycle.clone());
+            scopes.extend(match cycle {
+                Some(cycle) => self.cycle_of.insert(class, cycle),
+                None => self.cycle_of.remove(&class),
+            });
+        }
+        for members in scopes {
+            let reported = members
+                .iter()
+                .any(|class| self.cycle_of.get(class) == Some(&members));
+            for member in &members {
+                let through = self.cycles.entry(member.clone()).or_default();
+                if reported {
+                    through.insert(members.clone());
+                } else {
+                    through.remove(&members);
+                }
+                if through.is_empty() {
+                    self.cycles.remove(member);
+                }
+            }
+            let found = if reported {
+                rules::cycle_findings(self, &members)
+            } else {
+                Vec::new()
+            };
+            self.replace(Scope::Cycle(members), found, changes);
+        }
     }
 
     /// The import closure of `doc`, `doc` first.
     pub(crate) fn closure(&self, doc: DocId) -> Vec<DocId> {
-        self.closures
-            .get(&doc)
-            .cloned()
-            .unwrap_or_else(|| vec![doc])
+        closure_in(&self.closures, doc)
     }
 
     fn record(&self, changes: &mut Changes, old: &[Arc<Finding>], new: &[Arc<Finding>]) {
@@ -910,7 +1017,11 @@ impl Analysis {
             }
         };
         if contribution.present {
-            bump(&mut counts.namespaces, names::namespace(iri));
+            if add {
+                counts.iris.insert(iri.clone());
+            } else {
+                counts.iris.remove(iri);
+            }
         }
         for import in &contribution.imports {
             bump(&mut counts.imports, import);
@@ -927,6 +1038,11 @@ impl Analysis {
             }
         }
     }
+}
+
+/// The closure of `doc` in `closures`, `doc` alone if it has none there.
+fn closure_in(closures: &HashMap<DocId, Vec<DocId>>, doc: DocId) -> Vec<DocId> {
+    closures.get(&doc).cloned().unwrap_or_else(|| vec![doc])
 }
 
 fn is_annotation(comp: &Comp) -> bool {

@@ -16,12 +16,21 @@ export function editsOf(changes: ChangeSet): TextEditDto[] {
   return edits;
 }
 
-/** The smallest change from `old` to `next`: one replacement between the common prefix and suffix. */
+/** Whether position `at` of `text` is between the two units of one character. */
+function splits(text: string, at: number): boolean {
+  const high = text.charCodeAt(at - 1);
+  const low = text.charCodeAt(at);
+  return high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff;
+}
+
+/** The smallest change from `old` to `next`: one replacement between the common prefix and suffix, of whole characters
+ *  also where two of them share a surrogate. */
 export function smallestChange(old: string, next: string): { from: number; to: number; insert: string } | null {
   if (old === next) return null;
   let start = 0;
   const max = Math.min(old.length, next.length);
   while (start < max && old.charCodeAt(start) === next.charCodeAt(start)) start++;
+  if (splits(old, start) || splits(next, start)) start--;
   let end = 0;
   while (
     end < max - start &&
@@ -29,6 +38,7 @@ export function smallestChange(old: string, next: string): { from: number; to: n
   ) {
     end++;
   }
+  if (splits(old, old.length - end) || splits(next, next.length - end)) end--;
   return { from: start, to: old.length - end, insert: next.slice(start, next.length - end) };
 }
 

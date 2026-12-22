@@ -37,7 +37,7 @@ async function mountMfg(language: () => LanguageDto): Promise<{ asked: number; s
       switch (cmd) {
         case "set_language_targets":
           calls.set.push(args);
-          return { revision: view.revision, label: "Set Targets", effect: true, changed_docs: [], created: [] };
+          return { type: "Set", applied: { revision: view.revision, label: "Set Targets", effect: true, changed_docs: [], created: [] } };
         case "read_language_target": {
           const text = (args as { text: string }).text;
           if (text === "ALC") return "ALC";
@@ -103,7 +103,7 @@ describe("dia_10 expressivity and profiles in the metrics", () => {
 });
 
 describe("the metrics explain themselves and set targets", () => {
-  it.fails("open_target_popup_cannot_drop_a_profile_added_elsewhere", async () => {
+  it("open_target_popup_cannot_drop_a_profile_added_elsewhere", async () => {
     let profiles = ["EL"];
     const calls = await mountMfg(() => ({
       ...READY,
@@ -118,9 +118,11 @@ describe("the metrics explain themselves and set targets", () => {
     profiles = ["EL", "RL"];
     await emitCore("LanguageChanged", { doc: 3 });
     await until(() => pill()?.textContent === "EL, RL");
+    // The choice joined the change and asks for confirmation.
+    expect(document.querySelector(".tpop .changed")?.textContent).toContain("EL, RL");
     document.querySelector<HTMLButtonElement>(".tpop .btn.pri")?.click();
-    await tick();
-    expect(calls.set).not.toContainEqual({ doc: 3, side: "Ontology", targets: ["EL", "QL"] });
+    await until(() => calls.set.length === 1);
+    expect(calls.set).toEqual([{ doc: 3, side: "Ontology", expected: ["EL", "RL"], targets: ["EL", "QL", "RL"] }]);
   });
 
   it("a_click_explains_in_the_language_window", async () => {
@@ -162,8 +164,8 @@ describe("the metrics explain themselves and set targets", () => {
     await until(() => document.querySelector<HTMLButtonElement>('[role="dialog"] .btn.pri')?.disabled === false);
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await until(() => calls.set.length === 1);
-    expect(calls.set[0]).toMatchObject({ doc: 3, side: "Ontology", targets: ["EL", "RL", "ALC"] });
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(calls.set[0]).toMatchObject({ doc: 3, side: "Ontology", expected: [], targets: ["EL", "RL", "ALC"] });
+    await until(() => document.querySelector('[role="dialog"]') === null);
   });
 
   it("unchanged_targets_ask_nothing", async () => {

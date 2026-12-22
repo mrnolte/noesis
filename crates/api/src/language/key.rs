@@ -1,17 +1,27 @@
 //! Types the language computations share: which model a result is of, and where a finding is.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use model::{AxiomId, DocId, Document, Iri, Snapshot};
 
-/// The document versions of a snapshot, each by the address of its `Arc<Document>`: a document that changes, changes
-/// its address, so two keys are equal exactly when the snapshots hold the same versions.
-///
-/// An address names a version only while that version lives. Whoever keeps a key to compare it later also keeps the
-/// documents it names (the findings their `Arc`s, a language its versions); otherwise a freed address could be taken
-/// by a newer version and compare equal.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ModelKey(Vec<(DocId, usize)>);
+/// The document versions of a snapshot: a document that changes is another `Arc<Document>`, so two keys are equal
+/// exactly when the snapshots hold the same versions. The weak references keep no content, only the addresses from
+/// being given to a newer version.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ModelKey(Vec<(DocId, Weak<Document>)>);
+
+impl PartialEq for ModelKey {
+    fn eq(&self, other: &ModelKey) -> bool {
+        self.0.len() == other.0.len()
+            && self
+                .0
+                .iter()
+                .zip(&other.0)
+                .all(|((a, v), (b, w))| a == b && Weak::ptr_eq(v, w))
+    }
+}
+
+impl Eq for ModelKey {}
 
 impl ModelKey {
     /// The key of `snapshot`, in its order of documents.
@@ -19,7 +29,7 @@ impl ModelKey {
         ModelKey(
             snapshot
                 .documents()
-                .map(|d| (d.id(), Arc::as_ptr(d) as usize))
+                .map(|d| (d.id(), Arc::downgrade(d)))
                 .collect(),
         )
     }

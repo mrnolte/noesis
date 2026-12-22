@@ -129,11 +129,23 @@ function stubsOf(rows: Map<string, Row>): Map<string, Row> {
   return own;
 }
 
+/** What the view says of the documents of its rows, which holds for placeholders too. */
+interface Places {
+  editable: Set<number>;
+  /** Outside the import closure of the current ontology. */
+  outside: Set<number>;
+}
+
+function placesOf(documents: DocRef[], outside: number[] = []): Places {
+  return { editable: new Set(documents.filter((d) => d.editable).map((d) => d.id)), outside: new Set(outside) };
+}
+
 /** The placeholder of the row of `id` (its key `key`) among `own`, until its content comes. */
-function stub(id: AxiomIdDto, key: string, own: Map<string, Row>): Row {
+function stub(id: AxiomIdDto, key: string, own: Map<string, Row>, places: Places): Row {
   let row = own.get(key);
   if (row === undefined) {
-    row = { id, provenance: { doc: id.doc, inferred: false, editable: false, outside: false }, tokens: [], stale: null, fields: [], annotation: null, annotations: [], owners: [] };
+    const provenance = { doc: id.doc, inferred: false, editable: places.editable.has(id.doc), outside: places.outside.has(id.doc) };
+    row = { id, provenance, tokens: [], stale: null, fields: [], annotation: null, annotations: [], owners: [] };
     own.set(key, row);
     stubbed.add(row);
   }
@@ -156,7 +168,7 @@ function rowEntry(row: Row): Entry {
 
 /** The entries of `ids` in a group that was `previous`: unchanged rows at the start and the end keep their
  * entries by position, only the rows between are looked up. */
-function rowEntries(ids: AxiomIdDto[], rows: Map<string, Row>, changed: Set<string>, previous: Entry[] = []): Entry[] {
+function rowEntries(ids: AxiomIdDto[], rows: Map<string, Row>, changed: Set<string>, places: Places, previous: Entry[] = []): Entry[] {
   const same = (entry: Entry | undefined, id: AxiomIdDto) => {
     if (entry?.type !== "row") return false;
     const key = axiomKey(id);
@@ -171,7 +183,7 @@ function rowEntries(ids: AxiomIdDto[], rows: Map<string, Row>, changed: Set<stri
   const own = stubsOf(rows);
   for (let i = start; i < ids.length - end; i++) {
     const key = axiomKey(ids[i]);
-    out.push(rowEntry(rows.get(key) ?? stub(ids[i], key, own)));
+    out.push(rowEntry(rows.get(key) ?? stub(ids[i], key, own, places)));
   }
   for (let i = previous.length - end; i < previous.length; i++) out.push(previous[i]);
   return out;
@@ -194,6 +206,7 @@ function keepGroup(
   group: { id: string; title: string; bare: boolean; add: FieldKind | null; ids: AxiomIdDto[] },
   rows: Map<string, Row>,
   changed: Set<string>,
+  places: Places,
 ): VGroup {
   if (
     previous !== undefined &&
@@ -209,7 +222,7 @@ function keepGroup(
     title: group.title,
     bare: group.bare,
     add: group.add,
-    entries: rowEntries(group.ids, rows, changed, previous?.entries),
+    entries: rowEntries(group.ids, rows, changed, places, previous?.entries),
   };
 }
 
@@ -226,6 +239,15 @@ function keepSection(previous: VSection | undefined, id: string, title: string, 
   return { id, title, groups };
 }
 
+/** The rows of `ids`, placeholders where the content is still to come. */
+function rowsFor(ids: AxiomIdDto[], rows: Map<string, Row>, places: Places): Row[] {
+  const own = stubsOf(rows);
+  return ids.map((id) => {
+    const key = axiomKey(id);
+    return rows.get(key) ?? stub(id, key, own, places);
+  });
+}
+
 type CharacteristicGroup = Extract<Entry, { type: "characteristics" }>["groups"][number];
 
 /** The characteristics section: one entry with all groups, kept as a whole when nothing in it changed. */
@@ -234,6 +256,7 @@ function characteristics(
   section: { id: string; title: string; groups: { id: string; title: string; add: FieldKind | null; ids: AxiomIdDto[] }[] },
   rows: Map<string, Row>,
   changed: Set<string>,
+  places: Places,
 ): VSection {
   const before = previous?.groups[0]?.entries[0];
   const old = before?.type === "characteristics" ? before.groups : [];
@@ -253,7 +276,7 @@ function characteristics(
     id: g.id,
     title: g.title,
     add: g.add,
-    rows: g.ids.map((id) => rows.get(axiomKey(id))).filter((r): r is Row => r !== undefined),
+    rows: rowsFor(g.ids, rows, places),
   }));
   return characteristicsSection(section.id, section.title, groups);
 }
@@ -269,9 +292,13 @@ function characteristicsSection(id: string, title: string, groups: Characteristi
 function entitySections(
   sections: { id: string; title: string; groups: { id: string; title: string; add: FieldKind | null; ids: AxiomIdDto[]; rows: Row[] }[] }[],
   rows: Map<string, Row>,
+  places: Places,
 ): VSection[] {
   return sections.map((section) => {
-    if (section.id === "characteristics") return characteristicsSection(section.id, section.title, section.groups);
+    if (section.id === "characteristics") {
+      const groups = section.groups.map((g) => ({ id: g.id, title: g.title, add: g.add, rows: rowsFor(g.ids, rows, places) }));
+      return characteristicsSection(section.id, section.title, groups);
+    }
     const bare = section.groups.length === 1;
     return {
       id: section.id,
@@ -282,7 +309,7 @@ function entitySections(
         bare,
         add: group.add,
         // A long group has the content of its first rows only: placeholders for the others.
-        entries: rowEntries(group.ids, rows, new Set()),
+        entries: rowEntries(group.ids, rows, new Set(), places),
       })),
     };
   });
@@ -292,7 +319,7 @@ function entitySections(
 export function arrangeEntity(view: EntityView): Arranged {
   const rows = new Map<string, Row>();
   for (const s of view.sections) for (const g of s.groups) for (const r of g.rows) rows.set(axiomKey(r.id), r);
-  const sections = entitySections(view.sections, rows);
+  const sections = entitySections(view.sections, rows, placesOf(view.documents, view.outside));
   return {
     revision: view.revision,
     head: entityHead(view),
@@ -323,9 +350,10 @@ function applyRows(rows: Map<string, Row>, patched: Row[]): Set<string> {
 export function patchEntity(previous: Arranged, patch: EntityPatch): Arranged {
   const rows = previous.rows;
   const changed = applyRows(rows, patch.rows);
+  const places = placesOf(patch.documents, patch.outside);
   const sections = patch.sections.map((section) => {
     const before = previous.sections.find((s) => s.id === section.id);
-    if (section.id === "characteristics") return characteristics(before, section, rows, changed);
+    if (section.id === "characteristics") return characteristics(before, section, rows, changed, places);
     const bare = section.groups.length === 1;
     const groups = section.groups.map((group) =>
       keepGroup(
@@ -333,6 +361,7 @@ export function patchEntity(previous: Arranged, patch: EntityPatch): Arranged {
         { id: group.id, title: group.title, bare, add: group.add, ids: group.ids },
         rows,
         changed,
+        places,
       ),
     );
     return keepSection(before, section.id, section.title, groups);
@@ -424,9 +453,10 @@ function ontologyGroup(
   ids: AxiomIdDto[],
   rows: Map<string, Row>,
   changed: Set<string>,
+  doc: DocRef,
 ): VGroup {
   const before = previous?.sections.flatMap((s) => s.groups).find((g) => g.id === group.id);
-  return keepGroup(before, { ...group, ids }, rows, changed);
+  return keepGroup(before, { ...group, ids }, rows, changed, placesOf([doc]));
 }
 
 function ontologyHead(doc: DocRef, ontologyIri: string | null, format: string): Head {
@@ -457,8 +487,8 @@ export function arrangeOntology(view: OntologyView): Arranged {
       origin: originOf(view.source, view.cached_ms, view.doc.path),
       refreshAddress: view.source?.type === "Web" && view.cached_ms !== null ? view.source.address : null,
       metrics: view.header.metrics,
-      annotations: ontologyGroup(null, { ...ANNOTATIONS, add }, ids(view.header.annotations), rows, changed),
-      gca: ontologyGroup(null, { ...GCA, add: view.doc.editable ? "Expression" : null }, view.general_class_axiom_ids, rows, changed),
+      annotations: ontologyGroup(null, { ...ANNOTATIONS, add }, ids(view.header.annotations), rows, changed, view.doc),
+      gca: ontologyGroup(null, { ...GCA, add: view.doc.editable ? "Expression" : null }, view.general_class_axiom_ids, rows, changed, view.doc),
       editable: view.doc.editable,
     }),
     documents: view.documents,
@@ -473,18 +503,18 @@ export function arrangeOntology(view: OntologyView): Arranged {
 export function withRows(previous: Arranged, rows: Row[]): Arranged {
   const changed = applyRows(previous.rows, rows);
   if (changed.size === 0) return previous;
+  const now = (row: Row) => previous.rows.get(axiomKey(row.id)) ?? row;
+  const filled = (entry: Entry): Entry => {
+    if (entry.type !== "row" && entry.type !== "characteristics") return entry;
+    if (!rowsOf(entry).some((row) => changed.has(axiomKey(row.id)))) return entry;
+    if (entry.type === "row") return rowEntry(now(entry.row));
+    return { ...entry, groups: entry.groups.map((g) => ({ ...g, rows: g.rows.map(now) })) };
+  };
   const sections = previous.sections.map((section) => {
-    const groups = section.groups.map((group) =>
-      group.entries.some((e) => e.type === "row" && changed.has(axiomKey(e.row.id)))
-        ? {
-            ...group,
-            entries: group.entries.map((e) => {
-              const row = e.type === "row" ? previous.rows.get(axiomKey(e.row.id)) : undefined;
-              return row !== undefined && changed.has(axiomKey(row.id)) ? rowEntry(row) : e;
-            }),
-          }
-        : group,
-    );
+    const groups = section.groups.map((group) => {
+      const entries = group.entries.map(filled);
+      return entries.every((e, i) => e === group.entries[i]) ? group : { ...group, entries };
+    });
     return groups.every((g, i) => g === section.groups[i]) ? section : { ...section, groups };
   });
   return { ...previous, sections };
@@ -508,8 +538,8 @@ export function patchOntology(previous: Arranged, patch: OntologyPatch): Arrange
         origin: originOf(patch.source, patch.cached_ms, patch.doc.path),
         refreshAddress: patch.source?.type === "Web" && patch.cached_ms !== null ? patch.source.address : null,
         metrics: patch.metrics,
-        annotations: ontologyGroup(previous, { ...ANNOTATIONS, add }, patch.annotations, rows, changed),
-        gca: ontologyGroup(previous, { ...GCA, add: patch.doc.editable ? "Expression" : null }, patch.general_class_axioms, rows, changed),
+        annotations: ontologyGroup(previous, { ...ANNOTATIONS, add }, patch.annotations, rows, changed, patch.doc),
+        gca: ontologyGroup(previous, { ...GCA, add: patch.doc.editable ? "Expression" : null }, patch.general_class_axioms, rows, changed, patch.doc),
         editable: patch.doc.editable,
       },
       previous.sections,

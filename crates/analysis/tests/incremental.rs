@@ -68,14 +68,7 @@ proptest! {
                 }
             });
             let rebuilt = Analysis::new(f.context(), &f.snapshot());
-            let (a, b) = (all(&analysis), all(&rebuilt));
-            let only_followed: Vec<_> = a.iter().filter(|x| !b.contains(x)).collect();
-            let only_rebuilt: Vec<_> = b.iter().filter(|x| !a.contains(x)).collect();
-            prop_assert!(
-                only_followed.is_empty() && only_rebuilt.is_empty(),
-                "followed only: {only_followed:#?}\nrebuilt only: {only_rebuilt:#?}\npool: {:?}",
-                [14usize, 54, 17].iter().map(|i| format!("{:?}", pool[i % pool.len()].component)).collect::<Vec<_>>()
-            );
+            prop_assert_eq!(all(&analysis), all(&rebuilt));
         }
     }
 }
@@ -225,7 +218,6 @@ fn overlapping_cycles_with_undeclared_neighbors_survive_a_declaration() {
 }
 
 #[test]
-#[should_panic(expected = "declaring the shared class lost a cycle")]
 fn overlapping_cycles_survive_a_declaration() {
     check_overlapping_cycles("Declaration(Class(:B)) Declaration(Class(:C))");
 }
@@ -273,7 +265,6 @@ fn check_overlapping_cycles(neighbors: &str) {
 }
 
 #[test]
-#[should_panic(expected = "suggestion still comes from an excluded document")]
 fn excluding_a_library_updates_similar_names() {
     let f = fixture(&[
         (
@@ -300,7 +291,6 @@ fn excluding_a_library_updates_similar_names() {
 }
 
 #[test]
-#[should_panic(expected = "newly used import still marked unused")]
 fn import_usage_follows_each_branch_of_a_diamond() {
     let f = fixture(&[
         (
@@ -336,7 +326,6 @@ fn import_usage_follows_each_branch_of_a_diamond() {
 }
 
 #[test]
-#[should_panic(expected = "binding was unused before its last use disappeared")]
 fn a_prefix_becomes_unused_only_after_its_last_use() {
     let mut f = fixture(&[(
         true,
@@ -367,7 +356,6 @@ fn a_prefix_becomes_unused_only_after_its_last_use() {
 }
 
 #[test]
-#[should_panic(expected = "joining the two domains did not trigger a finding")]
 fn multiple_domains_follow_a_new_import_path() {
     let f = fixture(&[
         (
@@ -402,4 +390,84 @@ fn multiple_domains_follow_a_new_import_path() {
         "joining the two domains did not trigger a finding"
     );
     assert_eq!(all(&analysis), all(&rebuilt));
+}
+
+/// The subclass edges between five classes, switched on and off in any order, beside the declaration of one.
+const EDGES: usize = 20;
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+    #[test]
+    fn cycles_follow_changed_edges(ops in prop::collection::vec(0usize..=EDGES, 1..30)) {
+        let mut axioms = Vec::new();
+        for sub in 0..5 {
+            axioms.extend((0..5).filter(|sup| *sup != sub).map(|sup| format!("SubClassOf(:C{sub} :C{sup})")));
+        }
+        axioms.push("Declaration(Class(:C0))".to_owned());
+        let comps: Vec<Arc<Comp>> = axioms
+            .iter()
+            .map(|axiom| {
+                parse(&format!("{}Ontology({axiom})", common::PREFIXES))
+                    .components
+                    .into_iter()
+                    .find(|c| !matches!(c.component, model::Component::OntologyID(_)))
+                    .unwrap_or_else(|| panic!("no axiom"))
+            })
+            .collect();
+        let mut f = fixture(&[
+            (true, "Ontology(<http://e/o> Declaration(Class(:C1)) Declaration(Class(:C2)) Declaration(Class(:C3)) Declaration(Class(:C4)))"),
+        ]);
+        let mut analysis = f.analysis();
+        for op in ops {
+            let comp = comps[op].clone();
+            common::edit(&mut f, &mut analysis, |change, docs| {
+                let doc = docs[0];
+                let store = change.document_mut(doc).expect("document").store_mut();
+                match store.find(&comp) {
+                    Some(key) => {
+                        store.remove(key).expect("remove");
+                        (vec![AxiomId { doc, key }], vec![])
+                    }
+                    None => {
+                        let key = store.insert(comp).expect("insert");
+                        (vec![], vec![AxiomId { doc, key }])
+                    }
+                }
+            });
+            prop_assert_eq!(all(&analysis), all(&f.analysis()));
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+    /// Imports resolved or not and documents in the project or not, in a workspace with a diamond, an import cycle,
+    /// domains in several documents and a suggestion from a library.
+    #[test]
+    fn import_paths_equal_rebuild(ops in prop::collection::vec((0u8..32, 0u8..16), 1..10)) {
+        let f = fixture(&[
+            (true, "Ontology(<http://e/a> Import(<http://e/b>) Import(<http://e/c>) Declaration(Class(:Animal)) SubClassOf(:Animal :Cat) SubClassOf(:Animal :Catt))"),
+            (true, "Ontology(<http://e/b> Import(<http://e/d>) Declaration(ObjectProperty(:p)) ObjectPropertyDomain(:p :Dog))"),
+            (true, "Ontology(<http://e/c> Import(<http://e/d>) ObjectPropertyDomain(:p :Cat) SubClassOf(:Cat :Dog))"),
+            (true, "Ontology(<http://e/d> Import(<http://e/a>) Declaration(Class(:Cat)) SubClassOf(:Dog :Cat))"),
+        ]);
+        let snapshot = f.snapshot();
+        let mut analysis = f.analysis();
+        for (resolved, project) in ops {
+            let mut context = f.context();
+            let imports = context.imports.values_mut().flatten();
+            for (n, import) in imports.enumerate() {
+                if resolved & (1 << n) == 0 {
+                    import.doc = None;
+                }
+            }
+            for (n, doc) in f.docs.iter().enumerate() {
+                if project & (1 << n) == 0 {
+                    context.project.remove(doc);
+                }
+            }
+            analysis.reconcile(context.clone(), &snapshot, &snapshot);
+            prop_assert_eq!(all(&analysis), all(&Analysis::new(context, &snapshot)));
+        }
+    }
 }

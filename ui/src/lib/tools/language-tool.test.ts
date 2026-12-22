@@ -40,6 +40,7 @@ function details(doc: number, filtered: boolean): LanguageDetails {
 
 const PAGE: LanguagePage = {
   revision: 4,
+  pending: false,
   total: 2,
   items: [
     { message: [{ type: "Text", value: "Uses an inverse property" }], row: null, location: LOCATION, category: "Inverse Property" },
@@ -253,7 +254,7 @@ describe("pages of the language window as the model changes", () => {
 
   it("another_violation_with_the_same_count_shows_once_its_page_comes", async () => {
     const later = deferred<unknown>();
-    const core = { revision: 4, page: (): unknown => ({ revision: 4, total: 1, items: [item("old axiom")] }) };
+    const core = { revision: 4, page: (): unknown => ({ revision: 4, pending: false, total: 1, items: [item("old axiom")] }) };
     const ws = mountLanguage(core);
     await until(() => shown().includes("old axiom"));
     core.revision = 5;
@@ -262,16 +263,16 @@ describe("pages of the language window as the model changes", () => {
     await new Promise((r) => setTimeout(r, 100));
     // The row stays until the new page is there.
     expect(shown()).toEqual(["old axiom"]);
-    later.resolve({ revision: 5, total: 1, items: [item("new axiom")] });
+    later.resolve({ revision: 5, pending: false, total: 1, items: [item("new axiom")] });
     await until(() => shown().includes("new axiom"));
   });
 
 
-  it.fails("completion_refreshes_a_pending_page_at_the_same_revision", async () => {
+  it("completion_refreshes_a_pending_page_at_the_same_revision", async () => {
     const core = {
       revision: 4,
       pending: false,
-      page: (): LanguagePage => ({ revision: core.revision, total: 1, items: [item(core.revision === 4 || core.pending ? "old violation" : "new violation")] }),
+      page: (): LanguagePage => ({ revision: core.revision, pending: false, total: 1, items: [item(core.revision === 4 || core.pending ? "old violation" : "new violation")] }),
     };
     const ws = mountLanguage(core);
     mockWindows("main");
@@ -293,7 +294,7 @@ describe("pages of the language window as the model changes", () => {
     }
   });
 
-  it.fails("an_open_target_dialog_cannot_write_to_a_new_document", async () => {
+  it("an_open_target_dialog_cannot_write_to_a_new_document", async () => {
     const { ws } = mountTool({ doc: 3, side: "Ontology" });
     await until(() => q(".targets .tag")?.textContent === "ALC");
     const writes: unknown[] = [];
@@ -315,7 +316,7 @@ describe("pages of the language window as the model changes", () => {
     expect(writes).not.toContainEqual(expect.objectContaining({ doc: 5 }));
   });
 
-  it.fails("an_open_target_dialog_cannot_write_to_a_new_side", async () => {
+  it("an_open_target_dialog_cannot_write_to_a_new_side", async () => {
     const { ws } = mountTool({ doc: 3, side: "Ontology" });
     await until(() => q(".targets .tag")?.textContent === "ALC");
     const writes: unknown[] = [];
@@ -337,7 +338,7 @@ describe("pages of the language window as the model changes", () => {
     expect(writes).not.toContainEqual(expect.objectContaining({ side: "Closure" }));
   });
 
-  it.fails("changing_the_document_prevents_navigation_to_the_previous_one", async () => {
+  it("changing_the_document_prevents_navigation_to_the_previous_one", async () => {
     const later = deferred<LanguageDetails>();
     const { ws } = mountTool({ doc: 3, tab: "EL" });
     await until(() => qa(".it > .msg").length === 2);
@@ -360,9 +361,33 @@ describe("pages of the language window as the model changes", () => {
     expect(revealed).toBeNull();
   });
 
+  it("an_item_opened_while_the_core_computes_opens_once_its_page_is_there", async () => {
+    const core = { revision: 4, pending: false, page: (): unknown => ({ revision: core.revision, pending: core.pending, total: core.pending ? 0 : 1, items: core.pending ? [] : [item("here", 5)] }) };
+    const ws = mountLanguage(core);
+    mockWindows("main");
+    ws.listen();
+    try {
+      let revealed = 0;
+      ws.revealProblem = () => revealed++;
+      await until(() => shown().includes("here"));
+      core.revision = 5;
+      core.pending = true;
+      ws.revision++;
+      await until(() => q(".tree.pending") !== null);
+      q(".it")?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 30));
+      expect(revealed).toBe(0);
+      core.pending = false;
+      await emitCore("LanguageChanged", { doc: 5 });
+      await until(() => revealed === 1);
+    } finally {
+      ws.stop();
+    }
+  });
+
   it("opening_an_item_whose_place_went_says_so", async () => {
     const later = deferred<unknown>();
-    const core = { revision: 4, page: (): unknown => ({ revision: 4, total: 1, items: [item("here", 5)] }) };
+    const core = { revision: 4, page: (): unknown => ({ revision: 4, pending: false, total: 1, items: [item("here", 5)] }) };
     const ws = mountLanguage(core);
     await until(() => shown().includes("here"));
     core.revision = 5;
@@ -372,7 +397,7 @@ describe("pages of the language window as the model changes", () => {
     q(".it")?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     await tick();
     expect(ws.tabs.length).toBe(0);
-    later.resolve({ revision: 5, total: 1, items: [item("elsewhere", 9)] });
+    later.resolve({ revision: 5, pending: false, total: 1, items: [item("elsewhere", 9)] });
     await until(() => ws.notice?.text === "Item No Longer Exists");
     expect(ws.tabs.length).toBe(0);
   });

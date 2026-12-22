@@ -424,7 +424,7 @@ describe("source input the core does not take", () => {
 });
 
 describe("drafts of the source editor", () => {
-  it.fails("applying_a_moved_draft_uses_its_visible_position", async () => {
+  it("applying_a_moved_draft_uses_its_visible_position", async () => {
     const { view } = await editor((input) => ({
       ...refused(input, "Conflict"), resync: "Class: B\n", drafts: [{ at: 8, text: "X", deleted: "" }],
     }));
@@ -436,7 +436,26 @@ describe("drafts of the source editor", () => {
     expect(view.state.doc.toString()).toBe("# note\nClass: BX\n");
   });
 
-  it.fails("a_draft_keeps_the_whole_character_when_emoji_share_a_surrogate", async () => {
+  it("the_buttons_of_equal_drafts_act_on_their_own_and_end_with_it", async () => {
+    const { view } = await editor((input) => ({
+      ...refused(input, "Conflict"), resync: "Class: B\n", drafts: [{ at: 5, text: "X", deleted: "" }, { at: 8, text: "X", deleted: "" }],
+    }));
+    view.dispatch({ changes: { from: 8, insert: "X" } });
+    await until(() => document.querySelectorAll(".cm-draft").length === 2);
+    const buttons = () => [...document.querySelectorAll<HTMLButtonElement>(".cm-draft button")];
+    const [, , , applySecond, , discardSecond] = buttons();
+    view.dispatch({ changes: { from: 0, insert: "# note\n" } });
+    applySecond.click();
+    expect(view.state.doc.toString()).toBe("# note\nClass: BX\n");
+    expect(draftsOf(view.state).map((d) => d.at)).toEqual([12]);
+    // Buttons held from before the draft went do nothing.
+    applySecond.click();
+    discardSecond.click();
+    expect(view.state.doc.toString()).toBe("# note\nClass: BX\n");
+    expect(draftsOf(view.state)).toHaveLength(1);
+  });
+
+  it("a_draft_keeps_the_whole_character_when_emoji_share_a_surrogate", async () => {
     const { view } = await editor((input) => ({
       ...refused(input, "No base"), resync: "Class: 😁\n", drafts: null,
     }));
@@ -445,7 +464,7 @@ describe("drafts of the source editor", () => {
     expect(draftsOf(view.state)[0]).toMatchObject({ at: 7, text: "😀", deleted: "😁" });
   });
 
-  it.fails("a_change_from_another_editor_during_input_is_loaded_after_the_answer", async () => {
+  it("a_change_from_another_editor_during_input_is_loaded_after_the_answer", async () => {
     let finish!: () => void;
     const { w, view, sent } = await editor((input) => new Promise<InputResult>((resolve) => {
       finish = () => resolve(taken(input));

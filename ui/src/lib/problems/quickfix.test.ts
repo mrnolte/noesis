@@ -303,7 +303,7 @@ describe("quick fixes at marks", () => {
     expect(applied[0]).toMatchObject({ id: "d2", fix: "k" });
   });
 
-  it.fails("a_late_diagnostic_cannot_start_a_fix_in_the_next_project", async () => {
+  it("a_late_diagnostic_cannot_start_a_fix_in_the_next_project", async () => {
     let answer!: (value: Diagnostic[]) => void;
     const calls = setup((cmd) => cmd === "diagnostics_by_id" ? new Promise((resolve) => (answer = resolve)) : undefined);
     const w = ws!;

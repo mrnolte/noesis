@@ -74,6 +74,10 @@
   /** What `refresh` asks: only the latest answer counts. A lock changes without a new version of the text, so the
    *  version does not order the answers. */
   const refreshes = new Requests();
+  /** The loads of the target shown, the first and those that show it anew: only the latest answer counts. */
+  const reloads = new Requests();
+  /** The target changed while its first load was on its way: what that brings may be older. */
+  let missed = false;
   let shownTicket: Ticket | null = null;
   /** A text was mounted: until then the skeleton shows. */
   let mounted = $state(false);
@@ -187,7 +191,7 @@
       folds(),
       brokenTooltips(),
       untaken(),
-      drafts((view, draft) => entries(DRAFT_MENU, { ws, view, draft })),
+      drafts((view, id) => entries(DRAFT_MENU, { ws, view, id })),
       keymap.of([
         { key: "Mod-z", run: () => (void ws.step("undo"), true) },
         { key: "Mod-y", run: () => (void ws.step("redo"), true) },
@@ -303,7 +307,10 @@
       (text, version, kept) => take(text, version, kept),
       {
         busyChanged: (busy) => {
-          if (session.alive && queue === made) tab.sourceBusy = busy;
+          if (!session.alive || queue !== made) return;
+          tab.sourceBusy = busy;
+          // A text that came meanwhile waited for this answer.
+          if (!busy && stale) void refresh(doc);
         },
         refused: (result, ranges) => notTaken(made, reasonOf(result), result.diagnostics, ranges),
         failed: (err, ranges) => notTaken(made, err instanceof Error ? err.message : String(err), [], ranges),
@@ -387,10 +394,11 @@
 
   async function loadDocument(doc: number, ticket: Ticket) {
     const key = loading;
+    const reload = reloads.next();
     try {
       // Each load has a core editor of its own, so that the numbers of its input name it alone.
       const opened = await call(commands.openSource(doc, null));
-      if (!ticket.current) {
+      if (!ticket.current || !reload.current) {
         closeEditor(opened.editor);
         return;
       }
@@ -409,9 +417,15 @@
       mount(source.text, editorExtensions(!source.editable), ticket);
       if (view && carried.length > 0) view.dispatch({ effects: addDrafts.of(carried) });
       if (view && scroll > 0) view.scrollDOM.scrollTop = scroll;
+      stale = false;
       requestDecorations();
+      if (missed) {
+        missed = false;
+        if (partial) void loadDocument(doc, ticket);
+        else void refresh(doc, true);
+      }
     } catch (err) {
-      if (ticket.current) error = err instanceof Error ? err.message : String(err);
+      if (ticket.current && reload.current) error = err instanceof Error ? err.message : String(err);
     }
   }
 
@@ -540,9 +554,10 @@
 
   async function loadEntity(iri: string, ticket: Ticket) {
     const key = loading;
+    const reload = reloads.next();
     try {
       const source = await call(commands.viewEntitySource(iri));
-      if (!ticket.current) return;
+      if (!ticket.current || !reload.current) return;
       reason = "The source of an entity is read-only in this version; edit it in the structured editor";
       language = "manchester";
       textVersion = source.revision;
@@ -556,9 +571,13 @@
       if (view) view.scrollDOM.scrollTop = scroll;
       colored = true;
       ws.know(source.documents);
+      if (missed) {
+        missed = false;
+        void loadEntity(iri, ticket);
+      }
     } catch (err) {
       // The entity it showed is gone: the tab closes.
-      if (ticket.current && !(shown === key && ws.entityGone(current.id, err))) {
+      if (ticket.current && reload.current && !(shown === key && ws.entityGone(current.id, err))) {
         error = err instanceof Error ? err.message : String(err);
       }
     }
@@ -573,6 +592,7 @@
     if (uncolored) clearTimeout(uncolored);
     uncolored = setTimeout(() => (colored = true), UNCOLORED_MS);
     const ticket = loads.next();
+    missed = false;
     if (queue && shown !== key) await ws.session.settle({ editors: [queue], retry: true });
     if (!ticket.current) return;
     if (of.type === "ontology") await loadDocument(of.doc, ticket);
@@ -580,16 +600,25 @@
   }
 
   function changed(event: ModelChanged) {
-    // The text of the target before; the load under way brings the new one.
-    if (shown !== current.key || loading !== current.key || target.type === "file") return;
-    if (target.type === "entity") {
-      // The same target anew: its ticket stays, so that a failed reload leaves the text shown working.
-      if (event.changed_docs.length > 0 || event.rerender) void loadEntity(target.iri, shownTicket ?? loads.next());
+    if (loading !== current.key || target.type === "file") return;
+    const doc = target.type === "ontology" ? target.doc : null;
+    const concerns =
+      doc === null
+        ? event.changed_docs.length > 0 || event.rerender
+        : // Moved also when its lock changed: the editor follows it.
+          [event.texts, event.documents_added, event.documents_moved].some((docs) => docs.includes(doc));
+    if (!concerns) return;
+    // The text of the target before still shows: the load under way asks again once it is there.
+    if (shown !== current.key) {
+      missed = true;
       return;
     }
-    const doc = target.doc;
-    // Moved also when its lock changed: the editor follows it.
-    if (![event.texts, event.documents_added, event.documents_moved].some((docs) => docs.includes(doc))) return;
+    if (target.type === "entity") {
+      // The same target anew: its ticket stays, so that a failed reload leaves the text shown working.
+      void loadEntity(target.iri, shownTicket ?? loads.next());
+      return;
+    }
+    if (doc === null) return;
     // Its text was mapped: editable now, with its colors.
     if (partial && !queue?.busy()) {
       void loadDocument(doc, shownTicket ?? loads.next());
@@ -597,8 +626,7 @@
     }
     if (event.input !== null && queue && event.input.editor === queue.editor && event.input.seq <= queue.last()) {
       // Our own input: its answer moves the base; the decorations follow.
-      if (!queue.busy() && stale) void refresh(doc);
-      else requestDecorations();
+      requestDecorations();
       return;
     }
     void refresh(doc, event.documents_moved.includes(doc));

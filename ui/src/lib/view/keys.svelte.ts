@@ -81,6 +81,7 @@ export class ViewKeys {
 
   /** The rows of editable axioms „Move Axioms“ takes: the selection, else the focused row. */
   readonly movableIds = (): AxiomIdDto[] => {
+    if (!this.s.live) return [];
     const chosen = this.s.selection.size > 0 ? this.selectedRows() : [];
     const focused = this.s.items.find((it) => it.key === this.s.current.focus);
     const rowsToMove = chosen.length > 0 ? chosen : selectable(focused) ? [focused.entry.row] : [];
@@ -97,7 +98,7 @@ export class ViewKeys {
   /** Whether the document of the view is an ontology that may change. */
   private editableOntology(): boolean {
     const target = this.s.target;
-    return target.type === "ontology" && (this.s.ws.documents.get(target.doc)?.editable ?? false);
+    return this.s.live && target.type === "ontology" && (this.s.ws.documents.get(target.doc)?.editable ?? false);
   }
 
   /** The selected prefixes, in the order of the list. */
@@ -108,6 +109,7 @@ export class ViewKeys {
   /** Deletes the selected rows as one step. */
   readonly deleteSelected = () => {
     const { selection, target } = this.s;
+    if (!this.s.live) return;
     const prefixes = this.selectedPrefixes();
     if (prefixes.length && prefixes.every((it) => !it.entry.prefix.built_in) && target.type === "ontology" && this.editableOntology()) {
       void this.act.run(`Delete ${prefixes.length} Prefixes`, prefixes.map((it) => ({ type: "RemovePrefix" as const, doc: target.doc, prefix: it.entry.prefix.name })));

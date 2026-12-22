@@ -22,7 +22,7 @@
   import { icons } from "../icons";
   import type { Tab, Workspace } from "../shell/workspace.svelte";
   import { coreActions, setTab } from "./context";
-  import { estimate, focusable, type Item } from "./flatten";
+  import { estimate, reachable, type Item } from "./flatten";
   import { badgeLetter } from "../kinds";
   import { pending, TYPE_MIN, type Arranged } from "./model";
   import { FOCUS } from "../shell/workspace.svelte";
@@ -55,12 +55,20 @@
   const folds = new ViewFolding(s);
   const nav = new ProblemNav(s, popups);
   const core = coreActions(() => ws, s.revision, s.settled);
-  const actions = { ...core, run: s.running(core.run) };
+  const running = s.running(core.run);
+  // What changes the model goes to the target of the view shown; while another one is on its way, nothing goes.
+  const actions: typeof core = {
+    edit: async (target, value) => (s.live ? core.edit(target, value) : { message: "Another View Is Loading", range: null, part: "Field" }),
+    run: async (label, list) => s.live && running(label, list),
+    copy: async (row) => {
+      if (s.live) await core.copy(row);
+    },
+  };
   const keys = new ViewKeys(s, {
     run: actions.run,
     openMenu: (element, point) => openMenu(element, point),
     toggleFold: folds.toggleFold,
-    keyContexts: (element) => keyTargets(element, menuView).map((t) => viewMenuContext(ws, current, t, runMenu)),
+    keyContexts: (element) => (s.live ? keyTargets(element, menuView).map((t) => viewMenuContext(ws, current, t, runMenu)) : []),
   });
   const moves = new RowMoves(s, keys, (action) => runMenu(action));
 
@@ -69,6 +77,11 @@
   const view = $derived(s.view);
   const items = $derived(s.items);
   const target = $derived(s.target);
+  /** What the view shows: the target before, until the view of the next one is there. */
+  let showing = $state.raw(untrack(() => current.target));
+  $effect.pre(() => {
+    if (s.live) showing = target;
+  });
   const hidden = $derived(s.hidden);
   const overdue = $derived(s.overdue);
   const error = $derived(s.error);
@@ -148,10 +161,10 @@
       return ws;
     },
     get subject() {
-      return target.type === "entity" ? target.iri : null;
+      return showing.type === "entity" ? showing.iri : null;
     },
     get doc() {
-      return target.type === "ontology" ? target.doc : null;
+      return showing.type === "ontology" ? showing.doc : null;
     },
     get folding() {
       return current.folding;
@@ -175,8 +188,9 @@
 
   /** „+“ of the declarations: the editable ontologies that do not declare the entity yet. */
   function declareMenu(event: MouseEvent) {
-    if (!view || target.type !== "entity") return;
+    if (!view || !s.live || target.type !== "entity") return;
     const iri = target.iri;
+    const key = current.key;
     const declaring = new Set<number>();
     for (const section of view.sections)
       for (const group of section.groups) if (group.id === "declarations") for (const entry of group.entries) if (entry.type === "row") declaring.add(entry.row.provenance.doc);
@@ -190,7 +204,9 @@
         checked: has ? "✓" : "",
         disabled: has || !editable,
         title: has ? "Declares It Already" : editable ? undefined : "Read-Only",
-        run: () => void call(commands.declareEntity(iri, info.id, s.revision())).catch((err) => ws.report(err)),
+        run: () => {
+          if (current.key === key) void call(commands.declareEntity(iri, info.id, s.revision())).catch((err) => ws.report(err));
+        },
       };
     });
     menu = { entries, ...menuAt({ x: event.clientX, y: event.clientY }, event.currentTarget as HTMLElement), label: "Declare in Ontology" };
@@ -319,6 +335,7 @@
   };
 
   function openMenu(element: Element | null, point: { x: number; y: number } | null) {
+    if (!s.live) return;
     const targets = element ? menuTargets(element, menuView) : [];
     const parts = (targets.length > 0 ? targets : [EMPTY_TARGET]).map((t) => targetEntries(viewMenuContext(ws, current, t, runMenu)));
     const entries = parts.flatMap((part, i) => (i === 0 ? part : [{ kind: "separator" as const }, ...part]));
@@ -326,6 +343,7 @@
   }
 
   function runMenu(action: MenuAction) {
+    if (!s.live) return;
     run(action, {
       ws,
       view: s.view,
@@ -362,7 +380,12 @@
   $effect(() => {
     const key = current.key;
     untrack(() => {
-      if (loaded !== null && loaded !== key) s.retarget();
+      if (loaded !== null && loaded !== key) {
+        // What is open is about the rows of the target before.
+        menu = null;
+        moves.pill = null;
+        s.retarget();
+      }
       loaded = key;
     });
   });
@@ -495,10 +518,10 @@
           data-key={it.key}
           title={grip(it) === "why" && it.type === "entry" && it.group.id !== "imports.direct" ? (orderFor(it)?.reason ?? undefined) : undefined}
           style={"group" in it ? columnStyle(it.group) : undefined}
-          data-focus={focusable(it) ? it.key : undefined}
-          tabindex={focusable(it) ? -1 : undefined}
-          role={focusable(it) ? "treeitem" : "none"}
-          aria-selected={focusable(it) ? current.focus === it.key || selection.has(it.key) : undefined}
+          data-focus={reachable(it) ? it.key : undefined}
+          tabindex={reachable(it) ? -1 : undefined}
+          role={reachable(it) ? "treeitem" : "none"}
+          aria-selected={reachable(it) ? current.focus === it.key || selection.has(it.key) : undefined}
         >
           {#if it.type === "head" && view}
             <div class="ind head">

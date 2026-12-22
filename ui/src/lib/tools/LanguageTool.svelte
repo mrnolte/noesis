@@ -17,7 +17,7 @@
   import TargetPopup from "../row/TargetPopup.svelte";
   import Tokens from "../row/Tokens.svelte";
   import DlName from "../row/DlName.svelte";
-  import { PROFILE_TITLES, targetsText } from "../row/targets";
+  import { PROFILE_TITLES, targetsText, writeTargets } from "../row/targets";
   import FilterChip from "../shell/FilterChip.svelte";
   import FramedTab from "../shell/FramedTab.svelte";
   import SegmentToggle from "../shell/SegmentToggle.svelte";
@@ -42,18 +42,20 @@
 
   let details = $state.raw<LanguageDetails | null>(null);
   let failed = $state<string | null>(null);
-  /** The pages loaded, by group and page number, with the question and the revision they answer. A page of another
-   *  question is no answer to this one and does not show; one of an older revision shows until the new one comes. */
-  let pages = $state.raw(new Map<string, { query: string; revision: number; items: LanguageItem[] }>());
+  /** The pages loaded, by group and page number, with the question and the revision they answer, and the place of each
+   *  item (`placesOf`). A page of another question is no answer to this one and does not show; one of an older revision
+   *  shows until the new one comes. */
+  let pages = $state.raw(new Map<string, { query: string; revision: number; items: LanguageItem[]; places: string[] }>());
   /** The question the details shown answer. */
-  let shownQuery = "";
+  let shownQuery = $state("");
   /** The document, side and filter of the details shown: their pages are asked with these, also while a new
    *  question is on its way. */
   let shownArgs: { doc: number; side: TargetSide; filter: LanguageFilter } | null = null;
   let opened = $state<string[]>([]);
   let selected = $state<string | null>(null);
   let list: VirtualList<Row> | undefined = $state();
-  let targetAnchor = $state<HTMLElement | null>(null);
+  /** The document and side whose target popup is open, with the pill it hangs on; it ends when others are chosen. */
+  let editing = $state.raw<{ doc: number; side: TargetSide; anchor: HTMLElement } | null>(null);
   /** What was last asked for each page (question and revision): each page is asked once per revision, and only the
    *  answer to the last question for it counts. */
   const asked = new Map<string, string>();
@@ -62,6 +64,7 @@
   onDestroy(() => {
     loads.end();
     pageAsks.end();
+    answered();
   });
   /** What the search field holds, as the core is asked with it (a moment after typing). */
   let search = $state("");
@@ -98,16 +101,37 @@
     text: search === "" ? null : search,
   });
 
+  /** What the window is asked now. While the details answer another question, the rows stay but lead nowhere. */
+  const question = $derived(JSON.stringify([doc, side, filter]));
+  const edited = $derived(editing !== null && editing.doc === doc && editing.side === side ? editing : null);
+
+  /** Who waits for the next answer of the core. */
+  let waiting: (() => void)[] = [];
+  function answered() {
+    const all = waiting;
+    waiting = [];
+    for (const next of all) next();
+  }
+  /** Waits until the details answer `asked` and are computed; false if the question changed or they failed. */
+  async function settled(asked: string): Promise<boolean> {
+    while (loads.alive && question === asked && failed === null) {
+      if (details !== null && !details.pending && shownQuery === asked) return true;
+      await new Promise<void>((next) => waiting.push(next));
+    }
+    return false;
+  }
+
   const keyOf = (key: LanguageGroupKey): string => (key.type === "Construct" ? key.letter : key.profile);
   const tabOf = (key: LanguageGroupKey): string => (key.type === "Construct" ? NAME : key.profile);
 
   async function load() {
     if (doc === null) {
       details = null;
+      answered();
       return;
     }
     const ticket = loads.next();
-    const asks = untrack(() => JSON.stringify([doc, side, filter]));
+    const asks = untrack(() => question);
     try {
       const answer = await call(commands.languageDetails(doc, side, filter));
       if (!ticket.current) return;
@@ -132,13 +156,13 @@
       }
     } catch (err) {
       if (ticket.current) failed = err instanceof Error ? err.message : String(err);
+    } finally {
+      answered();
     }
   }
 
   $effect(() => {
-    void doc;
-    void side;
-    void filter;
+    void question;
     void ws.revision;
     void load();
   });
@@ -166,7 +190,7 @@
         const page = pages.get(`${id}:${Math.floor(index / PAGE)}`);
         const answers = page !== undefined && page.query === shownQuery ? page : undefined;
         const item = answers?.items[index % PAGE];
-        const place = item && answers ? placesOf(answers.items)[index % PAGE] : "";
+        const place = answers?.places[index % PAGE] ?? "";
         const stale = answers !== undefined && details !== null && answers.revision < details.revision;
         out.push(item ? { type: "item", key: `i:${id}:${index}`, group, index, item, stale, place } : { type: "pending", key: `p:${id}:${index}`, group, index });
       }
@@ -193,19 +217,20 @@
     untrack(() => queueMicrotask(() => fill(sight.start, sight.end)));
   });
 
-  /** The pages of the rows in sight come from the core: those not there and those of an older revision. */
+  /** The pages of the rows in sight come from the core: those not there and those of an older revision. While the
+   *  details are computed, the core has none. */
   function fill(start: number, end: number) {
     sight = { start, end };
-    if (doc === null || details === null) return;
+    if (doc === null || details === null || details.pending) return;
     for (let i = Math.max(0, start - 20); i < Math.min(rows.length, end + 20); i++) {
       const row = rows[i];
       if (row.type !== "pending" && !(row.type === "item" && row.stale)) continue;
-      void loadPage(row.group, Math.floor(row.index / PAGE));
+      loadPage(row.group, Math.floor(row.index / PAGE)).catch((err: unknown) => console.debug("language page", err));
     }
   }
 
   /** Asks for page `page` of `group`, once per question and revision; with `again` also when it was asked. Resolves
-   *  the items, or `null` when a newer question for the page came meanwhile. */
+   *  the items, or `null` when a newer question for the page came meanwhile or the core computes them again. */
   async function loadPage(group: LanguageGroup, page: number, again = false): Promise<LanguageItem[] | null> {
     const args = shownArgs;
     if (args === null || details === null) return null;
@@ -219,8 +244,14 @@
     try {
       const answer = await call(commands.languagePage(args.doc, args.side, group.key, args.filter, page * PAGE, PAGE));
       if (!ticket.current) return null;
+      if (answer.pending) {
+        // The model changed since the details came: they come again, and the page with them.
+        asked.delete(pageId);
+        await load();
+        return null;
+      }
       const next = new Map(pages);
-      next.set(pageId, { query, revision: answer.revision, items: answer.items });
+      next.set(pageId, { query, revision: answer.revision, items: answer.items, places: placesOf(answer.items) });
       pages = next;
       return answer.items;
     } catch (err) {
@@ -243,15 +274,21 @@
   }
 
   /** The item of `row` as it is now: the row's own if its page is current, else the one at the same place in its page
-   *  asked anew, or `null` with a message if it is gone. */
+   *  asked anew once it is computed, or `null` with a message if it is gone. Nothing for a row of another question
+   *  than the one asked now. */
   async function current(row: Extract<Row, { type: "item" }>): Promise<LanguageItem | null> {
+    const asked = shownQuery;
+    if (question !== asked) return null;
     if (!row.stale) return row.item;
     const page = Math.floor(row.index / PAGE);
     try {
-      // A newer ask for the page (another key press, a new question) replaced this one: its answer is waited for.
-      let items = await loadPage(row.group, page, true);
-      if (items === null) items = await loadPage(row.group, page, true);
-      if (items === null) return null;
+      // A newer ask for the page (another key press) or a change of the model replaced this one: asked once more.
+      let items: LanguageItem[] | null = null;
+      for (let tries = 0; items === null && tries < 3; tries++) {
+        if (!(await settled(asked))) return null;
+        items = await loadPage(row.group, page, true);
+      }
+      if (items === null || question !== asked) return null;
       const at = placesOf(items).indexOf(row.place);
       if (at >= 0) return items[at];
       ws.notify({ kind: "info", text: "Item No Longer Exists" });
@@ -263,7 +300,7 @@
 
   /** Opens the item of `row`, as it is now. */
   async function openRow(row: Extract<Row, { type: "item" }>) {
-    if (!row.stale) {
+    if (!row.stale && shownQuery === question) {
       open(row.item);
       return;
     }
@@ -316,13 +353,14 @@
     event.preventDefault();
   }
 
-  async function setTargets(targets: string[]) {
-    if (doc === null) return;
+  async function setTargets(of: number, on: TargetSide, targets: string[], expected: string[]): Promise<string[] | null> {
     try {
-      await call(commands.setLanguageTargets(doc, side, targets));
+      const found = await writeTargets(of, on, targets, expected);
       void load();
+      return found;
     } catch (err) {
       failed = err instanceof Error ? err.message : String(err);
+      return null;
     }
   }
 
@@ -416,10 +454,12 @@
         <TagPill
           text={targetText ?? "none"}
           none={targetText === null}
-          open={targetAnchor !== null}
+          open={edited !== null}
           title="Profiles and a Description Logic Name the {sideTitle} Should Stay Within — Click to Change"
           label="Targets of the {sideTitle}: {targetText ?? 'None'}"
-          onclick={(e) => (targetAnchor = e.currentTarget as HTMLElement)}
+          onclick={(e) => {
+            if (doc !== null && details?.doc === doc && details.side === side) editing = { doc, side, anchor: e.currentTarget as HTMLElement };
+          }}
         />
       </span>
     {/if}
@@ -485,7 +525,7 @@
         <div class="empty">{search !== "" ? "Nothing Found" : narrowed ? "Nothing Under the Filter" : "No Axioms"}</div>
       {:else}
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
-        <div bind:this={listRoot} class="tree" role="tree" tabindex="0" aria-label="Language" use:holdFocus {onkeydown} class:pending={details.pending}>
+        <div bind:this={listRoot} class="tree" role="tree" tabindex="0" aria-label="Language" use:holdFocus {onkeydown} class:pending={details.pending || shownQuery !== question}>
           <VirtualList bind:this={list} items={rows} key={(r) => r.key} estimate={() => TREE_ROW} label="Language" role="tree" onrange={(a, b) => fill(a, b)}>
             {#snippet item(r)}
               {#if r.type === "group"}
@@ -539,13 +579,14 @@
     {/if}
   </div>
 </ToolWindow>
-{#if targetAnchor && doc !== null}
+{#if edited}
+  {@const of = edited}
   <TargetPopup
     heading="Targets of the {sideTitle} {name}"
     current={(details?.targets ?? []).map((t) => t.text)}
-    anchor={targetAnchor}
-    onapply={(t) => void setTargets(t)}
-    onclose={() => (targetAnchor = null)}
+    anchor={of.anchor}
+    onapply={(targets, expected) => setTargets(of.doc, of.side, targets, expected)}
+    onclose={() => (editing = null)}
   />
 {/if}
 

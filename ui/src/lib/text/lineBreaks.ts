@@ -1,9 +1,14 @@
 // The editor (CodeMirror) counts every line break (`\r\n`, `\r`, `\n`) as one position and writes each as `\n`. A file
 // keeps its own line breaks: edits of the editor go onto the original text, and new lines take the file's line break
-// (its first one, `\n` without one). The core does the same for source texts.
+// (its first one, `\n` without one). The core does the same for source texts. An editor with its own undo history keeps
+// the line breaks of its text beside it (`lineBreaks`), so that undo brings back the ones deleted.
 
-/** An edit in editor positions of a text. */
-export type EditorEdit = { from: number; to: number; text: string };
+import { invertedEffects } from "@codemirror/commands";
+import { MapMode, StateEffect, StateField, type ChangeDesc, type EditorState, type Extension, type Transaction } from "@codemirror/state";
+
+/** An edit in editor positions of a text, whose line breaks become the text's own. With `exact`, they go in as they
+ *  are. */
+export type EditorEdit = { from: number; to: number; text: string; exact?: boolean };
 
 const LINE_BREAK = /\r\n|\r|\n/;
 const LINE_BREAKS = new RegExp(LINE_BREAK.source, "g");
@@ -62,7 +67,7 @@ function applyAt(
     const from = toIndex(edit.from);
     out += text.slice(at, from);
     borders.push(out.length);
-    out += edit.text.replace(LINE_BREAKS, lineBreak);
+    out += edit.exact ? edit.text : edit.text.replace(LINE_BREAKS, lineBreak);
     borders.push(out.length);
     at = toIndex(edit.to);
   }
@@ -76,4 +81,80 @@ function applyAt(
   // Each join before one counts one line break more in the editor than in the new text.
   const joined = joins.map((r, k) => editorText(out.slice(0, r)).length + k);
   return { text: out, joined };
+}
+
+/** Line breaks at positions of a text: those an undo brings back. Positions whose line break went map away. */
+type Restored = { at: number[]; breaks: string[] };
+
+function mapRestored(value: Restored, changes: ChangeDesc): Restored | undefined {
+  const out: Restored = { at: [], breaks: [] };
+  value.at.forEach((at, i) => {
+    const to = changes.mapPos(at, 1, MapMode.TrackAfter);
+    if (to === null) return;
+    out.at.push(to);
+    out.breaks.push(value.breaks[i]);
+  });
+  return out.at.length > 0 ? out : undefined;
+}
+
+const restoreBreaks = StateEffect.define<Restored>({ map: mapRestored });
+
+/** The text comes from elsewhere: its line breaks, one per line but the last. */
+const setBreaks = StateEffect.define<string[]>();
+
+/** The effect that goes with a change which makes the editor's text that of `text`. */
+export function breaksFrom(text: string) {
+  return setBreaks.of(text.match(LINE_BREAKS) ?? []);
+}
+
+/** The line break that ends each line of the editor's text in the file. */
+const breaksField = StateField.define<readonly string[]>({
+  create: () => [],
+  update(value, tr) {
+    for (const effect of tr.effects) if (effect.is(setBreaks)) return effect.value;
+    if (!tr.docChanged) return value;
+    const restored = new Map<number, string>();
+    for (const effect of tr.effects) {
+      if (effect.is(restoreBreaks)) effect.value.at.forEach((at, i) => restored.set(at, effect.value.breaks[i]));
+    }
+    const own = value[0] ?? "\n";
+    const out: string[] = [];
+    let line = 0;
+    tr.changes.iterChanges((fromA, toA, fromB, toB) => {
+      const first = tr.startState.doc.lineAt(fromA).number - 1;
+      for (; line < first; line++) out.push(value[line]);
+      line = tr.startState.doc.lineAt(toA).number - 1;
+      const last = tr.newDoc.lineAt(toB).number;
+      for (let n = tr.newDoc.lineAt(fromB).number; n < last; n++) out.push(restored.get(tr.newDoc.line(n).to) ?? own);
+    });
+    for (; line < value.length; line++) out.push(value[line]);
+    return out;
+  },
+});
+
+/** The line breaks `tr` deletes, for the undo that brings them back. */
+function deletedBreaks(tr: Transaction): StateEffect<Restored>[] {
+  const breaks = tr.startState.field(breaksField);
+  const { doc } = tr.startState;
+  const deleted: Restored = { at: [], breaks: [] };
+  tr.changes.iterChanges((from, to) => {
+    const last = doc.lineAt(to).number;
+    for (let n = doc.lineAt(from).number; n < last; n++) {
+      deleted.at.push(doc.line(n).to);
+      deleted.breaks.push(breaks[n - 1]);
+    }
+  });
+  return deleted.at.length > 0 ? [restoreBreaks.of(deleted)] : [];
+}
+
+/** Keeps the line breaks of `text`, which the editor starts with, through its edits and its undo history. */
+export function lineBreaks(text: string): Extension {
+  return [breaksField.init(() => text.match(LINE_BREAKS) ?? []), invertedEffects.of(deletedBreaks)];
+}
+
+/** The text `state` has in `from..to`, with the line breaks of the file. */
+export function fileText(state: EditorState, from: number, to: number): string {
+  const breaks = state.field(breaksField);
+  let line = state.doc.lineAt(from).number - 1;
+  return state.doc.sliceString(from, to).replace(/\n/g, () => breaks[line++]);
 }

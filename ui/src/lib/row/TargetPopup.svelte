@@ -1,5 +1,6 @@
-<!-- Choose profiles and one core-validated description logic name. Apply writes all targets together; unchanged targets only close the popup. -->
+<!-- Choose profiles and one core-validated description logic name. Apply writes all targets together; unchanged targets only close the popup. Targets changed elsewhere join the choice, which then needs its confirmation. -->
 <script lang="ts">
+  import { untrack } from "svelte";
   import { commands } from "../api/bindings";
   import AnchoredPopup from "../popup/AnchoredPopup.svelte";
   import { checkedInput } from "../shell/checked.svelte";
@@ -16,8 +17,9 @@
     /** The targets now, as Noesis writes them. */
     current: string[];
     anchor: HTMLElement;
-    /** The targets chosen; empty removes them. Only called when they differ from `current`. */
-    onapply: (targets: string[]) => void;
+    /** The targets chosen while they were `expected`; empty removes them. Only called when they differ. Gives the
+     *  targets there are instead of `expected` if nothing was written for that; the popup stays open then. */
+    onapply: (targets: string[], expected: string[]) => Promise<string[] | null>;
     onclose: () => void;
   } = $props();
 
@@ -29,10 +31,18 @@
   ];
   const isProfile = (t: string) => PROFILES.some((p) => p.value === t);
 
+  const nameIn = (targets: string[]) => targets.find((t) => !isProfile(t)) ?? "";
+  const alike = (a: string[], b: string[]) => a.length === b.length && a.every((t) => b.includes(t));
+
+  /** The targets the choice was made on. */
+  // svelte-ignore state_referenced_locally
+  let base = $state.raw<string[]>(current);
   // svelte-ignore state_referenced_locally
   let chosen = $state<string[]>(current.filter(isProfile));
   // svelte-ignore state_referenced_locally
-  let text = $state(current.find((t) => !isProfile(t)) ?? "");
+  let text = $state(nameIn(current));
+  let changed = $state(false);
+  let applying = $state(false);
   let panel: HTMLElement | undefined = $state();
   type Read = { ok: true; name: string } | { ok: false; why: string };
 
@@ -61,21 +71,49 @@
   const name = $derived(typed === "" ? null : checked.current?.ok ? checked.current.name : undefined);
   /** The targets as chosen; `null` while the typed name is no name (or not yet read). */
   const targets = $derived(name === undefined ? null : [...PROFILES.map((p) => p.value).filter((v) => chosen.includes(v)), ...(name ? [name] : [])]);
-  const same = $derived(targets !== null && targets.length === current.length && targets.every((t) => current.includes(t)));
+  const same = $derived(targets !== null && alike(targets, base));
 
   function toggle(value: string) {
     chosen = chosen.includes(value) ? chosen.filter((c) => c !== value) : [...chosen, value];
   }
 
-  function apply() {
-    if (targets === null) return;
-    if (!same) onapply(targets);
+  /** Puts the choice on the targets `next`, changed elsewhere: what changed there counts, the rest stays as chosen. */
+  function rebase(next: string[]) {
+    if (alike(next, base)) return;
+    chosen = PROFILES.map((p) => p.value).filter((v) => (next.includes(v) === base.includes(v) ? chosen : next).includes(v));
+    if (typed === nameIn(base)) text = nameIn(next);
+    base = next;
+    changed = true;
+  }
+
+  // Only when they change: after a refused write the view may still show the targets from before.
+  // svelte-ignore state_referenced_locally
+  let shown = current;
+  $effect(() => {
+    const next = current;
+    if (applying || alike(next, shown)) return;
+    shown = next;
+    untrack(() => rebase(next));
+  });
+
+  async function apply() {
+    if (targets === null || applying) return;
+    if (!same) {
+      applying = true;
+      const found = await onapply(targets, base);
+      if (found !== null) {
+        rebase(found);
+        changed = true;
+        applying = false;
+        return;
+      }
+    }
     onclose();
   }
 
   function onkeydown(event: KeyboardEvent) {
     if (event.key === "Enter" && !(event.target instanceof HTMLButtonElement)) {
-      apply();
+      void apply();
     } else {
       const moved = event.target instanceof HTMLButtonElement && arrowFocus([...(panel?.querySelectorAll<HTMLElement>(".mi, .in") ?? [])], event);
       if (!moved) return;
@@ -106,9 +144,12 @@
       spellcheck="false"
     />
     <div class="read" class:bad={read !== null && !read.ok} role="status">{read === null ? "" : read.ok ? read.name : read.why}</div>
+    {#if changed}
+      <div class="changed" role="status">Changed Elsewhere to {base.length === 0 ? "None" : base.join(", ")}: Check the Choice and Confirm</div>
+    {/if}
     <div class="foot">
       <button type="button" class="btn" onclick={onclose}>Cancel</button>
-      <button type="button" class="btn pri" disabled={targets === null} onclick={apply}>OK</button>
+      <button type="button" class="btn pri" disabled={targets === null || applying} onclick={() => void apply()}>OK</button>
     </div>
   </div>
 </AnchoredPopup>
@@ -136,6 +177,11 @@
   }
   .read.bad {
     color: var(--error);
+  }
+  .changed {
+    padding: 4px 8px 0;
+    font-size: var(--size-small);
+    color: var(--warning-text);
   }
   .foot {
     display: flex;

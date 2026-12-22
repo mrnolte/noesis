@@ -173,7 +173,7 @@
   const count = $derived(groups.reduce((n, g) => n + total(g), 0));
   /** The check of the project while it runs: its fraction, `null` if it cannot tell yet. */
   const checking = $derived(ws.tasks.find((t) => t.title === "Check Ontologies for Problems") ?? null);
-  const busy = $derived(summary === null || summary.partial || checking !== null);
+  const busy = $derived(summary === null || (summary.partial && !summary.failed) || checking !== null);
 
   /** Only the answer to the last question counts (a slow older answer, „still checking“, must not replace the final one
    *  that came first). */

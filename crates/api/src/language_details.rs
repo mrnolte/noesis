@@ -107,6 +107,8 @@ pub struct LanguageItem {
 pub struct LanguagePage {
     /// The revision it is of, as [`LanguageDetails::revision`]: a page older than the details shown is asked again.
     pub revision: RevisionDto,
+    /// Whether the items are still being computed for that revision; there are none then. `LanguageChanged` follows.
+    pub pending: bool,
     /// How many there are under the filter.
     pub total: usize,
     /// The items from the offset.

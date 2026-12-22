@@ -173,7 +173,7 @@ function machineState(view: EntityView) {
 }
 
 describe("entity tab", () => {
-  it.fails("declaration_tags_request_their_missing_rows", async () => {
+  it("declaration_tags_request_their_missing_rows", async () => {
     const view = machineView();
     const declarations = view.sections[0].groups[0];
     const rows = Array.from({ length: 1001 }, (_, i) => row(1, [], true, i + 10));
@@ -193,12 +193,13 @@ describe("entity tab", () => {
     expect(requested).toContainEqual(rows[100].id);
   });
 
-  it.fails("closure_filter_excludes_pending_rows_of_a_known_outside_document", () => {
+  it("closure_filter_excludes_pending_rows_of_a_known_outside_document", () => {
     const view = machineView();
     const group = view.sections[1].groups[1];
     const outside = row(701, [], false, 9);
     outside.provenance.outside = true;
     view.documents.push({ ...view.documents[0], id: 9 });
+    view.outside.push(9);
     group.rows.push(outside);
     group.ids.push(outside.id, { doc: 9, key: 702 });
     const state = machineState(view);
@@ -224,7 +225,7 @@ describe("entity tab", () => {
     return state;
   }
 
-  it.fails("switching_ontologies_blocks_deleting_previous_prefixes", () => {
+  it("switching_ontologies_blocks_deleting_previous_prefixes", () => {
     const state = switchedOntology();
     const calls: unknown[] = [];
     const keys = new ViewKeys(state, {
@@ -236,7 +237,7 @@ describe("entity tab", () => {
     expect(calls).toEqual([]);
   });
 
-  it.fails("switching_ontologies_blocks_moves_of_previous_prefixes", async () => {
+  it("switching_ontologies_blocks_moves_of_previous_prefixes", async () => {
     const calls: unknown[] = [];
     mockIPC((cmd, args) => {
       if (cmd === "move_in_text") calls.push(args);
@@ -250,7 +251,7 @@ describe("entity tab", () => {
     expect(calls).toEqual([]);
   });
 
-  it.fails("out_of_order_patches_keep_both_replacements", async () => {
+  it("out_of_order_patches_keep_both_replacements", async () => {
     const first = expr(row(86, [entity("Gear", "https://w3id.org/acme/mfg#Gear")]));
     const second = expr(row(187, [entity("Motor", "https://w3id.org/acme/mfg#Motor")]));
     const five = withRow(machineView(5), 86, first);
@@ -278,7 +279,108 @@ describe("entity tab", () => {
     expect(state.view?.rows.get("3:86")).toEqual(first);
   });
 
-  it.fails("newer_page_does_not_change_rows_under_an_older_revision", async () => {
+  it("the_last_of_two_changes_of_a_row_stays_whatever_the_order_of_the_answers", async () => {
+    const first = expr(row(86, [entity("Gear", "https://w3id.org/acme/mfg#Gear")]));
+    const second = expr(row(86, [entity("Motor", "https://w3id.org/acme/mfg#Motor")]));
+    const views = [withRow(machineView(5), 86, first), withRow(machineView(6), 86, second)];
+    const answers: ((view: EntityView) => void)[] = [];
+    mockIPC((cmd, args) =>
+      cmd === "view_entity_patch" ? new Promise((resolve) => answers.push((view) => resolve(patchOf(view, (args as { ids: Row["id"][] }).ids)))) : null,
+    );
+    const state = machineState(machineView());
+    const patches = [state.patch(changed(5, [first.id]), 0), state.patch(changed(6, [first.id]), 0)];
+    answers[1](views[1]);
+    answers[0](views[0]);
+    await Promise.all(patches);
+    expect(state.view?.revision).toBe(6);
+    expect(state.view?.rows.get("3:86")).toEqual(second);
+  });
+
+  it("an_answer_beyond_the_changes_told_waits_for_them_or_loads_anew", async () => {
+    const gear = expr(row(86, [entity("Gear", "https://w3id.org/acme/mfg#Gear")]));
+    const now = withRow(machineView(6), 86, gear);
+    let loads = 0;
+    mockIPC((cmd, args) => {
+      if (cmd === "view_entity") return loads++, now;
+      // The core is at 6 already; the event of 6, which replaced row 86, is not here.
+      if (cmd === "view_entity_patch") return patchOf(now, (args as { ids: Row["id"][] }).ids);
+      return null;
+    });
+    const state = machineState(machineView());
+    await state.patch(changed(5, [{ doc: 3, key: 187 }]), 0);
+    expect(state.view?.revision).toBe(4);
+    expect(loads).toBe(0);
+    // It never comes: the view loads anew.
+    await until(() => state.view?.revision === 6);
+    expect(loads).toBe(1);
+    expect(state.view?.rows.get("3:86")).toEqual(gear);
+  });
+
+  it("an_answer_without_the_rows_of_a_change_told_since_is_left_to_the_next_one", async () => {
+    const first = expr(row(86, [entity("Gear", "https://w3id.org/acme/mfg#Gear")]));
+    const second = expr(row(187, [entity("Motor", "https://w3id.org/acme/mfg#Motor")]));
+    const six = withRow(withRow(machineView(6), 86, first), 187, second);
+    const answers: (() => void)[] = [];
+    mockIPC((cmd, args) =>
+      cmd === "view_entity_patch" ? new Promise((resolve) => answers.push(() => resolve(patchOf(six, (args as { ids: Row["id"][] }).ids)))) : null,
+    );
+    const state = machineState(machineView());
+    const earlier = state.patch(changed(5, [first.id]), 0);
+    const later = state.patch(changed(6, [second.id]), 0);
+    // Asked for 5, read at 6: its row 187 would be the old one under the new revision.
+    answers[0]();
+    await earlier;
+    expect(state.view?.revision).toBe(4);
+    answers[1]();
+    await later;
+    expect(state.view?.revision).toBe(6);
+    expect(state.view?.rows.get("3:86")).toEqual(first);
+    expect(state.view?.rows.get("3:187")).toEqual(second);
+  });
+
+  it("a_change_told_during_a_load_is_not_lost", async () => {
+    const gear = expr(row(86, [entity("Gear", "https://w3id.org/acme/mfg#Gear")]));
+    let answer!: (view: EntityView) => void;
+    let loads = 0;
+    mockIPC((cmd) => {
+      if (cmd !== "view_entity") return null;
+      return ++loads === 1 ? new Promise((resolve) => (answer = resolve)) : withRow(machineView(5), 86, gear);
+    });
+    const state = machineState(machineView());
+    // The view of the target before still shows.
+    state.shown = "entity:other";
+    const loading = state.load();
+    void state.patch({ ...changed(5, [gear.id]) }, 0);
+    answer(machineView(4));
+    await loading;
+    const shown = () => state.view;
+    await until(() => shown()?.revision === 5);
+    expect(shown()?.rows.get("3:86")).toEqual(gear);
+  });
+
+  it("long_declarations_are_filled_page_by_page_and_once", async () => {
+    const view = machineView();
+    const declarations = view.sections[0].groups[0];
+    const rows = Array.from({ length: 1001 }, (_, i) => row(1, [], true, i + 10));
+    declarations.ids = rows.map((r) => r.id);
+    declarations.rows = rows.slice(0, 100);
+    const requested: string[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd !== "view_rows") return null;
+      const ids = (args as { ids: Row["id"][] }).ids;
+      requested.push(...ids.map((id) => String(id.doc)));
+      return { revision: view.revision, rows: ids.map((id) => rows.find((r) => r.id.doc === id.doc)!) };
+    });
+    const state = machineState(view);
+    state.inSight = { start: 0, end: state.items.length };
+    state.fillSoon();
+    await until(() => requested.length >= 901);
+    await sleep(80);
+    expect(requested).toHaveLength(901);
+    expect(new Set(requested).size).toBe(901);
+  });
+
+  it("newer_page_does_not_change_rows_under_an_older_revision", async () => {
     const view = machineView();
     view.sections[1].groups[1].rows.pop();
     const next = expr(row(187, [entity("Motor", "https://w3id.org/acme/mfg#Motor")]));
@@ -939,7 +1041,7 @@ describe("entity tab", () => {
     expect(document.querySelector('[contenteditable="plaintext-only"]')).toBeNull();
   });
 
-  it.fails("jump_to_entity_problem_moves_keyboard_focus_to_the_iri", async () => {
+  it("jump_to_entity_problem_moves_keyboard_focus_to_the_iri", async () => {
     await mountMachine({ current: machineView() }, withProblems([problem("iri", 86, { anchor: { type: "Entity", iri: MACHINE, doc: 3 } })]));
     await until(() => document.querySelector(".pp .pill.w") !== null);
     const row = document.querySelector<HTMLElement>('[data-focus="r:3:86"]');

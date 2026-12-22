@@ -68,6 +68,22 @@ pub enum TargetSide {
     Closure,
 }
 
+/// What setting the targets of an ontology or its closure came to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "type")]
+pub enum TargetsSet {
+    /// The targets are set; `applied` has no effect if they were set already.
+    Set {
+        /// The step.
+        applied: crate::dto::AppliedDto,
+    },
+    /// The targets changed since the choice was made; nothing is written.
+    Changed {
+        /// The targets now, as Noesis writes them.
+        current: Vec<String>,
+    },
+}
+
 /// A target and whether the computed value keeps within it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct TargetDto {
@@ -215,12 +231,8 @@ impl LanguageCache {
     ) -> (Option<LanguageFigures>, Need) {
         let mut entries = self.lock();
         let entry = entries.entry((doc, scope)).or_default();
-        if let Some(language) = entry.language.as_mut()
-            && language.fits(docs)
-        {
-            let figures = figures(language);
-            entry.figures = Some(figures.clone());
-            return (Some(figures), Need::Nothing);
+        if entry.language.as_ref().is_some_and(|l| l.fits(docs)) {
+            return (entry.figures.clone(), Need::Nothing);
         }
         if entry.work != Work::None {
             return (entry.figures.clone(), Need::Wait);
@@ -274,11 +286,12 @@ impl LanguageCache {
                 .and_then(|mut language| language.follow(&docs).then_some(language))
                 .unwrap_or_else(|| Language::build(scope, docs));
             let result = f(&mut language);
-            (language, result)
+            let figures = figures(&mut language);
+            ((language, figures), result)
         }));
         match computed {
-            Ok((language, result)) => {
-                let changed = self.put(doc, scope, ticket, Some(language));
+            Ok((value, result)) => {
+                let changed = self.put(doc, scope, ticket, Some(value));
                 Computed::Done((result, changed))
             }
             Err(_) => {
@@ -298,9 +311,16 @@ impl LanguageCache {
         }
     }
 
-    /// Puts back what the computation with `ticket` gave; `None` if the document is gone. Nothing if the entry was
-    /// forgotten or another computation holds it now. Returns whether the figures changed.
-    fn put(&self, doc: DocId, scope: Scope, ticket: u64, language: Option<Language>) -> bool {
+    /// Puts back what the computation with `ticket` gave, the language with its figures; `None` if the document is
+    /// gone. Nothing if the entry was forgotten or another computation holds it now. Returns whether the figures
+    /// changed.
+    fn put(
+        &self,
+        doc: DocId,
+        scope: Scope,
+        ticket: u64,
+        value: Option<(Language, LanguageFigures)>,
+    ) -> bool {
         let mut entries = self.lock();
         let Some(entry) = entries
             .get_mut(&(doc, scope))
@@ -308,11 +328,10 @@ impl LanguageCache {
         else {
             return false;
         };
-        let Some(mut language) = language else {
+        let Some((language, figures)) = value else {
             entries.remove(&(doc, scope));
             return false;
         };
-        let figures = figures(&mut language);
         let changed = entry.figures.as_ref() != Some(&figures);
         entry.figures = Some(figures);
         entry.language = Some(language);
@@ -368,15 +387,17 @@ impl Task for Computing {
         };
         let computed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             (self.docs)().map(|docs| {
-                taken
+                let mut language = taken
                     .and_then(|mut language| language.follow(&docs).then_some(language))
-                    .unwrap_or_else(|| Language::build(self.scope, docs))
+                    .unwrap_or_else(|| Language::build(self.scope, docs));
+                let figures = figures(&mut language);
+                (language, figures)
             })
         }));
         match computed {
             // Always, also if the figures stayed: a view waiting with `pending` asks again and finds them fitting.
-            Ok(language) => {
-                self.cache.put(self.doc, self.scope, ticket, language);
+            Ok(value) => {
+                self.cache.put(self.doc, self.scope, ticket, value);
             }
             // Not busy for good: the next request tries again.
             Err(_) => {

@@ -1195,9 +1195,7 @@ fn broken_line_follows_inserted_lines() {
         assert_eq!(decorations.broken.len(), 1, "{when}: {decorations:?}");
         let broken = &decorations.broken[0];
         let before: Vec<u16> = text.encode_utf16().take(broken.range.from).collect();
-        let line = String::from_utf16_lossy(&before).matches('\n').count() + 1;
-        assert_eq!(broken.line, line, "{when}: {broken:?}");
-        line
+        String::from_utf16_lossy(&before).matches('\n').count() + 1
     };
     let first = check("broken");
     let applied = open
@@ -1292,7 +1290,6 @@ fn broken_header_keeps_ontology_iri() {
 }
 
 #[test]
-#[should_panic(expected = "wrong frame for types")]
 fn entity_source_separates_class_and_individual_frames() {
     let dir = folder();
     let path = dir.path.join("roles.ofn");
@@ -1677,4 +1674,75 @@ fn setting_ontology_and_version_iri_round_trips() {
     let (iri, version, _) = header(&open);
     assert_eq!(iri.as_deref(), Some("http://example.org/main"));
     assert_eq!(version, None);
+}
+
+/// A class and an individual of one IRI, declared in different files: with an import between them each frame has the
+/// file that declares it as that kind, and the annotations of the IRI stand once; without, the source is that of the
+/// current ontology alone.
+#[test]
+fn entity_source_frames_name_the_file_of_their_declaration() {
+    let prefixes = "Prefix(:=<http://example.org/main#>)
+Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)";
+    let class = "Declaration(Class(:A)) Declaration(Class(:B)) SubClassOf(:B :A)
+AnnotationAssertion(rdfs:label :B \"Bee\")";
+    let individual = "Declaration(NamedIndividual(:B)) ClassAssertion(:A :B)";
+    for (class_first, imported) in [(true, true), (false, true), (true, false), (false, false)] {
+        let dir = folder();
+        let import = if imported {
+            "Import(<http://example.org/two>)"
+        } else {
+            ""
+        };
+        let (one, two) = if class_first {
+            (class, individual)
+        } else {
+            (individual, class)
+        };
+        for (name, text) in [("one", format!("{import}\n{one}")), ("two", two.to_owned())] {
+            fs::write(
+                dir.path.join(format!("{name}.ofn")),
+                format!("{prefixes}\nOntology(<http://example.org/{name}>\n{text}\n)"),
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+        }
+        let open = open(&dir.path);
+        let (first, second) = (doc(&open, "one.ofn"), doc(&open, "two.ofn"));
+        assert_eq!(
+            open.core.snapshots().latest().current_ontology(),
+            Some(first)
+        );
+        let source = open
+            .core
+            .view_entity_source(&format!("{MAIN}B"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let heads: Vec<(&str, Option<DocId>)> = source
+            .text
+            .lines()
+            .zip(&source.lines)
+            .filter(|(line, _)| line.ends_with(": B"))
+            .map(|(line, origin)| (line, origin.doc.map(DocId::from)))
+            .collect();
+        let (of_class, of_individual) = if class_first {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        let mut expected = vec![
+            ("Class: B", Some(of_class)),
+            ("Individual: B", Some(of_individual)),
+        ];
+        expected.retain(|(_, doc)| imported || *doc == Some(first));
+        assert_eq!(heads, expected, "{}", source.text);
+        let labelled = imported || class_first;
+        assert_eq!(
+            source.text.matches("Bee").count(),
+            usize::from(labelled),
+            "{}",
+            source.text
+        );
+        let view = entity(&open, "B");
+        let outside: Vec<DocId> = view.outside.iter().map(|doc| (*doc).into()).collect();
+        let expected = if imported { Vec::new() } else { vec![second] };
+        assert_eq!(outside, expected);
+    }
 }

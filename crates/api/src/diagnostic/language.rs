@@ -89,22 +89,11 @@ impl Targets {
                     .push((entry.file, "the project has no such file".to_owned()));
                 continue;
             };
-            let parse = |texts: &[String]| -> Result<Vec<Target>, String> {
-                let targets = texts
-                    .iter()
-                    .map(|t| {
-                        t.parse::<Target>().map_err(|e| {
-                            format!("„{t}“ is no profile or description logic name: {e}")
-                        })
-                    })
-                    .collect::<Result<Vec<Target>, String>>()?;
-                order(targets)
-            };
-            match (parse(&entry.ontology), parse(&entry.closure)) {
-                (Ok(ontology), Ok(closure)) => {
-                    targets.by_doc.insert(doc.id(), (ontology, closure));
+            match read_entry(&entry) {
+                Ok(read) => {
+                    targets.by_doc.insert(doc.id(), read);
                 }
-                (Err(why), _) | (_, Err(why)) => targets.unusable.push((entry.file, why)),
+                Err(why) => targets.unusable.push((entry.file, why)),
             }
         }
         targets
@@ -114,6 +103,23 @@ impl Targets {
     pub(crate) fn of(&self, doc: DocId) -> (Vec<Target>, Vec<Target>) {
         self.by_doc.get(&doc).cloned().unwrap_or_default()
     }
+}
+
+/// The targets `entry` sets, of the ontology and of its closure; an entry with a text that is no target sets none.
+pub(crate) fn read_entry(
+    entry: &settings::LanguageTarget,
+) -> Result<(Vec<Target>, Vec<Target>), String> {
+    let read = |texts: &[String]| {
+        let targets = texts
+            .iter()
+            .map(|t| {
+                t.parse::<Target>()
+                    .map_err(|e| format!("„{t}“ is no profile or description logic name: {e}"))
+            })
+            .collect::<Result<Vec<Target>, String>>()?;
+        order(targets)
+    };
+    Ok((read(&entry.ontology)?, read(&entry.closure)?))
 }
 
 /// `targets` in their order (profiles DL, EL, QL, RL, then the name), each once; more than one description logic name
@@ -336,7 +342,8 @@ impl LanguageFindings {
             out.push(unusable(state, file, why));
         }
         // Read-only imports: once per import, owner and target.
-        let mut imports: BTreeMap<(DocId, DocId, String), (usize, Hit)> = BTreeMap::new();
+        let mut imports: BTreeMap<(DocId, DocId, String), (BTreeSet<AxiomId>, Hit)> =
+            BTreeMap::new();
         let project = &found.frame.project;
         // OWL 2 DL is about the project's own ontologies; what lies in an import alone shows the Language window.
         let shown = |doc: DocId, hit: &Hit| hit.target.is_some() || project.contains(&doc);
@@ -349,10 +356,12 @@ impl LanguageFindings {
                 .is_some_and(|d| d.editable().is_editable());
             if hit.side == Side::Closure && !editable && id.doc != hit.owner {
                 let target = hit.target.map(|t| t.to_string()).unwrap_or_default();
-                let entry = imports
+                // An axiom can violate a profile in several ways.
+                imports
                     .entry((id.doc, hit.owner, target))
-                    .or_insert((0, hit.clone()));
-                entry.0 += 1;
+                    .or_insert_with(|| (BTreeSet::new(), hit.clone()))
+                    .0
+                    .insert(id);
                 return;
             }
             let location = locator.locate(&analysis::Target::Component { id, iri: None });
@@ -378,12 +387,12 @@ impl LanguageFindings {
                 }
             }
         }
-        for ((import, _, _), (count, hit)) in imports {
+        for ((import, _, _), (axioms, hit)) in imports {
             let location = locator.locate(&analysis::Target::Header {
                 doc: import,
                 part: analysis::HeaderPart::OntologyIri,
             });
-            out.push(diagnostic(snapshot, &hit, location, Some(count)));
+            out.push(diagnostic(snapshot, &hit, location, Some(axioms.len())));
         }
         for failure in &found.failed {
             if snapshot.document(failure.doc).is_none() {
@@ -571,13 +580,12 @@ fn diagnostic(
         "{:016x}",
         analysis::FindingId::of(
             rule,
-            // OWL 2 DL is one problem wherever it is seen from; a target's is one per owner.
-            &match hit.target {
-                None => format!("{:?}|{:?}|{:?}", location.axiom, location.file, hit.what),
-                Some(_) => format!(
-                    "{:?}|{:?}|{:?}|{:?}",
-                    location.axiom, location.file, hit, count
-                ),
+            // OWL 2 DL is one problem wherever it is seen from; a target's is one per owner, an import's whatever its
+            // axioms violate.
+            &match (hit.target, count) {
+                (None, _) => format!("{:?}|{:?}|{:?}", location.axiom, location.file, hit.what),
+                (Some(_), None) => format!("{:?}|{:?}|{:?}", location.axiom, location.file, hit),
+                (Some(target), Some(_)) => format!("{:?}|{:?}|{target}", location.file, hit.owner),
             }
         )
         .0

@@ -18,7 +18,7 @@ use super::{
     DocRef, EntityKindDto, Field, FieldKind, Group, ImportedFrom, Imports, NameDto, Row, Section,
     annotation_cell, annotation_field, name_of, owner_dtos, row, with_annotations,
 };
-use crate::dto::{AxiomIdDto, RevisionDto};
+use crate::dto::{AxiomIdDto, DocIdDto, RevisionDto};
 use crate::error::ApiError;
 use crate::literal::Literals;
 use crate::project::ProjectState;
@@ -46,6 +46,9 @@ pub struct EntityView {
     pub imported_from: Option<ImportedFrom>,
     /// The import closure, followed by other loaded documents that mention the entity.
     pub documents: Vec<DocRef>,
+    /// Those of `documents` outside the import closure of the current ontology: all their rows are
+    /// ([`Provenance::outside`](super::Provenance::outside)), also the ones whose content is still to come.
+    pub outside: Vec<DocIdDto>,
     /// Declarations, Annotations, Characteristics (properties only), Description, Usages.
     pub sections: Vec<Section>,
 }
@@ -415,6 +418,7 @@ pub(crate) fn view_entity_rows(
     let literals = Literals::new(snapshot, &scope);
     let mut placed = Vec::new();
     let mut documents = Vec::new();
+    let mut outside = Vec::new();
     for doc in &scope {
         let Some(document) = snapshot.document(*doc) else {
             continue;
@@ -424,6 +428,9 @@ pub(crate) fn view_entity_rows(
             continue;
         }
         documents.push(DocRef::of(state, document));
+        if !inside.contains(doc) {
+            outside.push((*doc).into());
+        }
         let store = document.store();
         let prefixes = document.prefixes();
         let mut places = views.as_deref_mut().map(|views| {
@@ -660,6 +667,7 @@ pub(crate) fn view_entity_rows(
         editable,
         imported_from,
         documents,
+        outside,
         sections,
     })
 }

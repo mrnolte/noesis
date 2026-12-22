@@ -10,7 +10,7 @@
 //! ```
 
 use camino::Utf8Path;
-use toml_edit::{Item, Table, TableLike, value};
+use toml_edit::{Item, Table, TableLike, Value, value};
 
 use crate::document::{Planned, SettingsDocument, set};
 use crate::key::FileKey;
@@ -49,7 +49,70 @@ pub fn with_language_target(
     root: &Utf8Path,
     target: &LanguageTarget,
 ) -> Result<Planned, SettingsError> {
+    with_language_target_changed(root, &target.file, |entry| {
+        entry.clone_from(target);
+        Ok(())
+    })
+}
+
+/// Like [`with_language_target`], with the targets `change` makes of those the file has for `file` (none if it has no
+/// entry). `change` sees what the plan is made on; if it leaves that as it is, so is the file. Its error ends the plan.
+pub fn with_language_target_changed<E: From<SettingsError>>(
+    root: &Utf8Path,
+    file: &FileKey,
+    change: impl FnOnce(&mut LanguageTarget) -> Result<(), E>,
+) -> Result<Planned, E> {
     let mut doc = SettingsDocument::open(&root.join(PROJECT_SETTINGS))?;
+    let mut target = LanguageTarget {
+        file: file.clone(),
+        ontology: Vec::new(),
+        closure: Vec::new(),
+    };
+    if let Some(list) = doc.existing_tables_mut(&LANGUAGE, TARGET)?
+        && let Some(table) = list
+            .iter()
+            .find(|table| entry_file(root, *table).as_ref() == Some(file))
+    {
+        target.ontology = target_texts(table.get("ontology"), |_| {});
+        target.closure = target_texts(table.get("closure"), |_| {});
+    }
+    let before = target.clone();
+    change(&mut target)?;
+    if target == before {
+        return Ok(doc.unchanged());
+    }
+    Ok(write_target(doc, root, &target)?)
+}
+
+/// The targets `item` holds, one text or an array of them, without surrounding space and empty ones; `other` is told
+/// each value that is no text.
+pub(crate) fn target_texts(item: Option<&Item>, mut other: impl FnMut(&Value)) -> Vec<String> {
+    let list: Vec<&Value> = match item {
+        None => Vec::new(),
+        Some(item) => match (item.as_array(), item.as_value()) {
+            (Some(array), _) => array.iter().collect(),
+            (None, Some(value)) => vec![value],
+            (None, None) => Vec::new(),
+        },
+    };
+    list.into_iter()
+        .filter_map(|value| {
+            let text = value.as_str();
+            if text.is_none() {
+                other(value);
+            }
+            text
+        })
+        .map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty())
+        .collect()
+}
+
+fn write_target(
+    mut doc: SettingsDocument,
+    root: &Utf8Path,
+    target: &LanguageTarget,
+) -> Result<Planned, SettingsError> {
     let file = Some(&target.file);
     if target.ontology.is_empty() && target.closure.is_empty() {
         let Some(list) = doc.existing_tables_mut(&LANGUAGE, TARGET)? else {

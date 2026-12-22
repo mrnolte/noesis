@@ -564,25 +564,9 @@ impl Reader<'_> {
                 continue;
             }
             let mut texts = |name: &str| -> Vec<String> {
-                let item = table.get(name);
-                let list: Vec<&toml_edit::Value> = match item {
-                    None => Vec::new(),
-                    Some(item) => match (item.as_array(), item.as_value()) {
-                        (Some(array), _) => array.iter().collect(),
-                        (None, Some(value)) => vec![value],
-                        (None, None) => Vec::new(),
-                    },
-                };
-                list.into_iter()
-                    .filter_map(|value| match value.as_str() {
-                        Some(text) => Some(text.trim().to_owned()),
-                        None => {
-                            bad.push((value.span(), format!("`{name}` in `{key}` must be texts.")));
-                            None
-                        }
-                    })
-                    .filter(|text| !text.is_empty())
-                    .collect()
+                crate::language::target_texts(table.get(name), |value| {
+                    bad.push((value.span(), format!("`{name}` in `{key}` must be texts.")));
+                })
             };
             let entry = TargetEntry {
                 file: file.to_owned(),

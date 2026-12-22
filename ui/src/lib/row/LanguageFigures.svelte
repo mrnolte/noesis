@@ -11,23 +11,26 @@
   import DlName from "./DlName.svelte";
   import TagPill from "./TagPill.svelte";
   import TargetPopup from "./TargetPopup.svelte";
-  import { PROFILE_TITLES, targetsText } from "./targets";
+  import { PROFILE_TITLES, targetsText, writeTargets } from "./targets";
 
   const ctx = tab();
   const doc = $derived(ctx.doc);
-  let language = $state<LanguageDto | null>(null);
+  /** The last answer with the document it is about: that of another document is none. */
+  let answer = $state.raw<{ doc: number; language: LanguageDto } | null>(null);
+  const language = $derived(answer !== null && answer.doc === doc ? answer.language : null);
   const loads = new Requests();
   onDestroy(() => loads.end());
 
   async function load() {
-    if (doc === null) return;
+    const asked = doc;
+    if (asked === null) return;
     const ticket = loads.next();
     try {
-      const got = await call(commands.ontologyLanguage(doc));
-      if (ticket.current) language = got;
+      const got = await call(commands.ontologyLanguage(asked));
+      if (ticket.current) answer = { doc: asked, language: got };
     } catch (err) {
       // A document that is gone or a project that closed: nothing to show, the view goes too.
-      if (ticket.current) language = null;
+      if (ticket.current) answer = null;
       console.debug("expressivity", err);
     }
   }
@@ -63,22 +66,24 @@
     },
   ]);
 
-  /** The column whose target popup is open, with the pill it hangs on. */
-  let editing = $state<{ column: Column; anchor: HTMLElement } | null>(null);
+  /** The document and side whose target popup is open, with the pill it hangs on; it ends with its document. */
+  let editing = $state.raw<{ doc: number; side: Column["side"]; anchor: HTMLElement } | null>(null);
+  const edited = $derived(editing !== null && language !== null && editing.doc === doc ? editing : null);
   let refused = $state<string | null>(null);
 
   function explain(side: "Ontology" | "Closure", focus: string | null) {
     if (doc !== null) ctx.ws.explainLanguage(doc, side, focus);
   }
 
-  async function setTargets(side: "Ontology" | "Closure", targets: string[]) {
-    if (doc === null) return;
+  async function setTargets(of: number, side: Column["side"], targets: string[], expected: string[]): Promise<string[] | null> {
     try {
-      await call(commands.setLanguageTargets(doc, side, targets));
+      const found = await writeTargets(of, side, targets, expected);
       refused = null;
       void load();
+      return found;
     } catch (err) {
       refused = err instanceof Error ? err.message : String(err);
+      return null;
     }
   }
 
@@ -157,22 +162,25 @@
       <TagPill
         text={text ?? "none"}
         none={text === null}
-        open={editing?.column.side === column.side}
+        open={edited?.side === column.side}
         title="Profiles and a Description Logic Name the {column.label} Should Stay Within — Click to Change"
         label="Targets of the {column.label}: {text ?? 'None'}"
-        onclick={(e) => (editing = { column, anchor: e.currentTarget as HTMLElement })}
+        onclick={(e) => {
+          if (doc !== null && language !== null) editing = { doc, side: column.side, anchor: e.currentTarget as HTMLElement };
+        }}
       />
     </span>
   {/each}
   {#if refused}<span class="refused" role="alert">{refused}</span>{/if}
 </div>
-{#if editing}
-  {@const column = editing.column}
+{#if edited}
+  {@const of = edited}
+  {@const column = columns.find((c) => c.side === of.side) ?? columns[0]}
   <TargetPopup
     heading="Targets of the {column.label}"
     current={column.targets.map((t) => t.text)}
-    anchor={editing.anchor}
-    onapply={(t) => void setTargets(column.side, t)}
+    anchor={of.anchor}
+    onapply={(targets, expected) => setTargets(of.doc, of.side, targets, expected)}
     onclose={() => (editing = null)}
   />
 {/if}

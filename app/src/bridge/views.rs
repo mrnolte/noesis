@@ -25,8 +25,8 @@ pub async fn ontology_language(
     .await
 }
 
-/// Sets the targets of the ontology `doc` or of its imports closure; empty
-/// removes them. One undoable step; `None` if they are set already.
+/// Sets the targets of the ontology `doc` or of its imports closure, chosen while they were `expected`; empty
+/// removes them. One undoable step.
 #[tauri::command]
 #[specta::specta]
 pub async fn set_language_targets(
@@ -34,10 +34,11 @@ pub async fn set_language_targets(
     windows: State<'_, Windows>,
     doc: DocIdDto,
     side: api::language::TargetSide,
+    expected: Vec<String>,
     targets: Vec<String>,
-) -> Result<Option<AppliedDto>, ErrorDto> {
+) -> Result<api::language::TargetsSet, ErrorDto> {
     blocking(&windows, &window, move |core| {
-        core.set_language_targets(doc.into(), side, &targets)
+        core.set_language_targets(doc.into(), side, &expected, &targets)
     })
     .await
 }

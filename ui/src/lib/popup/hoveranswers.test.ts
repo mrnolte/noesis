@@ -71,7 +71,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-it.fails("a_link_resolved_after_switching_projects_cannot_open_a_tab", async () => {
+it("a_link_resolved_after_switching_projects_cannot_open_a_tab", async () => {
   const answer = deferred<{ type: "Document"; doc: number }>();
   mockWindows("main");
   mockIPC((cmd) => cmd === "follow_link" ? answer.promise : null, { shouldMockEvents: true });

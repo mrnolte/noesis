@@ -36,19 +36,26 @@ pub struct SuppressionDto {
 }
 
 /// The name of the place of `location` in the file (`prefix:prov`, `axiom:…`), stable over sessions; `None` for a
-/// place without a model target.
+/// place without a model target. At an axiom, a problem about one of its IRIs names it too (`axiom:… <iri>`): another
+/// IRI of the axiom can have the same problem.
 pub(crate) fn at_key(
     state: &ProjectState,
     snapshot: &Snapshot,
     location: &Location,
 ) -> Option<String> {
     Some(match location.anchor.as_ref()? {
-        Anchor::Row { axiom, .. } => {
+        Anchor::Row { axiom, iri, .. } => {
             let id = (*axiom).into();
             let comp = snapshot.component(id)?;
             match model::annotation::imported(&comp.component) {
                 Some(iri) => format!("import:{iri}"),
-                None => format!("axiom:{}", crate::keys::key_of(state, snapshot, id)?),
+                None => {
+                    let key = crate::keys::key_of(state, snapshot, id)?;
+                    match iri {
+                        Some(iri) => format!("axiom:{key} <{iri}>"),
+                        None => format!("axiom:{key}"),
+                    }
+                }
             }
         }
         Anchor::Prefix { name, .. } => format!("prefix:{name}"),
@@ -59,6 +66,21 @@ pub(crate) fn at_key(
         Anchor::Entity { iri, .. } => format!("entity:{iri}"),
         Anchor::Document { .. } => "document".to_owned(),
     })
+}
+
+/// The place `at` without the IRI it names at an axiom.
+fn without_iri(at: &str) -> &str {
+    if at.starts_with("axiom:") && at.ends_with('>') {
+        at.rsplit_once(" <").map_or(at, |(axiom, _)| axiom)
+    } else {
+        at
+    }
+}
+
+/// Whether the entry for the place `entry` hides a problem at the place `at`: an entry that names an axiom and no IRI
+/// hides the problems of its rule at every IRI of the axiom.
+fn covers(entry: &str, at: &str) -> bool {
+    entry == at || entry == without_iri(at)
 }
 
 /// The entry that hides `diagnostic` as far as `scope` says.
@@ -118,7 +140,7 @@ pub(crate) fn retain_unsuppressed(
                 None => true,
                 Some(at) => {
                     !cheap_mismatch(snapshot, location, at)
-                        && at_key(state, snapshot, location).as_deref() == Some(at)
+                        && at_key(state, snapshot, location).is_some_and(|place| covers(at, &place))
                 }
             }
         })
@@ -128,7 +150,7 @@ pub(crate) fn retain_unsuppressed(
 /// Whether an `axiom:` entry cannot name the axiom of `location`: its component hash differs. Saves the full key
 /// of the other axioms of the rule (go-base: 109 436 of one rule).
 fn cheap_mismatch(snapshot: &Snapshot, location: &Location, at: &str) -> bool {
-    let Some(rest) = at.strip_prefix("axiom:") else {
+    let Some(rest) = without_iri(at).strip_prefix("axiom:") else {
         return false;
     };
     let Some(Anchor::Row { axiom, .. }) = &location.anchor else {

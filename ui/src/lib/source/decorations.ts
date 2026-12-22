@@ -2,7 +2,7 @@
 // Viewport responses replace their range while preserving decorations outside it.
 
 import { RangeSet, StateEffect, StateField, type ChangeDesc, type Extension, type Text } from "@codemirror/state";
-import { Decoration, EditorView, hoverTooltip, type DecorationSet } from "@codemirror/view";
+import { Decoration, EditorView, hoverTooltip, type DecorationSet, type Tooltip } from "@codemirror/view";
 import { foldService } from "@codemirror/language";
 import type { BrokenDto, HighlightDto, ProblemMark, RangeDto } from "../api/bindings";
 import { classOf } from "../problems/anchors";
@@ -172,20 +172,26 @@ export function folds(): Extension {
 
 /** The message of a broken region in a popup when the pointer is over its underline. */
 export function brokenTooltips(): Extension {
-  return hoverTooltip((view, pos) => {
-    const part = view.state.field(decorationField, false)?.part;
-    const broken = part?.broken.find((b) => pos >= b.region.from && pos <= Math.max(b.region.to, b.range.to + 1));
-    if (!broken) return null;
-    return {
-      pos: broken.range.from,
-      end: broken.range.to,
-      above: true,
-      create: () => {
-        const dom = document.createElement("div");
-        dom.className = "cm-problem";
-        dom.textContent = `${broken.message} (line ${broken.line})`;
-        return { dom };
-      },
-    };
-  });
+  return hoverTooltip(brokenTooltip);
+}
+
+/** The popup of the broken region at `pos`; `null` where there is none. */
+export function brokenTooltip(view: EditorView, pos: number): Tooltip | null {
+  const part = view.state.field(decorationField, false)?.part;
+  const broken = part?.broken.find((b) => pos >= b.region.from && pos <= Math.max(b.region.to, b.range.to + 1));
+  if (!broken) return null;
+  return {
+    pos: broken.range.from,
+    end: broken.range.to,
+    above: true,
+    create: () => {
+      const dom = document.createElement("div");
+      dom.className = "cm-problem";
+      // Of the text as it is now: lines may have come or gone since the core's answer.
+      const { doc } = view.state;
+      const line = doc.lineAt(Math.min(broken.range.from, doc.length)).number;
+      dom.textContent = `${broken.message} (line ${line})`;
+      return { dom };
+    },
+  };
 }

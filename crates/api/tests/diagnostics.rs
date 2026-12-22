@@ -2099,7 +2099,6 @@ fn version_after_fix(iri: &str) -> String {
 }
 
 #[test]
-#[should_panic(expected = "version fix rewrote the host")]
 fn version_fix_leaves_a_numeric_host_alone() {
     let iri = "http://192.168.1.10/releases/current";
     assert_eq!(version_after_fix(iri), iri, "version fix rewrote the host");
@@ -2114,7 +2113,6 @@ fn version_fix_replaces_only_the_path_version() {
 }
 
 #[test]
-#[should_panic(expected = "bulk fix removed a used prefix")]
 fn removing_unused_prefixes_keeps_obo_and_urn_bindings() {
     let f = fixture();
     let text = format!(
@@ -2273,7 +2271,6 @@ fn duplicate_rule_help_allows_distinct_blank_nodes() {
 }
 
 #[test]
-#[should_panic(expected = "obsolete problem reported as current")]
 fn prior_problems_are_marked_while_rebuilding() {
     let f = fixture();
     let (core, _) = open(&f.project);
@@ -2629,7 +2626,6 @@ fn a_change_between_planning_and_the_writer_is_not_taken_as_previewed() {
 }
 
 #[test]
-#[should_panic(expected = "suppression hid another undeclared name")]
 fn suppress_here_keeps_other_undeclared_names_in_the_same_axiom() {
     let f = fixture();
     fs::write(
@@ -2665,6 +2661,70 @@ fn suppress_here_keeps_other_undeclared_names_in_the_same_axiom() {
     assert!(after.iter().all(|d| d.id != before[0].id));
 }
 
+/// An entry that names an axiom without one of its IRIs hides the rule at the whole axiom.
+#[test]
+fn a_suppression_of_a_whole_axiom_hides_every_name_in_it() {
+    let f = fixture();
+    fs::write(
+        f.project.join("more.ofn"),
+        "Prefix(:=<http://e/more#>)\nOntology(<http://e/more> SubClassOf(:Left :Right))",
+    )
+    .expect("write");
+    let (core, _) = open(&f.project);
+    let names = || {
+        check(&core)
+            .into_iter()
+            .filter(|d| {
+                d.rule == rules::OWL_UNDECLARED_ENTITY
+                    && d.locations[0].file.file_name() == Some("more.ofn")
+            })
+            .collect::<Vec<_>>()
+    };
+    core.suppress_diagnostic(&names()[0].id, api::SuppressScope::Here)
+        .expect("hide");
+    let file = f.project.join(".noesis/suppressions.toml");
+    let text = fs::read_to_string(&file).expect("read");
+    let (start, rest) = text.split_once(" <http://e/more#").expect("the IRI");
+    let (_, end) = rest.split_once('>').expect("its end");
+    fs::write(&file, format!("{start}{end}")).expect("write");
+    core.reload(std::slice::from_ref(&file), &api::ReloadOptions::default())
+        .expect("reload");
+    assert_eq!(names().len(), 0);
+}
+
+/// A conflict at the header of which the transaction sets both IRIs is at the ontology, not at one of them.
+#[test]
+fn a_header_conflict_of_both_iris_points_at_the_ontology() {
+    use api::dto::{CommandDto, TransactionDto};
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let doc = doc_of(&core);
+    let expected = revision(&core);
+    let set = |s: &str| TransactionDto {
+        label: "Header".into(),
+        expected,
+        commands: vec![
+            CommandDto::SetOntologyIri {
+                doc: doc.into(),
+                iri: Some(format!("http://e/{s}")),
+            },
+            CommandDto::SetVersionIri {
+                doc: doc.into(),
+                iri: Some(format!("http://e/{s}/1")),
+            },
+        ],
+    };
+    core.execute(set("x")).expect("change");
+    let err = core.execute(set("y")).expect_err("conflict");
+    let d = &ErrorDto::from(&err).diagnostics[0];
+    assert_eq!(d.locations.len(), 1, "{:?}", d.locations);
+    assert!(
+        matches!(d.locations[0].anchor, Some(api::Anchor::Document { .. })),
+        "{:?}",
+        d.locations[0].anchor
+    );
+}
+
 #[test]
 fn residual_object_location_skips_a_literal_in_the_same_statement() {
     let f = fixture();
@@ -2689,7 +2749,6 @@ fn residual_object_location_skips_a_literal_in_the_same_statement() {
 }
 
 #[test]
-#[should_panic(expected = "version conflict points at the wrong header field")]
 fn version_conflict_points_at_the_version_iri() {
     use api::dto::{CommandDto, TransactionDto};
     let f = fixture();
@@ -2724,7 +2783,6 @@ fn version_conflict_points_at_the_version_iri() {
 }
 
 #[test]
-#[should_panic(expected = "revision rejection points at an unrelated document")]
 fn unknown_revision_keeps_the_command_document() {
     use api::dto::{CommandDto, RevisionDto, TransactionDto};
     let f = fixture();

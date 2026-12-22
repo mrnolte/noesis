@@ -126,7 +126,7 @@ describe("ontology view polish", () => {
     return calls;
   }
 
-  it.fails("a_visible_prefix_cannot_be_renamed_in_the_next_ontology", async () => {
+  it("a_visible_prefix_cannot_be_renamed_in_the_next_ontology", async () => {
     const calls = await switchWithPrefix(false);
     document.querySelector<HTMLElement>('.cell[data-key="p:bfo"] [aria-label="Edit Prefix Name"]')?.click();
     await tick();
@@ -139,7 +139,7 @@ describe("ontology view polish", () => {
     expect(calls.edits).toEqual([]);
   });
 
-  it.fails("open_prefix_menu_cannot_delete_in_the_next_ontology", async () => {
+  it("open_prefix_menu_cannot_delete_in_the_next_ontology", async () => {
     const calls = await switchWithPrefix(true);
     const item = [...document.querySelectorAll<HTMLButtonElement>(".menu-pop .mi")].find((b) => b.textContent?.includes("Delete"));
     item?.click();
@@ -147,14 +147,14 @@ describe("ontology view polish", () => {
     expect(calls.edits).toEqual([]);
   });
 
-  it.fails("prefix_button_cannot_delete_in_the_next_ontology", async () => {
+  it("prefix_button_cannot_delete_in_the_next_ontology", async () => {
     const calls = await switchWithPrefix(false);
     document.querySelector<HTMLButtonElement>('.cell[data-key="p:bfo"] [aria-label="Delete Prefix"]')?.click();
     await tick();
     expect(calls.edits).toEqual([]);
   });
 
-  it.fails("alt_up_cannot_move_a_prefix_in_the_next_ontology_while_it_loads", async () => {
+  it("alt_up_cannot_move_a_prefix_in_the_next_ontology_while_it_loads", async () => {
     const view = annotated();
     const moves: unknown[] = [];
     let loading = false;

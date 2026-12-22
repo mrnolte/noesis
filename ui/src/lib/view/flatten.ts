@@ -310,7 +310,13 @@ export function estimate(item: Item): number {
   }
 }
 
-/** Whether the item takes keyboard focus as a row. */
+/** Whether the arrow keys stop at the item. */
 export function focusable(item: Item): boolean {
   return item.type === "entry" || item.type === "nested" || item.type === "section" || item.type === "group";
+}
+
+/** Whether the item can have the focus: where the arrow keys stop, and the IRI line, which a jump to a problem of the
+ *  entity leads to. */
+export function reachable(item: Item): boolean {
+  return focusable(item) || item.type === "head";
 }

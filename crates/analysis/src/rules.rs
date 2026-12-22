@@ -1,7 +1,7 @@
 //! The rules, by scope (see [`crate::engine`]): what one IRI, one document, one component, one label, one subject
 //! or one cycle gives. Only documents of the project are checked; the others provide declarations.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use model::facts::{self, Characteristic, Operand, Shape, Value};
@@ -9,7 +9,7 @@ use model::{AxiomId, ComponentKind, DocId, EntityKind, Iri, Snapshot};
 
 use crate::engine::Analysis;
 use crate::finding::{Finding, FindingKind, HeaderPart, Target};
-use crate::index::{LabelKey, Property};
+use crate::index::{LabelKey, Property, name_key};
 use crate::names;
 use crate::rule::ids;
 
@@ -875,9 +875,7 @@ pub(crate) fn document(analysis: &Analysis, snapshot: &Snapshot, doc: DocId) -> 
     }
 
     let unresolved: Vec<&str> = analysis.context().unresolved(doc).collect();
-    let used = |namespace: &str| {
-        counts.is_some_and(|c| c.namespaces.keys().any(|ns| ns.starts_with(namespace)))
-    };
+    let used = |namespace: &str| counts.is_some_and(|c| c.uses_namespace(namespace));
     let mut unused: Vec<String> = document
         .prefixes()
         .iter()
@@ -1232,13 +1230,14 @@ pub(crate) fn label(analysis: &Analysis, snapshot: &Snapshot, key: &LabelKey) ->
             report(ids::MODELING_SAME_LABEL, group.clone(), namespace, true);
         }
     }
-    // A label whose members also share their local name is covered by the finding of the name.
+    // A label whose members also share their local name is covered by the finding of the name, if the name gives one:
+    // an opaque identifier does not.
     let same_names = |members: &[(Iri, Option<DocId>)]| {
         key.lang != "#name"
-            && members.windows(2).all(|w| {
-                names::normalize_label(names::local_name(&w[0].0))
-                    == names::normalize_label(names::local_name(&w[1].0))
-            })
+            && members.iter().all(|(iri, _)| name_key(iri).is_some())
+            && members
+                .windows(2)
+                .all(|w| name_key(&w[0].0) == name_key(&w[1].0))
     };
     if by_namespace.len() > 1 && !same_names(&classes) {
         let representatives: Vec<(Iri, Option<DocId>)> = by_namespace
@@ -1389,7 +1388,7 @@ fn functional_annotations(
 }
 
 /// A cycle of named `SubClassOf` edges through `class`, starting at its smallest member; `None` if there is none.
-pub(crate) fn cycle(analysis: &Analysis, _snapshot: &Snapshot, class: &Iri) -> Option<Vec<Iri>> {
+pub(crate) fn cycle(analysis: &Analysis, class: &Iri) -> Option<Vec<Iri>> {
     let supers = &analysis.index.supers;
     supers.get(class)?;
     let mut parent: HashMap<&Iri, &Iri> = HashMap::new();
@@ -1424,6 +1423,67 @@ pub(crate) fn cycle(analysis: &Analysis, _snapshot: &Snapshot, class: &Iri) -> O
     None
 }
 
+/// The classes on a cycle together with one of `from`: the strongly connected components of `supers` with more than
+/// one class that hold one of them, in one pass over the edges `from` reaches.
+pub(crate) fn classes_in_cycles(
+    supers: &HashMap<Iri, BTreeMap<Iri, BTreeSet<AxiomId>>>,
+    from: &BTreeSet<Iri>,
+) -> Vec<Iri> {
+    fn targets<'a>(
+        supers: &'a HashMap<Iri, BTreeMap<Iri, BTreeSet<AxiomId>>>,
+        class: &Iri,
+    ) -> Box<dyn Iterator<Item = &'a Iri> + 'a> {
+        Box::new(supers.get(class).into_iter().flat_map(|m| m.keys()))
+    }
+    let mut out = Vec::new();
+    // The order in which a class was reached, and the earliest one on the stack it leads back to.
+    let mut order: HashMap<&Iri, usize> = HashMap::new();
+    let mut low: HashMap<&Iri, usize> = HashMap::new();
+    let mut open: Vec<&Iri> = Vec::new();
+    let mut is_open: HashSet<&Iri> = HashSet::new();
+    for root in from {
+        if order.contains_key(root) {
+            continue;
+        }
+        let mut path = vec![(root, targets(supers, root))];
+        while let Some((class, rest)) = path.last_mut() {
+            let class = *class;
+            if !order.contains_key(class) {
+                let at = order.len();
+                order.insert(class, at);
+                low.insert(class, at);
+                open.push(class);
+                is_open.insert(class);
+            }
+            if let Some(next) = rest.next() {
+                if !order.contains_key(next) {
+                    path.push((next, targets(supers, next)));
+                } else if is_open.contains(next) {
+                    let reached = order[next].min(low[class]);
+                    low.insert(class, reached);
+                }
+                continue;
+            }
+            path.pop();
+            if let Some((below, _)) = path.last() {
+                let reached = low[class].min(low[below]);
+                low.insert(below, reached);
+            }
+            if low[class] == order[class] {
+                let start = open.iter().rposition(|c| *c == class).unwrap_or_default();
+                let component = open.split_off(start);
+                for member in &component {
+                    is_open.remove(member);
+                }
+                if component.len() > 1 && component.iter().any(|c| from.contains(*c)) {
+                    out.extend(component.into_iter().cloned());
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The one of `items` that stands for all of them in a finding: the first in the project if there is one, else the
 /// first. Whether a group concerns the project must not depend on which of its members comes first.
 fn representative<'a, T>(
@@ -1444,11 +1504,7 @@ where
 }
 
 /// The finding of the cycle `members` (sub → sup edges in order, the last back to the first).
-pub(crate) fn cycle_findings(
-    analysis: &Analysis,
-    _snapshot: &Snapshot,
-    members: &[Iri],
-) -> Vec<Finding> {
+pub(crate) fn cycle_findings(analysis: &Analysis, members: &[Iri]) -> Vec<Finding> {
     let project = &analysis.context().project;
     let mut axioms = Vec::new();
     for (at, sub) in members.iter().enumerate() {

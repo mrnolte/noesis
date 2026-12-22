@@ -312,21 +312,10 @@ doc: DocIdDto | null } | null, ErrorDto>(__TAURI_INVOKE("problem_group_of", { pa
 	/**  The expressivity and OWL 2 profiles of the ontology document `doc` and its import closure. */
 	ontologyLanguage: (doc: DocIdDto) => typedError<LanguageDto, ErrorDto>(__TAURI_INVOKE("ontology_language", { doc })),
 	/**
-	 *  Sets the targets of the ontology `doc` or of its imports closure; empty
-	 *  removes them. One undoable step; `None` if they are set already.
+	 *  Sets the targets of the ontology `doc` or of its imports closure, chosen while they were `expected`; empty
+	 *  removes them. One undoable step.
 	 */
-	setLanguageTargets: (doc: DocIdDto, side: TargetSide, targets: string[]) => typedError<{
-	/**  The revision after it; the current one if it had no effect. */
-	revision: RevisionDto,
-	/**  Its label. */
-	label: string,
-	/**  Whether it changed anything; one without effect sends no event. */
-	effect: boolean,
-	/**  The documents with changed content. */
-	changed_docs: DocIdDto[],
-	/**  The ids of the components it added, in command order. */
-	created: AxiomIdDto[],
-} | null, ErrorDto>(__TAURI_INVOKE("set_language_targets", { doc, side, targets })),
+	setLanguageTargets: (doc: DocIdDto, side: TargetSide, expected: string[], targets: string[]) => typedError<TargetsSet, ErrorDto>(__TAURI_INVOKE("set_language_targets", { doc, side, expected, targets })),
 	/**  Reads `text` as a target while it is typed: the target as Noesis writes it, or why it is none. */
 	readLanguageTarget: (text: string) => typedError<string, ErrorDto>(__TAURI_INVOKE("read_language_target", { text })),
 	/**  What the Language window shows for the ontology `doc` or its imports closure. */
@@ -716,8 +705,6 @@ export type BrokenDto = {
 	range: RangeDto,
 	/**  The whole region, in editor positions. */
 	region: RangeDto,
-	/**  The line of the first error, from 1. */
-	line: number,
 	/**  What is wrong. */
 	message: string,
 };
@@ -1235,6 +1222,8 @@ export type EntityPatch = {
 	imported_from: ImportedFrom | null,
 	/**  The documents the view collects from. */
 	documents: DocRef[],
+	/**  As [`EntityView::outside`](super::EntityView::outside). */
+	outside: DocIdDto[],
 	/**  The sections with the row ids of each group. */
 	sections: SectionOrder[],
 	/**  The rows asked for that the view still has. */
@@ -1311,6 +1300,11 @@ export type EntityView = {
 	imported_from: ImportedFrom | null,
 	/**  The import closure, followed by other loaded documents that mention the entity. */
 	documents: DocRef[],
+	/**
+	 *  Those of `documents` outside the import closure of the current ontology: all their rows are
+	 *  ([`Provenance::outside`](super::Provenance::outside)), also the ones whose content is still to come.
+	 */
+	outside: DocIdDto[],
 	/**  Declarations, Annotations, Characteristics (properties only), Description, Usages. */
 	sections: Section[],
 };
@@ -2085,6 +2079,8 @@ export type LanguageItem = {
 export type LanguagePage = {
 	/**  The revision it is of, as [`LanguageDetails::revision`]: a page older than the details shown is asked again. */
 	revision: RevisionDto,
+	/**  Whether the items are still being computed for that revision; there are none then. `LanguageChanged` follows. */
+	pending: boolean,
 	/**  How many there are under the filter. */
 	total: number,
 	/**  The items from the offset. */
@@ -2711,7 +2707,7 @@ export type ProblemMark = {
 
 /**  One page of a group. */
 export type ProblemPage = {
-	/**  The revision checked. */
+	/**  The latest revision. */
 	revision: RevisionDto,
 	/**  How many problems the group has under the filter. */
 	total: number,
@@ -2727,9 +2723,9 @@ export type ProblemPage = {
 
 /**  The groups of the Problems window. */
 export type ProblemSummary = {
-	/**  The revision checked. */
+	/**  The latest revision. */
 	revision: RevisionDto,
-	/**  Whether source texts are still being mapped after opening: the list may be incomplete. */
+	/**  Whether that revision is still being checked: the problems are those of an older one, or what was found so far. */
 	partial: boolean,
 	/**  Project first, then the files by path; groups without a problem the filter lets through are left out. */
 	groups: ProblemGroup[],
@@ -3522,6 +3518,17 @@ export type TargetSide =
 /**  Of its imports closure. */
 "Closure";
 
+/**  What setting the targets of an ontology or its closure came to. */
+export type TargetsSet = 
+/**  The targets are set; `applied` has no effect if they were set already. */
+{ type: "Set"; 
+/**  The step. */
+applied: AppliedDto } | 
+/**  The targets changed since the choice was made; nothing is written. */
+{ type: "Changed"; 
+/**  The targets now, as Noesis writes them. */
+current: string[] };
+
 /**  How a task ended ([`TaskEnd`]). */
 export type TaskEndDto = 
 /**  With a result. */
@@ -4054,9 +4061,9 @@ export type ViewProblem = {
  *  window.
  */
 export type ViewProblemGroup = {
-	/**  The revision checked. */
+	/**  The latest revision. */
 	revision: RevisionDto,
-	/**  Whether source texts are still being mapped after opening: the list may be incomplete. */
+	/**  As [`ProblemSummary::partial`]. */
 	partial: boolean,
 	/**  The problems listed, by severity. */
 	counts: SeverityCounts,
