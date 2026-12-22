@@ -10,6 +10,7 @@ use model::{AxiomId, Comp, Component, DocId, EntityKind, Iri, Snapshot};
 use serde::Serialize;
 use specta::Type;
 
+use crate::ApiError;
 use crate::diagnostic::locate::Locator;
 use crate::diagnostic::{Diagnostic, Location, Origin, RichText};
 use crate::dto::SharedStr;
@@ -1231,20 +1232,36 @@ fn entities_fixes(
     }
 }
 
-/// The commands of `then` with the value `value`.
-pub(crate) fn plan_input(then: &Then, value: &str) -> Option<Vec<Command>> {
+/// The commands of `then` with the value `value`, an IRI as the fields of the views read it, with the prefixes of the
+/// document in `snapshot`.
+pub(crate) fn plan_input(
+    snapshot: &Snapshot,
+    then: &Then,
+    value: &str,
+) -> Result<Vec<Command>, ApiError> {
     let value = value.trim();
+    let needed = || ApiError::Invalid("the quick fix needs a value".to_owned());
     if value.is_empty() {
-        return None;
+        return Err(needed());
     }
-    Some(match then {
+    let named = |doc: &DocId| {
+        snapshot
+            .document(*doc)
+            .and_then(|document| crate::edit::iri_text(value, document.prefixes()))
+            .ok_or_else(|| {
+                ApiError::Invalid(format!(
+                    "`{value}` is neither an IRI nor a name with a known prefix"
+                ))
+            })
+    };
+    Ok(match then {
         Then::OntologyIri(doc) => vec![Command::SetOntologyIri {
             doc: *doc,
-            iri: Some(model::iri(value)),
+            iri: Some(model::iri(&crate::edit::import_iri(value)?)),
         }],
         Then::VersionIri(doc) => vec![Command::SetVersionIri {
             doc: *doc,
-            iri: Some(model::iri(value)),
+            iri: Some(model::iri(&crate::edit::import_iri(value)?)),
         }],
         Then::Annotation {
             doc,
@@ -1253,15 +1270,15 @@ pub(crate) fn plan_input(then: &Then, value: &str) -> Option<Vec<Command>> {
             lang,
             iri,
         } => {
-            let value_type = if *iri {
-                model::annotation::ValueType::Iri
-            } else {
-                match lang {
-                    Some(lang) => model::annotation::ValueType::Language(lang.clone()),
-                    None => model::annotation::ValueType::Plain,
-                }
+            let (value, value_type) = match lang {
+                _ if *iri => (named(doc)?, model::annotation::ValueType::Iri),
+                Some(lang) => (
+                    value.to_owned(),
+                    model::annotation::ValueType::Language(lang.clone()),
+                ),
+                None => (value.to_owned(), model::annotation::ValueType::Plain),
             };
-            let annotation = model::annotation::build(property, value, &value_type);
+            let annotation = model::annotation::build(property, &value, &value_type);
             let component = match subject {
                 Some(subject) => model::annotation::assertion(subject, annotation),
                 None => model::annotation::ontology_annotation(annotation),
@@ -1274,11 +1291,13 @@ pub(crate) fn plan_input(then: &Then, value: &str) -> Option<Vec<Command>> {
             property,
             range,
         } => {
+            let value = named(doc)?;
             let component = if *range {
-                build::range(*kind, property, value)
+                build::range(*kind, property, &value)
             } else {
-                build::domain(*kind, property, value)
-            }?;
+                build::domain(*kind, property, &value)
+            }
+            .ok_or_else(needed)?;
             vec![add(*doc, component)]
         }
     })
@@ -1343,7 +1362,7 @@ pub(crate) fn preview(snapshot: &Snapshot, label: String, commands: &[Command]) 
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect(),
-        key: change_key(&label, commands),
+        key: change_key(snapshot, &label, commands),
         label,
         added,
         removed,
@@ -1352,9 +1371,21 @@ pub(crate) fn preview(snapshot: &Snapshot, label: String, commands: &[Command]) 
     }
 }
 
-/// The key of the preview of `commands` labelled `label`.
-pub(crate) fn change_key(label: &str, commands: &[Command]) -> String {
-    key_of(&RichText::new().text(label.to_owned()), &commands)
+/// The key of the preview of `commands` labelled `label` in `snapshot`: the commands and what the components they
+/// touch hold, as a component keeps its id when it changes.
+pub(crate) fn change_key(snapshot: &Snapshot, label: &str, commands: &[Command]) -> String {
+    let touched: Vec<Option<&Comp>> = commands
+        .iter()
+        .flat_map(super::rejection::targets)
+        .filter_map(|target| match target {
+            Target::Component { id, .. } => Some(snapshot.component(id)),
+            _ => None,
+        })
+        .collect();
+    key_of(
+        &RichText::new().text(label.to_owned()),
+        &(commands, touched),
+    )
 }
 
 /// The quick fix the UI shows for `fix`.

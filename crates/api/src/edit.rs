@@ -500,7 +500,7 @@ fn edit_row(
     )))
 }
 
-fn import_iri(text: &str) -> Result<String, FieldError> {
+pub(crate) fn import_iri(text: &str) -> Result<String, FieldError> {
     let text = text.trim();
     let iri = text
         .strip_prefix('<')

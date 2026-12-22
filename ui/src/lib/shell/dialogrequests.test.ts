@@ -3,7 +3,7 @@
 
 import { shownAt } from "../fixtures";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import { createRawSnippet, flushSync } from "svelte";
+import { createRawSnippet, flushSync, tick } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import DeleteEntities from "./DeleteEntities.svelte";
 import DeleteFiles from "./DeleteFiles.svelte";
@@ -70,7 +70,11 @@ describe("dialogs and their requests", () => {
     w.dialog.replace({ type: "deleteFiles", value: ["1.ttl"] });
     flushSync();
     await until(() => !primary().disabled);
-    document.querySelector(".df")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }));
+    // WebKit ends the composition before the key event and marks it by its code only.
+    for (const composed of [{ isComposing: true }, { keyCode: 229 }]) {
+      document.querySelector(".df")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...composed }));
+      await tick();
+    }
     expect(deleted).not.toHaveBeenCalled();
   });
 

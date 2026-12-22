@@ -1,6 +1,6 @@
 <!-- Ontology headers, imports, metrics and prefixes. The core supplies editable fields; indirect imports and built-in prefixes stay read-only. -->
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import Lock from "./icons/Lock.svelte";
   import LockMark from "./LockMark.svelte";
   import Warning from "./icons/Warning.svelte";
@@ -24,7 +24,8 @@
   let { entry, adding = false }: { entry: Entry | null; adding?: boolean } = $props();
   const ctx = tab();
   const editable = $derived(ctx.doc !== null && (ctx.ws.documents.get(ctx.doc)?.editable ?? false));
-  const doc = $derived(ctx.doc ?? 0);
+  /** The ontology of the row. A row lives as long as its tab shows this ontology, and what is typed in it goes there. */
+  const doc = untrack(() => ctx.doc ?? 0);
 
   let editingPart: string | null = $state(null);
   /** The draft of a new prefix: its name shows while the namespace is typed; an error of the name

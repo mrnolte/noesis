@@ -3,7 +3,7 @@
 // keys and the reason it is off are written once.
 
 import type { AppInfo } from "../api/bindings";
-import { shortcutLetter } from "../shell/keys";
+import { composing, shortcutLetter } from "../shell/keys";
 import type { MenuEntry } from "../shell/menu";
 import { app } from "./platform.svelte";
 
@@ -126,7 +126,7 @@ const MODIFIERS = new Set(["Control", "Shift", "Alt", "AltGraph", "Meta"]);
  *  or in an input method. A letter is the one the key types where it types a Latin letter, else the one at its place;
  *  with Ctrl+Alt (Option on macOS types other characters) and for digits always the place. */
 export function eventKey(event: KeyboardEvent, platform: Platform = app.info.platform): string | null {
-  if (event.isComposing || event.getModifierState?.("AltGraph") || MODIFIERS.has(event.key)) return null;
+  if (composing(event) || event.getModifierState?.("AltGraph") || MODIFIERS.has(event.key)) return null;
   // Mod is ⌘ on macOS, where Ctrl is a key of its own; elsewhere Ctrl.
   const mac = platform === "macos";
   const mod = mac ? event.metaKey : event.ctrlKey;

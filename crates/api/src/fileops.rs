@@ -398,13 +398,58 @@ fn remove_parents(created: &[Utf8PathBuf]) -> Vec<Utf8PathBuf> {
         .collect()
 }
 
-fn remove(path: &Utf8Path) -> Result<(), ApiError> {
+/// Deletes what `path` holds for good, a folder whole or not at all: it is renamed out of the way first, which fails
+/// before anything goes where a program holds a file in it, and what a failure on the way took comes back from
+/// `kept`, the content of the folder. Without `kept`, or if that fails, the error says where the rest is
+/// ([`ApiError::RollbackFailed`]).
+fn remove(path: &Utf8Path, kept: Option<&Node>) -> Result<(), ApiError> {
     let meta = fs::symlink_metadata(path).map_err(io_error(path))?;
-    if meta.is_dir() {
-        fs::remove_dir_all(path).map_err(io_error(path))
-    } else {
-        fs::remove_file(path).map_err(io_error(path))
+    if !meta.is_dir() {
+        return fs::remove_file(path).map_err(io_error(path));
     }
+    // Only its name is needed: a folder is renamed onto nothing.
+    let aside =
+        temporary_folder(path.parent().unwrap_or(Utf8Path::new("."))).map_err(io_error(path))?;
+    fs::remove_dir(&aside)
+        .and_then(|()| fs::rename(path, &aside))
+        .map_err(io_error(path))?;
+    let Err(cause) = fs::remove_dir_all(&aside) else {
+        return Ok(());
+    };
+    let whole = match kept {
+        Some(Node::Folder(entries)) => write_missing(&aside, entries)
+            .inspect_err(|err| tracing::warn!(%err, %path, "cannot complete a folder again"))
+            .is_ok(),
+        _ => false,
+    };
+    let back = fs::rename(&aside, path)
+        .inspect_err(|err| tracing::warn!(%err, %path, %aside, "cannot rename a folder back"))
+        .is_ok();
+    let cause = io_error(path)(cause);
+    if whole && back {
+        return Err(cause);
+    }
+    Err(ApiError::RollbackFailed {
+        cause: Box::new(cause),
+        left: vec![if back { path.to_owned() } else { aside }],
+    })
+}
+
+/// Writes those of `entries` that the folder `dir` does not hold any more, `dir` included.
+fn write_missing(dir: &Utf8Path, entries: &[(String, Node)]) -> Result<(), ApiError> {
+    if fs::symlink_metadata(dir).is_err() {
+        fs::create_dir(dir).map_err(io_error(dir))?;
+        return write_children(dir, entries);
+    }
+    for (name, child) in entries {
+        let path = dir.join(name);
+        match child {
+            Node::Folder(inner) => write_missing(&path, inner)?,
+            Node::File(bytes) if fs::symlink_metadata(&path).is_err() => write_new(&path, bytes)?,
+            Node::File(_) | Node::Trashed(_) => {}
+        }
+    }
+    Ok(())
 }
 
 impl FileStep {
@@ -465,8 +510,8 @@ impl FileStep {
                         // the way it came: a file taken back from the trash returns there (its old item is used up),
                         // a file overwritten gets its content again.
                         let back_out = match (made_here, was) {
-                            (Some(Node::File(_) | Node::Folder(_)), None) => {
-                                remove(&change.path).map(|()| Vec::<Utf8PathBuf>::new())
+                            (Some(node @ (Node::File(_) | Node::Folder(_))), None) => {
+                                remove(&change.path, Some(node)).map(|()| Vec::<Utf8PathBuf>::new())
                             }
                             // Taken back from the trash, overwritten, or emptied.
                             (Some(Node::Trashed(_)), None) | (Some(_), Some(_)) | (None, _) => {
@@ -480,6 +525,10 @@ impl FileStep {
                             Err(again) => {
                                 tracing::warn!(%again, path = %change.path, "cannot put back");
                                 left.push(change.path.clone());
+                                // A folder set aside may be left at a name only the error knows.
+                                if let ApiError::RollbackFailed { left: aside, .. } = again {
+                                    left.extend(aside.into_iter().filter(|p| *p != change.path));
+                                }
                             }
                         }
                     }
@@ -617,7 +666,7 @@ fn take(
             }
         }
     }
-    let lose = |path: &Utf8Path| remove(path).map(|()| (None, true));
+    let lose = |path: &Utf8Path| remove(path, None).map(|()| (None, true));
     // A link would come back as a copy of what it points to.
     if meta.file_type().is_symlink() {
         if keep == Keep::Rollback {
@@ -651,7 +700,7 @@ fn take(
         };
     }
     *budget -= size;
-    remove(path)?;
+    remove(path, now.as_ref())?;
     Ok((now, false))
 }
 

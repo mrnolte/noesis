@@ -54,6 +54,9 @@
           keymap.of([...historyKeymap, ...defaultKeymap]),
           editorTheme,
           EditorView.lineWrapping,
+          // Without its buffer (the tab points elsewhere, whose text is not there yet or cannot be read) nothing typed
+          // here could be saved.
+          EditorState.changeFilter.of(() => ws.texts.get(file) !== undefined),
           EditorView.updateListener.of((update) => {
             if (!update.docChanged || update.transactions.every((tr) => tr.annotation(fromBuffer))) return;
             const edits: EditorEdit[] = [];
@@ -110,12 +113,13 @@
 
   // The file the tab points to, at the start and after each retarget (preview tab, focus mode), also while an earlier
   // load is under way: that one is dropped, as its file is no longer the target. Back at the file shown, a failure of
-  // the target in between is no longer the case; pointed at a file that could not be read, it is read again.
+  // the target in between is no longer the case; pointed at a file that could not be read, or whose buffer went
+  // meanwhile, it is read again.
   $effect(() => {
     void tab.target;
     const file = path;
     untrack(() => {
-      if (shown !== file || (error !== "" && shown === null)) void load();
+      if (shown !== file || ws.texts.get(file) === undefined) void load();
       else error = "";
     });
   });

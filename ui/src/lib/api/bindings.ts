@@ -495,7 +495,9 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 	findAxioms: (keys: string[]) => typedError<(AxiomIdDto | null)[], ErrorDto>(__TAURI_INVOKE("find_axioms", { keys })),
 	/**
 	 *  What this window showed last time, and a message for its status bar. A project window passes the
-	 *  project it opens (`path`): its state is read then, before the project opens, so the layout stands at once.
+	 *  project it opens (`path`): its state is read then, before the project opens, so the layout stands at once. While
+	 *  the window holds the state of another project, which the new one replaces, that one stays held until the new one
+	 *  is open.
 	 */
 	workspaceState: (path: string | null) => __TAURI_INVOKE<WorkspaceStartup>("workspace_state", { path }),
 	/**  This window's part of the UI state of its project changed; written soon. */

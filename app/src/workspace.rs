@@ -540,6 +540,25 @@ impl Workspaces {
         self.install(label, prepared);
     }
 
+    /// What the window `label` shows while it opens the project in `target`: its state, held from now on unless the
+    /// window holds the one of another project.
+    pub fn startup_of(&self, label: &str, target: &Utf8Path) -> WorkspaceStartup {
+        let file = self.file(target);
+        let replaces = self
+            .lock()
+            .get(label)
+            .is_some_and(|held| Some(&held.file) != file.as_ref());
+        if replaces {
+            let part = self.peek(target).map(|state| state.main.part);
+            return WorkspaceStartup {
+                part: part.filter(|part| *part != WindowPart::default()),
+                notice: None,
+            };
+        }
+        self.load(label, target);
+        self.startup(label, label)
+    }
+
     /// Reads the state of the project the window `label` is to open from `target`, without holding it yet
     /// ([`Workspaces::install`]), and the current ontology to open it with: the one kept for it, else `kept` from the
     /// store of earlier versions, taken over once. The state the window holds for that file already stays. A file
@@ -951,7 +970,9 @@ pub(crate) fn place<'a>(
 }
 
 /// What this window showed last time, and a message for its status bar. A project window passes the
-/// project it opens (`path`): its state is read then, before the project opens, so the layout stands at once.
+/// project it opens (`path`): its state is read then, before the project opens, so the layout stands at once. While
+/// the window holds the state of another project, which the new one replaces, that one stays held until the new one
+/// is open.
 #[tauri::command]
 #[specta::specta]
 pub fn workspace_state(
@@ -966,7 +987,7 @@ pub fn workspace_state(
         && let Some(path) = path
     {
         let target = api::absolute_path(Utf8Path::new(&path)).unwrap_or_else(|_| path.into());
-        workspaces.load(label, &target);
+        return workspaces.startup_of(label, &target);
     }
     workspaces.startup(&owner, label)
 }
@@ -1334,6 +1355,9 @@ mod tests {
             ..WindowPart::default()
         };
         assert!(workspaces.set_part("main", "main", focus.clone()));
+        // What B shows while it opens is B's, and A's stays held.
+        assert_eq!(workspaces.startup_of("main", &b).part, None);
+        assert_eq!(workspaces.startup("main", "main").part, Some(focus.clone()));
         // B prepared, but not opened (refused, or failed): A's state is the window's still.
         let (prepared, _) = workspaces.prepare("main", &b, None);
         drop(prepared);

@@ -1652,18 +1652,35 @@ fn resolve_character_references(raw: &str) -> String {
 }
 
 /// The declared general entities in order, the first declaration of each name, with the character references in
-/// their values resolved and their entity references kept.
+/// their values resolved and their entity references kept. What a comment or processing instruction holds declares
+/// nothing.
 fn declared_entities(doctype: &str) -> Vec<(String, String)> {
     let mut entities: Vec<(String, String)> = Vec::new();
     let mut names: HashSet<String> = HashSet::new();
     let mut rest = doctype;
-    while let Some(start) = rest.find("<!ENTITY") {
-        rest = &rest[start + "<!ENTITY".len()..];
-        let declaration = rest.trim_start();
-        // Parameter entities (`<!ENTITY % name …>`) never appear in attribute values or content.
-        if declaration.starts_with('%') {
+    while let Some(start) = rest
+        .find("<!ENTITY")
+        .into_iter()
+        .chain(rest.find("<!--"))
+        .chain(rest.find("<?"))
+        .min()
+    {
+        rest = &rest[start..];
+        let skipped = [("<!--", "-->"), ("<?", "?>")]
+            .into_iter()
+            .find_map(|(open, close)| Some((rest.strip_prefix(open)?, close)));
+        if let Some((inside, close)) = skipped {
+            let Some((_, after)) = inside.split_once(close) else {
+                break;
+            };
+            rest = after;
             continue;
         }
+        rest = &rest["<!ENTITY".len()..];
+        let declaration = rest.trim_start();
+        // Parameter entities (`<!ENTITY % name …>`) never appear in attribute values or content.
+        let parameter = declaration.strip_prefix('%');
+        let declaration = parameter.map_or(declaration, str::trim_start);
         let name_end = declaration
             .find(|c: char| c.is_whitespace())
             .unwrap_or(declaration.len());
@@ -1674,7 +1691,8 @@ fn declared_entities(doctype: &str) -> Vec<(String, String)> {
         };
         if let Some(end) = after[1..].find(quote) {
             let raw = &after[1..1 + end];
-            if names.insert(name.to_owned()) {
+            rest = &after[1 + end + 1..];
+            if parameter.is_none() && names.insert(name.to_owned()) {
                 entities.push((name.to_owned(), resolve_character_references(raw)));
             }
         }
@@ -1885,6 +1903,22 @@ mod tests {
         let src = Src::whole(&text);
         let element = parse_element(&src, 0..text.len()).unwrap();
         ctx.enter(&src, &element.attrs, &HashMap::new())
+    }
+
+    #[test]
+    fn a_commented_entity_declares_nothing() {
+        let old = "<!ENTITY ex \"http://old/\">";
+        let new = "<!ENTITY ex \"http://new/\">";
+        let expected = vec![("ex".to_owned(), "http://new/".to_owned())];
+        for doctype in [
+            format!("<!DOCTYPE r [<!-- {old} --> {new}]>"),
+            format!("<!DOCTYPE r [{new} <!-- {old} -->]>"),
+            format!("<!DOCTYPE r [<?p {old} ?> {new}]>"),
+            // In a value, neither starts a comment nor an instruction.
+            format!("<!DOCTYPE r [<!ENTITY % c \"<!--\"> {new}]>"),
+        ] {
+            assert_eq!(declared_entities(&doctype), expected, "{doctype}");
+        }
     }
 
     /// The context as comparable values.

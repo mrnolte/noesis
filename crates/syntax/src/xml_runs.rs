@@ -122,11 +122,11 @@ pub(crate) fn declaration_end(text: &str, at: usize) -> Option<usize> {
                     quote = None;
                 }
             }
-            None if depth > 0 && text[i..].starts_with("<!--") => {
+            None if depth > 0 && bytes[i..].starts_with(b"<!--") => {
                 i = find(text, i + 4, "-->")? + 3;
                 continue;
             }
-            None if depth > 0 && text[i..].starts_with("<?") => {
+            None if depth > 0 && bytes[i..].starts_with(b"<?") => {
                 i = find(text, i + 2, "?>")? + 2;
                 continue;
             }

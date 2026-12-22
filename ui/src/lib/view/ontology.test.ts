@@ -139,6 +139,37 @@ describe("ontology view polish", () => {
     expect(calls.edits).toEqual([]);
   });
 
+  it("a_refused_prefix_draft_ends_with_its_ontology", async () => {
+    const view = annotated();
+    const other = { ...view, doc: { ...view.doc, id: 7, name: "other", path: shownAt("/p/other.ttl") } };
+    const calls = await mountMfg(
+      view,
+      () => { throw fieldError("Prefix exists already", "Name"); },
+      (cmd, args) => (cmd === "view_ontology" && (args as { doc: number }).doc === 7 ? other : undefined),
+    );
+    const tab = ws?.tab(ws.active);
+    if (!ws || !tab) throw new Error("no tab");
+    ws.know([other.doc]);
+    const box = () => document.querySelector<HTMLElement>('[contenteditable][aria-label="Prefix Name"]');
+    document.querySelector<HTMLElement>('.cell[data-key="p:bfo"] [aria-label="Edit Prefix Name"]')?.click();
+    await until(() => box() !== null);
+    const field = box();
+    if (!field) throw new Error("no field");
+    field.textContent = "taken:";
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await until(() => calls.edits.length === 1);
+    await tick();
+    expect(box()).not.toBeNull();
+    tab.target = { type: "ontology", doc: 7 };
+    tab.key = "doc:7";
+    await until(() => ws?.documents.get(7) !== undefined && document.querySelector('.cell[data-key="p:bfo"]') !== null);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    box()?.dispatchEvent(new FocusEvent("blur"));
+    await tick();
+    expect(box()).toBeNull();
+    expect(calls.edits.filter((e) => "doc" in e.target && e.target.doc === 7)).toEqual([]);
+  });
+
   it("open_prefix_menu_cannot_delete_in_the_next_ontology", async () => {
     const calls = await switchWithPrefix(true);
     const item = [...document.querySelectorAll<HTMLButtonElement>(".menu-pop .mi")].find((b) => b.textContent?.includes("Delete"));

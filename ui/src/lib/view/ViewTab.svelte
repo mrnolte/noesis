@@ -632,15 +632,18 @@
               <Characteristics groups={it.entry.groups} />
             {:else}
               <div class="ind" use:register={it.key}>
-                <OntologyEntry
-                  bind:this={
-                    () => undefined,
-                    (component) => {
-                      if (component) rows.set(it.key, component);
+                <!-- The keys of these rows are alike in every ontology: a draft must not reach the next one. -->
+                {#key showing}
+                  <OntologyEntry
+                    bind:this={
+                      () => undefined,
+                      (component) => {
+                        if (component) rows.set(it.key, component);
+                      }
                     }
-                  }
-                  entry={it.entry}
-                />
+                    entry={it.entry}
+                  />
+                {/key}
               </div>
             {/if}
           {:else if it.type === "nested"}
@@ -661,7 +664,9 @@
           {:else if it.type === "add"}
             <div class="ind">
               {#if it.group.add === "Prefix"}
-                <OntologyEntry entry={null} adding />
+                {#key showing}
+                  <OntologyEntry entry={null} adding />
+                {/key}
               {:else}
                 <StatementRow mode="add" group={it.group} />
               {/if}

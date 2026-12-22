@@ -93,6 +93,37 @@ describe("text tab", () => {
     expect(versions[2]).not.toEqual(versions[0]);
   });
 
+  it("back_from_a_missing_file_in_the_focus_mode_the_text_takes_edits", async () => {
+    const disk = new Disk();
+    disk.files.set("a.md", "first");
+    disk.files.set("b.md", "second");
+    const ws = workspace(disk);
+    mountTest(EditorArea, { target: document.body, props: { ws } });
+    ws.enterFocus();
+    const editor = () => {
+      const content = editors()[0];
+      return content ? EditorView.findFromDOM(content) : null;
+    };
+    const shows = (text: string) => until(() => editor()?.state.doc.toString() === text);
+    await ws.openFile("a.md");
+    await shows("first");
+    await ws.openFile("b.md");
+    await shows("second");
+    disk.files.delete("a.md");
+    ws.focusGoBack();
+    await until(() => document.querySelector('[role="alert"]') !== null);
+    // Still the text of the other file, whose buffer went: nothing typed here could be saved.
+    editor()?.dispatch({ changes: { from: 0, insert: "lost " } });
+    expect(editor()?.state.doc.toString()).toBe("second");
+    ws.focusGoForward();
+    await until(() => ws.texts.get("b.md") !== undefined);
+    await shows("second");
+    editor()?.dispatch({ changes: { from: 0, insert: "my " } });
+    expect(ws.texts.unsaved()).toEqual(["b.md"]);
+    expect(await ws.saving.saveAll()).toBe(true);
+    expect(disk.files.get("b.md")).toBe("my second");
+  });
+
   it("undo_during_a_write_keeps_the_last_tab_and_transfers_the_confirmed_base", async () => {
     const ws = workspace(new Disk());
     let finish!: (hash: string) => void;

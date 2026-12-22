@@ -641,7 +641,8 @@ export class Workspace {
       if (this.project.documents.every((d) => gone.has(d.id))) {
         this.replacing = false;
         this.reset(event.revision);
-        void this.saved?.before(null).catch(() => {});
+        // By its path: until the new project is open, the app holds the state of the one before.
+        void this.saved?.before(this.openingPath).catch(() => {});
         return;
       }
     }
@@ -989,7 +990,8 @@ export class Workspace {
     this.notifications.dismissAll("error");
     this.opening = true;
     this.openingPath = path;
-    this.replacing = replace && this.project !== null;
+    const replaced = replace && this.project !== null;
+    this.replacing = replaced;
     let outcome: OpenOutcome;
     try {
       // The saved layout stands before the project is there.
@@ -999,8 +1001,7 @@ export class Workspace {
       if (project === null) {
         outcome = { type: "elsewhere" };
       } else {
-        const replaced = this.project !== null;
-        if (replaced) this.reset(project.revision);
+        if (this.project !== null) this.reset(project.revision);
         this.adopt(project);
         if (replaced) await this.saved?.before(null).catch(() => {});
         const restored = (await this.saved?.after().catch(() => false)) ?? false;
@@ -2104,8 +2105,13 @@ export class Workspace {
     }
   }
 
+  /** Undoes or redoes the last step, also what was typed right before: input on its way is a step of its own first.
+   *  An edit the core refused stays as it is. */
   async step(which: "undo" | "redo") {
+    const session = this.session;
     try {
+      await session.settle();
+      if (!session.alive) return;
       await call(which === "undo" ? commands.undo() : commands.redo());
     } catch (err) {
       this.report(err);

@@ -23,7 +23,9 @@ impl PlannedFix {
     /// The key of the preview of this change.
     fn key(&self) -> String {
         match &self.change {
-            Change::Model(commands) => crate::diagnostic::fixes::change_key(&self.title, commands),
+            Change::Model(commands) => {
+                crate::diagnostic::fixes::change_key(&self.snapshot, &self.title, commands)
+            }
             Change::Files(step) => crate::diagnostic::external::step_key(step),
         }
     }
@@ -94,8 +96,7 @@ impl Core {
             }
             crate::diagnostic::fixes::Action::Commands(commands) => commands,
             crate::diagnostic::fixes::Action::Input { then, .. } => {
-                crate::diagnostic::fixes::plan_input(&then, input.unwrap_or_default())
-                    .ok_or_else(|| ApiError::Invalid("the quick fix needs a value".to_owned()))?
+                crate::diagnostic::fixes::plan_input(&snapshot, &then, input.unwrap_or_default())?
             }
             crate::diagnostic::fixes::Action::Navigate(_)
             | crate::diagnostic::fixes::Action::Go(_) => {

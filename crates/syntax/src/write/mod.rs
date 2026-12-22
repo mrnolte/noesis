@@ -30,7 +30,7 @@ use std::sync::Arc;
 use model::{AxiomKey, Comp, ComponentKind, ComponentStore, Document, Iri, Kinded};
 
 use crate::block_read::Reader;
-use crate::blocks::{Block, BlockKind, changed_errors};
+use crate::blocks::{Block, BlockKind, FrameKind, changed_errors};
 use crate::facts::connected_blocks;
 use crate::shift::{self, Delta, EditShape, edit_changes};
 use crate::source::{Broken, NextSource, Regions, SourceText};
@@ -978,7 +978,8 @@ pub(crate) fn difference(old: &str, new: &str) -> TextEdit {
     }
 }
 
-/// Sorts `edits`, merges touching ones and drops those without effect; overlapping edits are a bug of the caller.
+/// Sorts `edits`, merges touching ones and drops those without effect. Deletions may overlap: neighbours that both go
+/// each take the blank line between them. Other overlapping edits are a bug of the caller.
 fn normalize<T: EditTarget + ?Sized>(
     text: &T,
     mut edits: Vec<TextEdit>,
@@ -993,6 +994,13 @@ fn normalize<T: EditTarget + ?Sized>(
             ));
         }
         match out.last_mut() {
+            Some(last)
+                if edit.range.start < last.range.end
+                    && edit.text.is_empty()
+                    && last.text.is_empty() =>
+            {
+                last.range.end = last.range.end.max(edit.range.end);
+            }
             Some(last) if edit.range.start < last.range.end => {
                 return Err(NotWritable::Check("overlapping edits".to_owned()));
             }
@@ -1126,6 +1134,20 @@ fn finish(
         }
     }
 
+    if tree.language() == SyntaxLanguage::Manchester {
+        let diff = next.diff();
+        let came = affected_new.iter().map(|&i| new_blocks[i].kind);
+        let went = diff.changed_old().map(|i| source.blocks()[i].kind);
+        if came.chain(went).any(|kind| {
+            matches!(
+                kind,
+                BlockKind::Frame(FrameKind::DataProperty | FrameKind::Datatype)
+            )
+        }) {
+            check_frames_elsewhere(source, &tree, new_blocks, &diff.new_to_old)?;
+        }
+    }
+
     let text = source.text();
     let broken = shift_broken(source.broken(), &edits, text)?;
     let rejected: Vec<Range<usize>> = shift_broken(
@@ -1238,6 +1260,45 @@ fn finish(
         problems,
     };
     Ok((next.finish(tree, regions), edit, edits))
+}
+
+/// Manchester: a `DataProperty:` or `Datatype:` frame that came or went decides how every frame that uses its entity
+/// reads (`:p some :D` is an object or a data restriction). The change leaves those frames as they are, so they must
+/// read as before.
+fn check_frames_elsewhere(
+    source: &SourceText,
+    tree: &SyntaxTree,
+    blocks: &[Block],
+    new_to_old: &[Option<usize>],
+) -> Result<(), NotWritable> {
+    let (old, new) = (
+        crate::manchester::Reader::new(source.tree(), source.blocks()),
+        crate::manchester::Reader::new(tree, blocks),
+    );
+    let names = old.changed_stubs(&new);
+    if names.is_empty() {
+        return Ok(());
+    }
+    // A read gives the axioms of a frame in any order.
+    let reads = |reader: &crate::manchester::Reader<'_>, i| {
+        reader
+            .try_block(i)
+            .map(|axioms| axioms.into_iter().collect::<HashSet<_>>())
+    };
+    for (i, block) in blocks.iter().enumerate() {
+        let Some(before) = new_to_old[i] else {
+            continue;
+        };
+        let body = tree.text().slice(block.range.clone());
+        if names.iter().any(|name| body.contains(name.as_str()))
+            && reads(&old, before) != reads(&new, i)
+        {
+            return Err(NotWritable::ChangesElsewhere {
+                line: tree.text().line_number(block.range.start),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// The prefix name the Turtle directive `text` declares; `None` for a base directive, which every relative IRI
@@ -1557,17 +1618,27 @@ mod tests {
                 text: "xy".into()
             }]
         );
-        let overlapping = vec![
-            TextEdit {
-                range: 0..2,
-                text: String::new(),
-            },
-            TextEdit {
-                range: 1..3,
-                text: String::new(),
-            },
-        ];
-        assert!(normalize("abcd", overlapping).is_err());
+        let overlapping = |text: &str| {
+            vec![
+                TextEdit {
+                    range: 0..2,
+                    text: String::new(),
+                },
+                TextEdit {
+                    range: 1..3,
+                    text: text.into(),
+                },
+            ]
+        };
+        assert!(normalize("abcd", overlapping("x")).is_err());
+        assert_eq!(
+            normalize("abcd", overlapping("")).unwrap(),
+            vec![TextEdit {
+                range: 0..3,
+                text: String::new()
+            }],
+            "deletions of neighbours"
+        );
     }
 
     #[test]

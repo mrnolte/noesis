@@ -2310,3 +2310,143 @@ fn labels_after_input_match_a_fresh_reading() {
     common::input::type_over(&mut writer, doc, &labelled, "");
     check(&writer, std::slice::from_ref(&p));
 }
+
+#[test]
+fn an_axiom_written_twice_goes_and_changes_as_a_whole() {
+    let once = "SubClassOf(:B :A) # keep me\n";
+    let part = "Import(<http://example.org/lib>)\n";
+    for (text, comp) in [
+        (
+            FUNCTIONAL.replace(
+                once,
+                &format!("{once}SubClassOf(:C :A)\nSubClassOf( :B  :A )\n"),
+            ),
+            sub_class_of("B", "A"),
+        ),
+        (
+            FUNCTIONAL.replace(
+                "Ontology(<http://example.org/o>\n",
+                &format!("Ontology(<http://example.org/o>\n{part}{part}"),
+            ),
+            import("lib"),
+        ),
+    ] {
+        for replace in [false, true] {
+            let mut writer = Writer::new();
+            let doc = input::read_document(&mut writer, Format::Functional, &text);
+            let id = key_of(&writer.snapshot(), doc, &comp);
+            let component = match comp.kind() {
+                ComponentKind::Import => import("other"),
+                _ => sub_class_of("B", "C"),
+            };
+            apply(
+                &mut writer,
+                vec![if replace {
+                    Command::ReplaceComponent { id, component }
+                } else {
+                    Command::RemoveComponent { id }
+                }],
+            );
+            assert_text_is_model(&writer, doc, Format::Functional);
+            writer.undo().unwrap();
+            assert_eq!(text_of(&writer, doc), text);
+        }
+    }
+}
+
+#[test]
+fn a_new_declaration_does_not_change_how_other_frames_read() {
+    let declare = |name: &str| {
+        let b = Build::new_arc();
+        Arc::new(Comp::from(Component::DeclareDataProperty(
+            horned_owl::model::DeclareDataProperty(b.data_property(format!("{EX}{name}"))),
+        )))
+    };
+    let mut writer = Writer::new();
+    let doc = input::read_document(&mut writer, Format::Manchester, MANCHESTER);
+    // `:p some :A` would read as a restriction of the data property.
+    let rejection = reject(
+        &mut writer,
+        vec![Command::AddComponent {
+            doc,
+            component: declare("p"),
+        }],
+    );
+    assert!(
+        rejection.to_string().contains("read differently"),
+        "{rejection}"
+    );
+    assert_eq!(text_of(&writer, doc), MANCHESTER);
+    // Nothing uses the other name.
+    apply(
+        &mut writer,
+        vec![Command::AddComponent {
+            doc,
+            component: declare("q"),
+        }],
+    );
+    assert_text_is_model(&writer, doc, Format::Manchester);
+    // A name found in a frame that reads the same does not matter, in whatever order the reads give its axioms.
+    let text = MANCHESTER.replace(
+        "Class: :B\n",
+        "Class: :B\n\n    Annotations: rdfs:comment \"quite\", rdfs:comment \"one\", rdfs:comment \"two\"\n",
+    );
+    assert_ne!(text, MANCHESTER);
+    for _ in 0..8 {
+        let mut writer = Writer::new();
+        let doc = input::read_document(&mut writer, Format::Manchester, &text);
+        apply(
+            &mut writer,
+            vec![Command::AddComponent {
+                doc,
+                component: declare("q"),
+            }],
+        );
+        assert_text_is_model(&writer, doc, Format::Manchester);
+    }
+}
+
+#[test]
+fn the_last_blocks_go_together() {
+    let turtle = |eol: &str| TURTLE.replace("# B is special.\n", "").replace('\n', eol);
+    let manchester = |eol: &str| {
+        MANCHESTER
+            .replace("Class: :B\n\n    Annotations", "Class: :B\n    Annotations")
+            .replace('\n', eol)
+    };
+    for (format, text) in [
+        (Format::Turtle, turtle("\n")),
+        (Format::Turtle, turtle("\r\n")),
+        (Format::Manchester, manchester("\n")),
+        (Format::Manchester, manchester("\r\n")),
+    ] {
+        let mut writer = Writer::new();
+        let doc = input::read_document(&mut writer, format, &text);
+        let snapshot = writer.snapshot();
+        let store = some(snapshot.document(doc), "document").store();
+        // All of B and C.
+        let gone: Vec<Command> = store
+            .iter()
+            .filter(|(_, c)| {
+                [declare_class("B"), declare_class("C")]
+                    .iter()
+                    .any(|d| **d == **c)
+                    || matches!(&c.component, Component::SubClassOf(s) if s.sub == class("B"))
+                    || c.kind() == ComponentKind::AnnotationAssertion
+            })
+            .map(|(key, _)| Command::RemoveComponent {
+                id: model::AxiomId { doc, key },
+            })
+            .collect();
+        assert!(gone.len() >= 4, "{gone:?}");
+        apply(&mut writer, gone);
+        let left = text_of(&writer, doc);
+        assert!(
+            !left.contains(":B") && !left.contains("\n:C"),
+            "{format}: {left}"
+        );
+        assert_text_is_model(&writer, doc, format);
+        writer.undo().unwrap();
+        assert_eq!(text_of(&writer, doc), text, "{format}");
+    }
+}
