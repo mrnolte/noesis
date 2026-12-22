@@ -539,7 +539,10 @@ export class Workspace {
       case "AutoSaveFailed":
         return this.saving.autoSaveFailed(event.payload);
       case "FilesChanged":
-        return this.filesChanged(event.payload.folders);
+        this.filesChanged(event.payload.folders);
+        // A step on files that changes no document brings no other event.
+        void this.loadUndo();
+        return;
       case "ProjectRenamed":
         return this.renamed(event.payload.name);
       case "EntriesFollowed":
@@ -1103,11 +1106,12 @@ export class Workspace {
   async loadUndo() {
     const session = this.session;
     if (session.project === null) return;
+    const ticket = session.undoLoads.next();
     try {
       const state = await call(commands.undoState());
-      if (session.alive && newer(this.undoState, state)) this.undoState = state;
+      if (session.alive && ticket.current && newer(this.undoState, state)) this.undoState = state;
     } catch (err) {
-      if (session.alive) this.report(err);
+      if (session.alive && ticket.current) this.report(err);
     }
   }
 

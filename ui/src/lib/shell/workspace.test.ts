@@ -181,6 +181,45 @@ describe("workspace", () => {
     expect(ws.tabs.map((t) => t.id)).toEqual(["doc:5"]);
   });
 
+  it("undo_of_a_file_without_an_ontology_offers_redo", async () => {
+    const made: UndoStateDto = undoState(6, "New File notes.md");
+    const undone: UndoStateDto = { revision: 6, undo: null, redo: "New File notes.md", undo_len: 0, redo_len: 1 };
+    let state = made;
+    mockIPC(
+      async (cmd) => {
+        if (cmd === "undo") {
+          state = undone;
+          // The model stays as it is: only the files changed.
+          await emitCore("FilesChanged", { folders: [""] });
+        }
+        return cmd === "undo_state" ? state : null;
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("main");
+    ws = opened();
+    ws.listen();
+    ws.undoState = made;
+    await ws.step("undo");
+    await until(() => ws?.undoState?.redo === "New File notes.md");
+    expect(ws.undoState?.undo).toBeNull();
+  });
+
+  it("an_undo_state_asked_for_before_another_does_not_replace_it", async () => {
+    const answers: ((state: UndoStateDto) => void)[] = [];
+    mockIPC((cmd) => (cmd === "undo_state" ? new Promise((resolve) => answers.push(resolve)) : null));
+    ws = opened();
+    const before = ws.loadUndo();
+    const after = ws.loadUndo();
+    await until(() => answers.length === 2);
+    // A step on files moves without a new revision, and the answers come the other way round.
+    answers[1](undoState(6, null));
+    await after;
+    answers[0](undoState(6, "New File notes.md"));
+    await before;
+    expect(ws.undoState?.undo).toBeNull();
+  });
+
   it("switching_shows_no_error_about_the_closed_project", async () => {
     let switched = false;
     mockIPC(
