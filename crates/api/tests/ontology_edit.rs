@@ -468,7 +468,7 @@ fn offline_refresh_of_a_catalog_import_contacts_neither_server() {
             &resolver::Response {
                 requested: &target,
                 iri: &target,
-                bytes: web_ontology("Cached").as_bytes(),
+                bytes: web_ontology("Cached").as_str().into(),
                 content_type: Some("text/turtle".into()),
                 ..Default::default()
             },
@@ -844,8 +844,21 @@ fn revalidation_updates_displayed_cache_time() {
     let entry = cache
         .lookup(&iri)
         .unwrap_or_else(|| panic!("cache missing"));
+    // The same version, last checked an hour ago.
+    fs::remove_dir_all(entry.content.parent().unwrap_or_else(|| panic!("folder")))
+        .unwrap_or_else(|e| panic!("{e}"));
     cache
-        .touch(&entry, SystemTime::now() - Duration::from_secs(3600))
+        .store(
+            &resolver::Response {
+                requested: &iri,
+                iri: &iri,
+                bytes: entry.bytes,
+                etag: entry.etag,
+                content_type: entry.content_type,
+                ..resolver::Response::default()
+            },
+            SystemTime::now() - Duration::from_secs(3600),
+        )
         .unwrap_or_else(|e| panic!("{e}"));
     let cached = || {
         view(&project, doc(&project, "o.ttl")).imports[0]
@@ -856,4 +869,33 @@ fn revalidation_updates_displayed_cache_time() {
     let before = cached();
     refresh(&project, "o.ttl").unwrap_or_else(|e| panic!("{e}"));
     assert!(cached() > before + 3_000_000);
+}
+
+#[test]
+fn a_view_does_not_wait_for_a_lock_on_the_cache() {
+    use std::time::Duration;
+    let server = Server::start(|_| Reply::ok("text/turtle", &web_ontology("One")));
+    let dir = folder();
+    let project = open_import(&dir, &server.url("/b"), None, None);
+    let cache = project._cache.path.join("cache");
+    let locks: Vec<fs::File> = cache
+        .read_dir_utf8()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .flatten()
+        .filter(|entry| entry.file_name().ends_with(".lock"))
+        .map(|entry| fs::File::open(entry.path()).unwrap_or_else(|e| panic!("{e}")))
+        .collect();
+    assert!(!locks.is_empty());
+    for lock in &locks {
+        lock.lock().unwrap_or_else(|e| panic!("{e}"));
+    }
+    let (sent, shown) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let cached = view(&project, doc(&project, "o.ttl")).imports[0]
+            .info
+            .cached_ms;
+        let _ = sent.send(cached);
+    });
+    let cached = shown.recv_timeout(Duration::from_secs(20));
+    assert!(matches!(cached, Ok(Some(_))), "{cached:?}");
 }

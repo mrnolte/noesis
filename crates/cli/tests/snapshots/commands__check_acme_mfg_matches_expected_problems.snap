@@ -1,12 +1,12 @@
 ---
 source: crates/cli/tests/commands.rs
-expression: run.stdout
+expression: checked
 ---
 catalog-v001.xml
   -       WeakWarning catalog.no-local-copy          The import <http://www.w3.org/2006/time> of ontologies/mfg.ttl resolves only from the web
-                                                    Resolved from the web, cached less than a minute ago.
+                                                    Resolved from the web, cached <age> ago.
   -       WeakWarning catalog.no-local-copy          The import <http://www.w3.org/ns/prov-o> of ontologies/mfg.ttl resolves only from the web
-                                                    Resolved from the web, cached less than a minute ago.
+                                                    Resolved from the web, cached <age> ago.
   8:71    Error       catalog.target-missing         The catalog maps <https://w3id.org/acme/qa/1.4.0> to imports/acme-qa-1.4.0.owl, which does not exist
   9:81    Warning     catalog.rewrite-target-missing IRIs starting with `http://purl.obolibrary.org/obo/` are rewritten to the folder imports/obo, which does not exist
 imports/bfo-2020.owl

@@ -323,7 +323,7 @@ fn a_change_in_a_cache_inside_the_project_adds_no_project_file() {
             &resolver::Response {
                 requested: iri,
                 iri,
-                bytes: ontology(iri, &[]).as_bytes(),
+                bytes: ontology(iri, &[]).as_str().into(),
                 content_type: Some("text/turtle".to_owned()),
                 ..resolver::Response::default()
             },

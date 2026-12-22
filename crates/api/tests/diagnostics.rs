@@ -685,7 +685,7 @@ fn map_local_file_and_copy_cached_import_roundtrip() {
                     &resolver::Response {
                         requested: "http://e/lib",
                         iri: "http://e/lib",
-                        bytes: content.as_bytes(),
+                        bytes: content.into(),
                         content_type: Some("text/turtle".into()),
                         ..resolver::Response::default()
                     },

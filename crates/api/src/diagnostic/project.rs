@@ -2,7 +2,7 @@
 //! `noesis check` and the Problems window list.
 
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use camino::Utf8Path;
 use model::{AxiomId, DocId};
@@ -608,19 +608,7 @@ impl Problem<'_> {
             }
             message = message.file(importer.clone());
         }
-        let how = match source.how {
-            Obtained::Fetched => "fetched now".to_owned(),
-            Obtained::Revalidated => {
-                format!("cached {}, confirmed by the server", age(source.fetched))
-            }
-            Obtained::Cached { stale: false } => format!("cached {}", age(source.fetched)),
-            Obtained::Cached { stale: true } => {
-                format!(
-                    "cached {}, the server was not asked again",
-                    age(source.fetched)
-                )
-            }
-        };
+        let how = how(source, SystemTime::now());
         Diagnostic::new(
             rules::CATALOG_NO_LOCAL_COPY,
             Severity::WeakWarning,
@@ -669,15 +657,28 @@ fn describe_attempts(attempts: &[Attempt]) -> RichText {
     }
 }
 
-/// How long ago `time` was, coarsely („cached 2 h ago“).
-fn age(time: SystemTime) -> String {
-    let seconds = SystemTime::now()
-        .duration_since(time)
-        .map_or(0, |d| d.as_secs());
+/// How the content of `source` was obtained, in words, seen at `now`. A cached version past its validity says only
+/// that: the source does not tell whether the server was asked in vain or not at all.
+fn how(source: &resolver::WebSource, now: SystemTime) -> String {
+    let age = age(now.duration_since(source.fetched).unwrap_or_default());
+    match source.how {
+        Obtained::Fetched => "fetched now".to_owned(),
+        Obtained::Revalidated => format!("cached {age}, confirmed by the server"),
+        Obtained::Cached { stale: false } => format!("cached {age}"),
+        Obtained::Cached { stale: true } => {
+            format!("cached {age}, which may be out of date")
+        }
+    }
+}
+
+/// How long ago something `age` old was, coarsely („cached 2 h ago“).
+fn age(age: Duration) -> String {
+    let seconds = age.as_secs();
     match seconds {
         0..60 => "less than a minute ago".to_owned(),
         60..3600 => format!("{} min ago", seconds / 60),
         3600..86_400 => format!("{} h ago", seconds / 3600),
+        86_400..172_800 => "1 day ago".to_owned(),
         _ => format!("{} days ago", seconds / 86_400),
     }
 }
@@ -760,4 +761,49 @@ fn parse_error(
         });
     diagnostic.set_stable_key(&key);
     diagnostic
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The text for content fetched `seconds` ago.
+    fn text(seconds: u64, obtained: Obtained) -> String {
+        let fetched = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
+        let source = resolver::WebSource {
+            iri: "http://e/o".to_owned(),
+            fetched,
+            how: obtained,
+        };
+        how(&source, fetched + Duration::from_secs(seconds))
+    }
+
+    #[test]
+    fn the_age_of_cached_content_changes_its_unit_at_the_limit() {
+        const DAY: u64 = 24 * 60 * 60;
+        for (seconds, expected) in [
+            (0, "less than a minute ago"),
+            (59, "less than a minute ago"),
+            (60, "1 min ago"),
+            (3_599, "59 min ago"),
+            (3_600, "1 h ago"),
+            (DAY - 1, "23 h ago"),
+            (DAY, "1 day ago"),
+            (2 * DAY - 1, "1 day ago"),
+            (2 * DAY, "2 days ago"),
+        ] {
+            assert_eq!(
+                text(seconds, Obtained::Cached { stale: false }),
+                format!("cached {expected}")
+            );
+            assert_eq!(
+                text(seconds, Obtained::Revalidated),
+                format!("cached {expected}, confirmed by the server")
+            );
+            assert_eq!(
+                text(seconds, Obtained::Cached { stale: true }),
+                format!("cached {expected}, which may be out of date")
+            );
+        }
+    }
 }

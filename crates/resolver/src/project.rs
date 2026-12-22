@@ -10,6 +10,7 @@
 //! group stops opening between the steps. The source texts are not mapped here: each document comes with a
 //! [`PendingSource`] that its caller maps once the document is usable.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io;
@@ -20,7 +21,7 @@ use model::{Editable, Format, LoadError, LoadOptions, ParsedOntology, ReadOnlyRe
 use syntax::{Header, LoadingTree, PendingSource, ReadError, SyntaxLanguage};
 use tasks::{Outcome, Task, TaskCtx, TaskError, TaskGroup, TaskKind};
 
-use crate::cache::Cache;
+use crate::cache::{Bytes, Cache};
 use crate::catalogs::{CatalogFile, Catalogs};
 use crate::path::{CATALOG_FILE, absolute, file_path, is_catalog, is_project_path, project_files};
 use crate::problem::{Attempt, Problem, ProblemKind, WebSource};
@@ -274,6 +275,9 @@ pub(crate) struct Unit {
     pub(crate) failure: Option<State>,
     /// Whether it is read again even if its bytes are as before.
     pub(crate) reread: bool,
+    /// What the cache held when its origin was determined, read instead of the file: the file may hold another
+    /// version by then, or be gone.
+    pub(crate) bytes: Option<Bytes>,
 }
 
 impl Unit {
@@ -391,16 +395,23 @@ impl Loader {
                     .collect(),
             );
             group.checkpoint().map_err(cancelled)?;
+            tasks::pause::point("web.answered");
             for (iri, result) in wanted.into_iter().zip(results) {
                 let result = result
                     .unwrap_or_else(|message| Err(Attempt::Network { message }))
                     .map(|(entry, source)| {
                         let (unit, new) = self.unit(entry.content, Origin::Web(source.clone()));
+                        let u = &mut self.units[unit];
                         if new {
                             next.push(unit);
-                        } else if !matches!(self.units[unit].origin, Origin::Web(_)) {
-                            // A catalog reached the cache file first: it is still the web's copy.
-                            self.units[unit].origin = Origin::Web(source);
+                        }
+                        if matches!(u.state, State::Pending) {
+                            // Not read yet, also where a catalog reached the cache file first: content and source
+                            // belong together.
+                            u.bytes = Some(entry.bytes);
+                            u.origin = Origin::Web(source);
+                        } else if !matches!(u.origin, Origin::Web(_)) {
+                            u.origin = Origin::Web(source);
                         }
                         unit
                     });
@@ -454,6 +465,7 @@ impl Loader {
             before: None,
             failure: None,
             reread: false,
+            bytes: None,
         });
         (unit, true)
     }
@@ -463,16 +475,22 @@ impl Loader {
         let jobs = pending
             .iter()
             .map(|&unit| {
-                let path = self.units[unit].path.clone();
-                let u = &self.units[unit];
+                let u = &mut self.units[unit];
+                let path = u.path.clone();
+                let given = u.bytes.take();
                 let before = u
                     .before
                     .as_ref()
                     .filter(|_| !u.reread)
                     .map(|b| Arc::clone(&b.parsed));
                 let title = format!("Load {}", path.file_name().unwrap_or(path.as_str()));
-                let size = fs::metadata(&path).map_or(1, |m| m.len().max(1));
-                (title, size, move || scan(&path, before))
+                let size = match &given {
+                    Some(bytes) => u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+                    None => fs::metadata(&path).map_or(1, |m| m.len()),
+                };
+                (title, size.max(1), move || {
+                    scan(&path, given.as_deref(), before)
+                })
             })
             .collect();
         for (&unit, state) in pending.iter().zip(run_all(group, jobs)) {
@@ -1015,10 +1033,10 @@ pub(crate) fn is_http(iri: &str) -> bool {
     iri.starts_with("http://") || iri.starts_with("https://")
 }
 
-/// Reads `path` as far as possible without its imports. With what it loaded `before`, a file that is as it was
-/// keeps it.
-fn scan(path: &Utf8Path, before: Option<Arc<ParsedOntology>>) -> State {
-    let bytes = match fs::read(path) {
+/// Reads `path`, or the bytes `given` for it, as far as possible without its imports. With what it loaded `before`, a
+/// file that is as it was keeps it.
+fn scan(path: &Utf8Path, given: Option<&[u8]>, before: Option<Arc<ParsedOntology>>) -> State {
+    let bytes = match given.map_or_else(|| fs::read(path).map(Cow::Owned), |b| Ok(b.into())) {
         Ok(bytes) => bytes,
         Err(err) => {
             return State::Failed {

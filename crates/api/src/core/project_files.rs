@@ -416,13 +416,14 @@ impl Core {
                     "A catalog outside the project sends the import to the web".to_owned(),
                 )
             })?;
-        let (iri, source) = (import.iri.clone(), document.path().to_owned());
-        let target = crate::diagnostic::external::local_copy_path(&state.root, &iri, &source);
+        let resolver::Resolution::Web { file, source, .. } = &import.resolution else {
+            return Err(ApiError::NotFound(document.path().to_owned()));
+        };
         let operation = crate::diagnostic::external::Operation::LocalCopy {
             catalog,
-            iri,
-            source,
-            target,
+            iri: import.iri.clone(),
+            address: source.iri.clone(),
+            cached: file.clone(),
         };
         let title = format!("Copy {} to Project", crate::view::document_name(document));
         let step = crate::diagnostic::external::plan(&state, &operation, None, title)?;

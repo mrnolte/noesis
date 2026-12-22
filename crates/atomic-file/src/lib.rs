@@ -108,6 +108,9 @@ impl<E> From<io::Error> for Error<E> {
 /// The check of [`write_checked`] on the content of the file now (`None`: no file).
 type Check<'a, E> = &'a mut dyn FnMut(Option<&[u8]>) -> Result<(), E>;
 
+/// How the names of temporary files start and end.
+const TEMPORARY: (&str, &str) = (".noesis-", ".tmp");
+
 /// How often the target is read or replaced while another process holds it.
 const ATTEMPTS: u32 = 5;
 
@@ -117,10 +120,7 @@ const PAUSE: Duration = Duration::from_millis(20);
 /// Replaces the content of `path` by `bytes` under `policy`.
 pub fn write(path: impl AsRef<Path>, bytes: &[u8], policy: &Policy) -> io::Result<Written> {
     let unchecked: Option<Check<'_, Infallible>> = None;
-    write_with(path.as_ref(), bytes, policy, unchecked).map_err(|err| match err {
-        Error::Io(err) => err,
-        Error::Refused(never) => match never {},
-    })
+    write_with(path.as_ref(), bytes, policy, unchecked).map_err(only_io)
 }
 
 /// Replaces the content of `path` by `bytes` under `policy` if `check` accepts the content the file holds now
@@ -169,23 +169,100 @@ fn write_with<E>(
         if let Some(check) = &mut check {
             check(content(&target)?.as_deref()).map_err(Error::Refused)?;
         }
-        match temp.take().map(|file| file.persist(&target)) {
-            Some(Err(err)) => {
-                temp = Some(err.file);
-                Err(Error::Io(err.error))
-            }
-            Some(Ok(_)) | None => Ok(()),
-        }
+        Ok(persist(&mut temp, &target)?)
     })?;
-    // The file holds the new bytes now; reporting an error would make the caller take a written file for an
-    // unwritten one.
-    if policy.sync_folder
-        && let Err(err) = sync_dir(dir)
-    {
-        tracing::warn!(dir = %dir.display(), %err, "cannot flush the folder after writing");
+    if policy.sync_folder {
+        flush(dir);
     }
     tracing::debug!(path = %path.display(), "written");
     Ok(Written::Replaced)
+}
+
+/// Does `action` on the file `path`, again after a pause while another process holds it, if `policy` says so
+/// ([`Policy::retry_locked`]).
+pub fn retry<T>(
+    path: impl AsRef<Path>,
+    policy: &Policy,
+    mut action: impl FnMut() -> io::Result<T>,
+) -> io::Result<T> {
+    retrying(policy, path.as_ref(), || Ok(action()?)).map_err(only_io)
+}
+
+/// The new content of a file, complete and synced beside it. It goes when dropped before it takes its place.
+#[derive(Debug)]
+pub struct Prepared {
+    file: tempfile::NamedTempFile,
+}
+
+/// Writes `bytes` beside `target` under `policy`, whose links are not followed. [`Prepared::replace`] then puts them in
+/// place without the time writing takes.
+pub fn prepare(target: impl AsRef<Path>, bytes: &[u8], policy: &Policy) -> io::Result<Prepared> {
+    let target = target.as_ref();
+    let dir = folder(target);
+    if policy.create_parents {
+        fs::create_dir_all(dir)?;
+    }
+    let file = temporary(target, dir, bytes, policy)?;
+    Ok(Prepared { file })
+}
+
+impl Prepared {
+    /// Replaces the file `target` in the folder it was prepared for.
+    pub fn replace(self, target: impl AsRef<Path>, policy: &Policy) -> io::Result<()> {
+        let target = target.as_ref();
+        let mut temp = Some(self.file);
+        retry(target, policy, || persist(&mut temp, target))?;
+        if policy.sync_folder {
+            flush(folder(target));
+        }
+        Ok(())
+    }
+}
+
+/// Removes temporary files of this crate in `dir` last written more than `age` ago: their writers ended early.
+pub fn remove_abandoned(dir: impl AsRef<Path>, age: Duration) {
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let old = || {
+            let written = entry.metadata()?.modified()?;
+            Ok::<_, io::Error>(written.elapsed().is_ok_and(|passed| passed > age))
+        };
+        if name.starts_with(TEMPORARY.0)
+            && name.ends_with(TEMPORARY.1)
+            && old().unwrap_or(false)
+            && let Err(err) = fs::remove_file(entry.path())
+        {
+            tracing::debug!(path = %entry.path().display(), %err, "cannot remove a temporary file");
+        }
+    }
+}
+
+/// Renames `temp` onto `target`; it stays in `temp` if that fails.
+fn persist(temp: &mut Option<tempfile::NamedTempFile>, target: &Path) -> io::Result<()> {
+    match temp.take().map(|file| file.persist(target)) {
+        Some(Err(err)) => {
+            *temp = Some(err.file);
+            Err(err.error)
+        }
+        Some(Ok(_)) | None => Ok(()),
+    }
+}
+
+/// Flushes the folder `dir` of a file just put in place. The file is there already; reporting an error would make the
+/// caller take a written file for an unwritten one.
+fn flush(dir: &Path) {
+    if let Err(err) = sync_dir(dir) {
+        tracing::warn!(dir = %dir.display(), %err, "cannot flush the folder after writing");
+    }
+}
+
+/// The error of an action without a check.
+fn only_io(err: Error<Infallible>) -> io::Error {
+    match err {
+        Error::Io(err) => err,
+        Error::Refused(never) => match never {},
+    }
 }
 
 /// What the file `path` holds; `None` if there is none.
@@ -282,7 +359,7 @@ fn empty_temporary(
     policy: &Policy,
 ) -> io::Result<tempfile::NamedTempFile> {
     let mut builder = tempfile::Builder::new();
-    builder.prefix(".noesis-").suffix(".tmp");
+    builder.prefix(TEMPORARY.0).suffix(TEMPORARY.1);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -327,9 +404,7 @@ pub fn create_new<T>(
     {
         tracing::warn!(path = %target.display(), %err, "cannot set the permissions of the new file");
     }
-    if let Err(err) = sync_dir(dir) {
-        tracing::warn!(dir = %dir.display(), %err, "cannot flush the folder after writing");
-    }
+    flush(dir);
     Ok(filled)
 }
 
@@ -548,6 +623,44 @@ mod tests {
         let private = dir.path().join("p.txt");
         write(&private, b"y", &Policy::PRIVATE).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(mode(&private), 0o600);
+    }
+
+    #[test]
+    fn prepared_content_replaces_the_file_or_goes() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let path = dir.path().join("new/a.txt");
+        for bytes in [b"one", b"two"] {
+            let prepared = prepare(&path, bytes, &Policy::CACHE).unwrap_or_else(|e| panic!("{e}"));
+            assert_ne!(fs::read(&path).unwrap_or_default(), bytes);
+            prepared
+                .replace(&path, &Policy::CACHE)
+                .unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(fs::read(&path).unwrap_or_default(), bytes);
+        }
+        drop(prepare(&path, b"three", &Policy::CACHE));
+        assert_eq!(fs::read(&path).unwrap_or_default(), b"two");
+        assert!(leftovers(&dir.path().join("new")).is_empty());
+    }
+
+    #[test]
+    fn only_old_temporary_files_are_abandoned() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let age = Duration::from_secs(60);
+        for (name, old) in [
+            (".noesis-old.tmp", true),
+            (".noesis-new.tmp", false),
+            ("theirs.tmp", true),
+        ] {
+            let file = fs::File::create(dir.path().join(name)).unwrap_or_else(|e| panic!("{e}"));
+            if old {
+                file.set_modified(std::time::SystemTime::now() - 2 * age)
+                    .unwrap_or_else(|e| panic!("{e}"));
+            }
+        }
+        remove_abandoned(dir.path(), age);
+        let mut left = leftovers(dir.path());
+        left.sort();
+        assert_eq!(left, [".noesis-new.tmp", "theirs.tmp"]);
     }
 
     #[cfg(windows)]

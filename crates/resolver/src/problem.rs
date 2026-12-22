@@ -168,8 +168,8 @@ pub enum Obtained {
     Fetched,
     /// The cache was confirmed by a conditional request (HTTP 304).
     Revalidated,
-    /// Taken from the cache without a request: still valid, or offline, or the server could not be reached
-    /// (`stale` then).
+    /// Taken from the cache without a confirmation by the server: still valid, or offline, or the server did not
+    /// answer with the content or a confirmation of it.
     Cached {
         /// Whether the entry is older than its validity.
         stale: bool,

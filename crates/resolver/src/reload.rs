@@ -235,6 +235,7 @@ pub fn reload(
         } else {
             loader.units[unit].origin = Origin::Web(source);
         }
+        loader.units[unit].bytes = Some(entry.bytes);
         loader.fetched.insert(fetch, Ok(unit));
     }
     // Web imports resolved before are not fetched again: under the address fetched, and under the address a redirect

@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::process::Command;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use api::{OpenOptions, Project, Severity};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -59,8 +59,8 @@ fn folder() -> Folder {
     Folder { _dir: dir, path }
 }
 
-/// A cache holding the pinned OWL-Time and PROV-O of the corpus under their IRIs, as a fetch would leave it.
-fn web_cache() -> Folder {
+/// A cache holding the pinned OWL-Time and PROV-O of the corpus under their IRIs, as a fetch `age` ago would leave it.
+fn web_cache(age: Duration) -> Folder {
     let entries = [
         testkit::entry("fetched/web/time.ttl"),
         testkit::entry("fetched/web/prov-o.ttl"),
@@ -68,6 +68,9 @@ fn web_cache() -> Folder {
     testkit::require_present(&entries);
     let dir = folder();
     let cache = resolver::Cache::new(dir.path.join("cache"));
+    let fetched = SystemTime::now()
+        .checked_sub(age)
+        .unwrap_or_else(|| panic!("{age:?} is too long ago"));
     for (iri, entry) in [
         ("http://www.w3.org/2006/time", &entries[0]),
         ("http://www.w3.org/ns/prov-o", &entries[1]),
@@ -78,15 +81,56 @@ fn web_cache() -> Folder {
                 &resolver::Response {
                     requested: iri,
                     iri,
-                    bytes: &bytes,
+                    bytes: bytes.into(),
                     content_type: Some("text/turtle".to_owned()),
                     ..resolver::Response::default()
                 },
-                SystemTime::now(),
+                fetched,
             )
             .unwrap_or_else(|e| panic!("{iri}: {e}"));
     }
     dir
+}
+
+/// `noesis check` of acme-mfg at `root`, offline, with the web cache in `cache`; its output without the ages of
+/// cached ontologies.
+fn check_acme(root: &Utf8Path, cache: &Utf8Path) -> String {
+    let args = [
+        "check",
+        root.as_str(),
+        "--offline",
+        "--cache",
+        cache.as_str(),
+    ];
+    let run = noesis(&args);
+    assert_eq!(run.code, Some(1), "errors found; stderr: {}", run.stderr);
+    without_ages(&run.stdout)
+}
+
+/// `output` with `<age>` for how long ago cached ontologies were fetched, which depends on when the test runs.
+/// Everything else about where they come from stays.
+fn without_ages(output: &str) -> String {
+    const CACHED: &str = "Resolved from the web, cached ";
+    let mut out = String::new();
+    for line in output.split_inclusive('\n') {
+        match line
+            .split_once(CACHED)
+            .and_then(|(start, rest)| Some((start, rest.split_once(" ago")?)))
+        {
+            Some((start, (age, rest))) if is_age(age) => {
+                out.push_str(&format!("{start}{CACHED}<age> ago{rest}"));
+            }
+            _ => out.push_str(line),
+        }
+    }
+    out
+}
+
+fn is_age(text: &str) -> bool {
+    text == "less than a minute"
+        || text.split_once(' ').is_some_and(|(number, unit)| {
+            number.parse::<u32>().is_ok() && ["min", "h", "day", "days"].contains(&unit)
+        })
 }
 
 /// acme-mfg copied without its `.noesis` folder: the settings someone set while working on it (a language target,
@@ -128,17 +172,10 @@ fn copy_dir(from: &Utf8Path, to: &Utf8Path) {
 fn check_acme_mfg_matches_expected_problems() {
     let acme = acme();
     let root = acme.path.clone();
-    let cache = web_cache();
+    let cache = web_cache(Duration::ZERO);
     let cache_dir = cache.path.join("cache");
-    let run = noesis(&[
-        "check",
-        root.as_str(),
-        "--offline",
-        "--cache",
-        cache_dir.as_str(),
-    ]);
-    assert_eq!(run.code, Some(1), "errors found; stderr: {}", run.stderr);
-    insta::assert_snapshot!(run.stdout);
+    let checked = check_acme(&root, &cache_dir);
+    insta::assert_snapshot!(checked);
 
     // Independently compare the API's rule, severity, file and line with the corpus oracle.
     let options = OpenOptions {
@@ -192,6 +229,22 @@ fn check_acme_mfg_matches_expected_problems() {
     found.sort();
     expected.sort();
     assert_eq!(found, expected);
+}
+
+#[test]
+fn the_check_of_acme_mfg_does_not_depend_on_the_age_of_the_cache() {
+    let acme = acme();
+    let check = |cache: &Folder| check_acme(&acme.path, &cache.path.join("cache"));
+    let fresh = check(&web_cache(Duration::ZERO));
+    assert!(fresh.contains("Resolved from the web, cached "), "{fresh}");
+    assert_eq!(check(&web_cache(Duration::from_secs(60))), fresh);
+
+    // What the cache holds still shows: without the copies the imports do not resolve.
+    let without = check(&folder());
+    assert_ne!(without, fresh);
+    let missing = |output: &str| output.matches("the cache has no copy").count();
+    assert_eq!(missing(&without), missing(&fresh) + 2, "{without}");
+    assert!(!without.contains("Resolved from the web"), "{without}");
 }
 
 #[test]

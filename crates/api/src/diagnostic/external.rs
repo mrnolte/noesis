@@ -25,10 +25,13 @@ pub(crate) enum Operation {
         iri: String,
         catalog: Utf8PathBuf,
     },
+    /// Copies what the web cache holds for `address` into the project.
     LocalCopy {
         iri: String,
-        source: Utf8PathBuf,
-        target: Utf8PathBuf,
+        /// The address after redirects.
+        address: String,
+        /// A file of the cache.
+        cached: Utf8PathBuf,
         catalog: Utf8PathBuf,
     },
     MapKnown {
@@ -149,7 +152,7 @@ pub(crate) fn choices(state: &ProjectState, snapshot: &Snapshot, d: &Diagnostic)
         }
         rules::CATALOG_NO_LOCAL_COPY => {
             for import in state.imports.iter() {
-                if let resolver::Resolution::Web { file, .. } = &import.resolution
+                if let resolver::Resolution::Web { file, source, .. } = &import.resolution
                     && d.message
                         .0
                         .iter()
@@ -165,8 +168,8 @@ pub(crate) fn choices(state: &ProjectState, snapshot: &Snapshot, d: &Diagnostic)
                             "Create Local Copy and Mapping",
                             Operation::LocalCopy {
                                 iri: import.iri.clone(),
-                                source: file.clone(),
-                                target: local_copy_path(&state.root, &import.iri, file),
+                                address: source.iri.clone(),
+                                cached: file.clone(),
                                 catalog,
                             },
                         ));
@@ -239,7 +242,7 @@ pub(crate) fn mapping_catalog(
 
 /// Where the local copy of the web ontology `iri`, cached as `source`, goes: `imports/` in the project, named after the
 /// last part of the IRI, with a number if the name is taken.
-pub(crate) fn local_copy_path(root: &Utf8Path, iri: &str, source: &Utf8Path) -> Utf8PathBuf {
+fn local_copy_path(root: &Utf8Path, iri: &str, source: &Utf8Path) -> Utf8PathBuf {
     let extension = source.extension().unwrap_or("owl");
     let last = iri
         .trim_end_matches('/')
@@ -301,6 +304,15 @@ fn catalog_change(file: &Utf8Path, edit: &CatalogEdit) -> Result<Change, ApiErro
     })
 }
 
+/// The change of `catalog` that maps `iri` to the file `target`.
+fn map(catalog: &Utf8Path, iri: &str, target: &Utf8Path) -> Result<Change, ApiError> {
+    let edit = CatalogEdit::Map {
+        iri: iri.to_owned(),
+        target: resolver::file_iri(target),
+    };
+    catalog_change(catalog, &edit)
+}
+
 /// Plans all files of the operation together. Existing content is retained for CAS and undo.
 pub(crate) fn plan(
     state: &ProjectState,
@@ -359,44 +371,32 @@ pub(crate) fn plan(
             if !path.is_file() {
                 return Err(ApiError::NotFound(path));
             }
-            changes.push(catalog_change(
-                catalog,
-                &CatalogEdit::Map {
-                    iri: iri.clone(),
-                    target: resolver::file_iri(&path),
-                },
-            )?);
+            changes.push(map(catalog, iri, &path)?);
         }
         Operation::MapKnown {
             iri,
             target,
             catalog,
-        }
-        | Operation::LocalCopy {
+        } => changes.push(map(catalog, iri, target)?),
+        Operation::LocalCopy {
             iri,
-            target,
+            address,
+            cached,
             catalog,
-            ..
         } => {
-            if let Operation::LocalCopy { source, .. } = operation {
-                if target.exists() {
-                    return Err(ApiError::Conflict(target.clone()));
-                }
-                let content = bytes(source)?.ok_or_else(|| ApiError::NotFound(source.clone()))?;
-                changes.push(Change {
-                    path: target.clone(),
-                    before: None,
-                    after: Some(Node::File(content)),
-                    exact: false,
-                });
-            }
-            changes.push(catalog_change(
-                catalog,
-                &CatalogEdit::Map {
-                    iri: iri.clone(),
-                    target: resolver::file_iri(target),
-                },
-            )?);
+            // Content and format together, as the cache holds them now: the file the document was loaded from may
+            // be gone.
+            let entry = resolver::Cache::holding(cached)
+                .and_then(|cache| cache.entry(address))
+                .ok_or_else(|| ApiError::NotFound(cached.clone()))?;
+            let target = local_copy_path(&state.root, iri, &entry.content);
+            changes.push(Change {
+                path: target.clone(),
+                before: None,
+                after: Some(Node::File(entry.bytes.to_vec())),
+                exact: false,
+            });
+            changes.push(map(catalog, iri, &target)?);
         }
     }
     for change in &mut changes {
