@@ -293,7 +293,7 @@ describe("dialogs and their requests", () => {
     const undo = deferred<null>();
     const refresh = vi.fn(() => undo.promise);
     mockIPC((cmd) => {
-      if (cmd === "preview_new_file") return { path: "notes.txt", suggested_iri: null, checks: [] };
+      if (cmd === "preview_new_file") return { path: "notes.txt", suggested_iri: null, checks: [], key: "k" };
       if (cmd === "new_file") return { path: "notes.txt", doc: 1, label: "New File" };
       if (cmd === "undo_state") return refresh();
       return null;

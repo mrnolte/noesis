@@ -75,25 +75,41 @@ pub fn write_workspace(path: &Utf8Path, text: &str) -> Result<(), SettingsError>
 /// `.noesis/.gitignore` that names them, made if there is none and grown if it is the one an earlier Noesis wrote.
 /// One the user changed stays as it is.
 pub fn ignore_local_settings(root: &Utf8Path) -> Result<(), SettingsError> {
-    let ignore = root.join(GITIGNORE);
-    let io = |source| SettingsError::Io {
-        path: ignore.clone(),
-        source,
-    };
-    let write = match fs::read_to_string(&ignore) {
-        Ok(text) => text == IGNORED_BEFORE,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => true,
-        Err(err) => return Err(io(err)),
-    };
-    if write {
-        atomic_file::write(
-            &ignore,
-            IGNORED.as_bytes(),
-            &atomic_file::Policy::PROJECT_SETTINGS,
-        )
-        .map_err(io)?;
+    write_ignored(&root.join(GITIGNORE), written_by_noesis)
+}
+
+/// The content of the [`GITIGNORE`] is the user's: it stays.
+struct Kept;
+
+/// Whether the [`GITIGNORE`] holding `current` (`None`: no file) may be written: made, or grown from what an earlier
+/// Noesis wrote.
+fn written_by_noesis(current: Option<&[u8]>) -> Result<(), Kept> {
+    match current {
+        None => Ok(()),
+        Some(bytes) if bytes == IGNORED_BEFORE.as_bytes() => Ok(()),
+        Some(_) => Err(Kept),
     }
-    Ok(())
+}
+
+/// Writes [`IGNORED`] into `ignore` if `check` takes what the file holds, asked again right before the file is replaced
+/// ([`atomic_file::write_checked`]); else it stays as it is, which is no error.
+fn write_ignored(
+    ignore: &Utf8Path,
+    check: impl FnMut(Option<&[u8]>) -> Result<(), Kept>,
+) -> Result<(), SettingsError> {
+    let written = atomic_file::write_checked(
+        ignore,
+        IGNORED.as_bytes(),
+        &atomic_file::Policy::PROJECT_SETTINGS,
+        check,
+    );
+    match written {
+        Ok(_) | Err(atomic_file::Error::Refused(Kept)) => Ok(()),
+        Err(atomic_file::Error::Io(source)) => Err(SettingsError::Io {
+            path: ignore.to_owned(),
+            source,
+        }),
+    }
 }
 
 /// The project folder `path` is the UI state of, if it is one's `.noesis/workspace.json`.
@@ -191,6 +207,36 @@ mod tests {
         fs::remove_file(&ignore).unwrap_or_else(|e| panic!("{e}"));
         ignore_local_settings(&root).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(fs::read_to_string(&ignore).unwrap_or_default(), IGNORED);
+    }
+
+    #[test]
+    fn a_gitignore_changed_while_noesis_writes_it_stays() {
+        // Made by another program where there was none, changed where Noesis wrote it.
+        for before in [None, Some(IGNORED_BEFORE)] {
+            let (_dir, root) = folder();
+            let ignore = root.join(GITIGNORE);
+            fs::create_dir_all(root.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+            if let Some(text) = before {
+                fs::write(&ignore, text).unwrap_or_else(|e| panic!("{e}"));
+            }
+            let mut asked = 0;
+            write_ignored(&ignore, |current| {
+                let answer = written_by_noesis(current);
+                asked += 1;
+                if asked == 1 {
+                    assert!(answer.is_ok(), "{before:?}");
+                    fs::write(&ignore, "# mine\n").unwrap_or_else(|e| panic!("{e}"));
+                }
+                answer
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(
+                fs::read_to_string(&ignore).unwrap_or_default(),
+                "# mine\n",
+                "the user's file was overwritten: {before:?}"
+            );
+            assert_eq!(entries(&root.join(".noesis")), [".gitignore"]);
+        }
     }
 
     #[test]

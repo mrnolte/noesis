@@ -53,8 +53,6 @@
     150,
   );
   const preview = $derived(checked.last);
-  /** The fields whose preview was out of date when the user confirmed it, and was asked for again. */
-  let renewed = $state.raw<NewEntityDto | null>(null);
 
   const iri = $derived(edited ?? preview?.generated_shown ?? "");
 
@@ -105,10 +103,7 @@
       } catch (err) {
         if (!previewChanged(err)) throw err;
         // Nothing was made: the user looks at what these fields mean now.
-        if (session.alive && asked === request) {
-          renewed = asked;
-          checked.renew();
-        }
+        if (session.alive && asked === request) checked.renew();
         return;
       }
       if (!session.alive) return;
@@ -215,7 +210,7 @@
         {/if}
       </div>
     {/if}
-    {#if renewed === request && checked.current !== null}<div class="chk">Changed since the preview; this is what it makes now.</div>{/if}
+    {#if checked.renewed}<div class="chk">Changed since the preview; this is what it makes now.</div>{/if}
     {#each shownBlockers as check, i (i)}<div class="chk block">{check.message}</div>{/each}
     {#each warnings as check, i (i)}<div class="chk">{check.message}</div>{/each}
   </div>

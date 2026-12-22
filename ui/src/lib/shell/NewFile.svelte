@@ -5,7 +5,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { commands, type NamedNewFileFormat, type NewFileDto, type NewFileFormat, type NewFileKind } from "../api/bindings";
-  import { call } from "../api/core";
+  import { call, previewChanged } from "../api/core";
   import { checkedInput } from "./checked.svelte";
   import { DialogAction } from "./dialogs.svelte";
   import Dialog from "./Dialog.svelte";
@@ -78,7 +78,18 @@
     const madeKind = kind;
     const session = ws.session;
     await action.run(async () => {
-      const made = await call(commands.newFile(request));
+      const asked = request;
+      const shown = checked.current;
+      if (shown === null) return;
+      let made;
+      try {
+        made = await call(commands.newFile(asked, shown.key));
+      } catch (err) {
+        if (!previewChanged(err)) throw err;
+        // Nothing was made: the user looks at what these fields mean now.
+        if (session.alive && asked === request) checked.renew();
+        return;
+      }
       if (!session.alive) return;
       onclose();
       await ws.loadUndo();
@@ -123,6 +134,7 @@
     <div class="path">
       Creates <span class="mono">{preview?.path ?? "…"}</span>
     </div>
+    {#if checked.renewed}<div class="chk">Changed since the preview; this is what it makes now.</div>{/if}
     {#each blockers as check, i (i)}<div class="chk">{check.message}</div>{/each}
   </div>
   {#snippet footer()}

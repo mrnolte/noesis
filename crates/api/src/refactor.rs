@@ -546,10 +546,15 @@ pub(crate) fn preview_new_entity(
 
 /// The key of a preview of a new entity: where it goes, its IRI, what it adds and what blocks it.
 fn new_entity_key(preview: &NewEntityPreview) -> String {
-    let shown = format!(
+    preview_key(&format!(
         "{:?}\n{:?}\n{:?}\n{:?}",
         preview.doc, preview.iri, preview.axioms, preview.checks
-    );
+    ))
+}
+
+/// The key of a preview that means `shown`, all that carrying it out depends on: with another key, it would do
+/// something else than the user saw.
+pub(crate) fn preview_key(shown: &str) -> String {
     model::ContentHash::of(shown.as_bytes()).to_string()
 }
 

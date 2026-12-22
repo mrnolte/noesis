@@ -3,15 +3,16 @@
 
 use std::fs;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
 use api::dto::{CommandDto, TransactionDto};
-use api::fileops::{NewFileDto, NewFileFormat, NewFileKind};
+use api::fileops::{NewFileApplied, NewFileDto, NewFileFormat, NewFileKind};
 use api::refactor::CheckCode;
 use api::trash::{FolderTrash, RestoreError, Trash, TrashError, TrashedItem};
 use api::{Core, CoreOptions, OpenOptions};
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 
 const GUARD: Duration = Duration::from_secs(20);
 
@@ -140,6 +141,12 @@ fn new(kind: NewFileKind, folder: &str, name: &str) -> NewFileDto {
     }
 }
 
+/// Makes the file `request` as its preview shows it.
+fn make(core: &Core, request: &NewFileDto) -> Result<NewFileApplied, api::ApiError> {
+    let preview = core.preview_new_file(request)?;
+    core.new_file(request, &preview.key)
+}
+
 #[test]
 fn a_late_delete_does_not_enter_the_next_projects_history() {
     use camino::Utf8Path;
@@ -242,10 +249,7 @@ fn new_file_kinds_undo_redo() {
             preview.suggested_iri.as_deref(),
             Some(format!("http://example.org/n{ext}").as_str())
         );
-        let made = open
-            .core
-            .new_file(&request)
-            .unwrap_or_else(|e| panic!("{format:?}: {e}"));
+        let made = make(&open.core, &request).unwrap_or_else(|e| panic!("{format:?}: {e}"));
         assert!(made.doc.is_some(), "{format:?} loads");
         let doc = made.doc.unwrap_or_else(|| panic!("doc"));
         let view = open
@@ -274,14 +278,9 @@ fn new_file_kinds_undo_redo() {
     assert!(open.root.join("nowx.owx").exists());
     assert_eq!(files(&open).len(), 6);
     // A folder, a text file in it, a catalog.
-    open.core
-        .new_file(&new(NewFileKind::Folder, "", "docs"))
-        .unwrap_or_else(|e| panic!("{e}"));
-    open.core
-        .new_file(&new(NewFileKind::Text, "docs", "notes.md"))
-        .unwrap_or_else(|e| panic!("{e}"));
-    open.core
-        .new_file(&new(NewFileKind::Catalog, "", "catalog-v001"))
+    make(&open.core, &new(NewFileKind::Folder, "", "docs")).unwrap_or_else(|e| panic!("{e}"));
+    make(&open.core, &new(NewFileKind::Text, "docs", "notes.md")).unwrap_or_else(|e| panic!("{e}"));
+    make(&open.core, &new(NewFileKind::Catalog, "", "catalog-v001"))
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(open.root.join("docs/notes.md").is_file());
     assert!(
@@ -338,20 +337,137 @@ fn new_file_checks_carry_their_code() {
 #[test]
 fn new_ontology_becomes_current() {
     let open = open(&[("o.ttl", O_TTL)]);
-    let made = open
-        .core
-        .new_file(&NewFileDto {
+    let made = make(
+        &open.core,
+        &NewFileDto {
             set_current: true,
             ontology_iri: Some("http://example.org/fresh".to_owned()),
             ..new(NewFileKind::Ontology, "", "fresh")
-        })
-        .unwrap_or_else(|e| panic!("{e}"));
+        },
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
         open.core
             .project_info()
             .unwrap_or_else(|e| panic!("{e}"))
             .current,
         made.doc
+    );
+}
+
+/// Makes `file` the current ontology, as another window would.
+fn set_current(open: &Open, file: &str) {
+    let path = open.root.join(file);
+    let info = open.core.project_info().unwrap_or_else(|e| panic!("{e}"));
+    let doc = info
+        .documents
+        .iter()
+        .find(|d| d.path.path() == path)
+        .map(|d| d.id);
+    open.core
+        .execute(TransactionDto {
+            label: "Set Current Ontology".to_owned(),
+            commands: vec![CommandDto::SetCurrentOntology {
+                doc: doc.map(Into::into),
+            }],
+            expected: open.core.snapshots().latest().revision().into(),
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+}
+
+const ELSEWHERE_TTL: &str = "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n\n\
+                             <http://elsewhere.org/x/e> a owl:Ontology .\n";
+
+#[test]
+fn a_new_ontology_gets_the_iri_its_preview_showed() {
+    let open = open(&[("o.ttl", O_TTL), ("e.ttl", ELSEWHERE_TTL)]);
+    set_current(&open, "o.ttl");
+    let request = new(NewFileKind::Ontology, "", "fresh");
+    let preview = || {
+        open.core
+            .preview_new_file(&request)
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    let shown = preview();
+    assert_eq!(
+        shown.suggested_iri.as_deref(),
+        Some("http://example.org/fresh")
+    );
+    set_current(&open, "e.ttl");
+    let depth = || {
+        open.core
+            .undo_state()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .undo_len
+    };
+    let before = depth();
+    let refused = open.core.new_file(&request, &shown.key);
+    assert!(
+        matches!(refused, Err(api::ApiError::PreviewChanged)),
+        "{refused:?}"
+    );
+    assert!(!open.root.join("fresh.ttl").exists());
+    assert_eq!(depth(), before);
+    let now = preview();
+    let made = open
+        .core
+        .new_file(&request, &now.key)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let doc = made.doc.unwrap_or_else(|| panic!("not loaded"));
+    let view = open
+        .core
+        .view_document(doc.into())
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        view.ontology_iri.as_deref(),
+        Some("http://elsewhere.org/x/fresh")
+    );
+    assert_eq!(view.ontology_iri, now.suggested_iri);
+
+    // An IRI the user wrote does not depend on the current ontology.
+    let written = NewFileDto {
+        ontology_iri: Some(" http://example.org/mine ".to_owned()),
+        ..new(NewFileKind::Ontology, "", "mine")
+    };
+    let shown = open
+        .core
+        .preview_new_file(&written)
+        .unwrap_or_else(|e| panic!("{e}"));
+    set_current(&open, "o.ttl");
+    open.core
+        .new_file(&written, &shown.key)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let text = fs::read_to_string(open.root.join("mine.ttl")).unwrap_or_default();
+    assert!(text.contains("<http://example.org/mine>"), "{text}");
+}
+
+#[test]
+fn a_new_file_whose_place_was_taken_since_its_preview_is_previewed_again() {
+    let open = open(&[("o.ttl", O_TTL)]);
+    let request = new(NewFileKind::Text, "", "notes.md");
+    let preview = || {
+        open.core
+            .preview_new_file(&request)
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    let shown = preview();
+    fs::write(open.root.join("notes.md"), "theirs").unwrap_or_else(|e| panic!("{e}"));
+    let refused = open.core.new_file(&request, &shown.key);
+    assert!(
+        matches!(refused, Err(api::ApiError::PreviewChanged)),
+        "{refused:?}"
+    );
+    let now = preview();
+    assert_eq!(now.checks[0].code, CheckCode::Exists);
+    // Also what the preview shows blocks it.
+    let refused = open.core.new_file(&request, &now.key);
+    assert!(
+        matches!(refused, Err(api::ApiError::Invalid(_))),
+        "{refused:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(open.root.join("notes.md")).unwrap_or_default(),
+        "theirs"
     );
 }
 
@@ -629,9 +745,12 @@ fn two_undos_at_once_each_take_their_own_step() {
     };
     let first = undo();
     assert!(hold.reached(GUARD));
+    let waits = tasks::pause::hold("history.waiting");
     let second = undo();
-    thread::sleep(Duration::from_millis(200));
-    assert!(!second.is_finished(), "the second undo went ahead");
+    // The second comes while the first has its turn, and has taken nothing yet.
+    assert!(waits.reached(GUARD), "the second undo went ahead");
+    assert!(!open.root.join("a.md").exists() && !open.root.join("b.md").exists());
+    waits.release();
     hold.release();
     for undoing in [first, second] {
         undoing
@@ -754,19 +873,45 @@ fn deleting_is_for_the_preview_the_user_saw() {
     assert!(!open.root.join("o.ttl").exists() && !open.root.join("p").exists());
 }
 
+/// A trash that has nothing from a file `name` while `missing`.
+struct HidingTrash {
+    trash: Arc<FolderTrash>,
+    name: &'static str,
+    missing: Arc<AtomicBool>,
+}
+
+impl Trash for HidingTrash {
+    fn trash(&self, path: &Utf8Path) -> Result<TrashedItem, TrashError> {
+        self.trash.trash(path)
+    }
+
+    fn restore(&self, item: &TrashedItem, to: &Utf8Path) -> Result<(), RestoreError> {
+        if to.file_name() == Some(self.name) && self.missing.load(Ordering::SeqCst) {
+            return Err(RestoreError::Gone);
+        }
+        self.trash.restore(item, to)
+    }
+}
+
 #[test]
 fn failed_batch_undo_keeps_the_first_file_recoverable() {
-    let open = open(&[("o.ttl", O_TTL), ("a.md", "first"), ("b.md", "second")]);
+    let missing = Arc::new(AtomicBool::new(false));
+    let wrap = |trash: Arc<FolderTrash>| {
+        Arc::new(HidingTrash {
+            trash,
+            name: "b.md",
+            missing: Arc::clone(&missing),
+        }) as Arc<dyn Trash>
+    };
+    let open = open_trash(
+        &[("o.ttl", O_TTL), ("a.md", "first"), ("b.md", "second")],
+        Some(&wrap),
+        "",
+    );
     delete_shown(&open.core, &["a.md".to_owned(), "b.md".to_owned()])
         .unwrap_or_else(|e| panic!("{e}"));
-    let items = open.trash.items();
-    assert_eq!(items.len(), 2);
-    let second = items
-        .iter()
-        .find(|path| fs::read_to_string(path).is_ok_and(|text| text == "second"))
-        .cloned()
-        .unwrap_or_else(|| panic!("missing second trash entry"));
-    fs::remove_file(&second).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(open.trash.items().len(), 2);
+    missing.store(true, Ordering::SeqCst);
     assert!(open.core.undo().is_err());
     // a.md came back and went to the trash again: there, and undo still finds it once b.md is back.
     assert!(!open.root.join("a.md").exists());
@@ -776,7 +921,7 @@ fn failed_batch_undo_keeps_the_first_file_recoverable() {
         .into_iter()
         .find(|path| fs::read_to_string(path).is_ok_and(|text| text == "first"));
     assert!(first.is_some(), "failed undo must preserve the first file");
-    fs::write(&second, "second").unwrap_or_else(|e| panic!("{e}"));
+    missing.store(false, Ordering::SeqCst);
     open.core.undo().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
         fs::read_to_string(open.root.join("a.md")).unwrap_or_default(),
@@ -793,7 +938,7 @@ fn failed_batch_undo_keeps_the_first_file_recoverable() {
 struct LosingTrash(Arc<FolderTrash>);
 
 impl Trash for LosingTrash {
-    fn trash(&self, path: &camino::Utf8Path) -> Result<TrashedItem, TrashError> {
+    fn trash(&self, path: &Utf8Path) -> Result<TrashedItem, TrashError> {
         self.0.trash(path)?;
         fs::write(path, "someone else's").unwrap_or_else(|e| panic!("{e}"));
         Err(TrashError::Untracked(
@@ -801,7 +946,7 @@ impl Trash for LosingTrash {
         ))
     }
 
-    fn restore(&self, item: &TrashedItem, to: &camino::Utf8Path) -> Result<(), RestoreError> {
+    fn restore(&self, item: &TrashedItem, to: &Utf8Path) -> Result<(), RestoreError> {
         self.0.restore(item, to)
     }
 }
@@ -810,11 +955,11 @@ impl Trash for LosingTrash {
 struct RefusingTrash;
 
 impl Trash for RefusingTrash {
-    fn trash(&self, _: &camino::Utf8Path) -> Result<TrashedItem, TrashError> {
+    fn trash(&self, _: &Utf8Path) -> Result<TrashedItem, TrashError> {
         Err(TrashError::Refused("no trash here".to_owned()))
     }
 
-    fn restore(&self, _: &TrashedItem, _: &camino::Utf8Path) -> Result<(), RestoreError> {
+    fn restore(&self, _: &TrashedItem, _: &Utf8Path) -> Result<(), RestoreError> {
         Err(RestoreError::Gone)
     }
 }
@@ -873,9 +1018,7 @@ fn undo_when_gone_from_trash_refuses() {
 #[test]
 fn undo_new_file_trashes_content() {
     let open = open(&[("o.ttl", O_TTL)]);
-    open.core
-        .new_file(&new(NewFileKind::Text, "", "notes.md"))
-        .unwrap_or_else(|e| panic!("{e}"));
+    make(&open.core, &new(NewFileKind::Text, "", "notes.md")).unwrap_or_else(|e| panic!("{e}"));
     // Empty: undo keeps it in memory, nothing goes to the trash.
     open.core.undo().unwrap_or_else(|e| panic!("{e}"));
     assert!(!open.root.join("notes.md").exists());
@@ -910,8 +1053,7 @@ fn system_trash_round_trip() {
         .restore(&item, &file)
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(fs::read_to_string(&file).unwrap_or_default(), "hello");
-    // Taken back, it is gone from the trash. (Under freedesktop.org the id is the name of its info file, which may
-    // be given again once free; a step replaces its item each time it removes, so an old id is never used.)
+    // Taken back, it is gone from the trash.
     trash
         .restore(&item, &root.join("again.md"))
         .err()
@@ -924,6 +1066,104 @@ fn system_trash_round_trip() {
         .restore(&again, &file)
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(fs::read_to_string(&file).unwrap_or_default(), "hello");
+}
+
+/// Set for [`undo_with_a_trash_of_its_own`], whose process has a trash in a temporary folder.
+#[cfg(target_os = "linux")]
+const OWN_TRASH: &str = "NOESIS_TEST_OWN_TRASH";
+
+#[cfg(target_os = "linux")]
+#[test]
+fn undo_leaves_another_file_with_the_same_id_in_the_trash() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let exe = std::env::current_exe().unwrap_or_else(|e| panic!("{e}"));
+    let out = std::process::Command::new(exe)
+        .args([
+            "undo_with_a_trash_of_its_own",
+            "--exact",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("XDG_DATA_HOME", dir.path().join("data"))
+        .env("TMPDIR", dir.path())
+        .env(OWN_TRASH, dir.path())
+        .output()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// Run by [`undo_leaves_another_file_with_the_same_id_in_the_trash`] with a trash of its own; else it does nothing.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "run by another test, with a trash of its own"]
+fn undo_with_a_trash_of_its_own() {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let Some(base) = std::env::var_os(OWN_TRASH).map(std::path::PathBuf::from) else {
+        return;
+    };
+    let in_trash = || {
+        trash::os_limited::list()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .into_iter()
+            .filter(|item| std::path::Path::new(&item.id).starts_with(&base))
+            .map(|item| item.id)
+            .collect::<Vec<_>>()
+    };
+    let open = open_trash(
+        &[("o.ttl", O_TTL), ("a.md", "first")],
+        Some(&|_| api::trash::system().unwrap_or_else(|| panic!("no trash"))),
+        "",
+    );
+    assert!(open.root.starts_with(&*base.to_string_lossy()));
+    let file = open.root.join("a.md");
+    let read = || fs::read_to_string(&file).unwrap_or_default();
+    // Left alone, the item comes back, and goes again.
+    delete(&open, "a.md");
+    assert_eq!(in_trash().len(), 1);
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(read(), "first");
+    assert!(in_trash().is_empty());
+    open.core.redo().unwrap_or_else(|e| panic!("{e}"));
+    let first = in_trash();
+    assert_eq!(first.len(), 1);
+
+    // Another program empties the trash and deletes another file of that name.
+    let time = |path: &std::path::Path| {
+        let meta = fs::symlink_metadata(path).unwrap_or_else(|e| panic!("{e}"));
+        (meta.ctime(), meta.ctime_nsec())
+    };
+    let deleted = time(std::path::Path::new(&first[0]));
+    let items = trash::os_limited::list().unwrap_or_else(|e| panic!("{e}"));
+    trash::os_limited::purge_all(items.into_iter().filter(|item| first.contains(&item.id)))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(in_trash().is_empty());
+    let probe = base.join("probe");
+    loop {
+        fs::write(&probe, "x").unwrap_or_else(|e| panic!("{e}"));
+        if time(&probe) > deleted {
+            break;
+        }
+    }
+    fs::write(&file, "other").unwrap_or_else(|e| panic!("{e}"));
+    trash::delete(&file).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(in_trash(), first, "the trash gave another id");
+
+    let depths = || {
+        let state = open.core.undo_state().unwrap_or_else(|e| panic!("{e}"));
+        (state.undo_len, state.redo_len)
+    };
+    let before = depths();
+    let undone = open.core.undo();
+    assert!(undone.is_err(), "another file came back: {:?}", read());
+    assert!(!file.exists());
+    assert_eq!(in_trash(), first);
+    assert_eq!(depths(), before);
 }
 
 #[test]
@@ -946,10 +1186,7 @@ fn new_ontology_with_markup_characters_in_its_iri_reads_back() {
                 ontology_iri: Some(iri.to_owned()),
                 ..new(NewFileKind::Ontology, "", &name)
             };
-            let made = open
-                .core
-                .new_file(&request)
-                .unwrap_or_else(|e| panic!("{format:?}: {e}"));
+            let made = make(&open.core, &request).unwrap_or_else(|e| panic!("{format:?}: {e}"));
             let doc = made
                 .doc
                 .unwrap_or_else(|| panic!("{format:?} does not load"));

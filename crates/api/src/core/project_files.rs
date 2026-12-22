@@ -250,10 +250,7 @@ impl Core {
         undoable: Option<bool>,
     ) -> Result<String, ApiError> {
         let session = Arc::clone(&self.project()?.session);
-        let _one = session
-            .history
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _one = session.history_turn();
         // With undo off, the step is dropped once recorded: what it takes is kept only to put it back on failure.
         let keep = self.undo_on()?;
         if undoable.is_some_and(|promised| promised != keep) {
@@ -309,15 +306,17 @@ impl Core {
     }
 
     /// Makes the file `request` as one undo step and loads a new ontology; with `set_current` it becomes
-    /// the current ontology.
+    /// the current ontology. [`ApiError::PreviewChanged`], and nothing happens, if it no longer means the preview with
+    /// `key` ([`preview_new_file`](Core::preview_new_file)).
     pub fn new_file(
         &self,
         request: &crate::fileops::NewFileDto,
+        key: &str,
     ) -> Result<crate::fileops::NewFileApplied, ApiError> {
         self.inner.tasks.user_input();
         let state = self.project()?;
         let (step, rel) =
-            crate::fileops::plan_new_file(&state, &self.inner.snapshots.latest(), request)?;
+            crate::fileops::plan_new_file(&state, &self.inner.snapshots.latest(), request, key)?;
         let path = step.changes.first().map(|c| c.path.clone());
         drop(state);
         let label = self.run_file_step(step)?;

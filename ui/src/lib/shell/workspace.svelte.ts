@@ -660,14 +660,18 @@ export class Workspace {
     this.undoForgotten = event.undo_forgotten;
     const reloaded = new Set([...event.changed_docs, ...event.documents_removed]);
     this.saving.settled([...reloaded]);
+    const paths = new Map(this.project?.documents.map((info) => [info.id, info.path.path]));
     // Added and moved files are named once the project knows them; each file once, also if it came and changed.
     const known = event.documents_added.length > 0 || event.documents_moved.length > 0 ? this.loadProject() : Promise.resolve();
     for (const doc of event.documents_moved) void this.loadDocument(doc);
-    const docs = [...new Set([...event.changed_docs, ...event.documents_added, ...event.documents_moved])];
-    if (docs.length === 0 && event.undo_forgotten.length === 0) return;
     const session = this.session;
     void known.then(() => {
       if (!session.alive) return;
+      // One whose rights changed counts as moved too, but its file is where and what it was.
+      const now = new Map(this.project?.documents.map((info) => [info.id, info.path.path]));
+      const moved = event.documents_moved.filter((doc) => now.get(doc) !== paths.get(doc));
+      const docs = [...new Set([...event.changed_docs, ...event.documents_added, ...moved])];
+      if (docs.length === 0 && event.undo_forgotten.length === 0) return;
       // Taken over silently (no unsaved changes) and the undo steps that went: said in the status bar.
       const files = docs.map((doc) => this.fileName(doc));
       const shown = files.length > 3 ? `${files.slice(0, 3).join(", ")} +${files.length - 3}` : files.join(", ");

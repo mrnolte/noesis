@@ -113,6 +113,11 @@ export class Saving {
     return [this.dialog, ...this.waiting].filter((d): d is Extract<SaveDialog, { type: "external" }> => d?.type === "external");
   }
 
+  /** The versions on disk asked about now, showing and waiting. */
+  private asked(): DiskChange[] {
+    return this.externals().flatMap((d) => d.changes);
+  }
+
   private replace(old: SaveDialog, next: SaveDialog) {
     if (this.dialog === old) this.dialog = next;
     else this.waiting = this.waiting.map((d) => (d === old ? next : d));
@@ -228,19 +233,20 @@ export class Saving {
     });
   }
 
-  /** The core reports files changed on disk while their documents have unsaved changes, and files back as last read
-   *  or written, which leave nothing to ask. */
+  /** The core reports files changed on disk while their documents have unsaved changes, and the versions nothing is
+   *  left to ask about; a question about another version of the same file stays. */
   externally(event: ExternallyChanged) {
     this.changedOnDisk(event.changed, []);
-    if (event.resolved.length > 0) this.settled(event.resolved);
+    if (event.resolved.length > 0) this.settled(event.resolved.map((c) => c.doc), event.resolved);
   }
 
   /** „Take External Changes and Discard Mine“. */
   async takeExternal(docs: number[]) {
+    const seen = this.asked();
     this.dismiss();
     try {
       await call(commands.reloadDocuments(docs, true));
-      this.settled(docs);
+      this.settled(docs, seen);
     } catch (err) {
       this.report(err);
     }
@@ -252,10 +258,8 @@ export class Saving {
     this.dismiss();
     try {
       await call(commands.keepMine(changes));
-      const kept = (c: DiskChange) => changes.some((k) => sameChange(k, c));
-      this.withoutDocs(changes.map((c) => c.doc), kept);
-      const asked = new Set(this.externals().flatMap((d) => d.changes.map((c) => c.doc)));
-      this.session.externallyChanged = this.session.externallyChanged.filter((doc) => asked.has(doc) || !changes.some((c) => c.doc === doc));
+      this.settled(changes.map((c) => c.doc), changes);
+      const asked = new Set(this.asked().map((c) => c.doc));
       const now = save.filter((doc) => !asked.has(doc));
       if (now.length > 0) await this.save(now);
     } catch (err) {
@@ -266,10 +270,11 @@ export class Saving {
   /** „Merge“: three-way on components; where both changed the same, the user's version stays. A document that could
    *  not be merged says why and stays to be decided about. */
   async merge(docs: number[]) {
+    const seen = this.asked();
     this.dismiss();
     try {
       const report = await call(commands.mergeExternal(docs));
-      this.settled(report.merged.map((m) => m.doc));
+      this.settled(report.merged.map((m) => m.doc), seen);
       const conflicts = report.merged.filter((m) => m.conflicts > 0);
       if (conflicts.length > 0) this.show({ type: "merged", conflicts });
       if (report.failed.length > 0) this.show({ type: "failed", errors: report.failed, merging: true });
@@ -393,11 +398,12 @@ export class Saving {
     if (this.session.alive) void commands.focusLost();
   }
 
-  /** Nothing is left to decide about `docs`: taken from disk, reloaded, merged, or back as last read. */
-  settled(docs: number[]) {
-    const done = new Set(docs);
-    this.session.externallyChanged = this.session.externallyChanged.filter((doc) => !done.has(doc));
-    this.withoutDocs(docs);
+  /** Nothing is left to decide about `docs` in the versions `seen`: taken from disk, reloaded, merged, kept, or back as
+   *  last read. A version asked about since is a newer change and stays to be decided. */
+  settled(docs: number[], seen = this.asked()) {
+    this.withoutDocs(docs, (change) => seen.some((known) => sameChange(known, change)));
+    const asked = new Set(this.asked().map((c) => c.doc));
+    this.session.externallyChanged = this.session.externallyChanged.filter((doc) => asked.has(doc) || !docs.includes(doc));
   }
 }
 

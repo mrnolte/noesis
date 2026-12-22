@@ -250,6 +250,25 @@ describe("New Entity", () => {
     expect(made.length).toBe(1);
   });
 
+  it("the_iri_stays_while_an_out_of_date_preview_is_asked_for_again", async () => {
+    const { asked, now } = mountNew({ type: "kind", kind: "Class" });
+    const create = () => [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Create");
+    const iri = () => document.querySelector<HTMLInputElement>('input[aria-label="IRI"]')?.value;
+    input(document.querySelector('input[aria-label="Name"]'), "drill");
+    await until10(() => create()?.disabled === false);
+    now.namespace = "http://other/";
+    create()?.click();
+    await until10(() => create()?.textContent === "Create" && create()?.disabled === true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    flushSync();
+    expect(asked.length).toBe(1);
+    expect(iri()).toBe("mfg:Drill");
+    // An IRI written by hand starts from the one shown.
+    document.querySelector<HTMLInputElement>('.gen input[type="checkbox"]')?.click();
+    flushSync();
+    expect(iri()).toBe("mfg:Drill");
+  });
+
   it("the_hint_at_a_renewed_preview_goes_with_the_next_input", async () => {
     const { now } = mountNew({ type: "kind", kind: "Class" });
     const create = () => [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Create");
@@ -427,6 +446,7 @@ describe("files of the Project tool window", () => {
           path: `mods/${request.name}.${request.format === "RdfXml" ? "owl" : "ttl"}`,
           suggested_iri: `http://e/${request.name}`,
           checks: request.name === "" ? [{ code: "NameMissing", blocker: true, message: "Enter a name" }] : [],
+          key: "k",
         };
       }
       if (cmd === "new_file") {
@@ -461,7 +481,7 @@ describe("files of the Project tool window", () => {
     const made: unknown[] = [];
     mockIPC((cmd, args) => {
       if (cmd === "new_file_formats") return [{ format: "Functional", name: "Functional Syntax" }, { format: "Turtle", name: "Turtle" }];
-      if (cmd === "preview_new_file") return { path: "mods/x.ofn", suggested_iri: "http://e/x", checks: [] };
+      if (cmd === "preview_new_file") return { path: "mods/x.ofn", suggested_iri: "http://e/x", checks: [], key: "k" };
       if (cmd === "new_file") made.push((args as { request: unknown }).request);
       return null;
     });
@@ -477,6 +497,59 @@ describe("files of the Project tool window", () => {
     expect(made[0]).toMatchObject({ format: "Functional" });
   });
 
+  it("an_out_of_date_preview_of_a_new_file_is_shown_anew_before_it_is_made", async () => {
+    /** What the core goes by now: the folder of the current ontology's IRI. */
+    let base = "http://e/";
+    const keyOf = (iri: string | null) => `key:${iri ?? base}`;
+    const sent: { iri: string | null; key: string }[] = [];
+    let previews = 0;
+    mockIPC((cmd, args) => {
+      if (cmd === "new_file_formats") return [{ format: "Turtle", name: "Turtle" }];
+      const request = (args as { request: { ontology_iri: string | null } }).request;
+      if (cmd === "preview_new_file") {
+        previews++;
+        return { path: "x.ttl", suggested_iri: `${base}x`, checks: [], key: keyOf(request.ontology_iri) };
+      }
+      if (cmd === "new_file") {
+        const { key } = args as { key: string };
+        sent.push({ iri: request.ontology_iri, key });
+        if (key !== keyOf(request.ontology_iri)) throw previewChanged;
+        return { path: "x.ttl", doc: null, label: "New Ontology x.ttl" };
+      }
+      return null;
+    });
+    const w = workspace();
+    const reported = vi.spyOn(w, "report");
+    let closed = false;
+    const NewFile = (await import("./NewFile.svelte")).default;
+    component = mountTest(NewFile, { target: document.body, props: { ws: w, kind: "Ontology", folder: "", onclose: () => (closed = true) } });
+    flushSync();
+    const create = () => [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Create");
+    const iri = () => document.querySelector<HTMLInputElement>('input[aria-label="Ontology IRI"]')?.value;
+    const hint = () => document.querySelector(".nf")?.textContent?.includes("Changed since the preview") === true;
+    input(document.querySelector('input[aria-label="Name"]'), "x");
+    await until10(() => create()?.disabled === false);
+    expect(iri()).toBe("http://e/x");
+    // Another ontology becomes the current one in another window.
+    base = "http://other/";
+    const before = previews;
+    create()?.click();
+    await until10(() => iri() === "http://other/x" && create()?.disabled === false);
+    expect(previews).toBe(before + 1);
+    expect(hint()).toBe(true);
+    expect(closed).toBe(false);
+    expect(sent).toEqual([{ iri: null, key: "key:http://e/" }]);
+    // An IRI written by hand stays, whatever the current ontology is.
+    input(document.querySelector('input[aria-label="Ontology IRI"]'), "http://mine/x");
+    expect(hint()).toBe(false);
+    await until10(() => create()?.disabled === false);
+    base = "http://third/";
+    create()?.click();
+    await until10(() => closed);
+    expect(sent[1]).toEqual({ iri: "http://mine/x", key: "key:http://mine/x" });
+    expect(reported).not.toHaveBeenCalled();
+  });
+
   it("new_file_waits_for_the_preview_of_its_name", async () => {
     const made: unknown[] = [];
     mockIPC((cmd, args) => {
@@ -487,6 +560,7 @@ describe("files of the Project tool window", () => {
           path: `mods/${request.name}`,
           suggested_iri: null,
           checks: taken ? [{ code: "Exists", blocker: true, message: "mods/taken.md exists already" }] : [],
+          key: request.name,
         };
       }
       if (cmd === "new_file") made.push((args as { request: unknown }).request);
@@ -512,7 +586,7 @@ describe("files of the Project tool window", () => {
   it("new_folder_closes_without_error", async () => {
     for (const kind of ["Folder", "Text", "Catalog"] as const) {
       mockIPC((cmd) => {
-        if (cmd === "preview_new_file") return { path: "mods/x", suggested_iri: null, checks: [] };
+        if (cmd === "preview_new_file") return { path: "mods/x", suggested_iri: null, checks: [], key: "k" };
         if (cmd === "new_file") return { path: "mods/x", doc: null, label: `New ${kind} x` };
         if (cmd === "undo_state") return { revision: 4, undo: `New ${kind} x`, redo: null, undo_len: 1, redo_len: 0 };
         if (cmd === "read_file") return { path: "mods/x", text: "", hash: "h" };

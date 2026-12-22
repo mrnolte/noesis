@@ -16,7 +16,7 @@ use crate::dto::{DocIdDto, RevisionDto};
 use crate::error::ApiError;
 use crate::files::{self, FileEntryKind};
 use crate::project::ProjectState;
-use crate::refactor::{Check, CheckCode};
+use crate::refactor::{Check, CheckCode, preview_key};
 use crate::trash::{RestoreError, Trash, TrashError, TrashedItem};
 
 /// The most a delete keeps in memory for undo, in bytes, without a trash.
@@ -122,6 +122,8 @@ pub struct NewFilePreview {
     pub suggested_iri: Option<String>,
     /// What blocks it.
     pub checks: Vec<Check>,
+    /// Names this preview: the file is only made with the key of what the request still means.
+    pub key: String,
 }
 
 /// A new file that was made.
@@ -724,11 +726,28 @@ pub(crate) fn preview_new_file(
     snapshot: &Snapshot,
     request: &NewFileDto,
 ) -> NewFilePreview {
-    let (_, path, mut checks) = target(state, request);
+    new_file(state, snapshot, request).preview
+}
+
+/// What a request for a new file means now: the preview shows it, and carrying it out makes just this.
+struct NewFile {
+    preview: NewFilePreview,
+    /// The file; `None` if its folder is not in the project.
+    path: Option<Utf8PathBuf>,
+    /// The IRI of a new ontology: the one the user wrote, else the suggested one.
+    iri: Option<String>,
+}
+
+fn new_file(state: &ProjectState, snapshot: &Snapshot, request: &NewFileDto) -> NewFile {
+    let (path, rel, mut checks) = target(state, request);
     let suggested =
         (request.kind == NewFileKind::Ontology).then(|| suggested_iri(snapshot, &request.name));
+    let written = request.ontology_iri.as_deref().map(str::trim);
+    let iri = suggested
+        .as_deref()
+        .map(|suggested| written.unwrap_or(suggested).to_owned());
     if request.kind == NewFileKind::Ontology
-        && let Some(iri) = request.ontology_iri.as_deref().map(str::trim)
+        && let Some(iri) = written
         && !model::wellformed::is_absolute_iri(iri)
     {
         checks.push(Check::blocker(
@@ -736,10 +755,19 @@ pub(crate) fn preview_new_file(
             "The ontology IRI is not an absolute IRI",
         ));
     }
-    NewFilePreview {
+    let key = preview_key(&format!(
+        "{:?}\n{path:?}\n{iri:?}\n{:?}\n{}\n{checks:?}",
+        request.kind, request.format, request.set_current
+    ));
+    NewFile {
+        preview: NewFilePreview {
+            path: rel,
+            suggested_iri: suggested,
+            checks,
+            key,
+        },
         path,
-        suggested_iri: suggested,
-        checks,
+        iri,
     }
 }
 
@@ -799,17 +827,22 @@ pub(crate) fn ontology_bytes(format: NewFileFormat, iri: &str) -> Result<Vec<u8>
 pub(crate) const CATALOG_TEXT: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n\
 <catalog prefer=\"public\" xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\n</catalog>\n";
 
-/// The step that makes `request`, with its relative path; an error if a check blocks it.
+/// The step that makes `request`, with its relative path; [`ApiError::PreviewChanged`] if it no longer means the
+/// preview `key` the user saw, and an error if a check blocks it.
 pub(crate) fn plan_new_file(
     state: &ProjectState,
     snapshot: &Snapshot,
     request: &NewFileDto,
+    key: &str,
 ) -> Result<(FileStep, String), ApiError> {
-    let preview = preview_new_file(state, snapshot, request);
+    let NewFile { preview, path, iri } = new_file(state, snapshot, request);
+    if preview.key != key {
+        return Err(ApiError::PreviewChanged);
+    }
     if let Some(blocker) = preview.checks.iter().find(|c| c.blocker) {
         return Err(ApiError::Invalid(blocker.message.clone()));
     }
-    let (Some(path), rel, _) = target(state, request) else {
+    let Some(path) = path else {
         return Err(ApiError::Invalid(
             "The folder is not in the project".to_owned(),
         ));
@@ -818,17 +851,10 @@ pub(crate) fn plan_new_file(
         NewFileKind::Folder => Node::Folder(Vec::new()),
         NewFileKind::Text => Node::File(Vec::new()),
         NewFileKind::Catalog => Node::File(CATALOG_TEXT.as_bytes().to_vec()),
-        NewFileKind::Ontology => {
-            let iri = request
-                .ontology_iri
-                .as_deref()
-                .map(str::trim)
-                .filter(|iri| !iri.is_empty())
-                .map(str::to_owned)
-                .or(preview.suggested_iri)
-                .unwrap_or_default();
-            Node::File(ontology_bytes(request.format.unwrap_or_default(), &iri)?)
-        }
+        NewFileKind::Ontology => Node::File(ontology_bytes(
+            request.format.unwrap_or_default(),
+            iri.as_deref().unwrap_or_default(),
+        )?),
     };
     let what = match request.kind {
         NewFileKind::Ontology => "Ontology",
@@ -847,7 +873,7 @@ pub(crate) fn plan_new_file(
                 exact: false,
             }],
         },
-        rel,
+        preview.path,
     ))
 }
 
@@ -949,9 +975,9 @@ fn holds_what_cannot_be_kept(path: &Utf8Path) -> bool {
         })
 }
 
-/// The key of a preview: its files, their consequences, the checks, the trash, and the size and time of each file
+/// The key of a preview of a deletion: its files, their consequences, the checks, the trash, and the size and time of each file
 /// that goes, so that another file under the same name is another preview.
-fn preview_key(
+fn delete_key(
     files: &[FileConsequences],
     checks: &[Check],
     trash: bool,
@@ -981,7 +1007,7 @@ fn preview_key(
         let (len, time) = stamp(file);
         let _ = writeln!(text, "{file}\t{len}\t{time:?}");
     }
-    model::ContentHash::of(text.as_bytes()).to_string()
+    preview_key(&text)
 }
 
 /// What a file below a deleted path was when the preview was made, for its key: changed, it is another file.
@@ -1164,7 +1190,7 @@ pub(crate) fn preview_delete_files(
             "More than 64 MB: too large to keep for undo; delete it outside Noesis",
         ));
     }
-    let key = preview_key(&files_out, &checks, trash, undoable, &gone);
+    let key = delete_key(&files_out, &checks, trash, undoable, &gone);
     DeleteFilesPreview {
         revision: snapshot.revision().into(),
         files: files_out,
@@ -1325,7 +1351,8 @@ mod tests {
         std::os::unix::fs::symlink(root.join("real.md"), root.join("link.md"))
             .unwrap_or_else(|e| panic!("{e}"));
         for path in refused {
-            assert!(take(&path, None, true).is_err(), "{path}");
+            let taken = take(&path, None, Keep::Undo, &mut KEEP_LIMIT.clone());
+            assert!(taken.is_err(), "{path}");
             assert!(fs::symlink_metadata(&path).is_ok(), "{path} stays");
         }
         assert_eq!(

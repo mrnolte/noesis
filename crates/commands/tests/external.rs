@@ -6,9 +6,10 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use camino::Utf8PathBuf;
+use commands::save::{self, SaveJob, SaveOptions, SaveRecord};
 use commands::{
-    AddedDocument, Command, ConflictCause, ExternalChange, ExternalRejection, Rejection, Reloaded,
-    Touch, Unsaved, Writer,
+    AddedDocument, Command, ConflictCause, ExternalChange, ExternalRejection, MovedDocument,
+    Rejection, Reloaded, Touch, Unsaved, Writer,
 };
 use model::{DocId, Document, Editable, ParsedOntology};
 use proptest::prelude::*;
@@ -384,6 +385,79 @@ fn type_comment(writer: &mut Writer, doc: DocId, comment: &str) {
             text: format!("# {comment}\n"),
         },
     );
+}
+
+/// Saves `doc` up to the record: the job as written to its file.
+fn written(writer: &Writer, doc: DocId) -> SaveJob {
+    let (snapshot, sources) = writer.snapshots().latest_with_sources();
+    save::prepare(&snapshot, &sources, doc, &SaveOptions::default(), &[])
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("nothing to save"))
+}
+
+#[test]
+fn a_save_written_before_the_file_was_read_again_is_not_recorded() {
+    let outside = format!("{}# outside\n", turtle(&["A"]));
+    let (mut writer, doc, parsed) = typed_document(&outside);
+    type_comment(&mut writer, doc, "mine");
+    let job = written(&writer, doc);
+    let planned = reloaded(&writer, doc, parsed);
+    writer
+        .apply_external(ExternalChange {
+            reloaded: vec![planned],
+            unsaved: Unsaved::Discard,
+            ..ExternalChange::default()
+        })
+        .unwrap_or_else(|r| panic!("{r}"));
+    let (read, revision) = (version(&writer, doc), writer.revision());
+    let record = writer.mark_saved(&job, model::FileState::of(&job.bytes));
+    assert_eq!(record, SaveRecord::Superseded);
+    assert_eq!(writer.revision(), revision);
+    assert!(Arc::ptr_eq(&version(&writer, doc), &read));
+    assert!(!read.dirty());
+    assert_eq!(
+        read.file().hash,
+        model::FileState::of(outside.as_bytes()).hash
+    );
+    let base = writer
+        .saved_version(doc)
+        .unwrap_or_else(|| panic!("no base"));
+    assert!(Arc::ptr_eq(base.version(), &read), "the base of a merge");
+}
+
+#[test]
+fn a_save_counts_for_a_document_moved_meanwhile_and_not_for_a_removed_one() {
+    for removed in [false, true] {
+        let (mut writer, doc, _) = typed_document("");
+        type_comment(&mut writer, doc, "mine");
+        let job = written(&writer, doc);
+        let known = version(&writer, doc);
+        if removed {
+            writer.remove_documents(&BTreeSet::from([doc]));
+        } else {
+            writer
+                .apply_external(ExternalChange {
+                    moved: vec![MovedDocument {
+                        doc,
+                        path: "moved.ttl".into(),
+                        editable: known.editable(),
+                    }],
+                    ..ExternalChange::default()
+                })
+                .unwrap_or_else(|r| panic!("{r}"));
+        }
+        let state = model::FileState::of(&job.bytes);
+        let record = writer.mark_saved(&job, state.clone());
+        if removed {
+            assert_eq!(record, SaveRecord::Removed);
+            assert!(writer.snapshot().document(doc).is_none());
+        } else {
+            assert_eq!(record, SaveRecord::Recorded);
+            let now = version(&writer, doc);
+            assert_eq!((now.path().as_str(), now.dirty()), ("moved.ttl", false));
+            assert_eq!(*now.file(), state);
+        }
+    }
 }
 
 #[test]

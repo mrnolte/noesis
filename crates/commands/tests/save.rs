@@ -7,7 +7,7 @@ use std::fs;
 use std::sync::Arc;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use commands::save::{self, SaveError, SaveOptions};
+use commands::save::{self, SaveError, SaveOptions, SaveRecord};
 use commands::{Command, Transaction, Writer};
 use horned_owl::model::{Build, DeclareClass};
 use model::{
@@ -698,7 +698,7 @@ fn edit_during_save_stays_dirty() {
         // Input arrives while the task writes the file.
         touch(&mut writer, doc, "B");
         let state = save::write(&job, &REWRITE).unwrap();
-        assert!(writer.mark_saved(&job, state.clone()));
+        assert_eq!(writer.mark_saved(&job, state.clone()), SaveRecord::Recorded);
         assert!(dirty(&writer, doc), "{corpus}");
         assert_eq!(*writer.snapshot().document(doc).unwrap().file(), state);
         assert!(state.matches(&fs::read(&path).unwrap()));

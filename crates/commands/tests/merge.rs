@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use commands::merge::{External, MergeRejection, Merged};
+use commands::save::SaveRecord;
 use commands::{Command, Writer};
 use model::{Comp, DocId, Document, FileState, Format, ParsedOntology};
 use proptest::prelude::*;
@@ -354,7 +355,7 @@ fn merge_planned_before_a_save_is_stale() {
         .unwrap_or_else(|e| panic!("{e}"))
         .unwrap_or_else(|| panic!("nothing to save"));
     let saved = FileState::of(&job.bytes);
-    assert!(writer.mark_saved(&job, saved.clone()));
+    assert_eq!(writer.mark_saved(&job, saved.clone()), SaveRecord::Recorded);
     assert_eq!(
         writer.merge_external(&old).err(),
         Some(MergeRejection::Stale(doc))

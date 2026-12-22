@@ -11,10 +11,11 @@ use std::time::{Duration, Instant};
 
 use api::dto::{CommandDto, RevisionDto, TransactionDto};
 use api::{
-    ApiError, CloseOptions, Core, DocId, Event, ModelChanged, OpenOptions, ProjectInfo,
-    ReloadOptions,
+    ApiError, CloseOptions, Core, DocId, Event, Layer, ModelChanged, OpenOptions, ProjectInfo,
+    ReloadOptions, SettingValueDto, options,
 };
 use camino::{Utf8Path, Utf8PathBuf};
+use model::ReadOnlyReason;
 
 /// Upper bound for every wait; reached only if a test hangs.
 const GUARD: Duration = Duration::from_secs(20);
@@ -65,7 +66,7 @@ fn project(files: &[(&str, &str)]) -> Folder {
     folder
 }
 
-fn options(folder: &Utf8Path, watch: bool) -> OpenOptions {
+fn open_options(folder: &Utf8Path, watch: bool) -> OpenOptions {
     OpenOptions {
         offline: true,
         cache: Some(folder.join(".cache")),
@@ -81,7 +82,7 @@ fn core() -> Core {
 
 fn open(core: &Core, folder: &Folder, watch: bool) -> ProjectInfo {
     let info = core
-        .open_project(&folder.path, &options(&folder.path, watch))
+        .open_project(&folder.path, &open_options(&folder.path, watch))
         .unwrap_or_else(|e| panic!("{}: {e}", folder.path));
     core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
     info
@@ -322,14 +323,16 @@ fn returning_to_the_saved_bytes_clears_the_external_conflict() {
         core.externally_changed().is_empty(),
         "restored disk bytes must clear the external conflict"
     );
-    let told: Vec<(usize, Vec<api::dto::DocIdDto>)> = events
+    let told: Vec<(usize, usize)> = events
         .try_iter()
         .filter_map(|e| match e {
-            Event::ExternallyChanged(changed) => Some((changed.changed.len(), changed.resolved)),
+            Event::ExternallyChanged(changed) => {
+                Some((changed.changed.len(), changed.resolved.len()))
+            }
             _ => None,
         })
         .collect();
-    assert_eq!(told, vec![(1, vec![]), (0, vec![b.into()])]);
+    assert_eq!(told, vec![(1, 0), (0, 1)]);
     // Changed again: to be decided again.
     let path = folder.write("b.ttl", &with_d(B_TTL));
     reload(&core, &[&path]);
@@ -342,7 +345,7 @@ fn recreating_the_single_file_restores_it_without_loading_its_siblings() {
     let path = folder.path.join("b.ttl");
     let core = core();
     let info = core
-        .open_project(&path, &options(&folder.path, false))
+        .open_project(&path, &open_options(&folder.path, false))
         .unwrap_or_else(|e| panic!("{e}"));
     core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(info.documents.len(), 1);
@@ -439,34 +442,173 @@ fn event_lists_only_changed_axioms() {
     assert_eq!(event.changed_iris, iris.map(str::to_owned));
 }
 
+/// A file made read-only; writable again when dropped, so that its folder can go.
+struct Protected {
+    path: Utf8PathBuf,
+    before: fs::Permissions,
+}
+
+impl Protected {
+    fn new(path: &Utf8Path) -> Protected {
+        let before = fs::metadata(path)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .permissions();
+        let mut permissions = before.clone();
+        permissions.set_readonly(true);
+        fs::set_permissions(path, permissions).unwrap_or_else(|e| panic!("{e}"));
+        Protected {
+            path: path.to_owned(),
+            before,
+        }
+    }
+}
+
+impl Drop for Protected {
+    fn drop(&mut self) {
+        let _ = fs::set_permissions(&self.path, self.before.clone());
+    }
+}
+
+/// Why `doc` is read-only.
+fn reasons(core: &Core, doc: DocId) -> Vec<ReadOnlyReason> {
+    core.snapshots()
+        .latest()
+        .document(doc)
+        .unwrap_or_else(|| panic!("{doc:?} is open"))
+        .editable()
+        .reasons()
+        .collect()
+}
+
+/// Whether the core takes a change of `doc`.
+fn takes_changes(core: &Core, doc: DocId, prefix: &str) -> bool {
+    let result = core.execute(TransactionDto {
+        label: "Set prefix".to_owned(),
+        commands: vec![CommandDto::SetPrefix {
+            doc: doc.into(),
+            prefix: prefix.to_owned(),
+            namespace: format!("http://example.org/{prefix}#"),
+        }],
+        expected: latest(core),
+    });
+    match result {
+        Ok(_) => true,
+        Err(ApiError::Rejected(_)) => false,
+        Err(err) => panic!("{err}"),
+    }
+}
+
 #[test]
-#[should_panic(expected = "reload missed write protection")]
 fn reload_picks_up_write_protection_without_a_content_change() {
     let folder = project(&[("b.ttl", B_TTL)]);
     let core = core();
     let info = open(&core, &folder, false);
     let b = doc(&info, "b.ttl");
     let path = folder.path.join("b.ttl");
-    let protected = || {
-        core.snapshots()
-            .latest()
-            .document(b)
-            .is_some_and(|d| d.editable().contains(model::ReadOnlyReason::WriteProtected))
-    };
-    assert!(!protected());
-    let original = fs::metadata(&path)
-        .unwrap_or_else(|e| panic!("{e}"))
-        .permissions();
-    let mut permissions = original.clone();
-    permissions.set_readonly(true);
-    fs::set_permissions(&path, permissions).unwrap_or_else(|e| panic!("{e}"));
-    let result = core.reload(std::slice::from_ref(&path), &ReloadOptions::default());
-    let locked = protected();
-    fs::set_permissions(&path, original).unwrap_or_else(|e| panic!("{e}"));
-    result.unwrap_or_else(|e| panic!("{e}"));
-    assert!(locked, "reload missed write protection");
+    assert_eq!(reasons(&core, b), []);
+    let events = core.subscribe();
+    let protected = Protected::new(&path);
     reload(&core, &[&path]);
-    assert!(!protected());
+    assert_eq!(
+        reasons(&core, b),
+        [ReadOnlyReason::WriteProtected],
+        "reload missed write protection"
+    );
+    assert!(!takes_changes(&core, b, "ex"));
+    // The same document with the same text; the views and open editors hear of it.
+    assert_eq!(text(&core, b), B_TTL);
+    let view = core.view_source(b).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!view.editable, "{:?}", view.reason);
+    let moved: Vec<_> = external(&events)
+        .into_iter()
+        .flat_map(|event| event.documents_moved)
+        .collect();
+    assert_eq!(moved, [b.into()]);
+    drop(protected);
+    reload(&core, &[&path]);
+    assert_eq!(reasons(&core, b), []);
+    assert_eq!(text(&core, b), B_TTL);
+    assert!(takes_changes(&core, b, "ex"));
+}
+
+#[test]
+fn write_protection_and_the_lock_of_the_settings_change_apart() {
+    let folder = project(&[("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    let path = folder.path.join("b.ttl");
+    let lock = |files: Option<&str>| {
+        let value = files.map(|file| SettingValueDto::List(vec![file.to_owned()]));
+        core.set_setting(Layer::Project, options::PROJECT_LOCKED.key(), value)
+            .unwrap_or_else(|e| panic!("{e}"));
+    };
+    lock(Some("b.ttl"));
+    assert_eq!(reasons(&core, b), [ReadOnlyReason::LockedBySetting]);
+    let protected = Protected::new(&path);
+    reload(&core, &[&path]);
+    assert_eq!(
+        reasons(&core, b),
+        [
+            ReadOnlyReason::WriteProtected,
+            ReadOnlyReason::LockedBySetting
+        ]
+    );
+    // Without the lock the protection still holds, and the other way round.
+    lock(None);
+    assert_eq!(reasons(&core, b), [ReadOnlyReason::WriteProtected]);
+    lock(Some("b.ttl"));
+    drop(protected);
+    reload(&core, &[&path]);
+    assert_eq!(reasons(&core, b), [ReadOnlyReason::LockedBySetting]);
+    assert!(!takes_changes(&core, b, "ex"));
+    lock(None);
+    assert!(takes_changes(&core, b, "ex"));
+}
+
+#[test]
+fn write_protection_comes_with_changed_content() {
+    let folder = project(&[("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    let path = folder.write("b.ttl", &with_d(B_TTL));
+    let protected = Protected::new(&path);
+    reload(&core, &[&path]);
+    assert_eq!(reasons(&core, b), [ReadOnlyReason::WriteProtected]);
+    assert_eq!(text(&core, b), with_d(B_TTL));
+    drop(protected);
+    folder.write("b.ttl", B_TTL);
+    reload(&core, &[&path]);
+    assert_eq!(reasons(&core, b), []);
+    assert_eq!(text(&core, b), B_TTL);
+}
+
+#[test]
+fn write_protection_leaves_unsaved_changes_and_their_conflict() {
+    let folder = project(&[("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    change(&core, b);
+    let mine = text(&core, b);
+    let path = folder.write("b.ttl", &with_d(B_TTL));
+    reload(&core, &[&path]);
+    assert_eq!(core.externally_changed(), [b]);
+    let decided = core.disk_changes();
+    let protected = Protected::new(&path);
+    // Something else changed: the protection is seen all the same, and the question stays.
+    let other = folder.write("notes.txt", "x");
+    reload(&core, &[&other]);
+    assert_eq!(reasons(&core, b), [ReadOnlyReason::WriteProtected]);
+    assert_eq!(text(&core, b), mine);
+    assert_eq!(core.disk_changes(), decided, "the conflict was lost");
+    drop(protected);
+    reload(&core, &[&path]);
+    assert_eq!(reasons(&core, b), []);
+    assert_eq!(text(&core, b), mine);
+    assert_eq!(core.disk_changes(), decided);
+    assert!(takes_changes(&core, b, "other"));
 }
 
 #[test]
@@ -539,7 +681,7 @@ fn mapping_from_open_superseded_by_reload() {
     let core = core();
     let hold = core.hold_source_mapping();
     let info = core
-        .open_project(&folder.path, &options(&folder.path, false))
+        .open_project(&folder.path, &open_options(&folder.path, false))
         .unwrap_or_else(|e| panic!("{e}"));
     let a = doc(&info, "a.ttl");
     let path = folder.write("a.ttl", &with_d(A_TTL));
@@ -695,7 +837,7 @@ fn reload_before_open_registers_its_mapping_keeps_the_new_source() {
     let opening = {
         let core = core.clone();
         let root = folder.path.clone();
-        thread::spawn(move || core.open_project(&root, &options(&root, false)))
+        thread::spawn(move || core.open_project(&root, &open_options(&root, false)))
     };
     assert!(published.reached(GUARD));
     let path = folder.write("b.ttl", &with_d(B_TTL));
@@ -960,7 +1102,7 @@ fn shown_paths_follow_the_folder_of_the_project_now_open() {
     core.close_project(&CloseOptions::default())
         .unwrap_or_else(|e| panic!("{e}"));
     let sub = folder.path.join("sub");
-    core.open_project(&sub, &options(&sub, false))
+    core.open_project(&sub, &open_options(&sub, false))
         .unwrap_or_else(|e| panic!("{sub}: {e}"));
     core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(relative(&core).as_deref(), Some("a.ttl"));

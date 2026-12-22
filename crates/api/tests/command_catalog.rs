@@ -339,16 +339,19 @@ fn every_catalog_command_via_api_undoes_and_redoes() {
         let at = source.text[..at].encode_utf16().count();
         let result = open
             .core
-            .input_text(InputDto {
-                editor: opened.editor,
-                seq: 1,
-                base: source.version,
-                edits: vec![TextEditDto {
-                    from: at,
-                    to: at,
-                    text: " ;\n    rdfs:label \"C\"".to_owned(),
-                }],
-            })
+            .input_text(
+                InputDto {
+                    editor: opened.editor,
+                    seq: 1,
+                    base: source.version,
+                    edits: vec![TextEditDto {
+                        from: at,
+                        to: at,
+                        text: " ;\n    rdfs:label \"C\"".to_owned(),
+                    }],
+                },
+                "main",
+            )
             .unwrap_or_else(|e| panic!("input: {e}"));
         assert!(result.applied, "{result:?}");
     });

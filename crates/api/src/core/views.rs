@@ -355,18 +355,22 @@ impl Core {
         Ok(next.cloned())
     }
 
-    /// Input in the source view: plans it as a task on the latest snapshot and applies it as one undo
+    /// Input in the source view of the window `owner`, into an editor of its own: another window's editor counts as
+    /// closed, and nothing changes. Plans it as a task on the latest snapshot and applies it as one undo
     /// step per line. If the text changed since the input's base, the edits are moved onto the new text
     /// and planned again; those that touch the change come back as drafts, the rest is applied. Input the planning or
     /// the writer refuses for what it says is not taken: the answer says why (with diagnostics), the base stays, and
     /// the editor keeps its text. Where editor and core no longer mean the same text (drafts, older base, edits that do
     /// not fit, a read-only document) the answer carries the core's text for the editor to take. A planning task that
     /// fails or stops is an error.
-    pub fn input_text(&self, input: InputDto) -> Result<InputResult, ApiError> {
+    pub fn input_text(&self, input: InputDto, owner: &str) -> Result<InputResult, ApiError> {
         self.inner.tasks.user_input();
         let state = self.project()?;
         let editor = input.editor;
-        let found = state.session.lock_editors().get(editor, input.base.into());
+        let found = state
+            .session
+            .lock_editors()
+            .get(editor, owner, input.base.into());
         let Some((doc, base)) = found else {
             return Err(ApiError::SourceReadOnly(
                 "The source editor is closed".to_owned(),

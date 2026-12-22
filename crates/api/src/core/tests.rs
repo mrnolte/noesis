@@ -157,7 +157,7 @@ fn input_planned_before_a_lock_comes_back_as_a_draft() {
                 text: "# x\n".to_owned(),
             }],
         };
-        thread::spawn(move || core.input_text(input))
+        thread::spawn(move || core.input_text(input, "main"))
     };
     assert!(hold.reached(GUARD));
     core.set_setting(

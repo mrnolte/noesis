@@ -3,6 +3,20 @@
 use super::*;
 use commands::Side;
 
+impl Session {
+    /// The turn to move through the history or to make a step on files: one at a time.
+    pub(super) fn history_turn(&self) -> std::sync::MutexGuard<'_, ()> {
+        match self.history.try_lock() {
+            Ok(turn) => turn,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                tasks::pause::point("history.waiting");
+                self.history.lock().unwrap_or_else(PoisonError::into_inner)
+            }
+        }
+    }
+}
+
 impl Core {
     /// Applies `tx` on the writer thread; a rejection is an error with the structured reason.
     /// If a document it changes is still being mapped after opening, it waits for that first.
@@ -40,10 +54,7 @@ impl Core {
         };
         let session = Arc::clone(&state.session);
         drop(state);
-        let _one = session
-            .history
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _one = session.history_turn();
         let reserve = || self.request(|reply| Request::ReserveExternal { side, reply });
         let (token, label) = match reserve()? {
             Some(reserved) => reserved,

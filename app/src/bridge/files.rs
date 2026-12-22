@@ -28,8 +28,9 @@ pub async fn new_file(
     window: WebviewWindow,
     windows: State<'_, Windows>,
     request: NewFileDto,
+    key: String,
 ) -> Result<NewFileApplied, ErrorDto> {
-    blocking(&windows, &window, move |core| core.new_file(&request)).await
+    blocking(&windows, &window, move |core| core.new_file(&request, &key)).await
 }
 
 /// What deleting files would mean.
