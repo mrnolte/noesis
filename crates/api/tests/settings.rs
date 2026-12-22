@@ -795,7 +795,6 @@ fn offline_setting_makes_no_request() {
 }
 
 #[test]
-#[should_panic(expected = "denied the recorded revalidation request")]
 fn cached_import_after_server_error_reports_the_request_accurately() {
     let f = fixture();
     let calls = AtomicUsize::new(0);

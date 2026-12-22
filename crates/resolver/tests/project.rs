@@ -3,7 +3,7 @@
 mod common;
 
 use std::fmt::Write as _;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use common::{Folder, ontology};
@@ -412,4 +412,100 @@ fn web_diagnostics_keep_each_importers_catalog_target() {
         }
     }
     assert_eq!(checked, 2);
+}
+
+#[test]
+fn a_web_import_loads_the_version_the_cache_gave() {
+    const IRI: &str = "http://e/web";
+    let time = |seconds| SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+    for media in ["text/turtle", "application/rdf+xml"] {
+        let (project, cache) = (Folder::new(), Folder::new());
+        project.write("a.ttl", &ontology("http://e/a", &[IRI]));
+        let store = {
+            let cache = resolver::Cache::new(cache.path.clone());
+            move |body: &str, media: &str, now| {
+                cache
+                    .store(
+                        &resolver::Response {
+                            requested: IRI,
+                            iri: IRI,
+                            bytes: body.into(),
+                            content_type: Some(media.to_owned()),
+                            ..resolver::Response::default()
+                        },
+                        now,
+                    )
+                    .unwrap_or_else(|e| panic!("{e}"))
+            }
+        };
+        let first = ontology(IRI, &[]);
+        store(&first, "text/turtle", time(1));
+        let answered = tasks::pause::hold("web.answered");
+        let opening = std::thread::spawn({
+            let (root, options) = (project.path.clone(), options(&cache.path, true));
+            move || open_with(&root, &options)
+        });
+        assert!(answered.reached(Duration::from_secs(20)));
+        // Another program replaces the version before the loader reads it.
+        store("no ontology", media, time(2));
+        answered.release();
+        let opened = opening.join().unwrap_or_else(|_| panic!("opens"));
+        let web = opened
+            .documents
+            .iter()
+            .find(|d| matches!(d.origin, Origin::Web(_)))
+            .unwrap_or_else(|| panic!("{media}: not loaded: {}", describe(&opened)));
+        assert!(web.parsed.file.matches(first.as_bytes()), "{media}");
+        assert!(
+            matches!(&web.origin, Origin::Web(source) if source.fetched == time(1)),
+            "{media}: {:?}",
+            web.origin
+        );
+    }
+}
+
+#[test]
+fn a_cached_file_a_catalog_names_loads_as_the_version_the_web_import_got() {
+    const IRI: &str = "http://e/web";
+    let (project, cache) = (Folder::new(), Folder::new());
+    let web = resolver::Cache::new(cache.path.clone());
+    let store = move |body: &str, seconds| {
+        web.store(
+            &resolver::Response {
+                requested: IRI,
+                iri: IRI,
+                bytes: body.into(),
+                content_type: Some("text/turtle".to_owned()),
+                ..resolver::Response::default()
+            },
+            SystemTime::UNIX_EPOCH + Duration::from_secs(seconds),
+        )
+        .unwrap_or_else(|e| panic!("{e}"))
+    };
+    let first = ontology(IRI, &[]);
+    let entry = store(&first, 1);
+    // One import reaches the cached file through the catalog, the other through the web, in the same step.
+    project.write(
+        resolver::CATALOG_FILE,
+        &format!(
+            r#"<catalog xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog"><uri name="http://e/x" uri="{}"/></catalog>"#,
+            resolver::file_iri(&entry.content)
+        ),
+    );
+    project.write("a.ttl", &ontology("http://e/a", &["http://e/x", IRI]));
+    let answered = tasks::pause::hold("web.answered");
+    let opening = std::thread::spawn({
+        let (root, options) = (project.path.clone(), options(&cache.path, true));
+        move || open_with(&root, &options)
+    });
+    assert!(answered.reached(Duration::from_secs(20)));
+    store("no ontology", 2);
+    answered.release();
+    let opened = opening.join().unwrap_or_else(|_| panic!("opens"));
+    let web = opened
+        .documents
+        .iter()
+        .find(|d| matches!(d.origin, Origin::Web(_)))
+        .unwrap_or_else(|| panic!("not loaded: {}", describe(&opened)));
+    assert!(web.parsed.file.matches(first.as_bytes()));
 }

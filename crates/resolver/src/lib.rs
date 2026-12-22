@@ -8,6 +8,7 @@ const _: &str = env!("NOESIS_CHECKOUT");
 
 mod cache;
 mod catalogs;
+mod lock;
 mod path;
 mod problem;
 mod project;
@@ -15,7 +16,7 @@ mod reload;
 pub mod watch;
 mod web;
 
-pub use cache::{Cache, CacheEntry, Response};
+pub use cache::{Bytes, Cache, CacheEntry, Confirmation, Response};
 pub use catalogs::CatalogFile;
 pub use path::{
     CATALOG_FILE, FileKind, SKIPPED_FOLDERS, absolute, file_iri, file_kind, file_path, is_catalog,

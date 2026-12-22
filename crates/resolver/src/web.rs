@@ -5,7 +5,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
-use crate::cache::{Cache, CacheEntry, Response};
+use crate::cache::{Bytes, Cache, CacheEntry, Confirmation, Response};
 use crate::problem::{Attempt, Obtained, WebSource};
 use crate::project::is_http;
 
@@ -71,7 +71,7 @@ impl Web {
                 {
                     return Some(true);
                 }
-                let bytes = std::fs::read(entry.content).ok()?;
+                let bytes = &entry.bytes;
                 let head =
                     String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]).to_ascii_lowercase();
                 Some(
@@ -108,35 +108,37 @@ impl Web {
         if !is_http(iri) {
             return Err(Attempt::NotHttp);
         }
-        let now = SystemTime::now();
         let cached = self.cache.lookup(iri);
-        let stale = |entry: &CacheEntry| {
-            now.duration_since(entry.checked)
-                .is_ok_and(|age| age > self.max_age)
-        };
-        let from_cache = |entry: CacheEntry| {
-            let stale = stale(&entry);
-            obtained(entry, Obtained::Cached { stale })
-        };
         let Some(agent) = &self.agent else {
-            return cached.map(from_cache).ok_or(Attempt::Offline);
+            return cached
+                .map(|entry| self.as_cached(entry))
+                .ok_or(Attempt::Offline);
         };
-        if let Some(entry) = &cached
-            && !stale(entry)
+        if let Some(entry) = cached
+            && !self.stale(&entry)
         {
-            return Ok(from_cache(entry.clone()));
+            return Ok(self.as_cached(entry));
         }
-        match self.fetch(agent, iri, now) {
-            Ok(found) => Ok(found),
-            Err(attempt) => match cached {
-                // The server cannot be asked: the cache serves.
-                Some(entry) => {
-                    tracing::info!(%iri, ?attempt, "web import from the cache");
-                    Ok(from_cache(entry))
-                }
-                None => Err(attempt),
-            },
-        }
+        self.fetch(agent, iri).or_else(|attempt| {
+            // The server cannot be asked: the cache serves, with what it holds now. Others may have changed it since
+            // the request left.
+            let entry = self.cache.lookup(iri).ok_or_else(|| attempt.clone())?;
+            tracing::info!(%iri, ?attempt, "web import from the cache");
+            Ok(self.as_cached(entry))
+        })
+    }
+
+    /// Whether `entry` is older than its validity. A check time in the future comes from a wrong clock and says nothing.
+    fn stale(&self, entry: &CacheEntry) -> bool {
+        SystemTime::now()
+            .duration_since(entry.checked)
+            .map_or(true, |age| age > self.max_age)
+    }
+
+    /// `entry` as the cache holds it, without a confirmation by the server.
+    fn as_cached(&self, entry: CacheEntry) -> (CacheEntry, WebSource) {
+        let stale = self.stale(&entry);
+        obtained(entry, Obtained::Cached { stale })
     }
 
     /// Asks the server for `iri` again however old the cache entry is („Refresh“), conditionally if cached;
@@ -146,21 +148,27 @@ impl Web {
             return Err(Attempt::NotHttp);
         }
         let agent = self.agent.as_ref().ok_or(Attempt::Offline)?;
-        self.fetch(agent, iri, SystemTime::now())
+        self.fetch(agent, iri)
     }
 
     /// Asks the server for `iri`, redirect by redirect: each address is asked conditionally with the entry of its own
-    /// resource, so that a 304 confirms that resource and no other.
-    fn fetch(
-        &self,
-        agent: &ureq::Agent,
-        iri: &str,
-        now: SystemTime,
-    ) -> Result<(CacheEntry, WebSource), Attempt> {
+    /// resource, so that a 304 confirms that resource and no other. The cache is not locked meanwhile: what a 304
+    /// confirms is settled with what the cache holds then.
+    fn fetch(&self, agent: &ureq::Agent, iri: &str) -> Result<(CacheEntry, WebSource), Attempt> {
+        let now = SystemTime::now();
         let started = Instant::now();
         let mut address = normal(iri)?;
-        for _ in 0..=MAX_REDIRECTS {
-            let cached = self.cache.entry(&address);
+        let mut redirects = Vec::new();
+        let mut conditional = true;
+        while redirects.len() <= MAX_REDIRECTS {
+            // Only its validators and hash are needed; the content does not stay in memory during the request.
+            let cached = conditional
+                .then(|| self.cache.entry(&address))
+                .flatten()
+                .map(|entry| CacheEntry {
+                    bytes: Bytes::default(),
+                    ..entry
+                });
             let left = self
                 .timeout
                 .checked_sub(started.elapsed())
@@ -192,8 +200,21 @@ impl Web {
             match (status, cached) {
                 (200, _) => {}
                 (304, Some(entry)) => {
-                    let entry = self.cache.confirm(iri, &entry, now).map_err(cache_error)?;
-                    return Ok(obtained(entry, Obtained::Revalidated));
+                    let confirmation = self
+                        .cache
+                        .confirm(iri, &redirects, &entry, now)
+                        .map_err(cache_error)?;
+                    match confirmation {
+                        Confirmation::Confirmed(entry) => {
+                            return Ok(obtained(entry, Obtained::Revalidated));
+                        }
+                        Confirmation::Superseded(entry) => return Ok(self.as_cached(entry)),
+                        // The content is lost: this address is asked once more, for all of it.
+                        Confirmation::Gone => {
+                            conditional = false;
+                            continue;
+                        }
+                    }
                 }
                 (301 | 302 | 303 | 307 | 308, _) => {
                     let location = header("Location").ok_or(Attempt::Http { status })?;
@@ -203,7 +224,8 @@ impl Web {
                     if !is_http(&next) {
                         return Err(network(format!("cannot follow a redirect to {next}")));
                     }
-                    address = normal(&next)?;
+                    redirects.push(std::mem::replace(&mut address, normal(&next)?));
+                    conditional = true;
                     continue;
                 }
                 _ => return Err(Attempt::Http { status }),
@@ -222,8 +244,9 @@ impl Web {
                 .store(
                     &Response {
                         requested: iri,
+                        redirects: &redirects,
                         iri: &address,
-                        bytes: &bytes,
+                        bytes: bytes.into(),
                         etag,
                         last_modified,
                         content_type,
@@ -231,7 +254,12 @@ impl Web {
                     now,
                 )
                 .map_err(cache_error)?;
-            return Ok(obtained(entry, Obtained::Fetched));
+            // A later request was answered first: the cache keeps its answer.
+            return Ok(if entry.checked == now {
+                obtained(entry, Obtained::Fetched)
+            } else {
+                self.as_cached(entry)
+            });
         }
         Err(network("too many redirects"))
     }

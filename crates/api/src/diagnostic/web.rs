@@ -268,7 +268,7 @@ mod tests {
                         &resolver::Response {
                             requested: iri,
                             iri,
-                            bytes: body.as_bytes(),
+                            bytes: body.into(),
                             content_type: Some(content_type.into()),
                             ..Default::default()
                         },

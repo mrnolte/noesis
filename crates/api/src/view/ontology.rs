@@ -646,11 +646,8 @@ pub(crate) fn import_info(
 /// For a web cache entry: when it was last checked, in ms since 1970.
 pub(crate) fn cached(resolution: Option<&resolver::Resolution>) -> Option<u64> {
     match resolution {
-        Some(resolver::Resolution::Web { file, source, .. }) => file
-            .parent()
-            .and_then(|folder| folder.parent())
-            .and_then(|root| resolver::Cache::new(root.to_owned()).lookup(&source.iri))
-            .map(|entry| entry.checked)
+        Some(resolver::Resolution::Web { file, source, .. }) => resolver::Cache::holding(file)
+            .and_then(|cache| cache.checked(&source.iri))
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .and_then(|d| u64::try_from(d.as_millis()).ok()),
         _ => None,

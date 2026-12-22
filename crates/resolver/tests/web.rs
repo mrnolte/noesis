@@ -44,11 +44,12 @@ fn web_probe_accepts_html_and_rdf_and_skips_offline_misses() {
 }
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use camino::Utf8Path;
 use common::Folder;
-use resolver::{Attempt, Cache, Obtained, Web, WebOptions};
+use resolver::{Attempt, Cache, CacheEntry, Obtained, Web, WebOptions};
 use testkit::http::{Reply, Server};
 
 const TTL: &str =
@@ -103,37 +104,108 @@ fn cache_key_is_the_iri_after_redirects() {
     assert_eq!(cache.lookup(&server.url("/new.ttl")), Some(entry));
 }
 
+/// The ways to ask for a cached address again: offline, within its validity and with a refresh.
+fn asked_again(folder: &Folder, iri: &str) -> [CacheEntry; 3] {
+    let offline = web(
+        folder,
+        WebOptions {
+            offline: true,
+            ..quick()
+        },
+    );
+    let online = web(folder, quick());
+    [offline.get(iri), online.get(iri), online.refresh(iri)]
+        .map(|found| found.unwrap_or_else(|e| panic!("{iri}: {e:?}")).0)
+}
+
+const C_TTL: &str = "<http://e/c> <http://e/p> 1 .";
+
 #[test]
-#[should_panic(expected = "offline lookup followed the obsolete redirect")]
 fn a_redirect_target_loses_its_own_obsolete_alias() {
     let calls = AtomicUsize::new(0);
     let server = Server::start(move |request| match request.path.as_str() {
         "/b" if calls.fetch_add(1, Ordering::SeqCst) == 0 => {
             Reply::status(302).header("Location", "/c")
         }
-        "/c" => Reply::ok("text/turtle", "<http://e/c> <http://e/p> 1 ."),
+        "/c" => Reply::ok("text/turtle", C_TTL),
         "/a" => Reply::status(302).header("Location", "/b"),
         "/b" => Reply::ok("text/turtle", TTL),
         _ => Reply::status(404),
     });
     let folder = Folder::new();
     let online = web(&folder, quick());
-    let b = server.url("/b");
+    let [a, b, c] = ["/a", "/b", "/c"].map(|path| server.url(path));
     let (old, _) = online.get(&b).expect("first redirect");
-    assert_eq!(old.iri, server.url("/c"));
-    let (current, _) = online.get(&server.url("/a")).expect("new target");
+    assert_eq!(old.iri, c);
+    let (current, _) = online.get(&a).expect("new target");
     assert_eq!(current.iri, b);
     assert_ne!(current.hash, old.hash);
-    let offline = web(
-        &folder,
-        WebOptions {
-            offline: true,
-            ..quick()
-        },
-    );
-    let (found, _) = offline.get(&b).expect("cached target");
-    assert_ne!(found, old, "offline lookup followed the obsolete redirect");
-    assert_eq!(found, current);
+    for (iri, expected) in [(&a, &current), (&b, &current), (&c, &old)] {
+        for found in asked_again(&folder, iri) {
+            assert_eq!(
+                (&found.iri, &found.hash),
+                (&expected.iri, &expected.hash),
+                "{iri} led elsewhere"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_confirmed_redirect_target_loses_its_own_obsolete_alias() {
+    // What `/b` does: answer itself, redirect to `/c`, answer itself again.
+    let redirects = Arc::new(AtomicBool::new(false));
+    let redirecting = Arc::clone(&redirects);
+    let server = Server::start(move |request| match request.path.as_str() {
+        "/b" if redirecting.load(Ordering::SeqCst) => Reply::status(302).header("Location", "/c"),
+        "/b" if request.headers.contains_key("if-none-match") => Reply::status(304),
+        "/b" => Reply::ok("text/turtle", TTL).header("ETag", "\"b\""),
+        "/c" => Reply::ok("text/turtle", C_TTL),
+        _ => Reply::status(302).header("Location", "/b"),
+    });
+    let folder = Folder::new();
+    let online = web(&folder, quick());
+    let [a, b, c] = ["/a", "/b", "/c"].map(|path| server.url(path));
+    let (own, _) = online.get(&b).expect("own content");
+    redirects.store(true, Ordering::SeqCst);
+    let (other, _) = online.refresh(&b).expect("redirect");
+    assert_eq!(other.iri, c);
+    redirects.store(false, Ordering::SeqCst);
+    let (_, source) = online.get(&a).expect("confirmation");
+    assert_eq!(source.how, Obtained::Revalidated);
+    for (iri, expected) in [(&a, &own), (&b, &own), (&c, &other)] {
+        for found in asked_again(&folder, iri) {
+            assert_eq!(
+                (&found.iri, &found.hash),
+                (&expected.iri, &expected.hash),
+                "{iri} led elsewhere"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_address_redirecting_in_between_leads_to_the_new_end() {
+    let moved = Arc::new(AtomicBool::new(false));
+    let now_moved = Arc::clone(&moved);
+    let server = Server::start(move |request| match request.path.as_str() {
+        "/a" => Reply::status(302).header("Location", "/b"),
+        "/b" if now_moved.load(Ordering::SeqCst) => Reply::status(302).header("Location", "/d"),
+        "/b" => Reply::status(302).header("Location", "/c"),
+        "/c" => Reply::ok("text/turtle", C_TTL),
+        _ => Reply::ok("text/turtle", TTL),
+    });
+    let folder = Folder::new();
+    let online = web(&folder, quick());
+    let [a, b, c, d] = ["/a", "/b", "/c", "/d"].map(|path| server.url(path));
+    online.get(&b).expect("first end");
+    moved.store(true, Ordering::SeqCst);
+    online.get(&a).expect("new end");
+    for (iri, end) in [(&a, &d), (&b, &d), (&c, &c), (&d, &d)] {
+        for found in asked_again(&folder, iri) {
+            assert_eq!(&found.iri, end, "{iri} led elsewhere");
+        }
+    }
 }
 
 #[test]
@@ -158,84 +230,236 @@ fn conditional_request_with_etag() {
     assert_eq!(server.requests()[1].headers["if-none-match"], "\"v1\"");
 }
 
-/// Replace the cache entry after the conditional request left but before its answer arrives.
-fn change_during_request(folder: &Folder, status: u16) -> Server {
+/// A server whose content has the ETag `"v1"`. A request that names it gets `status` as the answer, after `change`
+/// was done to the cache of `folder` for the address asked.
+fn change_during_request(
+    folder: &Folder,
+    status: u16,
+    change: impl Fn(&Cache, &str) + Send + Sync + 'static,
+) -> Server {
     let cache = Cache::new(folder.path.join("cache"));
     Server::start(move |request| {
         if request.headers.get("if-none-match").map(String::as_str) != Some("\"v1\"") {
             return Reply::ok("text/turtle", TTL).header("ETag", "\"v1\"");
         }
         let iri = format!("http://{}{}", request.headers["host"], request.path);
-        cache
-            .store(
-                &resolver::Response {
-                    requested: &iri,
-                    iri: &iri,
-                    bytes: b"<http://e/new> <http://e/p> 1 .",
-                    etag: Some("\"v2\"".to_owned()),
-                    content_type: Some("text/turtle".to_owned()),
-                    ..resolver::Response::default()
-                },
-                std::time::UNIX_EPOCH + Duration::from_secs(10),
-            )
-            .unwrap_or_else(|e| panic!("second writer: {e}"));
+        change(&cache, &iri);
         Reply::status(status)
     })
 }
 
+const NEW_TTL: &str = "<http://e/new> <http://e/p> 1 .";
+
+/// When [`store_new`] says it asked the server.
+fn new_time() -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(10)
+}
+
+/// Another program stores new content of `iri`, with the media type `media`, for `requested`.
+fn store_new(cache: &Cache, requested: &str, iri: &str, media: &str) {
+    cache
+        .store(
+            &resolver::Response {
+                requested,
+                iri,
+                bytes: NEW_TTL.into(),
+                etag: Some("\"v2\"".to_owned()),
+                content_type: Some(media.to_owned()),
+                ..resolver::Response::default()
+            },
+            new_time(),
+        )
+        .unwrap_or_else(|e| panic!("second writer: {e}"));
+}
+
+/// Stores the content with the ETag `"v1"` for `iri`, too old to be used without asking the server.
+fn store_expired(cache: &Cache, iri: &str) -> CacheEntry {
+    cache
+        .store(
+            &resolver::Response {
+                requested: iri,
+                iri,
+                bytes: TTL.into(),
+                etag: Some("\"v1\"".to_owned()),
+                content_type: Some("text/turtle".to_owned()),
+                ..resolver::Response::default()
+            },
+            UNIX_EPOCH,
+        )
+        .unwrap_or_else(|e| panic!("expired entry: {e}"))
+}
+
 #[test]
-#[should_panic(expected = "confirmed a different representation")]
 fn a_late_confirmation_only_applies_to_the_requested_version() {
     let folder = Folder::new();
-    let server = change_during_request(&folder, 304);
+    let server = change_during_request(&folder, 304, |cache, iri| {
+        store_new(cache, iri, iri, "text/turtle");
+    });
     let iri = server.url("/o");
     let web = web(&folder, quick());
-    let (old, _) = web.get(&iri).expect("fetch");
+    let old = store_expired(web.cache(), &iri);
     let (entry, source) = web.refresh(&iri).expect("refresh");
     assert_ne!(old.hash, entry.hash);
     assert_eq!(entry.etag.as_deref(), Some("\"v2\""));
-    assert_eq!(
-        entry.checked,
-        std::time::UNIX_EPOCH + Duration::from_secs(10)
-    );
+    assert_eq!(entry.checked, new_time());
     assert_eq!(web.cache().lookup(&iri), Some(entry));
-    assert_ne!(
+    assert_eq!(
         source.how,
-        Obtained::Revalidated,
+        Obtained::Cached { stale: true },
         "confirmed a different representation"
     );
 }
 
 #[test]
-#[should_panic(expected = "fallback returned old metadata for new bytes")]
-fn a_failed_request_uses_the_current_cached_version() {
+fn a_late_answer_to_an_older_request_keeps_the_newer_content() {
     let folder = Folder::new();
-    let server = change_during_request(&folder, 503);
+    let newer = web(&folder, quick());
+    let asked = AtomicUsize::new(0);
+    let server = Server::start(move |request| {
+        if asked.fetch_add(1, Ordering::SeqCst) > 0 {
+            return Reply::ok("text/turtle", NEW_TTL);
+        }
+        // The next request leaves later and is answered before this one.
+        let iri = format!("http://{}{}", request.headers["host"], request.path);
+        let answered = newer.refresh(&iri).map(|(_, source)| source.how);
+        assert_eq!(answered, Ok(Obtained::Fetched));
+        Reply::ok("text/turtle", TTL)
+    });
     let iri = server.url("/o");
     let web = web(&folder, quick());
-    let old = web
-        .cache()
+    let (entry, source) = web.get(&iri).expect("answers");
+    assert_eq!(server.requests().len(), 2);
+    let kept = std::fs::read_to_string(&entry.content).expect("content");
+    assert_eq!(kept, NEW_TTL, "the older answer replaced the newer one");
+    assert_eq!(source.how, Obtained::Cached { stale: false });
+    assert_eq!(web.cache().lookup(&iri), Some(entry));
+}
+
+#[test]
+fn an_entry_checked_in_the_future_is_asked_for_again() {
+    // The clock was ahead when the entry was stored.
+    let future = SystemTime::now() + Duration::from_secs(24 * 60 * 60);
+    let server = Server::start(|_| Reply::ok("text/turtle", NEW_TTL));
+    let folder = Folder::new();
+    let iri = server.url("/o");
+    let web = web(&folder, quick());
+    web.cache()
         .store(
             &resolver::Response {
                 requested: &iri,
                 iri: &iri,
-                bytes: TTL.as_bytes(),
-                etag: Some("\"v1\"".to_owned()),
+                bytes: TTL.into(),
                 content_type: Some("text/turtle".to_owned()),
                 ..resolver::Response::default()
             },
-            std::time::UNIX_EPOCH,
+            future,
         )
-        .expect("expired entry");
-    let (fallback, _) = web.get(&iri).expect("fallback");
-    let current = web.cache().lookup(&iri).expect("new entry");
-    assert_ne!(old.hash, current.hash);
-    assert_eq!(fallback.content, current.content);
-    assert_ne!(
-        fallback.hash, old.hash,
-        "fallback returned old metadata for new bytes"
-    );
-    assert_eq!(fallback, current);
+        .expect("entry");
+    let (entry, source) = web.get(&iri).expect("answers");
+    assert_eq!(source.how, Obtained::Fetched);
+    assert!(entry.checked < future);
+    assert_eq!(web.cache().lookup(&iri), Some(entry));
+}
+
+/// Breaks the content file of an entry.
+type Damage = fn(&Utf8Path);
+
+fn delete(content: &Utf8Path) {
+    std::fs::remove_file(content).unwrap_or_else(|e| panic!("{e}"));
+}
+
+fn overwrite(content: &Utf8Path) {
+    std::fs::write(content, "half a fi").unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// Does `damage` to the content of `iri` in `cache`.
+fn damaging(damage: Damage) -> impl Fn(&Cache, &str) + Send + Sync + 'static {
+    move |cache, iri| {
+        let entry = cache.lookup(iri).unwrap_or_else(|| panic!("no entry"));
+        damage(&entry.content);
+    }
+}
+
+#[test]
+fn a_confirmation_of_lost_content_fetches_it_again() {
+    for damage in [delete as Damage, overwrite] {
+        let folder = Folder::new();
+        let server = change_during_request(&folder, 304, damaging(damage));
+        let iri = server.url("/o");
+        let web = web(&folder, quick());
+        web.get(&iri).expect("fetch");
+        let (entry, source) = web.refresh(&iri).expect("refresh");
+        assert_eq!(
+            std::fs::read_to_string(&entry.content).unwrap_or_default(),
+            TTL
+        );
+        assert_eq!(source.how, Obtained::Fetched);
+        assert_eq!(web.cache().lookup(&iri), Some(entry));
+        let conditional: Vec<bool> = server
+            .requests()
+            .iter()
+            .map(|request| request.headers.contains_key("if-none-match"))
+            .collect();
+        assert_eq!(conditional, [false, true, false]);
+    }
+}
+
+#[test]
+fn a_failed_request_uses_the_current_cached_version() {
+    for media in ["text/turtle", "application/rdf+xml"] {
+        let folder = Folder::new();
+        let server = change_during_request(&folder, 503, move |cache, iri| {
+            store_new(cache, iri, iri, media);
+        });
+        let iri = server.url("/o");
+        let web = web(&folder, quick());
+        let old = store_expired(web.cache(), &iri);
+        let (fallback, source) = web.get(&iri).expect("fallback");
+        let current = web.cache().lookup(&iri).expect("new entry");
+        assert_ne!(old.hash, current.hash);
+        assert_ne!(
+            fallback.hash, old.hash,
+            "fallback returned old metadata for new bytes"
+        );
+        assert_eq!(fallback.etag.as_deref(), Some("\"v2\""));
+        assert_eq!(fallback.checked, new_time());
+        assert_eq!(fallback, current);
+        assert_eq!(source.fetched, new_time());
+        assert_eq!(
+            std::fs::read_to_string(&fallback.content).unwrap_or_default(),
+            NEW_TTL
+        );
+    }
+}
+
+#[test]
+fn a_failed_request_follows_a_redirect_recorded_meanwhile() {
+    let folder = Folder::new();
+    let server = change_during_request(&folder, 503, |cache, iri| {
+        store_new(cache, iri, "http://e/elsewhere", "text/turtle");
+    });
+    let iri = server.url("/o");
+    let web = web(&folder, quick());
+    store_expired(web.cache(), &iri);
+    let (fallback, source) = web.get(&iri).expect("fallback");
+    assert_eq!(fallback.iri, "http://e/elsewhere");
+    assert_eq!(source.iri, "http://e/elsewhere");
+    assert_eq!(fallback.checked, new_time());
+}
+
+#[test]
+fn a_failed_request_fails_once_the_cached_content_is_lost() {
+    for damage in [delete as Damage, overwrite] {
+        let folder = Folder::new();
+        let server = change_during_request(&folder, 503, damaging(damage));
+        let iri = server.url("/o");
+        let web = web(&folder, quick());
+        store_expired(web.cache(), &iri);
+        assert_eq!(
+            web.get(&iri).map(|(entry, _)| entry.hash),
+            Err(Attempt::Http { status: 503 })
+        );
+    }
 }
 
 #[test]
@@ -255,9 +479,10 @@ fn unreachable_server_uses_the_cache_without_error() {
         ..quick()
     };
     let web = web(&folder, options);
-    web.get(&server.url("/o")).expect("fetches");
+    let (fetched, _) = web.get(&server.url("/o")).expect("fetches");
     std::thread::sleep(Duration::from_millis(1100));
-    let (_, source) = web.get(&server.url("/o")).expect("from the cache");
+    let (entry, source) = web.get(&server.url("/o")).expect("from the cache");
+    assert_eq!(entry, fetched);
     assert_eq!(source.how, Obtained::Cached { stale: true });
 }
 
@@ -374,7 +599,7 @@ fn probe_accepts_media_types_in_any_case() {
     let folder = Folder::new();
     let cache = Cache::new(folder.path.join("cache"));
     // Full IRIs only: no marker the content sniffing would find.
-    let body = b"<http://e/o> a <http://www.w3.org/2002/07/owl#Ontology> .";
+    let body = "<http://e/o> a <http://www.w3.org/2002/07/owl#Ontology> .";
     let now = std::time::SystemTime::now();
     for (n, media) in [
         "text/turtle",
@@ -393,7 +618,7 @@ fn probe_accepts_media_types_in_any_case() {
                 &resolver::Response {
                     requested: &url,
                     iri: &url,
-                    bytes: body,
+                    bytes: body.into(),
                     content_type: Some(media.to_owned()),
                     ..resolver::Response::default()
                 },

@@ -196,7 +196,7 @@ fn lock_quick_fix_copies_web_ontology_into_project_and_undoes() {
             &resolver::Response {
                 requested: "http://e/lib",
                 iri: "http://e/lib",
-                bytes: lib.as_bytes(),
+                bytes: lib.into(),
                 content_type: Some("text/turtle".into()),
                 ..resolver::Response::default()
             },
@@ -242,4 +242,60 @@ fn lock_quick_fix_copies_web_ontology_into_project_and_undoes() {
     );
     core.undo().unwrap_or_else(|e| panic!("{e}"));
     assert!(!copies[0].path().exists());
+}
+
+#[test]
+fn a_local_copy_holds_the_version_the_cache_holds_now() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("temp dir: {e}"));
+    let root = Utf8PathBuf::from_path_buf(dir.path().to_owned())
+        .unwrap_or_else(|p| panic!("not UTF-8: {}", p.display()));
+    let root = api::absolute_path(&root).unwrap_or_else(|e| panic!("{e}"));
+    let project = root.join("project");
+    fs::create_dir_all(&project).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        project.join("main.ttl"),
+        "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n<http://e/main> a owl:Ontology ; owl:imports <http://e/lib> .\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let cache = root.join("cache");
+    let store = |body: &str, media: &str| {
+        resolver::Cache::new(cache.clone())
+            .store(
+                &resolver::Response {
+                    requested: "http://e/lib",
+                    iri: "http://e/lib",
+                    bytes: body.into(),
+                    content_type: Some(media.into()),
+                    ..resolver::Response::default()
+                },
+                std::time::SystemTime::now(),
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+    };
+    store(
+        "<http://e/lib> a <http://www.w3.org/2002/07/owl#Ontology> .",
+        "text/turtle",
+    );
+    let core = Core::with(api::CoreOptions::default()).unwrap_or_else(|e| panic!("core: {e}"));
+    let options = OpenOptions {
+        offline: true,
+        cache: Some(cache.clone()),
+        ..OpenOptions::default()
+    };
+    core.open_project(&project, &options)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let web = core
+        .project_info()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .documents
+        .into_iter()
+        .find(|d| matches!(d.origin, api::Origin::Web { .. }))
+        .unwrap_or_else(|| panic!("no web document"));
+    // Another program fetches the ontology in another format: the file it was loaded from is gone.
+    let next = r#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"/>"#;
+    store(next, "application/rdf+xml");
+    core.make_local_copy(web.id)
+        .unwrap_or_else(|e| panic!("copies: {e}"));
+    let copy = project.join("imports/lib.owl");
+    assert_eq!(fs::read_to_string(copy).unwrap_or_default(), next);
 }
