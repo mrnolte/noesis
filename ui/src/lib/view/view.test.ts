@@ -1,6 +1,6 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync, tick } from "svelte";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EntityView, FieldEditDto, ModelChanged, Row, TaskStatusDto } from "../api/bindings";
 import { newer } from "../api/core";
 import { entity, expr, machineView, mfgView, patchOf, row, shownAt, withIds } from "../fixtures";
@@ -795,22 +795,34 @@ describe("entity tab", () => {
     motionOn();
     await mountMachine({ current: machineView(4) });
     const row = () => document.querySelector('[data-row="r:3:86"]');
-    // Shutting: the arrow turns at once, the rows shrink and go at the end.
-    sectionButton("description")?.click();
-    flushSync();
-    expect(sectionButton("description")?.querySelector(".car")?.classList.contains("rot")).toBe(false);
-    expect(row()).not.toBeNull();
-    await sleep(80);
-    expect(folding()).toBe(true);
-    await until(() => row() === null);
-    await until(() => ws?.tab(ws.active)?.folding.collapsed.has("description") === true);
-    expect(folding()).toBe(false);
-    // Opening: the rows are there at once and grow.
-    sectionButton("description")?.click();
-    await until(() => row() !== null);
-    expect(folding()).toBe(true);
-    await until(() => !folding());
-    expect(ws?.tab(ws.active)?.folding.collapsed.has("description")).toBe(false);
+    // The animation's time on a clock of the test, its frames as they come: it stays under way until the test moves
+    // the clock on, however busy the machine.
+    vi.useFakeTimers({ toFake: ["performance"] });
+    try {
+      // Shutting: the arrow turns at once, the rows shrink and go at the end.
+      sectionButton("description")?.click();
+      flushSync();
+      expect(sectionButton("description")?.querySelector(".car")?.classList.contains("rot")).toBe(false);
+      expect(row()).not.toBeNull();
+      vi.advanceTimersByTime(80);
+      await until(() => folding());
+      vi.advanceTimersByTime(200);
+      await until(() => row() === null);
+      await until(() => ws?.tab(ws.active)?.folding.collapsed.has("description") === true);
+      expect(folding()).toBe(false);
+      // Opening: the rows are there once the animation has begun, and grow.
+      sectionButton("description")?.click();
+      // A few milliseconds at a time: the rows show while the animation is still under way.
+      await until(() => {
+        vi.advanceTimersByTime(2);
+        return row() !== null && folding();
+      });
+      vi.advanceTimersByTime(200);
+      await until(() => !folding());
+      expect(ws?.tab(ws.active)?.folding.collapsed.has("description")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   /** Mounts the ontology tab of mfg with `count` general class axioms. */

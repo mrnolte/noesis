@@ -1,6 +1,6 @@
-//! The native dialog that chooses a file or folder in one dialog: on Windows the system's open
-//! dialog with a button „Select Folder“, on macOS an
-//! `NSOpenPanel` that takes files and folders, on Linux a GTK file chooser with the same button.
+//! The native dialog that chooses a file, or a file or folder in one dialog: on Windows the system's open
+//! dialog with a button „Select Folder“ for folders, on macOS an
+//! `NSOpenPanel`, on Linux a GTK file chooser with the same button.
 //!
 //! On macOS also the trash with the path of the item in it, which `api` cannot reach there.
 //!
@@ -95,8 +95,24 @@ pub struct Request {
     pub title: String,
     /// The folder it starts in; see [`start_folder`].
     pub folder: Option<PathBuf>,
-    /// The file filters, the first one chosen. macOS has no filter list and applies only the first.
+    /// The file filters, the first one chosen. macOS has no filter list: with a filter for all files among them it
+    /// lets every file through, so that nothing the other systems let choose is out of reach there; see
+    /// [`Request::panel_extensions`].
     pub filters: Vec<Filter>,
+    /// Whether a folder may be chosen too: the button „Select Folder“ on Windows and Linux, folders in the panel on
+    /// macOS. Without it only a file can be.
+    pub folders: bool,
+}
+
+impl Request {
+    /// macOS, whose panel has no filter list: the extensions it lets through, those of the first filter; `None`, all
+    /// files, if another filter lets everything through, so that what the other systems offer under „All Files“ can
+    /// be chosen there as well.
+    pub fn panel_extensions(&self) -> Option<&[String]> {
+        let first = self.filters.first()?;
+        let all = self.filters.iter().any(|f| f.extensions.is_empty());
+        (!all).then_some(first.extensions.as_slice())
+    }
 }
 
 /// Why the dialog could not be shown.
@@ -170,6 +186,21 @@ mod tests {
         ]);
         assert_eq!(next, Some(project.path().to_path_buf()));
         assert_eq!(start_folder(Vec::new()), None);
+    }
+
+    #[test]
+    fn the_panel_lets_every_file_through_where_another_filter_does() {
+        let request = |filters| Request {
+            filters,
+            ..Request::default()
+        };
+        // An ontology file without a known extension stays choosable, as under „All Files“ elsewhere.
+        assert_eq!(request(vec![ontologies(), all()]).panel_extensions(), None);
+        assert_eq!(
+            request(vec![ontologies()]).panel_extensions(),
+            Some(&["ttl".to_owned(), "owl".to_owned()][..])
+        );
+        assert_eq!(request(Vec::new()).panel_extensions(), None);
     }
 
     #[test]

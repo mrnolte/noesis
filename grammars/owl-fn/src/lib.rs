@@ -1,6 +1,6 @@
 //! owl-fn (OWL 2 Functional-Style Syntax) language support for the [tree-sitter] parsing library.
 //!
-//! Vendored unchanged from `janekx21/owl-ms-language-server` apart from this binding; see `UPSTREAM.md`.
+//! Vendored from `janekx21/owl-ms-language-server` with this binding and local grammar changes; see `UPSTREAM.md`.
 //!
 //! [tree-sitter]: https://tree-sitter.github.io/
 

@@ -104,6 +104,39 @@ fn cache_key_is_the_iri_after_redirects() {
 }
 
 #[test]
+#[should_panic(expected = "offline lookup followed the obsolete redirect")]
+fn a_redirect_target_loses_its_own_obsolete_alias() {
+    let calls = AtomicUsize::new(0);
+    let server = Server::start(move |request| match request.path.as_str() {
+        "/b" if calls.fetch_add(1, Ordering::SeqCst) == 0 => {
+            Reply::status(302).header("Location", "/c")
+        }
+        "/c" => Reply::ok("text/turtle", "<http://e/c> <http://e/p> 1 ."),
+        "/a" => Reply::status(302).header("Location", "/b"),
+        "/b" => Reply::ok("text/turtle", TTL),
+        _ => Reply::status(404),
+    });
+    let folder = Folder::new();
+    let online = web(&folder, quick());
+    let b = server.url("/b");
+    let (old, _) = online.get(&b).expect("first redirect");
+    assert_eq!(old.iri, server.url("/c"));
+    let (current, _) = online.get(&server.url("/a")).expect("new target");
+    assert_eq!(current.iri, b);
+    assert_ne!(current.hash, old.hash);
+    let offline = web(
+        &folder,
+        WebOptions {
+            offline: true,
+            ..quick()
+        },
+    );
+    let (found, _) = offline.get(&b).expect("cached target");
+    assert_ne!(found, old, "offline lookup followed the obsolete redirect");
+    assert_eq!(found, current);
+}
+
+#[test]
 fn conditional_request_with_etag() {
     let server = Server::start(|request| match request.headers.get("if-none-match") {
         Some(tag) if tag == "\"v1\"" => Reply::status(304),
@@ -123,6 +156,86 @@ fn conditional_request_with_etag() {
     assert!(second.checked > first.checked);
     assert_eq!(server.requests().len(), 2);
     assert_eq!(server.requests()[1].headers["if-none-match"], "\"v1\"");
+}
+
+/// Replace the cache entry after the conditional request left but before its answer arrives.
+fn change_during_request(folder: &Folder, status: u16) -> Server {
+    let cache = Cache::new(folder.path.join("cache"));
+    Server::start(move |request| {
+        if request.headers.get("if-none-match").map(String::as_str) != Some("\"v1\"") {
+            return Reply::ok("text/turtle", TTL).header("ETag", "\"v1\"");
+        }
+        let iri = format!("http://{}{}", request.headers["host"], request.path);
+        cache
+            .store(
+                &resolver::Response {
+                    requested: &iri,
+                    iri: &iri,
+                    bytes: b"<http://e/new> <http://e/p> 1 .",
+                    etag: Some("\"v2\"".to_owned()),
+                    content_type: Some("text/turtle".to_owned()),
+                    ..resolver::Response::default()
+                },
+                std::time::UNIX_EPOCH + Duration::from_secs(10),
+            )
+            .unwrap_or_else(|e| panic!("second writer: {e}"));
+        Reply::status(status)
+    })
+}
+
+#[test]
+#[should_panic(expected = "confirmed a different representation")]
+fn a_late_confirmation_only_applies_to_the_requested_version() {
+    let folder = Folder::new();
+    let server = change_during_request(&folder, 304);
+    let iri = server.url("/o");
+    let web = web(&folder, quick());
+    let (old, _) = web.get(&iri).expect("fetch");
+    let (entry, source) = web.refresh(&iri).expect("refresh");
+    assert_ne!(old.hash, entry.hash);
+    assert_eq!(entry.etag.as_deref(), Some("\"v2\""));
+    assert_eq!(
+        entry.checked,
+        std::time::UNIX_EPOCH + Duration::from_secs(10)
+    );
+    assert_eq!(web.cache().lookup(&iri), Some(entry));
+    assert_ne!(
+        source.how,
+        Obtained::Revalidated,
+        "confirmed a different representation"
+    );
+}
+
+#[test]
+#[should_panic(expected = "fallback returned old metadata for new bytes")]
+fn a_failed_request_uses_the_current_cached_version() {
+    let folder = Folder::new();
+    let server = change_during_request(&folder, 503);
+    let iri = server.url("/o");
+    let web = web(&folder, quick());
+    let old = web
+        .cache()
+        .store(
+            &resolver::Response {
+                requested: &iri,
+                iri: &iri,
+                bytes: TTL.as_bytes(),
+                etag: Some("\"v1\"".to_owned()),
+                content_type: Some("text/turtle".to_owned()),
+                ..resolver::Response::default()
+            },
+            std::time::UNIX_EPOCH,
+        )
+        .expect("expired entry");
+    let (fallback, _) = web.get(&iri).expect("fallback");
+    let current = web.cache().lookup(&iri).expect("new entry");
+    assert_ne!(old.hash, current.hash);
+    assert_eq!(fallback.content, current.content);
+    assert_ne!(
+        fallback.hash, old.hash,
+        "fallback returned old metadata for new bytes"
+    );
+    assert_eq!(fallback, current);
 }
 
 #[test]

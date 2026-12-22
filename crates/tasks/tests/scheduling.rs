@@ -269,7 +269,8 @@ fn tsk_drop_cancels_and_joins() {
     let (task, running_ctl) = scripted("Index", TaskKind::Index);
     let running = manager.submit(task);
     running_ctl.started();
-    let (task, queued_ctl) = scripted("Queued", TaskKind::Reasoning);
+    // Low priority as well: it stays queued while the running one pauses.
+    let (task, queued_ctl) = scripted("Queued", TaskKind::Index);
     let queued = manager.submit(task);
     // Park the running task in a pause so that only the manager can end it.
     manager.user_input();

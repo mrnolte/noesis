@@ -103,7 +103,8 @@ impl Core {
     }
 
     /// Copies `sources` (files and folders with their content) into `folder` of the project, on a task „Copy n
-    /// Files“ with progress that can be cancelled (files copied until then stay). A name that is taken goes by
+    /// Files“ („Copy n Items“ with a folder among them) with progress that can be cancelled, also while it reads the
+    /// folders (files copied until then stay). A name that is taken goes by
     /// the source's [`CopyPolicy`](files::CopyPolicy); a replaced ontology file reloads like a change on disk.
     /// Call it outside the task pools.
     pub fn add_files(
@@ -113,7 +114,7 @@ impl Core {
     ) -> Result<Vec<AddedFile>, ApiError> {
         let state = self.project()?;
         let plan = AddPlan::new(&state.root, sources, folder)?;
-        if plan.files.is_empty() && plan.folders.is_empty() {
+        if plan.is_empty() {
             return Ok(plan.added);
         }
         let handle = self.inner.tasks.submit(Copying {
@@ -457,9 +458,12 @@ impl Task for Copying {
     type Output = Vec<AddedFile>;
 
     fn title(&self) -> String {
-        match self.plan.files.len() {
-            1 => "Copy 1 File".to_owned(),
-            n => format!("Copy {n} Files"),
+        // Folders are read on the task: until then their files are not counted.
+        match (self.plan.source_count(), self.plan.has_folders()) {
+            (1, false) => "Copy 1 File".to_owned(),
+            (n, false) => format!("Copy {n} Files"),
+            (1, true) => "Copy 1 Item".to_owned(),
+            (n, true) => format!("Copy {n} Items"),
         }
     }
 
@@ -472,7 +476,9 @@ impl Task for Copying {
     }
 
     fn run(self: Box<Self>, ctx: &TaskCtx<Self::Output>) -> Result<Self::Output, TaskError> {
-        let plan = self.plan;
+        let mut plan = self.plan;
+        // Before anything is written: cancelled now, the project stays as it was.
+        plan.collect(&mut || ctx.checkpoint())?;
         let failed = |path: &Utf8Path, err: &dyn std::fmt::Display| {
             TaskError::Failed(format!("{path}: {err}"))
         };

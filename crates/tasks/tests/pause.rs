@@ -173,3 +173,44 @@ fn system_clock_resumes_on_its_own() {
     ctl.finish(0);
     assert!(matches!(handle.wait(), Outcome::Done(_)));
 }
+
+#[test]
+fn a_paused_task_leaves_its_thread_to_more_important_work() {
+    for threads in [1, 3] {
+        let (manager, clock) = manager(threads, 1);
+        let events = Events::of(&manager);
+        // Every thread of the pool runs an index, which pauses on input.
+        let indexes: Vec<_> = (0..threads)
+            .map(|_| {
+                let (task, ctl) = scripted("Index", TaskKind::Index);
+                let handle = manager.submit(task);
+                ctl.started();
+                (handle, ctl)
+            })
+            .collect();
+        manager.user_input();
+        for (handle, ctl) in &indexes {
+            ctl.send(Action::Checkpoint);
+            events.until_state(handle.id(), TaskState::Paused);
+        }
+        // Without the clock moving on: the pause does not hold up what the user waits for.
+        let (task, ctl) = scripted("Rename", TaskKind::Refactoring);
+        let urgent = manager.submit(task);
+        ctl.started();
+        ctl.finish(7);
+        assert!(matches!(urgent.wait(), Outcome::Done(v) if *v == 7));
+        // Another index waits until a thread of the pool is free of pausing work.
+        let (task, later) = scripted("Index", TaskKind::Index);
+        let queued = manager.submit(task);
+        assert_eq!(queued.status().unwrap().state, TaskState::Queued);
+        clock.advance(DEFAULT_IDLE);
+        for (handle, ctl) in indexes {
+            assert_eq!(ctl.next(), Ack::Done);
+            ctl.finish(1);
+            assert!(matches!(handle.wait(), Outcome::Done(_)));
+        }
+        later.started();
+        later.finish(2);
+        assert!(matches!(queued.wait(), Outcome::Done(v) if *v == 2));
+    }
+}

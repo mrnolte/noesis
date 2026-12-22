@@ -174,6 +174,84 @@ fn add_files_keep_both_replace_skip() {
 }
 
 #[test]
+fn same_name_replacement_respects_the_skipped_source() {
+    for skip_first in [true, false] {
+        let (core, folder) = open(&[("a.ttl", A_TTL), ("same.txt", "old")]);
+        let outside = common::folder();
+        let first = outside.write("one/same.txt", "first");
+        let second = outside.write("two/same.txt", "second");
+        let paths = [first.to_string(), second.to_string()];
+        assert_eq!(
+            core.add_conflicts(&paths, "").expect("conflicts"),
+            ["same.txt", "same.txt"]
+        );
+        let policy = if skip_first {
+            CopyPolicy::Skip
+        } else {
+            CopyPolicy::Replace
+        };
+        let added = core
+            .add_files(
+                &[source(&first, policy), source(&second, CopyPolicy::Replace)],
+                "",
+            )
+            .expect("copy");
+        assert_eq!(
+            folder.read("same.txt"),
+            if skip_first { "second" } else { "first" }
+        );
+        if skip_first {
+            assert!(added[0].path.is_none());
+            assert_eq!(added[1].path.as_deref(), Some("same.txt"));
+            assert!(!folder.path.join("same (2).txt").exists());
+        } else {
+            assert_eq!(folder.read("same (2).txt"), "second");
+        }
+    }
+}
+
+#[cfg(any(windows, unix))]
+#[test]
+#[should_panic(expected = "merge wrote through a destination directory link")]
+fn merging_a_folder_preserves_external_directories() {
+    let (core, folder) = open(&[("a.ttl", A_TTL), ("pack/local.txt", "local")]);
+    let outside = common::folder();
+    outside.write("pack/sub/new.txt", "incoming");
+    let external = common::folder();
+    external.write("existing.txt", "untouched");
+    let link = folder.path.join("pack/sub");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&external.path, &link).expect("directory link");
+    #[cfg(windows)]
+    assert!(
+        std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command"])
+            .arg("New-Item -ItemType Junction -Path $env:LINK_PATH -Target $env:LINK_TARGET -ErrorAction Stop | Out-Null")
+            .env("LINK_PATH", &link)
+            .env("LINK_TARGET", &external.path)
+            .status()
+            .expect("create junction")
+            .success()
+    );
+    let pack = outside.path.join("pack");
+    let result = core.add_files(&[source(&pack, CopyPolicy::Replace)], "");
+    assert_eq!(external.read("existing.txt"), "untouched");
+    assert_eq!(folder.read("pack/local.txt"), "local");
+    assert_eq!(
+        fs::read_to_string(link.join("existing.txt")).expect("link"),
+        "untouched"
+    );
+    let written = external.path.join("new.txt");
+    if written.exists() {
+        assert_eq!(external.read("new.txt"), "incoming");
+        panic!("merge wrote through a destination directory link: {result:?}");
+    }
+    if let Ok(added) = result {
+        assert!(!added[0].skipped.is_empty());
+    }
+}
+
+#[test]
 fn add_files_rejects_paths_outside_project() {
     let (core, folder) = open(&[("a.ttl", A_TTL)]);
     let outside = common::folder();
@@ -280,6 +358,31 @@ fn add_files_is_a_cancellable_task() {
     // What was copied before stays; the rest is not copied.
     assert_eq!(folder.read("pack/f0.txt"), "0");
     assert!(!folder.path.join("pack/f4.txt").exists());
+}
+
+#[test]
+fn collecting_a_folder_to_copy_can_be_cancelled_before_anything_is_written() {
+    let (core, folder) = open(&[("a.ttl", A_TTL)]);
+    let outside = common::folder();
+    outside.write("pack/f0.txt", "0");
+    outside.write("pack/sub/f1.txt", "1");
+    let events = core.subscribe();
+    let hold = tasks::pause::hold("copy.collecting");
+    let pack = outside.path.join("pack");
+    let result = thread::scope(|scope| {
+        let copying = scope.spawn(|| core.add_files(&[source(&pack, CopyPolicy::KeepBoth)], ""));
+        assert!(hold.reached(GUARD), "the folder was not collected");
+        // While the folder is read, the copy is already a task that can be cancelled.
+        let id = copying_task(&events);
+        core.cancel_task(id.into())
+            .unwrap_or_else(|e| panic!("{e}"));
+        hold.release();
+        copying
+            .join()
+            .unwrap_or_else(|_| panic!("copying panicked"))
+    });
+    assert!(matches!(result, Err(ApiError::Cancelled)), "{result:?}");
+    assert!(!folder.path.join("pack").exists());
 }
 
 #[test]

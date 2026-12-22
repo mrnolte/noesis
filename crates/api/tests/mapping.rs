@@ -635,7 +635,6 @@ fn close_during_open_returns_at_once_and_drops_the_project() {
 }
 
 #[test]
-#[should_panic(expected = "failed opening must end the group as failed")]
 fn opening_a_missing_file_reports_a_failed_task_group() {
     let folder = common::folder();
     let core = core();

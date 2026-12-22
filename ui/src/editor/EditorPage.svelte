@@ -3,7 +3,6 @@
   persists its window part and closes after its last tab.
 -->
 <script lang="ts">
-  import { app } from "../lib/actions/platform.svelte";
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
   import { onMount, tick } from "svelte";
   import { commands, type TabDropAnswer } from "../lib/api/bindings";
@@ -13,14 +12,13 @@
   import { FileDrops } from "../lib/shell/filedrops.svelte";
   import Logo from "../lib/shell/Logo.svelte";
   import { tabOf } from "../lib/shell/transfer";
-  import WindowButtons from "../lib/shell/WindowButtons.svelte";
+  import SideWindow from "../lib/shell/SideWindow.svelte";
   import ViewHost from "../lib/shell/ViewHost.svelte";
   import { Workspace } from "../lib/shell/workspace.svelte";
 
   const ws = new Workspace();
   /** Files from the Explorer; an editor window opens a project in a new window. */
   const drops = new FileDrops(ws, (path) => void call(commands.openInNewWindow(path)).catch((err) => ws.report(err)));
-  const mac = $derived(app.info.platform === "macos");
   /** Whether its first tabs are open: from then on the window closes with its last tab. */
   let started = $state(false);
   /** Its part of the UI state of the project: sent to the app when it changes. */
@@ -92,56 +90,17 @@
 </script>
 
 <ViewHost {ws} {drops}>
-  <div class="win">
-    <header class="top" class:mac data-tauri-drag-region>
+  <SideWindow>
+    {#snippet bar()}
       <span class="logo"><Logo /></span>
       <span class="wtitle" data-tauri-drag-region>{name}</span>
-      <span class="sp" data-tauri-drag-region></span>
-      <WindowButtons />
-    </header>
-    <div class="body">
-      {#if ws.project}{#key ws.resyncs}<EditorArea {ws} />{/key}{/if}
-    </div>
-  </div>
+    {/snippet}
+    {#if ws.project}{#key ws.resyncs}<EditorArea {ws} />{/key}{/if}
+  </SideWindow>
 </ViewHost>
 
 <style>
-  :global(#app) {
-    height: 100%;
-  }
-  .win {
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-    background: var(--bg-env);
-  }
-  .top {
-    flex: none;
-    height: 40px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding-left: 12px;
-    user-select: none;
-  }
-  .top.mac {
-    padding-left: 78px;
-  }
   .logo {
     display: inline-flex;
-  }
-  .wtitle {
-    font-weight: 600;
-    color: var(--text-strong);
-  }
-  .sp {
-    flex: 1;
-    align-self: stretch;
-  }
-  .body {
-    flex: 1;
-    min-height: 0;
-    margin: 0 6px 6px;
-    display: flex;
   }
 </style>

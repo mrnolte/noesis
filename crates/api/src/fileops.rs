@@ -274,11 +274,30 @@ fn capture_at(path: &Utf8Path, nested: bool) -> Result<Option<Node>, ApiError> {
     }
 }
 
-/// Puts `node` at `path`, whose folder exists, as a whole or not at all: a file through an atomic write, a folder
-/// built under a temporary name next to it and renamed into place.
-fn write_node(path: &Utf8Path, node: &Node) -> Result<(), ApiError> {
+/// Puts `node` at `path`, whose folder exists, as a whole or not at all: a file through an atomic write over `over`
+/// (what the step found there; a file someone changed or made since is a conflict), a folder built under a temporary
+/// name next to it and renamed into place.
+fn write_node(path: &Utf8Path, node: &Node, over: Option<&Node>) -> Result<(), ApiError> {
     match node {
-        Node::File(bytes) => write_file(path, bytes),
+        Node::File(bytes) => {
+            // Where the step found no file (nothing, or what went to the trash or was taken as a folder), there must
+            // be none now either.
+            let expected = match over {
+                Some(Node::File(was)) => Some(was.as_slice()),
+                _ => None,
+            };
+            let unchanged = |now: Option<&[u8]>| if now == expected { Ok(()) } else { Err(()) };
+            match atomic_file::write_checked(
+                path,
+                bytes,
+                &atomic_file::Policy::PROJECT_FILE,
+                unchanged,
+            ) {
+                Ok(_) => Ok(()),
+                Err(atomic_file::Error::Refused(())) => Err(ApiError::Conflict(path.to_owned())),
+                Err(atomic_file::Error::Io(source)) => Err(io_error(path)(source)),
+            }
+        }
         Node::Folder(entries) => {
             let dir = path.parent().unwrap_or(Utf8Path::new("."));
             let built = temporary_folder(dir).map_err(io_error(path))?;
@@ -313,7 +332,8 @@ fn temporary_folder(dir: &Utf8Path) -> io::Result<Utf8PathBuf> {
     }
 }
 
-fn write_file(path: &Utf8Path, bytes: &[u8]) -> Result<(), ApiError> {
+/// Writes a file into a folder that only this step sees yet, so nobody else's change can be there.
+fn write_new(path: &Utf8Path, bytes: &[u8]) -> Result<(), ApiError> {
     atomic_file::write(path, bytes, &atomic_file::Policy::PROJECT_FILE)
         .map(|_| ())
         .map_err(io_error(path))
@@ -324,7 +344,7 @@ fn write_children(dir: &Utf8Path, entries: &[(String, Node)]) -> Result<(), ApiE
     for (name, child) in entries {
         let path = dir.join(name);
         match child {
-            Node::File(bytes) => write_file(&path, bytes)?,
+            Node::File(bytes) => write_new(&path, bytes)?,
             Node::Folder(inner) => {
                 fs::create_dir(&path).map_err(io_error(&path))?;
                 write_children(&path, inner)?;
@@ -387,8 +407,9 @@ fn remove(path: &Utf8Path) -> Result<(), ApiError> {
 
 impl FileStep {
     /// Puts every path into its state before (`undo`) or after: a path to be empty is emptied, and what it held is
-    /// kept as the other side (in `trash` if there is one); a path to hold something must be empty, else
-    /// nothing changes ([`ApiError::Conflict`]). All paths or none: a path that fails leaves nothing behind, the
+    /// kept as the other side (in `trash` if there is one); a file rewritten must hold what the step left there
+    /// and a path to hold something new must be empty, also when it is written, else nothing changes
+    /// ([`ApiError::Conflict`]). All paths or none: a path that fails leaves nothing behind, the
     /// paths before it are put back, with the folders made for them; what cannot be put back is reported
     /// ([`ApiError::RollbackFailed`]). Without `keep` (undo is off) nothing taken is kept: it goes to the trash or
     /// for good. Returns the paths to reload.
@@ -416,6 +437,7 @@ impl FileStep {
                 return Err(ApiError::Conflict(change.path.clone()));
             }
         }
+        tasks::pause::point("file_step.checked");
         let mut made: Vec<Vec<Utf8PathBuf>> = Vec::with_capacity(self.changes.len());
         for at in 0..self.changes.len() {
             match put(&mut self.changes[at], undo, trash, keep) {
@@ -500,7 +522,7 @@ fn put(
                         )),
                     })
                 }
-                node => write_node(path, node),
+                node => write_node(path, node, other.as_ref()),
             };
             match written {
                 Ok(()) => Ok(parents),

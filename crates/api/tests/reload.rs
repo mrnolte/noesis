@@ -965,3 +965,47 @@ fn shown_paths_follow_the_folder_of_the_project_now_open() {
     core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(relative(&core).as_deref(), Some("a.ttl"));
 }
+
+#[test]
+fn a_reload_whose_project_closes_meanwhile_ends_its_task_as_cancelled() {
+    let folder = project(&[("b.ttl", B_TTL)]);
+    let core = core();
+    open(&core, &folder, false);
+    let events = core.subscribe();
+    let path = folder.write("b.ttl", &with_d(B_TTL));
+    let hold = tasks::pause::hold("reload.started");
+    let loading = {
+        let core = core.clone();
+        thread::spawn(move || core.reload(&[path], &ReloadOptions::default()))
+    };
+    assert!(hold.reached(GUARD));
+    core.close_project(&CloseOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    hold.release();
+    let result = loading.join().unwrap_or_else(|_| panic!("reload panicked"));
+    assert!(matches!(result, Err(ApiError::NoProject)), "{result:?}");
+    assert!(core.wait_for_task_events());
+    let mut events = events.try_iter();
+    let group = events
+        .find_map(|event| match event {
+            Event::TaskProgress(api::dto::TaskEventDto::Queued { status })
+                if status.parent.is_none() && status.title.starts_with("Reload ") =>
+            {
+                Some(status.id)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("missing reload group"));
+    let end = events
+        .find_map(|event| match event {
+            Event::TaskProgress(api::dto::TaskEventDto::Finished { id, end }) if id == group => {
+                Some(end)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("missing reload group end"));
+    assert!(
+        matches!(end, api::dto::TaskEndDto::Cancelled),
+        "the reload stopped with its project: {end:?}"
+    );
+}

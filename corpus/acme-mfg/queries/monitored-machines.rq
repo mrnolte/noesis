@@ -1,4 +1,4 @@
-# Machines that carry at least one temperature sensor, with their hall.
+# Machines with an English label that carry at least one sensor of any kind, with their hall if one is known.
 PREFIX : <https://w3id.org/acme/mfg#>
 PREFIX bfo: <http://purl.obolibrary.org/obo/>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>

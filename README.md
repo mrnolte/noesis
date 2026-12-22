@@ -12,6 +12,9 @@ You need:
 - Rust in the version of `rust-toolchain.toml` (rustup installs it on the first build),
 - Node.js 24 and pnpm,
 - [just](https://github.com/casey/just),
+- for `just check` and `just quick` also [cargo-nextest](https://nexte.st), [cargo-deny](https://github.com/EmbarkStudios/cargo-deny)
+  and [cargo-machete](https://github.com/bnjbvr/cargo-machete) 0.9.2, as in CI, e.g.
+  `cargo install --locked cargo-nextest cargo-deny cargo-machete@0.9.2`,
 - on Linux the WebKitGTK development packages, e.g. on Debian or Ubuntu
   `libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev`.
 

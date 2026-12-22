@@ -75,7 +75,7 @@ ui:
 
 # Tests of the scripts in `ci/` and `corpus/fetch.sh`, and of the rules the workflows follow.
 ci-test:
-    node --test ci/quick.test.mjs ci/workflows.test.mjs ci/corpus.test.mjs ci/repository.test.mjs ci/requests.test.mjs ci/tokens.test.mjs ci/build-inputs.test.mjs ci/checkout.test.mjs ci/window-manager.test.mjs ci/typing-ab.test.mjs ci/bench-ab.test.mjs ci/nextest.test.mjs
+    node --test ci/quick.test.mjs ci/workflows.test.mjs ci/corpus.test.mjs ci/repository.test.mjs ci/requests.test.mjs ci/tokens.test.mjs ci/build-inputs.test.mjs ci/checkout.test.mjs ci/window-manager.test.mjs ci/shell-screenshots.test.mjs ci/typing-ab.test.mjs ci/bench-ab.test.mjs ci/nextest.test.mjs
 
 # The WebDriver of the UI flows and scenes: `tauri-driver` in this version, and the driver of
 # the system (`ci/webdriver.sh`: msedgedriver of the installed WebView2 below `target/webdriver/`; Linux checks for

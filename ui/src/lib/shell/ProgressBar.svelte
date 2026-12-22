@@ -13,7 +13,12 @@
     track?: boolean;
   } = $props();
 
-  const percent = $derived(value === null ? null : Math.round(Math.min(1, Math.max(0, value)) * 100));
+  // 100 % only once all is done: a fraction just short of it rounds down to 99.
+  const percent = $derived.by(() => {
+    if (value === null) return null;
+    const fraction = Math.min(1, Math.max(0, value));
+    return fraction < 1 ? Math.min(99, Math.round(fraction * 100)) : 100;
+  });
 </script>
 
 <span

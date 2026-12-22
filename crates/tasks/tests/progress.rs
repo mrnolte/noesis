@@ -1,5 +1,7 @@
 //! Status, progress and results of tasks.
 
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use tasks::{Outcome, Priority, Progress, TaskEnd, TaskEvent, TaskKind, TaskState};
@@ -219,4 +221,56 @@ fn events_sent_counts_what_a_subscriber_from_the_start_receives() {
             panic!("event {n} of {sent} counted, not received: {err}");
         }
     }
+}
+
+/// A partial result that asks the manager for its tasks when it is freed.
+struct Asks {
+    manager: Arc<OnceLock<Weak<tasks::TaskManager>>>,
+    freed: Sender<()>,
+}
+
+impl Drop for Asks {
+    fn drop(&mut self) {
+        if let Some(manager) = self.manager.get().and_then(Weak::upgrade) {
+            let _ = manager.tasks();
+        }
+        let _ = self.freed.send(());
+    }
+}
+
+struct Publishes(Asks, Asks);
+
+impl tasks::Task for Publishes {
+    type Output = Asks;
+    fn title(&self) -> String {
+        "Index".to_owned()
+    }
+    fn kind(&self) -> TaskKind {
+        TaskKind::Index
+    }
+    fn run(self: Box<Self>, ctx: &tasks::TaskCtx<Asks>) -> Result<Asks, tasks::TaskError> {
+        let Publishes(first, last) = *self;
+        ctx.publish_partial(first);
+        // Replaces the first, which is freed.
+        Ok(last)
+    }
+}
+
+#[test]
+fn a_replaced_partial_result_is_freed_outside_the_managers_locks() {
+    let (manager, _clock) = manager(1, 1);
+    let manager = Arc::new(manager);
+    let slot = Arc::new(OnceLock::new());
+    let _ = slot.set(Arc::downgrade(&manager));
+    let (freed, was_freed) = mpsc::channel();
+    let asks = || Asks {
+        manager: Arc::clone(&slot),
+        freed: freed.clone(),
+    };
+    let handle = manager.submit(Publishes(asks(), asks()));
+    assert!(
+        was_freed.recv_timeout(GUARD).is_ok(),
+        "freeing the partial result waited for the manager"
+    );
+    assert!(matches!(handle.wait(), Outcome::Done(_)));
 }

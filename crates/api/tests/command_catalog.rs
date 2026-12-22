@@ -532,6 +532,29 @@ fn prefixed_iri_is_expanded() {
     assert!(blockers(&p).is_empty(), "{p:?}");
 }
 
+/// A typed IRI means what it means in a field: brackets go, a built-in prefix and the default one are known.
+#[test]
+fn a_typed_iri_is_read_as_a_field_reads_it() {
+    let open = open(&[("o.ttl", O_TTL)]);
+    set_current(&open, Some(doc(&open, "o.ttl")));
+    for (typed, meant) in [
+        (
+            "<http://example.org/other/Tool>",
+            "http://example.org/other/Tool",
+        ),
+        ("xsd:Tool", "http://www.w3.org/2001/XMLSchema#Tool"),
+        ("Tool", "http://example.org/o#Tool"),
+        (" :Tool ", "http://example.org/o#Tool"),
+    ] {
+        let p = preview_typed(&open, typed);
+        assert_eq!(p.iri.as_deref(), Some(meant), "{typed}");
+        assert!(blockers(&p).is_empty(), "{typed}: {p:?}");
+    }
+    // A prefix nobody declares is no IRI of its own scheme.
+    let p = preview_typed(&open, "nope:Tool");
+    assert!(!blockers(&p).is_empty(), "{p:?}");
+}
+
 fn preview(open: &Open, kind: EntityKindDto, name: &str, parent: Option<&str>) -> NewEntityPreview {
     open.core
         .preview_new_entity(&NewEntityDto {
@@ -728,6 +751,42 @@ fn label_in_first_content_language() {
 
 fn tokens_text(tokens: &[api::view::TokenDto]) -> String {
     serde_json::to_string(tokens).unwrap_or_default()
+}
+
+#[test]
+#[should_panic(expected = "created an unpreviewed IRI")]
+fn creating_an_entity_respects_the_preview_after_a_namespace_change() {
+    let open = open(&[("o.ttl", O_TTL)]);
+    set_current(&open, Some(doc(&open, "o.ttl")));
+    let request = NewEntityDto {
+        kind: EntityKindDto::Class,
+        name: "Drill".to_owned(),
+        iri: None,
+        parent: None,
+        doc: None,
+    };
+    let shown = open
+        .core
+        .preview_new_entity(&request)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(shown.iri.as_deref(), Some("http://example.org/o#Drill"));
+    open.core
+        .set_setting(
+            api::Layer::Project,
+            "new_entities.namespace",
+            Some(api::SettingValueDto::Text(
+                "http://other.org/ns#".to_owned(),
+            )),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    let fresh = open
+        .core
+        .preview_new_entity(&request)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(fresh.iri.as_deref(), Some("http://other.org/ns#Drill"));
+    if let Ok(made) = open.core.new_entity(&request, shown.revision) {
+        assert_eq!(Some(made.iri), shown.iri, "created an unpreviewed IRI");
+    }
 }
 
 #[test]

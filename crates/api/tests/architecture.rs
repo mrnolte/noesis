@@ -409,8 +409,9 @@ const VOCABULARY_NAMESPACES: [&str; 4] = [
 /// The one source file that spells the vocabulary namespaces out.
 const VOCABULARY: &str = "crates/model/src/vocab.rs";
 
-/// The lines (from 1) of `source` that spell a vocabulary namespace out in code: comments do not count, nor does
-/// the test module of a file (`#[cfg(test)]` before an inline `mod … {`, with any visibility) up to its end.
+/// The lines (from 1) of `source` that spell a vocabulary namespace out in code: comments do not count, nor do the
+/// test modules of a file (`#[cfg(test)]` before an inline `mod … {`, with any visibility) up to their closing brace;
+/// code after them counts again.
 fn spelled_namespaces(source: &str) -> Vec<usize> {
     let lines: Vec<&str> = source.lines().collect();
     let inline_module = |line: &str| {
@@ -424,17 +425,76 @@ fn spelled_namespaces(source: &str) -> Vec<usize> {
         };
         line.starts_with("mod ") && line.contains('{')
     };
-    let tests = lines
-        .windows(2)
-        .position(|pair| pair[0].trim() == "#[cfg(test)]" && inline_module(pair[1]))
-        .unwrap_or(lines.len());
-    lines[..tests]
+    let mut in_tests = vec![false; lines.len()];
+    let mut i = 0;
+    while i + 1 < lines.len() {
+        if lines[i].trim() == "#[cfg(test)]" && inline_module(lines[i + 1]) {
+            let end = block_end(&lines, i + 1);
+            in_tests[i..=end].fill(true);
+            i = end + 1;
+        } else {
+            i += 1;
+        }
+    }
+    lines
         .iter()
         .enumerate()
+        .filter(|(i, _)| !in_tests[*i])
         .filter(|(_, line)| !line.trim_start().starts_with("//"))
         .filter(|(_, line)| VOCABULARY_NAMESPACES.iter().any(|ns| line.contains(ns)))
         .map(|(i, _)| i + 1)
         .collect()
+}
+
+/// The index of the line that closes the block opened on line `start`: braces count outside line comments, strings
+/// (also raw ones, each within its line) and character literals. Block comments and strings over several lines are
+/// not recognized: a brace in them counts. The last line if the block never closes.
+fn block_end(lines: &[&str], start: usize) -> usize {
+    let mut depth = 0usize;
+    for (i, line) in lines.iter().enumerate().skip(start) {
+        let chars: Vec<char> = line.chars().collect();
+        let mut at = 0;
+        while at < chars.len() {
+            match chars[at] {
+                '/' if chars.get(at + 1) == Some(&'/') => break,
+                'r' if matches!(chars.get(at + 1), Some('"' | '#')) => {
+                    let hashes = chars[at + 1..].iter().take_while(|c| **c == '#').count();
+                    if chars.get(at + 1 + hashes) == Some(&'"') {
+                        let close: Vec<char> = std::iter::once('"')
+                            .chain(std::iter::repeat_n('#', hashes))
+                            .collect();
+                        at += 2 + hashes;
+                        while at < chars.len() && !chars[at..].starts_with(&close) {
+                            at += 1;
+                        }
+                        at += close.len();
+                        continue;
+                    }
+                }
+                '"' => {
+                    at += 1;
+                    while at < chars.len() && chars[at] != '"' {
+                        at += if chars[at] == '\\' { 2 } else { 1 };
+                    }
+                }
+                // A character literal, not a lifetime: `'x'` or `'\x'`.
+                '\'' if chars.get(at + 2) == Some(&'\'') => at += 2,
+                '\'' if chars.get(at + 1) == Some(&'\\') && chars.get(at + 3) == Some(&'\'') => {
+                    at += 3
+                }
+                '{' => depth += 1,
+                '}' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return i;
+                    }
+                }
+                _ => {}
+            }
+            at += 1;
+        }
+    }
+    lines.len().saturating_sub(1)
 }
 
 /// The `.rs` files below `dir`, recursively.
@@ -453,7 +513,6 @@ fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
 }
 
 #[test]
-#[should_panic(expected = "production code after tests must be checked")]
 fn namespace_spelling_resumes_after_an_inline_test_module() {
     let owl = VOCABULARY_NAMESPACES[0];
     let source = format!(
@@ -473,6 +532,15 @@ fn namespace_spelling_counts_code_outside_the_test_module_only() {
         "// see {owl}Thing\nconst A: &str = \"{owl}Thing\";\n/// {owl}\n#[cfg(test)]\nfn f() {{}}\nconst C: &str = \"{owl}\";\n#[cfg(test)]\nmod helpers;\nconst D: &str = \"{owl}\";\n#[cfg(test)]\npub(crate) mod tests {{\n    const B: &str = \"{owl}\";\n}}\n"
     );
     assert_eq!(spelled_namespaces(&source), [2, 6, 9]);
+}
+
+#[test]
+fn namespace_spelling_skips_only_the_test_module_whatever_braces_it_holds() {
+    let owl = VOCABULARY_NAMESPACES[0];
+    let source = format!(
+        "#[cfg(test)]\nmod tests {{\n    fn f() {{ if true {{ g(\"}}\", '}}', r#\"}}\"#); }} }}\n    // }}\n    const A: &str = \"{owl}\";\n}}\nconst B: &str = \"{owl}\";\n#[cfg(test)]\nmod more {{\n    const C: &str = \"{owl}\";\n}}\nconst D: &str = \"{owl}\";\n"
+    );
+    assert_eq!(spelled_namespaces(&source), [7, 12]);
 }
 
 /// The vocabulary namespaces are spelled out only in `model::vocab`; everything else (other than tests and the test

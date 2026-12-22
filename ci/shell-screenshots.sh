@@ -13,8 +13,17 @@ out=${1:-target/shell}
 app=${APP:-target/release/app}
 steps=(welcome project metrics language language-again language-ontologies language-profile target-popup opened-from-language problems main-menu tool-menu rename-project drag-tool tab-overflow tab-hidden-list tab-drag-gap tab-menu drag-tab split-editor editor-window tool-window source-text empty-editor project-other-theme)
 mkdir -p "$out"
+# Only pictures of this run count: one an earlier run left would hide a step that is missing now.
+for step in "${steps[@]}"; do
+  rm -f "$out/$step.png"
+done
 
+# `CAPTURE`, if set, is a command that writes a picture to the file it is given, in place of the system's.
 capture() {
+  if [ -n "${CAPTURE:-}" ]; then
+    "$CAPTURE" "$1"
+    return
+  fi
   case "$(uname)" in
     Linux) import -window root "$1" ;;
     Darwin) screencapture -x "$1" ;;

@@ -1,6 +1,19 @@
 //! Catalog fixes preserve comments and unrelated entries.
 
-use syntax::{CatalogEdit, edit_catalog};
+use syntax::{CatalogEdit, CatalogEntryKind, edit_catalog};
+
+/// The pairs of `uri` entries of `text`, as read back.
+fn pairs(text: &str, base: &str) -> Vec<(String, String)> {
+    syntax::read_catalog(text, base)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .entries
+        .into_iter()
+        .filter_map(|entry| match entry.kind {
+            CatalogEntryKind::Uri { name, uri } => Some((name, uri)),
+            _ => None,
+        })
+        .collect()
+}
 
 #[test]
 fn catalog_edits_preserve_structure_and_escape_values() {
@@ -24,7 +37,13 @@ fn catalog_edits_preserve_structure_and_escape_values() {
         },
     )
     .expect("rename");
-    assert!(renamed.contains("a.ttl"));
+    // Read back: the new IRI, escaped in the text, with the target as it was.
+    assert!(renamed.contains("http://e/a?x=1&amp;y=2"), "{renamed}");
+    let a = (
+        "http://e/a?x=1&y=2".to_owned(),
+        "file:///p/a.ttl".to_owned(),
+    );
+    assert_eq!(pairs(&renamed, base), std::slice::from_ref(&a));
     let mapped = edit_catalog(
         &renamed,
         base,
@@ -34,12 +53,7 @@ fn catalog_edits_preserve_structure_and_escape_values() {
         },
     )
     .expect("map");
-    assert_eq!(
-        syntax::read_catalog(&mapped, base)
-            .expect("catalog")
-            .entries
-            .len(),
-        2
-    );
+    let b = ("http://e/b".to_owned(), "file:///p/b.ttl".to_owned());
+    assert_eq!(pairs(&mapped, base), [a, b]);
     assert!(edit_catalog(text, base, &CatalogEdit::Remove(text.len() + 1)).is_err());
 }

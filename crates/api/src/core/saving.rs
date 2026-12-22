@@ -120,13 +120,19 @@ impl Core {
             .inner
             .tasks
             .group(format!("Merge {name}"), TaskKind::Reload, false);
-        let found = resolver::reload(
+        let found = match resolver::reload(
             previous,
             &paths,
             &project::resolver_options(&state.options, &state.settings()),
             &group,
-        )
-        .map_err(project::open_error)?;
+        ) {
+            Ok(found) => found,
+            Err(err) => {
+                let failed = Err(project::open_error(err));
+                project::end_group(group, &failed);
+                return failed;
+            }
+        };
         tasks::pause::point("merge.read");
         // What did not read would look removed on disk: each text is checked on a task, all before any is merged.
         let mut read: HashMap<Utf8PathBuf, (ParsedOntology, Option<usize>)> = HashMap::new();

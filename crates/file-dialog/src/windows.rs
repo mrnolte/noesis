@@ -1,6 +1,6 @@
-//! Windows: the system's `IFileOpenDialog` with a button „Select Folder“ (`IFileDialogCustomize`) that takes the
-//! selected folder, or else the folder the dialog shows. Runs on a thread of its own with a
-//! single-threaded apartment, modal to the owner window.
+//! Windows: the system's `IFileOpenDialog`, where folders may be chosen with a button „Select Folder“
+//! (`IFileDialogCustomize`) that takes the selected folder, or else the folder the dialog shows. Runs on a thread of
+//! its own with a single-threaded apartment, modal to the owner window.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -215,9 +215,11 @@ fn show(owner: Option<isize>, request: &Request) -> Result<Option<PathBuf>, Erro
                 Err(err) => tracing::debug!(%err, "the dialog starts in its own folder"),
             }
         }
-        customize
-            .AddPushButton(SELECT_FOLDER_ID, &HSTRING::from(SELECT_FOLDER))
-            .map_err(native)?;
+        if request.folders {
+            customize
+                .AddPushButton(SELECT_FOLDER_ID, &HSTRING::from(SELECT_FOLDER))
+                .map_err(native)?;
+        }
         dialog.Advise(&handler).map_err(native)?
     };
     // SAFETY: shows the dialog modal to `owner`, a window handle the caller got from its own window; a stale

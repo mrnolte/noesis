@@ -121,6 +121,34 @@ describe("New Entity", () => {
     await until10(() => iri()?.value === "mfg:Drill");
   });
 
+  it.fails("a_preview_without_namespace_removes_the_previous_iri_tooltip", async () => {
+    const { tipOwner } = await import("../popup/tooltip");
+    mockIPC((cmd, args) => {
+      if (cmd !== "preview_new_entity") return null;
+      const doc = (args as { request: NewEntityDto }).request.doc ?? 1;
+      const iri = doc === 1 ? "http://e/mfg#Drill" : null;
+      return {
+        revision: 4, doc, generated: iri, generated_shown: iri, iri, axioms: [],
+        checks: iri ? [] : [{ code: "NoNamespace", blocker: true, message: "No namespace" }],
+      };
+    });
+    component = mountTest(NewEntity, {
+      target: document.body,
+      props: { ws: workspace(), context: { type: "kind", kind: "Class" }, onclose: () => {} },
+    });
+    flushSync();
+    input(document.querySelector('input[aria-label="Name"]'), "drill");
+    const field = () => document.querySelector<HTMLInputElement>('input[aria-label="IRI"]')!;
+    await until10(() => field().value === "http://e/mfg#Drill");
+    expect(tipOwner(field())?.getAttribute("data-tip")).toBe("http://e/mfg#Drill");
+    document.querySelector<HTMLButtonElement>('button[aria-label="Target Ontology"]')!.click();
+    flushSync();
+    document.querySelectorAll<HTMLButtonElement>(".mopt")[1].click();
+    await until10(() => document.querySelector(".ne .block")?.textContent === "No namespace");
+    expect(field().value).toBe("");
+    expect(tipOwner(field())?.getAttribute("data-tip")).not.toBe("http://e/mfg#Drill");
+  });
+
   it("target_is_the_current_ontology_until_another_is_chosen", async () => {
     const { asked, made } = mountNew({ type: "kind", kind: "Class" });
     const pick = () => document.querySelector<HTMLButtonElement>('button[aria-label="Target Ontology"]');
@@ -183,6 +211,17 @@ describe("New Entity", () => {
     expect(w.tabs.some((t) => t.target.type === "entity" && t.target.iri === "http://e/mfg#CuttingTool")).toBe(true);
   });
 
+  it.fails("a_planned_entity_never_pairs_an_old_iri_with_the_next_name", async () => {
+    const { cachedAnswer } = await import("../popup/answers");
+    mountNew({ type: "kind", kind: "Class" });
+    const name = document.querySelector<HTMLInputElement>('input[aria-label="Name"]');
+    const target = { type: "entity" as const, iri: "http://e/mfg#Drill" };
+    input(name, "drill");
+    await until10(() => cachedAnswer(target, 4)?.type === "planned");
+    input(name, "saw");
+    expect(cachedAnswer(target, 4) ?? {}).not.toMatchObject({ type: "planned", entity: { name: "saw" } });
+  });
+
   it("changed_name_waits_for_its_preview_before_create", async () => {
     const { made, closed } = mountNew({ type: "kind", kind: "Class" });
     const create = () => [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Create");
@@ -204,6 +243,27 @@ describe("New Entity", () => {
 });
 
 describe("Move Axioms", () => {
+  it.fails("a_move_preview_error_belongs_only_to_its_target", async () => {
+    const asked: number[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd !== "preview_move") return null;
+      const to = (args as { to: number }).to;
+      asked.push(to);
+      if (to === 1) throw new Error("first target unavailable");
+      return new Promise<MovePreview>(() => {});
+    });
+    component = mountTest(MoveAxioms, {
+      target: document.body,
+      props: { ws: workspace(), ids: [{ doc: 3, key: 7 }], to: 1, onclose: () => {} },
+    });
+    flushSync();
+    await until10(() => document.querySelector(".mv")?.textContent?.includes("first target unavailable") === true);
+    document.querySelectorAll<HTMLButtonElement>(".target")[1].click();
+    flushSync();
+    await until10(() => asked.includes(2));
+    expect(document.querySelector(".mv")?.textContent).not.toContain("first target unavailable");
+  });
+
   it("move_takes_only_the_preview_of_the_last_choice", async () => {
     const pending: { to: number; reply: (p: MovePreview) => void }[] = [];
     const applied: unknown[] = [];

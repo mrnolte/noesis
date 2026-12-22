@@ -3,15 +3,15 @@
 use std::fmt;
 use std::sync::Arc;
 
-use crate::event::{TaskEnd, TaskStatus};
+use crate::event::TaskStatus;
 use crate::handle::TaskHandle;
-use crate::manager::Inner;
+use crate::manager::{Closing, Inner};
 use crate::task::{Priority, Task, TaskError, TaskId};
 
 /// A group started with [`TaskManager::group`](crate::TaskManager::group). It has no thread of its own: the caller
 /// reports its step and honours cancellation at [`checkpoint`](Self::checkpoint), and ends it with
-/// [`finish`](Self::finish) or [`fail`](Self::fail); dropping it finishes it. A closed group ends with its last
-/// child.
+/// [`finish`](Self::finish) or [`fail`](Self::fail). Dropping it unfinished, e.g. on an early return, ends it as
+/// failed, or as cancelled if it was. A closed group ends with its last child.
 pub struct TaskGroup {
     inner: Arc<Inner>,
     id: TaskId,
@@ -84,25 +84,26 @@ impl TaskGroup {
         self.inner.set_priority(self.id, priority)
     }
 
-    /// No more children: the group ends once its last child has ended, as cancelled if it was.
+    /// No more children: the group ends once its last child has ended, as done, or as cancelled if it was
+    /// cancelled by then.
     pub fn finish(mut self) {
-        self.close(TaskEnd::Done);
+        self.close(Closing::Finished);
     }
 
-    /// Like [`finish`](Self::finish), but the group ends as failed with `message`.
+    /// Like [`finish`](Self::finish), but the group ends as failed with `message`, cancelled or not.
     pub fn fail(mut self, message: impl Into<String>) {
-        self.close(TaskEnd::Failed(message.into()));
+        self.close(Closing::Failed(message.into()));
     }
 
-    fn close(&mut self, end: TaskEnd) {
+    fn close(&mut self, closing: Closing) {
         if std::mem::take(&mut self.open) {
-            self.inner.close_group(self.id, end);
+            self.inner.close_group(self.id, closing);
         }
     }
 }
 
 impl Drop for TaskGroup {
     fn drop(&mut self) {
-        self.close(TaskEnd::Done);
+        self.close(Closing::Abandoned);
     }
 }

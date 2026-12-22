@@ -3,14 +3,13 @@
   the native close action docks the tool again.
 -->
 <script lang="ts">
-  import { app } from "../lib/actions/platform.svelte";
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
   import { onMount, tick } from "svelte";
   import { commands, events, type ToolStartup, type ToolTarget } from "../lib/api/bindings";
   import { call } from "../lib/api/core";
   import { logError } from "../lib/shell/errors";
-  import WindowButtons from "../lib/shell/WindowButtons.svelte";
   import { targetOf, toolTargetOf } from "../lib/shell/transfer";
+  import SideWindow from "../lib/shell/SideWindow.svelte";
   import ViewHost from "../lib/shell/ViewHost.svelte";
   import { Workspace, type TabKind, type TabTarget } from "../lib/shell/workspace.svelte";
   import { TOOLS, type ToolId } from "../lib/tools/layout.svelte";
@@ -20,7 +19,6 @@
   const ws = new Workspace();
   let startup: ToolStartup | null = $state(null);
   let layout: RemoteLayout | null = $state(null);
-  const mac = $derived(app.info.platform === "macos");
 
   const title = $derived(TOOLS.find((t) => t.id === startup?.id)?.title ?? "");
   const project = $derived(ws.project?.name ?? "");
@@ -70,63 +68,19 @@
 </script>
 
 <ViewHost {ws} tabs={false}>
-  <div class="win">
-    <header class="top" class:mac data-tauri-drag-region>
+  <SideWindow>
+    {#snippet bar()}
       <span class="wtitle" data-tauri-drag-region>{title}</span>
       {#if project}<span class="proj" data-tauri-drag-region>{project}</span>{/if}
-      <span class="sp" data-tauri-drag-region></span>
-      <WindowButtons />
-    </header>
-    <div class="body">
-      {#if startup && layout && ws.project}
-        {#key ws.resyncs}<ToolView {ws} {layout} id={startup.id as ToolId} />{/key}
-      {/if}
-    </div>
-  </div>
+    {/snippet}
+    {#if startup && layout && ws.project}
+      {#key ws.resyncs}<ToolView {ws} {layout} id={startup.id as ToolId} />{/key}
+    {/if}
+  </SideWindow>
 </ViewHost>
 
 <style>
-  :global(#app) {
-    height: 100%;
-  }
-  .win {
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-    background: var(--bg-env);
-  }
-  .top {
-    flex: none;
-    height: 40px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding-left: 12px;
-    user-select: none;
-  }
-  .top.mac {
-    padding-left: 78px;
-  }
-  .wtitle {
-    font-weight: 600;
-    color: var(--text-strong);
-  }
   .proj {
     color: var(--text-faint);
-  }
-  .sp {
-    flex: 1;
-    align-self: stretch;
-  }
-  .body {
-    flex: 1;
-    min-height: 0;
-    margin: 0 6px 6px;
-    display: flex;
-    flex-direction: column;
-  }
-  .body > :global(section) {
-    flex: 1;
-    min-height: 0;
   }
 </style>

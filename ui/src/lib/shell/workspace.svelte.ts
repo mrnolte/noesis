@@ -16,6 +16,7 @@ import {
   type ModelChanged,
   type ProjectInfo,
   type ScreenPoint,
+  type PriorityDto,
   type TaskStatusDto,
   type UndoStateDto,
 } from "../api/bindings";
@@ -208,6 +209,9 @@ export interface ViewHandle {
   foldAll(open: boolean): void;
 }
 
+/** The order of task priorities, as in the core. */
+const RANK: Record<PriorityDto, number> = { Low: 0, Medium: 1, High: 2 };
+
 export class Workspace {
   /** Everything of the project the window shows; a new one when the project closes or another one opens. */
   session: ProjectSession = $state(new ProjectSession(this));
@@ -244,7 +248,14 @@ export class Workspace {
   set documents(documents: Map<number, DocRef>) {
     this.session.documents = documents;
   }
-  tasks: TaskStatusDto[] = $state([]);
+  #tasks: TaskStatusDto[] = $state([]);
+  /** Queued, running and paused tasks, most important first, as the core lists them: the status bar shows the first. */
+  get tasks(): TaskStatusDto[] {
+    return this.#tasks;
+  }
+  set tasks(tasks: TaskStatusDto[]) {
+    this.#tasks = [...tasks].sort((a, b) => RANK[b.priority] - RANK[a.priority] || a.id - b.id);
+  }
   get undoState(): UndoStateDto | null {
     return this.session.undoState;
   }

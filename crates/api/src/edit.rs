@@ -344,7 +344,7 @@ fn utf16_range(text: &str, range: Range<usize>) -> RangeDto {
 
 /// The IRI `text` names: `<IRI>`, a prefixed name with a known prefix, a bare name of the default prefix, or an
 /// absolute IRI as it is.
-fn iri_text(text: &str, prefixes: &model::Prefixes) -> Option<String> {
+pub(crate) fn iri_text(text: &str, prefixes: &model::Prefixes) -> Option<String> {
     let text = text.trim();
     let bracketed = text.starts_with('<');
     let known = text

@@ -132,26 +132,9 @@ impl Core {
                 group.cancel();
             }
         }
-        let settings = project::settings_of(self.inner.user_settings.layer(), target);
-        tasks::pause::point("load.settings_read");
-        let mut loaded = project::load(target, options, &settings, &group)?;
-        let mut state = ProjectState::new(&mut loaded, target, options, settings);
-        let current = current_on_open(
-            target,
-            options.current.as_ref(),
-            &loaded.documents,
-            &state.imports,
-        );
-        // The last place to cancel: once the writer has the documents, the project is open.
-        group.checkpoint().map_err(|_| ApiError::Cancelled)?;
-        group.step("Add Loaded Ontologies to the Model");
-        let (documents, revision, pending) = self.request(|reply| Request::Load {
-            documents: loaded.documents,
-            current,
-            label: title,
-            reply,
-        })?;
-        group.finish();
+        let added = self.load_into_writer(target, options, title, &group);
+        project::end_group(group, &added);
+        let (mut state, documents, revision, pending) = added?;
         state.documents = documents.clone();
         let state = Arc::new(state);
         {
@@ -204,6 +187,36 @@ impl Core {
             name: self.display_name(&state),
             has_settings: state.settings_root().is_some(),
         })
+    }
+
+    /// Loads `target` within `group` and hands its documents to the writer: the part of opening the group stands for.
+    fn load_into_writer(
+        &self,
+        target: &Utf8Path,
+        options: &OpenOptions,
+        title: String,
+        group: &tasks::TaskGroup,
+    ) -> Result<(ProjectState, Vec<DocumentRecord>, Revision, Vec<Pending>), ApiError> {
+        let settings = project::settings_of(self.inner.user_settings.layer(), target);
+        tasks::pause::point("load.settings_read");
+        let mut loaded = project::load(target, options, &settings, group)?;
+        let state = ProjectState::new(&mut loaded, target, options, settings);
+        let current = current_on_open(
+            target,
+            options.current.as_ref(),
+            &loaded.documents,
+            &state.imports,
+        );
+        // The last place to cancel: once the writer has the documents, the project is open.
+        group.checkpoint().map_err(|_| ApiError::Cancelled)?;
+        group.step("Add Loaded Ontologies to the Model");
+        let (documents, revision, pending) = self.request(|reply| Request::Load {
+            documents: loaded.documents,
+            current,
+            label: title,
+            reply,
+        })?;
+        Ok((state, documents, revision, pending))
     }
 
     /// Whether the open project is the one in `target` (a folder or a file in it): the same place on the file

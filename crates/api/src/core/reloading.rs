@@ -192,18 +192,18 @@ impl Core {
             .tasks
             .group(format!("Reload {name}"), TaskKind::Load, true);
         tasks::pause::point("reload.started");
-        let found = resolver::reload(
-            previous,
-            &changed,
-            &project::resolver_options(&state.options, &state.settings()),
-            &group,
-        )
-        .map_err(project::open_error)?;
-        let mut plan = reload::Plan::new(&state, found, &snapshot);
         let mut skipped = kept;
-        // Catalogs and resolver problems can change without changing any OWL component.
-        // Still install the freshly resolved project state in that case.
-        let applied = {
+        let applied = (|| {
+            let found = resolver::reload(
+                previous,
+                &changed,
+                &project::resolver_options(&state.options, &state.settings()),
+                &group,
+            )
+            .map_err(project::open_error)?;
+            let plan = reload::Plan::new(&state, found, &snapshot);
+            // Catalogs and resolver problems can change without changing any OWL component.
+            // Still install the freshly resolved project state in that case.
             let mut tries = 0;
             loop {
                 if !self.project().is_ok_and(|now| Arc::ptr_eq(&now, &state)) {
@@ -234,24 +234,20 @@ impl Core {
                         Box::new(move |snapshot| attempt.on(snapshot))
                     };
                 match self.request(|reply| Request::External { build, reply })? {
-                    Ok(applied) => break Some(applied),
+                    Ok(applied) => break Ok((plan, applied)),
                     Err(ExternalRejection::Stale(doc)) if tries <= STALE_TRIES => {
                         tracing::debug!(%doc, tries, "changed while reloading; again");
                         tries += 1;
                     }
-                    Err(rejection) => {
-                        group.fail(rejection.to_string());
-                        return Err(ApiError::Reload(rejection.to_string()));
-                    }
+                    Err(rejection) => return Err(ApiError::Reload(rejection.to_string())),
                 }
             }
-        };
-        group.finish();
-        if let Some((applied, after)) = applied {
-            // Changed while the writer applied it: kept as well.
-            skipped.extend(&applied.kept);
-            self.reloaded(&state, &mut plan, &applied, &after)?;
-        }
+        })();
+        project::end_group(group, &applied);
+        let (mut plan, (applied, after)) = applied?;
+        // Changed while the writer applied it: kept as well.
+        skipped.extend(&applied.kept);
+        self.reloaded(&state, &mut plan, &applied, &after)?;
         let revision = self.inner.snapshots.latest().revision();
         self.report_external(&state, &skipped, seen, &resolved, revision);
         Ok(ReloadReport {

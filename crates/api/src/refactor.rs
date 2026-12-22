@@ -255,17 +255,6 @@ fn shown_iri(iri: &str, document: &Document) -> String {
     }
 }
 
-/// `text` as an IRI: a prefixed name with a prefix of `document` expanded, anything else as it is.
-fn expand(document: &Document, text: &str) -> String {
-    if let Some((prefix, local)) = text.split_once(':')
-        && !local.starts_with("//")
-        && let Some(ns) = document.prefixes().get(prefix)
-    {
-        return format!("{ns}{local}");
-    }
-    text.to_owned()
-}
-
 /// The value of `namespace` that means the target ontology's own namespace.
 const ONTOLOGY: &str = "ontology";
 
@@ -405,14 +394,27 @@ fn plan(
     if name.is_empty() {
         checks.push(Check::blocker(CheckCode::NameMissing, "Enter a name"));
     }
-    let edited = request
+    let typed_text = request
         .iri
         .as_deref()
         .map(str::trim)
-        .filter(|iri| !iri.is_empty())
-        .map(|iri| expand(target, iri));
-    let typed = edited.is_some();
-    let iri = edited.or_else(|| generated.clone());
+        .filter(|iri| !iri.is_empty());
+    let typed = typed_text.is_some();
+    // A typed IRI is read as a field reads one, so that the same text means the same entity in both; one that does
+    // not read gives no IRI, not the generated one.
+    let iri = match typed_text {
+        Some(text) => {
+            let read = crate::edit::iri_text(text, target.prefixes());
+            if read.is_none() {
+                checks.push(Check::blocker(
+                    CheckCode::IriInvalid,
+                    iri_blocker(true, None),
+                ));
+            }
+            read
+        }
+        None => generated.clone(),
+    };
     preview.generated_shown = generated.as_deref().map(|g| {
         if rules.prefixed {
             shown_iri(g, target)

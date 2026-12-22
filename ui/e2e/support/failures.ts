@@ -3,11 +3,10 @@
 // runner nobody watches, that is the only way to see what the app showed.
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { beforeEach } from "vitest";
 import { appLog, current } from "./app";
 import { outputDir } from "./compare";
+import { recordFailure } from "./failure-record";
 
 /** On Linux the app processes still running (an app that outlived its session would compete with the next). */
 function processes(): string {
@@ -25,19 +24,13 @@ beforeEach(({ task, onTestFailed }) => {
   onTestFailed(async () => {
     const app = current;
     if (!app) return;
-    const dir = outputDir("failures");
     const name = task.name.replace(/[^\w-]+/g, "_");
-    try {
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, `${name}.png`), Buffer.from(await app.browser.takeScreenshot(), "base64"));
-      const url = await app.browser.getUrl();
-      const tasks = await app.browser.$('button[title="Running Tasks"]').getProperty("innerText").catch(() => "");
-      writeFileSync(
-        join(dir, `${name}.txt`),
-        `window: ${url}\nrunning tasks: ${String(tasks ?? "").replace(/\s+/g, " ").trim() || "none"}\n${processes()}${appLog(app.dir)}\n`,
-      );
-    } catch (err) {
-      console.log(`no picture of the failure: ${String(err).split("\n")[0]}`);
-    }
+    const missing = await recordFailure(outputDir("failures"), name, {
+      screenshot: () => app.browser.takeScreenshot(),
+      url: () => app.browser.getUrl(),
+      tasks: async () => String((await app.browser.$('button[title="Running Tasks"]').getProperty("innerText")) ?? ""),
+      local: () => `${processes()}${appLog(app.dir)}`,
+    }).catch((err: unknown) => [`all (${String(err).split("\n")[0]})`]);
+    if (missing.length > 0) console.log(`failure recorded without ${missing.join("; ")}`);
   });
 });

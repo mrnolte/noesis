@@ -41,7 +41,7 @@ acme-mfg/imports/bfo-core.owl	rdfxml	ok	copy:fetched/bfo/bfo-core.owl	af81eb7144
 acme-mfg/README.md	text	ok	local	45af7b550379a025b7c602f867d0e88c779805e214d9eea299b85eea637c0e7b	GPL-3.0-or-later	small
 acme-mfg/docs/glossary.md	text	ok	local	bc1f5f6ea14a9921d8f1caacc06d9f5d84523d802f96fd4184b3ea9ba1d235dc	GPL-3.0-or-later	small
 acme-mfg/docs/safety-rules.md	text	ok	local	5566ed22916fdaa1139cdf03abf3e5ab82599799fd0b470056ec21f9da46024d	GPL-3.0-or-later	small
-acme-mfg/queries/monitored-machines.rq	text	ok	local	e1b6d03bd35b0ad42ea0d0a0fe4cc352cc6248673b807308c2de10ffa549b76f	GPL-3.0-or-later	small
+acme-mfg/queries/monitored-machines.rq	text	ok	local	6a143ee66e1e97718cf049f730129f48a0c60d8151b45eeb077cdc02852f00e4	GPL-3.0-or-later	small
 acme-mfg/expected-problems.tsv	text	ok	local	f70cbfcdd44ff8f1a0c76d9a048a73ce4473b67e2c3aed2b9460de4534ba8e37	GPL-3.0-or-later	small
 acme-mfg/expected-language.tsv	text	ok	local	31b9f032a57271e01720eea8a4480909483253d1c4de2abab2ebb82e1d0487f7	GPL-3.0-or-later	small
 diff/mfg-v2.ttl	turtle	ok	local	ac16256c945528d94745127e60ef62941ad9f4b528a60176f0a0d8a29cd397d8	GPL-3.0-or-later	small
