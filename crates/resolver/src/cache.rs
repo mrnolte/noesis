@@ -875,7 +875,8 @@ mod tests {
     #[cfg(unix)]
     fn unreadable(path: &Utf8Path) -> Unreadable {
         use std::os::unix::fs::PermissionsExt as _;
-        fs::set_permissions(path, fs::Permissions::from_mode(0)).unwrap_or_else(|e| panic!("{e}"));
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000))
+            .unwrap_or_else(|e| panic!("{e}"));
         Unreadable(path.to_owned())
     }
 
