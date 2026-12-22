@@ -7,8 +7,13 @@ interface CheckedInput<Answer> {
   readonly last: Answer | null;
   /** The answer to the input as it is now; `null` while that is not checked yet. */
   readonly current: Answer | null;
+  /** Whether `current` answers an input that was asked about again (`renew`): the dialog says that it changed. */
+  readonly renewed: boolean;
   /** Why the check of the input as it is now failed; `null` if it did not (yet). */
   readonly failed: unknown;
+  /** Asks about the same input again, as what it is checked against changed: the answer counts for it no more, but
+   *  is still shown until the new one comes. */
+  renew(): void;
 }
 
 /**
@@ -23,10 +28,14 @@ export function checkedInput<Input, Answer>(
   delay: number,
 ): CheckedInput<Answer> {
   // Raw: the input is kept as it was asked, not as a reactive copy, so that it stays comparable by identity.
-  let answer = $state.raw<{ asked: Input; value: Answer } | null>(null);
+  let answer = $state.raw<{ asked: Input | null; value: Answer } | null>(null);
   let failure = $state.raw<{ asked: Input; err: unknown } | null>(null);
+  let renewals = $state(0);
+  /** The input asked about again last. */
+  let again = $state.raw<Input | null>(null);
   $effect(() => {
     const asked = input();
+    void renewals;
     // Ends with the next input and with the component: an answer that comes later is nobody's.
     let open = true;
     const timer = setTimeout(() => {
@@ -52,8 +61,17 @@ export function checkedInput<Input, Answer>(
     get current() {
       return answer !== null && answer.asked === input() ? answer.value : null;
     },
+    get renewed() {
+      return answer !== null && answer.asked === input() && again === answer.asked;
+    },
     get failed() {
       return failure !== null && failure.asked === input() ? failure.err : null;
+    },
+    renew() {
+      if (answer !== null) answer = { asked: null, value: answer.value };
+      failure = null;
+      again = input();
+      renewals += 1;
     },
   };
 }

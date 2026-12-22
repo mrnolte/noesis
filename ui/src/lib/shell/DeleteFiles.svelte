@@ -5,7 +5,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { commands, type DeleteFilesPreview } from "../api/bindings";
-  import { call, CoreError } from "../api/core";
+  import { call, previewChanged } from "../api/core";
   import { icons } from "../icons";
   import { DialogAction } from "./dialogs.svelte";
   import Dialog from "./Dialog.svelte";
@@ -49,7 +49,7 @@
       try {
         await call(commands.deleteFiles(files, key));
       } catch (err) {
-        if (!(err instanceof CoreError && err.error.code === "PreviewChanged")) throw err;
+        if (!previewChanged(err)) throw err;
         // Nothing was deleted: the user looks at what deleting means now.
         if (session.alive && shown()) {
           preview = null;

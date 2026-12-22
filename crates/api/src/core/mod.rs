@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use commands::merge::{External, MergeRejection, Merged};
-use commands::save::{FileVersion, SaveJob, SaveOptions};
+use commands::save::{FileVersion, SaveJob, SaveOptions, SaveRecord};
 use commands::{
     Applied, ChangeSet, Coalesce, Command, ExternalApplied, ExternalChange, ExternalRejection,
     PlannedInput, Rejection, Snapshots, Transaction, UndoState, Unsaved, Writer,
@@ -89,6 +89,7 @@ use crate::view::{
 };
 
 mod diagnostics;
+mod disk_versions;
 mod entities;
 mod language;
 mod lifecycle;
@@ -104,6 +105,7 @@ mod views;
 mod writer;
 
 use diagnostics::{IndexKey, Shown};
+use disk_versions::{Known, Seen};
 use entities::EntityIndexCache;
 use lifecycle::{open_session, outside};
 use project_files::Refreshed;
@@ -242,7 +244,7 @@ pub(crate) struct Session {
     /// The settings in effect: the user's and the project's, as last read.
     settings: RwLock<Arc<settings::Settings>>,
     /// Documents with unsaved changes whose files changed on disk and were not reloaded, with what the files held
-    /// when the change was seen.
+    /// when the change was seen. Read and changed through [`Session::disk_versions`].
     externally_changed: Mutex<BTreeMap<DocId, FileVersion>>,
     /// What the user decided about saving documents.
     choices: Mutex<Choices>,
@@ -429,11 +431,13 @@ enum Request {
         /// With what the writer applied, the snapshot it left.
         reply: Sender<Result<(ExternalApplied, model::Snapshot), ExternalRejection>>,
     },
-    /// Records that a document was written; the reply says whether it is still there.
+    /// Records that a document of the project opening `session` was written, unless its file changed again since;
+    /// answered once that is decided.
     MarkSaved {
+        session: Arc<Session>,
         job: Box<SaveJob>,
         file: FileState,
-        reply: Sender<bool>,
+        reply: Sender<()>,
     },
     /// The version of a document as last read or written: the base of a merge.
     SavedVersion {

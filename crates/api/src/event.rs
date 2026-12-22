@@ -137,8 +137,9 @@ pub struct ExternallyChanged {
     pub revision: RevisionDto,
     /// The documents whose files changed, each with its version on disk now.
     pub changed: Vec<crate::save::DiskChange>,
-    /// The documents whose files are back as last read or written: nothing left to decide.
-    pub resolved: Vec<DocIdDto>,
+    /// The versions nothing is left to decide about: written over, merged or taken, or the file is back as last read
+    /// or written. A later version of the same file is not meant.
+    pub resolved: Vec<crate::save::DiskChange>,
 }
 
 /// What a change did to the model. A transaction without effect sends none.

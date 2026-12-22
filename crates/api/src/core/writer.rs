@@ -276,17 +276,33 @@ pub(super) fn run_writer(
                 drop(before_snapshot);
                 let _ = reply.send(result.map(|applied| (applied, writer.snapshot())));
             }
-            Request::MarkSaved { job, file, reply } => {
+            Request::MarkSaved {
+                session,
+                job,
+                file,
+                reply,
+            } => {
                 let doc = job.doc;
-                let there = writer.mark_saved(&job, file);
-                if there {
+                let record = {
+                    // Held until the record is published: a reload that finds the file changed again either is seen
+                    // here, or sees the document clean and reads it.
+                    let versions = session.disk_versions();
+                    // The save took what it wrote over along; what is there now came after it. The file does not hold
+                    // the document any more, so that stays unsaved until the user decided.
+                    if versions.known(doc) != Known::default() {
+                        SaveRecord::Superseded
+                    } else {
+                        writer.mark_saved(&job, file)
+                    }
+                };
+                if record == SaveRecord::Recorded {
                     let set = ChangeSet {
                         saved: BTreeSet::from([doc]),
                         ..ChangeSet::default()
                     };
                     changed(&writer, before, "Save", &set, None, Follow::Carry);
                 }
-                let _ = reply.send(there);
+                let _ = reply.send(());
             }
             Request::SavedVersion { doc, reply } => {
                 let _ = reply.send(writer.saved_version(doc));

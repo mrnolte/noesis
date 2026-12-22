@@ -916,16 +916,19 @@ fn input_is_coalesced_per_line() {
         seq += 1;
         let result = open
             .core
-            .input_text(InputDto {
-                editor: opened.editor,
-                seq,
-                base,
-                edits: vec![TextEditDto {
-                    from: offset,
-                    to: offset,
-                    text: typed.to_owned(),
-                }],
-            })
+            .input_text(
+                InputDto {
+                    editor: opened.editor,
+                    seq,
+                    base,
+                    edits: vec![TextEditDto {
+                        from: offset,
+                        to: offset,
+                        text: typed.to_owned(),
+                    }],
+                },
+                "main",
+            )
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(result.applied, "{result:?}");
         assert_eq!(result.seq, seq);
@@ -967,16 +970,19 @@ fn conflict_replans_pending_input() {
     let at = source.text[..at].encode_utf16().count();
     let result = open
         .core
-        .input_text(InputDto {
-            editor: opened.editor,
-            seq: 1,
-            base: source.version,
-            edits: vec![TextEditDto {
-                from: at,
-                to: at,
-                text: ":D a owl:Class .\n\n".to_owned(),
-            }],
-        })
+        .input_text(
+            InputDto {
+                editor: opened.editor,
+                seq: 1,
+                base: source.version,
+                edits: vec![TextEditDto {
+                    from: at,
+                    to: at,
+                    text: ":D a owl:Class .\n\n".to_owned(),
+                }],
+            },
+            "main",
+        )
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(result.applied && result.resync.is_none(), "{result:?}");
     entity(&open, "D");
@@ -1002,16 +1008,19 @@ fn conflict_replans_pending_input() {
     let at = source.text[..at].encode_utf16().count();
     let result = open
         .core
-        .input_text(InputDto {
-            editor: opened.editor,
-            seq: 2,
-            base: old_base,
-            edits: vec![TextEditDto {
-                from: at,
-                to: at + 1,
-                text: "X".to_owned(),
-            }],
-        })
+        .input_text(
+            InputDto {
+                editor: opened.editor,
+                seq: 2,
+                base: old_base,
+                edits: vec![TextEditDto {
+                    from: at,
+                    to: at + 1,
+                    text: "X".to_owned(),
+                }],
+            },
+            "main",
+        )
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(!result.applied, "{result:?}");
     let latest = open
@@ -1060,16 +1069,19 @@ fn input_into_a_read_only_import_comes_back_as_a_draft() {
     let end = source.text.encode_utf16().count();
     let input = |seq: u64, text: &str| {
         open.core
-            .input_text(InputDto {
-                editor: opened.editor,
-                seq,
-                base: source.version,
-                edits: vec![TextEditDto {
-                    from: end,
-                    to: end,
-                    text: text.to_owned(),
-                }],
-            })
+            .input_text(
+                InputDto {
+                    editor: opened.editor,
+                    seq,
+                    base: source.version,
+                    edits: vec![TextEditDto {
+                        from: end,
+                        to: end,
+                        text: text.to_owned(),
+                    }],
+                },
+                "main",
+            )
             .unwrap_or_else(|e| panic!("{e}"))
     };
     // Not taken, with the reason; what was typed comes back in place.
@@ -1113,16 +1125,19 @@ fn broken_ranges_in_decorations() {
     let at = source.text[..at].encode_utf16().count();
     let result = open
         .core
-        .input_text(InputDto {
-            editor: opened.editor,
-            seq: 1,
-            base: source.version,
-            edits: vec![TextEditDto {
-                from: at,
-                to: at + 1,
-                text: String::new(),
-            }],
-        })
+        .input_text(
+            InputDto {
+                editor: opened.editor,
+                seq: 1,
+                base: source.version,
+                edits: vec![TextEditDto {
+                    from: at,
+                    to: at + 1,
+                    text: String::new(),
+                }],
+            },
+            "main",
+        )
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(result.applied, "{result:?}");
     let length = open
@@ -1169,16 +1184,19 @@ fn broken_line_follows_inserted_lines() {
     let at = source.text[..at].encode_utf16().count();
     let result = open
         .core
-        .input_text(InputDto {
-            editor: opened.editor,
-            seq: 1,
-            base: source.version,
-            edits: vec![TextEditDto {
-                from: at,
-                to: at + 1,
-                text: String::new(),
-            }],
-        })
+        .input_text(
+            InputDto {
+                editor: opened.editor,
+                seq: 1,
+                base: source.version,
+                edits: vec![TextEditDto {
+                    from: at,
+                    to: at + 1,
+                    text: String::new(),
+                }],
+            },
+            "main",
+        )
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(result.applied, "{result:?}");
     // The line of the first error as the current text has it.
@@ -1266,16 +1284,19 @@ fn broken_header_keeps_ontology_iri() {
         let offset = at + usize::try_from(seq - 1).unwrap_or(0);
         let result = open
             .core
-            .input_text(InputDto {
-                editor: opened.editor,
-                seq,
-                base,
-                edits: vec![TextEditDto {
-                    from: offset,
-                    to: offset,
-                    text: typed.to_owned(),
-                }],
-            })
+            .input_text(
+                InputDto {
+                    editor: opened.editor,
+                    seq,
+                    base,
+                    edits: vec![TextEditDto {
+                        from: offset,
+                        to: offset,
+                        text: typed.to_owned(),
+                    }],
+                },
+                "main",
+            )
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(result.applied, "{result:?}");
     }

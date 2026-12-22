@@ -23,6 +23,11 @@ export async function call<T>(result: Promise<Result<T>>): Promise<T> {
   return answer.data;
 }
 
+/** Whether the core refused because the change no longer means what its preview showed; nothing changed then. */
+export function previewChanged(err: unknown): boolean {
+  return err instanceof CoreError && err.error.code === "PreviewChanged";
+}
+
 /**
  * Allows equal or newer revisions. Callers must separately guard request and project identity.
  */

@@ -10,7 +10,7 @@ pub(crate) struct MacTrash;
 impl Trash for MacTrash {
     fn trash(&self, path: &Utf8Path) -> Result<TrashedItem, TrashError> {
         match file_dialog::trash(path.as_std_path()) {
-            Ok(Some(to)) => Ok(TrashedItem(to.into_os_string())),
+            Ok(Some(to)) => TrashedItem::moved_to(to),
             Ok(None) => Err(TrashError::Untracked(format!(
                 "{path} went to the trash, which did not say where"
             ))),
@@ -19,6 +19,6 @@ impl Trash for MacTrash {
     }
 
     fn restore(&self, item: &TrashedItem, to: &Utf8Path) -> Result<(), RestoreError> {
-        api::trash::restore_moved(std::path::Path::new(&item.0), to)
+        api::trash::restore_moved(item, to)
     }
 }

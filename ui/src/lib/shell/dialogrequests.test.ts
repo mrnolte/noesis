@@ -293,7 +293,7 @@ describe("dialogs and their requests", () => {
     const undo = deferred<null>();
     const refresh = vi.fn(() => undo.promise);
     mockIPC((cmd) => {
-      if (cmd === "preview_new_file") return { path: "notes.txt", suggested_iri: null, checks: [] };
+      if (cmd === "preview_new_file") return { path: "notes.txt", suggested_iri: null, checks: [], key: "k" };
       if (cmd === "new_file") return { path: "notes.txt", doc: 1, label: "New File" };
       if (cmd === "undo_state") return refresh();
       return null;
@@ -320,7 +320,7 @@ describe("dialogs and their requests", () => {
   it("an_entity_created_after_the_project_closed_opens_no_tab_in_the_next", async () => {
     const made = deferred<unknown>();
     mockIPC((cmd) => {
-      if (cmd === "preview_new_entity") return { revision: 4, doc: 1, generated: "http://e/A", generated_shown: "e:A", iri: "http://e/A", axioms: [], checks: [] };
+      if (cmd === "preview_new_entity") return { revision: 4, doc: 1, generated: "http://e/A", generated_shown: "e:A", iri: "http://e/A", axioms: [], checks: [], key: "k" };
       if (cmd === "new_entity") return made.promise;
       return null;
     });

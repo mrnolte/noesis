@@ -125,6 +125,9 @@ pub struct NewEntityPreview {
     pub axioms: Vec<Vec<TokenDto>>,
     /// What blocks it or should be known.
     pub checks: Vec<Check>,
+    /// What the preview shows, as a key: [`Core::new_entity`](crate::Core::new_entity) makes the entity only while
+    /// the request still means this, whatever changed it (the model, the project's or the user's settings).
+    pub key: String,
 }
 
 /// A new entity that was made.
@@ -354,6 +357,7 @@ fn plan(
         iri: None,
         axioms: Vec::new(),
         checks: Vec::new(),
+        key: String::new(),
     };
     let Some(target) = target else {
         checks.push(Check::blocker(
@@ -535,17 +539,38 @@ pub(crate) fn preview_new_entity(
     snapshot: &Snapshot,
     request: &NewEntityDto,
 ) -> Result<NewEntityPreview, ApiError> {
-    Ok(plan(state, snapshot, request, &state.new_entities())?.preview)
+    let mut preview = plan(state, snapshot, request, &state.new_entities())?.preview;
+    preview.key = new_entity_key(&preview);
+    Ok(preview)
 }
 
-/// The transaction of a new entity and its IRI; an error if a check blocks it.
+/// The key of a preview of a new entity: where it goes, its IRI, what it adds and what blocks it.
+fn new_entity_key(preview: &NewEntityPreview) -> String {
+    preview_key(&format!(
+        "{:?}\n{:?}\n{:?}\n{:?}",
+        preview.doc, preview.iri, preview.axioms, preview.checks
+    ))
+}
+
+/// The key of a preview that means `shown`, all that carrying it out depends on: with another key, it would do
+/// something else than the user saw.
+pub(crate) fn preview_key(shown: &str) -> String {
+    model::ContentHash::of(shown.as_bytes()).to_string()
+}
+
+/// The transaction of a new entity and its IRI; an error if a check blocks it, and [`ApiError::PreviewChanged`] if
+/// the request no longer means the preview `key` the user saw.
 pub(crate) fn plan_new_entity(
     state: &ProjectState,
     snapshot: &Snapshot,
     request: &NewEntityDto,
     expected: RevisionDto,
+    key: &str,
 ) -> Result<(Transaction, String), ApiError> {
     let planned = plan(state, snapshot, request, &state.new_entities())?;
+    if new_entity_key(&planned.preview) != key {
+        return Err(ApiError::PreviewChanged);
+    }
     if let Some(blocker) = planned.preview.checks.iter().find(|c| c.blocker) {
         return Err(ApiError::Invalid(blocker.message.clone()));
     }

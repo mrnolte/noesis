@@ -59,8 +59,9 @@ impl Core {
     }
 
     /// „Keep Mine“ for the documents of `seen`, whose files changed on disk: the next save overwrites each file in
-    /// the version the user was asked about, not in a later one. A document whose file the core knows in a later
-    /// version is still to be decided ([`externally_changed`](Core::externally_changed)).
+    /// the version the user was asked about, not in a later one. An answer about a version that is not the one to be
+    /// decided about ([`externally_changed`](Core::externally_changed)) decides nothing; the one that is is asked
+    /// about again ([`Event::ExternallyChanged`]).
     pub fn keep_mine(&self, seen: &[DiskChange]) -> Result<(), ApiError> {
         let state = self.project()?;
         let mut kept = Vec::with_capacity(seen.len());
@@ -69,18 +70,12 @@ impl Core {
             path_of(&state, doc)?;
             kept.push((doc, change.disk.version()?));
         }
-        let session = &state.session;
-        let mut changed = session
-            .externally_changed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let mut choices = session.lock_choices();
-        for (doc, version) in kept {
-            choices.overwrite.insert(doc, version);
-            if changed.get(&doc) == Some(&version) {
-                changed.remove(&doc);
-            }
-        }
+        let mut versions = state.session.disk_versions();
+        let newer = kept
+            .into_iter()
+            .filter_map(|(doc, version)| versions.keep_mine(doc, version))
+            .collect();
+        self.tell_disk_versions(&versions, newer, Vec::new());
         Ok(())
     }
 
@@ -107,7 +102,9 @@ impl Core {
         for doc in &wanted {
             let path = path_of(&state, *doc)?.to_owned();
             match self.request(|reply| Request::SavedVersion { doc: *doc, reply })? {
-                Some(base) => targets.push((*doc, path, base)),
+                Some(base) => {
+                    targets.push((*doc, path, base, state.session.disk_versions().known(*doc)));
+                }
                 None => failed.push(SaveErrorDto::other(
                     *doc,
                     &path,
@@ -118,7 +115,7 @@ impl Core {
             }
         }
         let paths: BTreeSet<Utf8PathBuf> =
-            targets.iter().map(|(_, path, _)| path.clone()).collect();
+            targets.iter().map(|(_, path, ..)| path.clone()).collect();
         let snapshot = self.inner.snapshots.latest();
         // The other documents kept from reloading stay as they are for the resolver too.
         let others = self.externally_changed();
@@ -183,7 +180,7 @@ impl Core {
             read.insert(path, (parsed, unread));
         }
         let mut ready = Vec::with_capacity(targets.len());
-        for (doc, path, base) in targets {
+        for (doc, path, base, known) in targets {
             let checked = match read.remove(&path) {
                 None => Err(ApiError::Io {
                     path: path.clone(),
@@ -204,12 +201,13 @@ impl Core {
                 Some((parsed, None)) => Ok(parsed),
             };
             match checked {
-                Ok(parsed) => ready.push((doc, path, base, parsed)),
+                Ok(parsed) => ready.push((doc, path, base, known, parsed)),
                 Err(err) => failed.push(SaveErrorDto::other(doc, &path, &err)),
             }
         }
         let mut merged = Vec::with_capacity(ready.len());
-        for (doc, path, base, parsed) in ready {
+        for (doc, path, base, known, parsed) in ready {
+            let read = FileVersion::Content(parsed.file.hash);
             let file = crate::names::path_label(&path).to_owned();
             let handle = group.submit(
                 Work {
@@ -237,7 +235,7 @@ impl Core {
             match result {
                 Ok(done) => {
                     self.applied(&done.applied);
-                    Self::forget_external(&state.session, doc);
+                    self.settle_versions(&state.session, doc, known, Some(read));
                     merged.push(MergedDocument {
                         doc: doc.into(),
                         conflicts: u32::try_from(done.conflicts).unwrap_or(u32::MAX),
@@ -360,14 +358,7 @@ impl Core {
             return;
         };
         let docs = unsaved_in(&state, &self.inner.snapshots.latest());
-        let skip = state
-            .session
-            .externally_changed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .keys()
-            .copied()
-            .collect::<BTreeSet<DocId>>();
+        let skip: BTreeSet<DocId> = self.externally_changed().into_iter().collect();
         let docs: Vec<DocId> = docs.into_iter().filter(|doc| !skip.contains(doc)).collect();
         if docs.is_empty() {
             return;
@@ -380,23 +371,9 @@ impl Core {
                 return;
             }
         };
-        let changed: Vec<DiskChange> = report
-            .failed
-            .iter()
-            .filter_map(|e| e.disk.clone().map(|disk| DiskChange { doc: e.doc, disk }))
-            .collect();
         // What it says is about a project that is no longer open.
         if self.project_of(session).is_err() {
             return;
-        }
-        if !changed.is_empty() {
-            self.inner
-                .events
-                .send(&Event::ExternallyChanged(ExternallyChanged {
-                    revision: report.revision,
-                    changed,
-                    resolved: Vec::new(),
-                }));
         }
         report.failed.retain(|e| {
             !matches!(
@@ -471,28 +448,59 @@ impl Core {
                 })
                 .collect();
             group.finish();
+            let mut changed_since = Vec::new();
             for (doc, path, handle, slot) in handles {
                 match crate::task::settled(&handle, &slot) {
-                    Ok(true) => report.saved.push(doc.into()),
+                    Ok(true) => {
+                        report.saved.push(doc.into());
+                        if !self.knows_disk(&state.session, doc) {
+                            changed_since.push(path);
+                        }
+                    }
                     Ok(false) => {}
                     Err(ApiError::Save(err)) => {
                         let failed = SaveErrorDto::new(doc, &path, &err);
-                        if let Some(disk) = err.disk() {
-                            state
-                                .session
-                                .externally_changed
-                                .lock()
-                                .unwrap_or_else(PoisonError::into_inner)
-                                .insert(doc, disk);
-                        }
                         report.failed.push(failed);
+                        if err.disk().is_some() && !self.knows_disk(&state.session, doc) {
+                            changed_since.push(path);
+                        }
                     }
                     Err(err) => report.failed.push(SaveErrorDto::other(doc, &path, &err)),
                 }
             }
+            self.read_changed_since(state, &changed_since);
+            // The question is about the version known last, as every other window is told.
+            let versions = state.session.disk_versions();
+            let latest = self.inner.snapshots.latest();
+            report.failed.retain_mut(|failed| {
+                if failed.disk.is_none() {
+                    return true;
+                }
+                let doc = failed.doc.into();
+                match versions.asked().get(&doc) {
+                    Some(asked) => {
+                        failed.disk = Some((*asked).into());
+                        true
+                    }
+                    // Taken meanwhile: nothing is left to save or to ask.
+                    None => latest.document(doc).is_some_and(|d| d.dirty()),
+                }
+            });
         }
         report.revision = self.inner.snapshots.latest().revision().into();
         Ok(report)
+    }
+
+    /// Reads the files `paths` of documents just saved, or refused, that hold something else by now than the core
+    /// knows: another program wrote one before its save was recorded, when a reload took it for settled or for the
+    /// write under way. Reloading saves nothing, so this happens once per save.
+    fn read_changed_since(&self, state: &ProjectState, paths: &[Utf8PathBuf]) {
+        if paths.is_empty() || self.project_of(&state.session).is_err() {
+            return;
+        }
+        if let Err(err) = self.reload(paths, &ReloadOptions::default()) {
+            tracing::warn!(%err, "cannot reload files changed while saving");
+        }
     }
 
     /// Saves `doc` on a task: prepare, write, record; `false` if it had no unsaved
@@ -504,16 +512,11 @@ impl Core {
         let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
         // Taken after the snapshot too: a project opened in between is not the one this save is for.
         let state = self.project_of(session)?;
-        let (allow_rewrite, overwrite) = {
-            let choices = state.session.lock_choices();
-            (
-                choices.rewrite.contains(&doc),
-                choices.overwrite.get(&doc).copied(),
-            )
-        };
+        let allow_rewrite = state.session.lock_choices().rewrite.contains(&doc);
+        let known = state.session.disk_versions().known(doc);
         let options = SaveOptions {
             allow_rewrite,
-            overwrite,
+            overwrite: known.overwrite,
             read_back: self.read_back_setting()?,
         };
         let imports = self.imports(&state, &snapshot, &sources, doc);
@@ -528,27 +531,23 @@ impl Core {
         let result = commands::save::write(&job, &options)
             .map_err(ApiError::from)
             .and_then(|file| {
+                // Settled by the write, before anything newer can be seen.
+                self.settle_versions(&state.session, doc, known, None);
                 self.inner.save_hold.pass();
                 self.request(|reply| Request::MarkSaved {
+                    session: Arc::clone(&state.session),
                     job: Box::new(job),
                     file,
                     reply,
                 })
             });
         self.inner.own_writes.remove(&path, hash);
-        result?;
-        Self::forget_external(&state.session, doc);
-        Ok(true)
-    }
-
-    /// `doc` of the project opening `session` is not externally changed any more: saved, merged or reloaded.
-    fn forget_external(session: &Session, doc: DocId) {
-        session.lock_choices().overwrite.remove(&doc);
-        session
-            .externally_changed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&doc);
+        if let Err(ApiError::Save(err)) = &result
+            && let Some(found) = err.disk()
+        {
+            self.save_found(&state.session, doc, found, known);
+        }
+        result.map(|()| true)
     }
 
     /// The session of the open project; without one a fresh session, so that what is kept goes with it.

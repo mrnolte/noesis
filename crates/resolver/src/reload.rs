@@ -162,7 +162,7 @@ pub fn reload(
                 moved.push(Moved {
                     from: known.path.clone(),
                     to: known.path.clone(),
-                    editable: editable(&known.path, &origin),
+                    editable: editable(&known.path, &origin).unwrap_or_default(),
                     origin: origin.clone(),
                 });
                 known.origin = origin;
@@ -202,7 +202,7 @@ pub fn reload(
                 };
                 moved.push(Moved {
                     from: known.path.clone(),
-                    editable: editable(&path, &origin),
+                    editable: editable(&path, &origin).unwrap_or_default(),
                     to: path.clone(),
                     origin: origin.clone(),
                 });

@@ -759,7 +759,7 @@ impl Loader {
         for unit in self.units {
             match unit.state {
                 State::Parsed(parsed, source) => {
-                    let editable = editable(&unit.path, &unit.origin);
+                    let editable = editable(&unit.path, &unit.origin).unwrap_or_default();
                     documents.push(LoadedDocument {
                         path: unit.path,
                         origin: unit.origin,
@@ -1001,7 +1001,7 @@ pub(crate) fn sort_problems(problems: &mut [Problem]) {
 pub(crate) fn loaded_document(unit: Unit) -> Option<LoadedDocument> {
     match unit.state {
         State::Parsed(parsed, source) => {
-            let editable = editable(&unit.path, &unit.origin);
+            let editable = editable(&unit.path, &unit.origin).unwrap_or_default();
             Some(LoadedDocument {
                 path: unit.path,
                 origin: unit.origin,
@@ -1014,17 +1014,19 @@ pub(crate) fn loaded_document(unit: Unit) -> Option<LoadedDocument> {
     }
 }
 
-pub(crate) fn editable(path: &Utf8Path, origin: &Origin) -> Editable {
+/// Whether the document at `path` from `origin` may be changed, as its place and its file say now; an error if the
+/// file says nothing.
+pub fn editable(path: &Utf8Path, origin: &Origin) -> io::Result<Editable> {
     let mut editable = Editable::default();
     match origin {
         Origin::Project => {
-            if fs::metadata(path).is_ok_and(|m| m.permissions().readonly()) {
+            if fs::metadata(path)?.permissions().readonly() {
                 editable.insert(ReadOnlyReason::WriteProtected);
             }
         }
         Origin::External | Origin::Web(_) => editable.insert(ReadOnlyReason::OutsideProject),
     }
-    editable
+    Ok(editable)
 }
 
 pub(crate) fn is_http(iri: &str) -> bool {

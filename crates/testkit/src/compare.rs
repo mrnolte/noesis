@@ -443,6 +443,22 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "incomplete measurement: Missing")]
+    fn incomplete_current_measurement_is_unreadable() {
+        let dir = Dir::new("incomplete-current");
+        result(&dir.0, "diff/pizza", "new", 1e6);
+        fs::remove_file(dir.0.join("diff/pizza/new/estimates.json")).unwrap();
+        let rows = collect(&dir.0, "base").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "diff/pizza");
+        assert!(
+            matches!(rows[0].outcome, Outcome::Unreadable { .. }),
+            "incomplete measurement: {:?}",
+            rows[0].outcome
+        );
+    }
+
+    #[test]
     fn nfr_ci_unreadable_estimates_are_reported() {
         let dir = Dir::new("unreadable");
         compared(&dir.0, "diff/pizza", 0.0, -0.01, 0.01);

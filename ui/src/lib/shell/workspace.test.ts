@@ -454,6 +454,32 @@ describe("workspace", () => {
     expect(w.notice?.text).toBe("External Changes Applied: o6.ttl");
   });
 
+  it("a_change_of_the_rights_alone_is_no_external_change_of_the_file", async () => {
+    let now = project(7, "/a", [0, 1]);
+    const loaded: number[] = [];
+    mockIPC(
+      (cmd, args) => {
+        if (cmd === "undo_state") return undoState(7, "Edit");
+        if (cmd === "project_info") return now;
+        if (cmd === "view_document") loaded.push((args as { doc: number }).doc);
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("main");
+    ws = opened();
+    const w = ws;
+    ws.listen();
+    await emitCore("ModelChanged", externalChange(7, { documents_moved: [1] }));
+    await until(() => loaded.includes(1));
+    // A file renamed in the next change is named, the one before is not.
+    now = project(8, "/a", [0, 1]);
+    now.documents[0].path = shownAt("/a/renamed.ttl");
+    await emitCore("ModelChanged", externalChange(8, { documents_moved: [0] }));
+    await until(() => w.notice !== null);
+    expect(w.notifications.list.map((n) => n.text)).toEqual(["External Changes Applied: renamed.ttl"]);
+  });
+
   it("cleared_undo_history_is_noted_in_the_status_bar", async () => {
     mockIPC((cmd) => (cmd === "undo_state" ? undoState(7, null) : null), { shouldMockEvents: true });
     mockWindows("main");

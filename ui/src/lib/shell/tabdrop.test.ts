@@ -1,8 +1,30 @@
-import { describe, expect, it } from "vitest";
-import type { Point } from "../drag/drag.svelte";
+import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { flushSync } from "svelte";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { dragging, type Point } from "../drag/drag.svelte";
+import { cleanUp, mountTest } from "../../test/helpers";
+import EditorArea from "./EditorArea.svelte";
 import { EditorGroups } from "./groups.svelte";
 import { gapIndex } from "./tabbar";
 import { applyTabDrop, tabTarget, type GroupGeometry } from "./tabdrop";
+import { Workspace } from "./workspace.svelte";
+
+// jsdom has no Web Animations; tabs ask for theirs when they open.
+if (typeof Element.prototype.getAnimations !== "function") Element.prototype.getAnimations = () => [];
+
+let ws: Workspace | null = null;
+afterEach(() =>
+  cleanUp({
+    afterUnmount: () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      dragging.item = null;
+      dragging.target = null;
+      ws?.stop();
+      ws = null;
+      vi.restoreAllMocks();
+    },
+  }),
+);
 
 const SIZE = { width: 1200, height: 800 };
 
@@ -35,7 +57,7 @@ function three(): EditorGroups {
 }
 
 describe("dropping tabs", () => {
-  it("gap_index_is_stable_while_tabs_make_room", () => {
+  it("the_gap_is_before_the_first_tab_whose_middle_is_right_of_the_pointer", () => {
     // Three tabs of 100 px, 2 px apart (the dragged one is not among them).
     const widths = [100, 100, 100];
     expect(gapIndex(widths, 0, 2, 0)).toBe(0);
@@ -45,13 +67,56 @@ describe("dropping tabs", () => {
     expect(gapIndex(widths, 1000, 2, 0)).toBe(3);
     // Scrolled by 100 px: the pointer at 60 is at 160 in the strip.
     expect(gapIndex(widths, 60, 2, 100)).toBe(2);
-    // The same pointer gives the same place whether the gap is open there or not: the widths do not count it, so
-    // the place does not jump while the tabs make room.
-    const editors = three();
-    const geometry = without(ONE, 0);
-    const before = tabTarget(at(360, 60), geometry, editors, "a", SIZE);
-    const after = tabTarget(at(360, 60), geometry, editors, "a", SIZE);
-    expect(after?.value).toEqual(before?.value);
+  });
+
+  it("the_measured_place_stays_while_the_gap_opens_under_a_resting_pointer", () => {
+    mockIPC(() => null);
+    mockWindows("main");
+    ws = new Workspace();
+    for (const id of ["a", "b", "c"]) ws.openTab({ type: "entity", iri: `http://e/${id}` }, id, "Class");
+    // jsdom lays nothing out: the group is where `ONE` says, and a tab or the gap is as wide as it is drawn.
+    const [one] = ONE;
+    const places: [string, { x: number; y: number; w: number; h: number }][] = [
+      [".tstrip", one.strip],
+      [".etabs", one.bar],
+      [".content", one.content],
+      ["[data-group]", one.whole],
+    ];
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const place = places.find(([selector]) => this.matches(selector))?.[1] ?? { x: 0, y: 0, w: 0, h: 0 };
+      return new DOMRect(place.x, place.y, place.w, place.h);
+    });
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.matches(".etab") ? 98 : parseFloat(this.style.width) || 0;
+    });
+    vi.spyOn(window, "innerWidth", "get").mockReturnValue(SIZE.width);
+    vi.spyOn(window, "innerHeight", "get").mockReturnValue(SIZE.height);
+    mountTest(EditorArea, { target: document.body, props: { ws } });
+    flushSync();
+    const strip = document.querySelector<HTMLElement>(".tstrip")!;
+    let scroll = 0;
+    Object.defineProperty(strip, "scrollLeft", { configurable: true, get: () => scroll, set: () => {} });
+    const pointer = (type: string, target: EventTarget, x: number) => {
+      const event = new MouseEvent(type, { button: 0, buttons: 1, bubbles: true, cancelable: true, clientX: x, clientY: 60, screenX: x, screenY: 60 });
+      Object.defineProperty(event, "pointerId", { value: 1 });
+      target.dispatchEvent(event);
+      flushSync();
+    };
+    // Dragging „a“ over „b“ and „c“: in front of both, behind „b“, behind both, and with the strip scrolled by a tab.
+    for (const [x, scrolled, index] of [[330, 0, 0], [360, 0, 1], [460, 0, 2], [620, 0, 2], [330, 98, 1]]) {
+      scroll = scrolled;
+      pointer("pointerdown", document.querySelector('[data-tab="iri:http://e/a"]')!, 340);
+      pointer("pointermove", window, x);
+      const place = { type: "move", group: "g1", index, bar: true };
+      expect(dragging.target?.value, `at ${x}`).toEqual(place);
+      expect(document.querySelector<HTMLElement>(".tstrip > .gap-tab")?.offsetWidth, `gap at ${x}`).toBe(98);
+      // Measured anew with the gap there.
+      pointer("pointermove", window, x);
+      expect(dragging.target?.value, `still at ${x}`).toEqual(place);
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      flushSync();
+      expect(document.querySelector(".gap-tab")).toBeNull();
+    }
   });
 
   it("tab_bar_insertion_index", () => {
