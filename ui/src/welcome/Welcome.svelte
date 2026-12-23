@@ -16,6 +16,7 @@
   import Avatar from "../lib/shell/Avatar.svelte";
   import Logo from "../lib/shell/Logo.svelte";
   import WindowButtons from "../lib/shell/WindowButtons.svelte";
+  import { composing } from "../lib/shell/keys";
   import { firstOpenable, matching } from "../lib/shell/recent";
   import { ago } from "../lib/time";
   import { changeUiSetting, uiSettings } from "../lib/settings.svelte";
@@ -80,6 +81,7 @@
   }
 
   function onsearchkey(event: KeyboardEvent) {
+    if (composing(event)) return;
     if (event.key === "Enter") {
       event.preventDefault();
       void open(firstOpenable(shown));
