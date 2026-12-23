@@ -6,6 +6,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isComplete } from "../ui/scripts/build-inputs.mjs";
 
 /** Files that make every Rust test relevant: the workspace, the toolchain, the tool settings and the test corpus. */
 const WHOLE_WORKSPACE = [
@@ -25,14 +26,27 @@ const READ_BY = [
 const PACKAGE_DIRS = /^(crates|grammars)\//;
 /** Files `cargo deny` reads. */
 const DENY = [/(^|\/)Cargo\.toml$/, /^Cargo\.lock$/, /^deny\.toml$/];
-/** Files the tests of `ci/` cover: the scripts, the UI build scripts, the corpus download, the workflows, the recipes,
- *  and the UI sources whose rules they check (tokens, request tickets). */
-const CI = [/^ci\//, /^ui\/scripts\//, /^ui\/src\//, /^corpus\/fetch\.sh$/, /^\.github\//, /^Justfile$/];
+/** Files the tests of `ci/` read: the scripts, the UI build (its scripts, pages and configuration), the corpus download,
+ *  the workflows, the recipes, the settings of Cargo and nextest, the UI sources whose rules they check (tokens, request
+ *  tickets), and the Rust tests, whose ignored ones must run somewhere. */
+const CI = [
+  /^ci\//,
+  /^ui\/scripts\//,
+  /^ui\/src\//,
+  /^ui\/[^/]+\.html$/,
+  /^ui\/vite\.config\.ts$/,
+  /^corpus\/fetch\.sh$/,
+  /^\.github\//,
+  /^Justfile$/,
+  /^\.cargo\/config\.toml$/,
+  /^\.config\/nextest\.toml$/,
+  /^(app|crates\/[^/]+)\/tests\//,
+];
 
 /**
  * The steps for the changed `files` (paths relative to the repository, `/`-separated); `null` for files unknown,
  * which needs every step. `packages` maps the directory of each workspace package (`crates/model`) to its name;
- * `uiBuilt`: whether `ui/dist` exists. A step is a `just` recipe, or `nextest` with a filter of the changed packages
+ * `uiBuilt`: whether `ui/dist` holds a whole build. A step is a `just` recipe, or `nextest` with a filter of the changed packages
  * and every package depending on them (none: all).
  */
 export function stepsFor(files, packages, uiBuilt) {
@@ -200,7 +214,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   } else {
     console.warn("quick: no branch point with origin/master, master or origin/main; running every step");
   }
-  const steps = stepsFor(files, workspacePackages(root()), existsSync(join(root(), "ui", "dist")));
+  const steps = stepsFor(files, workspacePackages(root()), isComplete(join(root(), "ui")));
   for (const step of steps) {
     const [cmd, cmdArgs] = commandOf(step);
     console.log(`quick: ${cmd} ${cmdArgs.join(" ")}`);

@@ -1,7 +1,8 @@
 // Helpers of the component scenes: a component mounted in Chromium under fixed conditions,
 // photographed in the dark and the light theme and compared with the reference image of this system
-// (`ui/e2e/references/<os>/components/`, not versioned). Without a reference the first run creates it;
-// in CI without one the scene only has to render (the references of CI come from an artifact).
+// (`ui/e2e/references/<os>/components/`, not versioned). Without a reference the first local run creates it; in the CI
+// of every push, which loads none, the scene only has to render; where references are required it fails
+// (`e2e/support/mode.ts`).
 
 import "./theme/tokens.css";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
@@ -15,9 +16,7 @@ import { uiSettingsOf } from "../test/helpers";
 
 declare module "vitest/browser" {
   interface BrowserCommands {
-    hasReference: (name: string) => Promise<boolean>;
-    inCI: () => Promise<boolean>;
-    accepting: () => Promise<boolean>;
+    pictureOf: (name: string) => Promise<"write" | "compare" | "fail" | "render">;
     writeReference: (name: string, base64: string) => Promise<void>;
   }
 }
@@ -47,11 +46,10 @@ export const themeOf = (theme: SceneTheme): Theme => (theme === "dark" ? "Dark" 
 
 /** Compares `locator` (or the whole page) with the reference `name`. */
 export async function shoot(what: Locator | typeof page, name: string) {
-  const accepting = await commands.accepting();
-  if (accepting || !(await commands.hasReference(name))) {
-    // The first image is the reference (not in CI: there the references come from an artifact or there are none);
-    // `just ui-accept` replaces it with the current one.
-    if (!accepting && (await commands.inCI())) return;
+  const picture = await commands.pictureOf(name);
+  if (picture === "render") return;
+  if (picture === "fail") throw new Error(`no reference for the scene ${name}; run \`just ui-accept\` after looking at it`);
+  if (picture === "write") {
     const base64 = await (what === page ? page : (what as Locator)).screenshot({ base64: true, save: false });
     await commands.writeReference(name, base64);
     return;

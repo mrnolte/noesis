@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { buildInputs, freshness, inputOf, inputsHash, listedInputs, settle } from "../ui/scripts/build-inputs.mjs";
+import { buildInputs, freshness, inputOf, inputsHash, isComplete, listedInputs, listedOutputs, settle } from "../ui/scripts/build-inputs.mjs";
 
 const ui = fileURLToPath(new URL("../ui/", import.meta.url));
 const vite = await import(pathToFileURL(createRequire(join(ui, "package.json")).resolve("vite")).href);
@@ -144,17 +144,39 @@ test("a_build_is_fresh_until_an_input_changes_and_not_after_a_change_while_it_bu
   assert.equal(freshness(root).fresh, false);
 });
 
-test("a_missing_editor_page_requires_a_rebuild", (t) => {
+test("a_missing_page_or_script_requires_a_rebuild", () => {
   settle(root, freshness(root));
   assert.equal(freshness(root).fresh, true);
-  const page = join(root, "dist", "editor.html");
-  const content = readFileSync(page);
-  try {
-    rmSync(page);
-    const { fresh } = freshness(root);
-    if (fresh) t.todo("only the main page is checked for existence");
-    assert.equal(fresh, false);
-  } finally {
-    writeFileSync(page, content);
+  const outputs = listedOutputs(root) ?? [];
+  assert.ok(outputs.some((file) => file.endsWith(".js")), "the build lists its scripts");
+  for (const page of ["index.html", "tool.html", "editor.html"]) assert.ok(outputs.includes(page), page);
+  for (const file of outputs) {
+    const path = join(root, "dist", file);
+    const content = readFileSync(path);
+    rmSync(path);
+    assert.equal(freshness(root).fresh, false, file);
+    assert.equal(isComplete(root), false, file);
+    writeFileSync(path, content);
+    assert.equal(freshness(root).fresh, true, file);
   }
+});
+
+test("a_build_without_a_list_of_its_files_is_not_complete", () => {
+  const list = join(root, "dist", ".outputs.json");
+  const content = readFileSync(list);
+  try {
+    writeFileSync(list, "[]");
+    assert.equal(isComplete(root), false);
+    rmSync(list);
+    assert.equal(isComplete(root), false);
+    assert.equal(freshness(root).fresh, false);
+  } finally {
+    writeFileSync(list, content);
+  }
+});
+
+test("the_build_of_the_ui_makes_every_page_of_its_folder", async () => {
+  const loaded = await vite.loadConfigFromFile({ command: "build", mode: "production" }, join(ui, "vite.config.ts"), ui, "silent");
+  const pages = Object.values(loaded?.config.build?.rollupOptions?.input ?? {}).sort();
+  assert.deepEqual(pages, readdirSync(ui).filter((name) => name.endsWith(".html")).sort());
 });

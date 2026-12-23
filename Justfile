@@ -73,9 +73,10 @@ ui:
     pnpm -C ui check
     pnpm -C ui test
 
-# Tests of the scripts in `ci/` and `corpus/fetch.sh`, and of the rules the workflows follow.
+# Tests of the scripts in `ci/` and `corpus/fetch.sh`, and of the rules the workflows follow: every `ci/*.test.mjs`,
+# as in ci.yml.
 ci-test:
-    node --test ci/quick.test.mjs ci/workflows.test.mjs ci/corpus.test.mjs ci/repository.test.mjs ci/requests.test.mjs ci/tokens.test.mjs ci/build-inputs.test.mjs ci/checkout.test.mjs ci/window-manager.test.mjs ci/shell-screenshots.test.mjs ci/typing-ab.test.mjs ci/bench-ab.test.mjs ci/nextest.test.mjs
+    node --test "ci/*.test.mjs"
 
 # The WebDriver of the UI flows and scenes: `tauri-driver` in this version, and the driver of
 # the system (`ci/webdriver.sh`: msedgedriver of the installed WebView2 below `target/webdriver/`; Linux checks for
@@ -107,11 +108,12 @@ ui-accept:
 
 # The UI tests on Linux in WSL, on a virtual display of their own: nothing shows on the desktop and nothing done there
 # reaches them. `kind`: components, scenes, flows or all; further arguments go to Vitest. Compares with the Linux
-# references CI accepted last (needs `gh`); the pictures go to `target/ui-scenes/linux/`. Windows only (WSL with Ubuntu;
+# references CI accepted last (needs `gh`, not for flows) and fails for a scene without one; the pictures of this run go
+# to `target/ui-scenes/linux/`. Windows only (WSL with Ubuntu;
 # the first run installs the packages CI installs).
 [windows]
 ui-wsl kind="all" *args:
-    {{bash}} ci/linux-references.sh
+    {{bash}} ci/linux-references.sh {{kind}}
     wsl -u root --cd "{{justfile_directory()}}" -e bash -c 'bash ci/ui-wsl.sh "$PWD" "$0" "$@"' {{kind}} {{args}}
 
 # Build the UI into `ui/dist`, which the app embeds when it compiles.
@@ -164,8 +166,9 @@ bench-ab base="" *args:
 # Crates and ignored tests of the nightly run; release build, GO needs `just fetch-all`.
 nightly_packages := "-p model -p syntax -p commands -p api -p analysis"
 # Measurements that hold their limits; a failure fails the nightly run. Each filter names one whole test
-# (`/(^|::)name$/`), so a later test whose name contains it does not join.
-nightly_tests := "test(/(^|::)large_corpus_loads$/) | test(/(^|::)large_document_edit_with_held_snapshot$/) | test(/(^|::)diff_two_go_versions_within_1s$/) | test(/(^|::)mapping_keeps_ids_of_unchanged_axioms$/) | test(/(^|::)replace_changes_only_affected_block_all$/) | test(/(^|::)fuzz_text_input_long$/) | test(/(^|::)dirty_check_on_large_document$/) | test(/(^|::)rdf_xml_triples_match_reference_parser_large$/) | test(/(^|::)rdf_xml_triples_load_matches_text_load_large$/) | test(/(^|::)data_view_has_10000_rows$/) | test(/(^|::)rdf_xml_command_on_go_within_limit$/) | test(/(^|::)turtle_distant_edits_within_limit$/) | test(/(^|::)entities_on_go_closure_within_limit$/) | test(/(^|::)go_closure_filter_finds_membrane$/) | test(/(^|::)large_local_rules_within_200ms$/) | test(/(^|::)go_base_summary_and_page_within_limits$/) | test(/(^|::)go_closure_loads_within_limits$/) | test(/(^|::)go_closure_first_build$/) | test(/(^|::)go_check_shows_open_tabs_early$/)"
+# (`/(^|::)name$/`), so a later test whose name contains it does not join. `ci/ignored-tests.test.mjs` knows every
+# ignored test that is in no filter, with the reason.
+nightly_tests := "test(/(^|::)large_corpus_loads$/) | test(/(^|::)large_document_edit_with_held_snapshot$/) | test(/(^|::)diff_two_go_versions_within_1s$/) | test(/(^|::)mapping_keeps_ids_of_unchanged_axioms$/) | test(/(^|::)replace_changes_only_affected_block_all$/) | test(/(^|::)fuzz_text_input_long$/) | test(/(^|::)dirty_check_on_large_document$/) | test(/(^|::)rdf_xml_triples_match_reference_parser_large$/) | test(/(^|::)rdf_xml_triples_load_matches_text_load_large$/) | test(/(^|::)data_view_has_10000_rows$/) | test(/(^|::)rdf_xml_command_on_go_within_limit$/) | test(/(^|::)turtle_distant_edits_within_limit$/) | test(/(^|::)entities_on_go_closure_within_limit$/) | test(/(^|::)go_closure_filter_finds_membrane$/) | test(/(^|::)large_local_rules_within_200ms$/) | test(/(^|::)go_base_summary_and_page_within_limits$/) | test(/(^|::)go_closure_loads_within_limits$/) | test(/(^|::)go_closure_first_build$/) | test(/(^|::)go_check_shows_open_tabs_early$/) | test(/(^|::)close_go_closure_while_mapping$/) | test(/(^|::)reload_go_base_after_one_class$/) | test(/(^|::)go_base_columns_within_limit$/) | test(/(^|::)gca_text_order_on_chebi_within_limits$/)"
 # The GO closure through the core until usable with the source texts mapped afterwards, alone: its time is only
 # reported (15 s are missed on a busy machine); the nightly run fails if its memory peak exceeds 2.25 GiB. Nothing
 # else runs here, as the peak is that of the largest test.

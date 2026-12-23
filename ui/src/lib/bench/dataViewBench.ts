@@ -161,6 +161,8 @@ export async function run(ws: Workspace, tabId: string, log: (step: string) => v
   log("Scrolling over the whole list");
   const speed = Math.max(3000, element.scrollHeight / 15);
   const scrollAll = frameStats(await scrollRun(element, speed, 20000));
+  if (scroll.frames === 0 || scrollAll.frames === 0)
+    notes.push(`scrolling: the list did not scroll (${element.clientHeight} of ${element.scrollHeight} px, ${ws.active === tabId ? "in front" : "behind another tab"})`);
 
   log("Updating 50 rows");
   const view = handle.view();

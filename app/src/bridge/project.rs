@@ -58,6 +58,10 @@ pub async fn open_project(
     }
     let prepared = workspaces.prepare(&target, folder.and_then(|f| session.kept.get(&f)));
     let current = prepared.current.clone();
+    let cache = app
+        .try_state::<crate::profile::Dirs>()
+        .and_then(|dirs| dirs.cache.clone())
+        .and_then(|dir| Utf8PathBuf::from_path_buf(dir).ok());
     let mut result = if opening.given_up() {
         Err(ErrorDto::from(ApiError::Cancelled))
     } else {
@@ -71,6 +75,7 @@ pub async fn open_project(
                     system_languages: languages,
                     // Files changed on disk are reloaded.
                     watch: true,
+                    cache,
                     ..OpenOptions::default()
                 },
             )

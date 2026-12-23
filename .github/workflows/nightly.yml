@@ -80,26 +80,43 @@ jobs:
         run: just nightly-tests
       # At most 2.25 GiB (2304 MiB) for the closure; GNU time reports the peak of the largest process (the test through the core,
       # which maps the source texts after opening). Its time (15 s until usable) is only reported, since it depends on
-      # the load of the runner; the memory peak fails the run.
+      # the load of the runner: the test says as its last line whether it kept it (`GO closure measured: …`). Without
+      # that line it did not get to the end, and its peak says nothing; that fails the run, as the memory peak does.
       - name: GO closure and memory peak
         if: ${{ !cancelled() }}
         run: |
           mkdir -p target/nightly
           status=0
           /usr/bin/time -v -o target/nightly/closure.time just nightly-closure | tee target/nightly/closure.log || status=$?
-          kb=$(sed -n 's/.*Maximum resident set size (kbytes): //p' target/nightly/closure.time)
+          outcome=$(sed -nE 's/^GO closure measured: (within|over) 15 s.*/\1/p' target/nightly/closure.log)
+          kb=$(sed -n 's/.*Maximum resident set size (kbytes): //p' target/nightly/closure.time || true)
+          failure=""
+          case "$status:$outcome" in
+            0:within) time="within 15 s" ;;
+            [1-9]*:over) time="**over 15 s**, reported only" ;;
+            *) time="**not measured**"; failure="the GO closure test failed before its measurement ended" ;;
+          esac
+          if ! [[ "$kb" =~ ^[1-9][0-9]*$ ]]; then
+            peak="unknown"
+            failure="${failure:-no memory peak of the GO closure}"
+          else
+            peak="$((kb / 1024)) MB"
+            if [ -z "$failure" ] && [ "$kb" -gt $((2304 * 1024)) ]; then
+              failure="GO closure peak $kb KiB exceeds 2304 MiB"
+            fi
+          fi
           {
             echo "## GO closure through the core, with source texts"
             echo
-            echo "Peak $((kb / 1024)) MB (at most 2304 MB). Test: $([ "$status" = 0 ] && echo within 15 s || echo '**over 15 s or failed**, reported only')."
+            echo "Peak $peak (at most 2304 MB). Time until usable: $time."
             echo
             echo '```'
             grep -E '^(closure|fetched/|GO closure)|usable after' target/nightly/closure.log || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-          [ "$status" = 0 ] || echo "::warning::GO closure not usable within 15 s (reported only)"
-          if [ "$kb" -gt $((2304 * 1024)) ]; then
-            echo "::error::GO closure peak $((kb / 1024)) MB exceeds 2304 MB"
+          [ "$outcome" != over ] || echo "::warning::GO closure not usable within 15 s (reported only)"
+          if [ -n "$failure" ]; then
+            echo "::error::$failure"
             exit 1
           fi
       # Alone, so that the test has all cores its limit assumes.

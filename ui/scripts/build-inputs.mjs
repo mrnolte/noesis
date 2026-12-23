@@ -12,6 +12,9 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 /** The file in the output folder that lists the inputs of the build. */
 const LIST = ".inputs.json";
 
+/** The file in the output folder that lists what the build wrote there: the pages, scripts, styles and assets. */
+const OUTPUTS = ".outputs.json";
+
 /** The file in the output folder with the hash of the inputs of the last build. */
 const STAMP = ".inputs-hash";
 
@@ -59,7 +62,8 @@ function realRoot(root) {
 }
 
 /**
- * The Vite plugin: after the build, the files it read go to `<outDir>/.inputs.json`, sorted.
+ * The Vite plugin: after the build, the files it read go to `<outDir>/.inputs.json`, those it wrote to
+ * `<outDir>/.outputs.json`, both sorted.
  * @returns {import("vite").Plugin}
  */
 export function buildInputs() {
@@ -72,7 +76,7 @@ export function buildInputs() {
       root = config.root;
       out = resolve(config.root, config.build.outDir);
     },
-    writeBundle() {
+    writeBundle(_options, bundle) {
       /** @type {Set<string>} */
       const files = new Set();
       for (const id of this.getModuleIds()) {
@@ -80,6 +84,7 @@ export function buildInputs() {
         if (file !== null) files.add(file);
       }
       writeFileSync(join(out, LIST), `${JSON.stringify([...files].sort(), null, 2)}\n`);
+      writeFileSync(join(out, OUTPUTS), `${JSON.stringify(Object.keys(bundle).sort(), null, 2)}\n`);
     },
   };
 }
@@ -90,7 +95,37 @@ export function buildInputs() {
  * @returns {string[] | null}
  */
 export function listedInputs(root) {
-  const list = join(root, "dist", LIST);
+  return listIn(root, LIST);
+}
+
+/**
+ * The files the last build in `root/dist` wrote there, relative to `dist`; `null` without a list.
+ * @param {string} root
+ * @returns {string[] | null}
+ */
+export function listedOutputs(root) {
+  return listIn(root, OUTPUTS);
+}
+
+/**
+ * Whether everything the last build wrote is still in `root/dist`: every page (a window whose page is missing shows
+ * nothing) and what the pages load.
+ * @param {string} root
+ * @returns {boolean}
+ */
+export function isComplete(root) {
+  const outputs = listedOutputs(root);
+  return outputs !== null && outputs.length > 0 && outputs.every((file) => existsSync(join(root, "dist", file)));
+}
+
+/**
+ * The list of paths in the file `name` of `root/dist`; `null` without one.
+ * @param {string} root
+ * @param {string} name
+ * @returns {string[] | null}
+ */
+function listIn(root, name) {
+  const list = join(root, "dist", name);
   if (!existsSync(list)) return null;
   try {
     const files = JSON.parse(readFileSync(list, "utf8"));
@@ -128,7 +163,7 @@ export function freshness(root) {
   const stamp = join(root, "dist", STAMP);
   const built = existsSync(stamp) ? readFileSync(stamp, "utf8").trim() : "";
   const before = inputsHash(root, listed ?? []);
-  const fresh = listed !== null && built === before && existsSync(join(root, "dist", "index.html"));
+  const fresh = listed !== null && built === before && isComplete(root);
   return { fresh, before, listed: listed ?? [] };
 }
 

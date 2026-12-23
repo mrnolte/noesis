@@ -1,22 +1,16 @@
 // `corpus/fetch.sh`, run on a copy with a manifest of its own: no download, only the checksum check of a committed
 // file.
 import assert from "node:assert/strict";
-import { spawnSync, execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { bash } from "./support/shell.mjs";
 
 const root = join(fileURLToPath(import.meta.url), "..", "..");
-
-/** Git Bash on Windows (the `bash` on PATH there is usually WSL), plain bash elsewhere. */
-function bash() {
-  if (process.platform !== "win32") return "bash";
-  const exec = execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim();
-  return join(exec, "..", "..", "..", "bin", "bash.exe");
-}
 
 /** Runs `fetch.sh --verify` in a folder with `manifest` and one committed file `a.txt`. */
 function verify(manifest) {

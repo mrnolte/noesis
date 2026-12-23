@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
+import { mode as referenceMode, treatment } from "./e2e/support/mode.ts";
 import { buildInputs } from "./scripts/build-inputs.mjs";
 
 /** The folder of the reference images per system: `windows`, `linux`, `macos`. */
@@ -56,11 +57,15 @@ export default defineConfig(({ mode }) => ({
               },
             },
             commands: {
-              // Whether the scene `name` has a reference image, and whether this is CI (`scene.ts`).
-              hasReference: ({ project }, name: string) => existsSync(resolve(references(project.config.root), `${name}.png`)),
-              inCI: () => Boolean(process.env.CI),
-              // `UI_ACCEPT=1`: the current images replace the references.
-              accepting: () => Boolean(process.env.UI_ACCEPT),
+              // What becomes of the picture of the scene `name` (`scene.ts`). The images an earlier comparison of it left
+              // go: Vitest writes some only for a difference and removes none.
+              pictureOf: ({ project }, name: string) => {
+                for (const part of ["reference", "actual", "diff"]) {
+                  rmSync(resolve(diffs(project.config.root), `${name}-${part}.png`), { force: true });
+                }
+                const hasReference = existsSync(resolve(references(project.config.root), `${name}.png`));
+                return treatment(referenceMode(process.env), hasReference, "components");
+              },
               // The first image of a scene becomes its reference (the user looks at it).
               writeReference: ({ project }, name: string, base64: string) => {
                 const dir = references(project.config.root);

@@ -367,3 +367,43 @@ fn a_cache_nobody_may_write_is_read() {
     set(0o755);
     assert_eq!(found, [Some(entry.clone()), Some(entry)]);
 }
+
+#[test]
+fn a_filled_cache_has_the_entries_a_load_leaves() {
+    let folder = tempfile::tempdir().unwrap();
+    let dir = camino::Utf8PathBuf::from_path_buf(folder.path().join("cache")).unwrap();
+    let file = folder.path().join("a.ttl");
+    std::fs::write(&file, "<http://e/a> a <http://e/B> .\n").unwrap();
+    let fill = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_fill-web-cache"))
+            .arg(&dir)
+            .args(args)
+            .status()
+            .unwrap()
+    };
+    let path = file.to_str().unwrap();
+    assert!(
+        fill(&[
+            "http://e/a",
+            "text/turtle",
+            path,
+            "http://e/b",
+            "text/turtle",
+            path
+        ])
+        .success()
+    );
+    let cache = resolver::Cache::new(dir.clone());
+    for iri in ["http://e/a", "http://e/b"] {
+        let entry = cache.lookup(iri).unwrap();
+        assert_eq!(entry.iri, iri);
+        assert_eq!(entry.content.extension(), Some("ttl"));
+        assert_eq!(
+            std::fs::read(&entry.content).unwrap(),
+            std::fs::read(&file).unwrap()
+        );
+    }
+    // A missing file or half an entry is an error, not an entry less.
+    assert!(!fill(&["http://e/c", "text/turtle", "missing.ttl"]).success());
+    assert!(!fill(&["http://e/c", path]).success());
+}

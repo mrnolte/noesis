@@ -58,12 +58,18 @@ fn go_closure_usable_within_limit() {
             .unwrap_or_else(|e| panic!("{e}")),
         "every source text is there"
     );
-    assert!(usable <= USABLE, "usable after {usable:?}, limit 15 s");
+    // The last line: the nightly run takes the memory peak only with it, and excuses a failure only by its „over“.
+    let within = usable <= USABLE;
+    println!(
+        "GO closure measured: {} 15 s",
+        if within { "within" } else { "over" }
+    );
+    assert!(within, "usable after {usable:?}, limit 15 s");
 }
 
-/// Measures closing the GO closure while its source texts are mapped:
-/// returns at once; how long the old mappings run on, and opening another project right after. The memory peak of
-/// this process is measured from outside (limit 2.25 GiB).
+/// Closing the GO closure while its source texts are mapped does not wait for them (limit 2 s: it frees the closure
+/// before it returns, about 0.5 s on a shared runner; the mappings take more than twice the limit), and they end;
+/// prints how long they run on, and opening another project right after.
 #[test]
 #[ignore = "needs the GO closure (`just fetch-all`) and a release build"]
 fn close_go_closure_while_mapping() {
@@ -112,9 +118,10 @@ fn close_go_closure_while_mapping() {
          old tasks ended after {ended:?}"
     );
     assert!(
-        closed < Duration::from_millis(500),
-        "closing returns at once"
+        closed < Duration::from_secs(2),
+        "closing took {closed:?}, limit 2 s"
     );
+    assert!(ended.is_some(), "the old tasks still run after 120 s");
 }
 
 /// Measures reload after adding one class to go-base on disk: how long the reload takes
