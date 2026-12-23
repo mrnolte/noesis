@@ -139,7 +139,7 @@ describe("dialogs and their requests", () => {
     expect(document.querySelector(".dlg")?.getAttribute("aria-label")).toBe("Delete 2.ttl");
   });
 
-  it("a_delete_that_finishes_after_cancel_forgets_the_files_it_deleted", async () => {
+  it("a_delete_goes_on_after_cancel_with_the_files_it_was_asked_for", async () => {
     const deleted = deferred<string>();
     const asked: string[][] = [];
     mockIPC((cmd, args) => {
@@ -152,7 +152,7 @@ describe("dialogs and their requests", () => {
     });
     const w = workspace();
     w.report = vi.fn();
-    w.forgetFiles = vi.fn();
+    w.loadUndo = vi.fn();
     const request = w.dialog.replace({ type: "deleteFiles", value: ["1.ttl"] });
     const shown = mountTest(DeleteFiles, {
       target: document.body,
@@ -173,8 +173,8 @@ describe("dialogs and their requests", () => {
     w.dialog.close(request);
     await unmountTest(shown);
     deleted.resolve("Delete 1.ttl");
-    await until(() => vi.mocked(w.forgetFiles).mock.calls.length === 1);
-    expect(vi.mocked(w.forgetFiles).mock.calls[0][0]).toEqual(["1.ttl"]);
+    await until(() => vi.mocked(w.loadUndo).mock.calls.length === 1);
+    expect(asked).toEqual([["1.ttl"]]);
     expect(w.report).not.toHaveBeenCalled();
   });
 
@@ -187,7 +187,7 @@ describe("dialogs and their requests", () => {
     });
     const w = workspace();
     w.report = vi.fn();
-    w.forgetFiles = vi.fn();
+    w.loadUndo = vi.fn();
     mountTest(DeleteFiles, { target: document.body, props: { ws: w, paths: ["1.ttl"], onclose: () => {} } });
     flushSync();
     await until(() => !primary().disabled);
@@ -196,7 +196,7 @@ describe("dialogs and their requests", () => {
     w.session = new ProjectSession(w);
     deleted.reject(new Error("failed"));
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(w.forgetFiles).not.toHaveBeenCalled();
+    expect(w.loadUndo).not.toHaveBeenCalled();
     expect(w.report).not.toHaveBeenCalled();
   });
 

@@ -50,7 +50,8 @@ enum Command {
         /// The target format: ttl, nt (N-Triples), omn, ofn, owx, owl (RDF/XML) or obo.
         #[arg(long, value_parser = parse_format)]
         to: Option<Format>,
-        /// The file to write; default: the file itself, with `--to` the file with the target's extension.
+        /// The file to write, replaced if it exists; default: the file itself, with `--to` the file with the
+        /// target's extension, which is not replaced if it exists with another content.
         #[arg(short, long)]
         output: Option<Utf8PathBuf>,
         /// Only tell whether the file would change.
@@ -185,6 +186,7 @@ fn run(command: Command, user: &api::UserSettings) -> Result<ExitCode, String> {
                 ApiError::MissingDeclarations { .. } => {
                     format!("{e}; add them with --add-declarations")
                 }
+                ApiError::OutputExists(_) => format!("{e}; name it with -o to replace it"),
                 e => e.to_string(),
             })?;
             let root = project.root();

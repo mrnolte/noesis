@@ -1,6 +1,7 @@
 <!--
   Tab label and activation/close/unpin buttons inside FramedTab. File targets show their path in the tooltip and
-  an absolute file's folder beside the title; preview/read-only labels are italic. Only the active tab is tabbable.
+  an absolute file's folder beside the title; preview/read-only labels are italic, that of a deleted file is struck
+  through. Only the active tab is tabbable.
 -->
 <script lang="ts">
   import { actionTip } from "../actions/menus";
@@ -21,7 +22,7 @@
     onunpin,
   }: {
     /** What the button shows of the tab; also a tab restored from the kept state before its project is open. */
-    tab: Pick<Tab, "target" | "kind" | "title" | "readOnly" | "preview" | "dirty">;
+    tab: Pick<Tab, "target" | "kind" | "title" | "readOnly" | "preview" | "dirty" | "gone">;
     /** The active tab of its group: pressed, seamless. */
     active: boolean;
     /** The first tab of the bar: active, it ends flush with the editor's left edge, without a curve there. */
@@ -44,7 +45,7 @@
     role="tab"
     aria-selected={active}
     tabindex={active ? 0 : -1}
-    title={`${tab.preview ? "Preview: " : ""}${tab.target.type === "entity" ? tab.target.iri : (file ?? tab.title)}`}
+    title={`${tab.preview ? "Preview: " : ""}${tab.target.type === "entity" ? tab.target.iri : (file ?? tab.title)}${tab.gone ? " (Deleted on Disk)" : ""}`}
     onclick={onactivate}
   >
     {#if file !== null}
@@ -52,10 +53,13 @@
     {:else}
       <span class="kb kb-{tab.kind}" aria-hidden="true">{badgeLetter(tab.kind)}</span>
     {/if}
-    <span class="tl" class:mono={tab.kind !== "Ontology"}>{tab.title}</span>
+    <span class="tl" class:mono={tab.kind !== "Ontology"} class:gone={tab.gone}>{tab.title}</span>
     {#if outside !== null}<span class="tpath">{outside}</span>{/if}
     {#if tab.readOnly}<span class="lk" title="Read-Only" aria-label="Read-Only">{@html icons.lock}</span>{/if}
-    {#if tab.dirty}<span class="dirty" title="Unsaved Changes" aria-label="Unsaved Changes"></span>{/if}
+    {#if tab.dirty}
+      {@const unsaved = tab.gone ? "Deleted on Disk, Not Saved" : "Unsaved Changes"}
+      <span class="dirty" title={unsaved} aria-label={unsaved}></span>
+    {/if}
   </button>
   {#if pinned}
     <button type="button" class="tx tx-pin" tabindex="-1" title="Unpin Tab" aria-label="Unpin {tab.title}" onclick={onunpin}>{@html icons.pin}</button>
@@ -89,6 +93,9 @@
   .tl.mono {
     font-family: var(--font-mono);
     font-size: var(--size-mono);
+  }
+  .tl.gone {
+    text-decoration: line-through;
   }
   .fi {
     display: inline-flex;

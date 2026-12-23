@@ -52,8 +52,17 @@ impl Core {
         self.reload_with(&paths, reread, None, options)
     }
 
-    /// Tells the file tree which folders changed.
+    /// Tells the windows which folders changed.
     pub(super) fn files_changed(&self, listed: &BTreeSet<Utf8PathBuf>) {
+        self.tell_files_changed(listed, &[]);
+    }
+
+    /// [`files_changed`](Core::files_changed) for a step of Noesis, with the files it took away.
+    pub(super) fn step_changed_files(&self, done: &crate::fileops::Applied) {
+        self.tell_files_changed(&done.paths.iter().cloned().collect(), &done.taken);
+    }
+
+    fn tell_files_changed(&self, listed: &BTreeSet<Utf8PathBuf>, taken: &[Utf8PathBuf]) {
         if listed.is_empty() {
             return;
         }
@@ -61,10 +70,14 @@ impl Core {
             return;
         };
         let folders = files::changed_folders(&state.root, listed);
+        let removed = taken
+            .iter()
+            .map(|path| files::relative(&state.root, path))
+            .collect();
         if !folders.is_empty() {
             self.inner
                 .events
-                .send(&Event::FilesChanged(FilesChanged { folders }));
+                .send(&Event::FilesChanged(FilesChanged { folders, removed }));
         }
     }
 
@@ -590,7 +603,7 @@ impl Core {
             label: "Settings Follow Moved Files".to_owned(),
             changes,
         };
-        let paths = step.apply(false, None, true)?;
+        let paths = step.apply(false, None, true)?.paths;
         Ok((step, paths))
     }
 
@@ -635,7 +648,8 @@ impl Core {
             .step
             .as_mut()
             .ok_or_else(gone)?
-            .apply(true, None, true)?;
+            .apply(true, None, true)?
+            .paths;
         *followed = None;
         drop(followed);
         self.settings_written(&state, &paths);

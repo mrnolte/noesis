@@ -1,6 +1,6 @@
 <!--
   Shows per-file consequences and undo storage from the core preview.
-  Apply removes deleted file tabs/history and refreshes the undo state.
+  Apply refreshes the undo state; the tabs of the files follow the event of the deletion, in every window.
 -->
 <script lang="ts">
   import { onMount } from "svelte";
@@ -59,14 +59,8 @@
         return;
       }
       if (!session.alive) return;
-      try {
-        await ws.forgetFiles(files);
-      } finally {
-        if (session.alive) {
-          onclose();
-          await ws.loadUndo();
-        }
-      }
+      onclose();
+      await ws.loadUndo();
     }, (err) => {
       if (session.alive) ws.report(err);
     });

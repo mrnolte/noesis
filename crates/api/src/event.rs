@@ -127,6 +127,9 @@ pub struct ProjectRenamed {
 pub struct FilesChanged {
     /// The folders, relative to the project folder with `/` (the project folder itself is `""`), sorted.
     pub folders: Vec<String>,
+    /// The files a step of Noesis took away (a deletion, or undoing what made them), also those in folders, relative
+    /// to the project folder with `/`: undoing the step brings them back, unlike what another program deleted.
+    pub removed: Vec<String>,
 }
 
 /// Documents with unsaved changes whose files changed on disk: the UI asks what to keep. Each comes with what its

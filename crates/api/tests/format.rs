@@ -108,7 +108,17 @@ fn n_triples_is_a_project_file_and_converts_both_ways() {
         .document(info.id)
         .unwrap_or_else(|| panic!("no document"));
     assert_eq!(document.format(), Format::NTriples);
-    let back = formatted(&project, &path, Some(Format::Turtle));
+    // The Turtle file is there already: it is named.
+    let request = FormatRequest {
+        to: Some(Format::Turtle),
+        output: Some(file.clone()),
+        ..FormatRequest::default()
+    };
+    let outcome = project
+        .format(&path, &request)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(outcome, FormatOutcome::Written(file.clone()));
+    let back = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{e}"));
     // Turtle abbreviates where N-Triples cannot: `a` and statements of several triples.
     assert!(back.contains(" a ") && back.contains(" ;"), "{back}");
     // Formatting it in place keeps N-Triples.

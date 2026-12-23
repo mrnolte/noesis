@@ -147,6 +147,10 @@ pub enum ApiError {
     /// holds.
     #[error("{0} changed on disk")]
     Conflict(Utf8PathBuf),
+    /// The file whose name was derived for the output is there already and holds something else; only one the user
+    /// names is replaced.
+    #[error("{0} exists already")]
+    OutputExists(Utf8PathBuf),
     /// What a change means is no longer what its preview said; nothing changed, the user looks again.
     #[error("Changed since the preview; look again")]
     PreviewChanged,

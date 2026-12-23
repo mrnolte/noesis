@@ -966,7 +966,9 @@ impl From<&ApiError> for ErrorDto {
             ApiError::NotUtf8(_) => ErrorCode::NotUtf8,
             ApiError::Binary(_) => ErrorCode::Binary,
             ApiError::TooLarge { .. } => ErrorCode::TooLarge,
-            ApiError::Conflict(_) | ApiError::ChangedOnDisk { .. } => ErrorCode::Conflict,
+            ApiError::Conflict(_) | ApiError::ChangedOnDisk { .. } | ApiError::OutputExists(_) => {
+                ErrorCode::Conflict
+            }
             ApiError::PreviewChanged => ErrorCode::PreviewChanged,
             ApiError::RollbackFailed { .. } => ErrorCode::RollbackFailed,
             ApiError::Invalid(_) => ErrorCode::Invalid,
@@ -1005,6 +1007,7 @@ impl From<&ApiError> for ErrorDto {
                 | ApiError::Binary(path)
                 | ApiError::TooLarge { path, .. }
                 | ApiError::Conflict(path)
+                | ApiError::OutputExists(path)
                 | ApiError::ChangedOnDisk { path, .. } => Some(path.as_str().into()),
                 ApiError::RollbackFailed { left, .. } => {
                     left.first().map(|path| path.as_str().into())
