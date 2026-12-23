@@ -76,11 +76,7 @@
       <button
         type="button"
         class="btn"
-        onclick={() => {
-          // Before the dialog goes: `docs` follows it.
-          void (dialog.merging ? saving.merge(docs) : saving.save(docs));
-          saving.dismiss();
-        }}>Retry</button
+        onclick={() => void (dialog.merging ? saving.merge(docs) : saving.saveAgain(docs))}>Retry</button
       >
       <button type="button" class="btn pri" onclick={() => saving.dismiss()}>OK</button>
     {/snippet}

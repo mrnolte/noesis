@@ -599,6 +599,24 @@ describe("saving", () => {
     expect(w.externallyChanged).toEqual([]);
   });
 
+  it.each([{ merging: true }, { merging: false }])("retrying_leaves_the_question_waiting_behind (merging: $merging)", async ({ merging }) => {
+    const calls: string[] = [];
+    mockIPC((cmd) => {
+      calls.push(cmd);
+      if (cmd === "merge_external") return { revision: 7, merged: [{ doc: 1, conflicts: 0 }], failed: [] };
+      return cmd === "save" ? report([], [1]) : null;
+    });
+    const w = opened();
+    w.saving.show({ type: "failed", errors: [failure(1, "Io")], merging });
+    w.saving.externally({ changed: [{ doc: 2, disk: { hash: "h2" } }], resolved: [] });
+    flushSync();
+    expect(title()).toBe(merging ? "a.ttl Not Merged" : "a.ttl Not Saved");
+    button("Retry").click();
+    await until(() => calls.includes(merging ? "merge_external" : "save"));
+    await tick();
+    expect(title()).toBe("o.ofn Changed on Disk");
+  });
+
   it("a_document_merge_could_not_take_stays_to_be_decided", async () => {
     mockIPC((cmd) =>
       cmd === "merge_external"

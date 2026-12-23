@@ -67,8 +67,8 @@ pub use diff::{ChangedComponent, DiffReport, DiffVerdict, UnreadRegion, diff};
 pub use error::{ApiError, Refused};
 pub use event::{
     AxiomChanges, DiagnosticsChanged, EntityIndexReady, EntriesFollowed, Event, ExternallyChanged,
-    FilesChanged, LanguageChanged, ModelChanged, MovedFile, PrefixRef, ProjectRenamed,
-    ProvisionalColors, SettingsChanged,
+    FilesChanged, LanguageChanged, ModelChanged, MovedFile, NamesChanged, PrefixRef,
+    ProjectRenamed, ProvisionalColors, SettingsChanged,
 };
 pub use format::{FormatOutcome, FormatRequest};
 #[cfg(any(test, feature = "test-hooks"))]

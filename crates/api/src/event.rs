@@ -35,6 +35,8 @@ pub enum Event {
     /// The entity index was built: views opened before it name their entities without
     /// telling shared names apart and fetch names and titles again.
     EntityIndexReady(EntityIndexReady),
+    /// The settings name entities in another way: trees and views show their names again.
+    NamesChanged(NamesChanged),
     /// The diagnostics changed: views fetch the diagnostics of their documents again.
     DiagnosticsChanged(DiagnosticsChanged),
     /// The expressivity and profiles of an ontology were computed: its view asks for them again.
@@ -112,6 +114,13 @@ pub struct DiagnosticsChanged {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct EntityIndexReady {
     /// The revision it was built for.
+    pub revision: RevisionDto,
+}
+
+/// The rules for the names of entities are others.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct NamesChanged {
+    /// The latest revision; the change of the rules made none.
     pub revision: RevisionDto,
 }
 

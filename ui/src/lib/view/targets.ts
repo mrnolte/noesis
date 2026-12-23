@@ -35,6 +35,8 @@ export interface MenuHost {
   act(key: string, what: string): void;
   deleteSelected(): void;
   selectedRows(): Row[];
+  /** The texts of the selected rows, once all are there. */
+  selectedText(): Promise<string>;
   moveRow(key: string, step: -1 | 1): void;
   addTo(id: string): void;
   toggleFold(id: string): void;
@@ -226,6 +228,14 @@ export function runMenu(action: MenuAction, h: MenuHost) {
     case "copy":
       void ws.copyText(action.text);
       break;
+    case "copySelected": {
+      const { session } = ws;
+      void h.selectedText().then(
+        (text) => session.alive && ws.copyText(text),
+        (err) => session.alive && ws.report(err),
+      );
+      break;
+    }
     case "copyIri": {
       const ref = action.target;
       if (ref.type === "entity") void ws.copyText(ref.iri);

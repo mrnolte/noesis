@@ -187,7 +187,6 @@ fn wait_for<T>(events: &Receiver<Event>, mut pick: impl FnMut(Event) -> Option<T
     }
 }
 
-/// Waits until the writer recorded that `doc` was saved.
 /// Waits until `file` of `folder` no longer reads `old`: written, though the writer may not know yet.
 fn wait_written(folder: &Folder, file: &str, old: &str) {
     let end = Instant::now() + GUARD;
@@ -197,6 +196,7 @@ fn wait_written(folder: &Folder, file: &str, old: &str) {
     }
 }
 
+/// Waits until the writer recorded that `doc` was saved.
 fn wait_saved(events: &Receiver<Event>, doc: DocId) -> ModelChanged {
     wait_for(events, |event| match event {
         Event::ModelChanged(changed) if changed.saved.contains(&doc.into()) => Some(changed),
@@ -1122,7 +1122,11 @@ fn a_second_save_of_a_file_waits_until_the_first_is_recorded() {
     change_to(&core, a, "other");
     let second = saver(&core);
     thread::sleep(Duration::from_millis(200));
-    assert!(!second.is_finished(), "the second save went ahead");
+    // Held as well, it would not be finished either: what tells is that it wrote nothing.
+    assert!(!second.is_finished(), "the second save ended");
+    let written = folder.read("a.ttl");
+    assert!(written.contains("@prefix ex:"), "{written}");
+    assert!(!written.contains("other"), "the second save went ahead");
     drop(hold);
     for saving in [first, second] {
         let report = saving

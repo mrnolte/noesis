@@ -5,6 +5,7 @@ import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync, mount, tick } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MovePreview, NewEntityDto, NewEntityPreview } from "../api/bindings";
+import DeleteEntities from "./DeleteEntities.svelte";
 import MoveAxioms from "./MoveAxioms.svelte";
 import NewEntity from "./NewEntity.svelte";
 import { Workspace, type NewEntityContext } from "./workspace.svelte";
@@ -376,6 +377,64 @@ describe("Move Axioms", () => {
     [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Move")?.click();
     await until10(() => applied.length === 1);
     expect(applied[0]).toMatchObject({ to: 1, expected: 6 });
+  });
+
+  /** The writer's refusal: the model changed since the preview. */
+  const conflict = () => {
+    throw { code: "Rejected", message: "changed since", diagnostics: [], rejection: { type: "Conflict", expected: 4, current: 5, cause: { type: "HistoryExpired" } } };
+  };
+
+  it("moving_axioms_changed_since_the_preview_shows_what_it_means_now", async () => {
+    let revision = 4;
+    const expected: number[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "preview_move") {
+        return { revision, moved: [{ doc: 3, key: 7 }], removed: [], unchanged: [], axioms: [], imports: [], checks: [{ code: "ImportCycle", blocker: false, message: `at ${revision}` }] } satisfies MovePreview;
+      }
+      if (cmd !== "move_axioms") return null;
+      expected.push((args as { expected: number }).expected);
+      if (expected.length > 1) return { revision: 6, label: "Move Axiom to mfg", effect: true, created: [] };
+      revision = 5;
+      return conflict();
+    });
+    const w = workspace();
+    let closed = false;
+    component = mountTest(MoveAxioms, { target: document.body, props: { ws: w, ids: [{ doc: 3, key: 7 }], to: 1, onclose: () => (closed = true) } });
+    const move = () => [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Move");
+    const says = (text: string) => [...document.querySelectorAll(".chk")].some((e) => e.textContent?.includes(text));
+    await until10(() => says("at 4"));
+    move()?.click();
+    await until10(() => says("at 5"));
+    expect(says("Changed since the preview")).toBe(true);
+    expect(w.error).toBe("");
+    expect(closed).toBe(false);
+    move()?.click();
+    await until10(() => closed);
+    expect(expected).toEqual([4, 5]);
+  });
+
+  it("deleting_entities_changed_since_the_preview_shows_what_it_means_now", async () => {
+    let revision = 4;
+    const expected: number[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "preview_delete_entities") return { revision, removed: [{ doc: 1, key: 7 }], per_document: [[1, "mfg", revision]], checks: [] };
+      if (cmd !== "delete_entities") return null;
+      expected.push((args as { expected: number }).expected);
+      if (expected.length > 1) return { revision: 6, label: "Delete Class A", effect: true, created: [] };
+      revision = 5;
+      return conflict();
+    });
+    const w = workspace();
+    let closed = false;
+    component = mountTest(DeleteEntities, { target: document.body, props: { ws: w, iris: ["http://e/A"], names: ["A"], onclose: () => (closed = true) } });
+    const remove = () => [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Delete");
+    await until10(() => document.body.textContent?.includes("4 Axioms") ?? false);
+    remove()?.click();
+    await until10(() => document.body.textContent?.includes("5 Axioms") ?? false);
+    expect(document.body.textContent).toContain("Changed since the preview");
+    remove()?.click();
+    await until10(() => closed);
+    expect(expected).toEqual([4, 5]);
   });
 
   it("move_dialog_targets_imports_and_summary", async () => {

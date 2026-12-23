@@ -62,7 +62,8 @@ fn corpus_reads_tolerantly() {
     }
 }
 
-/// Insertions that change the structure: separators, brackets, quotes, keywords, names, non-ASCII.
+/// Insertions that change the structure: separators, brackets, quotes, keywords, names, non-ASCII. The seeds of the
+/// tests below pick from it by place: its entries and their number stay.
 const INSERTS: &[&str] = &[
     " ",
     "\n",
@@ -222,12 +223,42 @@ fn store_of(writer: &Writer, doc: DocId) -> ComponentStore {
     }
 }
 
-/// One fuzz case: a file and a sequence of random inputs, checked after each, then undone and redone.
-fn run_case(seed: u64, files: &[(String, Format, String)], steps: usize) {
+/// The random numbers of `seed`.
+fn random(seed: u64) -> TestRng {
     let mut bytes = [0u8; 32];
     bytes[..8].copy_from_slice(&seed.to_le_bytes());
-    let mut rng = TestRng::from_seed(RngAlgorithm::ChaCha, &bytes);
-    let (path, format, original) = &files[rng.random_range(0..files.len())];
+    TestRng::from_seed(RngAlgorithm::ChaCha, &bytes)
+}
+
+/// One fuzz case: a file and a sequence of random inputs.
+fn run_case(seed: u64, files: &[(String, Format, String)], steps: usize) {
+    let mut rng = random(seed);
+    let file = &files[rng.random_range(0..files.len())];
+    run_inputs(seed, rng, file, steps);
+}
+
+/// The case of `seed` on the corpus file `path`, which it picked when it was found: played on that file whatever
+/// others the corpus has now. The inputs follow from the text of the file and from the insertions, in their order.
+fn replay(seed: u64, path: &str) {
+    assert_eq!(INSERTS.len(), 32, "the seeds pick other insertions now");
+    let files = files();
+    let Some(file) = files.iter().find(|(file, ..)| file == path) else {
+        panic!("{path} is not in the corpus here");
+    };
+    let mut rng = random(seed);
+    // The file `run_case` picks comes first of the random numbers.
+    let picked = rng.random_range(0..files.len());
+    eprintln!("REPLAY {seed} {}", files[picked].0);
+    run_inputs(seed, rng, file, STEPS);
+}
+
+/// A sequence of random inputs on a file, checked after each, then undone and redone.
+fn run_inputs(
+    seed: u64,
+    mut rng: TestRng,
+    (path, format, original): &(String, Format, String),
+    steps: usize,
+) {
     // Every other seed cuts Turtle into small segments, so that the inputs fall on and across segment
     // boundaries; the fresh mapping the checks compare with is cut the same way. Every other of those keeps no
     // segment tree but the one in use, so that the trees are parsed again whenever they are needed.
@@ -424,38 +455,38 @@ fn fuzz_text_input_long() {
     );
 }
 
-/// A case the nightly fuzz run found (seed 1000878, `pizza.ttl`): after the inputs `pizza:hasTopping` is declared as
+/// After the inputs `pizza:hasTopping` is declared as
 /// an object property and, later in the text, as a class. Horned-OWL 4.0.0 then read `owl:onProperty pizza:hasTopping`
 /// only if another type triple of the property came along, which the planner's compact text lacked, so the model lost
-/// the restrictions of the pizzas the text still states. Fixed in our Horned-OWL variant.
+/// the restrictions of the pizzas the text still states.
 #[test]
 fn fuzz_case_punned_property_and_class() {
-    run_case(1_000_878, &files(), STEPS);
+    replay(1_000_878, "pizza/pizza.ttl");
 }
 
-/// A case the nightly fuzz run found (seed 1003969, `blank-node-lists.ttl`): a statement typed into the line of the
+/// A statement typed into the line of the
 /// one before it starts at another column when an edit shortens that line, so its kept indent facts (the column of
 /// its second property) were stale; only the blank line and the banner were taken anew.
 #[test]
 fn fuzz_case_indent_after_shortened_lead() {
-    run_case(1_003_969, &files(), STEPS);
+    replay(1_003_969, "edge-cases/ttl/blank-node-lists.ttl");
 }
 
 /// One input copies a statement with blank nodes without label (`:Colour` in `blank-node-lists.ttl`) word for word:
 /// original and copy each state their axioms, with blank nodes of their own.
 #[test]
 fn fuzz_case_copied_statement() {
-    run_case(1_000_112, &files(), STEPS);
+    replay(1_000_112, "edge-cases/ttl/blank-node-lists.ttl");
 }
 
 #[test]
 fn fuzz_case_split_language_tag() {
-    run_case(1_000_603, &files(), STEPS);
+    replay(1_000_603, "?");
 }
 
 #[test]
 fn fuzz_case_split_property_chain_name() {
-    run_case(1_004_508, &files(), STEPS);
+    replay(1_004_508, "?");
 }
 
 #[test]
@@ -741,7 +772,7 @@ Fourth line.\"\"\"@en ;
 #[test]
 fn fuzz_case_axiom_reified_twice() {
     for _ in 0..4 {
-        run_case(1_005_191, &files(), STEPS);
+        replay(1_005_191, "acme-mfg/ontologies/mfg.ttl");
     }
 }
 
@@ -816,14 +847,14 @@ _:g a owl:Class ;
     }
 }
 
-/// A case the nightly fuzz run found (seed 1005978, `edge-cases/ttl/broken-unterminated-string.ttl`): with the header
+/// With the header
 /// broken (its ontology id stale), `:Intact rdf:type owl:Class` was typed over to `rdf:type owl:Ontology`. The planner
 /// matched the new ontology id to the declaration by its place and replaced it, so the stale id stayed beside it and
 /// the writer refused the input (`SeveralOntologyIds`). A component turned into an ontology id is a new id now, which
 /// replaces the stale one (`one_ontology_id`).
 #[test]
 fn fuzz_case_declaration_typed_into_ontology_id() {
-    run_case(1_005_978, &files(), STEPS);
+    replay(1_005_978, "edge-cases/ttl/broken-unterminated-string.ttl");
 }
 
 /// The same, reduced: the header broken, then a class declaration typed over to an ontology declaration.
@@ -846,14 +877,14 @@ fn fuzz_case_declaration_typed_into_ontology_id_reduced() {
     assert_eq!(ids, 1, "one ontology id");
 }
 
-/// A case the fuzz run found (seed 1006019, `acme-mfg/ontologies/mfg.ttl`): `rdfs:range` typed over to
+/// `rdfs:range` typed over to
 /// `owl:imports` gave `:serialNumber owl:imports xsd:string`. Horned-OWL read every `owl:imports` as an import of the
 /// document, whatever its subject, the block read again did not: the model and a fresh reading differed. Our
 /// Horned-OWL variant reads imports only of the ontology (OWL 2 Mapping to RDF Graphs, table 4; case 19 of
 /// `horned-owl-repros`).
 #[test]
 fn fuzz_case_imports_of_a_property() {
-    run_case(1_006_019, &files(), STEPS);
+    replay(1_006_019, "acme-mfg/ontologies/mfg.ttl");
 }
 
 /// The same, reduced: `owl:imports` typed onto a property is no import.
@@ -880,39 +911,39 @@ fn fuzz_case_imports_of_a_property_reduced() {
     assert_eq!(imports, 0, "no import");
 }
 
-/// A case the fuzz run found (seed 1006369, `edge-cases/ttl/literals.ttl`): with `:sample`'s statement broken, its
+/// With `:sample`'s statement broken, its
 /// data property assertions were stale; then `:ratio`'s declaration went, and an input healed the statement. Its
 /// triples no longer meant data property assertions, but the stale components whose triples the text held exactly
 /// (`"NaN"^^xsd:double`) came back to life. Now the planner reads such candidates like any other component.
 #[test]
 fn fuzz_case_healed_statement_without_declaration() {
-    run_case(1_006_369, &files(), STEPS);
+    replay(1_006_369, "edge-cases/ttl/literals.ttl");
 }
 
-/// A case the fuzz run found (seed 1006394, `edge-cases/ttl/blank-node-lists.ttl`): a second definition of `_:b1`
+/// A second definition of `_:b1`
 /// was typed, then an input broke the first one. With only the second left, `:Wheel rdfs:subClassOf _:b1` reads to
 /// an axiom again, but the planner read again only the statements that shared a label with the changed statements
 /// as they are now, and a broken statement has none. Now the labels the changed statements had before count too.
 #[test]
 fn fuzz_case_blank_node_label_of_a_broken_statement() {
-    run_case(1_006_394, &files(), STEPS);
+    replay(1_006_394, "edge-cases/ttl/blank-node-lists.ttl");
 }
 
-/// A case the fuzz run found (seed 1006533, `edge-cases/ttl/broken-unterminated-string.ttl`): the inputs left
+/// The inputs left
 /// `@prefixrdf: <…>`, which the grammar takes as a prefix declaration and Horned-OWL rejects. Blanking it, Horned-OWL
 /// failed on every statement using `rdf:`, so the planner rejected those too; but a statement whose prefix is not
 /// declared is broken, as loading has it, not rejected. A rejected directive now comes back alone, and the next
 /// round of the planner finds the statements that use it broken.
 #[test]
 fn fuzz_case_rejected_prefix_declaration() {
-    run_case(1_006_533, &files(), STEPS);
+    replay(1_006_533, "edge-cases/ttl/broken-unterminated-string.ttl");
 }
 
-/// A case the fuzz run found (seed 1013869, `edge-cases/ttl/axiom-annotations.ttl`): an `owl:Annotation`
+/// An `owl:Annotation`
 /// reification of `_:labelAxiom` was rejected, rightly then, and the rejection carried on. A later input broke the
 /// definition of `_:labelAxiom`, after which the reification reads, but a carried rejection was read again only for
 /// changed entities. A rejected statement that shares a blank node label with a changed statement is read again too.
 #[test]
 fn fuzz_case_rejection_shares_a_label_with_a_change() {
-    run_case(1_013_869, &files(), STEPS);
+    replay(1_013_869, "edge-cases/ttl/axiom-annotations.ttl");
 }

@@ -588,6 +588,11 @@ impl Core {
             self.follow_moves(&next, &moves);
         }
         self.diagnostics_reset();
+        if *next.names != *state.names {
+            self.inner.events.send(&Event::NamesChanged(NamesChanged {
+                revision: snapshot.revision().into(),
+            }));
+        }
         Ok(again)
     }
 

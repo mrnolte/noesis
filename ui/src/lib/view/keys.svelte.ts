@@ -3,25 +3,35 @@
 import { eventKey, offered } from "../actions/action";
 import { actionFor, dispatch, inText } from "../actions/keymap";
 import { VIEW_KEY_ACTIONS, type ViewMenuContext } from "../actions/row";
-import type { AxiomIdDto, Row } from "../api/bindings";
+import { commands, type AxiomIdDto, type Row } from "../api/bindings";
+import { call } from "../api/core";
 import type { coreActions } from "./context";
 import { focusable, type Item } from "./flatten";
 import { nounOf, type MenuTarget } from "./menus";
-import { pending } from "./model";
-import type { ViewState } from "./state.svelte";
+import { axiomKey, pending } from "./model";
+import { FILL, type ViewState } from "./state.svelte";
 
 type Entry = Extract<Item, { type: "entry" }>;
 /** The commands of one step. */
 type Commands = Parameters<ReturnType<typeof coreActions>["run"]>[1];
 
-/** Whether `item` can be selected: a row of an axiom. */
+/** Whether `item` can be selected: a row of an axiom, also one whose content is still to come. */
 export function selectable(item: Item | undefined): item is Entry & { entry: { type: "row" } } {
-  return item?.type === "entry" && item.entry.type === "row" && !pending(item.entry.row);
+  return item?.type === "entry" && item.entry.type === "row";
 }
 
 /** Whether `item` is a prefix, which selects among the prefixes. */
 export function prefixSelectable(item: Item | undefined): item is Entry & { entry: { type: "prefix" } } {
   return item?.type === "entry" && item.entry.type === "prefix";
+}
+
+/** The text of `row` as it shows. */
+const textOf = (row: Row): string => row.tokens.map((t) => t.text).join("");
+
+/** Whether the row of `it` is an annotation; one still to come is what the first loaded row of its group is. */
+function isAnnotation(it: Entry & { entry: { type: "row" } }): boolean {
+  const loaded = pending(it.entry.row) ? it.group.entries.find((entry) => entry.type === "row" && !pending(entry.row)) : it.entry;
+  return loaded?.type === "row" && loaded.row.annotation !== null;
 }
 
 /** What the keys reach beyond the selection. */
@@ -57,6 +67,20 @@ export class ViewKeys {
   readonly selectedRows = (): Row[] => {
     const keys = new Set(this.s.selection.keys);
     return this.s.items.flatMap((it) => (selectable(it) && keys.has(it.key) ? [it.entry.row] : []));
+  };
+
+  /** The texts of the selected rows, one per line; what is still to come of them is asked for, a page at a time. */
+  readonly selectedText = async (): Promise<string> => {
+    const list = this.selectedRows();
+    const ref = this.s.viewRef();
+    const missing = list.filter(pending).map((row) => row.id);
+    const came = new Map<string, Row>();
+    for (let at = 0; ref !== null && at < missing.length; at += FILL) {
+      const answer = await call(commands.viewRows(ref, missing.slice(at, at + FILL)));
+      for (const row of answer.rows) came.set(axiomKey(row.id), row);
+    }
+    // One deleted meanwhile has no text any more.
+    return list.flatMap((row) => (pending(row) ? (came.get(axiomKey(row.id)) ?? []) : row)).map(textOf).join("\n");
   };
 
   /** A press with Ctrl/Cmd or Shift on a row selects; Ctrl/Cmd on a reference opens it as before. */
@@ -119,7 +143,7 @@ export class ViewKeys {
     const list = this.selectedRows().filter((row) => row.provenance.editable);
     if (list.length === 0) return;
     void this.act.run(
-      list.length === 1 ? `Delete ${list[0].tokens.map((t) => t.text).join("")}` : `Delete ${list.length} Rows`,
+      list.length === 1 ? `Delete ${textOf(list[0]) || "Row"}` : `Delete ${list.length} Rows`,
       list.map((row) => ({ type: "RemoveComponent" as const, id: row.id })),
     );
     selection.clear();
@@ -138,8 +162,9 @@ export class ViewKeys {
       };
     const list = this.selectedRows();
     const editable = list.filter((row) => row.provenance.editable).length;
+    const chosen = new Set(selection.keys);
     const noun = nounOf(
-      items.flatMap((it) => (it.type === "entry" && it.entry.type === "row" && selection.has(it.key) ? [{ gca: it.group.id === "gca", annotation: it.entry.row.annotation !== null }] : [])),
+      items.flatMap((it) => (selectable(it) && chosen.has(it.key) ? [{ gca: it.group.id === "gca", annotation: isAnnotation(it) }] : [])),
     );
     return {
       type: "selection",
@@ -147,7 +172,6 @@ export class ViewKeys {
       count: list.length,
       editable,
       noun,
-      text: list.map((row) => row.tokens.map((t) => t.text).join("")).join("\n"),
     };
   };
 

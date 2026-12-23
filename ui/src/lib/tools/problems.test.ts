@@ -442,6 +442,23 @@ describe("pages of the problems as the content changes", () => {
     expect(new Set(shown()).size).toBe(shown().length);
   });
 
+  it("the_keys_go_on_from_a_row_selected_while_it_loaded", async () => {
+    const later = deferred<void>();
+    const all = Array.from({ length: 205 }, (_, i) => problem(`d${i}`, `p${i}`));
+    const page = (offset: number) => ({ revision: 4, total: 205, items: all.slice(offset, offset + 200) });
+    mountPages({ revision: 4, text: null, total: 205, page: (_, offset) => (offset === 0 ? page(0) : later.promise.then(() => page(offset))) });
+    await until(() => shown().length > 0);
+    const tree = document.querySelector<HTMLElement>('[data-tool="problems"] .tree');
+    pressAt(tree, { key: "End" });
+    await until(() => shown().includes("p199"));
+    later.resolve();
+    await until(() => shown().includes("p204"));
+    const selected = () => document.querySelector('[data-tool="problems"] [aria-selected="true"] .msg')?.textContent;
+    await until(() => selected() === "p204");
+    pressAt(tree, { key: "ArrowUp" });
+    await until(() => selected() === "p203");
+  });
+
   it("alt_enter_on_a_stale_row_shows_its_problem_as_it_is_now", async () => {
     const later = deferred<unknown>();
     // Before the new check the problem had no fix; now it has one.

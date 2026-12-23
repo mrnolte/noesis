@@ -495,6 +495,42 @@ fn copy_to_current_ontology() {
     );
 }
 
+/// Copying leaves out what the current ontology has already; with nothing left it says so.
+#[test]
+fn copying_rows_leaves_out_those_the_current_ontology_has() {
+    let open = project();
+    let main = doc(&open, "main.ttl");
+    let view = open
+        .core
+        .view_entity("http://purl.obolibrary.org/obo/BFO_0000040")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let ids: Vec<_> = view
+        .sections
+        .iter()
+        .flat_map(|s| &s.groups)
+        .flat_map(|g| &g.rows)
+        .filter(|r| !r.provenance.editable && r.annotation.is_some())
+        .map(|r| r.id)
+        .take(2)
+        .collect();
+    let [first, second] = ids[..] else {
+        panic!("two read-only annotations: {ids:?}")
+    };
+    let latest = || open.core.snapshots().latest().revision().into();
+    let copy = |ids: &[_]| open.core.copy_to_current(ids, latest());
+    copy(&[first]).unwrap_or_else(|e| panic!("{e}"));
+    let applied = copy(&[first, second]).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(applied.created.len(), 1);
+    assert_eq!(applied.created[0].doc, DocIdDto::from(main));
+    let snapshot = open.core.snapshots().latest();
+    assert_eq!(
+        snapshot.component(applied.created[0].into()),
+        snapshot.component(second.into())
+    );
+    let none = copy(&[first, second]);
+    assert!(matches!(none, Err(ApiError::Invalid(_))), "{none:?}");
+}
+
 #[test]
 fn field_edit_on_changed_axiom_conflicts() {
     let open = project();

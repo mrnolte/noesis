@@ -28,6 +28,11 @@ export function previewChanged(err: unknown): boolean {
   return err instanceof CoreError && err.error.code === "PreviewChanged";
 }
 
+/** Whether the core refused because the content changed since the revision the command named; nothing changed then. */
+export function conflicting(err: unknown): boolean {
+  return err instanceof CoreError && err.error.rejection?.type === "Conflict";
+}
+
 /**
  * Allows equal or newer revisions. Callers must separately guard request and project identity.
  */

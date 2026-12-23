@@ -8,8 +8,8 @@ use std::sync::{Mutex, PoisonError};
 use api::dto::TaskEventDto;
 use api::{
     DiagnosticsChanged, EntityIndexReady, EntriesFollowed, ExternallyChanged, FilesChanged,
-    LanguageChanged, ModelChanged, ProjectRenamed, ProvisionalColors, SaveReport, SettingsChanged,
-    TaskList,
+    LanguageChanged, ModelChanged, NamesChanged, ProjectRenamed, ProvisionalColors, SaveReport,
+    SettingsChanged, TaskList,
 };
 use serde::Serialize;
 use specta::Type;
@@ -46,6 +46,8 @@ pub enum CoreEventKind {
     EntityIndexReady(EntityIndexReady),
     /// Views fetch the diagnostics of their documents again.
     DiagnosticsChanged(DiagnosticsChanged),
+    /// The settings name entities in another way: trees and views show their names again.
+    NamesChanged(NamesChanged),
     /// The ontology view asks for the expressivity and profiles again.
     LanguageChanged(LanguageChanged),
     /// The source view of a document being mapped asks for its colors again.
@@ -68,6 +70,7 @@ impl CoreEventKind {
             CoreEventKind::ProjectRenamed(_) => "ProjectRenamed",
             CoreEventKind::EntityIndexReady(_) => "EntityIndexReady",
             CoreEventKind::DiagnosticsChanged(_) => "DiagnosticsChanged",
+            CoreEventKind::NamesChanged(_) => "NamesChanged",
             CoreEventKind::LanguageChanged(_) => "LanguageChanged",
             CoreEventKind::ProvisionalColors(_) => "ProvisionalColors",
             CoreEventKind::EntriesFollowed(_) => "EntriesFollowed",
@@ -86,6 +89,7 @@ impl CoreEventKind {
                 | CoreEventKind::ProjectRenamed(_)
                 | CoreEventKind::EntityIndexReady(_)
                 | CoreEventKind::DiagnosticsChanged(_)
+                | CoreEventKind::NamesChanged(_)
                 | CoreEventKind::LanguageChanged(_)
                 | CoreEventKind::ProvisionalColors(_)
                 | CoreEventKind::SettingsChanged(_)
@@ -104,6 +108,7 @@ impl From<api::Event> for CoreEventKind {
             api::Event::ProjectRenamed(e) => CoreEventKind::ProjectRenamed(e),
             api::Event::EntityIndexReady(e) => CoreEventKind::EntityIndexReady(e),
             api::Event::DiagnosticsChanged(e) => CoreEventKind::DiagnosticsChanged(e),
+            api::Event::NamesChanged(e) => CoreEventKind::NamesChanged(e),
             api::Event::LanguageChanged(e) => CoreEventKind::LanguageChanged(e),
             api::Event::ProvisionalColors(e) => CoreEventKind::ProvisionalColors(e),
             api::Event::EntriesFollowed(e) => CoreEventKind::EntriesFollowed(e),

@@ -284,6 +284,12 @@ export class Saving {
     }
   }
 
+  /** „Retry“ of a save that failed. */
+  async saveAgain(docs: number[]) {
+    this.dismiss();
+    await this.save(docs);
+  }
+
   /** „Reformat and Save“. */
   async confirmRewrite(docs: number[]) {
     this.dismiss();

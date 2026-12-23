@@ -455,16 +455,19 @@ fn plan(
             ));
         }
     }
+    // The target can state something about the IRI before it is declared: that is not added again.
+    let stated = |component: &model::Component| {
+        let mut equal = target.store().logically_equal(component);
+        equal.next().is_some()
+    };
     let mut components = vec![declaration(kind, &iri)];
     if rules.label && !name.is_empty() {
         let value_type = match state.project_languages.first() {
             Some(lang) => ValueType::Language(lang.clone()),
             None => ValueType::Plain,
         };
-        components.push(ann::assertion(
-            &iri,
-            ann::build(RDFS_LABEL, &label(name, rules.label_case), &value_type),
-        ));
+        let named = ann::build(RDFS_LABEL, &label(name, rules.label_case), &value_type);
+        components.extend(Some(ann::assertion(&iri, named)).filter(|c| !stated(c)));
     }
     if let Some(parent) = request.parent.as_deref() {
         let parent_kinds = declared_kinds(snapshot, parent);
@@ -474,9 +477,7 @@ fn plan(
                 crate::view::kind_label(kind)
             )));
         }
-        if let Some(sub) = sub_entity_of(kind, &iri, parent) {
-            components.push(sub);
-        }
+        components.extend(sub_entity_of(kind, &iri, parent).filter(|c| !stated(c)));
     }
     // What applying checks before anything changes blocks here too.
     let draft = Transaction {
@@ -669,7 +670,7 @@ pub struct MovePreview {
     pub revision: RevisionDto,
     /// The axioms that move.
     pub moved: Vec<AxiomIdDto>,
-    /// The axioms the target has already: removed from their document instead.
+    /// The axioms the target has already, or gets from another of the documents: removed from their document instead.
     pub removed: Vec<AxiomIdDto>,
     /// The axioms that are in the target already and stay as they are.
     pub unchanged: Vec<AxiomIdDto>,
@@ -709,6 +710,8 @@ fn plan_move_of(
     // The entities each source document's axioms use.
     let mut used: BTreeMap<DocId, BTreeSet<model::Iri>> = BTreeMap::new();
     let mut seen = BTreeSet::new();
+    // What the target has after the move, of the axioms moved so far.
+    let mut coming: BTreeSet<&Comp> = BTreeSet::new();
     for id in ids {
         let id = AxiomId::from(*id);
         if !seen.insert(id) {
@@ -734,14 +737,18 @@ fn plan_move_of(
         if source.check_editable().is_err() {
             read_only.insert(document_name(source));
         }
-        if target.store().find(comp).is_some() {
+        let has = target.store().find(comp).is_some();
+        if !has {
+            used.entry(id.doc).or_default().extend(component_iris(comp));
+        }
+        let there = has || !coming.insert(comp);
+        if there {
             removed.push(id.into());
         } else {
             moved.push(id.into());
-            used.entry(id.doc).or_default().extend(component_iris(comp));
         }
         axioms.push((
-            target.store().find(comp).is_some(),
+            there,
             token_dtos(tokens::component(comp, source.prefixes())),
         ));
     }
@@ -782,6 +789,13 @@ fn plan_move_of(
             .ontology_ids()
             .find_map(|(_, id)| id.iri.as_ref().map(ToString::to_string))
         {
+            // It imports it already, which does not lead to this document (yet).
+            Some(iri)
+                if target
+                    .store()
+                    .logically_equal(&ann::import(&iri))
+                    .next()
+                    .is_some() => {}
             Some(iri) => {
                 let cycle = source_closure.contains(&to);
                 if cycle {
@@ -1067,7 +1081,13 @@ pub(crate) fn plan_reparent(
         .unwrap_or_default();
     let short = |iri: &str| tokens::short_name(iri, &prefixes);
     let mut commands = Vec::new();
+    // A selection can hold an entity at several of its places: what one of them adds is there for the next.
+    let mut added: BTreeSet<model::Component> = BTreeSet::new();
+    let mut seen = BTreeSet::new();
     for m in moves {
+        if !seen.insert((EntityKind::from(m.kind), &m.child, &m.from)) {
+            continue;
+        }
         let kind = EntityKind::from(m.kind);
         if sub_entity_of(kind, &m.child, &m.child).is_none() {
             return Err(ApiError::Invalid(format!(
@@ -1134,6 +1154,7 @@ pub(crate) fn plan_reparent(
                 .any(|d| d.store().logically_equal(component).next().is_some())
         });
         let mut old = old.into_iter();
+        let new = new.filter(|component| present || added.insert(component.clone()));
         match (new, present) {
             (Some(component), false) => match old.next() {
                 Some(first) => {
@@ -1179,9 +1200,10 @@ pub(crate) fn plan_reparent(
     if commands.is_empty() {
         return Err(ApiError::Invalid("Nothing changes".to_owned()));
     }
-    let what = match moves {
-        [one] => short(&one.child),
-        many => format!("{} Entities", many.len()),
+    let children: BTreeSet<&String> = moves.iter().map(|m| &m.child).collect();
+    let what = match children.first() {
+        Some(one) if children.len() == 1 => short(one),
+        _ => format!("{} Entities", children.len()),
     };
     let label = match (to, copy) {
         (Some(to), true) => format!("Add {what} under {}", short(to)),

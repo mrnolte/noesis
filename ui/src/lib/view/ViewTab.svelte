@@ -352,6 +352,7 @@
       act: (key, what) => rows.get(key)?.act(what),
       deleteSelected: keys.deleteSelected,
       selectedRows: keys.selectedRows,
+      selectedText: keys.selectedText,
       moveRow: moves.moveRow,
       addTo: folds.addTo,
       toggleFold: folds.toggleFold,
@@ -406,6 +407,8 @@
       void s.patch(event, performance.now());
     });
     const stopIndex = ws.onIndexReady(() => void s.renamed());
+    // Every row can hold a name.
+    const stopNames = ws.onNames(() => !editing.outside && void s.load());
     const stopProblems = ws.onDiagnostics(() => problems.changed());
     ws.steppers.set(current.id, (forward) => void nav.step(forward));
     ws.views.set(current.id, {
@@ -417,6 +420,7 @@
     return () => {
       stop();
       stopIndex();
+      stopNames();
       stopProblems();
       ws.steppers.delete(current.id);
       problems.dispose();

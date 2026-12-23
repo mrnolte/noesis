@@ -1027,6 +1027,33 @@ fn new_entity_is_one_undo_step() {
     assert!(!keys(&open, o).iter().any(|k| k.contains("Drill")));
 }
 
+/// What the target states about an undeclared entity already is not added again when the entity is made.
+#[test]
+fn a_new_entity_keeps_what_its_ontology_says_about_it_already() {
+    let stated = format!("{O_TTL}:Drill rdfs:subClassOf :B .\n");
+    let open = open(&[("o.ttl", &stated)]);
+    let o = doc(&open, "o.ttl");
+    set_current(&open, Some(o));
+    let request = NewEntityDto {
+        kind: EntityKindDto::Class,
+        name: "drill".to_owned(),
+        iri: Some(format!("{O}Drill")),
+        parent: Some(format!("{O}B")),
+        doc: None,
+    };
+    let shown = preview(&open, EntityKindDto::Class, "drill", Some(&format!("{O}B")));
+    assert_eq!(blockers(&shown), Vec::<&str>::new());
+    assert_eq!(shown.axioms.len(), 2, "declaration and label: {shown:?}");
+    undoable(&open, "new entity", |open| {
+        create(open, &request, revision(open)).unwrap_or_else(|e| panic!("{e}"));
+        let below = keys(open, o)
+            .iter()
+            .filter(|k| k.contains("SubClassOf") && k.contains("Drill"))
+            .count();
+        assert_eq!(below, 1);
+    });
+}
+
 #[test]
 fn new_entity_parent_per_kind() {
     let open = open(&[("o.ttl", O_TTL)]);
@@ -1168,6 +1195,51 @@ fn move_duplicate_becomes_remove() {
     let p = move_preview(&open, &[a2], o2);
     assert_eq!(p.unchanged, vec![a2]);
     assert!(p.checks.iter().any(|c| c.blocker));
+}
+
+/// The same axiom in two of the documents it moves from arrives once and leaves both.
+#[test]
+fn moving_an_axiom_of_two_documents_adds_it_once() {
+    let open = open(&[
+        ("o.ttl", O_TTL),
+        (
+            "same.ttl",
+            &O_TTL.replace("example.org/o>", "example.org/same>"),
+        ),
+        ("o2.ttl", O2_TTL),
+    ]);
+    let [o, same, o2] = ["o.ttl", "same.ttl", "o2.ttl"].map(|file| doc(&open, file));
+    let ids = [o, same].map(|doc| find(&open, doc, &["SubClassOf", "o#A", "o#B"]));
+    let p = move_preview(&open, &ids, o2);
+    assert_eq!((p.moved, p.removed), (vec![ids[0]], vec![ids[1]]));
+    undoable(&open, "move", |open| {
+        open.core
+            .move_axioms(&ids, o2, false, revision(open))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let holds = [o, same, o2].map(|doc| {
+            let of_a = |k: &&String| k.contains("SubClassOf") && k.contains("o#A");
+            keys(open, doc).iter().filter(of_a).count()
+        });
+        assert_eq!(holds, [0, 0, 1]);
+    });
+}
+
+/// An import the target states already is not suggested again while it does not lead to the document yet.
+#[test]
+fn moving_twice_adds_the_import_once() {
+    let open = open(&[("o.ttl", O_TTL), ("o2.ttl", O2_TTL)]);
+    let [o, o2] = ["o.ttl", "o2.ttl"].map(|file| doc(&open, file));
+    for child in ["o#A", "o#C"] {
+        let id = find(&open, o, &["SubClassOf", child, "o#B"]);
+        open.core
+            .move_axioms(&[id], o2, true, revision(&open))
+            .unwrap_or_else(|e| panic!("{child}: {e}"));
+    }
+    let imports = keys(&open, o2)
+        .iter()
+        .filter(|k| k.contains("Import"))
+        .count();
+    assert_eq!(imports, 1);
 }
 
 #[test]
@@ -1323,6 +1395,53 @@ fn reparent_replaces_in_place() {
                 .iter()
                 .any(|k| k.contains("o#A") && k.contains("o#B") && k.contains("SubClassOf"))
         );
+    });
+}
+
+/// A class selected at both of its places in the tree goes below the new parent once and leaves both old ones; at two
+/// places below one parent it moves once.
+#[test]
+fn reparent_of_a_class_with_two_parents_adds_one_axiom() {
+    let two = format!("{O_TTL}:D a owl:Class .\n:A rdfs:subClassOf :C .\n");
+    let open = open(&[("o.ttl", &two)]);
+    let o = doc(&open, "o.ttl");
+    set_current(&open, Some(o));
+    let places = |from: [&str; 2]| {
+        from.map(|from| ReparentDto {
+            kind: EntityKindDto::Class,
+            child: format!("{O}A"),
+            from: Some(format!("{O}{from}")),
+        })
+    };
+    let above = |open: &Open| {
+        keys(open, o)
+            .iter()
+            .filter(|k| k.contains("SubClassOf") && k.contains("o#A"))
+            .count()
+    };
+    let to = format!("{O}D");
+    for copy in [true, false] {
+        undoable(&open, "reparent both", |open| {
+            let applied = open
+                .core
+                .reparent(&places(["B", "C"]), Some(&to), copy, revision(open))
+                .unwrap_or_else(|e| panic!("copy {copy}: {e}"));
+            let done = if copy {
+                "Add A under D"
+            } else {
+                "Move A under D"
+            };
+            assert_eq!(applied.label, done);
+            find(open, o, &["SubClassOf", "o#A", "o#D"]);
+            assert_eq!(above(open), if copy { 3 } else { 1 });
+        });
+        open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    }
+    undoable(&open, "one place shown twice", |open| {
+        open.core
+            .reparent(&places(["B", "B"]), Some(&to), false, revision(open))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(above(open), 2);
     });
 }
 

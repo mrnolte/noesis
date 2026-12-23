@@ -5,7 +5,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { commands, type DeletePreview } from "../api/bindings";
-  import { call } from "../api/core";
+  import { call, conflicting } from "../api/core";
   import { DialogAction } from "./dialogs.svelte";
   import Dialog from "./Dialog.svelte";
   import { mounted } from "./mounted";
@@ -14,11 +14,13 @@
   let { ws, iris, names, onclose }: { ws: Workspace; iris: string[]; names: string[]; onclose: () => void } = $props();
 
   let preview = $state<DeletePreview | null>(null);
+  /** Whether the preview showing replaced one that was out of date when the user confirmed it. */
+  let renewed = $state(false);
   const action = new DialogAction();
   let ok: HTMLButtonElement | undefined = $state();
   const shown = mounted();
 
-  onMount(() => {
+  function load() {
     const session = ws.session;
     void call(commands.previewDeleteEntities(iris))
       .then((p) => {
@@ -31,7 +33,8 @@
         ws.report(err);
         onclose();
       });
-  });
+  }
+  onMount(load);
 
   const blocked = $derived(preview === null || preview.checks.some((c) => c.blocker));
   const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
@@ -48,7 +51,13 @@
       ws.forgetShown((target) => target.type === "entity" && gone.has(target.iri));
       onclose();
     }, (err) => {
-      if (session.alive) ws.report(err);
+      if (!session.alive) return;
+      if (!conflicting(err)) return ws.report(err);
+      // Nothing was deleted: the user looks at what deleting means now.
+      if (!shown()) return;
+      preview = null;
+      renewed = true;
+      load();
     });
   }
 
@@ -70,6 +79,7 @@
           {/each}
         </ul>
       {/if}
+      {#if renewed}<div class="chk">Changed since the preview; this is what deleting means now.</div>{/if}
       {#each preview.checks as check, i (i)}<div class="chk" class:block={check.blocker}>{check.message}</div>{/each}
     {/if}
   </div>
