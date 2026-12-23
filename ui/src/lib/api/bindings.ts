@@ -838,6 +838,8 @@ export type CloseRequestedEvent = {
 	attempt: number,
 	/**  The documents of the core with unsaved changes it asks about too. */
 	unsaved: DocIdDto[],
+	/**  The read-only documents whose files are gone: closing loses them, and no save keeps them. */
+	lost: DocIdDto[],
 	/**  The unsaved text of other windows of the project it names too; they save it on „Save“. */
 	texts: string[],
 	/**  Whether it asks; otherwise it saves its text and answers `Save`, or `Cancel` if that fails. */

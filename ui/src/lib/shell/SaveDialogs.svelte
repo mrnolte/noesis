@@ -104,13 +104,26 @@
   </Dialog>
 {:else if dialog?.type === "unsaved"}
   {@const all = [...dialog.docs.map((doc) => ws.fileName(doc)), ...dialog.files.map(fileName)]}
-  <Dialog title={`${dialog.subject} Has Unsaved Changes`} onclose={() => saving.dismiss()}>
-    <p>Save the changes to {all.length === 1 ? all[0] : `${all.length} files`} before closing?</p>
-    {#if all.length > 1}<p class="files">{all.join(", ")}</p>{/if}
+  {@const { lost } = dialog}
+  <Dialog title={all.length > 0 ? `${dialog.subject} Has Unsaved Changes` : `${subject(lost)} Deleted on Disk`} onclose={() => saving.dismiss()}>
+    {#if all.length > 0}
+      <p>Save the changes to {all.length === 1 ? all[0] : `${all.length} files`} before closing?</p>
+      {#if all.length > 1}<p class="files">{all.join(", ")}</p>{/if}
+    {/if}
+    {#if lost.length === 1}
+      <p>The file {names(lost)} is gone and read-only. Its text is lost if you close it.</p>
+    {:else if lost.length > 1}
+      <p>These files are gone and read-only. Their text is lost if you close them.</p>
+      <p class="files">{names(lost)}</p>
+    {/if}
     {#snippet footer()}
       <button type="button" class="btn" onclick={() => saving.dismiss()}>Cancel</button>
-      <button type="button" class="btn" onclick={() => saving.answerUnsaved(false)}>Don't Save</button>
-      <button type="button" class="btn pri" disabled={saving.busy} onclick={() => saving.answerUnsaved(true)}>Save All</button>
+      {#if all.length > 0}
+        <button type="button" class="btn" onclick={() => saving.answerUnsaved(false)}>Don't Save</button>
+        <button type="button" class="btn pri" disabled={saving.busy} onclick={() => saving.answerUnsaved(true)}>Save All</button>
+      {:else}
+        <button type="button" class="btn pri" onclick={() => saving.answerUnsaved(false)}>Close</button>
+      {/if}
     {/snippet}
   </Dialog>
 {:else if dialog?.type === "textConflict"}

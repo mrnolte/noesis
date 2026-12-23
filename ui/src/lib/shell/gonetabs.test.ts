@@ -192,6 +192,27 @@ describe("tabs of deleted ontologies", () => {
     expect(host.calls).toEqual([["reload_documents", { docs: [1], discardUnsaved: true }]]);
   });
 
+  it("dont_save_keeps_what_came_while_the_question_waited", async () => {
+    const host = new Host();
+    const w = await deletedElsewhere(host);
+    // Another window changed it: the answer was not about that.
+    w.closeTab("doc:1");
+    await until(() => w.saving.dialog !== null);
+    let heard = false;
+    w.subscribe(() => (heard = true));
+    await emitCore("ModelChanged", change(8, { label: "Edit", changed_docs: [1] }));
+    await until(() => heard);
+    await w.saving.answerCloseText(false);
+    expect(w.tab("doc:1")).toBeDefined();
+    // Another window shows it by now: only the tab goes.
+    w.closeTab("doc:1");
+    await until(() => w.saving.dialog !== null);
+    host.elsewhere = true;
+    await w.saving.answerCloseText(false);
+    await until(() => w.tab("doc:1") === undefined);
+    expect(host.calls).toEqual([]);
+  });
+
   it("while_another_window_shows_it_a_tab_closes_without_a_question", async () => {
     const host = new Host();
     host.elsewhere = true;

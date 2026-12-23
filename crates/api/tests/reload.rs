@@ -818,6 +818,29 @@ fn an_external_file_moved_into_the_project_becomes_editable() {
     assert_eq!(entry.origin, api::Origin::Project);
 }
 
+/// A file outside the project is read-only: nothing to save, but closing loses it.
+#[test]
+fn a_read_only_ontology_whose_file_is_gone_is_lost_on_closing() {
+    let outside = common::folder();
+    let ext = outside.write("b.ttl", B_TTL);
+    let iri = resolver::file_iri(&ext);
+    let folder = project(&[(
+        "a.ttl",
+        &A_TTL.replace("<http://example.org/b>", &format!("<{iri}>")),
+    )]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    show(&core, &[b]);
+    assert!(core.lost_documents().is_empty());
+    delete(&ext);
+    reload(&core, &[&ext]);
+    assert!(is_loaded(&core, b));
+    assert_eq!(core.lost_documents(), vec![b]);
+    assert!(core.unsaved_documents().is_empty());
+    assert!(core.gone_documents().is_empty());
+}
+
 fn followed(events: &Receiver<Event>) -> Vec<api::EntriesFollowed> {
     events
         .try_iter()

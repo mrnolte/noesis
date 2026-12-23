@@ -504,6 +504,8 @@ export class Workspace {
   /** The report of followed settings entries shown last: the state after a missed event brings it again. */
   private shownFollowed: number | null = null;
   private stream: EventStream | null = null;
+  /** The revision each document changed at last, in whichever window. */
+  private changedAt = new Map<number, number>();
   /** The ontologies the app was told last that the tabs show, and when it has them. */
   private shownDocs: { session: ProjectSession; key: string } | null = null;
   private shownDocsUpdate: Promise<unknown> = Promise.resolve();
@@ -682,6 +684,7 @@ export class Workspace {
   private changed(event: ModelChanged) {
     if (this.rejected.length > 0) this.rejected = [];
     if (event.revision > this.revision) this.revision = event.revision;
+    for (const doc of [...event.changed_docs, ...event.texts]) this.changedAt.set(doc, event.revision);
     // The core closed the project this window replaces: everything of it goes now, the new one's layout and
     // skeletons show while it opens, as in a new window.
     if (this.replacing && this.project !== null && event.documents_removed.length > 0) {
@@ -1437,13 +1440,17 @@ export class Workspace {
   }
 
   /** Closes `tab`, which shows the ontology `doc` whose file is gone: asks first, unless another window shows it too.
-   *  Closed without saving, the ontology goes with its changes. */
+   *  Closed without saving, the ontology goes with its changes; not if another window shows it by the time of the
+   *  answer, or changed it since the question: then the tab stays. */
   private async closeGone(tab: Tab, doc: DocRef, close: () => void) {
     const session = this.session;
     const stays = () => session.alive && this.tab(tab.id) === tab && this.focusTab !== tab;
-    const elsewhere = await commands.documentShownElsewhere(doc.id).catch(() => false);
+    const elsewhere = () => commands.documentShownElsewhere(doc.id).catch(() => false);
+    const asked = this.changedAt.get(doc.id);
+    const unchanged = () => stays() && this.changedAt.get(doc.id) === asked;
+    const shown = await elsewhere();
     if (!stays()) return;
-    if (elsewhere) return close();
+    if (shown) return close();
     session.saving.show({
       type: "closeText",
       path: doc.path.path,
@@ -1453,6 +1460,9 @@ export class Workspace {
         if (save && !(await session.saving.save([doc.id]))) return;
         // Saved, or there again meanwhile: an ontology like any other.
         if (this.goneOntology(tab.target) === null || save) return stays() ? close() : undefined;
+        const shownNow = await elsewhere();
+        if (!unchanged()) return;
+        if (shownNow) return close();
         this.guardTabRemoval([tab], "Close", async (commit) => {
           if (!commit()) return;
           try {
@@ -1461,7 +1471,7 @@ export class Workspace {
           } catch (err) {
             if (session.alive) this.report(err);
           }
-        }, undefined, stays);
+        }, undefined, unchanged);
       },
     });
   }
