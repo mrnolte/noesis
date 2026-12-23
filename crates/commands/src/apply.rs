@@ -3,10 +3,10 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use model::prefixes::is_prefix_name;
+use model::prefixes;
 use model::wellformed::{self, Malformed, is_absolute_iri};
 use model::{AxiomId, Change, Comp, Component, DocId, Document, OntologyId, Snapshot, StoreError};
-use syntax::{TextEdit, TextItem};
+use syntax::TextItem;
 
 use crate::{ChangeSet, Command, Touch, ViolationKind};
 
@@ -21,8 +21,6 @@ pub(crate) struct Progress {
     components: BTreeSet<AxiomId>,
     /// Every prefix a step changed.
     prefixes: BTreeSet<(DocId, String)>,
-    /// The text edits of `ApplyTextEdits`, in command order; the writer applies them to the source texts.
-    pub(crate) texts: Vec<(DocId, Vec<TextEdit>)>,
     /// The moves of `MoveInText`, in command order; the writer applies them to the source texts after the model
     /// commands.
     pub(crate) moves: Vec<Move>,
@@ -106,13 +104,18 @@ pub(crate) fn check_static(
             ))]
         }
         Command::SetPrefix {
-            prefix, namespace, ..
+            doc,
+            prefix,
+            namespace,
         } => {
+            let Some(format) = base.document(*doc).map(|d| d.format()) else {
+                return vec![ViolationKind::UnknownDocument(*doc)];
+            };
             let mut found = Vec::new();
-            if !is_prefix_name(prefix) {
+            if !prefixes::name_fits(format, prefix, namespace) {
                 found.push(ViolationKind::InvalidPrefixName(prefix.clone()));
             }
-            if !is_absolute_iri(namespace) {
+            if !prefixes::namespace_fits(format, prefix, namespace) {
                 found.push(ViolationKind::InvalidNamespace(namespace.clone()));
             }
             found
@@ -267,9 +270,8 @@ pub(crate) fn apply(
             });
             change.set_current_ontology(*doc);
         }
-        Command::ApplyTextEdits { doc, edits, .. } => {
-            progress.texts.push((*doc, edits.clone()));
-        }
+        // The writer has combined the edits of each document already and applies them to the source texts.
+        Command::ApplyTextEdits { .. } => {}
         Command::MoveInText { doc, item, before } => {
             document_mut(change, *doc)?;
             progress.moves.push((*doc, item.clone(), before.clone()));

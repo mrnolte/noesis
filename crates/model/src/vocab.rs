@@ -58,6 +58,8 @@ pub const XSD: &str = xsd!();
 
 /// The namespace of `xml:` attributes and names (`xml:lang`), reserved like the four above.
 pub const XML: &str = "http://www.w3.org/XML/1998/namespace";
+/// The namespace of `xmlns` attributes; no prefix can stand for it.
+pub const XMLNS: &str = "http://www.w3.org/2000/xmlns/";
 
 /// The usual prefixes of the four vocabularies with their namespaces. Which of them a caller offers, and in which
 /// order, is its own rule.

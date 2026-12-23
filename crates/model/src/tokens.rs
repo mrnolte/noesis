@@ -225,7 +225,7 @@ impl<'a> Writer<'a> {
 
     /// The short name of `iri`: the prefix with the longest matching namespace, the default prefix left out; the
     /// IRI in angle brackets if no prefix fits. To be read again, a name of the default prefix that alone would
-    /// read as a keyword or a number keeps its `:`.
+    /// read as a keyword or a number keeps its `:`, and only prefixes the reader takes count.
     fn short_as(&self, iri: &str, read_again: bool) -> String {
         let declared = self.prefixes.iter();
         let built_in = BUILT_IN
@@ -239,6 +239,7 @@ impl<'a> Writer<'a> {
                     && iri
                         .strip_prefix(namespace)
                         .is_some_and(|local| is_local_name(local, name.is_empty()))
+                    && (!read_again || crate::manchester::is_declarable(name, namespace))
             })
             .max_by_key(|(name, namespace)| (namespace.len(), std::cmp::Reverse(name.len())));
         match best {

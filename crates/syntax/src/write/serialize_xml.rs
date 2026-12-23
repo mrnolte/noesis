@@ -20,7 +20,7 @@ use crate::write::NotWritable;
 use crate::write::layout::spaces;
 use crate::write::serialize::Graph;
 use crate::xml::{RDF, Scope, XmlContext};
-use model::vocab::{OWL_ANNOTATED_SOURCE, RDF_DESCRIPTION, RDF_TYPE};
+use model::vocab::{RDF_DESCRIPTION, RDF_TYPE};
 
 /// The types the OWL API writes as element name of a node element (`RDFRendererBase.prettyPrintedTypes`).
 pub(crate) const PRETTY_TYPES: [&str; 12] = [
@@ -243,6 +243,8 @@ pub(crate) struct XmlWriter<'a> {
 pub(crate) struct NodeIds {
     /// `rdf:nodeID`s in use.
     pub(crate) taken: HashSet<String>,
+    /// The number of the `rdf:nodeID` made up last; those below are in use.
+    pub(crate) made_up: usize,
     /// Blank nodes that got an `rdf:nodeID`, with it.
     pub(crate) of: HashMap<String, String>,
     /// Blank nodes referenced by `rdf:nodeID` that still need a node element of their own.
@@ -277,10 +279,13 @@ impl<'a> XmlWriter<'a> {
         if let Some(id) = self.ids.of.get(label) {
             return id.clone();
         }
-        let id = (1..)
-            .map(|n| format!("genid{n}"))
-            .find(|id| !self.ids.taken.contains(id))
-            .unwrap_or_else(|| format!("genid_{label}"));
+        let id = loop {
+            self.ids.made_up += 1;
+            let id = format!("genid{}", self.ids.made_up);
+            if !self.ids.taken.contains(&id) {
+                break id;
+            }
+        };
         self.ids.taken.insert(id.clone());
         self.ids.of.insert(label.to_owned(), id.clone());
         if !self.ids.deferred.iter().any(|l| l == label) {
@@ -458,17 +463,6 @@ pub(crate) fn flatten(properties: Vec<(Arc<str>, Vec<Term>)>) -> Vec<(Arc<str>, 
         .into_iter()
         .flat_map(|(p, objects)| objects.into_iter().map(move |o| (p.clone(), o)))
         .collect()
-}
-
-impl Graph {
-    /// Whether the blank node `label` is the `owl:annotatedSource` of a reification: an annotated general class
-    /// axiom, which the OWL API writes with an `rdf:nodeID`.
-    pub(crate) fn is_annotated_source(&self, label: &str) -> bool {
-        self.triples().iter().any(|t| {
-            *t.predicate == *OWL_ANNOTATED_SOURCE
-                && matches!(&t.object, Term::Blank(l) if **l == *label)
-        })
-    }
 }
 
 #[cfg(test)]

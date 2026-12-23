@@ -699,3 +699,126 @@ fn empty_group_places() {
     assert_order(&text, &[":A a owl:Class", "Newest"]);
     assert_text_is_model(&writer, doc, Format::Turtle);
 }
+
+/// Every order of the entries of a header keeps each comment once, with its entry; so does a new entry.
+#[test]
+fn reordering_keeps_each_comment_once() {
+    let list = HEADER_TTL.replace(
+        "    owl:imports <http://example.org/a> ;\n    owl:imports <http://example.org/b> ;\n",
+        "    owl:imports <http://example.org/a> , # core\n        # above b\n        <http://example.org/b> , # extra\n        <http://example.org/c> ;\n",
+    );
+    let entries = HEADER_TTL.replace(
+        "    owl:imports <http://example.org/b> ;\n",
+        "    # above b\n    owl:imports # why\n        <http://example.org/b> ; # beside b\n",
+    );
+    let xml = HEADER_XML.replace(
+        "        <rdfs:label>Alpha</rdfs:label>\n",
+        "        <!-- About the label. -->\n        <rdfs:label>Alpha</rdfs:label> <!-- beside -->\n",
+    );
+    for (language, text, comments) in [
+        (
+            SyntaxLanguage::Turtle,
+            list,
+            &["# core", "# above b", "# extra", "# About the comment."][..],
+        ),
+        (
+            SyntaxLanguage::Turtle,
+            entries,
+            &["# above b", "# why", "# beside b", "# About the comment."][..],
+        ),
+        (
+            SyntaxLanguage::RdfXml,
+            xml,
+            &[
+                "<!-- About the label. -->",
+                "<!-- beside -->",
+                "<!-- About the comment. -->",
+            ][..],
+        ),
+    ] {
+        let format = language.format();
+        let once = |text: &str| {
+            for comment in comments {
+                assert_eq!(text.matches(comment).count(), 1, "{comment}\n{text}");
+            }
+        };
+        once(&text);
+        for group in [TextGroup::Imports, TextGroup::OntologyAnnotations] {
+            let count = {
+                let (writer, doc) = open(language, &text);
+                items(&writer, doc, group).len()
+            };
+            for from in 0..count {
+                for to in (0..=count).filter(|to| *to != from && *to != from + 1) {
+                    let (mut writer, doc) = open(language, &text);
+                    let items = items(&writer, doc, group);
+                    let new = moved(
+                        &mut writer,
+                        doc,
+                        format,
+                        items[from].clone(),
+                        items.get(to).cloned(),
+                    );
+                    once(&new);
+                }
+            }
+        }
+        let (mut writer, doc) = open(language, &text);
+        apply(
+            &mut writer,
+            vec![Command::AddComponent {
+                doc,
+                component: std::sync::Arc::new(
+                    model::annotation::import("http://example.org/new").into(),
+                ),
+            }],
+        );
+        assert_text_is_model(&writer, doc, format);
+        once(&text_of(&writer, doc));
+    }
+}
+
+/// A comment above the first child of an RDF/XML header goes with it.
+#[test]
+fn moving_a_header_child_takes_its_comments_along() {
+    let text = HEADER_XML.replace(
+        "        <owl:imports",
+        "        <!-- About the import. -->\n        <owl:imports",
+    );
+    let (mut writer, doc) = rdf_xml(&text);
+    let g = TextGroup::OntologyAnnotations;
+    let beta = item(&writer, doc, g, "Beta");
+    let alpha = item(&writer, doc, g, "Alpha");
+    let new = moved(&mut writer, doc, Format::RdfXml, beta, Some(alpha));
+    assert_order(
+        &new,
+        &[
+            "About the import",
+            "imports",
+            "About the comment",
+            "Beta",
+            "Alpha",
+        ],
+    );
+    let (mut writer, doc) = rdf_xml(&text);
+    apply(
+        &mut writer,
+        vec![Command::AddComponent {
+            doc,
+            component: std::sync::Arc::new(
+                model::annotation::import("http://example.org/new").into(),
+            ),
+        }],
+    );
+    assert_order(
+        &text_of(&writer, doc),
+        &[
+            "example.org/new",
+            "About the import",
+            "example.org/a",
+            "Alpha",
+            "About the comment",
+            "Beta",
+        ],
+    );
+}
