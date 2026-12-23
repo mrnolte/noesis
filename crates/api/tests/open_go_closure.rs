@@ -67,7 +67,8 @@ fn go_closure_usable_within_limit() {
     assert!(within, "usable after {usable:?}, limit 15 s");
 }
 
-/// Closing the GO closure while its source texts are mapped returns at once (limit 500 ms), and the old mappings end;
+/// Closing the GO closure while its source texts are mapped does not wait for them (limit 2 s: it frees the closure
+/// before it returns, about 0.5 s on a shared runner; the mappings take more than twice the limit), and they end;
 /// prints how long they run on, and opening another project right after.
 #[test]
 #[ignore = "needs the GO closure (`just fetch-all`) and a release build"]
@@ -117,8 +118,8 @@ fn close_go_closure_while_mapping() {
          old tasks ended after {ended:?}"
     );
     assert!(
-        closed < Duration::from_millis(500),
-        "closing returns at once"
+        closed < Duration::from_secs(2),
+        "closing took {closed:?}, limit 2 s"
     );
     assert!(ended.is_some(), "the old tasks still run after 120 s");
 }

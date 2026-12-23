@@ -54,6 +54,50 @@ describe("App", () => {
     expect(document.querySelector('[role="tab"]')?.textContent).toContain("mfg");
   });
 
+  it("the_benchmark_from_the_command_line_waits_for_the_open_project", async () => {
+    let opened = () => {};
+    const open = new Promise<void>((resolve) => (opened = resolve));
+    let opening = false;
+    mockIPC(
+      async (cmd) => {
+        switch (cmd) {
+          case "startup":
+            return { path: "/p", data_view_bench: true };
+          case "open_project":
+            opening = true;
+            await open;
+            return {
+              revision: 4,
+              root: "/p",
+              documents: [{ id: 3, path: shownAt("/p/ontologies/mfg.ttl"), origin: { type: "Project" } }],
+              current: 3,
+            };
+          case "view_ontology":
+            return mfgView(4);
+          case "undo_state":
+            return { revision: 4, undo: null, redo: null, undo_len: 0, redo_len: 0 };
+          case "entity_kinds":
+            return { revision: 4, kinds: [{ kind: "Class", count: 0 }] };
+          case "project_files":
+            return { revision: 4, folder: "", entries: [] };
+          default:
+            return null;
+        }
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("main");
+    mountTest(App, { target: document.body });
+    const dialog = () => document.querySelector('[role="dialog"][aria-label="Data View Benchmark"]');
+    await until(() => opening);
+    await tick();
+    expect(dialog()).toBeNull();
+    opened();
+    // Its own tab comes after the one opening shows, so the list it scrolls is in front.
+    await until(() => dialog() !== null);
+    await until(() => (document.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? "").includes("Big"));
+  });
+
   it("status bar shows the format the core read", async () => {
     mockIPC(
       (cmd) => {
