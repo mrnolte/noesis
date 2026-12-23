@@ -745,7 +745,8 @@ fn the_timeout_covers_all_redirects_together() {
 
 #[test]
 fn a_web_page_does_not_replace_a_cached_ontology() {
-    // 0: the ontology, 1: a page in its place, 2: a redirect to a page to log in.
+    // 0: the ontology, 1: a page in its place, 2: a redirect to a page to log in, 3 to 5: pages without a doctype
+    // whose first line looks like triples.
     let phase = Arc::new(AtomicUsize::new(0));
     let now = phase.clone();
     let page = || Reply::ok("text/html; charset=utf-8", "<html>Please log in</html>");
@@ -754,6 +755,15 @@ fn a_web_page_does_not_replace_a_cached_ontology() {
             move |request| match (request.path.as_str(), now.load(Ordering::SeqCst)) {
                 ("/login", _) | (_, 1) => page(),
                 (_, 2) => Reply::status(302).header("Location", "/login"),
+                (_, 3) => Reply::ok(
+                    "text/html",
+                    "<html> <head><title>Login</title></head></html>",
+                ),
+                (_, 4) => Reply::ok(
+                    "Application/XHTML+XML; charset=utf-8",
+                    "\u{feff}<HTML lang=\"en\"> <body></body></HTML>",
+                ),
+                (_, 5) => Reply::ok("text/html", "<title>Login</title> <form></form>"),
                 _ => Reply::ok("text/turtle", TTL),
             },
         );
@@ -769,7 +779,7 @@ fn a_web_page_does_not_replace_a_cached_ontology() {
         )
     };
     expired().get(&iri).expect("fetches");
-    for answer in [1, 2] {
+    for answer in [1, 2, 3, 4, 5] {
         phase.store(answer, Ordering::SeqCst);
         std::thread::sleep(Duration::from_millis(5));
         let (entry, source) = expired().get(&iri).expect("from the cache");
@@ -794,4 +804,130 @@ fn a_web_page_does_not_replace_a_cached_ontology() {
     phase.store(0, Ordering::SeqCst);
     let (_, source) = expired().refresh(&iri).expect("fetches again");
     assert_eq!(source.how, Obtained::Fetched);
+}
+
+/// The bytes offline access finds for `iri`.
+fn offline(folder: &Folder, iri: &str) -> String {
+    let options = WebOptions {
+        offline: true,
+        ..quick()
+    };
+    let (entry, _) = web(folder, options)
+        .get(iri)
+        .unwrap_or_else(|e| panic!("{iri} offline: {e:?}"));
+    String::from_utf8_lossy(&entry.bytes).into_owned()
+}
+
+#[test]
+fn an_ontology_served_as_a_web_page_replaces_the_cached_one() {
+    let triples = "<http://e/o> <http://e/p> <http://e/new> .\n";
+    let changed = Arc::new(AtomicBool::new(false));
+    let now = changed.clone();
+    let server = Server::start(move |_| {
+        if now.load(Ordering::SeqCst) {
+            Reply::ok("text/html", triples)
+        } else {
+            Reply::ok("text/turtle", TTL)
+        }
+    });
+    let folder = Folder::new();
+    let iri = server.url("/o");
+    let web = web(&folder, quick());
+    web.get(&iri).expect("fetches");
+    changed.store(true, Ordering::SeqCst);
+    let (_, source) = web.refresh(&iri).expect("fetches again");
+    assert_eq!(source.how, Obtained::Fetched);
+    assert_eq!(offline(&folder, &iri), triples);
+}
+
+#[test]
+fn a_web_page_behind_a_redirect_keeps_the_ontology_there() {
+    let down = Arc::new(AtomicBool::new(false));
+    let now = down.clone();
+    let server =
+        Server::start(
+            move |request| match (request.path.as_str(), now.load(Ordering::SeqCst)) {
+                ("/alt", _) => Reply::status(301).header("Location", "/o.ttl"),
+                (_, true) => Reply::ok("text/html", "<html>Under maintenance</html>"),
+                _ => Reply::ok("text/turtle", TTL),
+            },
+        );
+    let folder = Folder::new();
+    let iri = server.url("/o.ttl");
+    let web = web(&folder, quick());
+    web.get(&iri).expect("fetches");
+    down.store(true, Ordering::SeqCst);
+    let alt = web.get(&server.url("/alt"));
+    assert!(matches!(alt, Err(Attempt::Network { .. })), "{alt:?}");
+    assert_eq!(offline(&folder, &iri), TTL);
+    // Another spelling of the same address.
+    let spelled = web.refresh(&format!("{iri}#"));
+    assert!(
+        matches!(spelled, Err(Attempt::Network { .. })),
+        "{spelled:?}"
+    );
+    assert_eq!(offline(&folder, &iri), TTL);
+}
+
+#[test]
+fn an_address_that_now_redirects_to_a_web_page_keeps_its_ontology() {
+    let down = Arc::new(AtomicBool::new(false));
+    let now = down.clone();
+    let server =
+        Server::start(
+            move |request| match (request.path.as_str(), now.load(Ordering::SeqCst)) {
+                ("/alt", _) => Reply::status(301).header("Location", "/o.ttl"),
+                ("/o.ttl", false) => Reply::ok("text/turtle", TTL),
+                ("/o.ttl", true) => Reply::status(302).header("Location", "/login"),
+                _ => Reply::ok("text/html", "<html>Please log in</html>"),
+            },
+        );
+    let folder = Folder::new();
+    let iri = server.url("/o.ttl");
+    let web = web(&folder, quick());
+    web.get(&iri).expect("fetches");
+    down.store(true, Ordering::SeqCst);
+    let alt = web.get(&server.url("/alt"));
+    assert!(matches!(alt, Err(Attempt::Network { .. })), "{alt:?}");
+    assert_eq!(offline(&folder, &iri), TTL);
+}
+
+#[test]
+fn a_confirmed_web_page_does_not_replace_a_cached_ontology() {
+    let down = Arc::new(AtomicBool::new(false));
+    let now = down.clone();
+    let server =
+        Server::start(
+            move |request| match (request.path.as_str(), now.load(Ordering::SeqCst)) {
+                ("/maintenance", _) if request.headers.contains_key("if-none-match") => {
+                    Reply::status(304)
+                }
+                ("/maintenance", _) => {
+                    Reply::ok("text/html", "<html>Under maintenance</html>").header("ETag", "\"m\"")
+                }
+                (_, true) => Reply::status(302).header("Location", "/maintenance"),
+                _ => Reply::ok("text/turtle", TTL),
+            },
+        );
+    let folder = Folder::new();
+    let (a, b) = (server.url("/a"), server.url("/b"));
+    let expired = web(
+        &folder,
+        WebOptions {
+            max_age: Duration::ZERO,
+            ..quick()
+        },
+    );
+    expired.get(&a).expect("fetches");
+    down.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(5));
+    // Nothing is lost for an address that had no ontology: the page is kept and confirmed.
+    expired.get(&b).expect("fetches the page");
+    let (_, source) = expired.refresh(&b).expect("confirms the page");
+    assert_eq!(source.how, Obtained::Revalidated);
+    let (entry, source) = expired.get(&a).expect("from the cache");
+    assert_eq!(source.how, Obtained::Cached { stale: true });
+    assert_eq!(&entry.bytes[..], TTL.as_bytes());
+    assert!(matches!(expired.refresh(&a), Err(Attempt::Network { .. })));
+    assert_eq!(offline(&folder, &a), TTL);
 }

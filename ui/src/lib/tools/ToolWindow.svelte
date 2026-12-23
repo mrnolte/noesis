@@ -11,6 +11,7 @@
   import { enterPlace, leavePlace } from "../actions/place.svelte";
   import { hide, TOOL_KEY_ACTIONS, TOOL_MENU } from "../actions/tree";
   import { icons } from "../icons";
+  import { composing } from "../shell/keys";
   import type { MenuEntry } from "../shell/menu";
   import FilterChip from "../shell/FilterChip.svelte";
   import Popup from "../shell/Popup.svelte";
@@ -136,6 +137,7 @@
   }
 
   function filterKey(event: KeyboardEvent) {
+    if (composing(event)) return;
     // Find… leaves its key to text fields; in the filter field it selects what is typed.
     if (actionFor(event, "app", [findAction]) !== undefined) {
       event.preventDefault();

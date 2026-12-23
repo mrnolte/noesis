@@ -141,6 +141,108 @@ describe("tool window tree", () => {
     expect(labels(tree)).toEqual(["top", "  A", "    B", "    C", "  L", "  N", "  X"]);
   });
 
+  /** What a refresh looks at with `kids` all open: the ids it reads and the paths it takes apart. */
+  async function refreshWork(kids: Record<string, string[]>): Promise<number> {
+    const src = source(kids);
+    const id = src.id;
+    const tree = new TreeModel(src);
+    await tree.load();
+    await tree.expandAll("top");
+    expect(tree.rows.filter((r) => r.open)).toHaveLength(Object.keys(kids).length);
+    let work = 0;
+    src.id = (node) => {
+      work++;
+      return id(node);
+    };
+    const split = vi.spyOn(String.prototype, "split");
+    try {
+      await tree.refresh();
+      work += split.mock.calls.length;
+    } finally {
+      split.mockRestore();
+    }
+    return work;
+  }
+
+  it("a_refresh_grows_linearly_with_the_open_rows", async () => {
+    /** `open` nodes with children, four below each. */
+    const branching = (open: number) =>
+      Object.fromEntries(Array.from({ length: open }, (_, i) => [i === 0 ? "top" : `n${i}`, [1, 2, 3, 4].map((k) => `n${4 * i + k}`)]));
+    /** `open` nodes with a child each, all below one node. */
+    const flat = (open: number) => {
+      const nodes = Array.from({ length: open }, (_, i) => `n${i}`);
+      return { top: nodes, ...Object.fromEntries(nodes.map((n) => [n, [`${n}x`]])) };
+    };
+    // Four times the rows are about four times the work, not sixteen times.
+    expect((await refreshWork(branching(400))) / (await refreshWork(branching(100)))).toBeLessThan(6);
+    expect((await refreshWork(flat(400))) / (await refreshWork(flat(100)))).toBeLessThan(6);
+  });
+
+  it("an_open_folder_that_comes_back_shows_its_files", async () => {
+    for (const between of ["nothing", "a full refresh"]) {
+      const kids: Record<string, string[]> = { top: ["docs", "x"], docs: ["a"] };
+      const tree = new TreeModel(source(kids));
+      const changed = () => tree.refreshLevels((n) => n === "top" || n === "docs");
+      await tree.load();
+      await open(tree, "top", "docs");
+      kids.top = ["x"];
+      delete kids.docs;
+      await changed();
+      expect(labels(tree), between).toEqual(["top", "  x"]);
+      if (between !== "nothing") await tree.refresh();
+      kids.top = ["docs", "x"];
+      kids.docs = ["b", "c"];
+      await changed();
+      expect(labels(tree), between).toEqual(["top", "  docs", "    b", "    c", "  x"]);
+    }
+  });
+
+  it("an_open_row_that_comes_with_a_later_page_shows_its_children", async () => {
+    const many = Array.from({ length: PAGE + 50 }, (_, i) => `n${i}`);
+    const kids: Record<string, string[]> = { top: many, n0: ["deep"] };
+    const tree = new TreeModel(source(kids));
+    await tree.load();
+    await open(tree, "top", "n0");
+    // It moves to the page that is not loaded, then that page comes into sight.
+    kids.top = [...many.slice(1), "n0"];
+    await tree.refresh();
+    expect(labels(tree)).not.toContain("    deep");
+    await tree.fill(0, tree.rows.length);
+    expect(labels(tree).slice(-2)).toEqual(["  n0", "    deep"]);
+  });
+
+  it("a_node_that_moved_over_a_page_border_shows_once", async () => {
+    const many = Array.from({ length: PAGE + 50 }, (_, i) => `n${i}`);
+    const swapped = [...many];
+    [swapped[PAGE - 1], swapped[PAGE]] = [swapped[PAGE], swapped[PAGE - 1]];
+    const unique = (tree: TreeModel<string>) => {
+      const keys = tree.rows.map((r) => r.key);
+      expect(new Set(keys).size).toBe(keys.length);
+    };
+    const kids: Record<string, string[]> = { top: many };
+    const src = source(kids);
+    const tree = new TreeModel(src);
+    await tree.load();
+    await open(tree, "top");
+    kids.top = swapped;
+    await tree.fill(PAGE, tree.rows.length);
+    unique(tree);
+    expect(tree.rows).toHaveLength(1 + many.length);
+    expect(tree.rows[1 + PAGE].node).toBe(many[PAGE - 1]);
+    expect(tree.rows[PAGE].node).toBeNull();
+    // The refresh that follows the change fills the place left.
+    await tree.refresh();
+    expect(tree.rows.slice(1).map((r) => r.node)).toEqual(swapped);
+    // The hierarchy changes between the answers for the pages of one refresh.
+    const children = src.children;
+    src.children = (node, offset, limit) => {
+      if (offset === PAGE) kids.top = many;
+      return children(node, offset, limit);
+    };
+    await tree.refresh();
+    unique(tree);
+  });
+
   it("filter_shows_flat_matches", async () => {
     const tree = new TreeModel(source());
     await tree.load();
@@ -263,6 +365,141 @@ describe("pages that come late or not at all", () => {
     await first;
     expect(labels(tree)).toContain("    new");
     expect(labels(tree)).not.toContain("    old");
+  });
+
+  it("a_refresh_of_a_level_during_a_full_one_keeps_its_newer_answer", async () => {
+    const rest = deferred<{ nodes: string[]; total: number }>();
+    let child = "first";
+    let slow = false;
+    const plain = source();
+    const tree = new TreeModel<string>({
+      ...plain,
+      children: async (node, offset, limit) => {
+        if (node === "A") return { nodes: [child], total: 1 };
+        return node === "L" && slow ? rest.promise : plain.children(node, offset, limit);
+      },
+    });
+    await tree.load();
+    await open(tree, "top", "A");
+    await open(tree, "top", "L");
+    slow = true;
+    const full = tree.refresh();
+    // The full refresh has the answer for A and waits for L.
+    await new Promise((resolve) => setTimeout(resolve));
+    child = "newer";
+    await tree.refreshLevels((n) => n === "A");
+    rest.resolve({ nodes: ["C"], total: 1 });
+    await full;
+    expect(labels(tree)).toContain("    newer");
+    expect(labels(tree)).not.toContain("    first");
+  });
+
+  it("a_row_revealed_during_a_refresh_stays_selected", async () => {
+    const late = "top\u0000N\u0000n420";
+    // The refresh waits for a node before or after the one revealed; the page of the row comes while it
+    // does or after that.
+    for (const slow of ["A", "X"]) {
+      for (const after of [false, true]) {
+        const gate = deferred<void>();
+        const page = deferred<void>();
+        let during = false;
+        const plain = source();
+        const tree = new TreeModel<string>({
+          ...plain,
+          children: async (node, offset, limit) => {
+            if (during && node === slow) await gate.promise;
+            else if (during && after && node === "N" && offset > 0) await page.promise;
+            return plain.children(node, offset, limit);
+          },
+        });
+        await tree.load();
+        await open(tree, "top", "A");
+        await open(tree, "top", "N");
+        await open(tree, "top", "X");
+        during = true;
+        const full = tree.refresh();
+        await new Promise((resolve) => setTimeout(resolve));
+        const revealing = tree.revealPlaces(["top", "N", "n420"], [0, 2, 420]);
+        if (!after) await revealing;
+        gate.resolve();
+        await new Promise((resolve) => setTimeout(resolve));
+        page.resolve();
+        await full;
+        expect(await revealing, `${slow} ${after}`).toBe(late);
+        expect(tree.selected, `${slow} ${after}`).toBe(late);
+        expect(tree.selectedRows().map((r) => r.node), `${slow} ${after}`).toEqual(["n420"]);
+      }
+    }
+  });
+
+  it("a_row_revealed_during_a_refresh_is_found_if_its_answer_comes_last", async () => {
+    const page = deferred<void>();
+    let during = false;
+    let asked = 0;
+    const plain = source();
+    const tree = new TreeModel<string>({
+      ...plain,
+      children: async (node, offset, limit) => {
+        // Only the first request, for the row revealed, is late; the refresh gets its own answer.
+        if (during && node === "N" && offset > 0 && ++asked === 1) await page.promise;
+        return plain.children(node, offset, limit);
+      },
+    });
+    await tree.load();
+    await open(tree, "top", "N");
+    during = true;
+    const full = tree.refresh();
+    const revealing = tree.revealPlaces(["top", "N", "n420"], [0, 2, 420]);
+    await full;
+    page.resolve();
+    expect(await revealing).toBe("top\u0000N\u0000n420");
+  });
+
+  it("a_page_asked_after_a_refresh_of_its_level_began_comes_into_it", async () => {
+    const page = deferred<void>();
+    let during = false;
+    const plain = source();
+    const tree = new TreeModel<string>({
+      ...plain,
+      children: async (node, offset, limit) => {
+        if (during && node === "N" && offset === 0) await page.promise;
+        return plain.children(node, offset, limit);
+      },
+    });
+    await tree.load();
+    await open(tree, "top", "N");
+    during = true;
+    const level = tree.refreshLevels((n) => n === "N");
+    expect(await tree.revealPlaces(["top", "N", "n420"], [0, 2, 420])).toBe("top\u0000N\u0000n420");
+    page.resolve();
+    await level;
+    expect(tree.selectedRows().map((r) => r.node)).toEqual(["n420"]);
+  });
+
+  it("a_row_whose_first_page_a_refresh_overtook_shows_its_children", async () => {
+    const child = deferred<{ nodes: string[]; total: number }>();
+    const top = deferred<void>();
+    let calls = 0;
+    let during = false;
+    const plain = source();
+    const tree = new TreeModel<string>({
+      ...plain,
+      children: async (node, offset, limit) => {
+        if (node === null && during) await top.promise;
+        if (node === "A" && ++calls === 1) return child.promise;
+        return plain.children(node, offset, limit);
+      },
+    });
+    await tree.load();
+    await open(tree, "top");
+    const opening = tree.expand(tree.rows[1]);
+    during = true;
+    const full = tree.refresh();
+    child.resolve({ nodes: ["old"], total: 1 });
+    await opening;
+    top.resolve();
+    await full;
+    expect(labels(tree).slice(0, 4)).toEqual(["top", "  A", "    B", "    C"]);
   });
 
   it("a_top_level_longer_than_a_page_loads_by_page", async () => {
