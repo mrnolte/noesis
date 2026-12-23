@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use camino::{Utf8Path, Utf8PathBuf};
-use model::{AxiomKey, Component, ComponentKind, DocId, Revision, Snapshot};
+use model::{AxiomKey, Component, ComponentKind, DocId, Snapshot};
 use resolver::{Import, Resolution};
 
 /// Every import of every loaded document and how it resolved while loading, as the resolver found them, with the
@@ -17,8 +17,8 @@ pub(crate) struct Resolutions {
     all: Vec<Import>,
     /// The index in `all` of each import, by importing file, then IRI.
     by_edge: HashMap<Utf8PathBuf, HashMap<String, usize>>,
-    /// The graph of the snapshot asked last; the resolutions do not change, the snapshot does.
-    graph: Mutex<Option<Arc<ImportGraph>>>,
+    /// The snapshot asked last and its graph; the resolutions do not change, the snapshot does.
+    graph: Mutex<Option<(Snapshot, Arc<ImportGraph>)>>,
 }
 
 impl Resolutions {
@@ -96,19 +96,21 @@ impl Resolutions {
         model.len() == resolved && model.iter().all(|(from, iri)| self.of(from, iri).is_some())
     }
 
-    /// The imports between the documents of `snapshot`: kept for the snapshot asked last, built once per revision.
+    /// The imports between the documents of `snapshot`, kept for the snapshot asked last.
     pub(crate) fn graph(&self, snapshot: &Snapshot) -> Arc<ImportGraph> {
         let kept = self
             .graph
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-            .filter(|graph| graph.revision == snapshot.revision());
+            .as_ref()
+            .filter(|(kept, _)| kept.same_documents(snapshot))
+            .map(|(_, graph)| Arc::clone(graph));
         if let Some(graph) = kept {
             return graph;
         }
         let graph = Arc::new(ImportGraph::new(self, snapshot));
-        *self.graph.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&graph));
+        *self.graph.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((snapshot.clone(), Arc::clone(&graph)));
         graph
     }
 }
@@ -140,7 +142,6 @@ pub(crate) struct Edge {
 /// The import components of each document of one snapshot and the documents they resolved to.
 #[derive(Debug)]
 pub(crate) struct ImportGraph {
-    revision: Revision,
     /// Each document's imports in key order.
     edges: HashMap<DocId, Vec<Edge>>,
 }
@@ -172,10 +173,7 @@ impl ImportGraph {
                 (document.id(), edges)
             })
             .collect();
-        ImportGraph {
-            revision: snapshot.revision(),
-            edges,
-        }
+        ImportGraph { edges }
     }
 
     /// The imports of `doc` in key order; none for a document the snapshot does not have.
@@ -241,6 +239,32 @@ mod tests {
         );
         // The same snapshot asks once.
         assert!(Arc::ptr_eq(&graph, &resolutions.graph(&snapshot)));
+    }
+
+    /// Two states a transaction goes through have one revision; each has its own graph.
+    #[test]
+    fn a_state_of_a_transaction_has_its_own_graph() {
+        let resolutions = Resolutions::default();
+        let parsed = model::load(
+            b"Ontology(<http://example.org/o>)",
+            &model::LoadOptions::default(),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let mut workspace = model::Workspace::new();
+        let mut change = workspace.change();
+        let doc = change.add_document("o.ofn".into(), model::Editable::default(), parsed);
+        let before = change.preview();
+        assert!(resolutions.graph(&before).edges(doc).is_empty());
+        let import = Arc::new(model::annotation::import("http://example.org/new").into());
+        change
+            .document_mut(doc)
+            .unwrap_or_else(|| panic!("no document"))
+            .store_mut()
+            .insert(import)
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        let after = change.preview();
+        assert_eq!(before.revision(), after.revision());
+        assert_eq!(resolutions.graph(&after).edges(doc).len(), 1);
     }
 
     /// An import added by an edit is in the graph of the next revision, unresolved until the next reload.

@@ -17,7 +17,7 @@ use crate::text::{Src, Text};
 
 use quick_xml::events::Event;
 
-pub(crate) use model::vocab::{RDF, XML};
+pub(crate) use model::vocab::{RDF, XML, XMLNS};
 
 /// UTF-8 encoding of U+FEFF.
 const BOM: &str = "\u{feff}";
@@ -1330,7 +1330,7 @@ impl Scope {
         let qname = &text[name];
         match qname.split_once(':') {
             Some(("xml", local)) => Ok((XML.to_owned(), local)),
-            Some(("xmlns", local)) => Ok(("http://www.w3.org/2000/xmlns/".to_owned(), local)),
+            Some(("xmlns", local)) => Ok((XMLNS.to_owned(), local)),
             Some((prefix, local)) => match self.namespace(prefix) {
                 Some(ns) => Ok((ns.to_owned(), local)),
                 None => Err(error(start, &format!("undeclared prefix `{prefix}`"))),

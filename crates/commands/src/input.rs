@@ -1,7 +1,6 @@
 //! Planning input in the source view: a text edit becomes a transaction with the model changes it makes.
 
-use model::prefixes::is_prefix_name;
-use model::wellformed::is_absolute_iri;
+use model::prefixes::{name_fits, namespace_fits};
 use model::{AxiomId, DocId, ParsedOntology, Revision, Snapshot};
 use std::sync::Arc;
 
@@ -110,17 +109,22 @@ pub fn plan_input_planned(
         edits,
         rejected: reparsed.rejected,
     }];
+    let format = document.format();
     for change in reparsed.prefixes {
-        if !is_prefix_name(&change.name) {
+        // A name undo could not declare again stays as it is.
+        let namespace = change.new.as_ref().or(change.old.as_ref());
+        if !namespace.is_some_and(|namespace| name_fits(format, &change.name, namespace)) {
             continue;
         }
         match change.new {
-            Some(namespace) if is_absolute_iri(&namespace) => commands.push(Command::SetPrefix {
-                doc,
-                prefix: change.name,
-                namespace,
-            }),
-            // A relative namespace stays out of the table, like an invalid one in a loaded file.
+            Some(namespace) if namespace_fits(format, &change.name, &namespace) => {
+                commands.push(Command::SetPrefix {
+                    doc,
+                    prefix: change.name,
+                    namespace,
+                });
+            }
+            // A namespace the format does not allow stays out of the table.
             Some(_) => {}
             None => commands.push(Command::RemovePrefix {
                 doc,

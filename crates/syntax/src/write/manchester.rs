@@ -20,7 +20,7 @@ use crate::blocks::{Block, BlockKind, BlockNodes, FrameKind};
 use crate::manchester::Reader;
 use crate::source::SourceText;
 use crate::text::Text;
-use crate::write::layout::{Piece, deletion_range, eol, splice};
+use crate::write::layout::{Asides, List, Piece, deletion_range, eol};
 use crate::write::{NotWritable, Phase, TextEdit, describe};
 use crate::{SyntaxLanguage, SyntaxTree, parse};
 
@@ -558,7 +558,7 @@ impl Frame<'_, '_> {
             .find_map(|s| {
                 s.entries
                     .first()
-                    .map(|e| text.slice(s.keyword.end..e.start).into_owned())
+                    .map(|e| Asides::Hash.white(&text.slice(s.keyword.end..e.start)))
             })
             .unwrap_or_else(|| {
                 if self.is_header() {
@@ -570,12 +570,10 @@ impl Frame<'_, '_> {
         let section_gap = match view.sections.len() {
             0 if self.is_header() => self.style.eol.to_owned(),
             0 => self.style.section_gap.clone(),
-            1 => text
-                .slice(view.head_end..view.sections[0].range.start)
-                .into_owned(),
-            n => text
-                .slice(view.sections[n - 2].range.end..view.sections[n - 1].range.start)
-                .into_owned(),
+            1 => Asides::Hash.white(&text.slice(view.head_end..view.sections[0].range.start)),
+            n => Asides::Hash.white(
+                &text.slice(view.sections[n - 2].range.end..view.sections[n - 1].range.start),
+            ),
         };
         let new_section = |keyword: &str, entries: &[String]| {
             let gap = self.style.entry_gap(&keyword_gap);
@@ -626,25 +624,34 @@ impl Frame<'_, '_> {
                 pieces.push(Piece::Keep(i));
                 continue;
             }
-            if entry_pieces.is_empty() {
-                continue;
-            }
-            let first = section.entries[0].start;
-            let last = section.entries[section.entries.len() - 1].end;
+            let (Some(first), Some(last)) = (section.entries.first(), section.entries.last())
+            else {
+                return Err(NotWritable::Partial("a section without entries".to_owned()));
+            };
+            let entries = List::read(
+                text,
+                section.keyword.end..last.end,
+                &section.entries,
+                Asides::Hash,
+                self.style.eol,
+            );
             let gap = if section.entries.len() >= 2 {
-                text.slice(section.entries[0].end..section.entries[1].start)
-                    .into_owned()
+                Asides::Hash.white(&text.slice(section.entries[0].end..section.entries[1].start))
             } else {
                 self.style
-                    .entry_gap(&text.slice(section.keyword.end..first))
+                    .entry_gap(&Asides::Hash.white(&text.slice(section.keyword.end..first.start)))
             };
+            if entry_pieces.is_empty() {
+                pieces.push(Piece::Drop(i, entries.asides(&gap)));
+                continue;
+            }
             pieces.push(Piece::Replace(
                 i,
                 format!(
                     "{}{}{}",
-                    text.slice(section.range.start..first),
-                    splice(text, &section.entries, &entry_pieces, &gap),
-                    text.slice(last..section.range.end)
+                    text.slice(section.range.start..entries.range.start),
+                    entries.splice(&entry_pieces, &gap),
+                    text.slice(last.end..section.range.end)
                 ),
             ));
         }
@@ -671,17 +678,11 @@ impl Frame<'_, '_> {
             return Ok(Some(out));
         }
         let slots: Vec<Range<usize>> = view.sections.iter().map(|s| s.range.clone()).collect();
-        let body = splice(text, &slots, &pieces, &section_gap);
-        if body.is_empty() {
-            return Ok(Some(format!("{head_text}{tail}")));
-        }
-        let lead = if matches!(pieces.first(), Some(Piece::New(_))) {
-            section_gap.clone()
-        } else {
-            text.slice(view.head_end..view.sections[0].range.start)
-                .into_owned()
-        };
-        Ok(Some(format!("{head_text}{lead}{body}{tail}")))
+        let within = view.head_end..slots.last().map_or(view.head_end, |last| last.end);
+        let list = List::read(text, within, &slots, Asides::Hash, self.style.eol);
+        let head_text = format!("{head_text}{}", text.slice(view.head_end..list.range.start));
+        let body = list.splice(&pieces, &section_gap);
+        Ok(Some(format!("{head_text}{body}{tail}")))
     }
 }
 
@@ -1029,24 +1030,24 @@ fn detect_style(tree: &SyntaxTree, blocks: &[Block], eol: &'static str) -> Frame
             continue;
         };
         if !section_found && !view.sections.is_empty() {
-            style.section_gap = if view.sections.len() >= 2 {
-                text.slice(view.sections[0].range.end..view.sections[1].range.start)
-                    .into_owned()
+            let before = if view.sections.len() >= 2 {
+                view.sections[0].range.end..view.sections[1].range.start
             } else {
-                text.slice(view.head_end..view.sections[0].range.start)
-                    .into_owned()
+                view.head_end..view.sections[0].range.start
             };
+            style.section_gap = Asides::Hash.white(&text.slice(before));
             section_found = view.sections.len() >= 2;
         }
         for section in &view.sections {
             if !keyword_found && let Some(first) = section.entries.first() {
-                style.keyword_gap = text.slice(section.keyword.end..first.start).into_owned();
+                style.keyword_gap =
+                    Asides::Hash.white(&text.slice(section.keyword.end..first.start));
                 keyword_found = true;
             }
             if style.entry_gap.is_none() && !section.single && section.entries.len() >= 2 {
                 style.entry_gap = Some(
-                    text.slice(section.entries[0].end..section.entries[1].start)
-                        .into_owned(),
+                    Asides::Hash
+                        .white(&text.slice(section.entries[0].end..section.entries[1].start)),
                 );
             }
         }

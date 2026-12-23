@@ -64,6 +64,9 @@ pub(crate) fn new_triples<K: Clone>(
     let mut subjects: Vec<(Arc<str>, Pairs<K>)> = Vec::new();
     let mut blank_roots: Vec<Arc<str>> = Vec::new();
     let mut anonymous: Vec<(Arc<str>, Pairs<K>)> = Vec::new();
+    // Where in its list each subject is, and the labels in `blank_roots`.
+    let mut places: HashMap<Term, usize> = HashMap::new();
+    let mut seen: HashSet<Arc<str>> = HashSet::new();
     for (r, order) in roots {
         let t = &triples[r];
         match &t.subject {
@@ -74,13 +77,14 @@ pub(crate) fn new_triples<K: Clone>(
                 } else {
                     &mut anonymous
                 };
-                match list.iter_mut().find(|(s, _)| s == subject) {
+                let place = *places.entry(t.subject.clone()).or_insert(list.len());
+                match list.get_mut(place) {
                     Some((_, pairs)) => pairs.push(pair),
                     None => list.push((subject.clone(), vec![pair])),
                 }
             }
             Term::Blank(label) => {
-                if !blank_roots.contains(label) {
+                if seen.insert(label.clone()) {
                     blank_roots.push(label.clone());
                 }
             }

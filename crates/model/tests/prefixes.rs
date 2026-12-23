@@ -5,7 +5,7 @@ mod common;
 use common::parse;
 
 use camino::Utf8PathBuf;
-use model::prefixes::{Prefixes, is_prefix_name};
+use model::prefixes::{Prefixes, is_prefix_name, name_fits, namespace_fits};
 use model::{DocId, Document, Editable};
 
 fn entries(prefixes: &Prefixes) -> Vec<(&str, &str)> {
@@ -107,4 +107,42 @@ fn functional_syntax_knows_the_predefined_prefixes() {
         parsed,
     );
     assert_eq!(entries(doc.prefixes()), vec![("", "http://example.org/")]);
+}
+
+/// RDF/XML takes the names of XML, the other formats those of Turtle; what XML reserves is no prefix of its own.
+#[test]
+fn prefix_rules_follow_the_format() {
+    use model::Format;
+    use model::vocab::{XML, XMLNS};
+
+    const EX: &str = "http://example.org/";
+    let fits = |format, name: &str, namespace: &str| {
+        (
+            name_fits(format, name, namespace),
+            namespace_fits(format, name, namespace),
+        )
+    };
+    for format in [
+        Format::RdfXml,
+        Format::Turtle,
+        Format::Manchester,
+        Format::Functional,
+    ] {
+        let xml = format == Format::RdfXml;
+        for name in ["", "ex", "ä", "a.b", "𝐀"] {
+            assert_eq!(fits(format, name, EX), (true, true), "{format} {name}");
+        }
+        for name in ["_ex", "a."] {
+            assert_eq!(fits(format, name, EX), (xml, true), "{format} {name}");
+        }
+        for name in ["1a", "a b", "a:b"] {
+            assert_eq!(fits(format, name, EX), (false, true), "{format} {name}");
+        }
+        assert_eq!(fits(format, "ex", "o#"), (true, false), "{format}");
+        assert_eq!(fits(format, "xmlns", EX), (!xml, true), "{format}");
+        assert_eq!(fits(format, "xml", EX), (!xml, true), "{format}");
+        assert_eq!(fits(format, "xml", XML), (true, true), "{format}");
+        assert_eq!(fits(format, "ex", XML), (true, !xml), "{format}");
+        assert_eq!(fits(format, "ex", XMLNS), (true, !xml), "{format}");
+    }
 }

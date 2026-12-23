@@ -18,7 +18,7 @@ use crate::SyntaxLanguage;
 use crate::blocks::{BlockNodes, children};
 use crate::source::SourceText;
 use crate::text::Text;
-use crate::write::layout::{column, deletion_range, eol, spaces};
+use crate::write::layout::{Asides, Item, List, column, deletion_range, eol, spaces};
 use crate::write::prefixes::declarations;
 use crate::write::{DocChange, NotWritable, TextEdit, Written, replay_document};
 use crate::xml::parse_element;
@@ -285,7 +285,7 @@ pub(crate) fn move_edits(
             },
         ) if block == b2 => xml_children(source, block, child, c2, after, eol),
         (Slot::Block(from), Slot::Block(to)) => Ok(move_block(source, from, to, after, eol)),
-        (Slot::Attr(from), Slot::Attr(to)) => xml_attrs(source, from, to, after),
+        (Slot::Attr(from), Slot::Attr(to)) => xml_attrs(source, from, to, after, eol),
         _ => Err(NotWritable::Partial(
             "the two items stand in different places".to_owned(),
         )),
@@ -557,8 +557,9 @@ struct Entry {
     predicate: String,
     /// Between the predicate and the first object.
     between: String,
-    /// The objects, each with the position it had (entry, object).
-    objects: Vec<((usize, usize), String)>,
+    /// The objects, numbered by the entry and place they had, and how to write them.
+    objects: Vec<Item>,
+    list: List,
     /// Between two objects.
     gap: String,
     changed: bool,
@@ -566,12 +567,11 @@ struct Entry {
 
 impl Entry {
     fn text(&self) -> String {
-        let objects: Vec<&str> = self.objects.iter().map(|(_, o)| o.as_str()).collect();
         format!(
             "{}{}{}",
             self.predicate,
             self.between,
-            objects.join(&self.gap)
+            self.list.arrange(self.objects.clone(), &self.gap)
         )
     }
 }
@@ -583,7 +583,7 @@ fn turtle_entries(
     from: (usize, usize),
     to: (usize, usize),
     after: bool,
-    eol: &str,
+    eol: &'static str,
 ) -> Result<Vec<TextEdit>, NotWritable> {
     let tree = source.tree();
     let text = tree.text();
@@ -617,34 +617,41 @@ fn turtle_entries(
             ));
         }
         let gap = if objects.len() >= 2 {
-            text.slice(objects[0].end_byte()..objects[1].start_byte())
-                .into_owned()
+            Asides::Hash.white(&text.slice(objects[0].end_byte()..objects[1].start_byte()))
         } else if multiline {
             format!(" ,{eol}{}", spaces(column(text, first.start_byte())))
         } else {
             ", ".to_owned()
         };
+        let object_slots: Vec<Range<usize>> = objects.iter().map(|o| o.byte_range()).collect();
+        let list = List::read(
+            text,
+            first.start_byte()..last.end_byte(),
+            &object_slots,
+            Asides::Hash,
+            eol,
+        )
+        .numbered(i);
         entries.push(Entry {
             old: Some(i),
             predicate: text.slice(predicate.byte_range()).into_owned(),
             between: text
                 .slice(predicate.end_byte()..first.start_byte())
                 .into_owned(),
-            objects: objects
-                .iter()
-                .enumerate()
-                .map(|(j, o)| ((i, j), text.slice(o.byte_range()).into_owned()))
-                .collect(),
+            objects: list.items.clone(),
+            list,
             gap,
             changed: false,
         });
     }
+    let all = slots[0].start..slots[slots.len() - 1].end;
+    let rows = List::read(text, all, &slots, Asides::Hash, eol);
     let find = |entries: &[Entry], id: (usize, usize)| -> Option<(usize, usize)> {
         entries.iter().enumerate().find_map(|(e, entry)| {
             entry
                 .objects
                 .iter()
-                .position(|(o, _)| *o == id)
+                .position(|o| o.old == Some(id))
                 .map(|j| (e, j))
         })
     };
@@ -653,7 +660,9 @@ fn turtle_entries(
         .ok_or_else(|| NotWritable::NotLocated("the moved entry".to_owned()))?;
     let moved = entries[e].objects.remove(j);
     let predicate = entries[e].predicate.clone();
-    let between = entries[e].between.clone();
+    // A comment between predicate and object stays with the old entry.
+    let between = Asides::Hash.white(&entries[e].between);
+    let list = entries[e].list.clone();
     let gap = entries[e].gap.clone();
     // An entry of one object moves whole: it keeps its text and the gap before it, and with that a comment above it.
     let whole = if entries[e].objects.is_empty() && !entries[e].changed {
@@ -671,6 +680,11 @@ fn turtle_entries(
         find(&entries, to).ok_or_else(|| NotWritable::NotLocated("the target entry".to_owned()))?;
     let at = if after { k + 1 } else { k };
     if entries[t].predicate == predicate {
+        // The comments of an entry that goes stay with its object.
+        let moved = match &whole {
+            Some(entry) => moved.instead_of(&rows.items[from.0], &entry.between),
+            None => moved,
+        };
         entries[t].objects.insert(at, moved);
         entries[t].changed = true;
     } else {
@@ -684,6 +698,7 @@ fn turtle_entries(
                 predicate,
                 between,
                 objects: vec![moved],
+                list,
                 gap,
                 changed: true,
             },
@@ -699,8 +714,9 @@ fn turtle_entries(
             let tail = Entry {
                 old: None,
                 predicate: entries[t].predicate.clone(),
-                between: entries[t].between.clone(),
+                between: Asides::Hash.white(&entries[t].between),
                 objects: rest,
+                list: entries[t].list.clone(),
                 gap: entries[t].gap.clone(),
                 changed: true,
             };
@@ -713,24 +729,17 @@ fn turtle_entries(
     } else {
         format!(" ;{eol}{}", spaces(column(text, slots[0].start)))
     };
-    // A kept entry keeps its gap and with it a comment above it; a new one gets the gap of the list.
-    let mut out = String::new();
-    for (n, entry) in entries.iter().enumerate() {
-        if n > 0 {
-            match entry.old {
-                Some(i) if i > 0 => out.push_str(&text.slice(slots[i - 1].end..slots[i].start)),
-                _ => out.push_str(&property_gap),
-            }
-        }
-        match entry.old {
-            Some(i) if !entry.changed => out.push_str(&text.slice(slots[i].clone())),
-            _ => out.push_str(&entry.text()),
-        }
-    }
-    let whole = slots[0].start..slots[slots.len() - 1].end;
+    let entries = entries
+        .iter()
+        .map(|entry| match entry.old {
+            Some(i) if !entry.changed => rows.items[i].clone(),
+            Some(i) => rows.items[i].with_text(entry.text()),
+            None => Item::new(entry.text()),
+        })
+        .collect();
     Ok(vec![TextEdit {
-        range: whole,
-        text: out,
+        text: rows.arrange(entries, &property_gap),
+        range: rows.range,
     }])
 }
 
@@ -741,7 +750,7 @@ fn xml_children(
     from: usize,
     to: usize,
     after: bool,
-    eol: &str,
+    eol: &'static str,
 ) -> Result<Vec<TextEdit>, NotWritable> {
     let text = source.text();
     let range = source.blocks()[block].range.clone();
@@ -753,7 +762,9 @@ fn xml_children(
     } else {
         format!("{eol}{}", spaces(column(text, slots[0].start)))
     };
-    Ok(vec![reordered(text, &slots, from, to, after, &gap)])
+    let content = element.tag.end..element.end_tag.map_or(element.range.end, |end| end.start);
+    let list = List::read(text, content, &slots, Asides::Xml, eol);
+    Ok(vec![reordered(list, from, to, after, &gap)])
 }
 
 /// Moves attribute `from` of the root start tag before (or after) attribute `to`.
@@ -762,6 +773,7 @@ fn xml_attrs(
     from: usize,
     to: usize,
     after: bool,
+    eol: &'static str,
 ) -> Result<Vec<TextEdit>, NotWritable> {
     let tree = source.tree();
     let root = tree
@@ -775,39 +787,24 @@ fn xml_attrs(
     } else {
         " ".to_owned()
     };
-    Ok(vec![reordered(text, &slots, from, to, after, &gap)])
+    let attrs = slots[0].start..slots[slots.len() - 1].end;
+    let list = List::read(text, attrs, &slots, Asides::Xml, eol);
+    Ok(vec![reordered(list, from, to, after, &gap)])
 }
 
-/// The list `slots` with item `from` moved before (or after) item `to`, as one edit: every item keeps the gap before
-/// it (and a comment in it); the first item, which had none, gets `gap`.
-fn reordered(
-    text: &Text,
-    slots: &[Range<usize>],
-    from: usize,
-    to: usize,
-    after: bool,
-    gap: &str,
-) -> TextEdit {
-    let mut order: Vec<usize> = (0..slots.len()).filter(|&i| i != from).collect();
+/// `list` with item `from` moved before (or after) item `to`, as one edit: every item keeps the comments above and
+/// beside it; an item that was first and now is not gets `gap`.
+fn reordered(list: List, from: usize, to: usize, after: bool, gap: &str) -> TextEdit {
+    let mut order: Vec<usize> = (0..list.items.len()).filter(|&i| i != from).collect();
     let at = order
         .iter()
         .position(|&i| i == to)
         .map_or(order.len(), |p| if after { p + 1 } else { p });
     order.insert(at, from);
-    let mut out = String::new();
-    for (n, &i) in order.iter().enumerate() {
-        if n > 0 {
-            if i == 0 {
-                out.push_str(gap);
-            } else {
-                out.push_str(&text.slice(slots[i - 1].end..slots[i].start));
-            }
-        }
-        out.push_str(&text.slice(slots[i].clone()));
-    }
+    let items = order.iter().map(|&i| list.items[i].clone()).collect();
     TextEdit {
-        range: slots[0].start..slots[slots.len() - 1].end,
-        text: out,
+        text: list.arrange(items, gap),
+        range: list.range,
     }
 }
 
