@@ -39,13 +39,13 @@ impl Run {
 }
 
 impl CrLf {
-    /// The pairs of `text`.
+    /// The pairs of `text`. Every parse reads the whole text here, and most texts have no carriage return: hence the
+    /// vectorised search, and for `\r` rather than for the frequent `\n`.
     pub(crate) fn of(text: &str) -> CrLf {
         let bytes = text.as_bytes();
         CrLf::from_offsets(
-            (1..bytes.len())
-                .filter(|&i| bytes[i] == b'\n' && bytes[i - 1] == b'\r')
-                .map(|i| i - 1)
+            memchr::memchr_iter(b'\r', bytes)
+                .filter(|&at| bytes.get(at + 1) == Some(&b'\n'))
                 .collect(),
         )
     }
@@ -191,6 +191,20 @@ mod tests {
         let rope = Rope::from_str(&raw);
         let moved = CrLf::of(text).edited(&rope, range, new.len()).offsets();
         (moved, CrLf::of(&raw).offsets())
+    }
+
+    #[test]
+    fn only_a_carriage_return_before_a_line_feed_makes_a_pair() {
+        for (text, offsets) in [
+            ("", vec![]),
+            ("\r", vec![]),
+            ("\n\r", vec![]),
+            ("\r\n", vec![0]),
+            ("\r\r\n\n", vec![1]),
+            ("\u{1F980}\r\n\rb\n\r\n", vec![4, 9]),
+        ] {
+            assert_eq!(CrLf::of(text).offsets(), offsets, "{text:?}");
+        }
     }
 
     #[test]

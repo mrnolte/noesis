@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 imbl.workspace = true
+memchr.workspace = true
 model.workspace = true
 oxiri.workspace = true
 quick-xml.workspace = true

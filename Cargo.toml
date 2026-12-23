@@ -47,6 +47,8 @@ horned-pretty-rdf = { git = "https://github.com/mrnolte/horned-owl", rev = "24af
 horned-profile = { git = "https://github.com/mrnolte/horned-owl", rev = "24afd6be83a46369b44a1ca3fafc5c0a746bc5c3" }
 # `RdfFormat` appears in Horned-OWL's API but is not re-exported; same major version as Horned-OWL uses.
 oxrdfio = "0.2"
+# Vectorised byte search over whole texts (`syntax`).
+memchr = "2"
 # Root-element namespaces (`syntax`); matches Horned-OWL's version.
 quick-xml = "=0.41.0"
 # Atomic save via temporary file and rename.

@@ -4366,6 +4366,7 @@ dependencies = [
  "criterion",
  "imbl",
  "insta",
+ "memchr",
  "mimalloc",
  "model",
  "oxiri",
