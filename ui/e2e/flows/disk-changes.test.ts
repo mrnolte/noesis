@@ -12,6 +12,8 @@ import { startApp } from "../support/app";
 import { openFromProject, showTool, toolButton, treeRow } from "../support/project";
 import { actionItem, byLabel, byText, choose, chooseIn, contextMenu, dialogButton, fileHolds, Key, mainMenu, shortcut, switchTo, textOf, type, until, windowsOf } from "../support/ui";
 
+type Browser = WebdriverIO.Browser;
+
 const SETTINGS = "[save]\non_focus_loss = false\n";
 const CHANGED = '[role="dialog"][aria-label$="Changed on Disk"]';
 
@@ -19,6 +21,16 @@ const CHANGED = '[role="dialog"][aria-label$="Changed on Disk"]';
 function writeOver(file: string, text: string) {
   writeFileSync(`${file}.writing`, text);
   renameSync(`${file}.writing`, file);
+}
+
+/** Answers „This Window“ and waits until the Project tool window of the next project has taken the place of this one's:
+ *  the panes of the project before stay until the core closed it. */
+async function intoThisWindow(b: Browser) {
+  await b.execute(() => document.querySelector('section[aria-label="Project"]')?.setAttribute("data-before", ""));
+  await (await byText(b, '[role="dialog"] button', "This Window")).click();
+  await switchTo(b, "main");
+  const next = 'section[aria-label="Project"]:not([data-before]) [role="tree"]';
+  await until(b, () => b.execute((sel) => document.querySelector(sel) !== null, next), "the tool windows of the next project");
 }
 
 test("a_question_about_a_file_changed_on_disk_goes_with_the_change_and_asks_again_only_for_a_newer_version", async () => {
@@ -122,8 +134,7 @@ test("undo_after_a_project_switch_takes_back_only_the_open_projects_step", async
 
     await mainMenu(b, "File", "file.recent");
     await chooseIn(b, "file.recent", "recent");
-    await (await byText(b, '[role="dialog"] button', "This Window")).click();
-    await switchTo(b, "main");
+    await intoThisWindow(b);
     await treeRow(b, "Project", "second-project", "second-project.md");
     await makeFile();
     await until(b, () => existsSync(inSecond), "file made in the second project");
@@ -203,19 +214,17 @@ test("a_tool_window_that_fails_late_after_a_project_switch_leaves_the_next_proje
     await (await toolButton(b, "Classes", "Classes Options")).click();
     await chooseIn(b, "tool.viewMode", "Window");
 
-    // Meanwhile the window shows the next project, whose Classes get a window of their own: by the layout it keeps,
-    // or, where it shows them in the project window first, put there.
+    // Meanwhile the window shows the next project. It was never open, so it has the layout of a new window and nothing
+    // of the project before: no Classes, until they are shown and get a window of their own.
     await mainMenu(b, "File", "file.recent");
     await chooseIn(b, "file.recent", "recent");
-    await (await byText(b, '[role="dialog"] button', "This Window")).click();
-    await switchTo(b, "main");
+    await intoThisWindow(b);
     await treeRow(b, "Project", "second-project", "second-project.md");
-    const docked = () => b.$('section[aria-label="Classes"]').isDisplayed().catch(() => false);
-    await until(b, async () => (await windowsOf(b, "tool")).length === 1 || (await docked()), "the next project shows its Classes");
-    if ((await windowsOf(b, "tool")).length === 0) {
-      await (await toolButton(b, "Classes", "Classes Options")).click();
-      await chooseIn(b, "tool.viewMode", "Window");
-    }
+    expect(await b.$('section[aria-label="Classes"]').isDisplayed().catch(() => false), "Classes of the project before").toBe(false);
+    expect(await windowsOf(b, "tool"), "tool windows of the project before").toHaveLength(0);
+    await showTool(b, "Classes");
+    await (await toolButton(b, "Classes", "Classes Options")).click();
+    await chooseIn(b, "tool.viewMode", "Window");
     await until(b, async () => (await windowsOf(b, "tool")).length === 1, "the next project's Classes in a window");
     await switchTo(b, "main");
 

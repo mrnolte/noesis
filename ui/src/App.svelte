@@ -70,9 +70,7 @@
   let kept: WindowPart | null = null;
   ws.saved = {
     before: async (opening) => {
-      const startup = await commands.workspaceState(opening);
-      if (startup.notice) ws.notify({ kind: "warning", text: startup.notice });
-      kept = startup.part;
+      kept = await commands.workspaceState(opening);
       // Without a kept layout, as in a new window.
       if (kept) restoreLook(ws, layout, kept);
       else ws.trees = {};

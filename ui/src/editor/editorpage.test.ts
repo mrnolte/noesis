@@ -116,4 +116,13 @@ describe("windows of a project", () => {
     await until(() => calls.includes("plugin:window|close"));
     expect(calls).not.toContain("ready");
   });
+
+  it("an_editor_window_with_nothing_left_to_show_closes_instead_of_showing_empty", async () => {
+    const part = { tabs: [{ id: "t", target: { type: "Ontology", path: "gone.ttl" }, title: "gone", kind: "Ontology" }] };
+    const calls = core(() => {}, { editor_startup: { owner: "main", drop_id: null, part, tabs: [] } });
+    mockWindows("editor-1");
+    mountTest(EditorPage, { target: document.body });
+    await until(() => calls.includes("plugin:window|close"));
+    expect(calls).not.toContain("ready");
+  });
 });

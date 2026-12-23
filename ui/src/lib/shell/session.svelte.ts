@@ -36,6 +36,10 @@ export class ProjectSession {
   /** The editor groups and their tabs in order; `tabs` holds the tabs themselves. */
   readonly editors = new EditorGroups();
   current: number | null = $state(null);
+  /** The revision `current` was set at: an answer of an older one does not replace it. */
+  currentAt = 0;
+  /** The ontology chosen for the Language tool window; `null`: the one of the foreground tab. */
+  languageDoc: number | null = $state(null);
   /** Documents by id, from views (names for tags and tabs). */
   documents: Map<number, DocRef> = $state(new Map());
   /** The names the core gave the documents, before two with the same name are told apart. */

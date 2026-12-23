@@ -160,23 +160,19 @@ pub async fn open_editor_window(
     result
 }
 
-/// Restored tabs have no live sender and do not participate in a transfer.
-pub(crate) fn restore(
+/// Builds the editor window `label` of last time again, which its project window `owner` has already. Restored tabs
+/// have no live sender and do not participate in a transfer.
+pub(crate) fn reopen(
     app: &AppHandle,
-    windows: &Windows,
     owner: &str,
-    part: WindowPart,
+    label: &str,
     geometry: Option<Geometry>,
 ) -> Result<(), ErrorDto> {
-    if windows.core(owner).is_none() {
-        return Err(internal(format!("{owner} has no project")));
-    }
-    let label = windows.add_editor(owner, Vec::new(), Some(part));
-    if let Err(err) = build(app, owner, &label, geometry, None) {
-        windows.remove_editor(&label);
-        return Err(err);
-    }
-    Ok(())
+    build(app, owner, label, geometry, None)
+        .map(|_| ())
+        .inspect_err(|_| {
+            app.state::<Windows>().remove_editor(label);
+        })
 }
 
 fn build(

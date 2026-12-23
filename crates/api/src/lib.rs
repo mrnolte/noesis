@@ -74,7 +74,7 @@ pub use format::{FormatOutcome, FormatRequest};
 #[cfg(any(test, feature = "test-hooks"))]
 pub use mapping::MappingHold;
 pub use model::{AxiomId, DocId, Format, MissingDeclarations, ReadBack};
-pub use names::project_display_name;
+pub use names::{default_project_name, project_display_name};
 pub use project::{CloseOptions, DocumentInfo, DocumentRecord, OpenOptions, Origin, Project};
 pub use reload::{ReloadOptions, ReloadReport};
 /// The absolute, normalized form of a path, as the core names project folders.

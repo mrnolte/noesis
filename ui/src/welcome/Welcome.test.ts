@@ -24,7 +24,8 @@ function welcome(projects: RecentProject[], answers: Record<string, unknown> = {
     (cmd, args) => {
       calls.push([cmd, args]);
       if (cmd === "recent_projects") return projects;
-      return cmd in answers ? answers[cmd] : null;
+      const answer = answers[cmd] ?? null;
+      return typeof answer === "function" ? answer() : answer;
     },
     { shouldMockEvents: true },
   );
@@ -137,5 +138,15 @@ describe("welcome window", () => {
     // The choice shows once the settings come back with it.
     uiSettings.current = uiSettingsOf({ theme: "Light" });
     await until(() => document.querySelector('[role="radio"][aria-checked="true"]')?.textContent?.includes("Islands Light") === true);
+  });
+
+  it("a_theme_that_cannot_be_set_says_why", async () => {
+    welcome([], { change_ui_setting: () => Promise.reject({ code: "Io", message: "settings.toml: access denied" }) });
+    await tick();
+    [...document.querySelectorAll<HTMLButtonElement>(".wn")].find((b) => b.textContent === "Customize")?.click();
+    await until(() => document.querySelector('[title="Use Islands Light"]') !== null);
+    document.querySelector<HTMLButtonElement>('[title="Use Islands Light"]')?.click();
+    await until(() => document.querySelector('[role="alert"]') !== null);
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("settings.toml: access denied");
   });
 });
