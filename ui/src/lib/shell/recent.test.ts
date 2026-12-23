@@ -17,7 +17,8 @@ describe("recent projects", () => {
     expect(initials("pizza.owl")).toBe("PI");
     expect(initials("GeneOntology")).toBe("GO");
     expect(initials("x")).toBe("X");
-    expect(avatarColor("acme-mfg")).toBe(avatarColor("acme-mfg"));
+    expect(avatarColor("acme-mfg")).toBe("#ad3b45");
+    expect(avatarColor("go")).toBe("#6a4fc4");
   });
 
   it("welcome_search_matches_name_and_path", () => {

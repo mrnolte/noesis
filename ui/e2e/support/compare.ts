@@ -1,13 +1,15 @@
 // Image comparison of the app scenes: the current picture against the reference of
 // this system in `ui/e2e/references/<os>/app/` (not versioned), counted in differing pixels with anti-aliasing left
 // out; the current picture and the difference go to `target/ui-scenes/<os>/app/`. Without a reference the first
-// local run writes one (the user looks at it); `UI_ACCEPT=1` replaces the references; in CI a missing reference is
-// a failure that asks for an accepting run (`just ui-accept`: `ui-tests.yml` with `accept`).
+// local run writes one (the user looks at it); `UI_ACCEPT=1` replaces the references; in CI and where the references of
+// CI are required (`mode.ts`) a missing one is a failure that asks for an accepting run (`just ui-accept`: `ui-tests.yml`
+// with `accept`).
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
+import { type Mode, mode, treatment } from "./mode";
 
 /** The root of the repository. */
 const ROOT = resolve(import.meta.dirname, "../../..");
@@ -21,17 +23,9 @@ export const OS = ({ win32: "windows", linux: "linux", darwin: "macos" } as Reco
 export const TOLERANCE = 40;
 
 /** The reference images of this system, `kind` is `app` (the scenes of the app) or `components`. */
-const referenceDir = (kind = "app") => join(ROOT, "ui", "e2e", "references", OS, kind);
+const referenceDir = (kind: string, root: string) => join(root, "ui", "e2e", "references", OS, kind);
 /** Where the current picture and the difference image of a scene go. */
-export const outputDir = (kind = "app") => join(ROOT, "target", "ui-scenes", OS, kind);
-
-/** How the comparison runs: `accept` replaces references, `ci` has no first-run references, `local` writes them. */
-export type Mode = "accept" | "ci" | "local";
-
-export function mode(env: NodeJS.ProcessEnv = process.env): Mode {
-  if (env.UI_ACCEPT) return "accept";
-  return env.CI ? "ci" : "local";
-}
+export const outputDir = (kind = "app", root = ROOT) => join(root, "target", "ui-scenes", OS, kind);
 
 type Verdict =
   /** The reference was written (first run, or accepted). */
@@ -40,24 +34,27 @@ type Verdict =
   | { kind: "match"; mismatched: number }
   /** The picture differs; the current picture and the difference image are on disk. */
   | { kind: "mismatch"; mismatched: number; current: string; diff: string; reference: string }
-  /** No reference and none may be written (CI). */
+  /** No reference and none may be written. */
   | { kind: "missing"; reference: string; current: string };
 
-/** Compares the PNG `current` with the reference `name` of `kind`. */
-export function compare(name: string, current: Buffer, kind = "app", how: Mode = mode()): Verdict {
-  const reference = join(referenceDir(kind), `${name}.png`);
-  const out = outputDir(kind);
+/** Compares the PNG `current` with the reference `name` of `kind`, below the repository `root`. The pictures on disk are
+ *  those of this comparison: a difference image an earlier one left goes. */
+export function compare(name: string, current: Buffer, kind = "app", how: Mode = mode(process.env), root = ROOT): Verdict {
+  const reference = join(referenceDir(kind, root), `${name}.png`);
+  const out = outputDir(kind, root);
   mkdirSync(out, { recursive: true });
   const currentPath = join(out, `${name}.png`);
+  const diffPath = join(out, `${name}.diff.png`);
+  rmSync(diffPath, { force: true });
   writeFileSync(currentPath, current);
-  if (how === "accept" || (how === "local" && !existsSync(reference))) {
-    mkdirSync(referenceDir(kind), { recursive: true });
+  const what = treatment(how, existsSync(reference), "app");
+  if (what === "write") {
+    mkdirSync(referenceDir(kind, root), { recursive: true });
     writeFileSync(reference, current);
     return { kind: "written", reference };
   }
-  if (!existsSync(reference)) return { kind: "missing", reference, current: currentPath };
+  if (what !== "compare") return { kind: "missing", reference, current: currentPath };
   const result = diff(PNG.sync.read(readFileSync(reference)), PNG.sync.read(current));
-  const diffPath = join(out, `${name}.diff.png`);
   if (result.mismatched <= TOLERANCE) return { kind: "match", mismatched: result.mismatched };
   writeFileSync(diffPath, PNG.sync.write(result.image));
   return { kind: "mismatch", mismatched: result.mismatched, current: currentPath, diff: diffPath, reference };

@@ -1,7 +1,7 @@
 // Edit in the source text and see it in the editor: Ctrl+Alt+E to the source text,
 // type a statement, back to the editor, where its row shows.
 
-import { afterAll, beforeAll, test } from "vitest";
+import { afterAll, beforeAll, expect, test } from "vitest";
 import { type App, startApp } from "../support/app";
 import { openFromProject, viewRow } from "../support/project";
 import { byLabel, byText, choose, dialogClosed, Key, shortcut, switchTo, textOf, type, until, windowsOf } from "../support/ui";
@@ -72,7 +72,9 @@ test("cancelling_a_window_transfer_keeps_the_refused_source_text", async () => {
       (await textOf(await source.getElement())).includes("# local transfer draft"),
       "refused source still shown after cancellation",
     );
-    await until(b, async () => (await windowsOf(b, "editor")).length === 0, "no editor window opened");
+    // One that opened in spite of the answer would take a moment to show.
+    await b.pause(1_000);
+    expect(await windowsOf(b, "editor"), "editor windows").toEqual([]);
   } finally {
     await b.execute(() => {
       const page = window as Window & { restoreSourceTransport?: () => void };

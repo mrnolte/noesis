@@ -52,7 +52,7 @@ export async function fix(browser: Browser) {
  *  matter; fonts and two frames are waited for first. */
 export async function shoot(browser: Browser, name: string) {
   // No progress in the status bar, no tree that is still filling.
-  await idle(browser, 15_000);
+  await idle(browser);
   const width = await browser.execute(() => window.innerWidth);
   await browser.action("pointer").move({ origin: "viewport", x: Math.round(width / 2), y: 8 }).perform();
   // A hover popup closes a moment after the pointer leaves it.

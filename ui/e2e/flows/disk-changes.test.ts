@@ -128,12 +128,16 @@ test("undo_after_a_project_switch_takes_back_only_the_open_projects_step", async
     await makeFile();
     await until(b, () => existsSync(inSecond), "file made in the second project");
 
-    // Undo takes back the step of this project; undoing once more cannot reach the step of the first one.
-    await mainMenu(b, "Edit", "edit.undo");
+    // Undo from the tree takes back the step of this project; the same once more cannot reach the step of the first one.
+    await (await treeRow(b, "Project", "second-project", "second-project.md")).click();
+    await shortcut(b, [Key.Ctrl, "z"]);
     await until(b, () => !existsSync(inSecond), "the second project's step undone");
     await (await treeRow(b, "Project", "second-project", "second-project.md")).click();
     await shortcut(b, [Key.Ctrl, "z"]);
     await b.pause(3_000);
+    await mainMenu(b, "Edit");
+    expect(await (await actionItem(b, "edit.undo")).getAttribute("aria-disabled"), "a step to undo").toBe("true");
+    await shortcut(b, [Key.Escape]);
     expect(existsSync(inFirst), "the first project's file").toBe(true);
     expect(existsSync(inSecond), "the second project's file").toBe(false);
   } finally {

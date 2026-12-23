@@ -46,14 +46,15 @@ pub enum Outcome {
         /// The median time in nanoseconds.
         median_ns: f64,
     },
-    /// Only in the old commit (removed, renamed, or skipped now, e.g. GO not fetched): reported.
+    /// Only in the old commit (removed, renamed, or skipped now, e.g. GO not fetched): reported. A measurement of the
+    /// current commit that began and has no values is [`Outcome::Unreadable`], not this.
     Missing,
     /// Measured in both commits, but criterion wrote no comparison.
     NotCompared {
         /// The median time of the current commit in nanoseconds.
         median_ns: f64,
     },
-    /// A file of the benchmark cannot be read.
+    /// A file of the benchmark cannot be read, or a measurement that began, of either commit, has no values.
     Unreadable {
         /// What went wrong.
         reason: String,
@@ -173,11 +174,7 @@ pub fn collect(dir: &Path, baseline: &str) -> io::Result<Vec<Row>> {
 
 /// The folders below `dir` that hold the results of one benchmark.
 fn walk(dir: &Path, baseline: &str, found: &mut Vec<PathBuf>) -> io::Result<()> {
-    let is_result = |name: &str| {
-        dir.join(name).join("benchmark.json").is_file()
-            || dir.join(name).join("estimates.json").is_file()
-    };
-    if is_result("new") || is_result(baseline) {
+    if began(&dir.join("new"))? || began(&dir.join(baseline))? {
         found.push(dir.to_owned());
         return Ok(());
     }
@@ -196,6 +193,29 @@ fn walk(dir: &Path, baseline: &str, found: &mut Vec<PathBuf>) -> io::Result<()> 
     Ok(())
 }
 
+/// Whether `dir` holds a measurement, whole or not: criterion makes the folder first and then writes its files, no
+/// folders. One with folders is a benchmark or a group that is called like that.
+fn began(dir: &Path) -> io::Result<bool> {
+    if !dir.is_dir() {
+        return Ok(false);
+    }
+    for entry in fs::read_dir(dir)? {
+        if entry?.file_type()?.is_dir() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The median time in nanoseconds of the measurement in `dir`; `None` if none began there.
+fn measured(dir: &Path) -> Result<Option<f64>, String> {
+    if !began(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+        return Ok(None);
+    }
+    let median = estimate(&read(&dir.join("estimates.json"))?, "median")?;
+    Ok(Some(median.point))
+}
+
 fn row(dir: &Path, baseline: &str) -> Row {
     let new = dir.join("new");
     let old = dir.join(baseline);
@@ -210,19 +230,20 @@ fn row(dir: &Path, baseline: &str) -> Row {
 }
 
 fn outcome(dir: &Path, new: &Path, old: &Path) -> Result<Outcome, String> {
-    if !new.join("estimates.json").is_file() {
+    // Both first: a broken baseline is no removed or new benchmark either.
+    let (new, old) = (measured(new)?, measured(old)?);
+    let Some(median_ns) = new else {
         return Ok(Outcome::Missing);
-    }
-    let median_ns = estimate(&read(&new.join("estimates.json"))?, "median")?.point;
-    let change = dir.join("change").join("estimates.json");
-    if change.is_file() {
-        let change = estimate(&read(&change)?, "median")?;
+    };
+    let change = dir.join("change");
+    if began(&change).map_err(|e| format!("{}: {e}", change.display()))? {
+        let change = estimate(&read(&change.join("estimates.json"))?, "median")?;
         return Ok(Outcome::Compared { median_ns, change });
     }
-    if old.join("estimates.json").is_file() {
-        return Ok(Outcome::NotCompared { median_ns });
-    }
-    Ok(Outcome::New { median_ns })
+    Ok(match old {
+        Some(_) => Outcome::NotCompared { median_ns },
+        None => Outcome::New { median_ns },
+    })
 }
 
 /// The `full_id` of the `benchmark.json` in `dir`.
@@ -442,20 +463,80 @@ mod tests {
         assert!(markdown(&rows, THRESHOLD).contains("only in the old commit"));
     }
 
-    #[test]
-    #[should_panic(expected = "incomplete measurement: Missing")]
-    fn incomplete_current_measurement_is_unreadable() {
-        let dir = Dir::new("incomplete-current");
-        result(&dir.0, "diff/pizza", "new", 1e6);
-        fs::remove_file(dir.0.join("diff/pizza/new/estimates.json")).unwrap();
-        let rows = collect(&dir.0, "base").unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].id, "diff/pizza");
+    /// The only row of `root` is `diff/pizza` and unreadable.
+    fn unreadable(root: &Path, what: &str) {
+        let rows = collect(root, "base").unwrap();
+        assert_eq!(rows.len(), 1, "{what}");
+        assert_eq!(rows[0].id, "diff/pizza", "{what}");
         assert!(
             matches!(rows[0].outcome, Outcome::Unreadable { .. }),
-            "incomplete measurement: {:?}",
+            "{what}: {:?}",
             rows[0].outcome
         );
+    }
+
+    #[test]
+    fn incomplete_current_measurement_is_unreadable() {
+        for with_old in [false, true] {
+            let dir = Dir::new("incomplete-current");
+            result(&dir.0, "diff/pizza", "new", 1e6);
+            if with_old {
+                result(&dir.0, "diff/pizza", "base", 1e6);
+            }
+            let values = dir.0.join("diff/pizza/new/estimates.json");
+            fs::write(&values, "{").unwrap();
+            unreadable(&dir.0, "damaged values");
+            fs::remove_file(&values).unwrap();
+            unreadable(&dir.0, "no values");
+        }
+    }
+
+    #[test]
+    fn incomplete_baseline_measurement_is_unreadable() {
+        for with_new in [false, true] {
+            let dir = Dir::new("incomplete-baseline");
+            result(&dir.0, "diff/pizza", "base", 1e6);
+            if with_new {
+                result(&dir.0, "diff/pizza", "new", 1e6);
+            }
+            let values = dir.0.join("diff/pizza/base/estimates.json");
+            fs::write(&values, r#"{"mean":{}}"#).unwrap();
+            unreadable(&dir.0, "damaged values");
+            fs::remove_file(&values).unwrap();
+            unreadable(&dir.0, "no values");
+        }
+    }
+
+    #[test]
+    fn a_measurement_that_only_began_is_not_dropped() {
+        for which in ["new", "base"] {
+            let dir = Dir::new("began");
+            let folder = dir.0.join("diff").join("pizza").join(which);
+            fs::create_dir_all(&folder).unwrap();
+            for sample in [false, true] {
+                if sample {
+                    fs::write(folder.join("sample.json"), "{}").unwrap();
+                }
+                let rows = collect(&dir.0, "base").unwrap();
+                assert_eq!(rows.len(), 1, "{which}");
+                assert!(matches!(rows[0].outcome, Outcome::Unreadable { .. }));
+            }
+        }
+        // A comparison that began and has no values is none.
+        let dir = Dir::new("began-change");
+        compared(&dir.0, "diff/pizza", 0.0, -0.01, 0.01);
+        fs::remove_file(dir.0.join("diff/pizza/change/estimates.json")).unwrap();
+        unreadable(&dir.0, "change");
+    }
+
+    #[test]
+    fn a_benchmark_called_like_a_result_folder_is_found() {
+        let dir = Dir::new("called-new");
+        result(&dir.0, "tab/new/empty", "new", 1e6);
+        let rows = collect(&dir.0, "base").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "tab/new/empty");
+        assert_eq!(rows[0].outcome, Outcome::New { median_ns: 1e6 });
     }
 
     #[test]

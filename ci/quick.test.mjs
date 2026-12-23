@@ -20,7 +20,7 @@ test("documentation_alone_needs_only_the_cheap_checks", () => {
 });
 
 test("a_changed_crate_tests_itself_and_its_dependants_after_lints", () => {
-  assert.deepEqual(steps(["crates/syntax/src/turtle.rs", "crates/model/tests/store.rs"]), [
+  assert.deepEqual(steps(["crates/syntax/src/turtle.rs", "crates/model/src/store.rs"]), [
     "fmt",
     "lint",
     "nextest rdeps(model) | rdeps(syntax)",
@@ -138,9 +138,14 @@ test("paths_from_git_stay_as_they_are", () => {
   assert.deepEqual(steps(nulPaths(out)), ["fmt", "lint", "nextest rdeps(model)", "machete"]);
 });
 
-test("changes_to_checkout_and_timeout_settings_run_the_script_tests", (t) => {
-  const files = [".cargo/config.toml", ".config/nextest.toml"];
-  const skipped = files.filter((file) => !steps([file]).includes("ci-test"));
-  if (skipped.length === files.length) t.todo("neither configuration selects the script tests");
-  assert.deepEqual(skipped, []);
+test("changes_to_checkout_and_timeout_settings_run_the_script_tests", () => {
+  for (const file of [".cargo/config.toml", ".config/nextest.toml"]) {
+    assert.deepEqual(steps([file]), ["fmt", "lint", "nextest all", "machete", "ci-test"], file);
+  }
+});
+
+test("the_pages_of_the_ui_and_the_rust_tests_run_the_script_tests", () => {
+  for (const file of ["ui/editor.html", "ui/vite.config.ts", "crates/api/tests/open_go_closure.rs", "app/tests/log.rs"]) {
+    assert.ok(steps([file]).includes("ci-test"), file);
+  }
 });

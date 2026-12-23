@@ -30,7 +30,7 @@ pub struct Sizes {
     pub disjoint: usize,
     /// Usages: other classes that are subclasses of it.
     pub usages: usize,
-    /// `SubClassOf` axioms with an axiom annotation.
+    /// `SubClassOf` axioms with a named superclass and an axiom annotation, beside those of `sub_class_of`.
     pub annotated: usize,
 }
 
@@ -65,7 +65,13 @@ impl Sizes {
 
     /// The rows of the view: these and the two declarations.
     pub fn rows(&self) -> usize {
-        self.annotations + self.sub_class_of + self.equivalent + self.disjoint + self.usages + 2
+        self.annotations
+            + self.sub_class_of
+            + self.annotated
+            + self.equivalent
+            + self.disjoint
+            + self.usages
+            + 2
     }
 }
 
@@ -236,7 +242,6 @@ pub fn catalog() -> String {
 }
 
 #[test]
-#[should_panic(expected = "reported view size")]
 fn annotated_superclasses_add_rows_to_the_reported_total() {
     let sizes = Sizes::default();
     let plain = Sizes {

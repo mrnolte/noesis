@@ -1,20 +1,14 @@
 // `shell-screenshots.sh` counts only the pictures its own run took (`shell.yml`).
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { bash } from "./support/shell.mjs";
 
 const script = join(fileURLToPath(import.meta.url), "..", "shell-screenshots.sh");
-
-/** Git Bash on Windows (the `bash` on PATH there is usually WSL), plain bash elsewhere. */
-function bash() {
-  if (process.platform !== "win32") return "bash";
-  const exec = execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim();
-  return join(exec, "..", "..", "..", "bin", "bash.exe");
-}
 
 /** The steps the script expects, from its own list. */
 function steps() {

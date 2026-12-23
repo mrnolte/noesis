@@ -15,9 +15,13 @@ MINGW* | MSYS* | CYGWIN*)
   key='{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
   version=""
   for hive in 'HKLM\SOFTWARE\WOW6432Node' 'HKLM\SOFTWARE' 'HKCU\SOFTWARE'; do
-    version="$(reg query "$hive\\Microsoft\\EdgeUpdate\\Clients\\$key" //v pv 2>/dev/null |
+    found="$(reg query "$hive\\Microsoft\\EdgeUpdate\\Clients\\$key" //v pv 2>/dev/null |
       awk '/pv/ { print $3 }' | tr -d '\r')" || true
-    [ -n "$version" ] && [ "$version" != "0.0.0.0" ] && break
+    # An entry without a version, or `0.0.0.0`, is what an uninstalled runtime leaves.
+    if [[ "$found" =~ ^[0-9]+(\.[0-9]+){3}$ ]] && [ "$found" != "0.0.0.0" ]; then
+      version="$found"
+      break
+    fi
   done
   if [ -z "$version" ]; then
     echo "webdriver: no WebView2 runtime found" >&2

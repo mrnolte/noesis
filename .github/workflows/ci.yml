@@ -166,6 +166,6 @@ jobs:
         run: pnpm -C ui test
       - name: Build
         run: pnpm -C ui build
-      # The scripts in `ci/` and `corpus/fetch.sh` run on every system.
+      # The scripts in `ci/` and `corpus/fetch.sh` run on every system; the pattern takes every test, also a new one.
       - name: CI scripts
-        run: node --test ci/workflows.test.mjs ci/corpus.test.mjs ci/repository.test.mjs ci/requests.test.mjs ci/tokens.test.mjs ci/build-inputs.test.mjs ci/checkout.test.mjs
+        run: node --test "ci/*.test.mjs"

@@ -56,6 +56,10 @@ pub async fn open_project(
         &target,
         folder_of(&path, &target).and_then(|f| session.kept.get(&f)),
     );
+    let cache = app
+        .try_state::<crate::profile::Dirs>()
+        .and_then(|dirs| dirs.cache.clone())
+        .and_then(|dir| camino::Utf8PathBuf::from_path_buf(dir).ok());
     let result = blocking(&windows, &window, move |core| {
         core.open_project(
             &path,
@@ -66,6 +70,7 @@ pub async fn open_project(
                 system_languages: languages,
                 // Files changed on disk are reloaded.
                 watch: true,
+                cache,
                 ..OpenOptions::default()
             },
         )

@@ -127,19 +127,19 @@ export async function textOf(element: WebdriverIO.Element): Promise<string> {
 }
 
 /** Waits until the app runs no task (the status bar's „Running Tasks“ is gone): checks, the language, loading. A
- *  slow machine (CI) is still checking when the first window shows, and its trees and menus change meanwhile. */
+ *  slow machine (CI) is still checking when the first window shows, and its trees and menus change meanwhile. A task
+ *  that still shows after `ms` hangs, or the status bar kept one that ended: that fails, naming the task. */
 export async function idle(browser: Browser, ms = 60_000) {
   const start = Date.now();
   const button = browser.$('button[title="Running Tasks"]');
   try {
     await until(browser, async () => !(await button.isExisting()), "no running tasks", ms);
-  } catch {
-    // The status bar may keep a task that ended in the core (seen in CI: the core's log
-    // shows its checks done after seconds, the bar still lists them minutes later). Go on and say so; a scene then
-    // shows the stale bar and differs, as the user would see it.
+  } catch (cause) {
+    // Another failure (the window or its session is gone) says itself what it is.
+    if (!String(cause).includes("no running tasks")) throw cause;
     const shown = await button.getProperty("innerText").catch(() => "?");
-    console.log(`a task still shows after ${Math.round(ms / 1000)} s, going on: ${String(shown).replace(/\s+/g, " ").trim()}`);
-    return;
+    const text = String(shown).replace(/\s+/g, " ").trim();
+    throw new Error(`a task still shows after ${Math.round(ms / 1000)} s: ${text}`, { cause });
   }
   const waited = Date.now() - start;
   if (waited > 5_000) console.log(`waited ${Math.round(waited / 1000)} s until no task ran`);
