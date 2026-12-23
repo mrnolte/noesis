@@ -4,7 +4,8 @@
 //! project files and files that failed before are read, and catalogs are read again; then every import is resolved
 //! anew, which costs no parse. Ontologies an import now reaches are loaded, those nothing reaches any more go. A
 //! file whose bytes are as before is not read again; a deleted file and a new one with its bytes are a
-//! move. A file loaded before that fails to read again keeps its document and is reported.
+//! move. A file loaded before that fails to read again keeps its document and is reported; a deleted one the user has
+//! open keeps it too.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -60,6 +61,9 @@ pub struct Previous {
     /// Files of documents kept as they are although they changed: documents with unsaved changes. Their
     /// imports resolve as before.
     pub keep: BTreeSet<Utf8PathBuf>,
+    /// Files of documents kept as they are when their files are gone: documents the user has open. One whose bytes are
+    /// in a new file moved there all the same.
+    pub open: BTreeSet<Utf8PathBuf>,
 }
 
 /// A file renamed with its bytes kept, or one whose role changed where it is: the document stays, with the place and
@@ -111,7 +115,7 @@ pub fn reload(
         .chain(previous.refreshed.values().map(|(entry, _)| &entry.content))
         .map(|path| absolute(path).unwrap_or_else(|_| path.clone()))
         .collect();
-    let (reread, keep) = (previous.reread, previous.keep);
+    let (reread, keep, open) = (previous.reread, previous.keep, previous.open);
     let affected = |path: &Utf8Path| {
         !keep.contains(path)
             && (reread.contains(path) || changed.iter().any(|c| path.starts_with(c)))
@@ -221,6 +225,11 @@ pub fn reload(
             None => true,
         });
     }
+    // What is open stays, and imports still lead to it.
+    let (stay, gone): (Vec<Known>, Vec<Known>) = gone
+        .into_iter()
+        .partition(|known| open.contains(&known.path));
+    resolve.extend(stay.into_iter().map(|known| loader.known(known)));
     for path in candidates {
         let (unit, new) = loader.unit(path, Origin::Project);
         if new {

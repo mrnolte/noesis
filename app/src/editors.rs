@@ -15,7 +15,8 @@ use crate::profile::WindowSize;
 use crate::tools::{ScreenPoint, ToolTarget};
 use crate::windows::Windows;
 use crate::workspace::{Geometry, WindowPart};
-use api::dto::ErrorDto;
+use api::dto::{DocIdDto, ErrorDto};
+use api::{ApiError, DocId};
 
 /// The smallest size of an editor window.
 const MIN_SIZE: WindowSize = WindowSize {
@@ -142,10 +143,11 @@ pub async fn open_editor_window(
         return Err(internal("No Tabs to Move".to_owned()));
     }
     let drafts: Vec<_> = tabs.iter().filter_map(draft_path).collect();
+    let docs: Vec<_> = tabs.iter().filter_map(shown_doc).collect();
     let label = windows.add_editor(&owner, tabs, None);
     let result = async {
         let (pending, reply) = windows
-            .begin_tab_drop(window.label(), &label, drafts)
+            .begin_tab_drop(window.label(), &label, drafts, docs)
             .ok_or_else(|| internal("The Destination Window Is Unavailable".to_owned()))?;
         let editor = build(&app, &owner, &label, None, at)?;
         wait_for_drop(&pending, reply).await?;
@@ -273,6 +275,58 @@ fn draft_path(tab: &TabTransfer) -> Option<String> {
     }
 }
 
+fn shown_doc(tab: &TabTransfer) -> Option<DocId> {
+    match &tab.target {
+        ToolTarget::Ontology { doc } => Some((*doc).into()),
+        _ => None,
+    }
+}
+
+/// Tells the app the documents `window` shows in tabs: while a tab shows one, it stays when another program deletes its
+/// file.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_shown_documents(
+    app: AppHandle,
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    docs: Vec<DocIdDto>,
+) -> Result<(), ErrorDto> {
+    let label = window.label().to_owned();
+    windows.set_shown(&label, docs.into_iter().map(Into::into).collect());
+    tauri::async_runtime::spawn_blocking(move || tell_shown(&app, &label))
+        .await
+        .map_err(|err| internal(err.to_string()))
+}
+
+/// Whether another window of this window's project shows the document `doc` in a tab.
+#[tauri::command]
+#[specta::specta]
+pub fn document_shown_elsewhere(
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    doc: DocIdDto,
+) -> bool {
+    windows
+        .shown_elsewhere(window.label())
+        .contains(&doc.into())
+}
+
+/// Has the core of the window `label` know which documents the windows of its project show. It may read files: call it
+/// off the main thread.
+fn tell_shown(app: &AppHandle, label: &str) {
+    let windows = app.state::<Windows>();
+    let owner = windows.owner(label);
+    let Some(core) = windows.core(&owner) else {
+        return;
+    };
+    match core.show_documents(|| windows.shown(&owner)) {
+        // Closed meanwhile: the next project hears of its own tabs.
+        Ok(()) | Err(ApiError::NoProject) => {}
+        Err(err) => tracing::warn!(%err, "cannot let go of documents nothing shows any more"),
+    }
+}
+
 /// Delivers a tab to another window and waits for its decision. Only an accepted drop allows the caller to close
 /// its tab.
 #[tauri::command]
@@ -287,7 +341,7 @@ pub async fn drop_tab(
 ) -> Result<(), ErrorDto> {
     let draft = draft_path(&tab);
     let (pending, reply) = windows
-        .begin_tab_drop(window.label(), &label, draft)
+        .begin_tab_drop(window.label(), &label, draft, shown_doc(&tab))
         .ok_or_else(|| internal("The Destination Window Is Unavailable".to_owned()))?;
     TabDropEvent {
         id: pending.id,
@@ -339,7 +393,11 @@ pub fn answer_tab_drop(
 /// which agreed to close with it.
 pub(crate) fn closed(app: &AppHandle, label: &str) {
     let windows = app.state::<Windows>();
-    if windows.remove_editor(label).is_some() {
+    if let Some(editor) = windows.remove_editor(label) {
+        let app = app.clone();
+        drop(tauri::async_runtime::spawn_blocking(move || {
+            tell_shown(&app, &editor.owner);
+        }));
         return;
     }
     close_all(app, &windows.editors_of(label));

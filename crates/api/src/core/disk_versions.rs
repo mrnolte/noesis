@@ -99,6 +99,11 @@ impl DiskVersions<'_> {
         }
     }
 
+    /// The next save creates the file of `doc`, which is gone.
+    pub(super) fn create(&mut self, doc: DocId) {
+        self.choices.overwrite.insert(doc, FileVersion::Missing);
+    }
+
     /// Nothing is left to decide about the versions of the file of `doc` that `settled` names; the change to tell if
     /// the user was asked about one.
     pub(super) fn settle(
@@ -160,7 +165,7 @@ impl Core {
     }
 
     /// A save found `found` in the file of `doc`, which it may not replace, when `known` was known: to be decided
-    /// about, unless the document has nothing unsaved any more or more is known by now.
+    /// about, unless the document has no changes of its own any more or more is known by now.
     pub(super) fn save_found(
         &self,
         session: &Session,
@@ -169,13 +174,13 @@ impl Core {
         known: Known,
     ) {
         let mut versions = session.disk_versions();
-        let dirty = self
+        let edited = self
             .inner
             .snapshots
             .latest()
             .document(doc)
-            .is_some_and(|document| document.dirty());
-        if dirty && versions.known(doc) == known {
+            .is_some_and(|document| document.edited());
+        if edited && versions.known(doc) == known {
             let changed = versions.ask(doc, found);
             self.tell_disk_versions(&versions, changed.into_iter().collect(), Vec::new());
         }
@@ -199,7 +204,7 @@ impl Core {
             let Some(document) = latest.document(doc) else {
                 continue;
             };
-            if !document.dirty()
+            if !document.edited()
                 || document.file().hash != seen.base
                 || versions.known(doc) != seen.known
             {
@@ -218,8 +223,8 @@ impl Core {
         again
     }
 
-    /// Whether the core knows the file of `doc` as it is now: as the document was last read or written, or, with
-    /// unsaved changes, in the version decided or to be decided about. A file that cannot be read says nothing.
+    /// Whether the core knows the file of `doc` as it is now: as the document was last read or written, gone if it is
+    /// marked so, or, with changes of its own, in the version decided or to be decided about. A file that cannot be read says nothing.
     pub(super) fn knows_disk(&self, session: &Session, doc: DocId) -> bool {
         let snapshot = self.inner.snapshots.latest();
         let Some(document) = snapshot.document(doc) else {
@@ -233,10 +238,11 @@ impl Core {
         let Some(document) = latest.document(doc) else {
             return true;
         };
-        let is_base = version == FileVersion::Content(document.file().hash);
+        let is_base = version == FileVersion::Content(document.file().hash)
+            || (document.gone() && version == FileVersion::Missing);
         let known = versions.known(doc);
         match known.asked {
-            _ if !document.dirty() => is_base,
+            _ if !document.edited() => is_base,
             Some(asked) => asked == version,
             None => is_base || known.overwrite == Some(version),
         }

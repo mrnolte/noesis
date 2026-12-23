@@ -306,6 +306,19 @@ fn catalog_conflicts_mark_both_entries_and_header() {
     let conflict = find(&core, rules::PROJECT_CATALOG_CONFLICT).expect("conflict");
     assert_eq!(conflict.locations.len(), 2);
     assert_ne!(conflict.locations[0].file, conflict.locations[1].file);
+    let titles: Vec<String> = conflict
+        .fixes
+        .iter()
+        .map(|f| f.title.plain(ToString::to_string))
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "Remove Entry in sub/catalog-v001.xml (Line 2)",
+            "Remove Entry in catalog-v001.xml (Line 3)"
+        ],
+        "two entries of files with the same name"
+    );
     let mismatch = find(&core, rules::PROJECT_CATALOG_IRI_MISMATCH).expect("mismatch");
     assert_eq!(mismatch.locations.len(), 2);
     assert!(mismatch.locations.iter().any(|l| l.doc.is_some()));

@@ -1192,3 +1192,30 @@ fn ui_settings_follow_the_user_file() {
     );
     assert!(user.set_value("no.such", None).is_err());
 }
+
+#[test]
+fn problems_outside_catalogs_lead_to_their_file_by_its_name() {
+    let f = fixture();
+    write(
+        &project_settings(&f.project),
+        "[write]\nread_back = \"no\"\nreed_back = false\n\n[[language.target]]\nfile = \"gone.ttl\"\nontology = \"EL\"\n",
+    );
+    let (core, _) = core_with(UserSettings::at(f.user.clone()));
+    open(&core, &f.project, false);
+    let found = core.check().unwrap_or_else(|e| panic!("{e}")).diagnostics;
+    let titles = |rule: &str| -> Vec<String> {
+        found
+            .iter()
+            .filter(|d| d.rule == rule)
+            .flat_map(|d| &d.fixes)
+            .map(|fix| fix.title.plain(ToString::to_string))
+            .collect()
+    };
+    for (rule, title) in [
+        ("settings.invalid", "Go to Setting"),
+        ("settings.unknown", "Go to Setting"),
+        ("project.target-unusable", "Go to File"),
+    ] {
+        assert_eq!(titles(rule), [title], "{rule}: {found:#?}");
+    }
+}

@@ -36,10 +36,19 @@ function ask<T>(owner: DialogRequests, make: (answer: (value: T | null) => void)
   });
 }
 
-function askInput(owner: DialogRequests, d: Diagnostic, index: number): Promise<string | null> {
+/** Asks for the input of fix `index` of `d` and gives what `plan` makes of it. The question stays open, with what was
+ *  typed, until `plan` takes an input; `null` for Cancel. */
+function askInput<T>(owner: DialogRequests, d: Diagnostic, index: number, plan: (input: string) => Promise<T>): Promise<T | null> {
   const kind = d.fixes[index].kind;
   if (kind.type !== "Input") return Promise.resolve(null);
-  return ask<string>(owner, (resolve) => ({ type: "input", title: fixTitle(d, index), prompt: kind.prompt, kind: kind.input, initial: kind.initial, resolve }));
+  return ask<T>(owner, (answer) => ({
+    type: "input",
+    title: fixTitle(d, index),
+    prompt: kind.prompt,
+    kind: kind.input,
+    initial: kind.initial,
+    resolve: async (input) => answer(input === null ? null : await plan(input)),
+  }));
 }
 
 function askPreview(owner: DialogRequests, title: string, preview: QuickFixPreview, changed: boolean): Promise<boolean> {
@@ -69,10 +78,6 @@ export async function runFix(ws: Workspace, d: Diagnostic, index: number): Promi
       return true;
     }
     let input: string | null = null;
-    if (fix.kind.type === "Input") {
-      input = await askInput(session.dialogs, d, index);
-      if (input === null || !current()) return false;
-    }
     const title = fixTitle(d, index);
     let key = fix.key;
     // The one fix of the same title and kind as the problem has it now; `null`, and said, without exactly one.
@@ -86,20 +91,32 @@ export async function runFix(ws: Workspace, d: Diagnostic, index: number): Promi
       return same[0].key;
     };
     const plan = () => call(commands.previewQuickFix(d.id, key, input));
-    const planning = session.dialogs.beginPreview();
-    let preview: QuickFixPreview;
-    let shownChanged = false;
-    try {
-      preview = await plan();
-    } catch (err) {
-      if (!current() || !previewChanged(err)) throw err;
-      const now = await again();
-      if (now === null || !current()) return false;
-      key = now;
-      preview = await plan();
-      shownChanged = true;
+    // The change, and whether it is another than the one offered; "gone" once the problem has no such fix any more.
+    const first = async (): Promise<{ preview: QuickFixPreview; changed: boolean } | "gone"> => {
+      try {
+        return { preview: await plan(), changed: false };
+      } catch (err) {
+        if (!current() || !previewChanged(err)) throw err;
+        const now = await again();
+        if (now === null || !current()) return "gone";
+        key = now;
+        return { preview: await plan(), changed: true };
+      }
+    };
+    let planning = session.dialogs.beginPreview();
+    let planned: Awaited<ReturnType<typeof first>> | null;
+    if (fix.kind.type === "Input") {
+      planned = await askInput(session.dialogs, d, index, (text) => {
+        input = text;
+        return first();
+      });
+      planning = session.dialogs.beginPreview();
+    } else {
+      planned = await first();
     }
-    if (!current()) return false;
+    if (planned === null || planned === "gone" || !current()) return false;
+    let { preview } = planned;
+    const shownChanged = planned.changed;
     // Input confirms a single-component fix; the planned confirm flag still requires a preview.
     const single = fix.kind.type === "Input" || fix.kind.components <= 1;
     if (shownChanged || !(single && !preview.confirm)) {

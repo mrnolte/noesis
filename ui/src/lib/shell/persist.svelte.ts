@@ -18,7 +18,7 @@ import type { ToolLayout } from "../tools/layout.svelte";
 import { folding, type Folding } from "../view/flatten";
 import type { EditorNode } from "./groups.svelte";
 import { everything, scopeFrom, scopeTo } from "./scope";
-import { FOCUS, type ClosedTab, type Tab, type TabKind, type TabTarget, type Workspace } from "./workspace.svelte";
+import { FOCUS, type ClosedTab, type SavedState, type Tab, type TabKind, type TabTarget, type Workspace } from "./workspace.svelte";
 
 /** What `target` shows, by names that hold across sessions; `null` for a document the project does not know. */
 function savedTarget(ws: Workspace, target: TabTarget): SavedTarget | null {
@@ -389,4 +389,31 @@ export class Persister {
       this.busy = false;
     }
   }
+}
+
+/** How the project window keeps its UI state: the layout as it was before its project opens, the tabs once the
+ *  documents are known. */
+export function keptState(ws: Workspace, layout: ToolLayout): SavedState {
+  let kept: WindowPart | null = null;
+  return {
+    before: async (opening) => {
+      const read = await commands.workspaceState(opening);
+      // The state the app holds is the one it writes, so it wins over the one read before the project opened. If it
+      // holds none, it writes none, and what shows already stays.
+      if (opening === null && kept !== null && (read === null || JSON.stringify(read) === JSON.stringify(kept))) return;
+      kept = read;
+      // Without a kept layout, as in a new window.
+      if (kept) restoreLook(ws, layout, kept);
+      else ws.trees = {};
+      if (!kept?.layout) layout.restoreDefault();
+    },
+    after: async () => {
+      const part = kept;
+      kept = null;
+      const restored = part ? await restoreTabs(ws, part) : false;
+      // The editor windows of last time open where they were.
+      void commands.restoreWindows().catch(() => {});
+      return restored;
+    },
+  };
 }

@@ -24,8 +24,9 @@ type SaveDialog =
   /** The text file changed on disk since it was read, to what `disk` holds, and the tab has changes of its own:
    *  „Overwrite“ (of that version) or „Reload“. */
   | { type: "textConflict"; path: string; disk: FileVersionDto }
-  /** The last tab of a text file with unsaved changes closes: save first, or not; Cancel keeps it open. */
-  | { type: "closeText"; path: string; proceed: (save: boolean) => Promise<void> }
+  /** The last tab of a text file with unsaved changes, or of the ontology `doc` whose file is gone, closes: save
+   *  first, or not; Cancel keeps it open. */
+  | { type: "closeText"; path: string; doc?: number; proceed: (save: boolean) => Promise<void> }
   /** Leaving one or more source editors would discard local input. */
   | { type: "closeUntaken"; docs: number[]; action: SourceLeaveAction; proceed: () => void; cancel: () => void };
 
@@ -309,7 +310,7 @@ export class Saving {
     dialog.proceed();
   }
 
-  /** Answers the question before the last tab of a text file closes. */
+  /** Answers the question before the last tab of a file closes. */
   async answerCloseText(save: boolean) {
     const dialog = this.dialog;
     if (dialog?.type !== "closeText") return;

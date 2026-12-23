@@ -27,7 +27,7 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_specta::Event;
 
 use crate::bridge::{focus, internal};
-use crate::windows::{WELCOME, Windows};
+use crate::windows::{EDITOR_PREFIX, WELCOME, Windows};
 
 /// What an attempt closes once every window agreed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,7 +55,8 @@ impl Purpose {
 pub struct Step {
     /// The window.
     pub label: String,
-    /// The documents of the core with unsaved changes it asks about (a project window only).
+    /// The documents of the core with unsaved changes it asks about: a project window about all, an editor window
+    /// about those whose files are gone and that go with it.
     pub unsaved: Vec<DocId>,
     /// The unsaved text of other windows it names too; they save it on „Save“.
     pub texts: Vec<String>,
@@ -127,8 +128,8 @@ pub fn steps(mode: UnsavedOnClose, unsaved: Unsaved) -> Vec<Step> {
 /// What the windows of an attempt hold unsaved: what their agreement is about.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Held {
-    /// Documents of a core with unsaved changes, by its project window, with the revision of that core: any edit
-    /// since makes them something new.
+    /// Documents of a core with unsaved changes, by the window that asks about them, with the revision of that core:
+    /// any edit since makes them something new.
     pub docs: Vec<(String, DocId, u64)>,
     /// Files of unsaved text, by the window that holds it, with their mark (renewed on edits).
     pub texts: Vec<(String, String, u64)>,
@@ -657,16 +658,36 @@ fn unsaved_of(app: &AppHandle, owner: &str) -> Unsaved {
 /// (every project window).
 fn scope(app: &AppHandle, purpose: &Purpose) -> (Vec<Step>, Held) {
     let windows = app.state::<Windows>();
+    let revision = |label: &str| {
+        windows
+            .core(label)
+            .and_then(|core| core.project_info().ok())
+            .map_or(0, |info| info.revision.0)
+    };
     let owners = match purpose {
         Purpose::Window(label) if !windows.is_project_window(label) => {
             let texts = windows.unsaved_text_marks(label);
-            let steps = if texts.is_empty() {
+            // The documents of the project stay with it, but not one whose file is gone and that only this window shows.
+            let own = windows.shown_only_by(label);
+            let mut docs = windows
+                .core(label)
+                .map(|core| core.gone_documents())
+                .unwrap_or_default();
+            docs.retain(|doc| own.contains(doc));
+            let steps = if texts.is_empty() && docs.is_empty() {
                 Vec::new()
             } else {
-                vec![Step::asking(label)]
+                vec![Step {
+                    unsaved: docs.clone(),
+                    ..Step::asking(label)
+                }]
             };
+            let now = revision(label);
             let held = Held {
-                docs: Vec::new(),
+                docs: docs
+                    .into_iter()
+                    .map(|doc| (label.clone(), doc, now))
+                    .collect(),
                 texts: texts
                     .into_iter()
                     .map(|(file, mark)| (label.clone(), file, mark))
@@ -679,12 +700,6 @@ fn scope(app: &AppHandle, purpose: &Purpose) -> (Vec<Step>, Held) {
     };
     let mode = mode(app);
     let all: Vec<Unsaved> = owners.iter().map(|owner| unsaved_of(app, owner)).collect();
-    let revision = |owner: &str| {
-        windows
-            .core(owner)
-            .and_then(|core| core.project_info().ok())
-            .map_or(0, |info| info.revision.0)
-    };
     let mark = |label: &str, file: &str| {
         windows
             .unsaved_text_marks(label)
@@ -707,8 +722,18 @@ fn start(app: &AppHandle, purpose: Purpose, reply: Option<mpsc::Sender<bool>>) {
     follow(app, next);
 }
 
+/// Whether the window `label` closes without an attempt: an editor window whose page never came up holds nothing and
+/// does not show yet. Its page closes it when nothing of what it showed is left, also while another attempt runs.
+fn goes_unasked(windows: &Windows, label: &str) -> bool {
+    label.starts_with(EDITOR_PREFIX) && !windows.is_ready(label)
+}
+
 /// The user wants to close the window `label` (its ×).
 pub(crate) fn window(app: &AppHandle, label: &str) {
+    if goes_unasked(&app.state::<Windows>(), label) {
+        destroy(app, label);
+        return;
+    }
     start(app, Purpose::Window(label.to_owned()), None);
 }
 
@@ -1443,6 +1468,16 @@ mod tests {
         let now = Held::of(&[unsaved()], |_| 8, |_, _| 0);
         let asked = again(&agreed, &now, steps(UnsavedOnClose::EachWindow, unsaved()));
         assert_eq!(labels(&asked), ["main"]);
+    }
+
+    #[test]
+    fn an_editor_window_that_never_came_up_closes_unasked() {
+        let windows = Windows::default();
+        let editor = windows.add_editor("main", Vec::new(), None);
+        assert!(goes_unasked(&windows, &editor));
+        assert!(!goes_unasked(&windows, "main"));
+        windows.set_ready(&editor);
+        assert!(!goes_unasked(&windows, &editor));
     }
 
     /// A window whose page never came up could not answer, and nothing would close any more.

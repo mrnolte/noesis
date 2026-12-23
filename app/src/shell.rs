@@ -36,8 +36,6 @@ pub struct Shell {
     step: Mutex<String>,
     /// Why the welcome window shows again, for it to say (a failed opening).
     welcome_error: Mutex<Option<String>>,
-    /// „Exit“ is closing every window: the projects open now are the ones to open at the next start.
-    exiting: std::sync::atomic::AtomicBool,
 }
 
 impl Shell {
@@ -70,7 +68,6 @@ impl Shell {
             splash: Splash::new(started),
             step: Mutex::new("Starting Core…".to_owned()),
             welcome_error: Mutex::new(None),
-            exiting: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }
@@ -368,19 +365,16 @@ pub(crate) fn watch_start(app: AppHandle) {
 }
 
 /// Keeps the projects of the project windows but `except` as the ones to open at the next start: after a project opened
-/// or closed in a window, when a window closes, and at „Exit“.
+/// or closed in a window and when a window closes, but not once the app ends ([`exiting`]).
 pub(crate) fn record_open(app: &AppHandle, except: &str) {
-    let projects = app.state::<Windows>().projects(except);
-    app.state::<Shell>().user.set_open(&projects);
+    app.state::<Shell>()
+        .user
+        .set_open(|| app.state::<Windows>().projects(except));
 }
 
 /// The project window `label` is gone: unless the app ends with it („Exit“, or the last window without the
 /// welcome window), its project is no longer one to open at the next start. One it was still opening counts as well.
 pub(crate) fn project_window_closed(app: &AppHandle, label: &str) {
-    let shell = app.state::<Shell>();
-    if shell.exiting.load(std::sync::atomic::Ordering::SeqCst) {
-        return;
-    }
     let welcome_shown = app
         .get_webview_window(WELCOME)
         .is_some_and(|w| w.is_visible().unwrap_or(false));
@@ -1006,12 +1000,10 @@ pub fn exit(app: AppHandle) {
 /// The app ends with the project windows closing now: their projects are the ones to open at the next start, also
 /// those still opening. Without a window yet, the projects of the last time stay.
 pub(crate) fn exiting(app: &AppHandle) {
-    if !app.state::<Windows>().is_empty() {
-        record_open(app, "");
-    }
+    let windows = app.state::<Windows>();
     app.state::<Shell>()
-        .exiting
-        .store(true, std::sync::atomic::Ordering::SeqCst);
+        .user
+        .set_open_at_exit(|| (!windows.is_empty()).then(|| windows.projects("")));
 }
 
 #[cfg(test)]

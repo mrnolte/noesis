@@ -5,7 +5,7 @@
 <script lang="ts">
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
   import { onMount, tick } from "svelte";
-  import { commands, events, type RecentProject, type Theme, type ViewRef, type WindowPart } from "./lib/api/bindings";
+  import { commands, events, type RecentProject, type Theme, type ViewRef } from "./lib/api/bindings";
   import { call } from "./lib/api/core";
   import DataViewBench from "./lib/bench/DataViewBench.svelte";
   import Dialog from "./lib/shell/Dialog.svelte";
@@ -14,7 +14,7 @@
   import OpenQuestion from "./lib/shell/OpenQuestion.svelte";
   import { Opening } from "./lib/shell/opening.svelte";
   import OpeningArea from "./lib/shell/OpeningArea.svelte";
-  import { Persister, restoreLook, restoreTabs, windowPart } from "./lib/shell/persist.svelte";
+  import { keptState, Persister, windowPart } from "./lib/shell/persist.svelte";
   import { fileName } from "./lib/paths";
   import { currentRecent } from "./lib/shell/recent";
   import StatusBar from "./lib/shell/StatusBar.svelte";
@@ -67,24 +67,7 @@
 
   /** The UI state of this window: read before its project opens, the layout
    *  at once, the tabs once the documents are known; sent to the app whenever it changes. */
-  let kept: WindowPart | null = null;
-  ws.saved = {
-    before: async (opening) => {
-      kept = await commands.workspaceState(opening);
-      // Without a kept layout, as in a new window.
-      if (kept) restoreLook(ws, layout, kept);
-      else ws.trees = {};
-      if (!kept?.layout) layout.restoreDefault();
-    },
-    after: async () => {
-      const part = kept;
-      kept = null;
-      const restored = part ? await restoreTabs(ws, part) : false;
-      // The editor windows of last time open where they were.
-      void commands.restoreWindows().catch(() => {});
-      return restored;
-    },
-  };
+  ws.saved = keptState(ws, layout);
   const persister = new Persister(() => windowPart(ws, layout));
 
   ws.shell = {

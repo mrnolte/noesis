@@ -1,11 +1,13 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { createRawSnippet, flushSync } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Diagnostic, QuickFix, QuickFixPreview } from "../api/bindings";
 import { Workspace } from "../shell/workspace.svelte";
 import { problemMenu } from "../actions/problem";
 import { applyFirstFixAt, FIX_GONE, switchRuleOff, problemIds, runFix, showFixesAt } from "./quickfix";
 import { ProjectSession } from "../shell/session.svelte";
-import { cleanUp, until } from "../../test/helpers";
+import ViewHost from "../shell/ViewHost.svelte";
+import { cleanUp, mountTest, until } from "../../test/helpers";
 
 let ws: Workspace | null = null;
 
@@ -73,6 +75,43 @@ describe("quick fixes", () => {
     ws!.dialog.find("quickfixInput")?.value.resolve("/p/x.owl");
     expect(await running).toBe(true);
     expect(calls).toContain("apply_quick_fix");
+  });
+
+  it("a_refused_input_stays_in_the_dialog", async () => {
+    const asked: unknown[] = [];
+    const calls = setup((cmd, args) => {
+      if (cmd !== "preview_quick_fix") return undefined;
+      const { input } = args as { input: string };
+      asked.push(input);
+      if (input === "not an IRI") throw { ...changedError, code: "Invalid", message: "Not an absolute IRI" };
+      return preview();
+    });
+    const w = ws!;
+    mountTest(ViewHost, { target: document.body, props: { ws: w, children: createRawSnippet(() => ({ render: () => "<main></main>" })) } });
+    const running = runFix(w, diagnostic({ title: title("Set Version IRI…"), kind: { type: "Input", input: "Text", initial: "", prompt: "Version IRI" } }), 0);
+    await until(() => document.querySelector("#fix-input") !== null);
+    const field = () => document.querySelector<HTMLInputElement>("#fix-input");
+    const enter = (text: string) => {
+      const input = field();
+      if (!input) throw new Error("the dialog is gone");
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      flushSync();
+      document.querySelector<HTMLButtonElement>("button.pri")?.click();
+    };
+    enter("not an IRI");
+    await until(() => asked.length === 1);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    flushSync();
+    expect(field()?.value).toBe("not an IRI");
+    expect(field()?.getAttribute("aria-invalid")).toBe("true");
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe("Not an absolute IRI");
+    expect(w.error).toBe("");
+    enter("http://e/2.0");
+    expect(await running).toBe(true);
+    expect(asked).toEqual(["not an IRI", "http://e/2.0"]);
+    expect(calls.filter((c) => c === "apply_quick_fix")).toHaveLength(1);
+    await until(() => field() === null);
   });
 
   it("a_second_question_answers_the_first_with_nothing_and_the_first_cannot_close_it", async () => {

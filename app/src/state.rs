@@ -134,6 +134,8 @@ pub fn move_preferences(kept: &UserState, settings: &api::UserSettings) {
 pub struct UserState {
     file: Option<PathBuf>,
     lock: Mutex<()>,
+    /// The app ends: the projects to open at the next start are decided. Held while they are written.
+    ended: Mutex<bool>,
     looked: Mutex<Looked>,
     /// A look-up ended.
     answered: Condvar,
@@ -172,6 +174,7 @@ impl UserState {
         UserState {
             file: folder.map(|f| f.join(USER_FILE)),
             lock: Mutex::new(()),
+            ended: Mutex::new(false),
             looked: Mutex::new(Looked::default()),
             answered: Condvar::new(),
             #[cfg(test)]
@@ -446,8 +449,26 @@ impl UserState {
             .collect()
     }
 
-    /// Keeps `projects` as the projects of the open project windows.
-    pub fn set_open(&self, projects: &[Utf8PathBuf]) {
+    /// Keeps `projects` as the projects of the open project windows; nothing once the app ends
+    /// ([`UserState::set_open_at_exit`]). They are asked for under the lock of what is written, so that the last
+    /// answer is the one kept.
+    pub fn set_open(&self, projects: impl FnOnce() -> Vec<Utf8PathBuf>) {
+        let ended = self.ended.lock().unwrap_or_else(PoisonError::into_inner);
+        if !*ended {
+            self.keep_open(&projects());
+        }
+    }
+
+    /// The app ends: keeps `projects` for good, those of the last time with `None`.
+    pub fn set_open_at_exit(&self, projects: impl FnOnce() -> Option<Vec<Utf8PathBuf>>) {
+        let mut ended = self.ended.lock().unwrap_or_else(PoisonError::into_inner);
+        *ended = true;
+        if let Some(projects) = projects() {
+            self.keep_open(&projects);
+        }
+    }
+
+    fn keep_open(&self, projects: &[Utf8PathBuf]) {
         let projects: Vec<String> = projects.iter().map(ToString::to_string).collect();
         self.change(|state| state.open_at_exit = projects);
     }
@@ -536,6 +557,23 @@ mod tests {
         recent.list().into_iter().map(|p| p.path).collect()
     }
 
+    #[test]
+    fn the_projects_open_at_exit_stay_while_the_windows_go() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let a = Utf8PathBuf::from_path_buf(dir.path().to_owned())
+            .unwrap_or_else(|p| panic!("{}", p.display()));
+        let state = recent_in(&dir);
+        state.set_open_at_exit(|| Some(vec![a.clone()]));
+        // A project that closes or fails to open while the app ends.
+        state.set_open(Vec::new);
+        assert_eq!(recent_in(&dir).open_at_exit(), vec![a.clone()]);
+        // Ended without a window, the ones of the last time stay.
+        let next = recent_in(&dir);
+        next.set_open_at_exit(|| None);
+        next.set_open(Vec::new);
+        assert_eq!(recent_in(&dir).open_at_exit(), vec![a]);
+    }
+
     /// The projects of the open windows are kept for the next start; gone ones drop.
     #[test]
     fn reopens_projects_open_at_exit() {
@@ -546,9 +584,9 @@ mod tests {
             .unwrap_or_else(|p| panic!("{}", p.display()));
         let gone = a.with_file_name("gone");
         fs::create_dir_all(&a).unwrap_or_else(|e| panic!("{e}"));
-        state.set_open(&[a.clone(), gone]);
+        state.set_open(|| vec![a.clone(), gone]);
         assert_eq!(recent_in(&dir).open_at_exit(), vec![a]);
-        state.set_open(&[]);
+        state.set_open(Vec::new);
         assert!(recent_in(&dir).open_at_exit().is_empty());
     }
 
@@ -772,7 +810,7 @@ mod tests {
         let state = recent_in(&dir);
         let here = Utf8PathBuf::from_path_buf(dir.path().to_owned())
             .unwrap_or_else(|p| panic!("{}", p.display()));
-        state.set_open(&["/offline/share".into(), here.clone()]);
+        state.set_open(|| vec!["/offline/share".into(), here.clone()]);
         let let_go = hold_offline(&state);
         assert_eq!(state.open_at_exit_within(Duration::from_secs(1)), [here]);
         // The list of recent projects still hears the drive the start gave up on.

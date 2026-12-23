@@ -239,7 +239,7 @@ impl Writer {
     /// [`attach_source`](Writer::attach_source) if [`Reloaded::pending`] says so. Its undo steps go
     /// ([`forget_undo`](Writer::forget_undo)); [`ChangeSet::undo_forgotten`] names the documents that lost
     /// steps. A reloaded document whose file is the one the writer knows and that has no unsaved changes is left as
-    /// it is: its own write or a touch. Moved documents keep their id and undo steps; removed ones go as in
+    /// it is: its own write or a touch. A document whose file is gone or there again is only marked so. Moved documents keep their id and undo steps; removed ones go as in
     /// [`remove_documents`](Writer::remove_documents).
     pub fn apply_external(
         &mut self,
@@ -258,11 +258,11 @@ impl Writer {
             }
             // The file the writer knows: its own write or a touch, not a change to take or keep.
             if current.file().hash == r.file.hash
-                && (!current.dirty() || external.unsaved == Unsaved::Keep)
+                && (!current.edited() || external.unsaved == Unsaved::Keep)
             {
                 continue;
             }
-            if current.dirty() && external.unsaved == Unsaved::Keep {
+            if current.edited() && external.unsaved == Unsaved::Keep {
                 kept.insert(r.doc);
                 continue;
             }
@@ -302,6 +302,9 @@ impl Writer {
                 }
             }
             *document.prefixes_mut() = prefixes;
+            if document.gone() {
+                changed.moved.insert(doc);
+            }
             document.set_file(r.file.clone());
             document.set_dirty(false);
             if had_text || r.pending {
@@ -323,7 +326,7 @@ impl Writer {
         }
         let current = change.current_ontology();
         let keeps = |document: Option<&Document>| {
-            external.unsaved == Unsaved::Keep && document.is_some_and(Document::dirty)
+            external.unsaved == Unsaved::Keep && document.is_some_and(Document::edited)
         };
         for doc in &external.removed {
             if keeps(change.document(*doc)) {
@@ -332,6 +335,14 @@ impl Writer {
             }
             if change.remove_document(*doc).is_some() {
                 changed.documents_removed.insert(*doc);
+            }
+        }
+        for (&doc, &gone) in &external.gone {
+            if change.document(doc).is_some_and(|d| d.gone() != gone)
+                && let Some(document) = change.document_mut(doc)
+            {
+                document.set_gone(gone);
+                changed.moved.insert(doc);
             }
         }
         let mut added = Vec::with_capacity(external.added.len());
@@ -668,7 +679,7 @@ impl Writer {
         hint: Option<InputHint>,
         accept: &Accept,
     ) -> Result<Applied, Rejection> {
-        let result = self.try_apply(tx, &Restore::default(), hint, accept);
+        let result = self.try_apply(tx, None, hint, accept);
         match result {
             Ok((applied, restore)) => {
                 tracing::debug!(revision = %applied.revision, label = %applied.inverse.label, "applied");
@@ -743,7 +754,7 @@ impl Writer {
                 expected: self.ws.revision(),
                 ..entry.inverse.clone()
             };
-            match self.try_apply(tx, &entry.restore, None, &Accept::Nothing) {
+            match self.try_apply(tx, Some(&entry.restore), None, &Accept::Nothing) {
                 Err(rejection) => {
                     tracing::debug!(?side, %rejection, label = %entry.inverse.label, "rejected");
                     self.undo.push(side, entry);
@@ -765,12 +776,13 @@ impl Writer {
 
     /// Applies `tx`, writes its changes into the source texts and returns what undoing it restores beyond its
     /// commands. `replay`: what the undo or redo entry being applied restores; its text steps are tried before
-    /// writing anew. `hint`: what planning the input of `tx` found out. `accept`: which readings back it takes. Every
+    /// writing anew, and its commands may say what no input may: they bring back what was there, also what a file was
+    /// loaded with. `hint`: what planning the input of `tx` found out. `accept`: which readings back it takes. Every
     /// reading back is followed as if taken, so that a rejection names all of them.
     fn try_apply(
         &mut self,
         tx: Transaction,
-        replay: &Restore,
+        replay: Option<&Restore>,
         mut hint: Option<InputHint>,
         accept: &Accept,
     ) -> Result<(Applied, Restore), Rejection> {
@@ -792,9 +804,11 @@ impl Writer {
         }
         let inputs = check_inputs(&tx, &self.sources)?;
         let input_docs: BTreeSet<DocId> = inputs.keys().copied().collect();
-        let violations = apply::static_violations(&tx, &base, &input_docs);
-        if !violations.is_empty() {
-            return Err(Rejection::Invalid(violations));
+        if replay.is_none() {
+            let violations = apply::static_violations(&tx, &base, &input_docs);
+            if !violations.is_empty() {
+                return Err(Rejection::Invalid(violations));
+            }
         }
 
         let sources = &self.sources;
@@ -878,7 +892,7 @@ impl Writer {
                 &base,
                 &change,
                 (&changed, &progress.moves),
-                replay,
+                replay.unwrap_or(&Restore::default()),
                 &inputs,
                 // What planning the input found out holds for the text as planned: the first round only.
                 hint.take(),
@@ -1455,7 +1469,7 @@ fn update_dirty(
                 .get(&doc)
                 .is_none_or(|base| !document.same_content(&base.version)),
         };
-        if document.dirty() != dirty
+        if document.edited() != dirty
             && let Some(document) = change.document_mut(doc)
         {
             document.set_dirty(dirty);

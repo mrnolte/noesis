@@ -559,7 +559,7 @@ impl Loader {
         for candidate in self.catalogs.candidates(iri, &chain) {
             if let Some(path) = file_path(&candidate.target) {
                 let path = absolute(&path).unwrap_or(path);
-                if path.is_file() {
+                if self.is_there(&path) {
                     let origin = self.origin_of(&path);
                     let (unit, new) = self.unit(path, origin);
                     return Target::Unit {
@@ -594,7 +594,7 @@ impl Loader {
         }
         if let Some(path) = file_path(iri) {
             let path = absolute(&path).unwrap_or(path);
-            if path.is_file() {
+            if self.is_there(&path) {
                 let origin = self.origin_of(&path);
                 let (unit, new) = self.unit(path, origin);
                 return Target::Unit {
@@ -614,6 +614,12 @@ impl Loader {
         }
         attempts.push(Attempt::NotHttp);
         Target::Unresolved(attempts)
+    }
+
+    /// Whether an import can lead to the file `path`: it is there, or its document stays without it.
+    fn is_there(&self, path: &Utf8Path) -> bool {
+        let kept = |unit: &usize| self.units[*unit].before.is_some();
+        path.is_file() || self.by_path.get(path).is_some_and(kept)
     }
 
     /// Whether `path` is a file the project loads by itself: not excluded, and in a folder project an ontology file

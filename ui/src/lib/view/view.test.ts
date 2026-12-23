@@ -425,7 +425,7 @@ describe("entity tab", () => {
   it("declarations_list_ontologies_and_plus_offers_the_others", async () => {
     const view = machineView();
     // A second editable ontology that does not declare Machine yet.
-    view.documents = [...view.documents, { id: 4, name: "extra", path: shownAt("/p/ontologies/extra.ttl"), editable: true, dirty: false }];
+    view.documents = [...view.documents, { id: 4, name: "extra", path: shownAt("/p/ontologies/extra.ttl"), editable: true, dirty: false, gone: false }];
     const calls = await mountMachine({ current: withIds(view) }, (cmd) => (cmd === "declare_entity" ? { revision: 5, label: "", effect: false, changed_docs: [], created: [] } : undefined));
     // The declarations are tags in one line, with a × for an editable ontology.
     const tags = [...document.querySelectorAll(".decl .ont")];

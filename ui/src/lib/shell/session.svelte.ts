@@ -112,6 +112,7 @@ export class ProjectSession {
       },
       askConflict: (path, disk) => this.saving.show({ type: "textConflict", path, disk }),
       changed: () => ws.textsChanged(),
+      shows: (path) => !this.alive || ws.showsFile(path),
     });
   }
 

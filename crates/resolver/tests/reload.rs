@@ -89,6 +89,7 @@ fn previous(project: &Project) -> Previous {
             .collect(),
         reread: BTreeSet::new(),
         keep: BTreeSet::new(),
+        open: BTreeSet::new(),
     }
 }
 
@@ -664,6 +665,7 @@ fn a_single_file_that_failed_loads_once_fixed() {
         failed: vec![file.clone()],
         reread: BTreeSet::new(),
         keep: BTreeSet::new(),
+        open: BTreeSet::new(),
     };
     let group = s.tasks.group("Reload", tasks::TaskKind::Load, true);
     let reload = reload(

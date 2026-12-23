@@ -1151,3 +1151,262 @@ fn a_reload_whose_project_closes_meanwhile_ends_its_task_as_cancelled() {
         "the reload stopped with its project: {end:?}"
     );
 }
+
+/// Says which documents tabs show, as the app does.
+fn show(core: &Core, docs: &[DocId]) {
+    core.show_documents(|| docs.iter().copied().collect())
+        .unwrap_or_else(|e| panic!("show: {e}"));
+}
+
+fn delete(path: &Utf8Path) {
+    fs::remove_file(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+}
+
+/// Whether the file of `doc` is gone and whether it counts as unsaved, as its tab shows it.
+fn marks(core: &Core, doc: DocId) -> (bool, bool) {
+    let view = core.view_document(doc).unwrap_or_else(|e| panic!("{e}"));
+    (view.doc.gone, view.doc.dirty)
+}
+
+fn is_loaded(core: &Core, doc: DocId) -> bool {
+    core.project_info()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .documents
+        .iter()
+        .any(|d| d.id == doc)
+}
+
+fn save(core: &Core, doc: DocId) -> api::SaveReport {
+    core.save(&[doc], &api::SaveRequest::default())
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+#[test]
+fn an_ontology_deleted_elsewhere_stays_while_a_tab_shows_it() {
+    let files: Vec<(String, String)> = (0..20)
+        .map(|i| {
+            let text = B_TTL.replace("example.org/b", &format!("example.org/n{i}"));
+            (format!("n{i}.ttl"), text)
+        })
+        .collect();
+    let named: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect();
+    let folder = project(&named);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let (shown, other) = (doc(&info, "n3.ttl"), doc(&info, "n4.ttl"));
+    show(&core, &[shown, other]);
+    let events = core.subscribe();
+    // A checkout takes all files but one away at once.
+    let gone: Vec<Utf8PathBuf> = files[1..]
+        .iter()
+        .map(|(name, _)| folder.path.join(name))
+        .collect();
+    for path in &gone {
+        delete(path);
+    }
+    reload(&core, &gone.iter().map(|p| p.as_path()).collect::<Vec<_>>());
+    let told = external(&events);
+    let [event] = &told[..] else {
+        panic!("{told:?}")
+    };
+    assert_eq!(event.documents_removed.len(), 17);
+    assert_eq!(event.documents_moved, vec![shown.into(), other.into()]);
+    assert_eq!(marks(&core, shown), (true, true));
+    assert_eq!(core.unsaved_documents(), vec![shown, other]);
+    assert!(
+        core.externally_changed().is_empty(),
+        "nothing of the user's is at stake: no question"
+    );
+    // The project does not close over it.
+    assert!(matches!(
+        core.close_project(&CloseOptions::default()),
+        Err(ApiError::UnsavedChanges { .. })
+    ));
+    // Its last tab closed; the other one still shows.
+    show(&core, &[other]);
+    assert!(!is_loaded(&core, shown) && is_loaded(&core, other));
+    assert_eq!(core.unsaved_documents(), vec![other]);
+}
+
+#[test]
+fn a_deleted_ontology_made_again_is_as_on_disk() {
+    let folder = project(&[("b.ttl", B_TTL), ("c.owl", C_OWL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let (b, c) = (doc(&info, "b.ttl"), doc(&info, "c.owl"));
+    show(&core, &[b, c]);
+    let paths = [folder.path.join("b.ttl"), folder.path.join("c.owl")];
+    paths.iter().for_each(|path| delete(path));
+    reload(&core, &[&paths[0], &paths[1]]);
+    assert_eq!(
+        (marks(&core, b), marks(&core, c)),
+        ((true, true), (true, true))
+    );
+    // One comes back as it was, the other with another content.
+    folder.write("b.ttl", B_TTL);
+    let changed = C_OWL.replace("c#X", "c#Y");
+    folder.write("c.owl", &changed);
+    reload(&core, &[&paths[0], &paths[1]]);
+    assert_eq!(
+        (marks(&core, b), marks(&core, c)),
+        ((false, false), (false, false))
+    );
+    assert_eq!(text(&core, c), changed);
+    assert!(core.externally_changed().is_empty());
+    // Changed now, it is asked about like any other file, not taken for one to create.
+    change(&core, b);
+    delete(&paths[0]);
+    reload(&core, &[&paths[0]]);
+    assert_eq!(core.externally_changed(), vec![b]);
+}
+
+#[test]
+fn imports_lead_to_an_open_ontology_whose_file_is_gone() {
+    let outside = common::folder();
+    let ext = outside.write("x.owl", C_OWL);
+    let importer = |iri: &str| {
+        A_TTL
+            .replace("example.org/a", "example.org/i")
+            .replace("http://example.org/b", iri)
+    };
+    let folder = project(&[
+        ("a.ttl", A_TTL),
+        ("b.ttl", B_TTL),
+        ("i.ttl", &importer("http://example.org/c")),
+        (
+            "catalog-v001.xml",
+            &format!(
+                "<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\"><uri name=\"http://example.org/c\" uri=\"{}\"/></catalog>",
+                resolver::file_iri(&ext)
+            ),
+        ),
+    ]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let (a, b) = (doc(&info, "a.ttl"), doc(&info, "b.ttl"));
+    let (i, x) = (doc(&info, "i.ttl"), doc(&info, "x.owl"));
+    let resolved = |of: DocId| {
+        core.view_ontology(of)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .imports
+            .iter()
+            .map(|import| import.resolved.map(DocId::from))
+            .collect::<Vec<_>>()
+    };
+    show(&core, &[b, x]);
+    let path = folder.path.join("b.ttl");
+    delete(&path);
+    delete(&ext);
+    reload(&core, &[&path, &ext]);
+    assert_eq!((resolved(a), resolved(i)), (vec![Some(b)], vec![Some(x)]));
+    // It cannot be saved, so nothing of it is unsaved.
+    assert_eq!(marks(&core, x), (true, false));
+    assert_eq!(core.unsaved_documents(), vec![b]);
+    // Imports alone do not keep them.
+    show(&core, &[]);
+    assert!(!is_loaded(&core, b) && !is_loaded(&core, x));
+    assert_eq!((resolved(a), resolved(i)), (vec![None], vec![None]));
+}
+
+#[test]
+fn an_open_ontology_renamed_in_two_steps_is_moved() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    show(&core, &[b]);
+    let path = folder.path.join("b.ttl");
+    delete(&path);
+    reload(&core, &[&path]);
+    assert_eq!(marks(&core, b), (true, true));
+    // The other half of the renaming comes in a later bundle.
+    let renamed = folder.write("b2.ttl", B_TTL);
+    reload(&core, &[&renamed]);
+    let view = core.view_document(b).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(view.doc.path.path(), renamed);
+    assert_eq!(marks(&core, b), (false, false));
+}
+
+#[test]
+fn only_a_save_asked_for_creates_a_deleted_ontology_again() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    show(&core, &[b]);
+    let path = folder.path.join("b.ttl");
+    delete(&path);
+    reload(&core, &[&path]);
+    let saved_by_itself = |rounds: u64| {
+        core.focus_lost();
+        let end = Instant::now() + GUARD;
+        while core.auto_save_rounds() < rounds {
+            assert!(Instant::now() < end, "never saved by itself");
+            thread::sleep(Duration::from_millis(5));
+        }
+        path.exists()
+    };
+    assert!(!saved_by_itself(1), "unchanged");
+    // What is typed into it is the user's, and still no question comes for a deletion the tab shows.
+    change(&core, b);
+    reload(&core, &[&path]);
+    assert!(core.externally_changed().is_empty());
+    assert!(!saved_by_itself(2), "changed");
+    // Taken back, the file is still gone.
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(marks(&core, b), (true, true));
+    let report = save(&core, b);
+    assert_eq!(report.saved, vec![b.into()], "{:?}", report.failed);
+    assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some(B_TTL));
+    assert_eq!(marks(&core, b), (false, false));
+}
+
+#[test]
+fn a_deleted_ontology_with_changes_is_not_created_by_itself_after_keep_mine() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    show(&core, &[b]);
+    change(&core, b);
+    let path = folder.path.join("b.ttl");
+    delete(&path);
+    reload(&core, &[&path]);
+    assert_eq!(marks(&core, b), (true, true));
+    core.keep_mine(&core.disk_changes())
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.focus_lost();
+    let end = Instant::now() + GUARD;
+    while core.auto_save_rounds() < 1 {
+        assert!(Instant::now() < end, "never saved by itself");
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!path.exists());
+    assert_eq!(save(&core, b).saved, vec![b.into()]);
+    assert!(path.exists());
+}
+
+#[test]
+fn discarding_a_deleted_ontology_takes_it_out_of_the_project() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    show(&core, &[b]);
+    let path = folder.path.join("b.ttl");
+    delete(&path);
+    reload(&core, &[&path]);
+    change(&core, b);
+    // „Don't Save“ while its tab still shows.
+    core.reload_documents(
+        &[b],
+        &ReloadOptions {
+            discard_unsaved: true,
+        },
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!is_loaded(&core, b));
+}

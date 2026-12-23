@@ -168,10 +168,20 @@ test("the_file_of_a_project_of_one_file_is_back_in_the_project_when_it_is_made_a
         return rows.length === 1 && (rows[0].textContent ?? "").includes("mfg-de.ttl");
       });
     await until(b, alone, "a project of one file");
-    // Another program deletes the file: its document and tab go. It makes it again, with other content: the project
-    // has the document again, still without the files beside it, and opening it shows the new content.
+    // Another program deletes the file: its tab stays, marked, and shows the new content once it is made again.
+    const marked = () => b.$('[role="tab"] [aria-label="Deleted on Disk, Not Saved"]').isExisting();
     rmSync(file);
-    await until(b, async () => !(await b.$('[role="group"][aria-label="owl:versionInfo 2.3.0"]').isExisting()), "the document went");
+    await until(b, marked, "the tab is marked");
+    await byLabel(b, "owl:versionInfo 2.3.0", "group");
+    writeOver(file, text.replace('"2.3.0"', '"2.3.5"'));
+    await byLabel(b, "owl:versionInfo 2.3.5", "group");
+    await until(b, async () => !(await marked()), "the tab is as any other");
+    // Deleted while no tab shows it, the document goes. Made again, with other content, the project has it again,
+    // still without the files beside it, and opening it shows the new content.
+    await shortcut(b, [Key.Ctrl, Key.F4]);
+    await until(b, async () => !(await b.$('[role="group"][aria-label="owl:versionInfo 2.3.5"]').isExisting()), "the tab closed");
+    rmSync(file);
+    await until(b, async () => !(await alone()), "the file went");
     writeOver(file, text.replace('"2.3.0"', '"2.4.0"'));
     await byText(b, ".balloon", "External Changes Applied: mfg-de.ttl");
     await until(b, alone, "the file back alone");

@@ -128,7 +128,8 @@ pub struct FilesChanged {
     /// The folders, relative to the project folder with `/` (the project folder itself is `""`), sorted.
     pub folders: Vec<String>,
     /// The files a step of Noesis took away (a deletion, or undoing what made them), also those in folders, relative
-    /// to the project folder with `/`: undoing the step brings them back, unlike what another program deleted.
+    /// to the project folder with `/`: undoing the step, where it can still be undone, brings them back, unlike what
+    /// another program deleted.
     pub removed: Vec<String>,
 }
 
@@ -175,7 +176,7 @@ pub struct ModelChanged {
     /// Documents removed by closing the project or because their files are gone; their ids
     /// are never used again.
     pub documents_removed: Vec<DocIdDto>,
-    /// Documents with the same content whose files were renamed or whose lock changed.
+    /// Documents whose files were renamed, are gone or there again, or whose lock changed.
     pub documents_moved: Vec<DocIdDto>,
     /// Documents whose undo steps went because their files changed on disk: the UI shows it.
     pub undo_forgotten: Vec<DocIdDto>,

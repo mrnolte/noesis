@@ -99,6 +99,45 @@ describe("tool window tree", () => {
     expect(tree.rows[tree.rows.length - 1].open).toBe(false);
   });
 
+  it("expand_all_grows_linearly_with_the_rows_it_opens", async () => {
+    /** The ids read to open `n` nodes of a binary tree, with the rows shown after each answer. */
+    async function expandWork(n: number): Promise<number> {
+      const kids: Record<string, string[]> = { top: ["b1"] };
+      for (let i = 1; i <= n; i++) kids[`b${i}`] = [`b${2 * i}`, `b${2 * i + 1}`];
+      const src = source(kids);
+      const { id, children } = src;
+      const tree = new TreeModel(src);
+      let work = 0;
+      src.id = (node) => {
+        work++;
+        return id(node);
+      };
+      src.children = async (node, offset, limit) => {
+        void tree.rows;
+        return children(node, offset, limit);
+      };
+      await tree.load();
+      await tree.expandAll("top");
+      expect(tree.rows.filter((r) => r.open)).toHaveLength(n + 1);
+      return work;
+    }
+    const few = await expandWork(127);
+    expect(await expandWork(4 * 127)).toBeLessThan(6 * few);
+  });
+
+  it("collapsing_the_row_stops_expand_all_below_it", async () => {
+    const src = source({ top: ["A"], A: ["B"], B: ["C"], C: ["D"] });
+    const { children } = src;
+    const tree = new TreeModel(src);
+    await tree.load();
+    src.children = async (node, offset, limit) => {
+      if (node === "A") tree.collapse("top");
+      return children(node, offset, limit);
+    };
+    await tree.expandAll("top");
+    expect(src.calls).toEqual(["top@0", "A@0"]);
+  });
+
   it("reload_keeps_open_nodes", async () => {
     const kids = { ...KIDS, A: ["B", "C"] };
     const tree = new TreeModel(source(kids));

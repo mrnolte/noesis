@@ -72,7 +72,7 @@ export class DialogRequests {
   }
 
   private cancel(request: DialogRequest) {
-    if (request.type === "quickfixInput") request.value.resolve(null);
+    if (request.type === "quickfixInput") void request.value.resolve(null);
     if (request.type === "quickfixPreview") request.value.resolve(null);
   }
 }

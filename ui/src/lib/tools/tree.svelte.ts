@@ -37,6 +37,9 @@ export interface TreeRow<N> {
 /** Rows per request. */
 export const PAGE = 200;
 
+/** Pages asked for at the same time when many rows open at once. */
+const ASKED_AT_ONCE = 16;
+
 /** Matches per filter request. */
 const FILTER_LIMIT = 500;
 
@@ -54,6 +57,13 @@ interface Level<N> extends Loaded<N> {
   /** Stays through the pages that come into the level. A refresh makes a new one: it asks itself for the pages still
    *  coming, so their answers do not come into the new level any more. */
   version: symbol;
+}
+
+/** A page to load: page `page` of the children of `node` below the row `key`. */
+interface Wanted<N> {
+  key: string | null;
+  node: N | null;
+  page: number;
 }
 
 /** What the source answered for a page; no nodes if it could not. */
@@ -85,6 +95,14 @@ export interface TreeSnapshot {
 /** A new level with what is loaded of it. */
 function level<N>(loaded: Loaded<N> = { total: 0, nodes: [], pages: new Map() }): Level<N> {
   return { ...loaded, version: Symbol() };
+}
+
+/** `level` with its page `page` in the state `state`; `null` forgets it. */
+function withMark<N>(level: Level<N>, page: number, state: PageState | null): Level<N> {
+  const pages = new Map(level.pages);
+  if (state === null) pages.delete(page);
+  else pages.set(page, state);
+  return { ...level, pages };
 }
 
 export class TreeModel<N> {
@@ -161,8 +179,7 @@ export class TreeModel<N> {
   async expand(row: TreeRow<N>) {
     if (!row.node || !row.expandable || this.open.has(row.key)) return;
     this.open = new Set([...this.open, row.key]);
-    const state = this.levels.get(row.key)?.pages.get(0);
-    if (state === undefined || state === "failed") await this.page(row.key, row.node, 0);
+    if (this.firstMissing(row.key)) await this.page(row.key, row.node, 0);
   }
 
   collapse(key: string) {
@@ -257,22 +274,38 @@ export class TreeModel<N> {
   }
 
   /** „Expand Selected“: the row `key` and everything below, each node once and at most `max` of them; the pages of
-   *  each level it opens load as far as the bound allows. */
+   *  each level it opens load as far as the bound allows. One depth opens after the other, at once each, so that the
+   *  rows are laid out once per depth. */
   async expandAll(key: string, max = 2000) {
     const seen = new Set<string>();
-    const queue = [key];
-    while (queue.length > 0 && seen.size < max) {
-      const next = queue.shift() as string;
-      const row = this.rows.find((r) => r.key === next);
-      if (!row?.node || !row.expandable) continue;
-      const id = this.source.id(row.node);
-      // A cycle (A ⊑ B ⊑ A) would open forever: every node opens once.
-      if (seen.has(id)) continue;
-      seen.add(id);
-      await this.expand(row);
-      const total = this.levels.get(next)?.total ?? 0;
-      for (let page = 1; page * PAGE < total && seen.size + queue.length < max; page++) await this.page(next, row.node, page);
-      for (const child of this.levels.get(next)?.nodes ?? []) if (child) queue.push(this.key(next, child));
+    const start = this.rows.find((r) => r.key === key);
+    let depth: { key: string; node: N }[] = start?.node ? [{ key, node: start.node }] : [];
+    while (depth.length > 0 && seen.size < max) {
+      const opening = depth.filter(({ node }) => {
+        const id = this.source.id(node);
+        // A cycle (A ⊑ B ⊑ A) would open forever: every node opens once.
+        if (seen.size >= max || !this.source.expandable(node) || seen.has(id)) return false;
+        seen.add(id);
+        return true;
+      });
+      this.open = new Set([...this.open, ...opening.map((row) => row.key)]);
+      await this.loadPages(opening.filter((row) => this.firstMissing(row.key)).map((row) => ({ ...row, page: 0 })));
+      // Collapsed meanwhile, itself or a row above it: nothing below opens.
+      const shows = (row: { key: string }) => this.path(row.key).every((above) => this.open.has(above));
+      const open = opening.filter(shows);
+      let count = seen.size;
+      const later: Wanted<N>[] = [];
+      for (const row of open) {
+        const total = this.levels.get(row.key)?.total ?? 0;
+        for (let page = 1; page * PAGE < total && count < max; page++) {
+          later.push({ ...row, page });
+          count += PAGE;
+        }
+      }
+      await this.loadPages(later);
+      depth = open.filter(shows).flatMap((row) =>
+        (this.levels.get(row.key)?.nodes ?? []).flatMap((node) => (node === undefined ? [] : [{ key: this.key(row.key, node), node }])),
+      );
     }
   }
 
@@ -439,60 +472,97 @@ export class TreeModel<N> {
     return found;
   }
 
+  /** Whether the first page of the level `key` was not asked for, or could not load. */
+  private firstMissing(key: string): boolean {
+    const state = this.levels.get(key)?.pages.get(0);
+    return state === undefined || state === "failed";
+  }
+
   /** Loads page `page` of the children of the row `key` (of the top level for `null`) into the shown levels and says
-   *  whether it did. A page that could not load is marked so: its row offers to try again. A page coming already for
-   *  the same content is waited for, not asked for twice. */
-  private page(key: string | null, node: N | null, page: number): Promise<boolean> {
-    const id = `${key ?? ""}${SEP}${page}`;
-    const coming = this.coming.get(id);
-    if (coming && coming.content.current && coming.version === this.levels.get(key)?.version) return coming.loaded;
-    const loaded = this.loadPage(key, node, page).finally(() => {
-      if (this.coming.get(id)?.loaded === loaded) this.coming.delete(id);
+   *  whether it did. A page that could not load is marked so: its row offers to try again. */
+  private async page(key: string | null, node: N | null, page: number): Promise<boolean> {
+    return (await this.loadPages([{ key, node, page }]))[0];
+  }
+
+  /** Loads the pages `wanted` and shows them at once; says of each whether it came. A page coming already for the
+   *  same content is waited for, not asked for twice. */
+  private async loadPages(wanted: Wanted<N>[]): Promise<boolean[]> {
+    const id = ({ key, page }: Wanted<N>) => `${key ?? ""}${SEP}${page}`;
+    const coming = wanted.map((want) => {
+      const known = this.coming.get(id(want));
+      return known && known.content.current && known.version === this.levels.get(want.key)?.version ? known.loaded : null;
     });
-    const level = this.levels.get(key);
-    if (level) this.coming.set(id, { content: this.content, version: level.version, loaded });
-    return loaded;
+    const places = wanted.flatMap((_, i) => (coming[i] === null ? [i] : []));
+    const asked = places.map((i) => wanted[i]);
+    if (asked.length > 0) {
+      const batch = this.loadBatch(asked);
+      asked.forEach((want, at) => {
+        const loaded = batch.then((came) => came[at]);
+        coming[places[at]] = loaded;
+        const level = this.levels.get(want.key);
+        if (!level) return;
+        this.coming.set(id(want), { content: this.content, version: level.version, loaded });
+        void loaded.finally(() => {
+          if (this.coming.get(id(want))?.loaded === loaded) this.coming.delete(id(want));
+        });
+      });
+    }
+    return Promise.all(coming.map((loaded) => loaded ?? false));
   }
 
-  private async loadPage(key: string | null, node: N | null, page: number): Promise<boolean> {
+  private async loadBatch(wanted: Wanted<N>[]): Promise<boolean[]> {
     const content = this.content;
-    const before = this.levels.get(key) ?? level<N>();
-    const { version } = before;
-    this.put(key, { ...before, pages: new Map([...before.pages, [page, "pending"]]) });
-    const answer = await this.ask(node, page);
-    const current = this.levels.get(key);
-    // A newer content or a refresh of this level came meanwhile: this answer is stale. Its mark goes, so the page is
-    // asked for again where it is still wanted.
-    if (!content.current || current?.version !== version) {
-      if (current?.version === version && current.pages.get(page) === "pending") this.mark(key, page, null);
-      return false;
+    const versions = new Map<string | null, symbol>();
+    let levels = new Map(this.levels);
+    for (const { key, page } of wanted) {
+      const before = levels.get(key) ?? level<N>();
+      versions.set(key, before.version);
+      levels.set(key, { ...before, pages: new Map([...before.pages, [page, "pending"]]) });
     }
-    if (answer.nodes === null) {
-      this.mark(key, page, "failed");
-      return false;
-    }
-    // Other pages of the level may have come meanwhile: they stay.
-    this.put(key, { ...this.merged(current, [answer]), version });
-    if (key === null) this.ready = true;
-    const open = answer.nodes
-      .map((child) => ({ child, below: this.key(key, child) }))
-      .filter(({ child, below }) => this.open.has(below) && !this.levels.get(below)?.pages.size && this.source.expandable(child));
-    await Promise.all(open.map(({ child, below }) => this.page(below, child, 0)));
-    return true;
+    this.levels = levels;
+    const answers = await this.askAll(wanted, content);
+    levels = new Map(this.levels);
+    const below: Wanted<N>[] = [];
+    const came = wanted.map(({ key, page }, at) => {
+      const answer = answers[at];
+      const current = levels.get(key);
+      const same = current?.version === versions.get(key);
+      // A newer content or a refresh of this level came meanwhile: this answer is stale. Its mark goes, so the page is
+      // asked for again where it is still wanted.
+      if (!content.current || !current || !same) {
+        if (current && same && current.pages.get(page) === "pending") levels.set(key, withMark(current, page, null));
+        return false;
+      }
+      if (answer.nodes === null) {
+        levels.set(key, withMark(current, page, "failed"));
+        return false;
+      }
+      // Other pages of the level may have come meanwhile: they stay.
+      levels.set(key, { ...this.merged(current, [answer]), version: current.version });
+      if (key === null) this.ready = true;
+      for (const child of answer.nodes) {
+        const open = this.key(key, child);
+        if (this.open.has(open) && !levels.get(open)?.pages.size && this.source.expandable(child)) below.push({ key: open, node: child, page: 0 });
+      }
+      return true;
+    });
+    this.levels = levels;
+    if (below.length > 0) await this.loadPages(below);
+    return came;
   }
 
-  private put(key: string | null, level: Level<N>) {
-    this.levels = new Map(this.levels).set(key, level);
-  }
-
-  /** Sets the state of page `page` of the level `key`; `null` forgets it. */
-  private mark(key: string | null, page: number, state: PageState | null) {
-    const current = this.levels.get(key);
-    if (!current) return;
-    const pages = new Map(current.pages);
-    if (state === null) pages.delete(page);
-    else pages.set(page, state);
-    this.put(key, { ...current, pages });
+  /** Asks the core for the pages `wanted`, a few at a time, while `content` is current: the rest has no answer. */
+  private async askAll(wanted: Wanted<N>[], content: Ticket): Promise<Answer<N>[]> {
+    const answers: Answer<N>[] = new Array(wanted.length);
+    let next = 0;
+    const ask = async () => {
+      while (next < wanted.length && content.current) {
+        const at = next++;
+        answers[at] = await this.ask(wanted[at].node, wanted[at].page);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(ASKED_AT_ONCE, wanted.length) }, ask));
+    return answers;
   }
 
   /** Asks the core for page `page` of the children of `node`. */

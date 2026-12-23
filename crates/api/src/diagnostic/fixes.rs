@@ -238,7 +238,10 @@ impl<'a> Fixer<'a> {
                     };
                     let title = match d.rule {
                         ids::IMPORT_UNRESOLVED => "Go to Import",
-                        ids::PROJECT_UNREADABLE => "Go to File",
+                        ids::PROJECT_UNREADABLE
+                        | ids::PROJECT_TARGET_UNUSABLE
+                        | ids::PROJECT_LANGUAGE_CHECK_FAILED => "Go to File",
+                        ids::SETTINGS_INVALID | ids::SETTINGS_UNKNOWN => "Go to Setting",
                         ids::SYNTAX_PARSE_ERROR => "Go to Error",
                         _ => "Go to Catalog Entry",
                     };

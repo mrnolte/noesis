@@ -6,11 +6,11 @@
 //! project, then the one opening ([`Opening`]) that runs in it. Until that ends, no other opening begins in the window,
 //! and only the opening decides whether the project becomes the window's.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
-use api::Core;
+use api::{Core, DocId};
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::Serialize;
 use specta::Type;
@@ -69,6 +69,8 @@ struct Inner {
     /// The files of the text tabs with unsaved changes, by window: the text is in their UI only. Each with its mark,
     /// new each time the file becomes unsaved, so that an agreement to close is about this unsaved text only.
     unsaved_text: HashMap<String, Vec<(String, u64)>>,
+    /// The documents each project or editor window shows in tabs.
+    shown: HashMap<String, BTreeSet<DocId>>,
     /// Local edit identities at the last close check, by window and path.
     settled_text: HashMap<String, HashMap<String, Vec<u64>>>,
     /// The last mark given.
@@ -89,6 +91,8 @@ struct PendingTabDrop {
     reply: mpsc::Sender<TabDropAnswer>,
     /// Drafts still owned by the sender while the destination is starting.
     drafts: Vec<(String, u64)>,
+    /// The documents its tabs show.
+    docs: Vec<DocId>,
 }
 
 impl Inner {
@@ -441,6 +445,7 @@ impl Windows {
         let mut inner = self.lock();
         inner.forget_drops(label);
         inner.ready.remove(label);
+        inner.shown.remove(label);
         inner.windows.remove(label).map(|entry| entry.core)
     }
 
@@ -522,6 +527,7 @@ impl Windows {
         inner.forget_drops(label);
         inner.unsaved_text.remove(label);
         inner.settled_text.remove(label);
+        inner.shown.remove(label);
         inner.ready.remove(label);
         inner.editors.remove(label)
     }
@@ -532,6 +538,7 @@ impl Windows {
         from: &str,
         to: &str,
         drafts: impl IntoIterator<Item = String>,
+        docs: impl IntoIterator<Item = DocId>,
     ) -> Option<(TabDropGuard<'_>, mpsc::Receiver<TabDropAnswer>)> {
         let mut inner = self.lock();
         let owner = inner.tab_window_owner(from)?;
@@ -571,6 +578,7 @@ impl Windows {
                 expires,
                 reply,
                 drafts,
+                docs: docs.into_iter().collect(),
             },
         );
         Some((
@@ -596,8 +604,8 @@ impl Windows {
     }
 
     /// Completes a claimed transfer; `true` if the origin still waited for the answer. A window can only answer a
-    /// drop addressed to it. An accepted draft counts as unsaved in the destination at once, before the origin lets
-    /// go of it.
+    /// drop addressed to it. An accepted draft counts as unsaved in the destination at once, and a document as shown
+    /// there, before the origin lets go of it.
     pub(crate) fn answer_tab_drop(&self, label: &str, id: u64, answer: TabDropAnswer) -> bool {
         let mut inner = self.lock();
         let waiting = inner
@@ -616,8 +624,46 @@ impl Windows {
             for (file, _) in drop.drafts {
                 inner.mark_unsaved_text(label, file);
             }
+            let shown = inner.shown.entry(label.to_owned()).or_default();
+            shown.extend(drop.docs);
         }
         true
+    }
+
+    /// Records the documents the window `label` shows in tabs; only project and editor windows have such tabs.
+    pub fn set_shown(&self, label: &str, docs: BTreeSet<DocId>) {
+        let mut inner = self.lock();
+        if inner.tab_window_owner(label).is_some() {
+            inner.shown.insert(label.to_owned(), docs);
+        }
+    }
+
+    /// The documents the project window `owner` and its editor windows show in tabs.
+    pub fn shown(&self, owner: &str) -> BTreeSet<DocId> {
+        self.shown_but(owner, "")
+    }
+
+    /// The documents that only the window `label` shows in tabs, none of the other windows of its project.
+    pub fn shown_only_by(&self, label: &str) -> BTreeSet<DocId> {
+        let elsewhere = self.shown_elsewhere(label);
+        let mut docs = self.lock().shown.get(label).cloned().unwrap_or_default();
+        docs.retain(|doc| !elsewhere.contains(doc));
+        docs
+    }
+
+    /// The documents that windows of the project of the window `label` other than `label` show in tabs.
+    pub fn shown_elsewhere(&self, label: &str) -> BTreeSet<DocId> {
+        self.shown_but(&self.owner(label), label)
+    }
+
+    fn shown_but(&self, owner: &str, except: &str) -> BTreeSet<DocId> {
+        let inner = self.lock();
+        inner
+            .shown
+            .iter()
+            .filter(|(label, _)| *label != except && inner.tab_window_owner(label) == Some(owner))
+            .flat_map(|(_, docs)| docs.iter().copied())
+            .collect()
     }
 
     /// Record a close check. A path can hold several independent source drafts.
@@ -950,7 +996,7 @@ mod tests {
         let windows = Windows::default();
         let editor = project_with_editor(&windows);
         let (pending, reply) = windows
-            .begin_tab_drop(MAIN, &editor, Some("draft.md".into()))
+            .begin_tab_drop(MAIN, &editor, Some("draft.md".into()), [])
             .unwrap();
         assert_eq!(windows.unsaved_texts(MAIN), ["draft.md"]);
         assert!(windows.unsaved_texts(&editor).is_empty());
@@ -962,12 +1008,51 @@ mod tests {
         assert_eq!(windows.unsaved_texts(&editor), ["draft.md"]);
     }
 
+    /// Closing settles its input and asks it, as any window whose page is up.
+    #[test]
+    fn a_window_that_took_a_tab_is_ready() {
+        let windows = Windows::default();
+        let editor = project_with_editor(&windows);
+        let (drop, _reply) = windows.begin_tab_drop(MAIN, &editor, None, []).unwrap();
+        assert!(windows.claim_tab_drop(&editor, drop.id).is_some());
+        assert!(!windows.is_ready(&editor));
+        assert!(windows.answer_tab_drop(&editor, drop.id, TabDropAnswer::Accepted));
+        assert!(windows.is_ready(&editor));
+    }
+
+    #[test]
+    fn documents_count_as_shown_while_any_tab_shows_them() {
+        let windows = Windows::default();
+        let editor = project_with_editor(&windows);
+        let docs = |ids: &[u32]| ids.iter().map(|id| DocId::from_raw(*id)).collect();
+        windows.set_shown(MAIN, docs(&[1, 2]));
+        windows.set_shown("tool-main-1", docs(&[9]));
+        assert_eq!(windows.shown(MAIN), docs(&[1, 2]));
+        // The tab of 2 moves: the editor window shows it before the project window lets go.
+        let (drop, _reply) = windows
+            .begin_tab_drop(MAIN, &editor, None, docs(&[2]))
+            .unwrap();
+        assert!(windows.claim_tab_drop(&editor, drop.id).is_some());
+        assert!(windows.shown_elsewhere(MAIN).is_empty());
+        assert!(windows.answer_tab_drop(&editor, drop.id, TabDropAnswer::Accepted));
+        windows.set_shown(MAIN, docs(&[1]));
+        assert_eq!(windows.shown(MAIN), docs(&[1, 2]));
+        assert_eq!(windows.shown_elsewhere(MAIN), docs(&[2]));
+        assert_eq!(windows.shown_elsewhere(&editor), docs(&[1]));
+        windows.set_shown(&editor, docs(&[1, 2]));
+        assert_eq!(windows.shown_only_by(&editor), docs(&[2]));
+        assert!(windows.shown_only_by(MAIN).is_empty());
+        // Its window closes.
+        windows.remove_editor(&editor);
+        assert_eq!(windows.shown(MAIN), docs(&[1]));
+    }
+
     #[test]
     fn a_disconnected_sender_cannot_leave_a_phantom_draft() {
         let windows = Windows::default();
         let editor = project_with_editor(&windows);
         let (pending, reply) = windows
-            .begin_tab_drop(MAIN, &editor, Some("draft.md".into()))
+            .begin_tab_drop(MAIN, &editor, Some("draft.md".into()), [])
             .unwrap();
         assert!(windows.claim_tab_drop(&editor, pending.id).is_some());
         drop(reply);
@@ -980,7 +1065,7 @@ mod tests {
         let windows = Windows::default();
         let editor = project_with_editor(&windows);
         let (pending, _reply) = windows
-            .begin_tab_drop(MAIN, &editor, Some("draft.md".into()))
+            .begin_tab_drop(MAIN, &editor, Some("draft.md".into()), [])
             .unwrap();
         assert!(windows.claim_tab_drop(&editor, pending.id).is_some());
         windows
@@ -997,7 +1082,7 @@ mod tests {
     fn a_tab_drop_requires_the_receiving_window_to_claim_and_accept() {
         let windows = Windows::default();
         let editor = project_with_editor(&windows);
-        let (drop, reply) = windows.begin_tab_drop(MAIN, &editor, None).unwrap();
+        let (drop, reply) = windows.begin_tab_drop(MAIN, &editor, None, []).unwrap();
         windows.answer_tab_drop(&editor, drop.id, TabDropAnswer::Accepted);
         assert_eq!(reply.try_recv(), Err(mpsc::TryRecvError::Empty));
         assert!(windows.claim_tab_drop(MAIN, drop.id).is_none());
@@ -1015,7 +1100,7 @@ mod tests {
         let windows = Windows::default();
         let editor = project_with_editor(&windows);
         let (drop, reply) = windows
-            .begin_tab_drop(MAIN, &editor, Some("notes.md".to_owned()))
+            .begin_tab_drop(MAIN, &editor, Some("notes.md".to_owned()), [])
             .unwrap();
         assert!(windows.claim_tab_drop(&editor, drop.id).is_some());
         assert!(windows.answer_tab_drop(&editor, drop.id, TabDropAnswer::Accepted));
@@ -1028,7 +1113,7 @@ mod tests {
         let windows = Windows::default();
         let editor = project_with_editor(&windows);
         let (drop, reply) = windows
-            .begin_tab_drop(MAIN, &editor, Some("notes.md".to_owned()))
+            .begin_tab_drop(MAIN, &editor, Some("notes.md".to_owned()), [])
             .unwrap();
         assert!(windows.claim_tab_drop(&editor, drop.id).is_some());
         let id = drop.id;
@@ -1041,16 +1126,16 @@ mod tests {
     fn a_tab_drop_ends_with_its_project_or_destination() {
         let windows = Windows::default();
         let editor = project_with_editor(&windows);
-        let (first, reply) = windows.begin_tab_drop(MAIN, &editor, None).unwrap();
+        let (first, reply) = windows.begin_tab_drop(MAIN, &editor, None, []).unwrap();
         assert!(windows.claim_tab_drop(&editor, first.id).is_some());
         windows.release(MAIN);
         assert_eq!(reply.try_recv(), Err(mpsc::TryRecvError::Disconnected));
         assert!(windows.claim_tab_drop(&editor, first.id).is_none());
-        assert!(windows.begin_tab_drop(&editor, MAIN, None).is_none());
+        assert!(windows.begin_tab_drop(&editor, MAIN, None, []).is_none());
 
         assert!(begin(&windows, MAIN, "/next").opened());
         let editor = windows.add_editor(MAIN, Vec::new(), None);
-        let (second, reply) = windows.begin_tab_drop(MAIN, &editor, None).unwrap();
+        let (second, reply) = windows.begin_tab_drop(MAIN, &editor, None, []).unwrap();
         windows.remove_editor(&editor);
         assert_eq!(reply.try_recv(), Err(mpsc::TryRecvError::Disconnected));
         assert!(windows.claim_tab_drop(&editor, second.id).is_none());

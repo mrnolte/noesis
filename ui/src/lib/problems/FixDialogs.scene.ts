@@ -81,11 +81,11 @@ for (const theme of THEMES) {
     await mounted(ViewHost, { ws, children: createRawSnippet(() => ({ render: () => "<main></main>" })) }, async () => {
       await settled();
       await shoot(page.getByRole("dialog"), `fix-preview-${theme}`);
-      ws.dialog.replace({ type: "quickfixInput", value: { type: "input", title: "Add Comment…", prompt: "Comment", kind: "Text", initial: "", resolve: () => {} } });
+      ws.dialog.replace({ type: "quickfixInput", value: { type: "input", title: "Add Comment…", prompt: "Comment", kind: "Text", initial: "", resolve: async () => {} } });
       await tick();
       await settled();
       await shoot(page.getByRole("dialog"), `fix-input-${theme}`);
-      ws.dialog.replace({ type: "quickfixInput", value: { type: "input", title: "Map to Local File…", prompt: "File", kind: "FilePath", initial: "imports/acme-qa-1.4.0.owl", resolve: () => {} } });
+      ws.dialog.replace({ type: "quickfixInput", value: { type: "input", title: "Map to Local File…", prompt: "File", kind: "FilePath", initial: "imports/acme-qa-1.4.0.owl", resolve: async () => {} } });
       await tick();
       await settled();
       await shoot(page.getByRole("dialog"), `fix-input-file-${theme}`);

@@ -124,19 +124,27 @@
     {/snippet}
   </Dialog>
 {:else if dialog?.type === "closeText"}
-  {@const gone = ws.texts.get(dialog.path)?.gone ?? false}
+  {@const doc = dialog.doc === undefined ? undefined : ws.documents.get(dialog.doc)}
+  {@const gone = dialog.doc !== undefined || (ws.texts.get(dialog.path)?.gone ?? false)}
+  {@const writable = doc?.editable ?? true}
   <Dialog title={gone ? `${fileName(dialog.path)} Deleted on Disk` : `Save Changes to ${fileName(dialog.path)}?`} onclose={() => saving.dismiss()}>
     <p>
       {#if gone}
-        The file is gone. Its text is lost if you close it without saving; saving creates the file again.
+        {writable
+          ? "The file is gone. Its text is lost if you close it without saving; saving creates the file again."
+          : "The file is gone. Its text is lost if you close it."}
       {:else}
         The file has unsaved changes. They are lost if you close it without saving.
       {/if}
     </p>
     {#snippet footer()}
       <button type="button" class="btn" onclick={() => saving.dismiss()}>Cancel</button>
-      <button type="button" class="btn" onclick={() => saving.answerCloseText(false)}>Don't Save</button>
-      <button type="button" class="btn pri" onclick={() => saving.answerCloseText(true)}>Save</button>
+      {#if writable}
+        <button type="button" class="btn" onclick={() => saving.answerCloseText(false)}>Don't Save</button>
+        <button type="button" class="btn pri" onclick={() => saving.answerCloseText(true)}>Save</button>
+      {:else}
+        <button type="button" class="btn pri" onclick={() => saving.answerCloseText(false)}>Close</button>
+      {/if}
     {/snippet}
   </Dialog>
 {:else if dialog?.type === "closeUntaken"}
