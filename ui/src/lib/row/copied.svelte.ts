@@ -1,5 +1,6 @@
 // The ✓ of a copy button: it shows for a moment after a copy that worked.
 
+import { Requests } from "../async/requests";
 import { copyText } from "../clipboard";
 
 /** How long the ✓ shows. */
@@ -9,27 +10,27 @@ const SHOWN_MS = 1200;
 export class CopiedMark {
   shown = $state(false);
   private timer: ReturnType<typeof setTimeout> | undefined;
-  /** Counts copies and stops: a copy that is no longer the newest when it ends changes nothing. */
-  private turn = 0;
+  /** A copy that is no longer the newest when it ends, or was stopped, changes nothing. */
+  private copies = new Requests();
 
   /** Copies `text`; the ✓ shows only if it is on the clipboard. A failure stays silent: no ✓ says enough. */
   async copy(text: string): Promise<void> {
-    const turn = this.end();
+    this.hide();
+    const ticket = this.copies.next();
     const copied = await copyText(text, () => {});
-    if (turn !== this.turn) return;
+    if (!ticket.current) return;
     this.shown = copied;
     if (copied) this.timer = setTimeout(() => (this.shown = false), SHOWN_MS);
   }
 
   stop(): void {
-    this.end();
+    this.hide();
+    this.copies.drop();
   }
 
-  /** Ends what shows and what is under way; the number of the next turn. */
-  private end(): number {
+  private hide(): void {
     clearTimeout(this.timer);
     this.timer = undefined;
     this.shown = false;
-    return ++this.turn;
   }
 }

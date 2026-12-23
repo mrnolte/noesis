@@ -68,6 +68,11 @@
         await tick();
         started = ws.tabs.length > 0;
         if (id !== null && !started) return;
+        if (startup.part && !started && ws.focusTab === null) {
+          // Nothing of what it showed is left: no empty window, and none next time.
+          await getCurrentWebviewWindow().close();
+          return;
+        }
         answer = "Accepted";
       } finally {
         // Only the sender shows the new window. A late answer cannot expose a second copy.

@@ -8,8 +8,10 @@ import { createServer, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { remote } from "webdriverio";
-import { idle, switchTo } from "./ui";
+import { outputDir } from "./compare";
+import { recordFailure } from "./failure-record";
 import { newestLog } from "./startlog";
+import { idle, switchTo } from "./ui";
 import { elevated, POLICY_SWITCH, webviewDelivery, writePolicy } from "./webview";
 
 /** The root of the repository. */
@@ -52,10 +54,10 @@ export interface App {
 
 const windows = process.platform === "win32";
 
-/** The app binary of `just build`. */
-function appBinary(): string {
-  const path = join(ROOT, "target", "debug", windows ? "app.exe" : "app");
-  if (!existsSync(path)) throw new Error(`no app at ${path}; run \`just ui-flows\` (builds UI and binaries)`);
+/** The binary `name` of `just build`. */
+function binary(name: string): string {
+  const path = join(ROOT, "target", "debug", windows ? `${name}.exe` : name);
+  if (!existsSync(path)) throw new Error(`no ${name} at ${path}; run \`just ui-flows\` (builds UI and binaries)`);
   return path;
 }
 
@@ -143,6 +145,57 @@ export function appLog(dir: string, lines = 60): string {
 /** The app started last and not closed yet: a failed test takes a picture of it (`failures.ts`). */
 export let current: App | null = null;
 
+/** On Linux the app processes still running (an app that outlived its session would compete with the next). */
+function processes(): string {
+  if (process.platform !== "linux") return "";
+  try {
+    const all = execFileSync("ps", ["-eo", "pid,pgid,etime,args"], { encoding: "utf8" });
+    const apps = all.split("\n").filter((line) => /target\/debug\/app\b|WebKitWebDriver|tauri-driver/.test(line));
+    return `processes:\n${apps.join("\n")}\n`;
+  } catch {
+    return "";
+  }
+}
+
+/** The answer of `asked`, or a failure after `ms`: an app that hangs answers nothing, and the driver would wait and ask
+ *  again for minutes, longer than the time limit of the test. */
+async function within<T>(ms: number, asked: Promise<T>): Promise<T> {
+  let bound: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, fail) => {
+    bound = setTimeout(() => fail(new Error(`no answer within ${ms / 1000} s`)), ms);
+  });
+  return Promise.race([asked, late]).finally(() => clearTimeout(bound));
+}
+
+/** Leaves a picture of the window `app` shows and a note as `name` in `target/ui-scenes/<os>/failures/`, while its session
+ *  lives; says on the console what it could not get. */
+export async function recordApp(app: Pick<App, "browser" | "dir">, name: string) {
+  const missing = await recordFailure(outputDir("failures"), name.replace(/[^\w-]+/g, "_"), {
+    screenshot: () => within(10_000, app.browser.takeScreenshot()),
+    url: () => within(10_000, app.browser.getUrl()),
+    tasks: async () => String((await within(10_000, app.browser.$('button[title="Running Tasks"]').getProperty("innerText"))) ?? ""),
+    local: () => `${processes()}${appLog(app.dir)}`,
+  }).catch((err: unknown) => [`all (${String(err).split("\n")[0]})`]);
+  if (missing.length > 0) console.log(`failure recorded without ${missing.join("; ")}`);
+}
+
+/** The ontologies acme-mfg imports from the web, with the corpus files that hold them. */
+const FROM_THE_WEB = [
+  ["http://www.w3.org/2006/time", "time.ttl"],
+  ["http://www.w3.org/ns/prov-o", "prov-o.ttl"],
+] as const;
+
+/** Fills the web cache of the profile below `dir` with what the corpus projects import from the web, so that no start
+ *  asks the network or depends on what an earlier one loaded. */
+function fillWebCache(dir: string) {
+  const files = FROM_THE_WEB.flatMap(([address, name]) => {
+    const file = join(ROOT, "corpus", "fetched", "web", name);
+    if (!existsSync(file)) throw new Error(`no ${file}; run \`just fetch\``);
+    return [address, "text/turtle", file];
+  });
+  execFileSync(binary("fill-web-cache"), [join(dir, "profile", "cache"), ...files], { stdio: ["ignore", "ignore", "inherit"] });
+}
+
 /** Starts the app as `options` say. */
 export async function startApp(options: StartOptions): Promise<App> {
   let dir: string;
@@ -180,6 +233,12 @@ export async function startApp(options: StartOptions): Promise<App> {
     mkdirSync(join(dir, "profile"), { recursive: true });
     writeFileSync(join(dir, "profile", "settings.toml"), options.settings);
   }
+  try {
+    fillWebCache(dir);
+  } catch (err) {
+    rmSync(dir, { recursive: true, force: true });
+    throw err;
+  }
   const size = options.size ?? { width: 1280, height: 800 };
   // Values after `=`: msedgedriver puts `--` before every argument without one.
   const args = [`--profile=${join(dir, "profile")}`, `--window-size=${size.width}x${size.height}`];
@@ -199,7 +258,7 @@ export async function startApp(options: StartOptions): Promise<App> {
   driver.stderr?.on("data", (chunk) => (stderr += String(chunk)));
   const close = async (browser?: WebdriverIO.Browser) => {
     try {
-      await browser?.deleteSession();
+      if (browser) await within(20_000, browser.deleteSession());
     } catch {
       // The app may be gone already.
     }
@@ -223,12 +282,13 @@ export async function startApp(options: StartOptions): Promise<App> {
     await new Promise((r) => setTimeout(r, 300));
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   };
+  let browser: WebdriverIO.Browser | undefined;
   try {
     await waitForPort(port, 15_000);
     // The session starts within a bound of its own: with its retries a hanging start would outlast the hook's time
     // limit, and the failure would come without the driver's output and the app's log.
     let bound: ReturnType<typeof setTimeout> | undefined;
-    const browser = await Promise.race([
+    const session = await Promise.race([
       remote({
         hostname: "127.0.0.1",
         port,
@@ -236,20 +296,30 @@ export async function startApp(options: StartOptions): Promise<App> {
         // `$` takes the first match, as `querySelector` does; the helpers narrow selectors where it matters.
         strictSelectors: false,
         connectionRetryTimeout: 120_000,
-        capabilities: { "tauri:options": { application: appBinary(), args } } as WebdriverIO.Capabilities,
+        capabilities: { "tauri:options": { application: binary("app"), args } } as WebdriverIO.Capabilities,
       }),
       new Promise<never>((_, fail) => {
         bound = setTimeout(() => fail(new Error("no WebDriver session within 150 s")), 150_000);
       }),
     ]).finally(() => clearTimeout(bound));
-    const app: App = { browser, dir, project, recent: options.recent ? join(dir, "recent") : null, close: () => close(browser) };
+    browser = session;
+    const app: App = {
+      browser: session,
+      dir,
+      project,
+      recent: options.recent ? join(dir, "recent") : null,
+      close: () => close(session),
+    };
     current = app;
-    await ready(browser, project !== null);
+    await ready(session, project !== null);
     return app;
   } catch (err) {
+    // What the window that did not get ready shows, before it and its folder go: the hook of a failed test comes too
+    // late, and after a failed `beforeAll` not at all.
+    if (browser) await recordApp({ browser, dir }, `start-${basename(dir)}`);
     // The app's log goes with the folder: its last lines first (what the checks were waiting for).
     const log = appLog(dir);
-    await close();
+    await close(browser);
     throw new Error(`cannot start the app: ${String(err)}\n${stderr}\n${log}`);
   }
 }
@@ -277,7 +347,7 @@ function driverEnv(options: StartOptions): NodeJS.ProcessEnv {
       inherited: env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS,
     });
     if ("env" in delivery) env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = delivery.env;
-    else writePolicy(basename(appBinary()), delivery.policy);
+    else writePolicy(basename(binary("app")), delivery.policy);
   } else {
     env.GDK_SCALE = "1";
     // WebKitGTK takes `navigator.languages` from these.

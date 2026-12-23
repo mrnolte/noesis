@@ -40,6 +40,7 @@ test("hiding_a_focused_tool_window_logs_no_state_error", async () => {
     const errors = await errorsDuring(async () => {
       tree()?.focus();
       await settled();
+      expect(tree()?.contains(document.activeElement), "the focus is in the tool window").toBe(true);
       // Hidden with the focus inside: its content leaves the page during the update.
       const stripe = document.querySelector<HTMLButtonElement>('button[aria-label^="Entities"]');
       stripe?.click();
@@ -70,7 +71,7 @@ const LANGUAGE_BOTTOM_RIGHT = {
 
 test("window_opening_tiny_then_large_has_no_resize_loop", async () => {
   await page.viewport(320, 240);
-  mockApp("dark", (cmd, args) => (cmd === "workspace_state" ? { part: { layout: LANGUAGE_BOTTOM_RIGHT }, notice: null } : coreMock(cmd, args)));
+  mockApp("dark", (cmd, args) => (cmd === "workspace_state" ? { layout: LANGUAGE_BOTTOM_RIGHT } : coreMock(cmd, args)));
   const errors = await errorsDuring(async () => {
     await mounted(App, {}, async () => {
       await until(() => document.querySelector('section[aria-label="Language"]') !== null, "the Language tool window");

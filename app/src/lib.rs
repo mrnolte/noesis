@@ -33,7 +33,7 @@ use crate::profile::{Dirs, Launch, WindowSize};
 use crate::shell::Shell;
 use crate::state::Kept;
 use crate::stream::{CoreEvent, CoreEventKind, Streams};
-use crate::windows::{EDITOR_PREFIX, MAIN, SPLASH, TOOL_PREFIX, WELCOME, WindowOrigin, Windows};
+use crate::windows::{EDITOR_PREFIX, SPLASH, TOOL_PREFIX, WELCOME, Windows};
 use crate::workspace::Workspaces;
 
 /// The command line: an optional project folder or file, `--data-view-bench <report.json>` for the data view
@@ -102,6 +102,11 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
                 }
                 shell::exit_if_done(window.app_handle());
             }
+            // The start window has nothing to ask: closing it is its „Close“.
+            tauri::WindowEvent::CloseRequested { api, .. } if window.label() == SPLASH => {
+                api.prevent_close();
+                close::exit(window.app_handle());
+            }
             // A tool window in its own window has nothing to save: × docks it again.
             tauri::WindowEvent::CloseRequested { .. }
                 if window.label().starts_with(TOOL_PREFIX) => {}
@@ -168,14 +173,10 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
             let handle = app.handle();
             shell::splash_window(handle)?;
             shell::watch_start(handle.clone());
-            if let Some(path) = path {
-                let core = shell::new_core(handle).map_err(|e| e.to_string())?;
-                shell::project_window(handle, MAIN, core, Some(path), WindowOrigin::CommandLine)
-                    .map_err(|e| e.message)?;
-            } else if screenshot || !shell::reopen(handle)? {
-                // Without a project on the command line, the projects open when the app ended last;
-                // without those, the welcome window.
+            if screenshot {
                 shell::show_welcome(handle, None);
+            } else {
+                shell::start(handle, path)?;
             }
             shell::step(handle, "Loading Interface…");
             Ok(())
@@ -224,7 +225,7 @@ pub(crate) fn forward_events(
                         if let Some(window) = handle.get_webview_window(&label) {
                             bridge::name_window(&window, &renamed.name);
                         }
-                        shell::recent_changed(&handle, &handle.state::<Shell>());
+                        shell::recent_changed(&handle);
                     }
                     _ => {}
                 }

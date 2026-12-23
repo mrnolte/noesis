@@ -1,4 +1,5 @@
 use super::*;
+use crate::windows::Refused;
 
 /// Opens the project in `path` with its import closure in this window; the files load as tasks. A
 /// folder makes the ontology current that was current last time. With a project open, it
@@ -24,8 +25,8 @@ pub async fn open_project(
         .state::<crate::close::Closing>()
         .take_pages(window.label());
     let path = Utf8PathBuf::from(path);
-    let target = api::absolute_path(&path).unwrap_or_else(|_| path.clone());
-    let folder = folder_of(&path, &target);
+    let target = crate::windows::target_of(path.as_str());
+    let folder = path.is_dir().then(|| target.clone());
     let label = window.label().to_owned();
     if let Some(other) = windows.showing(&target, &label) {
         focus(&app, &other);
@@ -41,63 +42,96 @@ pub async fn open_project(
             return Err(ErrorDto::from(ApiError::UnsavedChanges { docs }));
         }
     }
-    if let Err(other) = windows.reserve(&label, &target, folder) {
-        focus(&app, &other);
-        return Ok(None);
-    }
+    let opening = match windows.begin_opening(&label, &target, folder.clone()) {
+        Ok(opening) => opening,
+        Err(Refused::Elsewhere(other)) => {
+            focus(&app, &other);
+            return Ok(None);
+        }
+        Err(Refused::Opening) => return Err(ErrorDto::from(ApiError::AlreadyOpen)),
+    };
     let workspaces = app.state::<Workspaces>();
     let had = shows_a_project(&windows, &label);
     // The project open now writes its UI state as it is; it is forgotten only once the core closed the project.
     if had {
-        crate::workspace::save_now(&app, &label);
+        crate::workspace::leave(&app, &label);
     }
-    let (prepared, current) = workspaces.prepare(
-        &label,
-        &target,
-        folder_of(&path, &target).and_then(|f| session.kept.get(&f)),
-    );
-    let result = blocking(&windows, &window, move |core| {
-        core.open_project(
-            &path,
-            &OpenOptions {
-                current,
-                replace,
-                discard_unsaved,
-                system_languages: languages,
-                // Files changed on disk are reloaded.
-                watch: true,
-                ..OpenOptions::default()
-            },
-        )
-    })
-    .await;
+    let prepared = workspaces.prepare(&target, folder.and_then(|f| session.kept.get(&f)));
+    let current = prepared.current.clone();
+    let cache = app
+        .try_state::<crate::profile::Dirs>()
+        .and_then(|dirs| dirs.cache.clone())
+        .and_then(|dir| Utf8PathBuf::from_path_buf(dir).ok());
+    let mut result = if opening.given_up() {
+        Err(ErrorDto::from(ApiError::Cancelled))
+    } else {
+        blocking(&windows, &window, move |core| {
+            core.open_project(
+                &path,
+                &OpenOptions {
+                    current,
+                    replace,
+                    discard_unsaved,
+                    system_languages: languages,
+                    // Files changed on disk are reloaded.
+                    watch: true,
+                    cache,
+                    ..OpenOptions::default()
+                },
+            )
+        })
+        .await
+    };
     // The editor windows of the project before, also those opened while the core was opening this one.
     let editors = windows.editors_of(&label);
-    match &result {
-        Ok(info) => {
-            windows.opened(&label);
-            workspaces.install(&label, prepared);
-            // The editor windows of the project before go with it; they agreed before.
+    if result.is_ok() {
+        if opening.opened() {
+            // The editor windows of the project before go with it; they agreed before. First, so that nothing they
+            // still send is taken for the new project's.
             crate::editors::close_all(&app, &editors);
-            // It joins the recent projects; the window is named after it.
-            shell::remember(&app, &target);
-            name_window(&window, &info.name);
-            if let Some(core) = windows.core(&label) {
-                workspaces.opened(&label, &core, info);
+        } else {
+            // Closed just as the core was done. The core may have closed it already.
+            let closed = blocking(&windows, &window, |core| {
+                core.close_project(&CloseOptions {
+                    discard_unsaved: true,
+                })
+            });
+            if let Err(err) = closed.await {
+                tracing::debug!(message = err.message, "the project was closed before");
             }
-            shell::record_open(&app, "");
+            result = Err(ErrorDto::from(ApiError::Cancelled));
+            workspaces.forget(&label);
+            crate::editors::close_all(&app, &editors);
         }
-        Err(_) => {
-            // Refused, the project before is still open; otherwise the core closed it on the way.
-            let closed = !shows_a_project(&windows, &label);
-            windows.not_opened(&label, closed);
-            if closed && had {
+    } else {
+        // Refused, the project before is still open; otherwise the core closed it on the way.
+        let closed = !shows_a_project(&windows, &label);
+        opening.not_opened(closed);
+        match (had, closed) {
+            (true, true) => {
                 workspaces.forget(&label);
                 crate::editors::close_all(&app, &editors);
             }
-            shell::record_open(&app, "");
+            (true, false) => crate::workspace::stay(&app, &label),
+            (false, _) => {}
         }
     }
+    if let Ok(info) = &result {
+        let notice = prepared.notice.clone();
+        workspaces.install(&label, prepared);
+        if let Some(notice) = notice {
+            crate::workspace::notice(&app, &label, notice);
+        }
+        // Where the window is now, if it moved while the project opened.
+        crate::workspace::moved(&window.as_ref().window());
+        // It joins the recent projects; the window is named after it.
+        shell::remember(&app, &target);
+        name_window(&window, &info.name);
+        if let Some(core) = windows.core(&label) {
+            workspaces.opened(&label, &core, info);
+        }
+    }
+    shell::record_open(&app, "");
     result.map(Some)
 }
 
@@ -106,11 +140,6 @@ fn shows_a_project(windows: &Windows, label: &str) -> bool {
     windows
         .core(label)
         .is_some_and(|core| core.project_info().is_ok())
-}
-
-/// The folder `target` if the project in `path` is opened as a folder: only a folder keeps its current ontology.
-fn folder_of(path: &Utf8Path, target: &Utf8Path) -> Option<Utf8PathBuf> {
-    path.is_dir().then(|| target.to_owned())
 }
 
 /// Closes the project of this window; with unsaved changes (also of the text of its windows) only with
@@ -135,11 +164,20 @@ pub async fn close_project(
     }
     // Its UI state is written as it is now, while the core still knows the project; it is forgotten only once the
     // core closed it.
-    crate::workspace::save_now(&app, &label);
-    let revision = blocking(&windows, &window, move |core| {
+    crate::workspace::leave(&app, &label);
+    let closed = blocking(&windows, &window, move |core| {
         core.close_project(&CloseOptions { discard_unsaved })
     })
-    .await?;
+    .await;
+    let revision = match closed {
+        Ok(revision) => revision,
+        // The opening has not reached the core yet: it ends before it does.
+        Err(err) if err.code == ErrorCode::NoProject && windows.give_up(&label) => RevisionDto(0),
+        Err(err) => {
+            crate::workspace::stay(&app, &label);
+            return Err(err);
+        }
+    };
     let editors = windows.editors_of(&label);
     app.state::<Workspaces>().forget(&label);
     windows.release(&label);
@@ -152,20 +190,8 @@ pub async fn close_project(
 /// as it starts. If a window shows the project already, that one comes to the front. Returns the window's label.
 #[tauri::command]
 #[specta::specta]
-pub async fn open_in_new_window(
-    app: AppHandle,
-    windows: State<'_, Windows>,
-    path: String,
-) -> Result<String, ErrorDto> {
-    let target = api::absolute_path(Utf8Path::new(&path)).unwrap_or_else(|_| path.clone().into());
-    if let Some(other) = windows.showing(&target, "") {
-        focus(&app, &other);
-        return Ok(other);
-    }
-    let core = shell::new_core(&app).map_err(ErrorDto::from)?;
-    let label = windows.next_label();
-    shell::project_window(&app, &label, core, Some(path), WindowOrigin::NewWindow)?;
-    Ok(label)
+pub async fn open_in_new_window(app: AppHandle, path: String) -> Result<String, ErrorDto> {
+    shell::open_window(&app, path, WindowOrigin::NewWindow)
 }
 
 /// Saves the documents `docs`; each that fails is in the report with the reason.

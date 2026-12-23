@@ -1539,8 +1539,32 @@ fn unchanged_fields_have_no_effect_on_the_corpus() {
 #[test]
 #[ignore = "builds and loads 1.4 MB of Turtle; run in release"]
 fn data_view_has_10000_rows() {
+    let sizes = testkit::data_view_bench::Sizes::default();
+    assert!(sizes.rows() >= 9_900, "{} rows", sizes.rows());
+    data_view_has_the_rows_of(sizes);
+}
+
+/// The number of rows the generator reports is that of the view, also without annotated superclasses; small enough
+/// for every run.
+#[test]
+fn data_view_has_the_reported_rows() {
+    for annotated in [0, 5] {
+        data_view_has_the_rows_of(testkit::data_view_bench::Sizes {
+            annotations: 20,
+            sub_class_of: 60,
+            equivalent: 5,
+            disjoint: 5,
+            usages: 10,
+            annotated,
+        });
+    }
+}
+
+/// Opens the data of `sizes` and compares the rows of its view with those `sizes` reports; reads the patch of the
+/// first 50 rows, too.
+fn data_view_has_the_rows_of(sizes: testkit::data_view_bench::Sizes) {
     let dir = folder();
-    let (a, b) = testkit::data_view_bench::files(testkit::data_view_bench::Sizes::default());
+    let (a, b) = testkit::data_view_bench::files(sizes);
     fs::write(dir.path.join("a.ttl"), a).unwrap_or_else(|e| panic!("{e}"));
     fs::write(dir.path.join("b.ttl"), b).unwrap_or_else(|e| panic!("{e}"));
     fs::write(
@@ -1586,7 +1610,7 @@ fn data_view_has_10000_rows() {
         println!("{} {}/{}", g.id, g.rows.len(), g.ids.len());
     }
     assert_eq!(rows.len(), all.len(), "every id has its row");
-    assert!(rows.len() >= 9_900, "{} rows", rows.len());
+    assert_eq!(rows.len(), sizes.rows(), "{sizes:?}");
     assert_eq!(docs.len(), 2, "rows from both files");
     assert!(rows.iter().all(|r| r.provenance.editable));
     let ids: Vec<AxiomIdDto> = rows.iter().take(50).map(|r| r.id).collect();

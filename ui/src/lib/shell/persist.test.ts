@@ -312,4 +312,30 @@ describe("persistence after failures and changes", () => {
     expect(ws.axiomScope).toEqual({ mode: "Chosen", chosen: [3] });
     expect(ws.toolScopes.classes).toEqual({ mode: "Chosen", chosen: [5] });
   });
+
+  it("a_window_in_focus_mode_takes_the_kept_mode_of_the_next_project", async () => {
+    core();
+    const { ws, layout } = window();
+    const part = await windowPart(ws, layout);
+    if (!part) throw new Error("no part");
+    expect(part.focus_mode).toBe(false);
+    ws.focusMode = true;
+    await restoreTabs(ws, part);
+    expect(ws.focusMode).toBe(false);
+  });
+
+  it("what_a_window_showed_of_a_project_that_ended_meanwhile_is_not_kept", async () => {
+    let answer: () => void = () => {};
+    mockIPC((cmd) => (cmd === "axiom_keys" ? new Promise((resolve) => (answer = () => resolve([]))) : null));
+    const { ws, layout } = window();
+    let asked = false;
+    const part = windowPart(ws, layout).finally(() => (asked = true));
+    // The next project opens while the keys are asked for.
+    ws.opening = true;
+    while (!asked) {
+      answer();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect(await part).toBeNull();
+  });
 });

@@ -35,7 +35,7 @@ use api::{
     ApiError, CloseOptions, Core, Diagnostic, Diagnostics, EntityView, MergeReport, OntologyView,
     OpenOptions, ProjectInfo, ReloadOptions, SaveReport, SaveRequest,
 };
-use camino::{Utf8Path, Utf8PathBuf};
+use camino::Utf8PathBuf;
 use serde::Serialize;
 use specta::Type;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
@@ -335,6 +335,9 @@ pub(crate) async fn answer_until<T: Send + 'static>(
 
 /// Brings the window `label` to the front.
 pub(crate) fn focus(app: &AppHandle, label: &str) {
+    if app.state::<Windows>().is_starting(label) {
+        return;
+    }
     if let Some(window) = app.get_webview_window(label) {
         let shown = window
             .unminimize()

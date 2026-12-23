@@ -1,9 +1,13 @@
 // The comparison of the app scenes: a border moved by one pixel fails the comparison, even
 // with anti-aliasing left out and at the low contrast of the dark theme's islands; identical pictures match.
 
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { PNG } from "pngjs";
-import { describe, expect, test } from "vitest";
-import { diff, mode, TOLERANCE } from "./compare";
+import { afterEach, describe, expect, test } from "vitest";
+import { compare, diff, OS, outputDir, TOLERANCE } from "./compare";
+import { type Mode, mode, treatment } from "./mode";
 
 const WIDTH = 1280;
 const HEIGHT = 800;
@@ -49,5 +53,70 @@ describe("compare", () => {
     expect(mode({})).toBe("local");
     expect(mode({ CI: "true" })).toBe("ci");
     expect(mode({ CI: "true", UI_ACCEPT: "1" })).toBe("accept");
+    expect(mode({ UI_REFERENCES: "required" })).toBe("required");
+    expect(mode({ CI: "true", UI_REFERENCES: "required" })).toBe("required");
+    expect(mode({ UI_REFERENCES: "required", UI_ACCEPT: "1" })).toBe("accept");
+  });
+
+  test("a_missing_reference_fails_where_references_are_required", () => {
+    const without = (how: Mode) => [treatment(how, false, "app"), treatment(how, false, "components")];
+    expect(without("accept")).toEqual(["write", "write"]);
+    expect(without("required")).toEqual(["fail", "fail"]);
+    expect(without("ci")).toEqual(["fail", "render"]);
+    expect(without("local")).toEqual(["write", "write"]);
+    for (const kind of ["app", "components"] as const) {
+      expect(treatment("accept", true, kind)).toBe("write");
+      for (const how of ["required", "ci", "local"] as const) expect(treatment(how, true, kind)).toBe("compare");
+    }
+  });
+});
+
+describe("the pictures of a scene", () => {
+  let root = "";
+  afterEach(() => {
+    if (root) rmSync(root, { recursive: true, force: true });
+  });
+
+  /** A picture with one line at `x`. */
+  const picture = (x: number) => PNG.sync.write(withBorder(x, ISLAND, ENVIRONMENT));
+  /** A repository of its own with the picture `at` 400 as the reference of `scene`. */
+  function repository() {
+    root = mkdtempSync(join(tmpdir(), "noesis-compare-"));
+    const reference = join(root, "ui", "e2e", "references", OS, "app", "scene.png");
+    mkdirSync(dirname(reference), { recursive: true });
+    writeFileSync(reference, picture(400));
+    return reference;
+  }
+  const shot = (x: number, name = "scene", how: Mode = "required") => compare(name, picture(x), "app", how, root);
+  const file = (name: string) => join(outputDir("app", root), name);
+
+  test("a_match_after_a_difference_leaves_no_difference_image", () => {
+    const reference = repository();
+    expect(shot(401).kind).toBe("mismatch");
+    expect(existsSync(file("scene.diff.png"))).toBe(true);
+    expect(shot(400).kind).toBe("match");
+    expect(readdirSync(outputDir("app", root))).toEqual(["scene.png"]);
+    expect(readFileSync(reference)).toEqual(picture(400));
+  });
+
+  test("the_difference_image_is_of_the_last_picture", () => {
+    repository();
+    shot(401);
+    const first = readFileSync(file("scene.diff.png"));
+    expect(shot(500).kind).toBe("mismatch");
+    const image = PNG.sync.write(diff(withBorder(400, ISLAND, ENVIRONMENT), withBorder(500, ISLAND, ENVIRONMENT)).image);
+    expect(readFileSync(file("scene.png"))).toEqual(picture(500));
+    expect(readFileSync(file("scene.diff.png"))).toEqual(image);
+    expect(image.equals(first)).toBe(false);
+  });
+
+  test("a_scene_without_a_required_reference_fails_and_writes_none", () => {
+    repository();
+    const verdict = shot(400, "other");
+    expect(verdict.kind).toBe("missing");
+    expect(existsSync(join(root, "ui", "e2e", "references", OS, "app", "other.png"))).toBe(false);
+    expect(existsSync(file("other.png"))).toBe(true);
+    // Without that demand the first local run writes it.
+    expect(shot(400, "other", "local").kind).toBe("written");
   });
 });

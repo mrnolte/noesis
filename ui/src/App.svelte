@@ -70,9 +70,7 @@
   let kept: WindowPart | null = null;
   ws.saved = {
     before: async (opening) => {
-      const startup = await commands.workspaceState(opening);
-      if (startup.notice) ws.notify({ kind: "warning", text: startup.notice });
-      kept = startup.part;
+      kept = await commands.workspaceState(opening);
       // Without a kept layout, as in a new window.
       if (kept) restoreLook(ws, layout, kept);
       else ws.trees = {};
@@ -242,11 +240,12 @@
     void listening.then(() => commands.startup()).then(async (startup) => {
       if (!startup?.path) return;
       path = startup.path;
+      await opening.start(startup);
+      // After opening, which shows a tab of its own: the list to scroll has to be in front.
       if (startup.data_view_bench) {
         auto = true;
         bench = true;
       }
-      await opening.start(startup);
       if (await commands.screenshotProject().catch(() => null)) {
         // The screenshot sequence (macOS, `shell.yml`), loaded only when it plays.
         const { projectSequence } = await import("./lib/shell/sequence");

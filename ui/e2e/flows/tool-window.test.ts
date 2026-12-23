@@ -3,7 +3,7 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { type App, startApp } from "../support/app";
 import { openFromProject, showTool, toolButton, treeRow } from "../support/project";
-import { byText, choose, chooseIn, contextMenu, dialogClosed, dismiss, switchTo, switchToShowing, textOf, until, windowsOf } from "../support/ui";
+import { byText, choose, chooseIn, contextMenu, dialogClosed, dismiss, switchTo, textOf, until, windowsOf } from "../support/ui";
 
 let app: App;
 beforeAll(async () => {
@@ -120,9 +120,19 @@ test("tool_window_project_new_file_dialog", async () => {
   await dialog(b, "New");
 });
 
+/** Switches to the window of the tool window `title`, which it gets first if it has none: a test run alone finds none
+ * of an earlier test. */
+async function toOwnWindow(b: WebdriverIO.Browser, title: string) {
+  for (const handle of await windowsOf(b, "tool")) {
+    await b.switchToWindow(handle);
+    if (await b.$(`section[aria-label="${title}"]`).isExisting()) return;
+  }
+  await inOwnWindow(b, title);
+}
+
 test("tool_window_project_delete_dialog", async () => {
   const b = app.browser;
-  await switchToShowing(b, "tool", 'section[aria-label="Project"]');
+  await toOwnWindow(b, "Project");
   await contextMenu(b, await treeRow(b, "Project", "README", "README.md"));
   await choose(b, "tree.delete");
   await dialog(b, "Delete");

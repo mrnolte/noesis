@@ -147,7 +147,8 @@ interface EditorShell {
 }
 
 /** How a window keeps its UI state: read before a project opens (`path`; `null` after it opened
- *  in place of another), built again once it is open; `false` if there was nothing to build. */
+ *  in place of another, then the state the app holds for it), built again once it is open; `false` if there was
+ *  nothing to build. */
 interface SavedState {
   before(path: string | null): Promise<void>;
   after(): Promise<boolean>;
@@ -157,6 +158,15 @@ interface SavedState {
 function targetKey(target: TabTarget): string {
   if (target.type === "ontology") return `doc:${target.doc}`;
   return target.type === "file" ? `file:${target.path}` : `iri:${target.iri}`;
+}
+
+/** What the Language tool window explains. */
+interface LanguageUi {
+  doc: number | null;
+  side: "Ontology" | "Closure";
+  tab: string;
+  focus: string | null;
+  foreground: boolean;
 }
 
 /** The languages of the system, for the labels of names when the project sets none. */
@@ -582,9 +592,13 @@ export class Workspace {
   /** The window missed an event: what it shows of the project comes from the core again. */
   private resync() {
     if (this.project === null) return;
-    void this.loadProject();
+    const session = this.session;
+    void this.loadProject().then(() => {
+      if (session.alive) void this.loadCurrent();
+    });
     void this.loadUndo();
-    void this.loadCurrent();
+    // Which files changed is lost: the texts of the whole project are read again.
+    void session.texts.filesChanged([""]);
     this.resyncs++;
   }
 
@@ -663,6 +677,7 @@ export class Workspace {
     // Set here or in another window of the project: every window shows the new one.
     if (event.current_ontology) {
       this.current = event.current;
+      this.session.currentAt = event.revision;
       void this.loadCurrent();
     }
     void this.loadUndo();
@@ -700,13 +715,17 @@ export class Workspace {
     this.saving.externally(event);
   }
 
-  /** The project as the core has it now: its documents after files came, went or moved. */
+  /** The project as the core has it now: its documents after files came, went or moved, and its current ontology
+   *  unless a newer one is known. */
   private async loadProject() {
     const session = this.session;
     try {
       const project = await call(commands.projectInfo());
       if (session.alive && this.project !== null && project.root === this.project.root && project.revision >= this.project.revision) {
-        this.project = project;
+        const there = new Set(project.documents.map((d) => d.id));
+        const gone = this.project.documents.map((d) => d.id).filter((doc) => !there.has(doc));
+        if (gone.length > 0) this.forget(gone);
+        this.adopt(project);
       }
     } catch (err) {
       this.report(err);
@@ -809,15 +828,16 @@ export class Workspace {
     }
   }
 
-  /** What the Language tool window explains: the ontology, its own axioms or its
+  #language = $state<Omit<LanguageUi, "doc">>({ side: "Ontology", tab: "name", focus: null, foreground: false });
+  /** What the Language tool window explains: the ontology, which goes with its project, its own axioms or its
    *  imports closure, the group to show first, and whether only the axioms of the foreground tabs count. */
-  languageUi = $state<{ doc: number | null; side: "Ontology" | "Closure"; tab: string; focus: string | null; foreground: boolean }>({
-    doc: null,
-    side: "Ontology",
-    tab: "name",
-    focus: null,
-    foreground: false,
-  });
+  get languageUi(): LanguageUi {
+    return { ...this.#language, doc: this.session.languageDoc };
+  }
+  set languageUi({ doc, ...shown }: LanguageUi) {
+    this.session.languageDoc = doc;
+    this.#language = shown;
+  }
   /** Shows and focuses the Language tool window; set by the window around the editors. */
   languageTool: (() => void) | null = null;
   /** Explains the language of `doc` (`side`) in the Language window: a profile (`EL`)
@@ -988,10 +1008,19 @@ export class Workspace {
   /**
    * Opens the project in `path` in this window. With a project open, only with `replace` („This Window“): its windows
    * are asked about unsaved changes first, then the core closes it. `ended` hears how it ended; a failure goes to
-   * `ended` instead of the error banner when there is an `ended`.
+   * `ended` instead of the error banner when there is an `ended`. The opening under way has the window until it ends:
+   * another one is refused.
    */
   async open(path: string, replace = false, ended?: (outcome: OpenOutcome) => void): Promise<OpenOutcome> {
-    if (replace && this.project !== null && !(await this.mayClose())) {
+    const agreed = this.opening || !replace || this.project === null || (await this.mayClose());
+    // Asked last: one can have started while the windows were asked.
+    if (this.opening) {
+      const outcome: OpenOutcome = { type: "kept", message: `This Window Is Still Opening ${fileName(this.openingPath ?? "")}` };
+      this.notify({ kind: "warning", text: outcome.message });
+      ended?.(outcome);
+      return outcome;
+    }
+    if (!agreed) {
       const outcome: OpenOutcome = { type: "stayed" };
       ended?.(outcome);
       return outcome;
@@ -1022,11 +1051,12 @@ export class Workspace {
         outcome = { type: "opened" };
       }
     } catch (err) {
-      // Replacing closed the project before, unless the core refused to close it.
-      const kept = err instanceof CoreError && (err.error.code === "AlreadyOpen" || err.error.code === "UnsavedChanges");
+      const code = err instanceof CoreError ? err.error.code : null;
+      const cancelled = code === "Cancelled";
+      // Replacing closed the project before, unless the core stopped ahead of that.
+      const kept = code === "AlreadyOpen" || code === "UnsavedChanges" || (replaced && !cancelled && (await this.stillOpen()));
       if (replace && !kept) this.reset(this.revision);
       const message = err instanceof Error ? err.message : String(err);
-      const cancelled = err instanceof CoreError && err.error.code === "Cancelled";
       outcome = cancelled ? { type: "cancelled" } : kept ? { type: "kept", message } : { type: "failed", message };
       if (!ended || outcome.type === "kept") this.report(err);
     } finally {
@@ -1038,6 +1068,12 @@ export class Workspace {
     }
     ended?.(outcome);
     return outcome;
+  }
+
+  /** Whether the core still has the project this window shows. */
+  private async stillOpen(): Promise<boolean> {
+    const info: ProjectInfo | null = await call(commands.projectInfo()).catch(() => null);
+    return info !== null && info.root === this.project?.root;
   }
 
   /**
@@ -1075,7 +1111,9 @@ export class Workspace {
   adopt(project: ProjectInfo) {
     this.project = project;
     this.revision = Math.max(this.revision, project.revision);
+    if (project.revision < this.session.currentAt) return;
     this.current = project.current;
+    this.session.currentAt = project.revision;
   }
 
   /** Forgets documents the core removed: their tabs close, and they leave the project. */
@@ -1088,6 +1126,7 @@ export class Workspace {
       this.removeUnavailableTab(tab, true);
     }
     if (this.current !== null && gone.has(this.current)) this.current = null;
+    if (this.session.languageDoc !== null && gone.has(this.session.languageDoc)) this.session.languageDoc = null;
     if ([...this.documents.keys()].some((doc) => gone.has(doc))) {
       this.documents = new Map([...this.documents].filter(([doc]) => !gone.has(doc)));
     }

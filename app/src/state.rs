@@ -4,10 +4,11 @@
 //! with „Don't Ask Again“) are settings, not state; earlier versions kept them here, and [`move_preferences`] takes
 //! them over once.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use api::{CurrentOntology, ExternalDrop, Theme};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -48,6 +49,10 @@ impl Kept {
 /// open at exit.
 const USER_FILE: &str = "user.json";
 
+/// How long the next start waits for the places of the projects to open again; one that does not answer until then
+/// counts as gone.
+const REOPEN_WAIT: Duration = Duration::from_secs(5);
+
 /// How many recent projects are kept.
 pub const RECENT_MAX: usize = 30;
 
@@ -62,7 +67,8 @@ pub struct RecentProject {
     pub folder: bool,
     /// When it was opened last, in milliseconds since the Unix epoch.
     pub opened_ms: u64,
-    /// Whether the path is gone now (deleted, renamed, a drive offline): listed, but it does not open.
+    /// Whether the path is gone (deleted, renamed, a drive offline): listed, but it does not open. Not until its drive
+    /// answered.
     pub missing: bool,
 }
 
@@ -123,13 +129,41 @@ pub fn move_preferences(kept: &UserState, settings: &api::UserSettings) {
 
 /// The user-wide state: the recent projects, the folder chosen last in the open dialog, the projects open at exit. A JSON
 /// file in the app's data folder; a missing or broken file is an empty one. The lock keeps two windows of this
-/// process from writing at once; nothing that may wait for the file system (comparing places) runs under it.
+/// process from writing at once; nothing that may wait for a drive (comparing and looking up the projects) runs under
+/// it.
 pub struct UserState {
     file: Option<PathBuf>,
     lock: Mutex<()>,
+    looked: Mutex<Looked>,
+    /// A look-up ended.
+    answered: Condvar,
     /// Holds each comparison of places until the test lets it go.
     #[cfg(test)]
     comparing: Mutex<Option<std::sync::Arc<std::sync::Barrier>>>,
+    /// Runs before each look-up, with its path.
+    #[cfg(test)]
+    looking: Mutex<Option<Looking>>,
+}
+
+#[cfg(test)]
+type Looking = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// What the file system said of the projects, by their path.
+#[derive(Default)]
+struct Looked {
+    found: HashMap<String, Found>,
+    /// The look-ups that run, each with what hears its answer if someone went on without it.
+    running: HashMap<String, Option<Late>>,
+}
+
+/// Runs when a look-up nobody waited for changed what is known.
+type Late = Arc<dyn Fn() + Send + Sync>;
+
+/// What a look-up found.
+#[derive(Clone, PartialEq, Eq)]
+struct Found {
+    name: String,
+    missing: bool,
 }
 
 impl UserState {
@@ -138,8 +172,12 @@ impl UserState {
         UserState {
             file: folder.map(|f| f.join(USER_FILE)),
             lock: Mutex::new(()),
+            looked: Mutex::new(Looked::default()),
+            answered: Condvar::new(),
             #[cfg(test)]
             comparing: Mutex::new(None),
+            #[cfg(test)]
+            looking: Mutex::new(None),
         }
     }
 
@@ -170,30 +208,127 @@ impl UserState {
         }
     }
 
-    /// The recent projects, newest first.
+    fn looked(&self) -> MutexGuard<'_, Looked> {
+        self.looked.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The recent projects, newest first, with what [`UserState::look_up`] found last: this asks none of their drives.
+    /// One not looked up yet has the name of its folder or file.
     pub fn list(&self) -> Vec<RecentProject> {
-        self.read()
-            .projects
+        let projects = self.read().projects;
+        let looked = self.looked();
+        projects
             .into_iter()
-            .map(|entry| RecentProject {
-                missing: !Path::new(&entry.path).exists(),
-                name: api::project_display_name(Utf8Path::new(&entry.path)),
-                path: entry.path,
-                folder: entry.folder,
-                opened_ms: entry.opened_ms,
+            .map(|entry| {
+                let found = looked.found.get(&entry.path);
+                RecentProject {
+                    missing: found.is_some_and(|found| found.missing),
+                    name: found.map_or_else(
+                        || api::default_project_name(Utf8Path::new(&entry.path)),
+                        |found| found.name.clone(),
+                    ),
+                    path: entry.path,
+                    folder: entry.folder,
+                    opened_ms: entry.opened_ms,
+                }
             })
             .collect()
     }
 
-    /// The entries of the list as written now, and those of them that name the place `path`. Compared without the
-    /// lock: asking the file system may wait for a drive.
-    fn entries_at(&self, path: &Utf8Path) -> (Vec<String>, Vec<String>) {
+    /// Asks the file system for the names of the recent projects and whether they are there, for [`UserState::list`].
+    /// Waits at most `wait` for the answers; `late` runs for each one after that which changes the list.
+    pub fn look_up_recent(
+        self: &Arc<Self>,
+        wait: Duration,
+        late: impl Fn() + Send + Sync + 'static,
+    ) {
+        let paths: Vec<String> = self.read().projects.into_iter().map(|p| p.path).collect();
+        self.look_up(&paths, wait, Some(Arc::new(late)));
+    }
+
+    /// Looks `paths` up, each on a thread of its own: one drive that does not answer holds up no other project. A path
+    /// whose look-up still runs is not asked for again.
+    fn look_up(self: &Arc<Self>, paths: &[String], wait: Duration, late: Option<Late>) {
+        let mut looked = self.looked();
+        for path in paths {
+            if looked.running.contains_key(path) {
+                continue;
+            }
+            let (state, asked) = (Arc::clone(self), path.clone());
+            let spawned = std::thread::Builder::new()
+                .name("recent-project".to_owned())
+                .spawn(move || {
+                    if let Some(late) = state.look(&asked) {
+                        late();
+                    }
+                });
+            match spawned {
+                Ok(_) => {
+                    looked.running.insert(path.clone(), None);
+                }
+                Err(err) => tracing::warn!(%err, path, "cannot look a recent project up"),
+            }
+        }
+        let until = Instant::now() + wait;
+        while paths.iter().any(|path| looked.running.contains_key(path)) {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                for path in paths {
+                    if let Some(hears) = looked.running.get_mut(path)
+                        && late.is_some()
+                    {
+                        hears.clone_from(&late);
+                    }
+                }
+                return;
+            }
+            looked = self
+                .answered
+                .wait_timeout(looked, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    /// Looks `path` up; what is to hear that this changed what is known, if someone stopped waiting for it.
+    fn look(&self, path: &str) -> Option<Late> {
+        #[cfg(test)]
+        {
+            let looking = self
+                .looking
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            if let Some(looking) = looking {
+                looking(path);
+            }
+        }
+        let missing = !Path::new(path).exists();
+        let found = Found {
+            missing,
+            name: if missing {
+                api::default_project_name(Utf8Path::new(path))
+            } else {
+                api::project_display_name(Utf8Path::new(path))
+            },
+        };
+        let mut looked = self.looked();
+        let before = looked.found.insert(path.to_owned(), found.clone());
+        let late = looked.running.remove(path).flatten();
+        self.answered.notify_all();
+        late.filter(|_| before != Some(found))
+    }
+
+    /// The entries of the list as written now but `own`, and those of them that name the place `path`. Compared
+    /// without the lock: asking the file system may wait for a drive.
+    fn entries_at(&self, path: &Utf8Path, own: &str) -> (Vec<String>, Vec<String>) {
         let place = api::paths::Located::of(path);
         let seen: Vec<String> = self
             .read()
             .projects
             .into_iter()
             .map(|entry| entry.path)
+            .filter(|entry| entry != own)
             .collect();
         let same = seen
             .iter()
@@ -223,32 +358,38 @@ impl UserState {
                 && api::paths::Located::of(path).spelt_as(Utf8Path::new(entry))
     }
 
-    /// Puts `path` on top, opened at `opened_ms`; an older entry for the same path goes.
+    /// Puts `path` on top, opened at `opened_ms`; an older entry for the same place goes.
     pub fn add(&self, path: &Utf8Path, folder: bool, opened_ms: u64) {
-        let found = self.entries_at(path);
+        let own = api::paths::without_trailing_separators(path).to_owned();
+        // At once, as the app may end while a drive is asked; the same place in another spelling goes after that.
+        let place = api::paths::Located::of(path);
         self.change(|state| {
             state
                 .projects
-                .retain(|entry| !Self::names(path, &found, &entry.path));
-            state.projects.insert(
-                0,
-                RecentEntry {
-                    path: api::paths::without_trailing_separators(path).to_owned(),
-                    folder,
-                    opened_ms,
-                },
-            );
+                .retain(|entry| !place.spelt_as(Utf8Path::new(&entry.path)));
+            let entry = RecentEntry {
+                path: own.clone(),
+                folder,
+                opened_ms,
+            };
+            state.projects.insert(0, entry);
+        });
+        let found = self.entries_at(path, &own);
+        self.change(|state| {
+            state
+                .projects
+                .retain(|entry| entry.path == own || !Self::names(path, &found, &entry.path));
             state.projects.truncate(RECENT_MAX);
         });
     }
 
-    /// Removes `path` from the list.
+    /// Removes the entry `path` from the list.
     pub fn forget(&self, path: &Utf8Path) {
-        let found = self.entries_at(path);
+        let place = api::paths::Located::of(path);
         self.change(|state| {
             state
                 .projects
-                .retain(|entry| !Self::names(path, &found, &entry.path));
+                .retain(|entry| !place.spelt_as(Utf8Path::new(&entry.path)));
         });
     }
 
@@ -282,12 +423,25 @@ impl UserState {
         }
     }
 
-    /// The projects open when the app ended last, in the order of their windows; gone ones left out.
-    pub fn open_at_exit(&self) -> Vec<Utf8PathBuf> {
-        self.read()
-            .open_at_exit
+    /// The projects open when the app ended last, in the order of their windows; gone ones left out. May wait for a
+    /// drive, at most [`REOPEN_WAIT`].
+    pub fn open_at_exit(self: &Arc<Self>) -> Vec<Utf8PathBuf> {
+        self.open_at_exit_within(REOPEN_WAIT)
+    }
+
+    fn open_at_exit_within(self: &Arc<Self>, wait: Duration) -> Vec<Utf8PathBuf> {
+        let projects = self.read().open_at_exit;
+        self.look_up(&projects, wait, None);
+        let looked = self.looked();
+        projects
             .into_iter()
-            .filter(|path| Path::new(path).exists())
+            .filter(|path| {
+                let found = looked.found.get(path);
+                if found.is_none() {
+                    tracing::warn!(path, "a project to open again does not answer");
+                }
+                found.is_some_and(|found| !found.missing)
+            })
             .map(Utf8PathBuf::from)
             .collect()
     }
@@ -303,8 +457,21 @@ impl UserState {
 mod tests {
     use super::*;
 
-    fn recent_in(dir: &tempfile::TempDir) -> UserState {
-        UserState::new(Some(dir.path().join("state")))
+    fn recent_in(dir: &tempfile::TempDir) -> Arc<UserState> {
+        Arc::new(UserState::new(Some(dir.path().join("state"))))
+    }
+
+    /// Holds every look-up of a path with `offline` in it until the returned sender is dropped.
+    fn hold_offline(state: &UserState) -> std::sync::mpsc::Sender<()> {
+        let (let_go, held) = std::sync::mpsc::channel::<()>();
+        let held = Mutex::new(held);
+        *state.looking.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some(Arc::new(move |path| {
+                if path.contains("offline") {
+                    let _ = held.lock().unwrap_or_else(PoisonError::into_inner).recv();
+                }
+            }));
+        let_go
     }
 
     #[test]
@@ -387,10 +554,9 @@ mod tests {
 
     #[test]
     fn recent_projects_compare_outside_the_lock() {
-        use std::sync::{Arc, Barrier, mpsc};
-        use std::time::Duration;
+        use std::sync::{Barrier, mpsc};
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
-        let recent = Arc::new(recent_in(&dir));
+        let recent = recent_in(&dir);
         recent.add(Utf8Path::new("/a"), true, 1);
         let barrier = Arc::new(Barrier::new(2));
         *recent
@@ -493,6 +659,7 @@ mod tests {
         let gone = here.join("gone");
         recent.add(here, true, 1);
         recent.add(&gone, true, 2);
+        recent.look_up_recent(Duration::from_secs(60), || {});
         let list = recent.list();
         assert_eq!(list.len(), 2, "a missing project stays in the list");
         assert!(list[0].missing, "{list:?}");
@@ -558,5 +725,64 @@ mod tests {
         assert_eq!(kept.get(Utf8Path::new("/p")), Some(current));
         assert_eq!(kept.get(Utf8Path::new("/q")), None);
         assert_eq!(Kept::new(None).get(Utf8Path::new("/p")), None);
+    }
+
+    /// The list comes with what is known without a drive that does not answer; its answer follows.
+    #[test]
+    fn recent_projects_do_not_wait_for_a_drive() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let recent = recent_in(&dir);
+        let here = Utf8PathBuf::from_path_buf(dir.path().to_owned())
+            .unwrap_or_else(|p| panic!("{}", p.display()));
+        let gone = here.join("gone");
+        recent.add(&here, true, 1);
+        recent.add(&gone, true, 2);
+        recent.add(Utf8Path::new("/offline/share"), true, 3);
+        let let_go = hold_offline(&recent);
+        let (late, heard) = std::sync::mpsc::channel();
+        let late = move || {
+            let _ = late.send(());
+        };
+        let missing = || {
+            let list = recent.list();
+            list.into_iter().map(|p| p.missing).collect::<Vec<_>>()
+        };
+        recent.look_up_recent(Duration::from_secs(1), late.clone());
+        assert_eq!(recent.list()[0].name, "share");
+        assert_eq!(
+            missing(),
+            [false, true, false],
+            "one drive is not known yet"
+        );
+        assert!(heard.try_recv().is_err());
+        // Asked again, the drive that does not answer is not asked twice, and holds up nothing else.
+        recent.look_up_recent(Duration::ZERO, late);
+        drop(let_go);
+        assert_eq!(heard.recv_timeout(Duration::from_secs(60)), Ok(()));
+        assert_eq!(missing(), [true, true, false]);
+        assert!(
+            heard.recv_timeout(Duration::from_millis(50)).is_err(),
+            "said once"
+        );
+    }
+
+    #[test]
+    fn projects_open_again_without_waiting_long_for_a_drive() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let state = recent_in(&dir);
+        let here = Utf8PathBuf::from_path_buf(dir.path().to_owned())
+            .unwrap_or_else(|p| panic!("{}", p.display()));
+        state.set_open(&["/offline/share".into(), here.clone()]);
+        let let_go = hold_offline(&state);
+        assert_eq!(state.open_at_exit_within(Duration::from_secs(1)), [here]);
+        // The list of recent projects still hears the drive the start gave up on.
+        state.add(Utf8Path::new("/offline/share"), true, 1);
+        let (late, heard) = std::sync::mpsc::channel();
+        state.look_up_recent(Duration::ZERO, move || {
+            let _ = late.send(());
+        });
+        drop(let_go);
+        assert_eq!(heard.recv_timeout(Duration::from_secs(60)), Ok(()));
+        assert!(state.list()[0].missing);
     }
 }
