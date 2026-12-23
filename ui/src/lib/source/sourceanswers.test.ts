@@ -262,6 +262,31 @@ describe("source editor answers", () => {
     await until(() => w.inputs.size === 0);
   });
 
+  it("undo_and_redo_wait_for_what_was_just_typed", async () => {
+    for (const which of ["undo", "redo"] as const) {
+      const asked: string[] = [];
+      const answer = deferred<unknown>();
+      const { w, tab } = workspace((cmd) => {
+        if (cmd === "open_source") return { editor: 1, view: source(3, "abc") };
+        if (cmd === "input_text" || cmd === "undo" || cmd === "redo") asked.push(cmd);
+        return cmd === "input_text" ? answer.promise : null;
+      });
+      const editor = mountTest(SourceEditor, { target: document.body, props: { ws: w, tab } });
+      await until(() => w.sources.size === 1);
+      w.sources.get(tab.id)?.dispatch({ changes: { from: 3, insert: "d" } });
+      const stepped = w.step(which);
+      await until(() => asked.length > 0);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      // The core has not taken the input yet.
+      expect(asked).toEqual(["input_text"]);
+      answer.resolve({ diagnostics: [], seq: 1, version: 6, applied: true, resync: null, joined: [], drafts: [], message: null });
+      await stepped;
+      expect(asked).toEqual(["input_text", which]);
+      await unmountTest(editor);
+      w.stop();
+    }
+  });
+
   it("the_queue_of_a_gone_editor_ends_with_the_session", async () => {
     const sent: InputDto[] = [];
     const answer = deferred<unknown>();

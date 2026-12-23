@@ -61,6 +61,21 @@ impl<'t> Reader<'t> {
         }
     }
 
+    /// The local names of the stub lines only one of `self` and `other` has: a block without any of them reads alike
+    /// with both, as far as the stubs go.
+    pub(crate) fn changed_stubs(&self, other: &Reader<'_>) -> Vec<String> {
+        let only = |a: &[(String, String)], b: &[(String, String)]| -> Vec<String> {
+            let lines: HashSet<&String> = b.iter().map(|(line, _)| line).collect();
+            a.iter()
+                .filter(|(line, _)| !lines.contains(line))
+                .map(|(_, name)| name.clone())
+                .collect()
+        };
+        let mut names = only(&self.stubs, &other.stubs);
+        names.extend(only(&other.stubs, &self.stubs));
+        names
+    }
+
     /// The stub lines `body` needs: those whose local name it contains.
     fn stubs_for(&self, body: &str) -> String {
         #[cfg(test)]

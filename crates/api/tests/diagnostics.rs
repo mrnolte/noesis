@@ -2538,6 +2538,41 @@ fn keep_does_not_change_value_after_an_intervening_removal() {
 }
 
 #[test]
+fn a_fix_does_not_remove_a_component_that_changed_after_its_preview() {
+    use api::edit::{FieldEditDto, FieldTarget, FieldValueDto};
+    use api::view::ValueTypeDto;
+    let (_f, core, d) = three_labels();
+    let keep = fix_titled(&d, "Keep “B”");
+    let preview = core
+        .preview_quick_fix(&d.id, &keep.key, None)
+        .expect("preview");
+    let a = label_axiom(&core, &d, "A");
+    core.edit_field(FieldEditDto {
+        target: FieldTarget::Row {
+            id: a.into(),
+            path: Vec::new(),
+            subject: None,
+        },
+        value: FieldValueDto::Annotation {
+            property: "rdfs:label".to_owned(),
+            // Sorted where it was.
+            value: "AA".to_owned(),
+            value_type: ValueTypeDto::Language {
+                tag: "en".to_owned(),
+            },
+        },
+        expected: revision(&core),
+    })
+    .expect("edit");
+    let result = core.apply_quick_fix(&d.id, &keep.key, None, &preview.key);
+    assert!(
+        matches!(result, Err(api::ApiError::PreviewChanged)),
+        "removed a label nobody was shown: {result:?}"
+    );
+    assert!(core.snapshots().latest().component(a).is_some());
+}
+
+#[test]
 fn a_change_elsewhere_between_planning_and_the_writer_lets_the_fix_apply() {
     use api::dto::{CommandDto, TransactionDto};
     let (_f, core, d) = three_labels();

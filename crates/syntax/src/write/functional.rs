@@ -73,37 +73,44 @@ pub(crate) fn plan(
             }
             _ => {}
         }
-        let spans = source.spans(*key);
-        let Some(span) = spans.first() else {
-            return Err(NotWritable::NotLocated(describe(comp)));
-        };
-        let block = &blocks[span.block];
-        let range = if block.kind == BlockKind::Header {
-            parts
-                .find(comp)
-                .ok_or_else(|| NotWritable::NotLocated(describe(comp)))?
-        } else {
-            syntax_ok(source, &block.range)?;
-            block.range.clone()
-        };
-        let edit = match added.get(key) {
-            Some(new) => TextEdit {
-                range,
-                text: render(new)?,
-            },
-            None => {
-                if block.kind == BlockKind::Header {
-                    deleted_parts.push(range.clone());
-                } else {
-                    deleted.insert(span.block);
-                }
-                TextEdit {
-                    range: deletion_range(text, range, None),
-                    text: String::new(),
-                }
+        // The model holds an axiom once however often the text states it: the first place takes what replaces it, the
+        // others go.
+        let mut places: Vec<(Option<usize>, Range<usize>)> = Vec::new();
+        for i in source.spans(*key).iter().map(|span| span.block) {
+            if blocks[i].kind == BlockKind::Header {
+                places.extend(parts.all(comp).map(|range| (None, range)));
+            } else {
+                syntax_ok(source, &blocks[i].range)?;
+                places.push((Some(i), blocks[i].range.clone()));
             }
-        };
-        replaced.insert(edit.range.start, edit);
+        }
+        places.sort_by_key(|(_, range)| range.start);
+        places.dedup();
+        if places.is_empty() {
+            return Err(NotWritable::NotLocated(describe(comp)));
+        }
+        let mut new = added.get(key);
+        for (block, range) in places {
+            let edit = match new.take() {
+                Some(new) => TextEdit {
+                    range,
+                    text: render(new)?,
+                },
+                None => {
+                    match block {
+                        Some(block) => {
+                            deleted.insert(block);
+                        }
+                        None => deleted_parts.push(range.clone()),
+                    }
+                    TextEdit {
+                        range: deletion_range(text, range, None),
+                        text: String::new(),
+                    }
+                }
+            };
+            replaced.insert(edit.range.start, edit);
+        }
     }
     for (key, comp) in &phase.added {
         if comp.kind() == ComponentKind::OntologyID && !removed_keys.contains(key) {
@@ -226,10 +233,11 @@ impl HeaderParts {
         )
     }
 
-    fn find(&self, comp: &Comp) -> Option<Range<usize>> {
+    /// The parts that state `comp`.
+    fn all(&self, comp: &Comp) -> impl Iterator<Item = Range<usize>> {
         self.parts
             .iter()
-            .find(|(_, comps)| comps.iter().any(|c| **c == *comp))
+            .filter(|(_, comps)| comps.iter().any(|c| **c == *comp))
             .map(|(range, _)| range.clone())
     }
 }

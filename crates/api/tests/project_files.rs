@@ -1438,3 +1438,66 @@ fn what_the_trash_refuses_counts_against_one_limit_for_the_whole_step() {
         0
     );
 }
+
+/// Keeps `sub` of the folder from being emptied while `run` runs: Windows holds a file open, Unix takes the right to
+/// change the folder away.
+fn with_a_stuck_folder<T>(sub: &Utf8Path, file: &str, run: impl FnOnce() -> T) -> T {
+    #[cfg(windows)]
+    let _lock = {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0x1)
+            .open(sub.join(file))
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    #[cfg(unix)]
+    let mode = |mode| {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(sub, fs::Permissions::from_mode(mode))
+            .unwrap_or_else(|e| panic!("{file}: {e}"));
+    };
+    #[cfg(unix)]
+    mode(0o555);
+    let result = run();
+    #[cfg(unix)]
+    mode(0o755);
+    result
+}
+
+#[test]
+fn a_folder_that_cannot_be_deleted_whole_stays_whole() {
+    let files = [
+        ("o.ttl", O_TTL),
+        ("data/a.md", "first"),
+        ("data/m/b.md", "second"),
+        ("data/z/c.md", "third"),
+    ];
+    let refusing = |_: Arc<FolderTrash>| Arc::new(RefusingTrash) as Arc<dyn Trash>;
+    for open in [
+        // With undo, in memory as the trash refuses; without undo and without a trash.
+        open_trash(&files, Some(&refusing), ""),
+        open_as(&files, false, &depth(0)),
+    ] {
+        let result = with_a_stuck_folder(&open.root.join("data/m"), "b.md", || {
+            delete_shown(&open.core, &["data".to_owned()])
+        });
+        assert!(result.is_err(), "{result:?}");
+        for (name, text) in files {
+            assert_eq!(
+                fs::read_to_string(open.root.join(name)).unwrap_or_default(),
+                text,
+                "{name}"
+            );
+        }
+        let left: Vec<_> = fs::read_dir(&open.root)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|name| name.starts_with(".noesis-"))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+        // Nothing holds it any more: it goes.
+        delete_shown(&open.core, &["data".to_owned()]).unwrap_or_else(|e| panic!("{e}"));
+        assert!(!open.root.join("data").exists());
+    }
+}

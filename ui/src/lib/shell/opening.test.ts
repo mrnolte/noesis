@@ -130,13 +130,16 @@ describe("opening", () => {
       rerender: false,
       input: null,
     });
-    // Nothing of /a is left while /b opens; the kept layout of /b shows.
+    // Nothing of /a is left while /b opens; the kept layout of /b shows, asked for by its path: the app still holds
+    // the state of /a.
     await until(() => ws?.project === null);
     expect(ws.tabs).toEqual([]);
     expect(ws.opening).toBe(true);
-    expect(looks).toEqual([null]);
+    expect(looks).toEqual(["/b"]);
     finish({ ...project("/b"), revision: 6 });
     await opened;
+    // Opened, its own state is held: the tabs come from it.
+    expect(looks).toEqual(["/b", null]);
     expect(ws.project?.root).toBe("/b");
     expect(ws.openingPath).toBeNull();
   });

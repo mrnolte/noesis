@@ -12,6 +12,7 @@
 
 <script lang="ts">
   import { onDestroy, onMount, tick, type Snippet } from "svelte";
+  import { composing } from "../shell/keys";
   import { CONTEXT, inside, place, placeSide, type Box, type Placed } from "./layout";
   import { portal } from "./portal";
 
@@ -123,7 +124,7 @@
       first.focus();
     });
     const onkey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || opened.at(-1) !== token) return;
+      if (event.key !== "Escape" || event.defaultPrevented || composing(event) || opened.at(-1) !== token) return;
       const active = document.activeElement;
       const ours = !active || active === document.body || panel?.contains(active) || element?.contains(active);
       if (!ours) return;

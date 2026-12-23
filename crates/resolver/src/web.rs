@@ -239,6 +239,17 @@ impl Web {
                 .limit(MAX_BYTES)
                 .read_to_vec()
                 .map_err(network)?;
+            // The page of a network that wants a login or of a server under maintenance: the ontology stays.
+            if is_web_page(content_type.as_deref(), &bytes)
+                && self
+                    .cache
+                    .lookup(iri)
+                    .is_some_and(|had| !is_web_page(had.content_type.as_deref(), &had.bytes))
+            {
+                return Err(network(format!(
+                    "{address} answered with a web page instead of an ontology"
+                )));
+            }
             let entry = self
                 .cache
                 .store(
@@ -273,6 +284,16 @@ fn obtained(entry: CacheEntry, how: Obtained) -> (CacheEntry, WebSource) {
         how,
     };
     (entry, source)
+}
+
+/// Whether an answer is a page to look at and no ontology, whatever its media type says about one.
+fn is_web_page(content_type: Option<&str>, bytes: &[u8]) -> bool {
+    let html = content_type.is_some_and(|value| {
+        let media = value.split(';').next().unwrap_or_default().trim();
+        media.eq_ignore_ascii_case("text/html")
+            || media.eq_ignore_ascii_case("application/xhtml+xml")
+    });
+    html && model::detect(bytes, None).is_none()
 }
 
 /// `iri` as the address requested, which names the resource in the cache: without fragment, with a path.

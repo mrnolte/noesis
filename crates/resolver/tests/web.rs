@@ -742,3 +742,56 @@ fn the_timeout_covers_all_redirects_together() {
         server.requests().len()
     );
 }
+
+#[test]
+fn a_web_page_does_not_replace_a_cached_ontology() {
+    // 0: the ontology, 1: a page in its place, 2: a redirect to a page to log in.
+    let phase = Arc::new(AtomicUsize::new(0));
+    let now = phase.clone();
+    let page = || Reply::ok("text/html; charset=utf-8", "<html>Please log in</html>");
+    let server =
+        Server::start(
+            move |request| match (request.path.as_str(), now.load(Ordering::SeqCst)) {
+                ("/login", _) | (_, 1) => page(),
+                (_, 2) => Reply::status(302).header("Location", "/login"),
+                _ => Reply::ok("text/turtle", TTL),
+            },
+        );
+    let folder = Folder::new();
+    let iri = server.url("/o.ttl");
+    let expired = || {
+        web(
+            &folder,
+            WebOptions {
+                max_age: Duration::ZERO,
+                ..quick()
+            },
+        )
+    };
+    expired().get(&iri).expect("fetches");
+    for answer in [1, 2] {
+        phase.store(answer, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(5));
+        let (entry, source) = expired().get(&iri).expect("from the cache");
+        assert_eq!(source.how, Obtained::Cached { stale: true }, "{answer}");
+        assert_eq!(&entry.bytes[..], TTL.as_bytes(), "{answer}");
+        // Asked for explicitly, the failure shows.
+        assert!(
+            matches!(expired().refresh(&iri), Err(Attempt::Network { .. })),
+            "{answer}"
+        );
+        let offline = web(
+            &folder,
+            WebOptions {
+                offline: true,
+                ..quick()
+            },
+        );
+        let (entry, _) = offline.get(&iri).expect("offline");
+        assert_eq!(&entry.bytes[..], TTL.as_bytes(), "{answer}");
+    }
+    // The ontology is back.
+    phase.store(0, Ordering::SeqCst);
+    let (_, source) = expired().refresh(&iri).expect("fetches again");
+    assert_eq!(source.how, Obtained::Fetched);
+}

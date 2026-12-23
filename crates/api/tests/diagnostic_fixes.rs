@@ -322,3 +322,123 @@ fn each_local_rule_has_roundtripping_quick_fixes_part_2() {
 fn each_local_rule_has_roundtripping_quick_fixes_part_3() {
     quick_fixes_roundtrip(&CASES[CASES.len() * 2 / 3..]);
 }
+
+#[test]
+fn a_fix_that_asks_for_an_iri_reads_it_like_a_field() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e:?}"));
+    let root = Utf8PathBuf::from_path_buf(dir.path().to_owned())
+        .unwrap_or_else(|e| panic!("UTF-8: {e:?}"));
+    std::fs::write(
+        root.join("main.ofn"),
+        format!(
+            "{PREFIXES}Ontology(<http://e/o> Declaration(Class(:B)) Declaration(DataProperty(:p)))"
+        ),
+    )
+    .unwrap_or_else(|e| panic!("write: {e:?}"));
+    let core = Core::with(api::CoreOptions::default()).unwrap_or_else(|e| panic!("core: {e:?}"));
+    core.open_project(
+        &root,
+        &OpenOptions {
+            offline: true,
+            cache: Some(root.join("cache")),
+            ..OpenOptions::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("open: {e:?}"));
+    let before = model(&core);
+    for (title, input, written) in [
+        (
+            "Add Range…",
+            "xsd:string",
+            Some("http://www.w3.org/2001/XMLSchema#string"),
+        ),
+        ("Add Domain…", ":B", Some("http://e/B")),
+        ("Add Domain…", "<http://e/B>", Some("http://e/B")),
+        ("Add Domain…", "nope:B", None),
+    ] {
+        let found = core.check().unwrap_or_else(|e| panic!("check: {e:?}"));
+        let problem = found
+            .diagnostics
+            .iter()
+            .find(|d| d.rule == "modeling.missing-domain-range")
+            .unwrap_or_else(|| panic!("{:#?}", found.diagnostics));
+        let fix = problem
+            .fixes
+            .iter()
+            .find(|f| f.title.plain(|p| p.to_string()) == title)
+            .unwrap_or_else(|| panic!("no {title}: {:?}", problem.fixes));
+        let preview = core.preview_quick_fix(&problem.id, &fix.key, Some(input));
+        let Some(written) = written else {
+            assert!(
+                matches!(preview, Err(api::ApiError::Invalid(_))),
+                "{input}: {preview:?}"
+            );
+            assert_eq!(model(&core), before);
+            continue;
+        };
+        let preview = preview.unwrap_or_else(|e| panic!("{input}: {e}"));
+        core.apply_quick_fix(&problem.id, &fix.key, Some(input), &preview.key)
+            .unwrap_or_else(|e| panic!("{input}: {e}"));
+        let snapshot = core.snapshots().latest();
+        assert!(
+            snapshot
+                .documents()
+                .flat_map(|doc| doc.store().iter())
+                .filter(|(_, c)| {
+                    use model::{ComponentKind, Kinded};
+                    matches!(
+                        c.kind(),
+                        ComponentKind::DataPropertyRange | ComponentKind::DataPropertyDomain
+                    )
+                })
+                .any(|(_, c)| format!("{c:?}").contains(&format!("\"{written}\""))),
+            "{input}"
+        );
+        core.undo().unwrap_or_else(|e| panic!("undo: {e}"));
+        assert_eq!(model(&core), before);
+    }
+}
+
+#[test]
+fn a_fix_that_asks_for_the_ontology_iri_reads_it_like_the_header() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e:?}"));
+    let root = Utf8PathBuf::from_path_buf(dir.path().to_owned())
+        .unwrap_or_else(|e| panic!("UTF-8: {e:?}"));
+    std::fs::write(
+        root.join("main.ofn"),
+        format!("{PREFIXES}Ontology(Declaration(Class(:B)))"),
+    )
+    .unwrap_or_else(|e| panic!("write: {e:?}"));
+    let core = Core::with(api::CoreOptions::default()).unwrap_or_else(|e| panic!("core: {e:?}"));
+    core.open_project(
+        &root,
+        &OpenOptions {
+            offline: true,
+            cache: Some(root.join("cache")),
+            ..OpenOptions::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("open: {e:?}"));
+    let found = core.check().unwrap_or_else(|e| panic!("check: {e:?}"));
+    let (problem, fix) = found
+        .diagnostics
+        .iter()
+        .flat_map(|d| d.fixes.iter().map(move |f| (d, f)))
+        .find(|(_, f)| f.title.plain(|p| p.to_string()).contains("Ontology IRI"))
+        .unwrap_or_else(|| panic!("{:#?}", found.diagnostics));
+    let refused = core.preview_quick_fix(&problem.id, &fix.key, Some("not an iri"));
+    assert!(refused.is_err(), "{refused:?}");
+    let input = Some("<http://e/named>");
+    let preview = core
+        .preview_quick_fix(&problem.id, &fix.key, input)
+        .unwrap_or_else(|e| panic!("preview: {e}"));
+    core.apply_quick_fix(&problem.id, &fix.key, input, &preview.key)
+        .unwrap_or_else(|e| panic!("apply: {e}"));
+    let snapshot = core.snapshots().latest();
+    let iris: Vec<String> = snapshot
+        .documents()
+        .flat_map(|doc| doc.store().ontology_ids())
+        .filter_map(|(_, id)| id.iri.as_ref().map(ToString::to_string))
+        .collect();
+    assert_eq!(iris, ["http://e/named"]);
+}

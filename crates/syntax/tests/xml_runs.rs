@@ -171,3 +171,18 @@ fn a_part_far_from_any_node_element_stays_plain() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(near_end.is_empty() || near_end.iter().all(|h| h.range.start >= len - 200));
 }
+
+#[test]
+fn a_document_type_with_letters_beyond_ascii_is_coloured() {
+    let text = "<!DOCTYPE r [<!ENTITY größe \"x\"> <!-- ü --> <?ä?>]>\n<r/>";
+    let snippet =
+        highlight_snippet(text, SnippetHint::Xml).unwrap_or_else(|| panic!("not colored"));
+    assert!(
+        snippet
+            .highlights
+            .iter()
+            .any(|h| h.capture == "tag" && &text[h.range.clone()] == "r"),
+        "{:?}",
+        snippet.highlights
+    );
+}

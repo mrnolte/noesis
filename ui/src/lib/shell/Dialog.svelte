@@ -7,6 +7,7 @@
   import { onMount, type Snippet } from "svelte";
   import { icons } from "../icons";
   import { overlayScroll } from "../scroll/overlay";
+  import { composing } from "./keys";
   import { pushModal, trapTab } from "./modal";
 
   let {
@@ -50,7 +51,7 @@
 
   function onkeydown(event: KeyboardEvent) {
     if (box && trapTab(box, event)) return;
-    if (event.defaultPrevented || event.isComposing) return;
+    if (event.defaultPrevented || composing(event)) return;
     if (
       event.key === "Enter" && onsubmit && event.target instanceof Element &&
       !event.target.closest("button, textarea, select, a[href], [contenteditable]:not([contenteditable=false]), [role=listbox], [role=combobox]")

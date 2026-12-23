@@ -292,11 +292,19 @@ export class TreeModel<N> {
     const content = (this.content = this.contents.next());
     const fresh = new Map<string | null, Loaded<N>>();
     // Top down, so the node of a level is known before its children load.
-    const loaded = [...this.levels.entries()].sort(([a], [b]) => depth(a) - depth(b));
-    for (const [key, old] of loaded) {
+    // Open rows without a level (their node was gone meanwhile) get their first page, as do rows opened during this.
+    const done = new Set<string | null>();
+    for (;;) {
+      const next = [...this.levels.keys(), ...this.open].filter((key) => !done.has(key)).sort((a, b) => depth(a) - depth(b));
+      if (next.length === 0) break;
+      const key = next[0];
+      done.add(key);
       const node = key === null ? null : this.find(key, fresh);
       if (key !== null && node === null) continue;
-      await Promise.all([...old.pages.keys()].map((page) => this.fetchOrFail(fresh, key, node, page)));
+      const old = this.levels.get(key);
+      if (old === undefined && node !== null && !this.source.expandable(node)) continue;
+      const pages = old === undefined ? [0] : [...old.pages.keys()];
+      await Promise.all(pages.map((page) => this.fetchOrFail(fresh, key, node, page)));
       if (!content.current) return;
     }
     if (!fresh.has(null)) await this.fetchOrFail(fresh, null, null, 0);

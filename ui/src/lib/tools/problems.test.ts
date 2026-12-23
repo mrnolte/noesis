@@ -336,7 +336,8 @@ describe("pages of the problems as the content changes", () => {
   function mountPages(core: {
     revision: number;
     text: string | null;
-    page: (filterText: string | null) => unknown;
+    page: (filterText: string | null, offset: number) => unknown;
+    total?: number;
     byId?: (ids: string[]) => unknown;
     positioned?: boolean;
     stand?: number;
@@ -353,10 +354,10 @@ describe("pages of the problems as the content changes", () => {
             partial: false,
             positioned: core.positioned ?? true,
             failed: null,
-            groups: [{ key: { type: "File", path: "/p/a.ttl", doc: 3 }, title: "a.ttl", counts: { error: 0, warning: 1, weak_warning: 0, info: 0 } }],
+            groups: [{ key: { type: "File", path: "/p/a.ttl", doc: 3 }, title: "a.ttl", counts: { error: 0, warning: core.total ?? 1, weak_warning: 0, info: 0 } }],
           };
         }
-        if (cmd === "problem_page") return core.page(a.filter.text ?? null);
+        if (cmd === "problem_page") return core.page(a.filter.text ?? null, (args as { offset: number }).offset);
         if (cmd === "diagnostics_by_id") return core.byId?.((args as { ids: string[] }).ids) ?? [];
         if (cmd === "read_file") return { path: (args as { path: string }).path, text: "", hash: "h" };
         // As the core: no document at the place, a text tab by the path in the project.
@@ -410,6 +411,35 @@ describe("pages of the problems as the content changes", () => {
     expect(shown()).toEqual(["before"]);
     later.resolve({ revision: 5, total: 1, items: [problem("d1", "after")] });
     await until(() => shown().includes("after"));
+  });
+
+  it("a_problem_that_moves_over_the_border_of_two_pages_shows_once", async () => {
+    const later = deferred<void>();
+    // The problems by their numbers; the first one is fixed later.
+    let all = Array.from({ length: 205 }, (_, i) => i);
+    const core = {
+      revision: 4,
+      text: null,
+      total: 205,
+      page: (_: string | null, offset: number): unknown => ({ revision: core.revision, total: all.length, items: all.slice(offset, offset + 200).map((n) => problem(`d${n}`, `p${n}`)) }),
+    };
+    mountPages(core);
+    await until(() => shown().length > 0);
+    pressAt(document.querySelector<HTMLElement>('[data-tool="problems"] .tree'), { key: "End" });
+    await until(() => shown().includes("p199") && shown().includes("p200"));
+    all = all.slice(1);
+    core.revision = 5;
+    core.total = 204;
+    const page = core.page;
+    core.page = (text, offset) => (offset === 0 ? page(text, 0) : later.promise.then(() => page(text, offset)));
+    await emitCore("DiagnosticsChanged", { revision: 5, added: [], removed: [], changed: [], all: true });
+    // The first page is new and ends with the problem the second one, still old, begins with.
+    await until(() => shown().filter((text) => text === "p200").length === 1 && !shown().includes("p0"));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(new Set(shown()).size).toBe(shown().length);
+    later.resolve();
+    await until(() => shown().at(-1) === "p204");
+    expect(new Set(shown()).size).toBe(shown().length);
   });
 
   it("alt_enter_on_a_stale_row_shows_its_problem_as_it_is_now", async () => {
