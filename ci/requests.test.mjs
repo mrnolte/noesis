@@ -14,9 +14,9 @@ const OWN = join("lib", "async", "requests.ts");
 /** A pre-incremented counter kept as the ticket of a request, or a counter named as one being moved on. Counters for
  *  other things (ids, sizes) are free. */
 const HAND_TICKETS = [
-  /\b(?:const|let)\s+(?:ticket|seq|n|asked|token|request|gen|generation|mine)\s*=\s*\+\+[\w.]+\s*;/,
-  /\+\+\s*(?:this\.)?(?:asked|asking|askNo|generation|gen|seq)\b/,
-  /\b(?:this\.)?(?:asked|asking|askNo|generation|gen|seq)\s*\+\+/,
+  /\b(?:const|let)\s+(?:ticket|seq|n|asked|token|request|gen|generation|mine|turn)\s*=\s*\+\+[\w.]+\s*;/,
+  /\+\+\s*(?:this\.)?(?:asked|asking|askNo|generation|gen|seq|turn)\b/,
+  /\b(?:this\.)?(?:asked|asking|askNo|generation|gen|seq|turn)\s*\+\+/,
 ];
 
 function* files(dir) {
@@ -39,6 +39,7 @@ test("hand_kept_request_counters_are_found", () => {
   assert.equal(handTickets("const ticket = ++asking;").length, 1);
   assert.equal(handTickets("  const n = ++this.latest;").length, 1);
   assert.equal(handTickets("const seq = ++asked;").length, 1);
+  assert.equal(handTickets("return ++this.turn;").length, 1);
   assert.equal(handTickets("this.asked++;\n++generation;").length, 2);
   assert.equal(handTickets("const ticket = loads.next();\nif (ticket.current) x = y;").length, 0);
   // Comparing what was asked by identity is no counter.

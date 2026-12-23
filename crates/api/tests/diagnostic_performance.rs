@@ -1,7 +1,11 @@
-//! First build on the complete GO import closure, with no source mapping cost included.
+//! First build of the diagnostics on the complete GO import closure, with no source mapping cost included: a generous
+//! limit, several times what the runner of the nightly run needs (about 9 s), for a slowdown nobody could miss.
 
 use camino::Utf8PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// The limit of the first build.
+const FIRST_BUILD: Duration = Duration::from_secs(30);
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -64,14 +68,16 @@ fn go_closure_first_build() {
     }
     let start = Instant::now();
     let analysis = analysis::Analysis::new(context, &snapshot);
+    let built = start.elapsed();
+    let findings = analysis.findings().count();
     eprintln!(
-        "GO closure: {} documents, {} findings, first build {:?}",
+        "GO closure: {} documents, {findings} findings, first build {built:?}",
         snapshot.documents().count(),
-        analysis.findings().count(),
-        start.elapsed()
     );
     assert!(
         snapshot.documents().count() >= 10,
         "GO closure was not loaded"
     );
+    assert!(findings > 0, "the build found nothing");
+    assert!(built <= FIRST_BUILD, "first build {built:?}");
 }

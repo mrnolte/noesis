@@ -40,6 +40,7 @@ test("hiding_a_focused_tool_window_logs_no_state_error", async () => {
     const errors = await errorsDuring(async () => {
       tree()?.focus();
       await settled();
+      expect(tree()?.contains(document.activeElement), "the focus is in the tool window").toBe(true);
       // Hidden with the focus inside: its content leaves the page during the update.
       const stripe = document.querySelector<HTMLButtonElement>('button[aria-label^="Entities"]');
       stripe?.click();

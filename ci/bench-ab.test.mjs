@@ -1,14 +1,19 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { bash } from "./support/shell.mjs";
 
 const script = fileURLToPath(new URL("bench-ab.sh", import.meta.url));
 
-test("a benchmark at the beginning of a large baseline tree is found", () => {
+/** The bash 3.2 of macOS lacks `mapfile`, which the script needs; elsewhere its lack is a failure. */
+const lacks = process.platform === "darwin" && spawnSync(bash(), ["-c", "type mapfile"]).status !== 0 ? "needs bash 4 or newer" : null;
+
+test("a benchmark at the beginning of a large baseline tree is found", (t) => {
+  if (lacks) return t.skip(lacks);
   const dir = mkdtempSync(join(tmpdir(), "noesis-bench-ab-"));
   try {
     const bin = join(dir, "bin");
@@ -33,10 +38,7 @@ case "$1" in
 esac
 `, { mode: 0o755 });
     writeFileSync(join(bin, "cargo"), "#!/usr/bin/env bash\nexit 29\n", { mode: 0o755 });
-    const bash = process.platform === "win32"
-      ? join(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
-      : "bash";
-    const run = spawnSync(bash, ["-c", 'export PATH="$PWD/bin:$PATH"; exec bash "$1" old', "bench-test", script], {
+    const run = spawnSync(bash(), ["-c", 'export PATH="$PWD/bin:$PATH"; exec bash "$1" old', "bench-test", script], {
       cwd: dir,
       encoding: "utf8",
     });
@@ -88,10 +90,7 @@ shift 8
 echo "compare $*" >> "${log}"
 ${compare}
 `, { mode: 0o755 });
-    const bash = process.platform === "win32"
-      ? join(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
-      : "bash";
-    const run = spawnSync(bash, ["-c", 'export PATH="$PWD/bin:$PATH"; exec bash "$1" old', "bench-test", script], {
+    const run = spawnSync(bash(), ["-c", 'export PATH="$PWD/bin:$PATH"; exec bash "$1" old', "bench-test", script], {
       cwd: dir,
       encoding: "utf8",
     });
@@ -103,7 +102,8 @@ ${compare}
   }
 }
 
-test("regressions are measured again in the other order, and only those confirmed fail", () => {
+test("regressions are measured again in the other order, and only those confirmed fail", (t) => {
+  if (lacks) return t.skip(lacks);
   const { run, calls } = runWithFakes(`case "$*" in
     *--regressed-filter*) echo '^(command/add/pizza\.ttl)$' ;;
     *--confirm*) echo 'confirmed table'; exit 0 ;;
@@ -125,7 +125,8 @@ esac`);
   assert.equal(run.status, 0, run.stderr);
 });
 
-test("without a regression nothing is measured again", () => {
+test("without a regression nothing is measured again", (t) => {
+  if (lacks) return t.skip(lacks);
   const { run, calls } = runWithFakes(`echo 'first table'; exit 0`);
   assert.deepEqual(calls, [
     "checkout old",

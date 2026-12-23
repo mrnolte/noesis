@@ -6,27 +6,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { bash } from "./support/shell.mjs";
 
 const script = join(fileURLToPath(import.meta.url), "..", "with-window-manager.sh");
 
-/** Git Bash on Windows (the `bash` on PATH there is usually WSL), plain bash elsewhere. */
-function bash() {
-  if (process.platform !== "win32") return "bash";
-  const exec = execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim();
-  return join(exec, "..", "..", "..", "bin", "bash.exe");
-}
-
 const run = (env, ...command) => spawnSync(bash(), [script, ...command], { encoding: "utf8", env: { ...process.env, ...env } });
 
-test("a failed window manager prevents a successful run", (t) => {
+test("a failed window manager prevents a successful run", () => {
   const result = run({ WINDOW_MANAGER: "false" }, "true");
   assert.ifError(result.error);
   assert.equal(result.signal, null);
-  if (result.status === 0) t.todo("the wrapper ignores manager startup failure");
   assert.notEqual(result.status, 0, result.stderr);
 });
 
-test("old screenshots cannot replace missing steps", (t) => {
+test("old screenshots cannot replace missing steps", () => {
   const capture = join(script, "..", "shell-screenshots.sh");
   const steps = readFileSync(capture, "utf8").match(/^steps=\(([^)]+)\)/m)[1].split(/\s+/);
   assert.ok(steps.includes("welcome"));
@@ -39,7 +32,6 @@ test("old screenshots cannot replace missing steps", (t) => {
     assert.match(empty.stderr, /missing picture: welcome/);
     for (const step of steps) writeFileSync(join(dir, step + ".png"), "previous");
     const reused = check();
-    if (reused.status === 0) t.todo("the check still accepts pictures from a previous run");
     assert.equal(reused.status, 1, reused.stderr);
     assert.match(reused.stderr, /missing picture: welcome/);
   } finally {

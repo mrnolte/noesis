@@ -1,7 +1,7 @@
 # Data view benchmark: the statement list with 10 000 rows measured on the three systems. Started by hand, or by a
 # push that changes this workflow (manual runs need it on the default branch); GitHub runners have no real GPU, so
 # their values only approximate a desktop. Each system runs the measurement three times; the job summary shows
-# all reports as one table, the reports are uploaded as artifacts.
+# all reports as one table, the reports are uploaded as artifacts. The job fails if a run ends without its values.
 name: Data View Benchmark
 
 on:
@@ -19,6 +19,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # A push has no inputs.
+  RUNS: ${{ inputs.runs || '3' }}
 
 jobs:
   data-view-bench:
@@ -62,8 +64,6 @@ jobs:
       - name: Measure
         timeout-minutes: 40
         shell: bash
-        env:
-          RUNS: ${{ inputs.runs || '3' }}
         run: |
           for run in $(seq 1 "$RUNS"); do
             if [ "$RUNNER_OS" = Linux ]; then
@@ -77,7 +77,7 @@ jobs:
       - name: Summary
         if: always()
         shell: bash
-        run: node ci/data-view-bench-summary.mjs target/data-view-bench/report-*.json | tee -a "$GITHUB_STEP_SUMMARY"
+        run: node ci/data-view-bench-summary.mjs --runs "$RUNS" target/data-view-bench/report-*.json | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

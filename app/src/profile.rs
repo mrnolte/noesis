@@ -1,6 +1,6 @@
 //! Where the app keeps what it writes and reads its user settings, and the size of its project windows. By default
-//! the folders of the system for the app (data, log, WebView data, user settings); `--profile=<dir>` moves all of them
-//! into one folder, so that a test run leaves the user's state alone and brings its own settings.
+//! the folders of the system for the app (data, log, WebView data, web cache, user settings); `--profile=<dir>` moves all
+//! of them into one folder, so that a test run leaves the user's state alone and brings its own settings.
 //! `--window-size=<w>x<h>` gives the project windows a fixed size.
 
 use std::path::{Path, PathBuf};
@@ -47,6 +47,8 @@ pub struct Dirs {
     pub log: Option<PathBuf>,
     /// The WebView's data (its cache among it); `None` leaves it where Tauri puts it.
     pub webview: Option<PathBuf>,
+    /// The cache of ontologies loaded from the web; `None` leaves it to the user's settings and the system.
+    pub cache: Option<PathBuf>,
     /// The user settings file (`settings.toml`).
     pub settings: Option<PathBuf>,
 }
@@ -63,6 +65,7 @@ impl Dirs {
                 data: Some(profile.join("data")),
                 log: Some(profile.join("log")),
                 webview: Some(profile.join("webview")),
+                cache: Some(profile.join("cache")),
                 settings: Some(profile.join(api::USER_SETTINGS)),
             },
             None => {
@@ -71,6 +74,7 @@ impl Dirs {
                     data,
                     log,
                     webview: None,
+                    cache: None,
                     settings,
                 }
             }
@@ -146,6 +150,7 @@ mod tests {
                 data: Some(PathBuf::from("/sys/data")),
                 log: Some(PathBuf::from("/sys/log")),
                 webview: None,
+                cache: None,
                 settings: Some(PathBuf::from("/sys/config/settings.toml")),
             }
         );
@@ -155,7 +160,14 @@ mod tests {
     fn profile_holds_every_folder() {
         let profile = Path::new("/tmp/p");
         let dirs = Dirs::resolve(Some(profile), || panic!("the system is not asked"));
-        for folder in [&dirs.data, &dirs.log, &dirs.webview, &dirs.settings] {
+        let Dirs {
+            data,
+            log,
+            webview,
+            cache,
+            settings,
+        } = &dirs;
+        for folder in [data, log, webview, cache, settings] {
             let folder = folder.as_deref().unwrap_or_else(|| panic!("a folder"));
             assert!(folder.starts_with(profile), "{}", folder.display());
         }

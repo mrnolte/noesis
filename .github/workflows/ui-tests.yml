@@ -9,7 +9,8 @@
 # even an expired one), its first run accepts by itself and says so.
 # Started by hand only (a run takes long and uses Actions minutes, Windows minutes count twice; not on every push):
 # `gh workflow run ui-tests.yml --ref <branch>`, or `just ui-accept` with `accept`. Each kind of test has a hard time
-# limit and stops after its first failures, so that a broken run ends early.
+# limit, and the flows stop after their first failures, so that a broken run ends early. The scenes all run: several
+# that differ are what a changed look gives, and each accepted one is compared or named as not compared.
 name: UI Tests
 
 on:
@@ -178,6 +179,8 @@ jobs:
       - name: Component scenes
         id: components
         env:
+          # Without a loaded reference a scene fails (`ui/e2e/support/mode.ts`); accepting goes first.
+          UI_REFERENCES: required
           UI_ACCEPT: ${{ steps.references.outputs.accept }}
           WINDOW_MANAGER: ${{ inputs.window_manager && 'openbox' || '' }}
         timeout-minutes: 5
@@ -187,12 +190,16 @@ jobs:
         id: scenes
         if: ${{ !cancelled() && steps.components.outcome != 'skipped' }}
         env:
+          UI_REFERENCES: required
           UI_ACCEPT: ${{ steps.references.outputs.accept }}
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
           WINDOW_MANAGER: ${{ inputs.window_manager && 'openbox' || '' }}
           NOESIS_DRIVER_LOG: ${{ matrix.system == 'windows' && format('{0}/target/ui-scenes/windows/msedgedriver.log', github.workspace) || '' }}
         timeout-minutes: 12
-        run: eval "$DISPLAY_WRAP pnpm -C ui exec vitest run --project scenes --bail 3"
+        run: eval "$DISPLAY_WRAP pnpm -C ui exec vitest run --project scenes"
+      - name: Scenes not compared
+        if: ${{ !cancelled() && steps.scenes.outcome != 'skipped' }}
+        run: node ci/missing-scenes.mjs ui/e2e/references/${{ matrix.system }}/app target/ui-scenes/${{ matrix.system }}/app
       - name: Flows
         if: ${{ !cancelled() && steps.scenes.outcome != 'skipped' }}
         env:

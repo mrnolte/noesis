@@ -41,12 +41,19 @@ describe("clipboard", () => {
     vi.useFakeTimers();
     const mark = new CopiedMark();
     stubClipboard();
+    let release = () => {};
+    vi.spyOn(navigator.clipboard, "writeText").mockImplementationOnce(() => new Promise((resolve) => (release = resolve)));
     const first = mark.copy("a");
-    const second = mark.copy("b");
-    await second;
-    await first;
+    await mark.copy("b");
+    expect(mark.shown).toBe(true);
     vi.advanceTimersByTime(1000);
-    // Only the newest copy's moment runs: no earlier timer hides the ✓ early.
+    release();
+    await first;
+    // The moment of the newest copy ends as it would alone: the older one that ended later starts none of its own.
+    expect(mark.shown).toBe(true);
+    vi.advanceTimersByTime(200);
+    expect(mark.shown).toBe(false);
+    await mark.copy("b");
     expect(mark.shown).toBe(true);
     const late = mark.copy("c");
     mark.stop();

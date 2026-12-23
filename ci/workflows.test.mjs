@@ -3,11 +3,12 @@
 // everything again. Rust caches are saved only on master, and the UI tests read the one of the Rust job.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { bash, stepScript } from "./support/shell.mjs";
 
 const root = join(fileURLToPath(import.meta.url), "..", "..");
 const workflows = join(root, ".github", "workflows");
@@ -165,50 +166,165 @@ test("the app starts on a virtual display with a session bus of its own", () => 
   assert.deepEqual(offenders, []);
 });
 
-/** The `paths` of the `push` trigger of a workflow, in order; empty if it has none. */
-export function pushPaths(text) {
-  const lines = text.split(/\r?\n/);
-  const push = lines.findIndex((line) => /^\s{2}push:\s*$/.test(line));
-  if (push < 0 || !/^\s{4}paths:\s*$/.test(lines[push + 1] ?? "")) return [];
-  const paths = [];
-  for (const line of lines.slice(push + 2)) {
-    const entry = /^\s{6}-\s+"?([^"]+?)"?\s*$/.exec(line);
-    if (!entry) break;
-    paths.push(entry[1]);
-  }
-  return paths;
+/**
+ * How a push starts a workflow: `every` (no condition), `some` (branches, tags, paths or anything else below `push`),
+ * `never`, or `unknown` for a form of `on:` this does not read.
+ */
+export function pushTrigger(text) {
+  const lines = text.split(/\r?\n/).filter((line) => line.trim() !== "" && !/^\s*#/.test(line));
+  const on = lines.findIndex((line) => /^on:\s*(#.*)?$/.test(line));
+  if (on < 0) return "unknown";
+  const end = lines.findIndex((line, i) => i > on && /^\S/.test(line));
+  const triggers = lines.slice(on + 1, end < 0 ? undefined : end);
+  if (!/^ {2}\S/.test(triggers[0] ?? "")) return "unknown";
+  const push = triggers.findIndex((line) => /^ {2}push\b/.test(line));
+  if (push < 0) return "never";
+  if (!/^ {2}push:\s*(#.*)?$/.test(triggers[push])) return "unknown";
+  return /^ {4}/.test(triggers[push + 1] ?? "") ? "some" : "every";
 }
 
 test("every push starts the CI", () => {
-  assert.deepEqual(pushPaths(readFileSync(join(workflows, "ci.yml"), "utf8")), []);
+  assert.equal(pushTrigger(readFileSync(join(workflows, "ci.yml"), "utf8")), "every");
 });
 
-test("manual and branch-only triggers differ from an unrestricted push", (t) => {
-  const unrestricted = pushPaths("on:\n  push:\n");
-  const triggers = ["  workflow_dispatch:", "  push:\n    branches: [master]"];
-  const accepted = triggers.filter((trigger) => {
-    const paths = pushPaths(`on:\n${trigger}\n`);
-    return Array.isArray(paths) && paths.length === 0;
-  });
-  assert.deepEqual(unrestricted, []);
-  if (accepted.length === triggers.length) t.todo("both triggers look like an unrestricted push");
-  assert.deepEqual(accepted, []);
+test("missing, restricted and unknown triggers differ from an unrestricted push", () => {
+  const of = (...lines) => pushTrigger(["name: CI", "", "on:", ...lines, "", "jobs:", "  push:", ""].join("\n"));
+  assert.equal(of("  push:"), "every");
+  assert.equal(of("  # Every push.", "  push:", "  # By hand as well.", "  workflow_dispatch:", "    inputs:"), "every");
+  assert.equal(of("  workflow_dispatch:"), "never");
+  assert.equal(of("  pull_request:", "    paths:", "      - ui/**"), "never");
+  assert.equal(of("  push:", "    branches: [master]"), "some");
+  assert.equal(of("  push:", "    paths-ignore:", "      - README.md"), "some");
+  assert.equal(of("  push:", "    # Not everywhere.", "", "    tags: [v1]", "    paths:", "      - ui/**"), "some");
+  assert.equal(of("  push: { branches: [master] }"), "unknown");
+  assert.equal(of("    push:"), "unknown");
+  assert.equal(pushTrigger("on: [workflow_dispatch]\njobs:\n"), "unknown");
+  assert.equal(pushTrigger("jobs:\n  push:\n"), "unknown");
 });
 
-test("the data view summary reports a measurement error and fails", (t) => {
+/** The files a `node --test` command starts, its patterns expanded; quotes as a shell takes them. */
+export function startedTests(command) {
+  const [, args] = /^node --test\s+(.*)$/.exec(command.trim()) ?? [];
+  assert.ok(args, `no test run: ${command}`);
+  return [...args.matchAll(/"([^"]*)"|(\S+)/g)]
+    .flatMap((m) => globSync(m[1] ?? m[2], { cwd: root }))
+    .map((file) => file.replaceAll("\\", "/"))
+    .sort();
+}
+
+test("the tests a command starts are found by name and by pattern", () => {
+  assert.deepEqual(startedTests("node --test ci/quick.test.mjs ci/missing.test.mjs"), ["ci/quick.test.mjs"]);
+  assert.ok(startedTests('node --test "ci/*.test.mjs"').includes("ci/workflows.test.mjs"));
+});
+
+// A script test CI does not start guards nothing: a new one runs without being added to a list.
+test("the CI and the recipe start every script test", () => {
+  const listed = (...args) => execFileSync("git", ["ls-files", ...args, "-z", "--", "*.test.mjs"], { cwd: root, encoding: "utf8" });
+  const all = [listed("--cached"), listed("--others", "--exclude-standard")]
+    .flatMap((paths) => paths.split("\0").filter(Boolean))
+    .filter((path) => existsSync(join(root, path)))
+    .sort();
+  assert.ok(all.length > 0);
+  const recipe = /^ci-test:\s*\r?\n\s+(.*)$/m.exec(readFileSync(join(root, "Justfile"), "utf8"))[1];
+  assert.deepEqual(startedTests(recipe), all, "just ci-test");
+  assert.deepEqual(startedTests(stepScript(readFileSync(join(workflows, "ci.yml"), "utf8"), "CI scripts")), all, "ci.yml");
+});
+
+/** A report of the data view benchmark with every measurement. */
+function report(changes = {}) {
+  const scroll = { frames: 600, meanFps: 60, low1Fps: 55, slowShare: 0 };
+  const times = { runs: 20, median: 8, p95: 12, max: 14 };
+  return {
+    info: { webview: "143.0" },
+    refreshHz: 60,
+    rows: 10102,
+    scroll,
+    scrollAll: scroll,
+    updateUi: times,
+    updateScript: times,
+    updateParts: { arrange: times, flatten: times, index: times, dom: times },
+    updateTotal: times,
+    sourceScroll: scroll,
+    listToSource: 1,
+    typing: times,
+    notes: [],
+    ...changes,
+  };
+}
+
+/** Runs the step „Summary“ of the workflow on `reports` (file name to report, or to its text), as GitHub runs it. */
+function summarize(reports, runs = "3") {
   const dir = mkdtempSync(join(tmpdir(), "noesis-data-view-"));
   try {
-    const file = join(dir, "report-1.json");
-    writeFileSync(file, JSON.stringify({ error: "no entity tab" }));
-    const run = spawnSync(process.execPath, [join(root, "ci/data-view-bench-summary.mjs"), file], { encoding: "utf8" });
+    mkdirSync(join(dir, "target", "data-view-bench"), { recursive: true });
+    for (const [name, content] of Object.entries(reports)) {
+      writeFileSync(join(dir, "target", "data-view-bench", name), typeof content === "string" ? content : JSON.stringify(content));
+    }
+    const script = stepScript(readFileSync(join(workflows, "data-view-bench.yml"), "utf8"), "Summary");
+    assert.match(script, /node ci\//);
+    const run = spawnSync(bash(), ["--noprofile", "--norc", "-eo", "pipefail", "-c", script.replace("node ci/", 'node "$CI_DIR"/')], {
+      cwd: dir,
+      env: { ...process.env, CI_DIR: join(root, "ci").replaceAll("\\", "/"), RUNS: runs, GITHUB_STEP_SUMMARY: "summary.md" },
+      encoding: "utf8",
+    });
     assert.ifError(run.error);
     assert.equal(run.signal, null);
-    assert.match(run.stdout, /no entity tab/);
-    if (run.status === 0) t.todo("the summary succeeds with a failed measurement");
-    assert.notEqual(run.status, 0, run.stderr);
+    assert.equal(readFileSync(join(dir, "summary.md"), "utf8"), run.stdout);
+    return run;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+test("the data view summary passes with every value of every run", () => {
+  const run = summarize({ "report-Linux-1.json": report(), "report-Linux-2.json": report(), "report-Linux-3.json": report() });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.equal(run.stdout.match(/^\| report-Linux-\d \| 143\.0 · 60 \|/gm)?.length, 3);
+  assert.doesNotMatch(run.stdout, /failed/);
+});
+
+test("the data view summary shows every report and fails for one that failed, is unreadable or lacks a value", () => {
+  const failing = [
+    [{ error: "no entity tab" }, /no entity tab/],
+    ["{", /JSON/],
+    ["null", /no report/],
+    [report({ typing: null, notes: ["typing 1: the structured editor did not update"] }), /typing 1: the structured editor did not update[^]*not measured: typing/],
+    [report({ rows: 12 }), /12 rows instead of/],
+    // What the page writes for a frame rate without a frame.
+    [report({ scroll: { frames: 0, meanFps: null, low1Fps: null, slowShare: 0 } }), /not measured: scroll/],
+  ];
+  for (const [broken, reason] of failing) {
+    const run = summarize({ "report-Linux-1.json": report(), "report-Linux-2.json": broken, "report-Linux-3.json": report() });
+    assert.equal(run.status, 1, run.stdout + run.stderr);
+    assert.match(run.stdout, reason);
+    assert.equal(run.stdout.match(/^\| report-Linux-\d \|/gm)?.length, 3, "every report has its row");
+  }
+});
+
+test("the data view summary fails without a report for every run", () => {
+  assert.equal(summarize({}).status, 1);
+  const short = summarize({ "report-Linux-1.json": report(), "report-Linux-2.json": report() });
+  assert.equal(short.status, 1);
+  assert.match(short.stdout, /2 reports of 3 runs/);
+  assert.equal(summarize({}, "0").status, 1);
+  assert.equal(summarize({ "report-Linux-1.json": report() }, "x").status, 1);
+  assert.equal(spawnSync(process.execPath, [join(root, "ci/data-view-bench-summary.mjs")]).status, 1);
+});
+
+test("the reports of a failed data view run are uploaded", () => {
+  const text = readFileSync(join(workflows, "data-view-bench.yml"), "utf8");
+  assert.match(text, /- uses: actions\/upload-artifact@v\d+\r?\n\s+if: always\(\)/);
+});
+
+test("the UI tests fail for a scene without a reference and name the scenes not compared", () => {
+  const steps = readFileSync(join(workflows, "ui-tests.yml"), "utf8").split(/^ {6}- /m);
+  for (const project of ["components", "scenes"]) {
+    const step = steps.find((s) => s.includes(`vitest run --project ${project}`));
+    assert.match(step, /^ {10}UI_REFERENCES: required$/m, project);
+    assert.doesNotMatch(step, /--bail/, project);
+  }
+  const last = steps.find((s) => s.includes("node ci/missing-scenes.mjs"));
+  assert.match(last, /if: \$\{\{ !cancelled\(\) && steps\.scenes\.outcome != 'skipped' \}\}/);
 });
 
 test("workflows build ahead through the Justfile", () => {
@@ -220,36 +336,72 @@ test("workflows build ahead through the Justfile", () => {
   assert.deepEqual(offenders, []);
 });
 
-test("an aborted GO closure cannot pass the memory check", (t) => {
-  const nightly = readFileSync(join(workflows, "nightly.yml"), "utf8").replaceAll("\r", "");
-  const step = nightly.split("      - name: GO closure and memory peak\n")[1].split("\n      - name:")[0];
-  const script = step.split("        run: |\n")[1].replace(/^          /gm, "");
+/**
+ * Runs the step of the nightly run that measures the GO closure, with a test that prints `log` and ends with `status`,
+ * and GNU time reporting a peak of `kb` (none: no value).
+ */
+function closureStep({ log = "", status = 0, kb }) {
+  const script = stepScript(readFileSync(join(workflows, "nightly.yml"), "utf8"), "GO closure and memory peak");
   assert.match(script, /\/usr\/bin\/time -v -o target\/nightly\/closure\.time just nightly-closure/);
-  const bash = process.platform === "win32"
-    ? join(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
-    : "bash";
   const dir = mkdtempSync(join(tmpdir(), "noesis-closure-"));
   try {
-    // Simulate GNU time reporting a small peak for a process that failed before loading GO.
-    const stub = `measured() {
-      echo 'Maximum resident set size (kbytes): 65536' > "$3"
-      echo 'cannot open project'
-      return 1
-    }`;
-    const run = spawnSync(bash, ["-eo", "pipefail", "-c", stub + "\n" + script.replace("/usr/bin/time", "measured")], {
+    writeFileSync(join(dir, "log"), log);
+    const peak = kb === undefined ? "Command terminated by signal 9" : `Maximum resident set size (kbytes): ${kb}`;
+    const stub = `measured() { echo '${peak}' > "$3"; cat log; return ${status}; }`;
+    const run = spawnSync(bash(), ["-eo", "pipefail", "-c", `${stub}\n${script.replace("/usr/bin/time", "measured")}`], {
       cwd: dir,
       env: { ...process.env, GITHUB_STEP_SUMMARY: "summary.md" },
       encoding: "utf8",
     });
     assert.ifError(run.error);
     assert.equal(run.signal, null);
-    assert.match(run.stdout, /cannot open project/);
-    if (run.status === 0) {
-      assert.match(readFileSync(join(dir, "summary.md"), "utf8"), /Peak 64 MB/);
-      t.todo("the memory check treats an early abort as a slow run");
-    }
-    assert.notEqual(run.status, 0, run.stderr);
+    return { status: run.status, out: run.stdout + run.stderr, summary: readFileSync(join(dir, "summary.md"), "utf8") };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+const USABLE = "GO closure: 17 documents, usable after 8.3s, source texts after 12.7s\n";
+const WITHIN = `${USABLE}GO closure measured: within 15 s\n`;
+const OVER = `${USABLE}GO closure measured: over 15 s\n`;
+/** 2.25 GiB in KiB. */
+const PEAK = 2304 * 1024;
+
+test("the memory check of the GO closure holds its limit exactly", () => {
+  const at = closureStep({ log: WITHIN, kb: PEAK });
+  assert.equal(at.status, 0, at.out);
+  assert.match(at.summary, /Peak 2304 MB .* within 15 s/);
+  assert.doesNotMatch(at.out, /::/);
+  const above = closureStep({ log: WITHIN, kb: PEAK + 1 });
+  assert.equal(above.status, 1, above.out);
+  assert.match(above.out, /::error::GO closure peak/);
+});
+
+test("a GO closure that opens slowly is a warning, and its memory limit holds", () => {
+  const slow = closureStep({ log: OVER, status: 100, kb: PEAK });
+  assert.equal(slow.status, 0, slow.out);
+  assert.match(slow.out, /::warning::GO closure not usable within 15 s/);
+  assert.equal(closureStep({ log: OVER, status: 100, kb: PEAK + 1 }).status, 1);
+});
+
+test("a GO closure without a whole measurement fails the memory check", () => {
+  const small = 65536;
+  for (const [what, run] of Object.entries({
+    "ended before opening": { log: "cannot open project\n", status: 100, kb: small },
+    "source texts missing": { log: `${USABLE}every source text is there\n`, status: 100, kb: small },
+    "failed for another reason within the time": { log: WITHIN, status: 100, kb: small },
+    "nothing ran": { log: "", status: 0, kb: small },
+    "no memory peak": { log: WITHIN, status: 0 },
+    "an empty memory peak": { log: WITHIN, status: 0, kb: "" },
+    "slow without a memory peak": { log: OVER, status: 100 },
+  })) {
+    const { status, out } = closureStep(run);
+    assert.equal(status, 1, `${what}: ${out}`);
+    assert.match(out, /::error::/, what);
+  }
+});
+
+test("the GO closure test says what the memory check reads", () => {
+  const source = readFileSync(join(root, "crates/api/tests/open_go_closure.rs"), "utf8");
+  assert.match(source, /"GO closure measured: \{\} 15 s",\s+if within \{ "within" \} else \{ "over" \}/);
 });
