@@ -144,15 +144,16 @@ export async function suppress(ws: Workspace, d: Diagnostic, scope: "Here" | "Fi
   }
 }
 
-/** Switches the rule of `d` on or off in the project settings; one undoable step. */
+/** Switches the rule of `d` on, with the severity `d` was found with, or off in the project settings; one undoable
+ *  step. */
 async function switchRule(ws: Workspace, d: Diagnostic, enabled: boolean): Promise<void> {
   const session = ws.session;
-  await call(commands.setDiagnosticRule(d.rule, enabled, null));
+  await call(commands.setDiagnosticRule(d.rule, enabled, enabled ? d.severity : null));
   if (session.alive) await ws.loadUndo();
 }
 
 /** Switches the rule of `d` off in the project settings: one undoable step, and the notification switches it on
- *  again (another step). */
+ *  again as it was (another step). */
 export async function switchRuleOff(ws: Workspace, d: Diagnostic): Promise<boolean> {
   const session = ws.session;
   try {

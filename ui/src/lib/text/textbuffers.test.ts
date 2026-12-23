@@ -3,6 +3,7 @@ import { flushSync } from "svelte";
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import EditorArea from "../shell/EditorArea.svelte";
+import SaveDialogs from "../shell/SaveDialogs.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import { folderOf } from "./textbuffers.svelte";
 import { cleanUp, mountTest, until } from "../../test/helpers";
@@ -55,6 +56,10 @@ class Disk {
             return null;
           case "save_all":
             return { saved: [], failed: [] };
+          case "paths_below": {
+            const { paths, roots } = args as unknown as { paths: string[]; roots: string[] };
+            return paths.map((p) => roots.some((r) => p === r || p.startsWith(`${r}/`)));
+          }
           default:
             return null;
         }
@@ -273,7 +278,7 @@ describe("text tab", () => {
     // asks when saved.
     disk.files.set("docs/n.md", "two");
     disk.files.set("docs/m.md", "theirs");
-    ws.filesChanged(["docs"]);
+    ws.filesChanged(["docs"], []);
     await until(() => ws.texts.get("docs/n.md")?.text === "two");
     expect(ws.texts.get("docs/n.md")?.dirty).toBe(false);
     expect(ws.texts.get("docs/m.md")?.text).toBe("mine, changed");
@@ -281,10 +286,10 @@ describe("text tab", () => {
     expect(ws.saving.dialog).toBeNull();
     // Back as it was read: no conflict is left; changed again, there is one.
     disk.files.set("docs/m.md", "mine");
-    ws.filesChanged(["docs"]);
+    ws.filesChanged(["docs"], []);
     await until(() => ws.texts.get("docs/m.md")?.external === null);
     disk.files.set("docs/m.md", "theirs");
-    ws.filesChanged(["docs"]);
+    ws.filesChanged(["docs"], []);
     await until(() => ws.texts.get("docs/m.md")?.external !== null);
     // „Reload“ takes the text on disk.
     await ws.saving.reloadText("docs/m.md");
@@ -292,7 +297,7 @@ describe("text tab", () => {
     expect(ws.texts.get("docs/m.md")?.dirty).toBe(false);
     // Deleted: the tab stays; saving writes it anew without asking.
     disk.files.delete("docs/n.md");
-    ws.filesChanged(["docs"]);
+    ws.filesChanged(["docs"], []);
     await until(() => ws.texts.get("docs/n.md")?.hash === null);
     expect(ws.tabs.some((t) => t.key === "file:docs/n.md")).toBe(true);
     ws.texts.edit("docs/n.md", "three");
@@ -300,7 +305,7 @@ describe("text tab", () => {
     expect(disk.files.get("docs/n.md")).toBe("three");
     // Gone, then made again by another program before its event: saving does not overwrite it, it asks.
     disk.files.delete("docs/n.md");
-    ws.filesChanged(["docs"]);
+    ws.filesChanged(["docs"], []);
     await until(() => ws.texts.get("docs/n.md")?.hash === null);
     disk.files.set("docs/n.md", "made again");
     ws.texts.edit("docs/n.md", "four");
@@ -322,5 +327,251 @@ describe("text tab", () => {
     ws.reopenClosed();
     await until(() => ws.tabs.some((t) => t.key === "file:docs/m.md"));
     expect(ws.tabs.some((t) => t.key === "file:far.md")).toBe(false);
+  });
+});
+
+/** Another program deletes `path` while its text tab is open; returns once the tab knows. */
+async function deletedElsewhere(ws: Workspace, disk: Disk, path: string) {
+  disk.files.delete(path);
+  ws.filesChanged([folderOf(path) ?? ""], []);
+  await until(() => ws.texts.get(path)?.hash === null);
+}
+
+describe("text tab of a deleted file", () => {
+  it("a_file_deleted_elsewhere_is_marked_unsaved_and_saving_creates_it_again", async () => {
+    const disk = new Disk();
+    disk.files.set("docs/n.md", "one");
+    const ws = workspace(disk);
+    await ws.openFile("docs/n.md");
+    const id = ws.active ?? "";
+    await deletedElsewhere(ws, disk, "docs/n.md");
+    expect(ws.tab(id)).toMatchObject({ dirty: true, gone: true });
+    await vi.waitFor(() => expect(disk.unsavedText.at(-1)).toEqual(["docs/n.md"]));
+    expect(await ws.saving.saveAll()).toBe(true);
+    expect(disk.writes).toEqual([{ path: "docs/n.md", text: "one", expected: null }]);
+    expect(ws.tab(id)).toMatchObject({ dirty: false, gone: false });
+    await vi.waitFor(() => expect(disk.unsavedText.at(-1)).toEqual([]));
+  });
+
+  it("closing_the_tab_of_a_file_deleted_elsewhere_asks", async () => {
+    const disk = new Disk();
+    disk.files.set("n.md", "one");
+    const ws = workspace(disk);
+    await ws.openFile("n.md");
+    const id = ws.active ?? "";
+    await deletedElsewhere(ws, disk, "n.md");
+    ws.closeTab(id);
+    expect(ws.saving.dialog).toMatchObject({ type: "closeText", path: "n.md" });
+    ws.saving.dismiss();
+    expect(ws.texts.get("n.md")?.text).toBe("one");
+    ws.closeTab(id);
+    await ws.saving.answerCloseText(true);
+    expect(disk.files.get("n.md")).toBe("one");
+    expect(ws.tab(id)).toBeUndefined();
+  });
+
+  it("the_tab_and_the_question_say_that_the_file_is_gone", async () => {
+    const disk = new Disk();
+    disk.files.set("n.md", "one");
+    const ws = workspace(disk);
+    mountTest(EditorArea, { target: document.body, props: { ws } });
+    mountTest(SaveDialogs, { target: document.body, props: { ws } });
+    await ws.openFile("n.md");
+    ws.duplicateSplit(ws.active ?? "", "right");
+    await deletedElsewhere(ws, disk, "n.md");
+    flushSync();
+    const tabs = [...document.querySelectorAll('[role="tab"]')];
+    expect(tabs.length).toBeGreaterThan(0);
+    for (const tab of tabs) {
+      expect(tab.getAttribute("title")).toBe("n.md (Deleted on Disk)");
+      expect(tab.querySelector(".dirty")?.getAttribute("aria-label")).toBe("Deleted on Disk, Not Saved");
+    }
+    ws.saving.show({ type: "closeText", path: "n.md", proceed: async () => {} });
+    flushSync();
+    expect(document.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("n.md Deleted on Disk");
+  });
+
+  it("a_folder_deleted_elsewhere_marks_the_texts_below_it", async () => {
+    const disk = new Disk();
+    disk.files.set("a/b/n.md", "one");
+    const ws = workspace(disk);
+    await ws.openFile("a/b/n.md");
+    disk.files.clear();
+    // The folder alone is named, by the folder that held it.
+    ws.filesChanged([""], []);
+    await until(() => ws.tab(ws.active)?.dirty === true);
+  });
+
+  it("a_file_that_comes_back_replaces_an_unchanged_text_without_asking", async () => {
+    const disk = new Disk();
+    disk.files.set("n.md", "one");
+    const ws = workspace(disk);
+    await ws.openFile("n.md");
+    await deletedElsewhere(ws, disk, "n.md");
+    disk.files.set("n.md", "two");
+    ws.filesChanged([""], []);
+    await until(() => ws.texts.get("n.md")?.text === "two");
+    expect(ws.tab(ws.active)).toMatchObject({ dirty: false, gone: false });
+    // Changed here meanwhile, but back as it was read: nothing on disk to decide about.
+    await deletedElsewhere(ws, disk, "n.md");
+    ws.texts.edit("n.md", "mine");
+    disk.files.set("n.md", "two");
+    ws.filesChanged([""], []);
+    await until(() => ws.texts.get("n.md")?.hash === "h:two");
+    expect(ws.texts.get("n.md")).toMatchObject({ text: "mine", external: null });
+  });
+
+  it("a_file_deleted_in_noesis_closes_its_tab_without_asking", async () => {
+    // The step's own event first, or the watcher's before it.
+    for (const seen of [false, true]) {
+      const disk = new Disk();
+      disk.files.set("docs/n.md", "one");
+      const ws = workspace(disk);
+      await ws.openFile("docs/n.md");
+      if (seen) await deletedElsewhere(ws, disk, "docs/n.md");
+      disk.files.delete("docs/n.md");
+      ws.filesChanged([""], ["docs/n.md"]);
+      await until(() => ws.tabs.length === 0);
+      expect(ws.saving.dialog).toBeNull();
+      expect(ws.texts.unsaved()).toEqual([]);
+      expect(disk.writes).toEqual([]);
+      // Undo brings the file back; its tab can open again.
+      disk.files.set("docs/n.md", "one");
+      ws.reopenClosed();
+      await until(() => ws.texts.get("docs/n.md")?.text === "one");
+      ws.session.end();
+    }
+  });
+
+  it("own_changes_to_a_file_deleted_in_noesis_are_asked_about", async () => {
+    const disk = new Disk();
+    disk.files.set("n.md", "one");
+    const ws = workspace(disk);
+    await ws.openFile("n.md");
+    ws.texts.edit("n.md", "mine");
+    disk.files.delete("n.md");
+    ws.filesChanged([""], ["n.md"]);
+    await until(() => ws.saving.dialog !== null);
+    expect(ws.saving.dialog).toMatchObject({ type: "closeText", path: "n.md" });
+    expect(ws.texts.get("n.md")?.text).toBe("mine");
+  });
+
+  it("the_preview_of_a_file_deleted_in_noesis_leaves_nothing_unsaved", async () => {
+    const disk = new Disk();
+    disk.files.set("n.md", "one");
+    disk.files.set("m.md", "two");
+    const ws = workspace(disk);
+    ws.enterFocus();
+    await ws.selectFile("m.md");
+    await ws.selectFile("n.md");
+    await deletedElsewhere(ws, disk, "n.md");
+    ws.filesChanged([""], ["n.md"]);
+    await until(() => ws.focusTab?.target.type === "file" && ws.focusTab.target.path === "m.md");
+    await until(() => ws.texts.get("n.md") === undefined);
+    expect(ws.texts.unsaved()).toEqual([]);
+  });
+
+  it("own_changes_to_a_deleted_file_that_only_the_focus_mode_shows_are_asked_about", async () => {
+    // Alone, after another text, or with a tab of it behind.
+    for (const before of [[], ["m.md"], ["tab"]]) {
+      const disk = new Disk();
+      disk.files.set("n.md", "one");
+      disk.files.set("m.md", "two");
+      const ws = workspace(disk);
+      if (before[0] === "tab") await ws.openFile("n.md");
+      ws.enterFocus();
+      if (before[0] === "m.md") await ws.selectFile("m.md");
+      await ws.selectFile("n.md");
+      ws.texts.edit("n.md", "mine");
+      disk.files.delete("n.md");
+      ws.filesChanged([""], ["n.md"]);
+      await until(() => ws.saving.dialog !== null);
+      expect(ws.saving.dialog).toMatchObject({ type: "closeText", path: "n.md" });
+      ws.saving.dismiss();
+      expect(ws.tabs.map((t) => t.key)).toEqual(["file:n.md"]);
+      expect(ws.texts.get("n.md")?.text).toBe("mine");
+      ws.closeTab(ws.tabs[0].id);
+      await ws.saving.answerCloseText(false);
+      expect(ws.texts.unsaved()).toEqual([]);
+      ws.session.end();
+    }
+  });
+
+  it("the_text_of_a_file_deleted_elsewhere_keeps_a_tab_when_the_preview_goes_on", async () => {
+    for (const focus of [false, true]) {
+      const disk = new Disk();
+      disk.files.set("n.md", "one");
+      disk.files.set("m.md", "two");
+      const ws = workspace(disk);
+      if (focus) ws.enterFocus();
+      await ws.selectFile("n.md");
+      if (!focus) ws.openPreview();
+      await deletedElsewhere(ws, disk, "n.md");
+      await ws.selectFile("m.md");
+      const shown = ws.tab(ws.active);
+      expect(shown?.key).toBe("file:m.md");
+      const kept = ws.tabs.find((t) => t.key === "file:n.md");
+      expect(kept).toMatchObject({ preview: false, dirty: true, gone: true });
+      ws.closeTab(kept?.id ?? "");
+      expect(ws.saving.dialog).toMatchObject({ type: "closeText", path: "n.md" });
+      ws.session.end();
+    }
+  });
+
+  it("changes_nothing_shows_get_a_tab_when_their_file_is_deleted_elsewhere", async () => {
+    const disk = new Disk();
+    disk.files.set("n.md", "one");
+    disk.files.set("m.md", "two");
+    const ws = workspace(disk);
+    ws.enterFocus();
+    await ws.selectFile("n.md");
+    ws.texts.edit("n.md", "mine");
+    await ws.selectFile("m.md");
+    expect(ws.tabs).toEqual([]);
+    await deletedElsewhere(ws, disk, "n.md");
+    await until(() => ws.tabs.length > 0);
+    expect(ws.tabs).toMatchObject([{ key: "file:n.md", dirty: true, gone: true }]);
+    expect(ws.focusTab?.key).toBe("file:m.md");
+  });
+
+  it("a_file_made_again_with_other_content_is_not_shown_as_deleted", async () => {
+    const disk = new Disk();
+    disk.files.set("n.md", "one");
+    const ws = workspace(disk);
+    await ws.openFile("n.md");
+    ws.texts.edit("n.md", "mine");
+    await deletedElsewhere(ws, disk, "n.md");
+    expect(ws.tab(ws.active)).toMatchObject({ dirty: true, gone: true });
+    disk.files.set("n.md", "theirs");
+    ws.filesChanged([""], []);
+    await until(() => ws.texts.get("n.md")?.external !== null);
+    expect(ws.tab(ws.active)).toMatchObject({ dirty: true, gone: false });
+    // Back as it was read: nothing is left to decide.
+    disk.files.set("n.md", "one");
+    ws.filesChanged([""], []);
+    await until(() => ws.texts.get("n.md")?.external === null);
+    expect(ws.texts.get("n.md")).toMatchObject({ text: "mine", hash: "h:one" });
+  });
+
+  it("a_tab_stays_if_its_file_is_deleted_while_it_moves", async () => {
+    const disk = new Disk();
+    disk.files.set("n.md", "one");
+    const ws = workspace(disk);
+    await ws.openFile("n.md");
+    const tab = ws.tab(ws.active)!;
+    const stays = await ws.transfer(tab, () => deletedElsewhere(ws, disk, "n.md"));
+    expect(stays).toBe(true);
+    expect(ws.texts.get("n.md")?.text).toBe("one");
+  });
+
+  it("the_unchanged_text_of_a_deleted_file_gives_way_to_changes_from_another_window", async () => {
+    const disk = new Disk();
+    disk.files.set("n.md", "one");
+    const ws = workspace(disk);
+    await ws.openFile("n.md");
+    await deletedElsewhere(ws, disk, "n.md");
+    expect(ws.texts.receive("n.md", { text: "other", saved: "older", hash: null })).toBe(false);
+    expect(ws.texts.receive("n.md", { text: "typed there", saved: "one", hash: null })).toBe(true);
+    expect(ws.texts.get("n.md")).toMatchObject({ text: "typed there", saved: "one", hash: null });
   });
 });

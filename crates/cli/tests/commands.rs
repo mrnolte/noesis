@@ -545,6 +545,46 @@ fn format_converts_between_formats() {
     assert!(dir.path.join("pizza.ofn").is_file());
 }
 
+/// The name `--to` alone derives may be another file of the user: only one named with `-o` is replaced.
+#[test]
+fn format_to_another_format_replaces_a_file_only_where_it_is_named() {
+    let dir = folder();
+    let cache = folder();
+    let open = ["--offline", "--cache", cache.path.as_str()];
+    let file = dir.path.join("x.ofn");
+    let target = dir.path.join("x.ttl");
+    fs::write(
+        &file,
+        "Prefix(:=<http://e/>)\nOntology(<http://e/o>\nDeclaration(Class(:A))\n)\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let own = "# kept by hand\n<http://e/x> a <http://www.w3.org/2002/07/owl#Ontology> .\n";
+    fs::write(&target, own).unwrap_or_else(|e| panic!("{e}"));
+    let format = |more: &[&str]| {
+        noesis(&[&["format", file.as_str(), "--to", "ttl"][..], more, &open].concat())
+    };
+    let read = || fs::read_to_string(&target).unwrap_or_else(|e| panic!("{e}"));
+
+    let run = format(&[]);
+    assert_eq!(run.code, Some(2), "{}", run.stdout);
+    assert!(
+        run.stderr.contains("x.ttl") && run.stderr.contains("-o"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(read(), own);
+    // Named, it is replaced.
+    let run = format(&["-o", target.as_str()]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let written = read();
+    assert!(!written.contains("kept by hand"), "{written}");
+    // It holds the text already: nothing to replace.
+    let run = format(&[]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(run.stdout.contains("unchanged"), "{}", run.stdout);
+    assert_eq!(read(), written);
+}
+
 /// A `DisjointClasses` of more than two classes converts to RDF as `owl:AllDisjointClasses` (horned-owl#289 and
 /// #342, fixed in our Horned-OWL variant).
 #[test]

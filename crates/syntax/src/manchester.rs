@@ -34,11 +34,51 @@ pub(crate) struct Reader<'t> {
     all_stubs: bool,
 }
 
+/// A `DataProperty:` or `Datatype:` frame that only one of two versions of a text has.
+pub(crate) struct ChangedStub {
+    line: String,
+    name: String,
+    /// Whether the newer version has it.
+    came: bool,
+}
+
+impl ChangedStub {
+    /// Whether `body` may use its entity.
+    pub(crate) fn may_be_in(&self, body: &str) -> bool {
+        body.contains(&self.name)
+    }
+
+    /// Its entity as the frame writes it.
+    pub(crate) fn entity(&self) -> &str {
+        self.line.split_whitespace().nth(1).unwrap_or_default()
+    }
+
+    /// What the frames that use its entity took it for before.
+    pub(crate) fn used_as(&self) -> &'static str {
+        let datatype = self.line.starts_with(FrameKind::Datatype.keyword());
+        match (datatype, self.came) {
+            (true, true) => "a class",
+            (true, false) => "a datatype",
+            (false, true) => "an object property",
+            (false, false) => "a data property",
+        }
+    }
+}
+
 impl<'t> Reader<'t> {
     /// A reader for the blocks `blocks` of `tree`.
     pub(crate) fn new(tree: &'t SyntaxTree, blocks: &'t [Block]) -> Reader<'t> {
-        let text = tree.text();
         let (prefixes, stubs) = context_parts(tree, blocks);
+        Reader::with_context(tree.text(), blocks, prefixes, stubs)
+    }
+
+    /// A reader for `blocks` of `text` with the prefix declarations `prefixes` and the stub lines `stubs`.
+    fn with_context(
+        text: &'t Text,
+        blocks: &'t [Block],
+        prefixes: String,
+        stubs: Vec<String>,
+    ) -> Reader<'t> {
         let stub_components: HashSet<Arc<Comp>> =
             read(&format!("{prefixes}Ontology:\n{}", stubs.concat()))
                 .into_iter()
@@ -61,19 +101,34 @@ impl<'t> Reader<'t> {
         }
     }
 
-    /// The local names of the stub lines only one of `self` and `other` has: a block without any of them reads alike
-    /// with both, as far as the stubs go.
-    pub(crate) fn changed_stubs(&self, other: &Reader<'_>) -> Vec<String> {
-        let only = |a: &[(String, String)], b: &[(String, String)]| -> Vec<String> {
+    /// The stub lines only one of `self` and `other` has: a block without any of their names reads alike with both, as
+    /// far as the stubs go.
+    pub(crate) fn changed_stubs(&self, other: &Reader<'_>) -> Vec<ChangedStub> {
+        let only = |a: &[(String, String)], b: &[(String, String)], came: bool| {
             let lines: HashSet<&String> = b.iter().map(|(line, _)| line).collect();
             a.iter()
                 .filter(|(line, _)| !lines.contains(line))
-                .map(|(_, name)| name.clone())
-                .collect()
+                .map(|(line, name)| ChangedStub {
+                    line: line.clone(),
+                    name: name.clone(),
+                    came,
+                })
+                .collect::<Vec<_>>()
         };
-        let mut names = only(&self.stubs, &other.stubs);
-        names.extend(only(&other.stubs, &self.stubs));
-        names
+        let mut changed = only(&self.stubs, &other.stubs, false);
+        changed.extend(only(&other.stubs, &self.stubs, true));
+        changed
+    }
+
+    /// This reader once the frame of `stub` alone came or went.
+    pub(crate) fn after(&self, stub: &ChangedStub) -> Reader<'t> {
+        let mut lines: Vec<String> = self.stubs.iter().map(|(line, _)| line.clone()).collect();
+        if stub.came {
+            lines.push(stub.line.clone());
+        } else {
+            lines.retain(|line| *line != stub.line);
+        }
+        Reader::with_context(self.text, self.blocks, self.prefixes.clone(), lines)
     }
 
     /// The stub lines `body` needs: those whose local name it contains.

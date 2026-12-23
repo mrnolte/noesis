@@ -180,7 +180,10 @@ mod tests {
 
     #[test]
     fn followed_entries_stay_with_the_project_window() {
-        let files = CoreEventKind::from(api::Event::FilesChanged(FilesChanged { folders: vec![] }));
+        let files = CoreEventKind::from(api::Event::FilesChanged(FilesChanged {
+            folders: vec![],
+            removed: vec![],
+        }));
         assert!(files.shared());
         let followed = CoreEventKind::EntriesFollowed(EntriesFollowed {
             id: 1,

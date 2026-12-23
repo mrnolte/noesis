@@ -244,6 +244,23 @@ describe("quick fixes", () => {
     expect(calls.indexOf("undo_state")).toBeGreaterThan(calls.indexOf("set_diagnostic_rule"));
   });
 
+  it("enabling_a_rule_right_after_disabling_it_restores_its_severity", async () => {
+    const asked: unknown[] = [];
+    setup((cmd, args) => {
+      if (cmd === "set_diagnostic_rule") asked.push(args);
+      return undefined;
+    });
+    ws!.project = { revision: 4, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
+    const d = { ...diagnostic({ title: title("Remove Import"), kind: { type: "Change", components: 1 } }), severity: "Info" as const };
+    await switchRuleOff(ws!, d);
+    ws!.notice?.action?.();
+    await until(() => asked.length === 2);
+    expect(asked).toEqual([
+      { rule: "r", enabled: false, severity: null },
+      { rule: "r", enabled: true, severity: "Info" },
+    ]);
+  });
+
   it("problem_menu_lists_fixes_and_settings_actions", () => {
     setup(() => undefined);
     const d = diagnostic({ title: title("Remove Import"), kind: { type: "Change", components: 1 } });

@@ -31,14 +31,24 @@ impl Core {
     /// or is one of them: what goes when these files or folders go.
     pub fn paths_below(&self, paths: &[String], roots: &[String]) -> Result<Vec<bool>, ApiError> {
         let state = self.project()?;
-        let roots: Vec<Utf8PathBuf> = roots.iter().map(|r| state.root.join(r)).collect();
+        // Roots that are gone, as after a deletion possibly thousands, are compared by key: the file system could say
+        // nothing about them.
+        let (there, gone): (Vec<_>, Vec<_>) = roots
+            .iter()
+            .map(|r| state.root.join(r))
+            .partition(|root| root.exists());
+        let gone: BTreeSet<String> = gone.iter().map(|r| crate::paths::location_key(r)).collect();
         Ok(paths
             .iter()
             .map(|p| {
                 let path = state.root.join(p);
-                roots
-                    .iter()
-                    .any(|root| crate::paths::below(root, &path).is_some())
+                (!gone.is_empty()
+                    && path
+                        .ancestors()
+                        .any(|at| gone.contains(&crate::paths::location_key(at))))
+                    || there
+                        .iter()
+                        .any(|root| crate::paths::below(root, &path).is_some())
             })
             .collect())
     }
@@ -160,13 +170,13 @@ impl Core {
         self.inner.copy_hold.hold()
     }
 
-    /// Undoes (`undo`) or redoes the step on files `token`; returns the paths to reload.
+    /// Undoes (`undo`) or redoes the step on files `token`.
     pub(super) fn file_step(
         &self,
         session: &Session,
         token: u64,
         undo: bool,
-    ) -> Result<Vec<Utf8PathBuf>, ApiError> {
+    ) -> Result<crate::fileops::Applied, ApiError> {
         // Out of the map while it works: the files take as long as they take, and the writer frees steps meanwhile.
         let mut step = session
             .file_steps
@@ -189,13 +199,14 @@ impl Core {
         done
     }
 
-    /// Reloads `paths` after a step on files of the project opening `session` and tells the file tree; nothing once
-    /// another project is open, whose files the step did not touch.
+    /// Reloads the paths of `done`, a step on files of the project opening `session`, and tells the windows; nothing
+    /// once another project is open, whose files the step did not touch.
     pub(super) fn after_files(
         &self,
         session: &Arc<Session>,
-        paths: &[Utf8PathBuf],
+        done: &crate::fileops::Applied,
     ) -> Result<(), ApiError> {
+        let paths = &done.paths;
         let Ok(state) = self.project_of(session) else {
             return Ok(());
         };
@@ -203,7 +214,7 @@ impl Core {
         let suppressions = state.settings_file(settings::SUPPRESSIONS);
         if paths.iter().all(|p| suppressions.as_ref() == Some(p)) {
             self.diagnostics_reset();
-            self.files_changed(&paths.iter().cloned().collect());
+            self.step_changed_files(done);
             return Ok(());
         }
         // The settings take effect as their options say; the other files load again.
@@ -232,7 +243,7 @@ impl Core {
         if paths.iter().any(|p| suppressions.as_ref() == Some(p)) {
             self.diagnostics_reset();
         }
-        self.files_changed(&paths.iter().cloned().collect());
+        self.step_changed_files(done);
         reloaded
     }
 
@@ -261,7 +272,7 @@ impl Core {
             .inner
             .turns
             .take(step.changes.iter().map(|c| c.path.as_path()));
-        let paths = step.apply(false, trash.as_deref(), keep)?;
+        let done = step.apply(false, trash.as_deref(), keep)?;
         drop(turn);
         let label = step.label.clone();
         // Unique beyond the session: a token the writer drops late never names a step of the next project.
@@ -282,7 +293,7 @@ impl Core {
             session.forget_file_steps(&[token]);
         }
         // The step is done on disk: the project follows it either way.
-        let reloaded = self.after_files(&session, &paths);
+        let reloaded = self.after_files(&session, &done);
         if !recorded? {
             return Err(ApiError::TaskFailed(format!(
                 "{label} was done, but its project closed meanwhile: it cannot be undone"

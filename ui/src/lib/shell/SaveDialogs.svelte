@@ -124,8 +124,15 @@
     {/snippet}
   </Dialog>
 {:else if dialog?.type === "closeText"}
-  <Dialog title={`Save Changes to ${fileName(dialog.path)}?`} onclose={() => saving.dismiss()}>
-    <p>The file has unsaved changes. They are lost if you close it without saving.</p>
+  {@const gone = ws.texts.get(dialog.path)?.gone ?? false}
+  <Dialog title={gone ? `${fileName(dialog.path)} Deleted on Disk` : `Save Changes to ${fileName(dialog.path)}?`} onclose={() => saving.dismiss()}>
+    <p>
+      {#if gone}
+        The file is gone. Its text is lost if you close it without saving; saving creates the file again.
+      {:else}
+        The file has unsaved changes. They are lost if you close it without saving.
+      {/if}
+    </p>
     {#snippet footer()}
       <button type="button" class="btn" onclick={() => saving.dismiss()}>Cancel</button>
       <button type="button" class="btn" onclick={() => saving.answerCloseText(false)}>Don't Save</button>

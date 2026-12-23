@@ -190,7 +190,7 @@ describe("workspace", () => {
         if (cmd === "undo") {
           state = undone;
           // The model stays as it is: only the files changed.
-          await emitCore("FilesChanged", { folders: [""] });
+          await emitCore("FilesChanged", { folders: [""], removed: [] });
         }
         return cmd === "undo_state" ? state : null;
       },

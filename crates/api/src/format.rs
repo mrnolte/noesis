@@ -3,7 +3,7 @@
 use std::fs;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use commands::save::{FileVersion, Replaces};
+use commands::save::{FileVersion, Replaces, SaveError};
 use model::{Format, MissingDeclarations, ParsedOntology, ReadBack};
 
 use crate::error::ApiError;
@@ -15,7 +15,8 @@ use crate::view::{Imports, declarations};
 pub struct FormatRequest {
     /// The target format; `None` keeps the document's.
     pub to: Option<Format>,
-    /// The file to write; `None` writes the document's file, or with `to` the file with the target's extension.
+    /// The file to write, whatever it holds; `None` writes the document's file, or with `to` the file with the
+    /// target's extension, unless that is there already with another content ([`ApiError::OutputExists`]).
     pub output: Option<Utf8PathBuf>,
     /// Only tell whether the file would change; write nothing.
     pub check: bool,
@@ -148,15 +149,21 @@ impl Project {
         }
         // In place, also under another name for the same file (a link, another case), the file must still be the one
         // loaded and the document editable.
-        let replaces = if crate::paths::same_location(&output, &info.path) {
+        let in_place = crate::paths::same_location(&output, &info.path);
+        let replaces = if in_place {
             if !document.editable().is_editable() {
                 return Err(ApiError::ReadOnly(info.path.clone()));
             }
             Replaces::OneOf(vec![FileVersion::Content(state.hash)])
-        } else {
+        } else if request.output.is_some() {
             Replaces::Anything
+        } else {
+            Replaces::OneOf(vec![FileVersion::Missing])
         };
-        commands::save::write_bytes(&output, &bytes, &replaces)?;
+        commands::save::write_bytes(&output, &bytes, &replaces).map_err(|err| match err {
+            SaveError::ExternallyChanged { path, .. } if !in_place => ApiError::OutputExists(path),
+            err => err.into(),
+        })?;
         Ok(FormatOutcome::Written(output))
     }
 }
