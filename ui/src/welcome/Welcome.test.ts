@@ -5,7 +5,7 @@ import type { RecentProject } from "../lib/api/bindings";
 import Welcome from "./Welcome.svelte";
 import { app } from "../lib/actions/platform.svelte";
 import { uiSettings } from "../lib/settings.svelte";
-import { cleanUp, mountTest, uiSettingsOf, until } from "../test/helpers";
+import { cleanUp, mountTest, pressAt, uiSettingsOf, until } from "../test/helpers";
 
 beforeEach(() => {
   app.info = { version: "0.1.0", platform: "windows", developer: false };
@@ -66,6 +66,19 @@ describe("welcome window", () => {
     expect(calls).toContainEqual(["open_from_welcome", { path: "/work/acme-mfg" }]);
     search("nothing");
     expect(document.body.textContent).toContain("No Matching Projects");
+  });
+
+  it("enter_during_composition_opens_no_project", async () => {
+    const calls = welcome([recent("/work/acme-mfg")]);
+    await until(() => rows().length === 1);
+    const input = search("acme");
+    // The Enter that confirms a composition; some systems report it only as key code 229.
+    for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+      const enter = pressAt(input, { key: "Enter", ...init });
+      expect(enter.defaultPrevented).toBe(false);
+    }
+    await tick();
+    expect(calls.some(([cmd]) => cmd === "open_from_welcome")).toBe(false);
   });
 
   it("click_opens_and_x_forgets", async () => {
