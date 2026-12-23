@@ -658,6 +658,31 @@ describe("what takes the focus of a tool window", () => {
     expect(ws).toBeDefined();
   });
 
+  it("composition_keys_stay_in_the_filter", async () => {
+    mockEntities();
+    const { ws } = mountEntities();
+    windowKeys(ws);
+    await until(() => document.querySelector('[data-tool="entities"] [role="tree"]') !== null);
+    const tool = document.querySelector<HTMLElement>('[data-tool="entities"]');
+    pressAt(tool, { key: "f", code: "KeyF", ctrlKey: true });
+    await until(() => tool?.querySelector("input") === document.activeElement);
+    const field = document.activeElement as HTMLInputElement;
+    field.value = "ma";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+      for (const key of ["Escape", "ArrowDown"]) {
+        const event = pressAt(field, { key, ...init });
+        expect(event.defaultPrevented, key).toBe(false);
+        flushSync();
+        expect(document.activeElement, key).toBe(field);
+        expect(field.value, key).toBe("ma");
+      }
+    }
+    pressAt(field, { key: "Escape" });
+    flushSync();
+    expect(tool?.querySelector("input")).toBeNull();
+  });
+
   it("a_window_with_a_filter_must_name_what_takes_the_focus", () => {
     const layout = new ToolLayout();
     const children = createRawSnippet(() => ({ render: () => "<div></div>" }));

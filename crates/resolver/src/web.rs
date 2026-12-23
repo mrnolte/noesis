@@ -161,13 +161,15 @@ impl Web {
         let mut redirects = Vec::new();
         let mut conditional = true;
         while redirects.len() <= MAX_REDIRECTS {
-            // Only its validators and hash are needed; the content does not stay in memory during the request.
+            // Only its validators and hash are needed, and whether it is a web page; the content does not stay in
+            // memory during the request.
             let cached = conditional
                 .then(|| self.cache.entry(&address))
                 .flatten()
-                .map(|entry| CacheEntry {
-                    bytes: Bytes::default(),
-                    ..entry
+                .map(|entry| {
+                    let page = is_web_page(entry.content_type.as_deref(), &entry.bytes);
+                    let bytes = Bytes::default();
+                    (CacheEntry { bytes, ..entry }, page)
                 });
             let left = self
                 .timeout
@@ -180,7 +182,7 @@ impl Web {
                 .timeout_global(Some(left))
                 .build()
                 .header("Accept", ACCEPT);
-            if let Some(entry) = &cached {
+            if let Some((entry, _)) = &cached {
                 if let Some(etag) = &entry.etag {
                     request = request.header("If-None-Match", etag);
                 }
@@ -199,7 +201,8 @@ impl Web {
             };
             match (status, cached) {
                 (200, _) => {}
-                (304, Some(entry)) => {
+                (304, Some((entry, page))) => {
+                    self.keep_ontologies(iri, &redirects, &address, page)?;
                     let confirmation = self
                         .cache
                         .confirm(iri, &redirects, &entry, now)
@@ -239,17 +242,8 @@ impl Web {
                 .limit(MAX_BYTES)
                 .read_to_vec()
                 .map_err(network)?;
-            // The page of a network that wants a login or of a server under maintenance: the ontology stays.
-            if is_web_page(content_type.as_deref(), &bytes)
-                && self
-                    .cache
-                    .lookup(iri)
-                    .is_some_and(|had| !is_web_page(had.content_type.as_deref(), &had.bytes))
-            {
-                return Err(network(format!(
-                    "{address} answered with a web page instead of an ontology"
-                )));
-            }
+            let page = is_web_page(content_type.as_deref(), &bytes);
+            self.keep_ontologies(iri, &redirects, &address, page)?;
             let entry = self
                 .cache
                 .store(
@@ -274,6 +268,34 @@ impl Web {
         }
         Err(network("too many redirects"))
     }
+
+    /// Fails if the cache would lose an ontology to the answer of `address`, reached from `iri` through `redirects`:
+    /// if the answer is a web `page` (of a network that wants a login, of a server under maintenance) and the cache
+    /// serves an ontology for one of these addresses, all of which lead to the answer once it is recorded.
+    /// What another request stores between this check and the record is not seen.
+    fn keep_ontologies(
+        &self,
+        iri: &str,
+        redirects: &[String],
+        address: &str,
+        page: bool,
+    ) -> Result<(), Attempt> {
+        let mut led = [iri, address]
+            .into_iter()
+            .chain(redirects.iter().map(String::as_str));
+        let loses = page
+            && led.any(|from| {
+                self.cache
+                    .lookup(from)
+                    .is_some_and(|had| !is_web_page(had.content_type.as_deref(), &had.bytes))
+            });
+        if loses {
+            return Err(network(format!(
+                "{address} answered with a web page instead of an ontology"
+            )));
+        }
+        Ok(())
+    }
 }
 
 /// `entry` with its source, obtained as `how` says.
@@ -288,12 +310,39 @@ fn obtained(entry: CacheEntry, how: Obtained) -> (CacheEntry, WebSource) {
 
 /// Whether an answer is a page to look at and no ontology, whatever its media type says about one.
 fn is_web_page(content_type: Option<&str>, bytes: &[u8]) -> bool {
-    let html = content_type.is_some_and(|value| {
-        let media = value.split(';').next().unwrap_or_default().trim();
-        media.eq_ignore_ascii_case("text/html")
-            || media.eq_ignore_ascii_case("application/xhtml+xml")
-    });
-    html && model::detect(bytes, None).is_none()
+    let media = content_type.map(model::format::media_type);
+    matches!(
+        media.as_deref(),
+        Some("text/html" | "application/xhtml+xml")
+    ) && (begins_as_html(bytes) || model::detect(bytes, None).is_none())
+}
+
+/// Whether `bytes` begin with an element of HTML, whose first tags may be left out: `<html> <head>` on one line looks
+/// like the start of a triple.
+fn begins_as_html(bytes: &[u8]) -> bool {
+    /// More than what stands before the first element.
+    const HEAD: usize = 64 * 1024;
+    let text = String::from_utf8_lossy(&bytes[..bytes.len().min(HEAD)]);
+    let mut rest = text.trim_start_matches('\u{feff}').trim_start();
+    loop {
+        let end = match rest {
+            _ if rest.starts_with("<!--") => "-->",
+            _ if rest.starts_with("<?") => "?>",
+            _ if rest.starts_with("<!") => ">",
+            _ => break,
+        };
+        let Some((_, after)) = rest.split_once(end) else {
+            return false;
+        };
+        rest = after.trim_start();
+    }
+    rest.strip_prefix('<')
+        .and_then(|tag| tag.split(|c: char| c.is_whitespace() || c == '>').next())
+        .is_some_and(|name| {
+            ["html", "head", "body", "title", "meta"]
+                .iter()
+                .any(|tag| name.eq_ignore_ascii_case(tag))
+        })
 }
 
 /// `iri` as the address requested, which names the resource in the cache: without fragment, with a path.

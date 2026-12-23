@@ -1,8 +1,8 @@
-//! The offered local fixes preview, apply and undo to exactly the original model.
+//! The offered local fixes preview, apply and undo to exactly the original model, texts and files.
 
 use api::InputKind;
 use api::{Core, OpenOptions, QuickFixKind};
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 
 const PREFIXES: &str = "Prefix(:=<http://e/>)\nPrefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)\nPrefix(owl:=<http://www.w3.org/2002/07/owl#>)\nPrefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)\n";
 
@@ -23,6 +23,73 @@ fn model(core: &Core) -> Vec<String> {
     );
     all.sort();
     all
+}
+
+/// What undo must bring back: the model, the text of every document and the files and folders of the project in `root`.
+fn state(core: &Core, root: &Utf8Path) -> Vec<String> {
+    let mut all = model(core);
+    for doc in core.snapshots().latest().documents() {
+        let source = core
+            .view_source(doc.id())
+            .unwrap_or_else(|e| panic!("source: {e}"));
+        all.push(format!("{} reads\n{}", doc.path(), source.text));
+    }
+    let mut folders = vec![root.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in folder
+            .read_dir_utf8()
+            .unwrap_or_else(|e| panic!("{folder}: {e}"))
+        {
+            let path = entry
+                .unwrap_or_else(|e| panic!("{folder}: {e}"))
+                .into_path();
+            if path.is_dir() {
+                // The empty settings folder stays after undo of the first setting.
+                if path.file_name() != Some(".noesis") {
+                    all.push(format!("{path} is a folder"));
+                }
+                folders.push(path);
+            } else {
+                let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+                all.push(format!("{path} holds\n{}", bytes.escape_ascii()));
+            }
+        }
+    }
+    all.sort();
+    all
+}
+
+/// The entries of the project's catalog, and of the one in `sub/`, that make the problem of a catalog `rule`.
+fn catalogs(rule: &str) -> Option<(&'static str, Option<&'static str>)> {
+    const WITH_NEXT: &str = "<uri name=\"http://e/o\" uri=\"main.ofn\"/>\n<nextCatalog catalog=\"sub/catalog-v001.xml\"/>\n";
+    Some(match rule {
+        "catalog.target-missing" => ("<uri name=\"http://e/gone\" uri=\"gone.ofn\"/>\n", None),
+        // One folder: undo of a nested one leaves its parent behind.
+        "catalog.rewrite-target-missing" => (
+            "<rewriteURI uriStartString=\"http://e/\" rewritePrefix=\"imports/\"/>\n",
+            None,
+        ),
+        "catalog.shadowed" => (
+            WITH_NEXT,
+            Some("<uri name=\"http://e/o\" uri=\"../main.ofn\"/>\n"),
+        ),
+        "project.catalog-conflict" => (
+            WITH_NEXT,
+            Some("<uri name=\"http://e/o\" uri=\"../other.ofn\"/>\n"),
+        ),
+        "project.catalog-duplicate" => (
+            "<uri name=\"http://e/o\" uri=\"main.ofn\"/>\n<uri name=\"http://e/o\" uri=\"other.ofn\"/>\n",
+            None,
+        ),
+        "project.catalog-repeated" => (
+            "<uri name=\"http://e/o\" uri=\"main.ofn\"/>\n<uri name=\"http://e/o\" uri=\"main.ofn\"/>\n",
+            None,
+        ),
+        "project.catalog-iri-mismatch" => {
+            ("<uri name=\"http://e/wrong\" uri=\"main.ofn\"/>\n", None)
+        }
+        _ => return None,
+    })
 }
 
 /// Per local rule a document that has its problem: the rule and the text.
@@ -186,14 +253,84 @@ const CASES: &[(&str, &str)] = &[
         "project.missing-ontology-iri",
         "Ontology(Declaration(Class(:A)))",
     ),
+    (
+        "project.duplicate-ontology-iri",
+        "Ontology(<http://e/o> Declaration(Class(:A)))",
+    ),
+    (
+        "import.unresolved",
+        "Ontology(<http://e/o> Import(<http://e/nowhere>))",
+    ),
+    ("catalog.target-missing", "Ontology(<http://e/o>)"),
+    ("catalog.rewrite-target-missing", "Ontology(<http://e/o>)"),
+    ("catalog.shadowed", "Ontology(<http://e/o>)"),
+    ("project.catalog-duplicate", "Ontology(<http://e/o>)"),
+    ("project.catalog-repeated", "Ontology(<http://e/o>)"),
+    ("project.catalog-conflict", "Ontology(<http://e/o>)"),
+    ("project.catalog-iri-mismatch", "Ontology(<http://e/o>)"),
 ];
 
-/// Every fix of the problem in each of `cases` applies, changes the model, and undo restores it.
+const NO_CHANGE: &str = "offers no change, at most a jump to the place";
+
+/// The rules without a case above, and why.
+const WITHOUT_CASE: &[(&str, &str)] = &[
+    ("syntax.parse-error", NO_CHANGE),
+    ("syntax.duplicate-statement", NO_CHANGE),
+    (
+        "catalog.no-local-copy",
+        "needs a filled web cache; `diagnostics.rs` applies and undoes it, without a look at the files",
+    ),
+    (
+        "project.unreadable",
+        "needs a file the system cannot read; its fix excludes a file like that of `project.duplicate-ontology-iri`",
+    ),
+    ("project.profile-exceeded", NO_CHANGE),
+    ("project.target-unusable", NO_CHANGE),
+    ("project.language-check-failed", NO_CHANGE),
+    ("settings.invalid", NO_CHANGE),
+    ("settings.unknown", NO_CHANGE),
+    ("owl.profile-violation", NO_CHANGE),
+    (
+        "command.invalid",
+        "a refused change; `read_back.rs` applies and undoes what RDF reads instead",
+    ),
+    ("command.read-only", NO_CHANGE),
+    ("command.conflict", NO_CHANGE),
+    ("modeling.merged-concepts", NO_CHANGE),
+    ("modeling.missing-disjointness", NO_CHANGE),
+    ("modeling.miscellaneous-class", NO_CHANGE),
+    ("modeling.naming-convention", NO_CHANGE),
+    ("modeling.not-on-web", NO_CHANGE),
+];
+
+#[test]
+fn every_rule_has_a_case_or_a_reason() {
+    let known: Vec<&str> = analysis::RULES.iter().map(|rule| rule.id).collect();
+    for rule in &known {
+        let case = CASES.iter().any(|(id, _)| id == rule);
+        let reason = WITHOUT_CASE.iter().any(|(id, _)| id == rule);
+        assert!(
+            case != reason,
+            "{rule}: a case ({case}) or a reason for none ({reason})"
+        );
+    }
+    for (rule, _) in CASES.iter().chain(WITHOUT_CASE) {
+        assert!(known.contains(rule), "{rule} is no rule");
+    }
+}
+
+/// Every fix of the problem in each of `cases` applies, changes something, and undo restores it.
 fn quick_fixes_roundtrip(cases: &[(&str, &str)]) {
     for (rule, text) in cases {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e:?}"));
-        // Undo of a fix that writes a file deletes it into a trash: a folder of the test, not the system's.
-        let trash = tempfile::tempdir().unwrap_or_else(|e| panic!("trash: {e:?}"));
+        // What does not belong to the project: the cache, the target of a mapping, and the trash into which undo of
+        // a fix that writes a file deletes it.
+        let beside = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e:?}"));
+        let outside = Utf8PathBuf::from_path_buf(beside.path().to_owned())
+            .unwrap_or_else(|e| panic!("UTF-8: {e:?}"));
+        let library = outside.join("library.ofn");
+        std::fs::write(&library, "Ontology(<http://e/nowhere>)")
+            .unwrap_or_else(|e| panic!("library: {e:?}"));
         let root = Utf8PathBuf::from_path_buf(dir.path().to_owned())
             .unwrap_or_else(|e| panic!("UTF-8: {e:?}"));
         if *rule == "modeling.single-property-chain" {
@@ -212,6 +349,27 @@ fn quick_fixes_roundtrip(cases: &[(&str, &str)]) {
             )
             .unwrap_or_else(|e| panic!("other version: {e:?}"));
         }
+        if *rule == "project.duplicate-ontology-iri" {
+            std::fs::write(
+                root.join("other.ofn"),
+                "Ontology(<http://e/o> Declaration(Class(<http://e/Other>)))",
+            )
+            .unwrap_or_else(|e| panic!("other ontology: {e:?}"));
+        }
+        if let Some((main, sub)) = catalogs(rule) {
+            std::fs::write(root.join("other.ofn"), "Ontology(<http://e/other>)")
+                .unwrap_or_else(|e| panic!("other ontology: {e:?}"));
+            for (folder, entries) in [("", Some(main)), ("sub", sub)] {
+                let Some(entries) = entries else { continue };
+                let folder = root.join(folder);
+                std::fs::create_dir_all(&folder).unwrap_or_else(|e| panic!("{folder}: {e:?}"));
+                std::fs::write(
+                    folder.join("catalog-v001.xml"),
+                    format!("<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\n{entries}</catalog>"),
+                )
+                .unwrap_or_else(|e| panic!("catalog: {e:?}"));
+            }
+        }
         if text.contains("Import(<http://lib/o>)") {
             std::fs::write(root.join("lib.ofn"), format!("{PREFIXES}Ontology(<http://lib/o> Import(<http://e/o>) Declaration(Class(<http://lib/o#Defined>)) AnnotationAssertion(rdfs:comment :A \"shared\"@en))")).unwrap_or_else(|e| panic!("library: {e:?}"));
         }
@@ -226,8 +384,7 @@ fn quick_fixes_roundtrip(cases: &[(&str, &str)]) {
         }
         let core = Core::with(api::CoreOptions {
             trash: Some(std::sync::Arc::new(api::trash::FolderTrash::new(
-                Utf8PathBuf::from_path_buf(trash.path().to_owned())
-                    .unwrap_or_else(|e| panic!("UTF-8: {e:?}")),
+                outside.join("trash"),
             ))),
             ..api::CoreOptions::default()
         })
@@ -236,19 +393,21 @@ fn quick_fixes_roundtrip(cases: &[(&str, &str)]) {
             &root,
             &OpenOptions {
                 offline: true,
-                cache: Some(root.join("cache")),
+                cache: Some(outside.join("cache")),
                 ..OpenOptions::default()
             },
         )
         .unwrap_or_else(|e| panic!("open: {e:?}"));
         core.wait_for_sources()
             .unwrap_or_else(|e| panic!("sources: {e:?}"));
-        let diagnostics = core.check().unwrap_or_else(|e| panic!("check: {e:?}"));
-        let diagnostic = diagnostics
-            .diagnostics
-            .iter()
-            .find(|d| d.rule == *rule)
-            .unwrap_or_else(|| panic!("{rule}: {:#?}", diagnostics.diagnostics));
+        let problem = || {
+            let found = core.check().unwrap_or_else(|e| panic!("check: {e:?}"));
+            let problem = found.diagnostics.iter().find(|d| d.rule == *rule);
+            problem
+                .cloned()
+                .unwrap_or_else(|| panic!("{rule}: {:#?}", found.diagnostics))
+        };
+        let diagnostic = problem();
         if *rule == "modeling.is-relationship" && text.contains("ObjectSomeValuesFrom") {
             assert!(
                 diagnostic.fixes[0]
@@ -257,7 +416,7 @@ fn quick_fixes_roundtrip(cases: &[(&str, &str)]) {
                     .contains("SubClassOf")
             );
         }
-        let before = model(&core);
+        let before = state(&core, &root);
         let mut count = 0;
         for (index, fix) in diagnostic.fixes.iter().enumerate() {
             let input = match &fix.kind {
@@ -266,6 +425,10 @@ fn quick_fixes_roundtrip(cases: &[(&str, &str)]) {
                 QuickFixKind::Input { input, initial, .. } => {
                     Some(if *rule == "project.duplicate-version-iri" {
                         "http://e/other/2.0"
+                    } else if *rule == "project.duplicate-ontology-iri" {
+                        "http://e/renamed"
+                    } else if *input == InputKind::FilePath {
+                        library.as_str()
                     } else if !initial.is_empty() {
                         initial.as_str()
                     } else if *input == InputKind::Text {
@@ -275,23 +438,30 @@ fn quick_fixes_roundtrip(cases: &[(&str, &str)]) {
                     })
                 }
             };
+            // Undo of a fix may load a document again, which then has another id: the problem is looked up anew.
+            let now = problem();
+            let key = now
+                .fixes
+                .get(index)
+                .filter(|f| f.title == fix.title)
+                .map(|f| &f.key)
+                .unwrap_or_else(|| panic!("{rule} fix {index} is not offered again: {now:#?}"));
             let preview = core
-                .preview_quick_fix(&diagnostic.id, &diagnostic.fixes[index].key, input)
+                .preview_quick_fix(&now.id, key, input)
                 .unwrap_or_else(|e| panic!("{rule} fix {index} preview: {e}"));
-            core.apply_quick_fix(
-                &diagnostic.id,
-                &diagnostic.fixes[index].key,
-                input,
-                &preview.key,
-            )
-            .unwrap_or_else(|e| panic!("{rule} fix {index} apply: {e}"));
-            assert_ne!(model(&core), before, "{rule} fix {index} had no effect");
+            core.apply_quick_fix(&now.id, key, input, &preview.key)
+                .unwrap_or_else(|e| panic!("{rule} fix {index} apply: {e}"));
+            assert_ne!(
+                state(&core, &root),
+                before,
+                "{rule} fix {index} had no effect"
+            );
             core.undo()
                 .unwrap_or_else(|e| panic!("{rule} fix {index} undo: {e}"));
             assert_eq!(
-                model(&core),
+                state(&core, &root),
                 before,
-                "{rule} fix {index} undo changed the model"
+                "{rule} fix {index} undo left something changed"
             );
             count += 1;
         }

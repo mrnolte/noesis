@@ -3,8 +3,10 @@
 //
 // Every level, the top one too, loads page by page. An answer counts only while the content it was asked for is
 // current: a full refresh makes every older answer stale, a refresh of one level the older answers for that level.
+//
+// Whatever loads, an open row that shows has its children: with its row, its first page loads if it has no level.
 
-import { Requests, type Ticket } from "../async/requests";
+import { KeyedRequests, Requests, type Ticket } from "../async/requests";
 import { Selection, type Press } from "../select/selection.svelte";
 
 /** Where the nodes come from. */
@@ -49,9 +51,16 @@ interface Loaded<N> {
 }
 
 interface Level<N> extends Loaded<N> {
-  /** The refreshes of this level; `ticket` is the newest, which the answers for it must still hold. */
-  refreshes: Requests;
-  ticket: Ticket;
+  /** Stays through the pages that come into the level. A refresh makes a new one: it asks itself for the pages still
+   *  coming, so their answers do not come into the new level any more. */
+  version: symbol;
+}
+
+/** What the source answered for a page; no nodes if it could not. */
+interface Answer<N> {
+  page: number;
+  nodes: N[] | null;
+  total: number;
 }
 
 /** What a filter shows. */
@@ -73,10 +82,9 @@ export interface TreeSnapshot {
   places?: Record<string, number>;
 }
 
-/** A level of its own, with no refresh asked yet. */
+/** A new level with what is loaded of it. */
 function level<N>(loaded: Loaded<N> = { total: 0, nodes: [], pages: new Map() }): Level<N> {
-  const refreshes = new Requests();
-  return { ...loaded, refreshes, ticket: refreshes.next() };
+  return { ...loaded, version: Symbol() };
 }
 
 export class TreeModel<N> {
@@ -97,8 +105,10 @@ export class TreeModel<N> {
   private contents = new Requests();
   private content: Ticket = this.contents.next();
   private filters = new Requests();
+  /** The refreshes of each level, in the order asked: the newest wins, whichever answers first. */
+  private refreshes = new KeyedRequests<string | null>();
   /** The pages coming now, by level and page: a second ask waits for the same answer. */
-  private coming = new Map<string, { content: Ticket; ticket: Ticket; loaded: Promise<boolean> }>();
+  private coming = new Map<string, { content: Ticket; version: symbol; loaded: Promise<boolean> }>();
 
   constructor(source: TreeSource<N>) {
     this.source = source;
@@ -289,58 +299,62 @@ export class TreeModel<N> {
 
   /** The model changed: every loaded page again, swapped in at once so nothing flickers; open rows stay open. */
   async refresh() {
-    const content = (this.content = this.contents.next());
-    const fresh = new Map<string | null, Loaded<N>>();
-    // Top down, so the node of a level is known before its children load.
-    // Open rows without a level (their node was gone meanwhile) get their first page, as do rows opened during this.
-    const done = new Set<string | null>();
-    for (;;) {
-      const next = [...this.levels.keys(), ...this.open].filter((key) => !done.has(key)).sort((a, b) => depth(a) - depth(b));
-      if (next.length === 0) break;
-      const key = next[0];
-      done.add(key);
-      const node = key === null ? null : this.find(key, fresh);
-      if (key !== null && node === null) continue;
-      const old = this.levels.get(key);
-      if (old === undefined && node !== null && !this.source.expandable(node)) continue;
-      const pages = old === undefined ? [0] : [...old.pages.keys()];
-      await Promise.all(pages.map((page) => this.fetchOrFail(fresh, key, node, page)));
-      if (!content.current) return;
-    }
-    if (!fresh.has(null)) await this.fetchOrFail(fresh, null, null, 0);
-    if (!content.current) return;
-    this.levels = new Map([...fresh].map(([key, loaded]) => [key, level(loaded)]));
+    this.content = this.contents.next();
+    // The refreshes still under way belong to the content before.
+    this.refreshes.clear();
+    if (!(await this.reload(() => true))) return;
     this.ready = true;
-    this.settle();
     if (this.filtered) await this.filter(this.filtered.text);
   }
 
   /** Loads again only the levels of the nodes that `match` (changed folders); the others stay. A newer refresh of a
    *  level wins over an older one, whichever answers first. */
   async refreshLevels(match: (node: N) => boolean) {
+    await this.reload((node) => node !== null && match(node));
+  }
+
+  /** Loads the levels anew whose node `again` names, and swaps them in at once. The tree is walked from the top down
+   *  as it will be: the levels of nodes that are gone go too, and an open row without a level (its node was gone
+   *  meanwhile) gets its first page. Returns whether the levels are swapped: not if a newer content came, or if
+   *  there was nothing to load. */
+  private async reload(again: (node: N | null) => boolean): Promise<boolean> {
     const content = this.content;
-    const asked: { key: string; ticket: Ticket; level: Level<N> }[] = [];
-    for (const [key, old] of this.levels) {
-      if (key === null) continue;
-      const node = this.nodeOf(key);
-      if (!node || !match(node)) continue;
-      const ticket = old.refreshes.next();
-      const into = new Map<string | null, Loaded<N>>();
-      await Promise.all([...old.pages.keys()].map((page) => this.fetchOrFail(into, key, node, page)));
-      const loaded = into.get(key);
-      if (loaded) asked.push({ key, ticket, level: { ...loaded, refreshes: old.refreshes, ticket } });
+    const fresh = new Map<string | null, { ticket: Ticket; asked: Set<number>; level: Level<N> }>();
+    // Rows open and pages come while others load, so the walk is repeated until it waits for nothing; that one sees
+    // the tree as it is now. Each page is asked for once.
+    for (let waited = true; waited; ) {
+      waited = false;
+      const levels = new Map<string | null, Level<N>>();
+      const walk: { key: string | null; node: N | null }[] = [{ key: null, node: null }];
+      for (const { key, node } of walk) {
+        const old = this.levels.get(key);
+        let loaded = fresh.get(key);
+        const wanted = loaded ? loaded.ticket.current : old ? again(node) : node === null || this.source.expandable(node);
+        // The mark of a page whose answer came too late is gone: a level without any starts with its first page.
+        const pages = wanted ? (old?.pages.size ? [...old.pages.keys()] : [0]).filter((page) => !loaded?.asked.has(page)) : [];
+        if (pages.length > 0) {
+          const ticket = loaded?.ticket ?? this.refreshes.next(key);
+          const answers = await Promise.all(pages.map((page) => this.ask(node, page)));
+          if (!content.current) return false;
+          waited = true;
+          loaded = { ticket, asked: new Set([...(loaded?.asked ?? []), ...pages]), level: level(this.merged(loaded?.level, answers)) };
+          fresh.set(key, loaded);
+        }
+        // A newer refresh of the level brings it, or has brought it.
+        const now = loaded?.ticket.current ? loaded.level : this.levels.get(key);
+        if (!now) continue;
+        levels.set(key, now);
+        for (const child of now.nodes) {
+          if (child === undefined) continue;
+          const below = this.key(key, child);
+          if (this.levels.has(below) || this.open.has(below)) walk.push({ key: below, node: child });
+        }
+      }
+      if (!waited && fresh.size > 0) this.levels = levels;
     }
-    if (!content.current) return;
-    const next = new Map(this.levels);
-    let changed = false;
-    for (const { key, ticket, level } of asked) {
-      if (!ticket.current) continue;
-      next.set(key, level);
-      changed = true;
-    }
-    if (!changed) return;
-    this.levels = next;
+    if (fresh.size === 0) return false;
     this.settle();
+    return true;
   }
 
   /** Shows the matches of `text`, or the tree again for an empty text. */
@@ -362,7 +376,7 @@ export class TreeModel<N> {
     if (this.filtered && key.startsWith(SEP)) {
       return this.filtered.nodes.find((n) => `${SEP}${this.source.id(n)}` === key) ?? null;
     }
-    return this.find(key, this.levels);
+    return this.find(key);
   }
 
   /** The selection and the focus keep to the rows that show: a row folded or filtered away leaves them; the focus goes
@@ -412,12 +426,12 @@ export class TreeModel<N> {
     return at < 0 ? null : at;
   }
 
-  /** The node at the path `key` in `levels`. */
-  private find(key: string, levels: Map<string | null, Loaded<N>>): N | null {
+  /** The node at the path `key`. */
+  private find(key: string): N | null {
     let parent: string | null = null;
     let found: N | null = null;
     for (const id of key.split(SEP)) {
-      const nodes: (N | undefined)[] = levels.get(parent)?.nodes ?? [];
+      const nodes: (N | undefined)[] = this.levels.get(parent)?.nodes ?? [];
       found = nodes.find((n) => n !== undefined && this.source.id(n) === id) ?? null;
       if (!found) return null;
       parent = parent === null ? id : `${parent}${SEP}${id}`;
@@ -430,61 +444,45 @@ export class TreeModel<N> {
    *  the same content is waited for, not asked for twice. */
   private page(key: string | null, node: N | null, page: number): Promise<boolean> {
     const id = `${key ?? ""}${SEP}${page}`;
-    const ticket = this.levels.get(key)?.ticket;
     const coming = this.coming.get(id);
-    if (coming && coming.content.current && coming.ticket.current && coming.ticket === ticket) return coming.loaded;
+    if (coming && coming.content.current && coming.version === this.levels.get(key)?.version) return coming.loaded;
     const loaded = this.loadPage(key, node, page).finally(() => {
       if (this.coming.get(id)?.loaded === loaded) this.coming.delete(id);
     });
     const level = this.levels.get(key);
-    if (level) this.coming.set(id, { content: this.content, ticket: level.ticket, loaded });
+    if (level) this.coming.set(id, { content: this.content, version: level.version, loaded });
     return loaded;
   }
 
   private async loadPage(key: string | null, node: N | null, page: number): Promise<boolean> {
     const content = this.content;
     const before = this.levels.get(key) ?? level<N>();
-    const pages = new Map(before.pages);
-    pages.set(page, "pending");
-    const marked = new Map(this.levels);
-    marked.set(key, { ...before, pages });
-    this.levels = marked;
-    const ticket = before.ticket;
-    const answered = new Map<string | null, Loaded<N>>();
-    let failed = false;
-    try {
-      await this.fetch(answered, key, node, page);
-    } catch {
-      failed = true;
-    }
+    const { version } = before;
+    this.put(key, { ...before, pages: new Map([...before.pages, [page, "pending"]]) });
+    const answer = await this.ask(node, page);
     const current = this.levels.get(key);
-    // A newer content or a newer refresh of this level came meanwhile: this answer is stale. Its mark goes, so the
-    // page is asked for again where it is still wanted.
-    if (!content.current || !ticket.current || current === undefined) {
-      if (current?.pages.get(page) === "pending" && current.ticket === ticket) this.mark(key, page, null);
+    // A newer content or a refresh of this level came meanwhile: this answer is stale. Its mark goes, so the page is
+    // asked for again where it is still wanted.
+    if (!content.current || current?.version !== version) {
+      if (current?.version === version && current.pages.get(page) === "pending") this.mark(key, page, null);
       return false;
     }
-    if (failed) {
+    if (answer.nodes === null) {
       this.mark(key, page, "failed");
       return false;
     }
-    const answer = answered.get(key);
-    if (!answer) return false;
-    const latest = new Map(this.levels);
-    if (current.total === answer.total) {
-      // Other pages of the level may have come meanwhile: they stay.
-      const nodes = [...current.nodes];
-      nodes.length = answer.total;
-      answer.nodes.forEach((child, i) => {
-        if (child !== undefined) nodes[i] = child;
-      });
-      latest.set(key, { ...current, nodes, pages: new Map([...current.pages, [page, "loaded"]]) });
-    } else {
-      latest.set(key, { ...current, total: answer.total, nodes: answer.nodes, pages: new Map([[page, "loaded"]]) });
-    }
-    this.levels = latest;
+    // Other pages of the level may have come meanwhile: they stay.
+    this.put(key, { ...this.merged(current, [answer]), version });
     if (key === null) this.ready = true;
+    const open = answer.nodes
+      .map((child) => ({ child, below: this.key(key, child) }))
+      .filter(({ child, below }) => this.open.has(below) && !this.levels.get(below)?.pages.size && this.source.expandable(child));
+    await Promise.all(open.map(({ child, below }) => this.page(below, child, 0)));
     return true;
+  }
+
+  private put(key: string | null, level: Level<N>) {
+    this.levels = new Map(this.levels).set(key, level);
   }
 
   /** Sets the state of page `page` of the level `key`; `null` forgets it. */
@@ -494,32 +492,43 @@ export class TreeModel<N> {
     const pages = new Map(current.pages);
     if (state === null) pages.delete(page);
     else pages.set(page, state);
-    const next = new Map(this.levels);
-    next.set(key, { ...current, pages });
-    this.levels = next;
+    this.put(key, { ...current, pages });
   }
 
-  /** Asks the core for page `page` of the children of `node` and puts it into `levels` under `key`. */
-  private async fetch(levels: Map<string | null, Loaded<N>>, key: string | null, node: N | null, page: number) {
-    const answer = await this.source.children(node, page * PAGE, PAGE);
-    const current = levels.get(key);
-    const same = current !== undefined && current.total === answer.total;
-    const nodes: (N | undefined)[] = same ? [...current.nodes] : [];
-    nodes.length = answer.total;
-    answer.nodes.forEach((child, i) => (nodes[page * PAGE + i] = child));
-    const pages = new Map(same ? current.pages : []);
-    pages.set(page, "loaded");
-    levels.set(key, { total: answer.total, nodes, pages });
-  }
-
-  /** `fetch`, or page `page` of `key` marked as not loaded when the core could not answer. */
-  private async fetchOrFail(levels: Map<string | null, Loaded<N>>, key: string | null, node: N | null, page: number) {
+  /** Asks the core for page `page` of the children of `node`. */
+  private async ask(node: N | null, page: number): Promise<Answer<N>> {
     try {
-      await this.fetch(levels, key, node, page);
+      return { page, ...(await this.source.children(node, page * PAGE, PAGE)) };
     } catch {
-      const was = levels.get(key) ?? { total: 0, nodes: [], pages: new Map<number, PageState>() };
-      levels.set(key, { ...was, pages: new Map([...was.pages, [page, "failed"]]) });
+      return { page, nodes: null, total: 0 };
     }
+  }
+
+  /** The pages `was` with `answers` in their places. The answers may be of different states of the model until the
+   *  next refresh: pages of another total go, and a node that moved from one page to another is only where the later
+   *  answer has it; the other place waits for that refresh. */
+  private merged(was: Loaded<N> | undefined, answers: Answer<N>[]): Loaded<N> {
+    const total = answers.findLast((answer) => answer.nodes !== null)?.total ?? was?.total ?? 0;
+    const same = was?.total === total;
+    const nodes = same ? [...was.nodes] : [];
+    nodes.length = total;
+    const pages = new Map(same ? was.pages : []);
+    const places = new Map<string, number>();
+    nodes.forEach((node, at) => node !== undefined && places.set(this.source.id(node), at));
+    for (const answer of answers) {
+      if (answer.nodes !== null && answer.total !== total) continue;
+      pages.set(answer.page, answer.nodes === null ? "failed" : "loaded");
+      answer.nodes?.forEach((child, i) => {
+        const id = this.source.id(child);
+        const at = answer.page * PAGE + i;
+        const other = places.get(id);
+        const there = other === undefined ? undefined : nodes[other];
+        if (other !== undefined && there !== undefined && this.source.id(there) === id) nodes[other] = undefined;
+        nodes[at] = child;
+        places.set(id, at);
+      });
+    }
+    return { total, nodes, pages };
   }
 
   private flatten(): TreeRow<N>[] {
@@ -561,9 +570,4 @@ export class TreeModel<N> {
     walk(null, 0);
     return rows;
   }
-}
-
-/** How deep the level of `key` lies: the top level first. */
-function depth(key: string | null): number {
-  return key === null ? 0 : key.split(SEP).length;
 }
