@@ -600,6 +600,10 @@ fn close_during_open_returns_at_once_and_drops_the_project() {
         task(core, &format!("Fetch {url}"), |t| {
             t.state == TaskStateDto::Running
         });
+        // Before it asks the server, a cancelled fetch ends at once.
+        while server.requests().is_empty() {
+            thread::sleep(Duration::from_millis(5));
+        }
         let start = Instant::now();
         core.close_project(&CloseOptions::default())
             .unwrap_or_else(|e| panic!("{e}"));

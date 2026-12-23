@@ -525,63 +525,146 @@ pub fn with_normal_anonymous_names(comp: &Comp) -> Comp {
 
 /// `comps` with their anonymous individuals under names that depend only on what the components say about them
 /// (`_:c0`, `_:c1`, …): two sets read from the same text by different readers, which name blank nodes differently,
-/// compare equal. Each individual is told apart by the components that mention it, refined by the names of the
-/// individuals beside it; individuals still alike after that are alike in the whole set, so either order gives the
-/// same components.
+/// compare equal. Individuals [`anonymous_colors`] does not tell apart are taken for alike in the whole set, so either
+/// order gives the same components.
 pub fn with_canonical_anonymous_names<'a>(comps: impl IntoIterator<Item = &'a Comp>) -> Vec<Comp> {
-    struct Rename<'m>(&'m HashMap<ArcStr, ArcStr>);
-    impl horned_owl::visitor::mutable::VisitMut<ArcStr> for Rename<'_> {
-        fn visit_anonymous_individual(
-            &mut self,
-            anon: &mut horned_owl::model::AnonymousIndividual<ArcStr>,
-        ) {
-            if let Some(name) = self.0.get(&anon.0) {
-                anon.0 = name.clone();
-            }
-        }
-    }
-    let rename = |comp: &Comp, names: &HashMap<ArcStr, ArcStr>| {
-        let mut out = comp.clone();
-        horned_owl::visitor::mutable::WalkMut::new(Rename(names)).annotated_component(&mut out);
-        out
-    };
     let comps: Vec<&Comp> = comps.into_iter().collect();
-    let mut mentions: HashMap<ArcStr, Vec<usize>> = HashMap::new();
-    for (i, comp) in comps.iter().enumerate() {
-        for name in anonymous_names(comp) {
-            mentions.entry(name).or_default().push(i);
-        }
-    }
-    let mut color: HashMap<ArcStr, u64> = mentions.keys().map(|n| (n.clone(), 0)).collect();
-    for _ in 0..4 {
-        let mut next: HashMap<ArcStr, u64> = HashMap::new();
-        for (name, at) in &mentions {
-            let marks: HashMap<ArcStr, ArcStr> = color
-                .iter()
-                .map(|(other, c)| {
-                    let mark = if other == name { "@" } else { "#" };
-                    (other.clone(), ArcStr::from(format!("{mark}{c}")))
-                })
-                .collect();
-            let mut parts: Vec<String> = at
-                .iter()
-                .map(|&i| format!("{:?}", rename(comps[i], &marks)))
-                .collect();
-            parts.sort();
-            let mut h = DefaultHasher::new();
-            parts.hash(&mut h);
-            next.insert(name.clone(), h.finish());
-        }
-        color = next;
-    }
-    let mut names: Vec<(u64, ArcStr)> = color.into_iter().map(|(n, c)| (c, n)).collect();
+    let mut names: Vec<(u64, ArcStr)> = anonymous_colors(&comps)
+        .into_iter()
+        .map(|(name, color)| (color, name))
+        .collect();
     names.sort();
     let canonical: HashMap<ArcStr, ArcStr> = names
         .into_iter()
         .enumerate()
         .map(|(i, (_, name))| (name, ArcStr::from(format!("_:c{i}"))))
         .collect();
-    comps.iter().map(|c| rename(c, &canonical)).collect()
+    comps
+        .iter()
+        .map(|c| with_anonymous_names(c, &|name| canonical.get(name).cloned()))
+        .collect()
+}
+
+/// The components of `comps` that `read` does not hold, in order. The names of anonymous individuals count for
+/// nothing, only which components are about the same one ([`anonymous_colors`]); a component that differs from
+/// another only in the individual must be there as often.
+pub fn missing_from<'a>(comps: &[&'a Comp], read: &[&Comp]) -> Vec<&'a Comp> {
+    let known: HashSet<&Comp> = read.iter().copied().collect();
+    let lost: Vec<&Comp> = comps
+        .iter()
+        .copied()
+        .filter(|c| !known.contains(c))
+        .collect();
+    let anonymous = |c: &&Comp| !anonymous_names(c).is_empty();
+    if !lost.iter().any(anonymous) {
+        return lost;
+    }
+    let ours: Vec<&Comp> = comps.iter().copied().filter(anonymous).collect();
+    let theirs: Vec<&Comp> = read.iter().copied().filter(anonymous).collect();
+    let blank = |_: &ArcStr| Some(ArcStr::from("_:"));
+    // A component that is lost changes what is said about its individuals: compared without them first, so that it
+    // alone counts as lost, not every component about them.
+    let mut missing = not_counted(&ours, &blank, &theirs, &blank);
+    if missing.is_empty() {
+        let (our, their) = (anonymous_colors(&ours), anonymous_colors(&theirs));
+        let color = |colors: &HashMap<ArcStr, u64>, name: &ArcStr| {
+            colors.get(name).map(|c| ArcStr::from(format!("_:{c}")))
+        };
+        missing = not_counted(&ours, &|n| color(&our, n), &theirs, &|n| color(&their, n));
+    }
+    let missing: HashSet<&Comp> = missing.into_iter().collect();
+    comps
+        .iter()
+        .copied()
+        .filter(|c| missing.contains(c) || (!known.contains(c) && !anonymous(c)))
+        .collect()
+}
+
+/// Gives the name an anonymous individual gets for its name; `None`: it keeps it.
+type Names<'a> = &'a dyn Fn(&ArcStr) -> Option<ArcStr>;
+
+/// The components of `comps`, with the names `ours` gives, that `read`, with those of `theirs`, holds less often.
+fn not_counted<'a>(
+    comps: &[&'a Comp],
+    ours: Names<'_>,
+    read: &[&Comp],
+    theirs: Names<'_>,
+) -> Vec<&'a Comp> {
+    let mut left: HashMap<Comp, usize> = HashMap::new();
+    for comp in read {
+        *left.entry(with_anonymous_names(comp, theirs)).or_default() += 1;
+    }
+    comps
+        .iter()
+        .copied()
+        .filter(
+            |comp| match left.get_mut(&with_anonymous_names(comp, ours)) {
+                Some(count) if *count > 0 => {
+                    *count -= 1;
+                    false
+                }
+                _ => true,
+            },
+        )
+        .collect()
+}
+
+/// `comp` with the names `names` gives for its anonymous individuals.
+fn with_anonymous_names(comp: &Comp, names: Names<'_>) -> Comp {
+    struct Rename<'n>(Names<'n>);
+    impl horned_owl::visitor::mutable::VisitMut<ArcStr> for Rename<'_> {
+        fn visit_anonymous_individual(
+            &mut self,
+            anon: &mut horned_owl::model::AnonymousIndividual<ArcStr>,
+        ) {
+            if let Some(name) = (self.0)(&anon.0) {
+                anon.0 = name;
+            }
+        }
+    }
+    let mut out = comp.clone();
+    horned_owl::visitor::mutable::WalkMut::new(Rename(names)).annotated_component(&mut out);
+    out
+}
+
+/// How far from an individual its neighbours count in [`anonymous_colors`].
+const COLOR_ROUNDS: usize = 4;
+
+/// A number for each anonymous individual of `comps` that depends only on what they say about it, not on its name:
+/// on the components that mention it, refined [`COLOR_ROUNDS`] times by the numbers of the individuals beside it.
+/// Takes time in proportion to the mentions.
+fn anonymous_colors(comps: &[&Comp]) -> HashMap<ArcStr, u64> {
+    let mentions: Vec<(&Comp, Vec<ArcStr>)> = comps
+        .iter()
+        .map(|comp| (*comp, anonymous_names(comp).into_iter().collect::<Vec<_>>()))
+        .filter(|(_, names)| !names.is_empty())
+        .collect();
+    let mut colors: HashMap<ArcStr, u64> = HashMap::new();
+    for _ in 0..COLOR_ROUNDS {
+        let mut said: HashMap<ArcStr, Vec<u64>> = HashMap::new();
+        for (comp, names) in &mentions {
+            for name in names {
+                let marked = with_anonymous_names(comp, &|other| {
+                    let mark = if other == name { "@" } else { "#" };
+                    let color = colors.get(other).copied().unwrap_or(0);
+                    Some(ArcStr::from(format!("{mark}{color}")))
+                });
+                let mut hasher = DefaultHasher::new();
+                marked.hash(&mut hasher);
+                said.entry(name.clone()).or_default().push(hasher.finish());
+            }
+        }
+        colors = said
+            .into_iter()
+            .map(|(name, mut said)| {
+                said.sort_unstable();
+                let mut hasher = DefaultHasher::new();
+                said.hash(&mut hasher);
+                (name, hasher.finish())
+            })
+            .collect();
+    }
+    colors
 }
 
 /// Whether `comp` has triples of its own to read back: not the ontology id, which heads the triples, and not a

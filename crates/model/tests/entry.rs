@@ -308,3 +308,16 @@ fn a_prefix_manchester_does_not_allow_is_not_used() {
         assert_eq!(read, Ok(expected.into()), "{name}");
     }
 }
+
+#[test]
+fn what_the_field_cannot_take_is_refused_not_dropped() {
+    let read = |text: &str| read(EntityKind::Class, "A", Slot::SubClassOf, text);
+    assert!(!read("hasPart some B").starts_with("error"));
+    let annotated = read("Annotations: rdfs:comment \"why\" hasPart some B");
+    assert!(
+        annotated.starts_with("error") && annotated.contains("nnotation"),
+        "{annotated}"
+    );
+    let framed = read("B\nClass: C");
+    assert!(framed.starts_with("error"), "{framed}");
+}

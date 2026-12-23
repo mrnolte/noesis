@@ -187,3 +187,69 @@ fn residual_triples_after_edits_equal_a_fresh_reading() {
     );
     assert_eq!(cached, show(source.residual_triples_afresh(document)));
 }
+
+/// The residual triples of `doc` with their places; `afresh` past the cache.
+fn located(writer: &Writer, doc: DocId, afresh: bool) -> Vec<String> {
+    let (snapshot, sources) = writer.snapshots().latest_with_sources();
+    let document = snapshot
+        .document(doc)
+        .unwrap_or_else(|| panic!("no document"));
+    let source = sources.get(doc).unwrap_or_else(|| panic!("no source"));
+    let triples = if afresh {
+        source.residual_triples_afresh(document)
+    } else {
+        source.residual_triples(document)
+    };
+    triples
+        .iter()
+        .map(|t| {
+            format!(
+                "{:?} {:?} {:?} {:?}",
+                t.triple, t.statement, t.predicate, t.object
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn residual_triples_follow_what_other_blocks_decide() {
+    // Whether a statement gives an axiom also depends on other blocks: on the declaration of its predicate, and for
+    // a blank node on who refers to it. The block itself keeps its text through every step.
+    const HEAD: &str = "@prefix : <http://e/> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n";
+    let cases = [
+        (
+            ":A a owl:Class .\n:A :p :B .\n",
+            ":p a owl:AnnotationProperty .\n",
+        ),
+        (
+            ":i a owl:NamedIndividual .\n:i :p :j .\n",
+            ":p a owl:ObjectProperty .\n",
+        ),
+        (
+            "_:x a owl:Class .\n_:x owl:unionOf ( :A :B ) .\n:A a owl:Class .\n",
+            ":A <http://www.w3.org/2000/01/rdf-schema#subClassOf> _:x .\n",
+        ),
+        (
+            "_:x :q :C .\n:q a owl:AnnotationProperty .\n",
+            ":D :q _:x .\n",
+        ),
+    ];
+    for (rest, other) in cases {
+        let (mut writer, doc) = open(&format!("{HEAD}{rest}# end\n{other}"));
+        for (old, new) in [
+            (format!("# end\n{other}"), "# end\n".to_owned()),
+            ("# end\n".to_owned(), format!("# end\n{other}")),
+            (format!("# end\n{other}"), "# end\n".to_owned()),
+        ] {
+            let cached = located(&writer, doc, false);
+            assert_eq!(cached, located(&writer, doc, true), "{rest}{other}");
+            edit(&mut writer, doc, &old, &new);
+            let cached = located(&writer, doc, false);
+            assert_eq!(
+                cached,
+                located(&writer, doc, true),
+                "{rest}{other}{old} -> {new}"
+            );
+        }
+    }
+}

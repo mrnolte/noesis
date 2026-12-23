@@ -71,9 +71,9 @@ fn project_settings(
     let mut doc = SettingsDocument::open(&path)?;
     let mut changed = move_targets(&mut doc, root, moves)?;
     if let Some(project) = doc.existing_table_mut(&["project"])?
-        && let Some(item) = project.get("exclude")
+        && let Some(item) = project.get_mut("exclude")
     {
-        let array = item.as_array().ok_or_else(|| SettingsError::Syntax {
+        let array = item.as_array_mut().ok_or_else(|| SettingsError::Syntax {
             path: path.clone(),
             message: "project.exclude must be an array".into(),
         })?;
@@ -88,24 +88,66 @@ fn project_settings(
             .filter(|text| moved_to(root, moves, text).is_none())
             .map(|text| FileKey::of_entry(root, text))
             .collect();
-        let mut new = toml_edit::Array::new();
-        for (value_item, text) in array.iter().zip(&old) {
+        let mut at = 0;
+        for text in &old {
             match text.as_deref().and_then(|text| moved_to(root, moves, text)) {
-                Some(to) if excluded.contains(to) => {}
+                Some(to) if excluded.contains(to) => {
+                    remove_entry(array, at);
+                    changed = true;
+                    continue;
+                }
                 Some(to) => {
                     excluded.push(to.clone());
-                    new.push(to.as_str());
+                    changed |= text.as_deref() != Some(to.as_str());
+                    array.replace(at, to.as_str());
                 }
-                None => new.push_formatted(value_item.clone()),
+                None => {}
             }
-        }
-        let now: Vec<Option<String>> = new.iter().map(|v| v.as_str().map(str::to_owned)).collect();
-        if now != old {
-            set(project, "exclude", value(new));
-            changed = true;
+            at += 1;
         }
     }
     Ok(changed.then(|| doc.planned()))
+}
+
+/// Removes the entry `at` of `array`; the comments before it go on before the next one, or the end.
+fn remove_entry(array: &mut toml_edit::Array, at: usize) {
+    let removed = array.remove(at);
+    let text = |raw: Option<&toml_edit::RawString>| {
+        raw.and_then(|raw| raw.as_str())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    // On one line, the entry that is first now starts where the old one did.
+    let before = text(removed.decor().prefix());
+    if at == 0
+        && let Some(next) = array.get_mut(at)
+        && text(next.decor().prefix()).trim().is_empty()
+    {
+        next.decor_mut().set_prefix(before);
+        return;
+    }
+    let own = before + &text(removed.decor().suffix());
+    if !own.contains('#') {
+        return;
+    }
+    // A comment behind the entry, on its line, keeps that line.
+    let joined = |after: String| {
+        let blank = [' ', '\t'];
+        match after.trim_start_matches(blank) {
+            comment if comment.starts_with('#') => format!("{own}{comment}"),
+            _ => format!("{}{after}", own.trim_end_matches(blank)),
+        }
+    };
+    match array.get_mut(at) {
+        Some(next) => {
+            let prefix = joined(text(next.decor().prefix()));
+            next.decor_mut().set_prefix(prefix);
+        }
+        None => {
+            let trailing = joined(text(Some(array.trailing())));
+            array.set_trailing(trailing);
+        }
+    }
 }
 
 fn suppressions(
@@ -344,6 +386,40 @@ mod tests {
             suppressions.matches("[[suppress]]").count(),
             1,
             "{suppressions}"
+        );
+    }
+
+    #[test]
+    fn an_entry_that_goes_leaves_a_list_on_one_line_as_written() {
+        let settings = "version = 1\n[project]\nexclude = [\"a.ttl\", \"b.ttl\"]\n";
+        let (_dir, root) = root(settings, "");
+        assert_eq!(
+            text(moved(&root, "a.ttl", "b.ttl").settings),
+            settings.replace("\"a.ttl\", ", "")
+        );
+        assert_eq!(
+            text(moved(&root, "b.ttl", "a.ttl").settings),
+            settings.replace(", \"b.ttl\"", "")
+        );
+    }
+
+    #[test]
+    fn a_move_keeps_the_layout_and_comments_of_the_exclusions() {
+        let settings = "version = 1\n[project]\nexclude = [\n    # generated\n    \"a.ttl\", # about a\n    \
+                        \"b.ttl\", # about b\n    'c.ttl', # about c\n    # end\n]\n";
+        let (_dir, root) = root(settings, "");
+        assert_eq!(
+            text(moved(&root, "b.ttl", "sub/b.ttl").settings),
+            settings.replace("\"b.ttl\"", "\"sub/b.ttl\"")
+        );
+        // An entry that goes, as the new place is excluded already, leaves the comments around it.
+        assert_eq!(
+            text(moved(&root, "b.ttl", "c.ttl").settings),
+            settings.replace("    \"b.ttl\", # about b\n", "    # about b\n")
+        );
+        assert_eq!(
+            text(moved(&root, "c.ttl", "a.ttl").settings),
+            settings.replace("    'c.ttl', # about c\n", "    # about c\n")
         );
     }
 }

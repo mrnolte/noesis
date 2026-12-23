@@ -117,3 +117,34 @@ fn open_cancelled_while_fetching_returns_cancelled() {
     });
     assert!(matches!(result, Err(OpenError::Cancelled)), "{result:?}");
 }
+
+#[test]
+fn open_cancelled_while_a_body_comes_in_returns_before_its_end() {
+    // The body takes a minute; a pause is far below the timeout.
+    let (pause, pieces) = (Duration::from_millis(50), 1200);
+    let body = ontology("http://e/slow", &[]) + &"# \n".repeat(pieces);
+    let piece = body.len() / pieces;
+    let server = Server::start(move |_| Reply {
+        pieces: Some((piece, pause)),
+        ..Reply::ok("text/turtle", &body)
+    });
+    let f = Folder::new();
+    f.write("a.ttl", &ontology("http://e/a", &[&server.url("/slow")]));
+    let cache = Folder::new();
+    let tasks = manager();
+    let group = tasks.group("Open f", TaskKind::Load, true);
+    let id = group.id();
+    let started = std::time::Instant::now();
+    let result = std::thread::scope(|scope| {
+        let (tasks, server) = (&tasks, &server);
+        scope.spawn(move || {
+            while server.requests().is_empty() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(tasks.cancel(id));
+        });
+        open(&f.path, &options(&cache.path, false), &group)
+    });
+    assert!(matches!(result, Err(OpenError::Cancelled)), "{result:?}");
+    assert!(started.elapsed() < Duration::from_secs(30));
+}

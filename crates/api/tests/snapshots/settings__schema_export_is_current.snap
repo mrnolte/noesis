@@ -544,7 +544,7 @@ expression: schema
       "type": "Int",
       "value": 10000
     },
-    "description": "How long one request to the web may take, redirects included, in milliseconds.",
+    "description": "How long a server of the web may take to answer, redirects included, and how long it may pause while it sends the content, in milliseconds. The download itself may take longer.",
     "levels": [
       "user"
     ],

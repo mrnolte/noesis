@@ -390,7 +390,11 @@ impl Loader {
                         let web = web.clone();
                         let iri = iri.clone();
                         // The size is not known before; a fetch weighs as a small file.
-                        (format!("Fetch {iri}"), 1, move || web.get(&iri))
+                        (
+                            format!("Fetch {iri}"),
+                            1,
+                            move |cancelled: &dyn Fn() -> bool| web.get_unless(&iri, cancelled),
+                        )
                     })
                     .collect(),
             );
@@ -488,7 +492,7 @@ impl Loader {
                     Some(bytes) => u64::try_from(bytes.len()).unwrap_or(u64::MAX),
                     None => fs::metadata(&path).map_or(1, |m| m.len()),
                 };
-                (title, size.max(1), move || {
+                (title, size.max(1), move |_: &dyn Fn() -> bool| {
                     scan(&path, given.as_deref(), before)
                 })
             })
@@ -738,7 +742,9 @@ impl Loader {
                 let size = u64::try_from(parsed.tree().text().len())
                     .unwrap_or(u64::MAX)
                     .max(1);
-                jobs.push((title, size, move || read(*parsed, format, &imports)));
+                jobs.push((title, size, move |_: &dyn Fn() -> bool| {
+                    read(*parsed, format, &imports)
+                }));
             }
             for (&unit, state) in ready.iter().zip(run_all(group, jobs)) {
                 let state = state.unwrap_or_else(|message| State::Failed {
@@ -1140,7 +1146,7 @@ fn failed(bytes: &[u8], err: LoadError) -> State {
     }
 }
 
-/// A closure run as a loading task.
+/// A closure run as a loading task; it is told how to see whether the task was cancelled.
 struct Job<F> {
     title: String,
     work: F,
@@ -1148,7 +1154,7 @@ struct Job<F> {
 
 impl<F, T> Task for Job<F>
 where
-    F: FnOnce() -> T + Send + 'static,
+    F: FnOnce(&dyn Fn() -> bool) -> T + Send + 'static,
     T: Send + 'static,
 {
     type Output = Mutex<Option<T>>;
@@ -1164,7 +1170,7 @@ where
     fn run(self: Box<Self>, ctx: &TaskCtx<Self::Output>) -> Result<Self::Output, TaskError> {
         ctx.checkpoint()?;
         ctx.indeterminate();
-        Ok(Mutex::new(Some((self.work)())))
+        Ok(Mutex::new(Some((self.work)(&|| ctx.is_cancelled()))))
     }
 }
 
@@ -1174,7 +1180,7 @@ pub(crate) fn run_all<F, T>(
     jobs: Vec<(String, u64, F)>,
 ) -> Vec<Result<T, String>>
 where
-    F: FnOnce() -> T + Send + 'static,
+    F: FnOnce(&dyn Fn() -> bool) -> T + Send + 'static,
     T: Send + 'static,
 {
     let handles: Vec<_> = jobs

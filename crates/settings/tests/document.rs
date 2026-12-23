@@ -460,3 +460,113 @@ fn locked_settings_file_is_retried() {
     release.join().unwrap();
     assert!(project_text(&root).contains("New"));
 }
+
+/// Checks that `change` leaves `after` of the settings file `file` holding `before`, with either line end.
+fn assert_changed(
+    file: &str,
+    before: &str,
+    after: &str,
+    change: impl Fn(&Utf8Path) -> settings::Planned,
+) {
+    for crlf in [false, true] {
+        let text = |text: &str| match crlf {
+            true => text.replace('\n', "\r\n"),
+            false => text.to_owned(),
+        };
+        let (_dir, root) = folder();
+        fs::write(root.join(file), text(before)).unwrap();
+        let bytes = change(&root).after;
+        assert_eq!(String::from_utf8(bytes).unwrap(), text(after), "{before}");
+    }
+}
+
+#[test]
+fn removing_an_entry_keeps_the_comments_above_it() {
+    let rule = |root: &Utf8Path| settings::with_project_rule(root, "import.unused", None).unwrap();
+    // The file ends up empty but for its head.
+    assert_changed(
+        PROJECT_SETTINGS,
+        "# Rules of the team\n\n[diagnostics.rules]\n\"import.unused\" = false\n",
+        "# Rules of the team\nversion = 1\n",
+        rule,
+    );
+    // Also without a line end at the end of the file, and after a byte order mark.
+    assert_changed(
+        PROJECT_SETTINGS,
+        "[diagnostics.rules]\n\"import.unused\" = false\n# end",
+        "# end\nversion = 1\n",
+        rule,
+    );
+    assert_changed(
+        PROJECT_SETTINGS,
+        "\u{FEFF}# Rules of the team\n\n[diagnostics.rules]\n\"import.unused\" = false\n",
+        "# Rules of the team\nversion = 1\n",
+        rule,
+    );
+    // The comments go on above the next entry, of the table or the file.
+    assert_changed(
+        PROJECT_SETTINGS,
+        "version = 1\n\n# Rules\n[diagnostics.rules]\n# one\n\"import.unused\" = false # own\n# two\n\"prefix.unused\" = false\n",
+        "version = 1\n\n# Rules\n[diagnostics.rules]\n# one\n\n# two\n\"prefix.unused\" = false\n",
+        rule,
+    );
+    assert_changed(
+        PROJECT_SETTINGS,
+        "version = 1\n\n# Rules\n[diagnostics.rules]\n# one\n\"import.unused\" = false\n\n[project]\nname = \"n\"\n# end\n",
+        "version = 1\n\n# Rules\n# one\n\n[project]\nname = \"n\"\n# end\n",
+        rule,
+    );
+    // An option, the last entry of the file.
+    assert_changed(
+        PROJECT_SETTINGS,
+        "# Head\n\nversion = 1\n\n[project]\nname = \"n\"\n# languages = [\"de\"]\nlanguages = [\"en\"]\n",
+        "# Head\n\nversion = 1\n\n[project]\nname = \"n\"\n# languages = [\"de\"]\n",
+        |root| {
+            settings::plan(
+                &root.join(PROJECT_SETTINGS),
+                &options::PROJECT_LANGUAGES,
+                None,
+            )
+            .unwrap()
+        },
+    );
+    // A language target.
+    let none = LanguageTarget {
+        file: key(Utf8Path::new("/p"), "a.ttl"),
+        ontology: Vec::new(),
+        closure: Vec::new(),
+    };
+    assert_changed(
+        PROJECT_SETTINGS,
+        "version = 1\n\n# EL for the reasoner\n[[language.target]]\nfile = \"a.ttl\"\nontology = \"EL\"\n\n[project]\nname = \"n\"\n",
+        "version = 1\n\n# EL for the reasoner\n\n[project]\nname = \"n\"\n",
+        |root| settings::with_language_target(root, &none).unwrap(),
+    );
+    // A suppression.
+    assert_changed(
+        SUPPRESSIONS,
+        "# Hidden findings\n\n[[suppress]]\nrule = \"r\"\nfile = \"a.ttl\"\n\n# why\n[[suppress]]\nrule = \"s\"\nfile = \"a.ttl\"\n",
+        "# Hidden findings\nversion = 1\n\n# why\n[[suppress]]\nrule = \"s\"\nfile = \"a.ttl\"\n",
+        |root| {
+            let old = settings::read_suppressions(root).unwrap();
+            settings::without_suppression(root, &old[0], 0).unwrap()
+        },
+    );
+}
+
+#[test]
+fn excluding_a_file_keeps_each_comment_with_its_entry() {
+    assert_changed(
+        PROJECT_SETTINGS,
+        "version = 1\n[project]\nexclude = [\n    \"a.ttl\", # about a\n]\n",
+        "version = 1\n[project]\nexclude = [\n    \"a.ttl\", # about a\n    \"b.ttl\",\n]\n",
+        |root| settings::with_excluded_project_file(root, &key(root, "b.ttl")).unwrap(),
+    );
+    // Without a comma at the end.
+    assert_changed(
+        PROJECT_SETTINGS,
+        "version = 1\n[project]\nexclude = [\n    \"a.ttl\" # about a\n]\n",
+        "version = 1\n[project]\nexclude = [\n    \"a.ttl\", # about a\n    \"b.ttl\"\n]\n",
+        |root| settings::with_excluded_project_file(root, &key(root, "b.ttl")).unwrap(),
+    );
+}

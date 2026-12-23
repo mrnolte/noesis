@@ -337,17 +337,23 @@ impl Writer {
         let mut added = Vec::with_capacity(external.added.len());
         let mut added_pending = BTreeSet::new();
         for new in external.added {
+            let mut was_current = false;
             if let Some(old) = new.replaces {
                 if keeps(change.document(old)) {
                     kept.insert(old);
                     added.push(None);
                     continue;
                 }
+                was_current = change.current_ontology() == Some(old);
                 if change.remove_document(old).is_some() {
                     changed.documents_removed.insert(old);
                 }
             }
+            let editable = new.editable.is_editable();
             let doc = change.add_document(new.path, new.editable, new.parsed);
+            if was_current && editable {
+                change.set_current_ontology(Some(doc));
+            }
             if new.pending {
                 added_pending.insert(doc);
             }
@@ -621,13 +627,21 @@ impl Writer {
             return Err(stale);
         }
         let mine = self.ws.snapshot().document(doc).cloned().ok_or(stale)?;
-        let (commands, conflicts) = external.commands(&mine);
-        let tx = Transaction {
-            label: merge::LABEL.to_owned(),
-            commands,
-            expected: self.revision(),
+        let (mut commands, mut conflicts) = external.commands(&mine);
+        let mut applied = loop {
+            let tx = Transaction {
+                label: merge::LABEL.to_owned(),
+                commands: commands.clone(),
+                expected: self.revision(),
+            };
+            match self.apply(tx) {
+                Ok(applied) => break applied,
+                Err(rejection) => match external.settle(&mine, &mut commands, &rejection) {
+                    None => return Err(external.refused(&mine, &commands, rejection)),
+                    Some(settled) => conflicts += settled,
+                },
+            }
         };
-        let mut applied = self.apply(tx)?;
         let theirs = Arc::new(external.theirs());
         let mut change = self.ws.change();
         if let Some(document) = change.document_mut(doc) {

@@ -179,12 +179,28 @@ impl Core {
             let unread = crate::task::taken(&handle).unwrap_or(Some(1));
             read.insert(path, (parsed, unread));
         }
+        // Why a file that is there did not read.
+        let unread: HashMap<Utf8PathBuf, String> = found
+            .problems
+            .iter()
+            .filter_map(|problem| match &problem.kind {
+                resolver::ProblemKind::LoadFailed { message, .. } => {
+                    let line = problem.line.map(|line| format!("line {line}: "));
+                    let why = format!("{}{message}", line.unwrap_or_default());
+                    Some((problem.file.clone(), why))
+                }
+                _ => None,
+            })
+            .collect();
         let mut ready = Vec::with_capacity(targets.len());
         for (doc, path, base, known) in targets {
             let checked = match read.remove(&path) {
-                None => Err(ApiError::Io {
-                    path: path.clone(),
-                    source: std::io::Error::from(std::io::ErrorKind::NotFound),
+                None => Err(match unread.get(&path) {
+                    Some(why) => ApiError::Reload(format!("{path} cannot be read: {why}")),
+                    None => ApiError::Io {
+                        path: path.clone(),
+                        source: std::io::Error::from(std::io::ErrorKind::NotFound),
+                    },
                 }),
                 // What did not read would look removed on disk.
                 Some((_, Some(line))) => Err(ApiError::SyntaxError {
@@ -228,6 +244,9 @@ impl Core {
                     Err(MergeRejection::Stale(_)) => Err(ApiError::Reload(format!(
                         "{file} was saved or read again while merging; merge again"
                     ))),
+                    Err(refused @ MergeRejection::Malformed { .. }) => Err(ApiError::Reload(
+                        format!("{file} was not merged: {refused}"),
+                    )),
                     Err(MergeRejection::Rejected(rejection)) => Err(self.rejected(rejection, &[])),
                     Ok(done) => Ok(done),
                 }

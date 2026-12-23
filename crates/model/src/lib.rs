@@ -52,7 +52,7 @@ pub use load::{
 pub use prefixes::Prefixes;
 pub use revision::Revision;
 pub use serialize::{
-    ReadBack, SerializeError, Written, functional, functional_text, read_back, serialize,
+    ReadBack, SerializeError, Written, describe, functional, functional_text, read_back, serialize,
 };
 pub use snapshot::Snapshot;
 pub use store::{

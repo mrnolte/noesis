@@ -2878,3 +2878,32 @@ fn unknown_revision_keeps_the_command_document() {
         d.detail
     );
 }
+
+#[test]
+fn each_second_mapping_of_an_iri_is_a_problem_of_its_own() {
+    let f = fixture();
+    let entry = |to: &str| format!("<uri name=\"http://e/wrong\" uri=\"{to}\"/>\n");
+    fs::write(
+        f.project.join("catalog-v001.xml"),
+        format!(
+            "<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\n{}{}{}</catalog>",
+            entry("main.ttl"),
+            entry("other.ttl"),
+            entry("other.ttl")
+        ),
+    )
+    .expect("catalog");
+    let (core, _) = open(&f.project);
+    let all = check(&core);
+    let found: Vec<_> = all
+        .iter()
+        .filter(|d| d.rule == rules::PROJECT_CATALOG_DUPLICATE)
+        .collect();
+    assert_eq!(found.len(), 2, "{all:#?}");
+    assert_ne!(found[0].id, found[1].id);
+    for problem in found {
+        let fix = problem.fixes.first().expect("a fix");
+        core.preview_quick_fix(&problem.id, &fix.key, None)
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+}

@@ -29,8 +29,8 @@ impl BlockId {
     }
 }
 
-/// The identity of one version of a block: a block gets a new serial whenever it changes, and no serial is given
-/// twice in the process. Its [`BlockId`] orders it and may come again for another block; what keeps results of a
+/// The identity of one version of a block: a block gets a new serial whenever its text or the components it states
+/// change, and no serial is given twice in the process. Its [`BlockId`] orders it and may come again for another block; what keeps results of a
 /// block (caches, what changed between two texts) keys on the serial.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct BlockSerial(u64);
@@ -185,6 +185,15 @@ impl BlockTable {
     /// The version of block `index`.
     pub(crate) fn serial(&self, index: usize) -> Option<BlockSerial> {
         self.serials.get(index).copied()
+    }
+
+    /// Makes the blocks `ids` new versions: their text stayed, but not what it says.
+    pub(crate) fn renew(&mut self, ids: impl IntoIterator<Item = BlockId>) {
+        for id in ids {
+            if let Some(index) = self.index(id) {
+                Arc::make_mut(&mut self.serials)[index] = BlockSerial::fresh();
+            }
+        }
     }
 
     /// The index of the block `id`, if it is in the table.
