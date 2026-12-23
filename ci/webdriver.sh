@@ -28,7 +28,8 @@ MINGW* | MSYS* | CYGWIN*)
     mkdir -p "$dir/$version"
     zip="$dir/$version/edgedriver.zip"
     curl -fsSL -o "$zip" "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip"
-    unzip -q -o "$zip" msedgedriver.exe -d "$dir/$version"
+    # The `tar` of Windows, which reads zip files; Git Bash has its own `tar`, which does not, and not always `unzip`.
+    "$(cygpath -S)/tar.exe" -xf "$(cygpath -w "$zip")" -C "$(cygpath -w "$dir/$version")" msedgedriver.exe
     rm -f "$zip"
   fi
   cygpath -w "$driver"
