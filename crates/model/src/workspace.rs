@@ -118,6 +118,11 @@ impl Change<'_> {
         self.current = doc;
     }
 
+    /// The working copy as [`commit`](Change::commit) would publish it now. Later changes do not show in it.
+    pub fn preview(&self) -> Snapshot {
+        Snapshot::new(self.ws.revision().next(), self.docs.clone(), self.current)
+    }
+
     /// Publishes the working copy as a new revision, even if nothing changed.
     pub fn commit(self) -> Snapshot {
         let snapshot = Snapshot::new(self.ws.revision().next(), self.docs, self.current);

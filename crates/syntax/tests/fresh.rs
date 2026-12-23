@@ -340,3 +340,68 @@ fn prefixes_alone_are_written_anew() {
         );
     }
 }
+
+/// A prefix the format cannot declare is left out: with it the text would not read back.
+#[test]
+fn prefixes_a_format_does_not_allow_are_left_out() {
+    let owl = "http://www.w3.org/2002/07/owl#";
+    let rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+    let rdf_xml = format!(
+        "<rdf:RDF xmlns:owl=\"{owl}\" xmlns:rdf=\"{rdf}\" xmlns:_ex=\"http://e/x#\" \
+         xmlns:a.=\"http://e/a#\">\n    <owl:Class rdf:about=\"http://e/x#C\"/>\n</rdf:RDF>\n"
+    );
+    let turtle = format!(
+        "@prefix owl: <{owl}> .\n@prefix xml: <http://e/x#> .\n@prefix xmlns: <http://e/a#> .\n\
+         xml:C a owl:Class .\n"
+    );
+    for (from, text) in [
+        (SyntaxLanguage::RdfXml, rdf_xml),
+        (SyntaxLanguage::Turtle, turtle),
+    ] {
+        let (parsed, source) = read(from, text).unwrap_or_else(|e| panic!("{from}: {e}"));
+        let original = set(&parsed.components);
+        let doc = document("o", parsed, &source);
+        for to in SyntaxLanguage::ALL {
+            let written = write_new(&doc, to.format(), LineEnd::Lf)
+                .unwrap_or_else(|e| panic!("{from} as {to}: {e}"));
+            let (back, _) = read(to, written.clone())
+                .unwrap_or_else(|e| panic!("{from} as {to}: {e}\n{written}"));
+            assert_eq!(
+                set(&back.components),
+                original,
+                "{from} as {to}:\n{written}"
+            );
+        }
+    }
+}
+
+/// Written whole, each kind of entity stands under one banner, in the order the OWL API writes them.
+#[test]
+fn each_rubric_is_written_anew_under_one_banner() {
+    let text = "@prefix : <http://e/> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n\
+         :b a owl:NamedIndividual .\n:C a owl:Class .\n:q a owl:DatatypeProperty .\n\
+         :p2 a owl:ObjectProperty .\n:a a owl:NamedIndividual .\n:p1 a owl:ObjectProperty .\n";
+    let (parsed, source) = read(SyntaxLanguage::Turtle, text).unwrap_or_else(|e| panic!("{e}"));
+    let written = write_new(
+        &document("o.ttl", parsed, &source),
+        SyntaxLanguage::RdfXml.format(),
+        LineEnd::Lf,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let mut at = 0;
+    for part in [
+        "// Object Properties",
+        "rdf:about=\"http://e/p1\"",
+        "rdf:about=\"http://e/p2\"",
+        "// Data properties",
+        "// Classes",
+        "// Individuals",
+        "rdf:about=\"http://e/a\"",
+        "rdf:about=\"http://e/b\"",
+    ] {
+        assert_eq!(written.matches(part).count(), 1, "{part}: {written}");
+        let next = written.find(part).unwrap_or_default();
+        assert!(next > at, "{part}: {written}");
+        at = next;
+    }
+}

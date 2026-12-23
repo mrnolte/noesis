@@ -272,3 +272,39 @@ fn general_class_axiom_operator_inside_a_literal_is_text() {
     let at = text.find("nope:X").unwrap_or_default();
     assert_eq!(range, at..at + "nope:X".len());
 }
+
+/// A prefix XML allows but Manchester Syntax does not hides nothing: other names still read, and an IRI in its
+/// namespace is written so that it reads again.
+#[test]
+fn a_prefix_manchester_does_not_allow_is_not_used() {
+    let prefixes: Prefixes = [
+        ("", "http://e/"),
+        ("_3", "http://e/x/"),
+        ("a.", "http://e/y/"),
+        ("rel", "relative/"),
+    ]
+    .into_iter()
+    .collect();
+    let context = EntryContext {
+        prefixes: &prefixes,
+        data_properties: &[],
+        datatypes: &[],
+    };
+    for iri_text in ["http://e/B", "http://e/x/B", "http://e/y/B"] {
+        let name = model::tokens::field_name(iri_text, &prefixes);
+        let read = read_entry(
+            EntityKind::Class,
+            &iri("http://e/A"),
+            Slot::SubClassOf,
+            &name,
+            &context,
+        );
+        let expected = horned_owl::model::SubClassOf {
+            sub: horned_owl::model::Build::new_arc()
+                .class("http://e/A")
+                .into(),
+            sup: horned_owl::model::Build::new_arc().class(iri_text).into(),
+        };
+        assert_eq!(read, Ok(expected.into()), "{name}");
+    }
+}

@@ -5,14 +5,14 @@
 //! read back to the same literal, tree-shaped blank nodes nested as `[ … ]`, RDF lists as `( … )`, properties and
 //! objects aligned under each other.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use model::rdf::{Literal, Term, Triple};
 use model::vocab::{RDF_LANG_STRING, XSD_STRING};
 
 use crate::write::layout::{end_column, spaces};
-use model::vocab::{RDF_FIRST, RDF_NIL, RDF_REST, RDF_TYPE, XSD};
+use model::vocab::{OWL_ANNOTATED_SOURCE, RDF_FIRST, RDF_NIL, RDF_REST, RDF_TYPE, XSD};
 
 /// How properties of a new statement are indented.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -203,6 +203,8 @@ pub(crate) struct Graph {
     by_subject: HashMap<Arc<str>, Vec<usize>>,
     /// How often each blank node is an object.
     references: HashMap<Arc<str>, usize>,
+    /// The blank nodes that are an `owl:annotatedSource`.
+    annotated_sources: HashSet<Arc<str>>,
 }
 
 impl Graph {
@@ -210,19 +212,30 @@ impl Graph {
     pub(crate) fn new(triples: Vec<Triple>) -> Graph {
         let mut by_subject: HashMap<Arc<str>, Vec<usize>> = HashMap::new();
         let mut references: HashMap<Arc<str>, usize> = HashMap::new();
+        let mut annotated_sources = HashSet::new();
         for (i, t) in triples.iter().enumerate() {
             if let Term::Blank(label) = &t.subject {
                 by_subject.entry(label.clone()).or_default().push(i);
             }
             if let Term::Blank(label) = &t.object {
                 *references.entry(label.clone()).or_default() += 1;
+                if *t.predicate == *OWL_ANNOTATED_SOURCE {
+                    annotated_sources.insert(label.clone());
+                }
             }
         }
         Graph {
             triples,
             by_subject,
             references,
+            annotated_sources,
         }
+    }
+
+    /// Whether the blank node `label` is the `owl:annotatedSource` of a reification: an annotated general class
+    /// axiom, which the OWL API writes with an `rdf:nodeID`.
+    pub(crate) fn is_annotated_source(&self, label: &str) -> bool {
+        self.annotated_sources.contains(label)
     }
 
     /// The properties of the blank node `label`, grouped by predicate, `rdf:type` first.

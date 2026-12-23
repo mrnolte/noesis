@@ -519,53 +519,202 @@ fn rdf_xml_new_prefix() {
     });
 }
 
-#[test]
-#[should_panic(expected = "InvalidPrefixName")]
-fn undo_restores_an_xml_prefix_starting_with_an_underscore() {
-    let text = OWLAPI.replace(
+/// [`OWLAPI`] with the namespace declaration `declaration` on the root element.
+fn with_namespace(declaration: &str) -> String {
+    OWLAPI.replace(
         "     xmlns:rdfs=",
-        "     xmlns:_ex=\"http://example.org/x#\"\n     xmlns:rdfs=",
+        &format!("     {declaration}\n     xmlns:rdfs="),
+    )
+}
+
+fn remove_prefix(doc: DocId, prefix: &str) -> Command {
+    Command::RemovePrefix {
+        doc,
+        prefix: prefix.to_owned(),
+    }
+}
+
+fn prefix_table(writer: &Writer, doc: DocId) -> Vec<(String, String)> {
+    some(writer.snapshot().document(doc), "document")
+        .prefixes()
+        .iter()
+        .map(|(name, namespace)| (name.to_owned(), namespace.to_owned()))
+        .collect()
+}
+
+fn dirty(writer: &Writer, doc: DocId) -> bool {
+    some(writer.snapshot().document(doc), "document").dirty()
+}
+
+/// XML allows names no other syntax does; they come back on undo, and steps before stay in reach.
+#[test]
+fn undo_restores_an_xml_prefix_no_other_syntax_allows() {
+    for name in ["_ex", "ex.", "_3"] {
+        let text = with_namespace(&format!("xmlns:{name}=\"http://example.org/x#\""));
+        let (mut writer, doc) = open(&text);
+        assert_text_is_model(&writer, doc);
+        let table = prefix_table(&writer, doc);
+        ok(apply(
+            &mut writer,
+            vec![Command::AddComponent {
+                doc,
+                component: declare("B"),
+            }],
+        ));
+        let with_class = text_of(&writer, doc);
+        ok(apply(&mut writer, vec![remove_prefix(doc, name)]));
+        let without = text_of(&writer, doc);
+        assert!(!without.contains(&format!("xmlns:{name}=")));
+        for _ in 0..2 {
+            assert!(ok(writer.undo()).is_some(), "{name}");
+            assert_eq!(text_of(&writer, doc), with_class, "{name}");
+            assert_eq!(prefix_table(&writer, doc), table, "{name}");
+            assert!(ok(writer.redo()).is_some(), "{name}");
+            assert_eq!(text_of(&writer, doc), without, "{name}");
+        }
+        while ok(writer.undo()).is_some() {}
+        assert_eq!(text_of(&writer, doc), text, "{name}");
+        assert!(!dirty(&writer, doc), "{name}");
+    }
+}
+
+/// The prefix made up for a removed one still in use is named after the namespace, `_x` here.
+#[test]
+fn redo_brings_back_a_made_up_xml_prefix() {
+    let text = with_namespace("xmlns:ex=\"http://example.org/_x#\"").replace(
+        "<rdfs:label xml:lang=\"en\">a</rdfs:label>",
+        "<rdfs:label xml:lang=\"en\">a</rdfs:label>\n        <ex:note>n</ex:note>",
     );
     let (mut writer, doc) = open(&text);
-    assert_text_is_model(&writer, doc);
-    ok(apply(
-        &mut writer,
-        vec![Command::RemovePrefix {
-            doc,
-            prefix: "_ex".to_owned(),
-        }],
-    ));
-    assert!(!text_of(&writer, doc).contains("xmlns:_ex="));
-    assert!(writer.undo().unwrap().is_some());
-    assert_eq!(text_of(&writer, doc), text);
-    let snapshot = writer.snapshot();
-    let prefixes = some(snapshot.document(doc), "document").prefixes();
-    assert_eq!(prefixes.get("_ex"), Some("http://example.org/x#"));
+    ok(apply(&mut writer, vec![remove_prefix(doc, "ex")]));
+    let without = text_of(&writer, doc);
+    assert!(without.contains("<_x:note>"), "{without}");
+    let table = prefix_table(&writer, doc);
+    for _ in 0..2 {
+        assert!(ok(writer.undo()).is_some());
+        assert_eq!(text_of(&writer, doc), text);
+        assert!(ok(writer.redo()).is_some());
+        assert_eq!(text_of(&writer, doc), without);
+        assert_eq!(prefix_table(&writer, doc), table);
+    }
 }
 
 #[test]
-#[should_panic(expected = "unused namespace retained")]
-fn removing_an_unused_xml_prefix_leaves_no_replacement() {
-    let namespace = "http://example.org/unused#";
-    let text = OWLAPI.replace(
-        "     xmlns:rdfs=",
-        &format!("     xmlns:ex=\"{namespace}\"\n     xmlns:rdfs="),
-    );
-    let (mut writer, doc) = open(&text);
+fn a_prefix_xml_does_not_allow_is_refused() {
+    let (mut writer, doc) = open(OWLAPI);
+    let xml = "http://www.w3.org/XML/1998/namespace";
+    let other = "http://example.org/x#";
+    for (name, namespace) in [
+        ("2x", other),
+        ("a b", other),
+        ("a:b", other),
+        ("-a", other),
+        ("xmlns", other),
+        ("xml", other),
+        ("ex", xml),
+        ("", xml),
+        ("ex", "http://www.w3.org/2000/xmlns/"),
+    ] {
+        let rejection = apply(
+            &mut writer,
+            vec![Command::SetPrefix {
+                doc,
+                prefix: name.to_owned(),
+                namespace: namespace.to_owned(),
+            }],
+        );
+        assert!(
+            matches!(
+                &rejection,
+                Err(Rejection::Invalid(v)) if matches!(
+                    v[0].kind,
+                    ViolationKind::InvalidPrefixName(_) | ViolationKind::InvalidNamespace(_)
+                )
+            ),
+            "{name}: {rejection:?}"
+        );
+        assert_eq!(text_of(&writer, doc), OWLAPI);
+    }
+    // The one binding `xml` may have, written out or not.
+    ok(apply(&mut writer, vec![remove_prefix(doc, "xml")]));
     ok(apply(
         &mut writer,
-        vec![Command::RemovePrefix {
+        vec![Command::SetPrefix {
             doc,
-            prefix: "ex".to_owned(),
+            prefix: "xml".to_owned(),
+            namespace: xml.to_owned(),
         }],
     ));
     assert_text_is_model(&writer, doc);
-    let new = text_of(&writer, doc);
-    assert!(!new.contains("xmlns:ex="));
-    assert!(!new.contains(namespace), "unused namespace retained: {new}");
-    let snapshot = writer.snapshot();
-    let prefixes = some(snapshot.document(doc), "document").prefixes();
-    assert!(prefixes.iter().all(|(_, ns)| ns != namespace));
+}
+
+#[test]
+fn removing_an_unused_xml_prefix_leaves_no_replacement() {
+    let old = "http://example.org/unused#";
+    let new = "http://example.org/new#";
+    // Used nowhere, or only where an element declares it again.
+    let shadowed = "\n    <owl:Class xmlns:ex=\"http://example.org/other#\" rdf:about=\"http://example.org/o#E\">\n        <rdfs:label ex:x=\"1\">e</rdfs:label>\n    </owl:Class>\n</rdf:RDF>";
+    let unused = with_namespace(&format!("xmlns:ex=\"{old}\""));
+    for (text, namespace) in [
+        (unused.clone(), None),
+        (unused.clone(), Some(new)),
+        (
+            unused
+                .replace("ex:x=\"1\"", "")
+                .replace("\n</rdf:RDF>", &shadowed.replace(" ex:x=\"1\"", "")),
+            None,
+        ),
+    ] {
+        let (mut writer, doc) = open(&text);
+        let table = prefix_table(&writer, doc);
+        ok(apply(
+            &mut writer,
+            vec![match namespace {
+                None => remove_prefix(doc, "ex"),
+                Some(namespace) => Command::SetPrefix {
+                    doc,
+                    prefix: "ex".to_owned(),
+                    namespace: namespace.to_owned(),
+                },
+            }],
+        ));
+        assert_text_is_model(&writer, doc);
+        let changed = text_of(&writer, doc);
+        assert!(
+            !changed.contains(old),
+            "unused namespace retained: {changed}"
+        );
+        let expected: Vec<(String, String)> = table
+            .iter()
+            .filter(|(name, _)| name != "ex")
+            .cloned()
+            .chain(namespace.map(|ns| ("ex".to_owned(), ns.to_owned())))
+            .collect();
+        let sorted = |mut table: Vec<(String, String)>| {
+            table.sort();
+            table
+        };
+        assert_eq!(sorted(prefix_table(&writer, doc)), sorted(expected));
+        ok(writer.undo());
+        assert_eq!(text_of(&writer, doc), text);
+        assert_eq!(prefix_table(&writer, doc), table);
+        ok(writer.redo());
+        assert_eq!(text_of(&writer, doc), changed);
+    }
+}
+
+/// A name written with a removed prefix takes another prefix of its namespace, not a new one.
+#[test]
+fn a_removed_xml_prefix_in_use_takes_an_existing_alias() {
+    let text =
+        with_namespace("xmlns:ex=\"http://example.org/x#\" xmlns:al=\"http://example.org/x#\"")
+            .replace(
+                "<rdfs:label xml:lang=\"en\">a</rdfs:label>",
+                "<rdfs:label xml:lang=\"en\">a</rdfs:label>\n        <ex:note>n</ex:note>",
+            );
+    let new = written(&text, |doc| vec![remove_prefix(doc, "ex")]);
+    assert!(new.contains("<al:note>n</al:note>"), "{new}");
+    assert_eq!(new.matches("http://example.org/x#").count(), 1, "{new}");
 }
 
 #[test]
@@ -1079,14 +1228,12 @@ fn add_label_to_class(body: &str) -> String {
 }
 
 #[test]
-#[should_panic(expected = "lost XML comment")]
 fn first_property_preserves_xml_comment() {
     let new = add_label_to_class("<!-- review pending -->");
     assert!(new.contains("<!-- review pending -->"), "lost XML comment");
 }
 
 #[test]
-#[should_panic(expected = "comment count was 2.")]
 fn adding_a_property_does_not_copy_xml_comments() {
     let new = add_label_to_class(
         "<rdfs:label>one</rdfs:label>\n<!-- second -->\n<rdfs:label>two</rdfs:label>",
@@ -1095,16 +1242,243 @@ fn adding_a_property_does_not_copy_xml_comments() {
     assert_eq!(count, 1, "comment count was {count}.");
 }
 
+fn a_is(property: &str, value: &str) -> Arc<Comp> {
+    label(
+        "A",
+        &format!("http://www.w3.org/2000/01/rdf-schema#{property}"),
+        value,
+    )
+}
+
+/// Every comment and processing instruction of `text`, in order.
+fn asides(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("<!--").into_iter().chain(rest.find("<?")).min() {
+        let end = if rest[at..].starts_with("<?") {
+            "?>"
+        } else {
+            "-->"
+        };
+        let to = at + some(rest[at..].find(end), "end") + end.len();
+        out.push(&rest[at..to]);
+        rest = &rest[to..];
+    }
+    out
+}
+
+/// Comments and processing instructions of a node element stay as they are, each once and in order, whatever
+/// happens to the property elements around them.
 #[test]
-#[should_panic(expected = "banner count was 2.")]
+fn comments_in_a_changed_node_element_stay() {
+    let body = "\n        <!-- first \u{e4}\u{1F600} -->\n        <rdfs:comment>c</rdfs:comment> <!-- beside c -->\n        <?note x?>\n        <rdfs:label>l</rdfs:label>\n        <!-- above s -->\n        <!-- two -->\n        <rdfs:seeAlso>s</rdfs:seeAlso> <!-- beside s -->\n        <!-- end -->\n    ";
+    let all = [("comment", "c"), ("label", "l"), ("seeAlso", "s")];
+    let class = format!("    <owl:Class rdf:about=\"{EX}A\">{body}</owl:Class>");
+    for text in [
+        xml_document("", &class),
+        xml_document("", &class).replace('\n', "\r\n"),
+    ] {
+        let expected = asides(&text);
+        // Any property elements removed, with and without a new one.
+        for removed in 0..8u32 {
+            for added in [None, Some("comment"), Some("isDefinedBy"), Some("seeAlso")] {
+                let change = |doc: DocId, writer: &Writer| -> Vec<Command> {
+                    all.iter()
+                        .enumerate()
+                        .filter(|(i, _)| removed & (1 << i) != 0)
+                        .map(|(_, (property, value))| Command::RemoveComponent {
+                            id: key_of(writer, doc, &a_is(property, value)),
+                        })
+                        .chain(added.map(|property| Command::AddComponent {
+                            doc,
+                            component: a_is(property, "aa"),
+                        }))
+                        .collect()
+                };
+                let (mut writer, doc) = open(&text);
+                let commands = change(doc, &writer);
+                if commands.is_empty() {
+                    continue;
+                }
+                ok(apply(&mut writer, commands));
+                assert_text_is_model(&writer, doc);
+                let new = text_of(&writer, doc);
+                assert_xml_well_formed(&new);
+                assert_eq!(asides(&new), expected, "{removed:b} {added:?}\n{new}");
+                assert_eq!(
+                    new.matches('\n').count() == new.matches("\r\n").count(),
+                    text.contains('\r'),
+                    "{new}"
+                );
+                ok(writer.undo());
+                assert_eq!(text_of(&writer, doc), text);
+                ok(writer.redo());
+                assert_eq!(text_of(&writer, doc), new);
+            }
+        }
+    }
+}
+
+/// A comment stays with the property element it stands above or beside.
+#[test]
+fn a_new_property_goes_around_comments() {
+    let class = format!(
+        "    <owl:Class rdf:about=\"{EX}A\">\n        <!-- above c -->\n        <rdfs:comment>c</rdfs:comment> <!-- beside c -->\n        <rdfs:label>b</rdfs:label> <!-- beside b -->\n    </owl:Class>"
+    );
+    let text = xml_document("", &class);
+    for (component, old, new) in [
+        (
+            a_is("comment", "a"),
+            "        <!-- above c -->",
+            "        <rdfs:comment>a</rdfs:comment>\n        <!-- above c -->",
+        ),
+        (
+            a_is("label", "a"),
+            "<!-- beside c -->",
+            "<!-- beside c -->\n        <rdfs:label>a</rdfs:label>",
+        ),
+        (
+            a_is("label", "c"),
+            "<!-- beside b -->",
+            "<!-- beside b -->\n        <rdfs:label>c</rdfs:label>",
+        ),
+    ] {
+        let written = written(&text, |doc| {
+            vec![Command::AddComponent {
+                doc,
+                component: component.clone(),
+            }]
+        });
+        assert_eq!(written, text.replace(old, new));
+    }
+}
+
+fn declare_property(name: &str) -> Arc<Comp> {
+    comp(DeclareObjectProperty(
+        Build::new_arc().object_property(format!("{EX}{name}")),
+    ))
+}
+
+/// New rubrics and their node elements stand in the order the OWL API writes them, each rubric with one banner,
+/// whatever order the commands have.
+#[test]
+fn new_rubrics_stand_in_order_with_one_banner_each() {
+    let individual = |name: &str| {
+        let b = Build::new_arc();
+        comp(horned_owl::model::DeclareNamedIndividual(
+            b.named_individual(format!("{EX}{name}")),
+        ))
+    };
+    let mut annotated = (*declare_property("p")).clone();
+    annotated.ann = common::annotations(&["why"]);
+    let new = [
+        Arc::new(annotated),
+        declare_property("q"),
+        comp(horned_owl::model::DeclareAnnotationProperty(
+            Build::new_arc().annotation_property("http://example.org/comment"),
+        )),
+        individual("i"),
+        individual("j"),
+        declare("B"),
+        declare("B2"),
+    ];
+    let at = |text: &str, needle: &str| some(text.find(needle), needle);
+    for (text, banners) in [
+        (OWLAPI.to_owned(), 1),
+        (
+            xml_document(
+                "",
+                &format!(
+                    "    <owl:Class rdf:about=\"{EX}A\"/>\n    <owl:Class rdf:about=\"{EX}C\"/>"
+                ),
+            ),
+            0,
+        ),
+    ] {
+        let mut texts = Vec::new();
+        for reversed in [false, true] {
+            texts.push(written(&text, |doc| {
+                let mut commands: Vec<Command> = new
+                    .iter()
+                    .map(|component| Command::AddComponent {
+                        doc,
+                        component: component.clone(),
+                    })
+                    .collect();
+                if reversed {
+                    commands.reverse();
+                }
+                commands
+            }));
+        }
+        assert_eq!(
+            texts[0], texts[1],
+            "the order of the commands does not show"
+        );
+        let text = &texts[0];
+        for title in [
+            "// Annotation properties",
+            "// Object Properties",
+            "// Individuals",
+            "// Classes",
+        ] {
+            assert_eq!(text.matches(title).count(), banners, "{title}\n{text}");
+        }
+        let order = [
+            "<owl:AnnotationProperty ",
+            &format!("<owl:ObjectProperty rdf:about=\"{EX}p\""),
+            "<owl:Axiom>",
+            &format!("<owl:ObjectProperty rdf:about=\"{EX}q\""),
+            &format!("<owl:Class rdf:about=\"{EX}A\""),
+            &format!("<owl:Class rdf:about=\"{EX}B\""),
+            &format!("<owl:Class rdf:about=\"{EX}B2\""),
+            &format!("<owl:Class rdf:about=\"{EX}C\""),
+            &format!("<owl:NamedIndividual rdf:about=\"{EX}i\""),
+            &format!("<owl:NamedIndividual rdf:about=\"{EX}j\""),
+        ]
+        .map(|needle| at(text, needle));
+        assert!(order.is_sorted(), "{order:?}\n{text}");
+    }
+}
+
+/// A reification of an axiom about an old node element stays right behind it when a new element goes there too.
+#[test]
+fn a_reification_stays_with_its_node_element() {
+    let mut annotated = (*sub("D", class("A"))).clone();
+    annotated.ann = common::annotations(&["why"]);
+    let new = written(OWLAPI, |doc| {
+        vec![
+            Command::AddComponent {
+                doc,
+                component: declare("E"),
+            },
+            Command::AddComponent {
+                doc,
+                component: comp(horned_owl::model::DeclareAnnotationProperty(
+                    Build::new_arc().annotation_property("http://example.org/comment"),
+                )),
+            },
+            Command::AddComponent {
+                doc,
+                component: Arc::new(annotated.clone()),
+            },
+        ]
+    });
+    let axiom = some(new.find("<owl:Axiom>"), "reification");
+    let class = some(
+        new.find(&format!("<owl:Class rdf:about=\"{EX}E\"")),
+        "class",
+    );
+    assert!(axiom < class, "{new}");
+}
+
+#[test]
 fn two_properties_share_one_new_rubric_banner() {
     let new = written(OWLAPI, |doc| {
         ["p", "q"]
             .map(|name| Command::AddComponent {
                 doc,
-                component: comp(DeclareObjectProperty(
-                    Build::new_arc().object_property(format!("{EX}{name}")),
-                )),
+                component: declare_property(name),
             })
             .into()
     });
