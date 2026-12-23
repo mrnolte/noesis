@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use model::owlapi::{OrderKey, order_key};
+use model::prefixes::{name_fits, namespace_fits};
 use model::{Comp, Document, Editable, FileState, Format, LineEnd, ParsedOntology, Unmapped};
 
 use crate::write::{DocChange, NotWritable, PrefixChange, write_text};
@@ -30,9 +31,9 @@ fn skeleton(language: SyntaxLanguage, prefixes: bool, eol: &str) -> String {
     }
 }
 
-/// The text of `document` in `format`, a format with a source text, written from scratch: prefixes sorted by name
-/// (N-Triples has none), then the components in the order the OWL API writes them, so that the text depends only
-/// on the content. Comments and the layout of the document's own text are not kept. Line breaks of the text are
+/// The text of `document` in `format`, a format with a source text, written from scratch: the prefixes the format
+/// allows, sorted by name (N-Triples has none), then the components in the order the OWL API writes them, so that the
+/// text depends only on the content. Comments and the layout of the document's own text are not kept. Line breaks of the text are
 /// `line_end`, those inside literals part of their value; the text has no byte order mark. Whether the text reads to
 /// the document is not checked here: [`crate::write_whole`] reads it back as a whole.
 pub fn write_new(
@@ -53,6 +54,9 @@ pub fn write_new(
         document
             .prefixes()
             .iter()
+            .filter(|(name, namespace)| {
+                name_fits(format, name, namespace) && namespace_fits(format, name, namespace)
+            })
             .map(|(name, namespace)| (name.to_owned(), namespace.to_owned()))
             .collect()
     };

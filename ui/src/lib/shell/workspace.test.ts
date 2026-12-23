@@ -644,3 +644,49 @@ describe("names of documents", () => {
     expect([ws.ontologyName(1), ws.ontologyName(2)]).toEqual(["time", "prov"]);
   });
 });
+
+describe("what went without the window", () => {
+  it("after_a_gap_in_the_events_the_window_shows_the_project_as_it_is_now", async () => {
+    const states: StreamState[] = [
+      { seq: 0, tasks: { revision: 6, tasks: [] }, followed: null },
+      { seq: 3, tasks: { revision: 8, tasks: [] }, followed: null },
+    ];
+    let text = "before";
+    mockIPC(
+      (cmd) => {
+        if (cmd === "stream_state") return states.shift();
+        if (cmd === "project_info") return project(8, "/a", [1]);
+        if (cmd === "undo_state") return undoState(8, null);
+        if (cmd === "read_file") return { text, hash: text };
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("main");
+    ws = opened();
+    await ws.openFile("notes.md");
+    await ws.listen();
+    text = "after";
+    // Lost: document 0 went, document 1 became the current one, and notes.md changed.
+    await emit("core-event", { seq: 3, event: { type: "ProjectRenamed", payload: { name: "a" } } });
+    await until(() => ws?.current === 1);
+    expect(ws.revision).toBe(8);
+    expect(ws.tabs.map((t) => t.key)).toEqual(["iri:http://example.org/A", "file:notes.md"]);
+    await until(() => ws?.texts.get("notes.md")?.text === "after");
+  });
+
+  it("the_language_window_forgets_an_ontology_that_went", async () => {
+    mockIPC((cmd) => (cmd === "request_close" ? true : cmd === "close_project" ? 9 : null), { shouldMockEvents: true });
+    mockWindows("main");
+    ws = opened();
+    await ws.listen();
+    ws.languageUi = { ...ws.languageUi, doc: 1, tab: "EL" };
+    await emitCore("ModelChanged", externalChange(7, { documents_removed: [1] }));
+    expect(ws.languageUi.doc).toBeNull();
+    // What to show of the language is the window's.
+    expect(ws.languageUi.tab).toBe("EL");
+    ws.languageUi = { ...ws.languageUi, doc: 0 };
+    expect(await ws.close()).toBe(true);
+    expect(ws.languageUi.doc).toBeNull();
+  });
+});

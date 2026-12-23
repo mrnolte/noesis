@@ -870,7 +870,8 @@ fn prefix(
                 )
                 .into());
             }
-            if !model::prefixes::is_prefix_name(&name) {
+            let format = document.format();
+            if !model::prefixes::name_fits(format, &name, &namespace) {
                 return Err(FieldError::new(
                     FieldPart::Name,
                     format!("`{name}` is no prefix name"),
@@ -879,6 +880,13 @@ fn prefix(
             }
             if !is_absolute_iri(&namespace) {
                 return Err(FieldError::new(FieldPart::Namespace, "Type an absolute IRI").into());
+            }
+            if !model::prefixes::namespace_fits(format, &name, &namespace) {
+                return Err(FieldError::new(
+                    FieldPart::Namespace,
+                    "XML reserves this namespace for its own prefix",
+                )
+                .into());
             }
             let unchanged = old.as_deref() == Some(name.as_str())
                 && document.prefixes().get(&name) == Some(namespace.as_str());

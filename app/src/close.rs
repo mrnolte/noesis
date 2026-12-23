@@ -607,11 +607,10 @@ pub struct SettleRequestedEvent {
     pub attempt: u64,
 }
 
-/// The windows whose input settles before `purpose` is decided: those it closes, with their editor windows.
-fn settling(app: &AppHandle, purpose: &Purpose) -> Vec<String> {
-    let windows = app.state::<Windows>();
+/// The windows whose input settles before `purpose` is decided: those it closes, with their editor windows. One whose
+/// page never came up has no input and could not answer.
+fn settling(windows: &Windows, purpose: &Purpose) -> Vec<String> {
     let owners = match purpose {
-        Purpose::Window(label) if !windows.is_project_window(label) => return vec![label.clone()],
         Purpose::Window(label) | Purpose::Project(label) => vec![label.clone()],
         Purpose::Exit => windows.labels(),
     };
@@ -621,6 +620,7 @@ fn settling(app: &AppHandle, purpose: &Purpose) -> Vec<String> {
             let editors = windows.editors_of(&owner);
             std::iter::once(owner).chain(editors)
         })
+        .filter(|label| windows.is_ready(label))
         .collect()
 }
 
@@ -702,7 +702,7 @@ fn scope(app: &AppHandle, purpose: &Purpose) -> (Vec<Step>, Held) {
 
 /// Starts the attempt for `purpose`, its windows settling their input first; `reply` hears whether it ends agreed.
 fn start(app: &AppHandle, purpose: Purpose, reply: Option<mpsc::Sender<bool>>) {
-    let labels = settling(app, &purpose);
+    let labels = settling(&app.state::<Windows>(), &purpose);
     let next = app.state::<Closing>().settle(purpose, labels, reply);
     follow(app, next);
 }
@@ -1443,5 +1443,36 @@ mod tests {
         let now = Held::of(&[unsaved()], |_| 8, |_, _| 0);
         let asked = again(&agreed, &now, steps(UnsavedOnClose::EachWindow, unsaved()));
         assert_eq!(labels(&asked), ["main"]);
+    }
+
+    /// A window whose page never came up could not answer, and nothing would close any more.
+    #[test]
+    fn a_window_that_never_started_does_not_keep_the_app_open() {
+        let windows = Windows::default();
+        for label in ["main", "project-1"] {
+            let core = crate::shell::AppCore::unconfigured();
+            let origin = crate::windows::WindowOrigin::CommandLine;
+            assert_eq!(windows.insert(label, core, None, origin), Ok(()));
+        }
+        let editor = windows.add_editor("main", Vec::new(), None);
+        assert!(settling(&windows, &Purpose::Exit).is_empty());
+        let closing = Closing::default();
+        let labels = settling(&windows, &Purpose::Exit);
+        assert!(matches!(
+            closing.settle(Purpose::Exit, labels, None),
+            Next::Decide { .. }
+        ));
+        windows.set_ready("main");
+        assert_eq!(settling(&windows, &Purpose::Exit), ["main"]);
+        windows.set_ready(&editor);
+        assert_eq!(
+            settling(&windows, &Purpose::Exit),
+            ["main".to_owned(), editor.clone()]
+        );
+        assert_eq!(
+            settling(&windows, &Purpose::Window(editor.clone())),
+            [editor]
+        );
+        assert!(settling(&windows, &Purpose::Project("project-1".to_owned())).is_empty());
     }
 }

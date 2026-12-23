@@ -42,6 +42,12 @@ impl Snapshot {
         self.docs.get(&id)
     }
 
+    /// Whether `other` shows the same versions of the same documents, as far as a comparison without looking into
+    /// them tells: `false` may be wrong. Two previews of one change may have one revision but different documents.
+    pub fn same_documents(&self, other: &Snapshot) -> bool {
+        self.docs.ptr_eq(&other.docs)
+    }
+
     /// All documents, ordered by id.
     pub fn documents(&self) -> impl Iterator<Item = &Arc<Document>> {
         self.docs.values()

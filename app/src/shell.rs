@@ -7,8 +7,8 @@
 //! project window. The app ends when no project window is left and the welcome window is hidden.
 
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use api::dto::ErrorDto;
 use camino::{Utf8Path, Utf8PathBuf};
@@ -20,12 +20,12 @@ use tauri_specta::Event;
 use crate::bridge::internal;
 use crate::splash::{Splash, TIMEOUT};
 use crate::state::{RecentProject, UserState};
-use crate::windows::{SPLASH, TOOL_PREFIX, WELCOME, WindowOrigin, Windows};
+use crate::windows::{MAIN, SPLASH, TOOL_PREFIX, WELCOME, WindowOrigin, Windows};
 
 /// The state of the shell, shared by all windows.
 pub struct Shell {
     /// The user-wide state: recent projects, the folder chosen last, the projects open at exit.
-    pub user: UserState,
+    pub user: Arc<UserState>,
     /// The user's settings, one handle for every core and window.
     pub settings: api::UserSettings,
     /// Tells the windows when what they follow of the user's settings changed, here or on disk.
@@ -64,7 +64,7 @@ impl Shell {
             })
         };
         Shell {
-            user,
+            user: Arc::new(user),
             settings,
             _ui: ui,
             splash: Splash::new(started),
@@ -128,6 +128,9 @@ pub enum WelcomeAfter {
     Never,
 }
 
+/// How long the list of recent projects waits for their drives; what a drive says later follows as a change.
+const LOOK_UP_WAIT: Duration = Duration::from_millis(300);
+
 /// The title of the open dialog.
 const OPEN_TITLE: &str = "Open File or Project";
 
@@ -186,19 +189,57 @@ pub(crate) fn new_core(app: &AppHandle) -> Result<AppCore, api::ApiError> {
     .map(AppCore)
 }
 
-/// Opens a project window `label` around `core` that opens `path` when its page is up: where the project's window
-/// was last time, moved onto a monitor that is there.
-pub(crate) fn project_window(
+/// Opens the project in `path` in a new window; if a window shows or opens it already, that one comes to the front.
+/// Returns the label of the window.
+pub(crate) fn open_window(
     app: &AppHandle,
-    label: &str,
-    core: AppCore,
-    path: Option<String>,
+    path: String,
     origin: WindowOrigin,
-) -> Result<(), ErrorDto> {
-    let shared = core.core().clone();
+) -> Result<String, ErrorDto> {
     let windows = app.state::<Windows>();
-    windows.insert(label, core, path.clone(), origin);
-    crate::forward_events(app.clone(), label, &shared).map_err(|e| internal(e.to_string()))?;
+    let elsewhere = |other: String| {
+        crate::bridge::focus(app, &other);
+        Ok(other)
+    };
+    // Asked first, as a core is not made for nothing.
+    if let Some(other) = windows.showing(&crate::windows::target_of(&path), "") {
+        return elsewhere(other);
+    }
+    let core = new_core(app).map_err(ErrorDto::from)?;
+    let label = windows.next_label();
+    if let Err(other) = windows.insert(&label, core, Some(path), origin) {
+        return elsewhere(other);
+    }
+    build_project_window(app, &label)?;
+    Ok(label)
+}
+
+/// Opens the first project window, for the project in `path` of the command line.
+fn open_main(app: &AppHandle, path: String) -> Result<bool, ErrorDto> {
+    let core = new_core(app).map_err(ErrorDto::from)?;
+    app.state::<Windows>()
+        .insert(MAIN, core, Some(path), WindowOrigin::CommandLine)
+        .map_err(|other| internal(format!("{other} shows the project")))?;
+    build_project_window(app, MAIN).map(|()| true)
+}
+
+/// Builds the project window `label`, which opens the project it was added for when its page is up: where the
+/// project's window was last time, moved onto a monitor that is there. Without it, the window is forgotten.
+fn build_project_window(app: &AppHandle, label: &str) -> Result<(), ErrorDto> {
+    let windows = app.state::<Windows>();
+    let core = windows
+        .core(label)
+        .ok_or_else(|| internal(format!("the window {label} has no core")))?;
+    let built = crate::forward_events(app.clone(), label, &core)
+        .map_err(|err| internal(err.to_string()))
+        .and_then(|()| build_window_of(app, label, windows.startup(label)));
+    if built.is_err() {
+        crate::end_window(app, label);
+    }
+    built
+}
+
+fn build_window_of(app: &AppHandle, label: &str, path: Option<String>) -> Result<(), ErrorDto> {
     let size = crate::profile::project_window_size(
         app,
         crate::profile::WindowSize {
@@ -212,8 +253,8 @@ pub(crate) fn project_window(
         .try_state::<crate::profile::Launch>()
         .is_some_and(|launch| launch.window_size.is_some());
     let saved = path.as_deref().filter(|_| !fixed).and_then(|path| {
-        let target = api::absolute_path(Utf8Path::new(path)).unwrap_or_else(|_| path.into());
-        app.state::<crate::workspace::Workspaces>().peek(&target)
+        app.state::<crate::workspace::Workspaces>()
+            .peek(&crate::windows::target_of(path))
     });
     builder = crate::workspace::place(
         app,
@@ -224,12 +265,10 @@ pub(crate) fn project_window(
             height: 400.0,
         },
     );
-    let built = builder.build();
-    if let Err(err) = built {
-        crate::end_window(app, label);
-        return Err(internal(err.to_string()));
-    }
-    Ok(())
+    builder
+        .build()
+        .map(drop)
+        .map_err(|err| internal(err.to_string()))
 }
 
 /// The start window: small, without decorations, centered, not in the task bar. Hidden until its page has
@@ -329,14 +368,14 @@ pub(crate) fn watch_start(app: AppHandle) {
 }
 
 /// Keeps the projects of the project windows but `except` as the ones to open at the next start: after a project opened
-/// or closed in a window, and when a window closes while the app goes on.
+/// or closed in a window, when a window closes, and at „Exit“.
 pub(crate) fn record_open(app: &AppHandle, except: &str) {
     let projects = app.state::<Windows>().projects(except);
     app.state::<Shell>().user.set_open(&projects);
 }
 
 /// The project window `label` is gone: unless the app ends with it („Exit“, or the last window without the
-/// welcome window), its project is no longer one to open at the next start.
+/// welcome window), its project is no longer one to open at the next start. One it was still opening counts as well.
 pub(crate) fn project_window_closed(app: &AppHandle, label: &str) {
     let shell = app.state::<Shell>();
     if shell.exiting.load(std::sync::atomic::Ordering::SeqCst) {
@@ -345,32 +384,69 @@ pub(crate) fn project_window_closed(app: &AppHandle, label: &str) {
     let welcome_shown = app
         .get_webview_window(WELCOME)
         .is_some_and(|w| w.is_visible().unwrap_or(false));
-    if app.state::<Windows>().len() > 1 || welcome_shown {
-        record_open(app, label);
-    }
+    let goes_on = app.state::<Windows>().len() > 1 || welcome_shown;
+    record_open(app, if goes_on { label } else { "" });
 }
 
-/// Opens the projects open when the app ended last, each in a window of its own; `false`
-/// if there is none.
-pub(crate) fn reopen(app: &AppHandle) -> Result<bool, String> {
-    let projects = app.state::<Shell>().user.open_at_exit();
-    for (i, project) in projects.iter().enumerate() {
-        let core = new_core(app).map_err(|e| e.to_string())?;
-        let label = if i == 0 {
-            crate::windows::MAIN.to_owned()
+/// Opens the project in `path` of the command line, else the projects open when the app ended last, each in a window
+/// of its own, else the welcome window. On a thread of its own: asking for the projects may wait for a drive, and the
+/// start window draws meanwhile.
+pub(crate) fn start(app: &AppHandle, path: Option<String>) -> std::io::Result<()> {
+    let app = app.clone();
+    std::thread::Builder::new()
+        .name("start".to_owned())
+        .spawn(move || {
+            let error = match path.map_or_else(|| reopen(&app), |path| open_main(&app, path)) {
+                Ok(true) => return,
+                Ok(false) => None,
+                Err(err) => {
+                    tracing::error!(message = err.message, "cannot open a project window");
+                    Some(err.message)
+                }
+            };
+            show_welcome(&app, error);
+        })
+        .map(drop)
+}
+
+/// Opens the projects open when the app ended last; `false` if there is none, the error of the last one if none of
+/// their windows opened.
+fn reopen(app: &AppHandle) -> Result<bool, ErrorDto> {
+    let windows = app.state::<Windows>();
+    let mut labels: Vec<String> = Vec::new();
+    let mut failed = None;
+    // Every project has its window before the first one can open: that keeps the list of open projects whole.
+    for project in app.state::<Shell>().user.open_at_exit() {
+        let label = if labels.is_empty() {
+            MAIN.to_owned()
         } else {
-            app.state::<Windows>().next_label()
+            windows.next_label()
         };
-        project_window(
-            app,
-            &label,
-            core,
-            Some(project.to_string()),
-            WindowOrigin::CommandLine,
-        )
-        .map_err(|e| e.message)?;
+        let core = match new_core(app) {
+            Ok(core) => core,
+            Err(err) => {
+                failed = Some(ErrorDto::from(err));
+                continue;
+            }
+        };
+        let project = Some(project.into_string());
+        if let Err(other) = windows.insert(&label, core, project, WindowOrigin::CommandLine) {
+            tracing::warn!(other, "a project was open twice");
+            continue;
+        }
+        labels.push(label);
     }
-    Ok(!projects.is_empty())
+    let mut opened = false;
+    for label in &labels {
+        match build_project_window(app, label) {
+            Ok(()) => opened = true,
+            Err(err) => failed = Some(err),
+        }
+    }
+    match failed {
+        Some(err) if !opened => Err(err),
+        _ => Ok(opened),
+    }
 }
 
 /// Ends the app if no project window is left and the welcome window is hidden or gone.
@@ -396,6 +472,7 @@ pub fn ready(
     if window.label().starts_with(TOOL_PREFIX) && !windows.tool_ready(window.label()) {
         return;
     }
+    windows.set_ready(window.label());
     let shown = window.show().and_then(|()| window.set_focus());
     if let Err(err) = shown {
         tracing::warn!(%err, label = window.label(), "cannot show the window");
@@ -482,8 +559,15 @@ pub fn open_link(href: String) -> Result<(), ErrorDto> {
 /// with `xdg-open`. Without a new dependency.
 #[tauri::command]
 #[specta::specta]
-pub fn reveal_in_explorer(path: String) -> Result<(), ErrorDto> {
-    let path = revealable(&path).map_err(internal)?;
+pub async fn reveal_in_explorer(path: String) -> Result<(), ErrorDto> {
+    // Asking for the path may wait for a drive.
+    tauri::async_runtime::spawn_blocking(move || reveal(&path))
+        .await
+        .map_err(|err| internal(err.to_string()))?
+}
+
+fn reveal(path: &str) -> Result<(), ErrorDto> {
+    let path = revealable(path).map_err(internal)?;
     #[cfg(windows)]
     let mut command = {
         use std::os::windows::process::CommandExt;
@@ -603,7 +687,7 @@ pub fn reveal_log(app: AppHandle) -> Result<(), ErrorDto> {
         .try_state::<crate::profile::Dirs>()
         .and_then(|dirs| dirs.log.clone());
     let place = log_place(folder).map_err(internal)?;
-    reveal_in_explorer(place.to_string_lossy().into_owned())
+    reveal(&place.to_string_lossy())
 }
 
 /// What „Show Log“ shows of the log folder `folder`: its newest daily file, else the folder itself.
@@ -612,11 +696,24 @@ fn log_place(folder: Option<PathBuf>) -> Result<PathBuf, String> {
     Ok(crate::log::newest(&folder).unwrap_or(folder))
 }
 
-/// The recent projects, newest first.
+/// The recent projects, newest first. A drive that does not answer soon holds nothing up: what it says about its
+/// projects follows as a `RecentChangedEvent`.
 #[tauri::command]
 #[specta::specta]
-pub fn recent_projects(shell: State<'_, Shell>) -> Vec<RecentProject> {
-    shell.user.list()
+pub async fn recent_projects(app: AppHandle) -> Vec<RecentProject> {
+    let listed = tauri::async_runtime::spawn_blocking(move || recent_now(&app)).await;
+    listed.unwrap_or_else(|err| {
+        tracing::warn!(%err, "cannot list the recent projects");
+        Vec::new()
+    })
+}
+
+/// The recent projects as their drives say within [`LOOK_UP_WAIT`]; every window hears what comes later.
+fn recent_now(app: &AppHandle) -> Vec<RecentProject> {
+    let user = &app.state::<Shell>().user;
+    let late = app.clone();
+    user.look_up_recent(LOOK_UP_WAIT, move || tell_recent(&late));
+    user.list()
 }
 
 /// For each of `paths` whether it names the same place as `place`: which recent project a window shows.
@@ -637,16 +734,30 @@ pub async fn same_places(place: String, paths: Vec<String>) -> Vec<bool> {
     })
 }
 
-/// Puts `path` on top of the recent projects and tells every window.
+/// Puts `path` on top of the recent projects and tells every window, on a thread of its own: comparing it with the
+/// other projects may wait for their drives.
 pub(crate) fn remember(app: &AppHandle, path: &Utf8Path) {
-    let shell = app.state::<Shell>();
-    shell.user.add(path, path.is_dir(), now_ms());
-    recent_changed(app, &shell);
+    let (app, path, folder, opened) = (app.clone(), path.to_owned(), path.is_dir(), now_ms());
+    let spawned = std::thread::Builder::new()
+        .name("remember".to_owned())
+        .spawn(move || {
+            app.state::<Shell>().user.add(&path, folder, opened);
+            recent_changed(&app);
+        });
+    if let Err(err) = spawned {
+        tracing::warn!(%err, "cannot keep the project among the recent ones");
+    }
 }
 
-/// Tells every window the recent projects anew: an entry came, went or was renamed.
-pub(crate) fn recent_changed(app: &AppHandle, shell: &Shell) {
-    if let Err(err) = RecentChangedEvent(shell.user.list()).emit(app) {
+/// Tells every window the recent projects anew: an entry came, went or was renamed. Waits up to [`LOOK_UP_WAIT`].
+pub(crate) fn recent_changed(app: &AppHandle) {
+    recent_now(app);
+    tell_recent(app);
+}
+
+/// Sends every window the recent projects as they are known.
+fn tell_recent(app: &AppHandle) {
+    if let Err(err) = RecentChangedEvent(app.state::<Shell>().user.list()).emit(app) {
         tracing::warn!(%err, "cannot tell the windows about the recent projects");
     }
 }
@@ -656,7 +767,8 @@ pub(crate) fn recent_changed(app: &AppHandle, shell: &Shell) {
 #[specta::specta]
 pub fn forget_recent(app: AppHandle, shell: State<'_, Shell>, path: String) {
     shell.user.forget(Utf8Path::new(&path));
-    recent_changed(&app, &shell);
+    // The others are as they were: their drives are not asked.
+    tell_recent(&app);
 }
 
 /// What the windows follow of the user's settings.
@@ -847,19 +959,15 @@ pub async fn open_from_welcome(
     windows: State<'_, Windows>,
     path: String,
 ) -> Result<(), ErrorDto> {
-    let target = api::absolute_path(Utf8Path::new(&path)).unwrap_or_else(|_| path.clone().into());
-    if let Some(other) = windows.showing(&target, "") {
-        crate::bridge::focus(&app, &other);
-        if let Some(welcome) = app.get_webview_window(WELCOME)
-            && let Err(err) = welcome.hide()
-        {
-            tracing::warn!(%err, "cannot hide the welcome window");
-        }
-        return Ok(());
+    let label = open_window(&app, path, WindowOrigin::Welcome)?;
+    // A new window hides the welcome window once its page is ready.
+    if windows.is_ready(&label)
+        && let Some(welcome) = app.get_webview_window(WELCOME)
+        && let Err(err) = welcome.hide()
+    {
+        tracing::warn!(%err, "cannot hide the welcome window");
     }
-    let core = new_core(&app).map_err(ErrorDto::from)?;
-    let label = windows.next_label();
-    project_window(&app, &label, core, Some(path), WindowOrigin::Welcome)
+    Ok(())
 }
 
 /// Closes this project window, whose project is closed or never opened, and shows the
@@ -895,8 +1003,12 @@ pub fn exit(app: AppHandle) {
     crate::close::exit(&app);
 }
 
-/// The app ends with the project windows closing now: their projects are the ones to open at the next start.
+/// The app ends with the project windows closing now: their projects are the ones to open at the next start, also
+/// those still opening. Without a window yet, the projects of the last time stay.
 pub(crate) fn exiting(app: &AppHandle) {
+    if !app.state::<Windows>().is_empty() {
+        record_open(app, "");
+    }
     app.state::<Shell>()
         .exiting
         .store(true, std::sync::atomic::Ordering::SeqCst);

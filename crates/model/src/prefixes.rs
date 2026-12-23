@@ -8,6 +8,10 @@ use std::fmt;
 
 use imbl::OrdMap;
 
+use crate::Format;
+use crate::vocab::{XML, XMLNS};
+use crate::wellformed::is_absolute_iri;
+
 /// Prefix names mapped to namespace IRIs, ordered by name; the default prefix has the name `""`.
 ///
 /// Cloning is cheap: the copy shares the entries until one side changes.
@@ -77,6 +81,27 @@ pub fn is_prefix_name(name: &str) -> bool {
     is_name_start_char(first)
         && name.chars().all(|c| is_name_char(c) || c == '.')
         && !name.ends_with('.')
+}
+
+/// Whether a document in `format` can declare a prefix named `name` for `namespace`, as far as the name goes. RDF/XML
+/// takes the names of XML: any NCName, but `xmlns` is no prefix and `xml` always names its own namespace.
+pub fn name_fits(format: Format, name: &str, namespace: &str) -> bool {
+    match format {
+        Format::RdfXml => {
+            name.is_empty()
+                || crate::owlapi::is_ncname(name)
+                    && name != "xmlns"
+                    && (name != "xml" || namespace == XML)
+        }
+        _ => is_prefix_name(name),
+    }
+}
+
+/// Whether a document in `format` can declare a prefix named `name` for `namespace`, as far as the namespace goes: an
+/// absolute IRI; in RDF/XML not one of the two XML reserves.
+pub fn namespace_fits(format: Format, name: &str, namespace: &str) -> bool {
+    is_absolute_iri(namespace)
+        && (format != Format::RdfXml || (namespace != XMLNS && (namespace != XML || name == "xml")))
 }
 
 /// Whether `local` can follow a prefix as it is: a conservative `PN_LOCAL` that Turtle, SPARQL, the functional

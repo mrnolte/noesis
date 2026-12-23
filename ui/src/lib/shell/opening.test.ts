@@ -262,4 +262,95 @@ describe("opening", () => {
     expect(names(calls)).toEqual(["request_close"]);
     expect(ws.project?.root).toBe("/a");
   });
+
+  it("a_second_project_does_not_take_over_a_window_that_still_opens_one", async () => {
+    let finish: (info: ProjectInfo) => void = () => {};
+    const calls = bridge({ open_project: () => new Promise<ProjectInfo>((resolve) => (finish = resolve)) });
+    ws = new Workspace();
+    const looks: (string | null)[] = [];
+    ws.saved = { before: async (path) => void looks.push(path), after: async () => true };
+    const opening = new Opening(ws);
+    const started = opening.start({ path: "/a", data_view_bench: false, origin: "Welcome" });
+    await until(() => names(calls).includes("open_project"));
+    await opening.pick("/b");
+    await opening.answer("this");
+    expect(ws.opening).toBe(true);
+    expect(ws.openingPath).toBe("/a");
+    expect(looks).toEqual(["/a"]);
+    expect(names(calls)).toEqual(["open_project"]);
+    // The question stays: the other project can still open in a window of its own.
+    expect(opening.question?.path).toBe("/b");
+    await opening.answer("new");
+    expect(calls).toContainEqual(["open_in_new_window", { path: "/b" }]);
+    finish(project("/a"));
+    await started;
+    expect(ws.project?.root).toBe("/a");
+  });
+
+  it("a_workspace_refuses_a_second_opening_and_keeps_the_first", async () => {
+    let finish: (info: ProjectInfo) => void = () => {};
+    const calls = bridge({ open_project: () => new Promise<ProjectInfo>((resolve) => (finish = resolve)) });
+    ws = new Workspace();
+    const first = ws.open("/a");
+    await until(() => names(calls).includes("open_project"));
+    expect((await ws.open("/b", true)).type).toBe("kept");
+    expect(ws.openingPath).toBe("/a");
+    expect(ws.opening).toBe(true);
+    finish(project("/a"));
+    expect((await first).type).toBe("opened");
+  });
+
+  it("a_project_open_just_before_cancel_closes_with_its_window", async () => {
+    let finish: (info: ProjectInfo) => void = () => {};
+    const calls = bridge({
+      open_project: () => new Promise<ProjectInfo>((resolve) => (finish = resolve)),
+      close_project: () => 5,
+    });
+    ws = new Workspace();
+    const opening = new Opening(ws);
+    const started = opening.start({ path: "/a", data_view_bench: false, origin: "NewWindow" });
+    await until(() => names(calls).includes("open_project"));
+    const cancelled = opening.cancel();
+    finish(project("/a"));
+    await Promise.all([started, cancelled]);
+    await until(() => names(calls).includes("close_project_window"));
+    expect(calls).toContainEqual(["close_project_window", { welcome: "Never", error: null }]);
+  });
+
+  it("cancel_before_the_core_knows_the_opening_is_said_again_until_it_does", async () => {
+    let finish: (reason: unknown) => void = () => {};
+    let asked = 0;
+    const calls = bridge({
+      open_project: () => new Promise<ProjectInfo>((_, reject) => (finish = reject)),
+      close_project: () => {
+        asked += 1;
+        if (asked < 3) throw error("NoProject");
+        finish(error("Cancelled"));
+        return 5;
+      },
+    });
+    ws = new Workspace();
+    const opening = new Opening(ws);
+    const started = opening.start({ path: "/a", data_view_bench: false, origin: "NewWindow" });
+    await until(() => names(calls).includes("open_project"));
+    await Promise.all([started, opening.cancel()]);
+    await until(() => names(calls).includes("close_project_window"));
+    expect(asked).toBe(3);
+    expect(ws.notifications.list).toEqual([]);
+  });
+
+  it("a_project_that_does_not_open_leaves_the_one_the_core_still_has", async () => {
+    const calls = bridge({
+      open_project: () => {
+        throw error("Io", "/b: access denied");
+      },
+      project_info: () => project("/a"),
+    });
+    ws = withProject();
+    const opening = new Opening(ws);
+    await opening.pick("/b");
+    await opening.answer("this");
+    expect(ws.project?.root).toBe("/a");
+    expect(names(calls)).not.toContain("close_project_window");
+  });
 });

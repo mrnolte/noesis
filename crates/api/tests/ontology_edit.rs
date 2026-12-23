@@ -319,6 +319,31 @@ fn prefix_add_needs_name() {
     assert!(view(&project, o).prefixes.iter().any(|p| p.name == "bla"));
 }
 
+/// XML allows names Turtle does not, and reserves others.
+#[test]
+fn prefix_names_follow_the_format() {
+    let dir = folder();
+    for (file, text) in [("o.ttl", TURTLE), ("o.owl", RDF_XML)] {
+        fs::write(dir.path.join(file), text).unwrap_or_else(|e| panic!("{e}"));
+    }
+    let project = open(&dir.path, &[]);
+    let refused = |file: &str, name: &str| match add_prefix(&project, doc(&project, file), name) {
+        Ok(()) => false,
+        Err(ApiError::Field(error)) => {
+            assert_eq!(error.part, FieldPart::Name, "{file} {name}");
+            true
+        }
+        Err(error) => panic!("{file} {name}: {error}"),
+    };
+    for name in ["_ex", "ex."] {
+        assert!(refused("o.ttl", name), "{name}");
+        assert!(!refused("o.owl", name), "{name}");
+    }
+    for name in ["xmlns", "xml", "2x"] {
+        assert!(refused("o.owl", name), "{name}");
+    }
+}
+
 #[test]
 fn prefix_add_existing_name_is_error() {
     let (_dir, project, o) = turtle_project();

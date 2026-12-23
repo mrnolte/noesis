@@ -1,6 +1,6 @@
 //! Model changes written into the source text.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use commands::{Accept, Command, ReadBack, Rejection, ViolationKind, Writer};
@@ -1388,26 +1388,61 @@ fn a_declaration_in_an_import_is_enough() {
     assert!(!text_of(&writer, doc).contains(":q a owl:ObjectProperty"));
 }
 
-#[test]
-#[should_panic(expected = "MissingDeclarations")]
-fn a_new_imported_declaration_counts_in_the_same_transaction() {
-    let mut writer = Writer::new();
-    let doc = input::read_document(&mut writer, Format::Turtle, TURTLE);
-    let imported = writer.add_document(
-        "q.ofn".into(),
-        Default::default(),
-        parse(&format!("Ontology(<{EX}q>)")),
-    );
-    writer.set_import_closure(Arc::new(move |_, d| {
-        if d == doc {
+const Q_ONTOLOGY: &str = "Prefix(:=<http://example.org/>)\nOntology(<http://example.org/q>)";
+
+/// `doc` and the document `imported`, if `doc` has an import: as the state asked about says.
+fn import_as_declared(writer: &mut Writer, doc: DocId, imported: DocId) {
+    writer.set_import_closure(Arc::new(move |snapshot, d| {
+        let imports = snapshot
+            .document(d)
+            .is_some_and(|d| d.store().by_kind(ComponentKind::Import).next().is_some());
+        if d == doc && imports {
             vec![doc, imported]
         } else {
             vec![d]
         }
     }));
-    let change = tx(
-        &writer,
-        vec![
+}
+
+/// Horned-OWL reads the text of `doc` with the declarations of `imported` to the components of the model.
+fn assert_reads_with_import(writer: &Writer, doc: DocId, imported: DocId) {
+    let import = parse(&text_of(writer, imported));
+    let read = ok(model::load(
+        text_of(writer, doc).as_bytes(),
+        &LoadOptions {
+            format: Some(Format::Turtle),
+            imports: &[&import],
+            ..LoadOptions::default()
+        },
+    ));
+    let set = |comps: Vec<Comp>| -> HashSet<Comp> {
+        comps
+            .into_iter()
+            .filter(|c| c.kind() != ComponentKind::DocIRI)
+            .collect()
+    };
+    let snapshot = writer.snapshot();
+    let store = some(snapshot.document(doc), "document").store();
+    assert_eq!(
+        set(read.components.iter().map(|c| (**c).clone()).collect()),
+        set(store.iter().map(|(_, c)| c.clone()).collect())
+    );
+}
+
+#[test]
+fn a_new_imported_declaration_counts_in_the_same_transaction() {
+    for reversed in [false, true] {
+        let mut writer = Writer::new();
+        let doc = input::read_document(&mut writer, Format::Turtle, TURTLE);
+        let imported = input::read_document(&mut writer, Format::Functional, Q_ONTOLOGY);
+        writer.set_import_closure(Arc::new(move |_, d| {
+            if d == doc {
+                vec![doc, imported]
+            } else {
+                vec![d]
+            }
+        }));
+        let mut commands = vec![
             Command::AddComponent {
                 doc: imported,
                 component: declare_q(),
@@ -1416,14 +1451,106 @@ fn a_new_imported_declaration_counts_in_the_same_transaction() {
                 doc,
                 component: undeclared_restriction("C", "A"),
             },
-        ],
+        ];
+        if reversed {
+            commands.reverse();
+        }
+        let applied = apply(&mut writer, commands);
+        assert_eq!(applied.created.len(), 2);
+        let texts = [doc, imported].map(|d| text_of(&writer, d));
+        assert!(!texts[0].contains(":q a owl:ObjectProperty"));
+        for _ in 0..2 {
+            assert_reads_with_import(&writer, doc, imported);
+            assert!(ok(writer.undo()).is_some());
+            assert_eq!(text_of(&writer, doc), TURTLE);
+            assert_eq!(text_of(&writer, imported), Q_ONTOLOGY);
+            assert!(ok(writer.redo()).is_some());
+            assert_eq!([doc, imported].map(|d| text_of(&writer, d)), texts);
+        }
+        // The last declaration goes only with its last use.
+        let snapshot = writer.snapshot();
+        let declaration = key_of(&snapshot, imported, &declare_q());
+        let usage = key_of(&snapshot, doc, &undeclared_restriction("C", "A"));
+        let undo = writer.undo_state();
+        let rejection = reject(
+            &mut writer,
+            vec![Command::RemoveComponent { id: declaration }],
+        );
+        assert!(
+            matches!(
+                &rejection,
+                Rejection::Invalid(v) if matches!(&v[0].kind, ViolationKind::DeclarationStillUsed { .. })
+            ),
+            "{rejection}"
+        );
+        assert_eq!([doc, imported].map(|d| text_of(&writer, d)), texts);
+        assert_eq!(writer.undo_state(), undo);
+        apply(
+            &mut writer,
+            vec![
+                Command::RemoveComponent { id: declaration },
+                Command::RemoveComponent { id: usage },
+            ],
+        );
+        assert!(ok(writer.undo()).is_some());
+        assert_eq!([doc, imported].map(|d| text_of(&writer, d)), texts);
+    }
+}
+
+/// The import closure is that of the state the transaction makes: an import it adds counts, one it removes does not.
+#[test]
+fn an_import_counts_from_the_transaction_that_adds_it() {
+    let import = || {
+        Arc::new(Comp::from(model::annotation::import(
+            "http://example.org/q",
+        )))
+    };
+    let mut writer = Writer::new();
+    let doc = input::read_document(&mut writer, Format::Turtle, TURTLE);
+    let imported = input::read_document(&mut writer, Format::Functional, Q_ONTOLOGY);
+    import_as_declared(&mut writer, doc, imported);
+    apply(
+        &mut writer,
+        vec![Command::AddComponent {
+            doc: imported,
+            component: declare_q(),
+        }],
     );
-    let applied = writer.apply(change).unwrap();
-    assert_eq!(applied.created.len(), 2);
-    assert!(!text_of(&writer, doc).contains(":q a owl:ObjectProperty"));
+    let add = |component| Command::AddComponent { doc, component };
+    let missing = |rejection: &Rejection| {
+        matches!(
+            rejection,
+            Rejection::Invalid(v) if matches!(&v[0].kind, ViolationKind::MissingDeclarations { .. })
+        )
+    };
+    // Not reachable: nothing changes.
+    let (revision, undo) = (writer.revision(), writer.undo_state());
+    let rejection = reject(&mut writer, vec![add(undeclared_restriction("C", "A"))]);
+    assert!(missing(&rejection), "{rejection}");
+    assert_eq!(text_of(&writer, doc), TURTLE);
+    assert_eq!((writer.revision(), writer.undo_state()), (revision, undo));
+
+    apply(
+        &mut writer,
+        vec![add(undeclared_restriction("C", "A")), add(import())],
+    );
+    assert_reads_with_import(&writer, doc, imported);
+    let with_import = text_of(&writer, doc);
     assert!(ok(writer.undo()).is_some());
     assert_eq!(text_of(&writer, doc), TURTLE);
     assert!(ok(writer.redo()).is_some());
+    assert_eq!(text_of(&writer, doc), with_import);
+
+    let id = key_of(&writer.snapshot(), doc, &import());
+    let rejection = reject(
+        &mut writer,
+        vec![
+            Command::RemoveComponent { id },
+            add(undeclared_restriction("B", "A")),
+        ],
+    );
+    assert!(missing(&rejection), "{rejection}");
+    assert_eq!(text_of(&writer, doc), with_import);
 }
 
 #[test]
@@ -2527,4 +2654,114 @@ fn the_last_blocks_go_together() {
         writer.undo().unwrap();
         assert_eq!(text_of(&writer, doc), text, "{format}");
     }
+}
+
+/// The comments of `text` after `#`, in order.
+fn hash_comments(text: &str) -> Vec<&str> {
+    text.lines()
+        .filter_map(|line| {
+            line.split_once(" # ")
+                .map(|(_, comment)| comment.trim_end())
+        })
+        .collect()
+}
+
+/// Comments between the entries of a statement or a frame stay, each once and in order, whichever entries go and
+/// whether a new one comes.
+#[test]
+fn comments_between_entries_stay() {
+    let label = |value: &str| {
+        let b = Build::new_arc();
+        Arc::new(Comp::from(Component::from(
+            horned_owl::model::AnnotationAssertion {
+                subject: b.iri(format!("{EX}D")).into(),
+                ann: horned_owl::model::Annotation {
+                    ap: b.annotation_property("http://www.w3.org/2000/01/rdf-schema#label"),
+                    av: horned_owl::model::Literal::Simple {
+                        literal: value.to_owned(),
+                    }
+                    .into(),
+                    ann: model::Annotations::new(),
+                },
+            },
+        )))
+    };
+    let turtle = format!(
+        "{TURTLE}\n:D a owl:Class ; # one\n    # two\n    rdfs:subClassOf :A , # three\n        :B , # four\n        # five\n        :C ; # six\n    rdfs:label # seven\n        \"d\" .\n"
+    );
+    let manchester = format!(
+        "Prefix: : <{EX}>\nPrefix: rdfs: <http://www.w3.org/2000/01/rdf-schema#>\n\nOntology: <{EX}o>\n\nClass: :A\n\nClass: :B\n\nClass: :C\n\nClass: :D\n    # two\n    Annotations: \n        rdfs:label \"d\" # three\n    SubClassOf: \n        :A, # four\n        # five\n        :B,\n        :C\n"
+    );
+    for (format, text) in [(Format::Turtle, turtle), (Format::Manchester, manchester)] {
+        let expected: BTreeSet<&str> = hash_comments(&text).into_iter().collect();
+        let old = [
+            sub_class_of("D", "A"),
+            sub_class_of("D", "B"),
+            sub_class_of("D", "C"),
+            label("d"),
+        ];
+        for removed in 0..16u32 {
+            for added in [
+                None,
+                Some(label("new")),
+                Some(Arc::new(Comp::from(Component::from(EquivalentClasses(
+                    vec![class("D"), class("B")],
+                ))))),
+            ] {
+                let mut writer = Writer::new();
+                let doc = input::read_document(&mut writer, format, &text);
+                let snapshot = writer.snapshot();
+                let commands: Vec<Command> = old
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| removed & (1 << i) != 0)
+                    .map(|(_, comp)| Command::RemoveComponent {
+                        id: key_of(&snapshot, doc, comp),
+                    })
+                    .chain(added.map(|component| Command::AddComponent { doc, component }))
+                    .collect();
+                if commands.is_empty() {
+                    continue;
+                }
+                apply(&mut writer, commands);
+                assert_text_is_model(&writer, doc, format);
+                let new = text_of(&writer, doc);
+                let found = hash_comments(&new);
+                assert_eq!(found.len(), expected.len(), "{removed:b}\n{new}");
+                assert_eq!(
+                    found.into_iter().collect::<BTreeSet<_>>(),
+                    expected,
+                    "{removed:b}\n{new}"
+                );
+                ok(writer.undo());
+                assert_eq!(text_of(&writer, doc), text);
+                ok(writer.redo());
+                assert_eq!(text_of(&writer, doc), new);
+            }
+        }
+    }
+}
+
+/// A new import goes before the annotations of a Manchester header and leaves the comment above them alone.
+#[test]
+fn a_new_import_keeps_the_comment_above_the_annotations() {
+    let text = format!(
+        "Prefix: : <{EX}>\nPrefix: rdfs: <http://www.w3.org/2000/01/rdf-schema#>\n\nOntology: <{EX}o>\n# note\nAnnotations: rdfs:label \"o\"\n\nClass: :A\n"
+    );
+    let mut writer = Writer::new();
+    let doc = input::read_document(&mut writer, Format::Manchester, &text);
+    apply(
+        &mut writer,
+        vec![Command::AddComponent {
+            doc,
+            component: Arc::new(Comp::from(model::annotation::import(
+                "http://example.org/q",
+            ))),
+        }],
+    );
+    assert_text_is_model(&writer, doc, Format::Manchester);
+    assert_eq!(
+        text_of(&writer, doc),
+        text.replace("# note", "Import: :q\n# note")
+    );
 }

@@ -5,13 +5,21 @@
 //! (a single file: in the app's data folder). Read tolerantly: unknown fields are ignored, missing ones take their
 //! default, an entry that does not fit (a tab, a group, a window) drops alone; a file that does not read at all is
 //! set aside as `.bak` and the window layout starts anew („Window Layout Was Reset“).
+//!
+//! The state of a project is held in a window exactly while the core of the window has the project open. While it
+//! opens, the file is only read ([`Workspaces::part_of`]) and held by the opening ([`Prepared`]); an opening that is
+//! cancelled, fails or loses its window therefore writes nothing. While a project is about to close or to be
+//! replaced, its state is written once and then left alone ([`Workspaces::leave`]): what goes with the project is no
+//! choice of the user.
 
-use std::collections::{BTreeMap, HashMap};
-use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::io::ErrorKind;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use api::dto::ErrorDto;
 use api::paths::FileKey;
+use api::workspace::SettingsError;
 use api::{Core, CurrentOntology, DocId, ProjectInfo};
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::de::DeserializeOwned;
@@ -29,6 +37,10 @@ pub const VERSION: u32 = 1;
 
 /// How long changes collect before the file is written.
 const DEBOUNCE: Duration = Duration::from_secs(1);
+
+/// How long a window stays at a place before that counts as its place while it is not maximized: the system reports
+/// the place of a maximized window before it says that the window is maximized.
+const SETTLED: Duration = Duration::from_millis(500);
 
 /// The message when the file did not read and the layout starts anew.
 pub const RESET: &str = "Window Layout Was Reset";
@@ -362,15 +374,6 @@ pub struct WorkspaceFile {
     pub tools: BTreeMap<String, Geometry>,
 }
 
-/// What a window gets when its page starts: its part, and a message for the status bar.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Type)]
-pub struct WorkspaceStartup {
-    /// What the window showed last time; `None` the first time.
-    pub part: Option<WindowPart>,
-    /// „Window Layout Was Reset“ after a file that did not read.
-    pub notice: Option<String>,
-}
-
 /// The items of a list that read; the others drop alone. Not a list: none.
 fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Vec<T>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
@@ -470,30 +473,104 @@ pub fn doc_path(root: &Utf8Path, path: &Utf8Path) -> String {
 struct Held {
     /// The file it is written to.
     file: Utf8PathBuf,
-    /// What is saved, as read or last sent.
+    /// What is saved, as read or last sent; its editor windows are in `editors` and `waiting`.
     state: WorkspaceFile,
     /// The editor windows open now, by label: their parts and geometry.
     editors: BTreeMap<String, SavedWindow>,
-    /// The editor windows to open again, taken once after the project window restored its own.
-    restore: Vec<SavedWindow>,
+    /// The editor windows of last time that are not open again yet.
+    waiting: VecDeque<SavedWindow>,
+    /// Where the windows are while not maximized, by label.
+    normal: HashMap<String, Normal>,
     /// A write is scheduled.
     pending: bool,
+    /// The project is about to go from the window: its state was written and stays as it is.
+    leaving: bool,
     /// Writing failed once and said so.
     warned: bool,
-    /// „Window Layout Was Reset“, for the page, once.
-    notice: Option<String>,
+    /// Held while the file is written, so that an older state never replaces a newer one.
+    writing: Arc<Mutex<()>>,
 }
 
-/// The state of a project about to open in a window, held only once the core opened the project.
-pub struct Prepared(Next);
+impl Held {
+    fn new(file: Utf8PathBuf, state: WorkspaceFile) -> Held {
+        Held {
+            file,
+            waiting: state.editors.iter().cloned().collect(),
+            state,
+            editors: BTreeMap::new(),
+            normal: HashMap::new(),
+            pending: false,
+            leaving: false,
+            warned: false,
+            writing: Arc::new(Mutex::new(())),
+        }
+    }
 
-enum Next {
-    /// The window holds the state of that project already.
-    Keep,
-    /// The state read for it.
-    Read(Box<Held>),
-    /// It has none (a single file without a data folder).
-    None,
+    /// The state as the file takes it.
+    fn saved(&self) -> WorkspaceFile {
+        WorkspaceFile {
+            version: VERSION,
+            editors: self
+                .editors
+                .values()
+                .chain(&self.waiting)
+                .cloned()
+                .collect(),
+            ..self.state.clone()
+        }
+    }
+
+    /// The geometry kept for `window`.
+    fn geometry(&self, window: Which<'_>) -> Option<Geometry> {
+        match window {
+            Which::Project(_) => self.state.main.geometry,
+            Which::Editor(label) => self.editors.get(label).and_then(|e| e.geometry),
+            Which::Tool(_, id) => self.state.tools.get(id).copied(),
+        }
+    }
+
+    fn set_geometry(&mut self, window: Which<'_>, geometry: Geometry) {
+        match window {
+            Which::Project(_) => self.state.main.geometry = Some(geometry),
+            Which::Editor(label) => {
+                self.editors.entry(label.to_owned()).or_default().geometry = Some(geometry);
+            }
+            Which::Tool(_, id) => {
+                self.state.tools.insert(id.to_owned(), geometry);
+            }
+        }
+    }
+}
+
+/// A window of a project whose place is kept, by its label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Which<'a> {
+    /// The project window.
+    Project(&'a str),
+    /// An editor window.
+    Editor(&'a str),
+    /// The window of a tool window, with the id of that one.
+    Tool(&'a str, &'a str),
+}
+
+impl Which<'_> {
+    fn label(&self) -> &str {
+        match self {
+            Which::Project(label) | Which::Editor(label) | Which::Tool(label, _) => label,
+        }
+    }
+}
+
+/// The state of a project about to open in a window, held by the window only once the core opened the project.
+pub struct Prepared {
+    /// `None` for a project without a state (a single file without a data folder).
+    held: Option<Held>,
+    /// The content of the file does not read: the file is set aside before the state takes its place.
+    broken: bool,
+    /// The current ontology to open the project with.
+    pub current: Option<CurrentOntology>,
+    /// For the status bar: „Window Layout Was Reset“, or that the layout will not be saved.
+    pub notice: Option<String>,
 }
 
 /// The UI state of the open projects, by project window label.
@@ -526,105 +603,74 @@ impl Workspaces {
             .map(|data| api::workspace::workspace_path(target, data))
     }
 
-    /// Reads the file of `target` without holding it, for where its project window opens; `None` without one or if
-    /// it does not read.
+    /// Reads the file of `target` without holding it; `None` without one or if it does not read.
     pub fn peek(&self, target: &Utf8Path) -> Option<WorkspaceFile> {
         let file = self.file(target)?;
         let text = api::workspace::read_workspace(&file).ok()??;
         parse(&text)
     }
 
-    /// Holds the state of the project opened from `target` in the window `label`, which shows none yet.
-    pub fn load(&self, label: &str, target: &Utf8Path) {
-        let (prepared, _) = self.prepare(label, target, None);
-        self.install(label, prepared);
+    /// What the project window showed of the project in `target` last time, for the window that opens it; `None` the
+    /// first time.
+    pub fn part_of(&self, target: &Utf8Path) -> Option<WindowPart> {
+        shown_part(self.peek(target)?.main.part)
     }
 
-    /// What the window `label` shows while it opens the project in `target`: its state, held from now on unless the
-    /// window holds the one of another project.
-    pub fn startup_of(&self, label: &str, target: &Utf8Path) -> WorkspaceStartup {
-        let file = self.file(target);
-        let replaces = self
-            .lock()
-            .get(label)
-            .is_some_and(|held| Some(&held.file) != file.as_ref());
-        if replaces {
-            let part = self.peek(target).map(|state| state.main.part);
-            return WorkspaceStartup {
-                part: part.filter(|part| *part != WindowPart::default()),
+    /// Reads the state of the project a window is to open from `target`, without holding it in the window yet
+    /// ([`Workspaces::install`]). Its current ontology is the one kept for it, else `kept` from the store of earlier
+    /// versions, taken over once. With a file whose content does not read, the state starts anew with a message. One
+    /// that cannot be read now (another program holds it, its drive is away) may hold a whole session: it stays as it
+    /// is, and the project has no state this time.
+    pub fn prepare(&self, target: &Utf8Path, kept: Option<CurrentOntology>) -> Prepared {
+        let Some(file) = self.file(target) else {
+            return Prepared {
+                held: None,
+                broken: false,
+                current: kept,
                 notice: None,
             };
-        }
-        self.load(label, target);
-        self.startup(label, label)
-    }
-
-    /// Reads the state of the project the window `label` is to open from `target`, without holding it yet
-    /// ([`Workspaces::install`]), and the current ontology to open it with: the one kept for it, else `kept` from the
-    /// store of earlier versions, taken over once. The state the window holds for that file already stays. A file
-    /// that does not read is set aside and the state starts anew with a message.
-    pub fn prepare(
-        &self,
-        label: &str,
-        target: &Utf8Path,
-        kept: Option<CurrentOntology>,
-    ) -> (Prepared, Option<CurrentOntology>) {
-        let Some(file) = self.file(target) else {
-            return (Prepared(Next::None), None);
         };
-        if let Some(held) = self.lock().get_mut(label)
-            && held.file == file
-        {
-            if held.state.current.is_none() {
-                held.state.current = kept;
+        let read = match api::workspace::read_workspace(&file) {
+            Ok(None) => Some(WorkspaceFile::default()),
+            Ok(Some(text)) => parse(&text),
+            Err(SettingsError::Io { source, .. }) if source.kind() == ErrorKind::InvalidData => {
+                None
             }
-            return (Prepared(Next::Keep), held.state.current.clone());
-        }
-        let (mut state, notice) = match api::workspace::read_workspace(&file) {
-            Ok(None) => (WorkspaceFile::default(), None),
-            Ok(Some(text)) => match parse(&text) {
-                Some(state) => (state, None),
-                None => {
-                    if let Err(err) = api::workspace::set_aside(&file) {
-                        tracing::warn!(%err, "cannot set the window layout aside");
-                    }
-                    (WorkspaceFile::default(), Some(RESET.to_owned()))
-                }
-            },
             Err(err) => {
                 tracing::warn!(%err, "cannot read the window layout");
-                (WorkspaceFile::default(), None)
+                return Prepared {
+                    held: None,
+                    broken: false,
+                    current: kept,
+                    notice: Some(NOT_SAVED.to_owned()),
+                };
             }
         };
-        if state.current.is_none() {
-            state.current = kept;
+        let broken = read.is_none();
+        let mut state = read.unwrap_or_default();
+        state.current = state.current.or(kept);
+        Prepared {
+            current: state.current.clone(),
+            held: Some(Held::new(file, state)),
+            broken,
+            notice: broken.then(|| RESET.to_owned()),
         }
-        let current = state.current.clone();
-        let restore = state.editors.clone();
-        let held = Held {
-            file,
-            state,
-            editors: BTreeMap::new(),
-            restore,
-            pending: false,
-            warned: false,
-            notice,
-        };
-        (Prepared(Next::Read(Box::new(held))), current)
     }
 
     /// Holds the state `prepared` for the window `label`: the core opened its project. The state held before for
     /// another project is forgotten, also when the new one has none.
     pub fn install(&self, label: &str, prepared: Prepared) {
-        match prepared.0 {
-            Next::Keep => {}
-            Next::Read(held) => {
-                self.lock().insert(label.to_owned(), *held);
-            }
-            Next::None => {
-                self.lock().remove(label);
-            }
+        if prepared.broken
+            && let Some(held) = &prepared.held
+            && let Err(err) = api::workspace::set_aside(&held.file)
+        {
+            tracing::warn!(%err, "cannot set the window layout aside");
         }
+        let mut held = self.lock();
+        match prepared.held {
+            Some(state) => held.insert(label.to_owned(), state),
+            None => held.remove(label),
+        };
     }
 
     /// The current ontology kept for the project of window `label`.
@@ -642,29 +688,24 @@ impl Workspaces {
         core.allow_rewrite(&docs_of(info, &rewrite));
     }
 
-    /// What the window `label` (of the project window `owner`) gets when its page starts. An editor window gets its
-    /// part from its startup instead.
-    pub fn startup(&self, owner: &str, label: &str) -> WorkspaceStartup {
-        let mut held = self.lock();
-        let Some(held) = held.get_mut(owner) else {
-            return WorkspaceStartup::default();
-        };
-        if owner != label {
-            return WorkspaceStartup::default();
-        }
-        let part = held.state.main.part.clone();
-        WorkspaceStartup {
-            part: (part != WindowPart::default()).then_some(part),
-            notice: held.notice.take(),
-        }
+    /// What the project window `owner` showed of its project last; `None` the first time.
+    pub fn part(&self, owner: &str) -> Option<WindowPart> {
+        shown_part(self.lock().get(owner)?.state.main.part.clone())
     }
 
-    /// The editor windows of `owner` to open again with their parts and geometry, once.
-    pub fn take_editors(&self, owner: &str) -> Vec<SavedWindow> {
-        self.lock()
-            .get_mut(owner)
-            .map(|h| std::mem::take(&mut h.restore))
-            .unwrap_or_default()
+    /// The next editor window of last time to open again for `owner`, under the label `label_of` gives it: from here
+    /// on it is one of the open ones, with its part and geometry, whether or not its page ever sends any.
+    pub fn next_editor(
+        &self,
+        owner: &str,
+        label_of: impl FnOnce(&SavedWindow) -> String,
+    ) -> Option<(String, Option<Geometry>)> {
+        let mut held = self.lock();
+        let held = held.get_mut(owner)?;
+        let saved = held.waiting.pop_front()?;
+        let (label, geometry) = (label_of(&saved), saved.geometry);
+        held.editors.insert(label.clone(), saved);
+        Some((label, geometry))
     }
 
     /// Where the tool window `id` of `owner` was in a window of its own.
@@ -688,42 +729,34 @@ impl Workspaces {
         true
     }
 
-    /// The window `label` of `owner` (a tool window: `tool` is its id) moved or changed its size; `true` if it
-    /// belongs to a held project.
-    pub fn set_geometry(
+    /// The window `window` of `owner` shows as `shown` and is at `now`, at the time `at`; `true` if that changed what
+    /// is kept for a held project.
+    pub fn moved(
         &self,
         owner: &str,
-        label: &str,
-        tool: Option<&str>,
-        geometry: Geometry,
+        window: Which<'_>,
+        shown: Shown,
+        now: Geometry,
+        at: Instant,
     ) -> bool {
         let mut held = self.lock();
         let Some(held) = held.get_mut(owner) else {
             return false;
         };
-        match tool {
-            Some(id) => {
-                held.state.tools.insert(id.to_owned(), geometry);
-            }
-            None if owner == label => held.state.main.geometry = Some(geometry),
-            None => held.editors.entry(label.to_owned()).or_default().geometry = Some(geometry),
-        }
+        let before = held.geometry(window);
+        let normal = held
+            .normal
+            .entry(window.label().to_owned())
+            .or_insert_with(|| Normal::from(before));
+        let Some(geometry) = normal.moved(shown, now, at) else {
+            return false;
+        };
+        held.set_geometry(window, geometry);
         true
     }
 
-    /// Where the window `label` of `owner` is, as kept.
-    pub fn geometry(&self, owner: &str, label: &str) -> Option<Geometry> {
-        let held = self.lock();
-        let held = held.get(owner)?;
-        if owner == label {
-            held.state.main.geometry
-        } else {
-            held.editors.get(label).and_then(|e| e.geometry)
-        }
-    }
-
-    /// The editor window `label` of `owner` was closed by the user: it is not opened again. Editor windows that close
-    /// with their project close after its state was written and forgotten, so they stay in it.
+    /// The editor window `label` of `owner` closed: it is not opened again. One that closes with its project stays in
+    /// the state of that one, which was written before ([`Workspaces::leave`]).
     pub fn editor_closed(&self, owner: &str, label: &str) {
         if let Some(held) = self.lock().get_mut(owner) {
             held.editors.remove(label);
@@ -734,7 +767,7 @@ impl Workspaces {
     pub fn schedule(&self, owner: &str) -> bool {
         let mut held = self.lock();
         match held.get_mut(owner) {
-            Some(held) if !held.pending => {
+            Some(held) if !held.pending && !held.leaving => {
                 held.pending = true;
                 true
             }
@@ -743,14 +776,44 @@ impl Workspaces {
     }
 
     /// Writes the state of the project of window `owner` now, with the current ontology and the answers about
-    /// rewriting from `core`. `Err` with the message for the status bar if it failed for the first time.
+    /// rewriting from `core`, unless the project is leaving. `Err` with the message for the status bar if it failed
+    /// for the first time.
     pub fn write(&self, owner: &str, core: Option<&Core>) -> Result<(), String> {
-        let snapshot = {
+        self.write_as(owner, core, false)
+    }
+
+    /// The project of window `owner` is about to close or to be replaced: writes its state, which from then on stays
+    /// as it is, until [`Workspaces::stay`] or the project is gone ([`Workspaces::install`], [`Workspaces::forget`]).
+    pub fn leave(&self, owner: &str, core: Option<&Core>) -> Result<(), String> {
+        self.write_as(owner, core, true)
+    }
+
+    /// The project of window `owner` stays after all: its state is written again.
+    pub fn stay(&self, owner: &str) {
+        if let Some(held) = self.lock().get_mut(owner) {
+            held.leaving = false;
+        }
+    }
+
+    fn write_as(&self, owner: &str, core: Option<&Core>, leaving: bool) -> Result<(), String> {
+        let Some(writing) = self.lock().get(owner).map(|held| Arc::clone(&held.writing)) else {
+            return Ok(());
+        };
+        let _writing = writing.lock().unwrap_or_else(PoisonError::into_inner);
+        let (file, state) = {
             let mut held = self.lock();
-            let Some(held) = held.get_mut(owner) else {
+            // Another project may be in the window by now.
+            let Some(held) = held
+                .get_mut(owner)
+                .filter(|held| Arc::ptr_eq(&held.writing, &writing))
+            else {
                 return Ok(());
             };
             held.pending = false;
+            if held.leaving {
+                return Ok(());
+            }
+            held.leaving = leaving;
             if let Some(core) = core
                 && let Ok(info) = core.project_info()
             {
@@ -767,11 +830,8 @@ impl Workspaces {
                     .map(|d| doc_path(&info.root, d.path.path()))
                     .collect();
             }
-            held.state.version = VERSION;
-            held.state.editors = held.editors.values().cloned().collect();
-            (held.file.clone(), held.state.clone())
+            (held.file.clone(), held.saved())
         };
-        let (file, state) = snapshot;
         let text = serde_json::to_string_pretty(&state).map_err(|e| e.to_string())?;
         match api::workspace::write_workspace(&file, &text) {
             Ok(()) => Ok(()),
@@ -800,6 +860,11 @@ impl Workspaces {
     }
 }
 
+/// `part` if a window sent it.
+fn shown_part(part: WindowPart) -> Option<WindowPart> {
+    (part != WindowPart::default()).then_some(part)
+}
+
 /// To a project window: a message about its window layout for the status bar („Cannot Save the Window Layout“).
 #[derive(Clone, Debug, Serialize, Type, Event)]
 #[serde(transparent)]
@@ -826,9 +891,28 @@ pub(crate) fn save_soon(app: &AppHandle, owner: &str) {
 /// Writes the state of the project of window `owner` now; a first failure goes to its status bar.
 pub(crate) fn save_now(app: &AppHandle, owner: &str) {
     let core = app.state::<Windows>().core(owner);
-    if let Err(message) = app.state::<Workspaces>().write(owner, core.as_ref())
-        && let Err(err) = WorkspaceNoticeEvent(message).emit_to(app, owner)
-    {
+    if let Err(message) = app.state::<Workspaces>().write(owner, core.as_ref()) {
+        notice(app, owner, message);
+    }
+}
+
+/// The project of window `owner` is about to close or to be replaced ([`Workspaces::leave`]).
+pub(crate) fn leave(app: &AppHandle, owner: &str) {
+    let core = app.state::<Windows>().core(owner);
+    if let Err(message) = app.state::<Workspaces>().leave(owner, core.as_ref()) {
+        notice(app, owner, message);
+    }
+}
+
+/// The project of window `owner` stays: what changed in its windows meanwhile is written soon.
+pub(crate) fn stay(app: &AppHandle, owner: &str) {
+    app.state::<Workspaces>().stay(owner);
+    save_soon(app, owner);
+}
+
+/// Shows `message` in the status bar of the project window `owner`.
+pub(crate) fn notice(app: &AppHandle, owner: &str, message: String) {
+    if let Err(err) = WorkspaceNoticeEvent(message).emit_to(app, owner) {
         tracing::debug!(%err, "the project window is gone");
     }
 }
@@ -849,35 +933,57 @@ pub struct Shown {
     pub maximized: bool,
 }
 
-/// The geometry to keep for a window that shows as `shown`, was kept at `before` and is at `now` (asked only when
-/// needed). Maximized, it keeps the place it has when not maximized; minimized, nothing changes: the system reports a
-/// place off the screen and the size of a title bar.
-pub fn kept(
-    shown: Shown,
-    before: Option<Geometry>,
-    now: impl FnOnce() -> Option<Geometry>,
-) -> Option<Geometry> {
-    match (shown, before) {
-        (
-            Shown {
-                minimized: true, ..
-            },
-            _,
-        ) => None,
-        (
-            Shown {
-                maximized: true, ..
-            },
-            Some(before),
-        ) => Some(Geometry {
-            maximized: true,
-            ..before
-        }),
-        (Shown { maximized, .. }, _) => now().map(|now| Geometry { maximized, ..now }),
+/// Where a window is while it is neither maximized nor minimized.
+#[derive(Clone, Copy, Debug)]
+struct Normal {
+    /// Where it was before it began to move.
+    settled: Option<Geometry>,
+    /// Where it was reported last, and when.
+    latest: Option<Geometry>,
+    at: Option<Instant>,
+}
+
+impl From<Option<Geometry>> for Normal {
+    fn from(kept: Option<Geometry>) -> Normal {
+        Normal {
+            settled: kept,
+            latest: kept,
+            at: None,
+        }
     }
 }
 
-/// The window `window` moved or changed its size: kept for its project, written soon (see [`kept`]).
+impl Normal {
+    /// The geometry to keep for the window that shows as `shown` and is at `now`, at the time `at`. Maximized, it keeps
+    /// the place it has when not maximized: the one before a move that ended with it maximized (dragged to the top of
+    /// the screen, or brought back from the task bar, which reports the maximized place first). Minimized, nothing
+    /// changes: the system reports a place off the screen and the size of a title bar.
+    fn moved(&mut self, shown: Shown, now: Geometry, at: Instant) -> Option<Geometry> {
+        if shown.minimized {
+            return None;
+        }
+        let moving = self
+            .at
+            .is_some_and(|last| at.duration_since(last) < SETTLED);
+        if shown.maximized {
+            if moving {
+                self.latest = self.settled.or(self.latest);
+            }
+            return Some(Geometry {
+                maximized: true,
+                ..self.latest.unwrap_or(now)
+            });
+        }
+        if !moving {
+            self.settled = self.latest;
+        }
+        self.latest = Some(now);
+        self.at = Some(at);
+        self.latest
+    }
+}
+
+/// The window `window` moved or changed its size: kept for its project, written soon.
 pub(crate) fn moved(window: &tauri::Window) {
     let app = window.app_handle();
     let windows = app.state::<Windows>();
@@ -886,43 +992,32 @@ pub(crate) fn moved(window: &tauri::Window) {
     let owner = tool
         .as_ref()
         .map_or_else(|| windows.owner(label), |t| t.owner.clone());
-    let is_project = owner == label && windows.core(label).is_some();
-    if tool.is_none() && !is_project && !label.starts_with(EDITOR_PREFIX) {
-        return;
-    }
-    let workspaces = app.state::<Workspaces>();
-    let before = match &tool {
-        Some(t) => workspaces.tool_geometry(&owner, &t.id),
-        None => workspaces.geometry(&owner, label),
+    let which = match &tool {
+        Some(tool) => Which::Tool(label, &tool.id),
+        None if label.starts_with(EDITOR_PREFIX) => Which::Editor(label),
+        None if owner == label && windows.core(label).is_some() => Which::Project(label),
+        None => return,
     };
     let shown = Shown {
         minimized: window.is_minimized().unwrap_or(false),
         maximized: window.is_maximized().unwrap_or(false),
     };
-    let Some(geometry) = kept(shown, before, || {
-        let (Ok(position), Ok(size), Ok(scale)) = (
-            window.outer_position(),
-            window.inner_size(),
-            window.scale_factor(),
-        ) else {
-            return None;
-        };
-        Some(Geometry {
-            x: f64::from(position.x) / scale,
-            y: f64::from(position.y) / scale,
-            width: f64::from(size.width) / scale,
-            height: f64::from(size.height) / scale,
-            maximized: false,
-        })
-    }) else {
+    let (Ok(position), Ok(size), Ok(scale)) = (
+        window.outer_position(),
+        window.inner_size(),
+        window.scale_factor(),
+    ) else {
         return;
     };
-    if workspaces.set_geometry(
-        &owner,
-        label,
-        tool.as_ref().map(|t| t.id.as_str()),
-        geometry,
-    ) {
+    let now = Geometry {
+        x: f64::from(position.x) / scale,
+        y: f64::from(position.y) / scale,
+        width: f64::from(size.width) / scale,
+        height: f64::from(size.height) / scale,
+        maximized: false,
+    };
+    let workspaces = app.state::<Workspaces>();
+    if workspaces.moved(&owner, which, shown, now, Instant::now()) {
         save_soon(app, &owner);
     }
 }
@@ -969,27 +1064,28 @@ pub(crate) fn place<'a>(
     }
 }
 
-/// What this window showed last time, and a message for its status bar. A project window passes the
-/// project it opens (`path`): its state is read then, before the project opens, so the layout stands at once. While
-/// the window holds the state of another project, which the new one replaces, that one stays held until the new one
-/// is open.
+/// What this project window showed last time of the project it opens (`path`), read before the project opens, so that
+/// the layout stands at once; without `path`, of the project it has open.
 #[tauri::command]
 #[specta::specta]
-pub fn workspace_state(
+pub async fn workspace_state(
+    app: AppHandle,
     window: WebviewWindow,
-    windows: State<'_, Windows>,
-    workspaces: State<'_, Workspaces>,
     path: Option<String>,
-) -> WorkspaceStartup {
-    let label = window.label();
-    let owner = windows.owner(label);
-    if owner == label
-        && let Some(path) = path
-    {
-        let target = api::absolute_path(Utf8Path::new(&path)).unwrap_or_else(|_| path.into());
-        return workspaces.startup_of(label, &target);
-    }
-    workspaces.startup(&owner, label)
+) -> Option<WindowPart> {
+    let Some(path) = path else {
+        return app.state::<Workspaces>().part(window.label());
+    };
+    // Reading may wait for a drive.
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Workspaces>()
+            .part_of(&crate::windows::target_of(&path))
+    })
+    .await
+    .unwrap_or_else(|err| {
+        tracing::warn!(%err, "cannot read the window layout");
+        None
+    })
 }
 
 /// This window's part of the UI state of its project changed; written soon.
@@ -1009,7 +1105,7 @@ pub fn set_workspace_part(
 }
 
 /// The project window restored its own state: its editor windows of last time open again, each where it was and
-/// with what it showed.
+/// with what it showed. One that cannot open stays in the state for the next time.
 #[tauri::command]
 #[specta::specta]
 pub async fn restore_windows(
@@ -1018,9 +1114,17 @@ pub async fn restore_windows(
     windows: State<'_, Windows>,
     workspaces: State<'_, Workspaces>,
 ) -> Result<(), ErrorDto> {
-    let owner = window.label().to_owned();
-    for saved in workspaces.take_editors(&owner) {
-        crate::editors::restore(&app, &windows, &owner, saved.part, saved.geometry)?;
+    let owner = window.label();
+    while let Some((label, geometry)) = workspaces.next_editor(owner, |saved| {
+        windows.add_editor(owner, Vec::new(), Some(saved.part.clone()))
+    }) {
+        if let Err(err) = crate::editors::reopen(&app, owner, &label, geometry) {
+            tracing::warn!(
+                message = err.message,
+                label,
+                "cannot open the editor window again"
+            );
+        }
     }
     Ok(())
 }
@@ -1028,6 +1132,63 @@ pub async fn restore_windows(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Opens the project in `target` in the window `label`, as far as its state goes.
+    fn open(workspaces: &Workspaces, label: &str, target: &Utf8Path) -> Option<String> {
+        let mut prepared = workspaces.prepare(target, None);
+        let notice = prepared.notice.take();
+        workspaces.install(label, prepared);
+        notice
+    }
+
+    fn folder() -> (tempfile::TempDir, Utf8PathBuf) {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let root = Utf8PathBuf::from_path_buf(dir.path().to_owned())
+            .unwrap_or_else(|p| panic!("{}", p.display()));
+        (dir, root)
+    }
+
+    fn focused() -> WindowPart {
+        WindowPart {
+            focus_mode: true,
+            ..WindowPart::default()
+        }
+    }
+
+    fn at(x: f64) -> Geometry {
+        Geometry {
+            x,
+            y: 80.0,
+            width: 1200.0,
+            height: 700.0,
+            maximized: false,
+        }
+    }
+
+    const NORMAL: Shown = Shown {
+        minimized: false,
+        maximized: false,
+    };
+    const MINIMIZED: Shown = Shown {
+        minimized: true,
+        maximized: false,
+    };
+    const MAXIMIZED: Shown = Shown {
+        minimized: false,
+        maximized: true,
+    };
+
+    /// Opens the editor windows of last time again; how many there were.
+    fn open_editors(workspaces: &Workspaces, label: &str) -> usize {
+        let mut opened = 0;
+        while workspaces
+            .next_editor(label, |_| format!("editor-{label}-{opened}"))
+            .is_some()
+        {
+            opened += 1;
+        }
+        opened
+    }
 
     #[test]
     fn documents_are_found_by_any_spelling_of_their_path() {
@@ -1070,23 +1231,29 @@ mod tests {
 
     #[test]
     fn broken_workspace_gives_default_and_backup() {
-        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
-        let root = Utf8PathBuf::from_path_buf(dir.path().to_owned())
-            .unwrap_or_else(|p| panic!("{}", p.display()));
+        let (_dir, root) = folder();
         let file = root.join(".noesis/workspace.json");
         std::fs::create_dir_all(root.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
-        for broken in ["{ not json", "[1, 2]", "{\"version\": 7, \"main\": {}}"] {
+        let broken: [&[u8]; 4] = [
+            b"{ not json",
+            b"[1, 2]",
+            b"{\"version\": 7, \"main\": {}}",
+            b"\xff not UTF-8",
+        ];
+        for broken in broken {
             std::fs::write(&file, broken).unwrap_or_else(|e| panic!("{e}"));
             let workspaces = Workspaces::new(None);
-            workspaces.load("main", &root);
-            // The default for everything, a message once, the file set aside.
-            let startup = workspaces.startup("main", "main");
-            assert_eq!(startup.part, None, "{broken}");
-            assert_eq!(startup.notice.as_deref(), Some(RESET));
-            assert_eq!(workspaces.startup("main", "main").notice, None, "once");
+            // Looked at only, the file stays.
+            assert_eq!(workspaces.part_of(&root), None);
+            drop(workspaces.prepare(&root, None));
+            assert!(file.exists());
+            // Opened: the default for everything, a message once, the file set aside.
+            assert_eq!(open(&workspaces, "main", &root).as_deref(), Some(RESET));
+            assert_eq!(workspaces.part("main"), None);
+            assert_eq!(open(&workspaces, "main", &root), None, "once");
             assert!(!file.exists());
             assert_eq!(
-                std::fs::read_to_string(root.join(".noesis/workspace.json.bak"))
+                std::fs::read(root.join(".noesis/workspace.json.bak"))
                     .unwrap_or_else(|e| panic!("{e}")),
                 broken
             );
@@ -1241,13 +1408,6 @@ mod tests {
     /// large as its window may be.
     #[test]
     fn minimized_window_keeps_its_geometry() {
-        let normal = Geometry {
-            x: 100.0,
-            y: 80.0,
-            width: 1200.0,
-            height: 700.0,
-            maximized: false,
-        };
         let title_bar = Geometry {
             x: -21333.3,
             y: -21333.3,
@@ -1255,29 +1415,10 @@ mod tests {
             height: 17.0,
             maximized: false,
         };
-        let shown = |minimized, maximized| Shown {
-            minimized,
-            maximized,
-        };
-        assert_eq!(
-            kept(shown(true, false), Some(normal), || Some(title_bar)),
-            None
-        );
-        assert_eq!(
-            kept(shown(true, true), Some(normal), || Some(title_bar)),
-            None
-        );
-        assert_eq!(
-            kept(shown(false, true), Some(normal), || Some(title_bar)),
-            Some(Geometry {
-                maximized: true,
-                ..normal
-            })
-        );
-        assert_eq!(
-            kept(shown(false, false), None, || Some(normal)),
-            Some(normal)
-        );
+        let now = Instant::now();
+        let mut normal = Normal::from(None);
+        assert_eq!(normal.moved(NORMAL, at(100.0), now), Some(at(100.0)));
+        assert_eq!(normal.moved(MINIMIZED, title_bar, now), None);
         let primary = Area {
             x: 0.0,
             y: 0.0,
@@ -1303,21 +1444,53 @@ mod tests {
         assert_eq!((opened.width, opened.height), (640.0, 400.0));
     }
 
+    /// The system reports the place of the maximized window before it says that the window is maximized, as it comes
+    /// back from the task bar or is maximized by the system.
+    #[test]
+    fn a_maximized_window_keeps_its_normal_place() {
+        let maximized = Some(Geometry {
+            maximized: true,
+            ..at(100.0)
+        });
+        let screen = at(-8.0);
+        let start = Instant::now();
+        let after = |ms| start + Duration::from_millis(ms);
+        let mut normal = Normal::from(Some(at(100.0)));
+        assert_eq!(normal.moved(MAXIMIZED, screen, after(0)), maximized);
+        assert_eq!(normal.moved(MINIMIZED, screen, after(5_000)), None);
+        normal.moved(NORMAL, screen, after(9_000));
+        assert_eq!(normal.moved(MAXIMIZED, screen, after(9_010)), maximized);
+        assert_eq!(normal.moved(MAXIMIZED, screen, after(9_020)), maximized);
+        // Dragged to the top of the screen: back to where the drag began.
+        assert_eq!(
+            normal.moved(NORMAL, at(100.0), after(20_000)),
+            Some(at(100.0))
+        );
+        for step in 0..100 {
+            normal.moved(
+                NORMAL,
+                at(100.0 + f64::from(step)),
+                after(30_000 + 16 * step as u64),
+            );
+        }
+        assert_eq!(normal.moved(MAXIMIZED, screen, after(31_610)), maximized);
+        // Moved and left there: that is its place.
+        normal.moved(NORMAL, at(300.0), after(40_000));
+        assert_eq!(
+            normal.moved(MAXIMIZED, screen, after(45_000)),
+            Some(Geometry {
+                maximized: true,
+                ..at(300.0)
+            })
+        );
+    }
+
     #[test]
     fn editor_windows_kept_while_the_project_closes() {
-        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
-        let root = Utf8PathBuf::from_path_buf(dir.path().to_owned())
-            .unwrap_or_else(|p| panic!("{}", p.display()));
+        let (_dir, root) = folder();
         let workspaces = Workspaces::new(None);
-        workspaces.load("main", &root);
-        assert!(workspaces.set_part(
-            "main",
-            "editor-main-1",
-            WindowPart {
-                focus_mode: true,
-                ..WindowPart::default()
-            }
-        ));
+        open(&workspaces, "main", &root);
+        assert!(workspaces.set_part("main", "editor-main-1", focused()));
         assert!(workspaces.set_part("main", "editor-main-2", WindowPart::default()));
         // Closed by the user: gone. Closing with the project, after its state was written and forgotten: kept.
         workspaces.editor_closed("main", "editor-main-1");
@@ -1326,57 +1499,153 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"));
         workspaces.forget("main");
         workspaces.editor_closed("main", "editor-main-2");
-        let text = std::fs::read_to_string(root.join(".noesis/workspace.json"))
-            .unwrap_or_else(|e| panic!("{e}"));
-        let state = parse(&text).unwrap_or_else(|| panic!("reads"));
+        let state = saved(&root);
         assert_eq!(state.editors.len(), 1);
         assert!(!state.editors[0].part.focus_mode);
         // The next session opens it again, once.
         let next = Workspaces::new(None);
-        next.load("main", &root);
-        assert_eq!(next.take_editors("main").len(), 1);
-        assert!(next.take_editors("main").is_empty());
+        open(&next, "main", &root);
+        assert_eq!(open_editors(&next, "main"), 1);
+        assert_eq!(open_editors(&next, "main"), 0);
+    }
+
+    /// A project folder whose last session had two editor windows.
+    fn with_two_editor_windows() -> (tempfile::TempDir, Utf8PathBuf) {
+        let (dir, root) = folder();
+        let workspaces = Workspaces::new(None);
+        open(&workspaces, "main", &root);
+        for label in ["editor-main-1", "editor-main-2"] {
+            assert!(workspaces.set_part("main", label, focused()));
+        }
+        workspaces
+            .write("main", None)
+            .unwrap_or_else(|e| panic!("{e}"));
+        (dir, root)
+    }
+
+    fn saved(root: &Utf8Path) -> WorkspaceFile {
+        Workspaces::new(None)
+            .peek(root)
+            .unwrap_or_else(|| panic!("no file"))
+    }
+
+    /// Cancelled, failed, or its window closed: until the project is open, its session is only read.
+    #[test]
+    fn a_project_that_does_not_open_keeps_its_session() {
+        let (_dir, root) = with_two_editor_windows();
+        let before = saved(&root);
+        let workspaces = Workspaces::new(None);
+        workspaces.part_of(&root);
+        drop(workspaces.prepare(&root, None));
+        assert!(!workspaces.set_part("main", "main", focused()));
+        assert!(!workspaces.schedule("main"));
+        workspaces
+            .leave("main", None)
+            .unwrap_or_else(|e| panic!("{e}"));
+        workspaces.forget("main");
+        assert_eq!(saved(&root), before);
+    }
+
+    /// Another program holds the file, or its drive is away for a moment.
+    #[test]
+    fn a_session_that_cannot_be_read_now_is_left_alone() {
+        let (_dir, root) = folder();
+        // A folder in its place cannot be read as a file.
+        let file = root.join(".noesis/workspace.json");
+        std::fs::create_dir_all(&file).unwrap_or_else(|e| panic!("{e}"));
+        let workspaces = Workspaces::new(None);
+        let notice = open(&workspaces, "main", &root);
+        assert_eq!(notice.as_deref(), Some(NOT_SAVED));
+        assert!(!workspaces.set_part("main", "main", focused()));
+        workspaces
+            .write("main", None)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(file.is_dir());
+        assert!(!root.join(".noesis/workspace.json.bak").exists());
+    }
+
+    #[test]
+    fn editor_windows_not_open_again_yet_stay_in_the_session() {
+        let (_dir, root) = with_two_editor_windows();
+        let next = Workspaces::new(None);
+        open(&next, "main", &root);
+        for open in 0..=2 {
+            next.write("main", None).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(saved(&root).editors.len(), 2, "{open} open again");
+            next.next_editor("main", |_| format!("editor-main-{open}"));
+        }
+    }
+
+    #[test]
+    fn an_editor_window_open_again_keeps_its_tabs_before_its_page_sends_them() {
+        let (_dir, root) = with_two_editor_windows();
+        let next = Workspaces::new(None);
+        open(&next, "main", &root);
+        assert_eq!(open_editors(&next, "main"), 2);
+        let window = Which::Editor("editor-main-0");
+        assert!(next.moved("main", window, NORMAL, at(5.0), Instant::now()));
+        next.write("main", None).unwrap_or_else(|e| panic!("{e}"));
+        let editors = saved(&root).editors;
+        assert_eq!(editors.len(), 2);
+        assert!(editors.iter().all(|e| e.part.focus_mode));
+        assert_eq!(editors[0].geometry, Some(at(5.0)));
+    }
+
+    /// The documents of the project go before the next one is open, and with them the last tabs of its editor windows.
+    #[test]
+    fn editor_windows_that_go_with_their_project_stay_in_its_session() {
+        let (_dir, root) = with_two_editor_windows();
+        let workspaces = Workspaces::new(None);
+        open(&workspaces, "main", &root);
+        assert_eq!(open_editors(&workspaces, "main"), 2);
+        workspaces
+            .leave("main", None)
+            .unwrap_or_else(|e| panic!("{e}"));
+        workspaces.set_part("main", "editor-main-0", WindowPart::default());
+        workspaces.editor_closed("main", "editor-main-0");
+        assert!(!workspaces.schedule("main"), "nothing to write");
+        workspaces
+            .write("main", None)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(saved(&root).editors.len(), 2);
+        assert!(saved(&root).editors.iter().all(|e| e.part.focus_mode));
+        // Refused, the project stays: from now on the window closed is gone.
+        workspaces.stay("main");
+        assert!(workspaces.schedule("main"));
+        workspaces
+            .write("main", None)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(saved(&root).editors.len(), 1);
     }
 
     /// The state of a project about to open is held only once its core opened it: until then, and if it never
     /// opens, the project before keeps its own.
     #[test]
     fn prepared_state_is_held_only_once_installed() {
-        let dirs =
-            [tempfile::tempdir(), tempfile::tempdir()].map(|d| d.unwrap_or_else(|e| panic!("{e}")));
-        let [a, b] = [&dirs[0], &dirs[1]].map(|d| {
-            Utf8PathBuf::from_path_buf(d.path().to_owned())
-                .unwrap_or_else(|p| panic!("{}", p.display()))
-        });
+        let ((_a, a), (_b, b)) = (folder(), folder());
         let workspaces = Workspaces::new(None);
-        workspaces.load("main", &a);
-        let focus = WindowPart {
-            focus_mode: true,
-            ..WindowPart::default()
-        };
-        assert!(workspaces.set_part("main", "main", focus.clone()));
+        open(&workspaces, "main", &a);
+        assert!(workspaces.set_part("main", "main", focused()));
         // What B shows while it opens is B's, and A's stays held.
-        assert_eq!(workspaces.startup_of("main", &b).part, None);
-        assert_eq!(workspaces.startup("main", "main").part, Some(focus.clone()));
+        assert_eq!(workspaces.part_of(&b), None);
+        assert_eq!(workspaces.part("main"), Some(focused()));
         // B prepared, but not opened (refused, or failed): A's state is the window's still.
-        let (prepared, _) = workspaces.prepare("main", &b, None);
-        drop(prepared);
-        assert_eq!(workspaces.startup("main", "main").part, Some(focus.clone()));
+        drop(workspaces.prepare(&b, None));
+        assert_eq!(workspaces.part("main"), Some(focused()));
         // B opened: its own state from now on.
-        let (prepared, _) = workspaces.prepare("main", &b, None);
-        workspaces.install("main", prepared);
-        assert_eq!(workspaces.startup("main", "main").part, None);
+        open(&workspaces, "main", &b);
+        assert_eq!(workspaces.part("main"), None);
         // A project without a state of its own (a single file without a data folder) leaves none of A's behind.
         let single = Workspaces::new(None);
-        single.load("main", &a);
-        let file = b.join("o.ttl");
-        let (prepared, _) = single.prepare("main", &file, None);
-        single.install("main", prepared);
+        open(&single, "main", &a);
+        open(&single, "main", &b.join("o.ttl"));
         assert!(!single.set_part("main", "main", WindowPart::default()));
-        // Prepared again for the project it holds: what it holds stays.
-        assert!(workspaces.set_part("main", "main", focus.clone()));
-        let (prepared, _) = workspaces.prepare("main", &b, None);
-        workspaces.install("main", prepared);
-        assert_eq!(workspaces.startup("main", "main").part, Some(focus));
+        // Opened in place of itself: what it showed stays, as it was written before.
+        assert!(workspaces.set_part("main", "main", focused()));
+        workspaces
+            .leave("main", None)
+            .unwrap_or_else(|e| panic!("{e}"));
+        open(&workspaces, "main", &b);
+        assert_eq!(workspaces.part("main"), Some(focused()));
     }
 }

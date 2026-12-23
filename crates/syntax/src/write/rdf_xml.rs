@@ -24,7 +24,7 @@ use crate::SyntaxTree;
 use crate::source::SourceText;
 use crate::spans::{RdfIndex, is_variable_declaration};
 use crate::text::{Src, Text};
-use crate::write::layout::{Piece, column, eol, spaces, splice};
+use crate::write::layout::{Asides, List, Piece, column, eol, spaces};
 use crate::write::rdf_plan::{NewTriples, deleted_triples, losing_blocks, new_triples};
 use crate::write::serialize::Graph;
 use crate::write::serialize_xml::{
@@ -40,9 +40,6 @@ const SWRL: &str = "http://www.w3.org/2003/11/swrl#";
 
 /// A new property: predicate and object, with the order key of its component.
 type Keyed = (OrderKey, Arc<str>, Term);
-
-/// Renames one qualified name (at its range, element name if `true`), adding the edit.
-type Rename<'a> = dyn Fn(&Range<usize>, &str, bool, &mut Vec<TextEdit>) + 'a;
 
 /// The edits of a change, and the prefixes they declare on the root element on their own.
 #[derive(Debug, Default)]
@@ -288,23 +285,29 @@ pub(crate) fn plan(
     // axioms and rules at the end of their rubric.
     if !new_subjects.is_empty() || !blank_roots.is_empty() || !anonymous.is_empty() {
         let rubrics = Rubrics::of(source, xml, first, &deleted);
-        let mut new_at: HashMap<Arc<str>, usize> = HashMap::new();
+        let mut nodes: BTreeMap<usize, Vec<NewNode>> = BTreeMap::new();
+        // Where in `nodes` the node element of a new subject is.
+        let mut new_at: HashMap<Arc<str>, (usize, usize)> = HashMap::new();
         for (subject, mut pairs) in new_subjects {
             pairs.sort_by(|a, b| a.0.cmp(&b.0));
             let pairs: Vec<(Arc<str>, Term)> = pairs.into_iter().map(|(_, p, o)| (p, o)).collect();
             let rubric = Rubric::of_pairs(&pairs);
             let mut writer = XmlWriter::new(&layout.xml, &root, &mut names, &graph, &mut ids);
             let element = writer.node(&Term::Iri(subject.clone()), &pairs, layout.indent)?;
-            let (at, lead) = rubrics.place(text, xml, &layout, rubric, Some(&subject));
-            let mut out = lead;
-            if rubric == Rubric::Header {
-                out.push_str(&layout.attach);
+            let place = rubrics.place(text, xml, rubric, Some(&subject));
+            let lead = if rubric == Rubric::Header {
+                layout.attach.clone()
             } else {
-                out.push_str(&layout.entity_lead(&subject));
-            }
-            out.push_str(&element);
-            new_at.insert(subject, at);
-            insertions.entry(at).or_default().push_str(&out);
+                layout.entity_lead(&subject)
+            };
+            let there = nodes.entry(place.at).or_default();
+            new_at.insert(subject.clone(), (place.at, there.len()));
+            there.push(NewNode {
+                rubric,
+                iri: Some(subject),
+                place,
+                text: format!("{lead}{element}"),
+            });
         }
         for label in &blank_roots {
             let properties = graph.properties(label);
@@ -315,41 +318,51 @@ pub(crate) fn plan(
             let mut writer = XmlWriter::new(&layout.xml, &root, &mut names, &graph, &mut ids);
             let element = writer.blank_node(label, layout.indent)?;
             let deferred = std::mem::take(&mut writer.ids.deferred);
-            let mut nodes = String::new();
+            // The node a reification refers to by `rdf:nodeID` (an annotated general class axiom) comes first.
+            let mut out = String::new();
             for other in deferred {
                 let mut writer = XmlWriter::new(&layout.xml, &root, &mut names, &graph, &mut ids);
-                nodes.push_str(&layout.attach);
-                nodes.push_str(&writer.blank_node(&other, layout.indent)?);
+                out.push_str(&layout.attach);
+                out.push_str(&writer.blank_node(&other, layout.indent)?);
             }
-            // A reification goes right after the node element of its axiom's subject (and its reifications).
-            let anchor = match &source_subject {
-                Some(Term::Iri(subject)) => new_at.get(subject).copied().or_else(|| {
-                    xml.blocks()
-                        .iter()
-                        .position(|x| x.subject_iri() == Some(subject.as_ref()))
-                        .map(|i| i + first)
-                        .filter(|b| !deleted.contains(b))
-                        .map(|b| attached_end(text, xml, b, first, &deleted))
-                }),
-                _ => None,
-            };
-            let (at, lead) = match anchor {
-                Some(at) => (at, String::new()),
-                None => {
-                    let rubric = if is_rule {
-                        Rubric::Rules
-                    } else {
-                        Rubric::General
-                    };
-                    rubrics.place(text, xml, &layout, rubric, None)
-                }
-            };
-            let mut out = lead;
-            // The node a reification refers to by `rdf:nodeID` (an annotated general class axiom) comes first.
-            out.push_str(&nodes);
             out.push_str(&layout.attach);
             out.push_str(&element);
-            insertions.entry(at).or_default().push_str(&out);
+            // A reification goes right after the node element of its axiom's subject (and its reifications).
+            let subject = match &source_subject {
+                Some(Term::Iri(subject)) => Some(subject),
+                _ => None,
+            };
+            let new = subject
+                .and_then(|subject| new_at.get(subject))
+                .and_then(|(at, i)| nodes.get_mut(at)?.get_mut(*i));
+            if let Some(new) = new {
+                new.text.push_str(&out);
+                continue;
+            }
+            let old = subject.and_then(|subject| {
+                xml.blocks()
+                    .iter()
+                    .position(|x| x.subject_iri() == Some(subject.as_ref()))
+                    .map(|i| i + first)
+                    .filter(|b| !deleted.contains(b))
+            });
+            if let Some(b) = old {
+                let at = attached_end(text, xml, b, first, &deleted);
+                insertions.entry(at).or_default().push_str(&out);
+                continue;
+            }
+            let rubric = if is_rule {
+                Rubric::Rules
+            } else {
+                Rubric::General
+            };
+            let place = rubrics.place(text, xml, rubric, None);
+            nodes.entry(place.at).or_default().push(NewNode {
+                rubric,
+                iri: None,
+                place,
+                text: out,
+            });
         }
         // An anonymous individual: a node element of its own under its `rdf:nodeID`, with the general axioms.
         for (label, mut pairs) in anonymous {
@@ -366,11 +379,17 @@ pub(crate) fn plan(
                 out.push_str(&layout.attach);
                 out.push_str(&writer.blank_node(&other, layout.indent)?);
             }
-            let (at, lead) = rubrics.place(text, xml, &layout, Rubric::General, None);
-            insertions
-                .entry(at)
-                .or_default()
-                .push_str(&format!("{lead}{out}"));
+            let place = rubrics.place(text, xml, Rubric::General, None);
+            nodes.entry(place.at).or_default().push(NewNode {
+                rubric: Rubric::General,
+                iri: None,
+                place,
+                text: out,
+            });
+        }
+        for (at, nodes) in nodes {
+            let out = insertions.entry(at).or_default();
+            write_new_nodes(nodes, &layout, out);
         }
     }
     for (at, text) in insertions {
@@ -834,6 +853,47 @@ pub(crate) fn block_rubric(text: &Text, xml: &XmlIndex, block: XmlBlockRef<'_>) 
     Some(rubric)
 }
 
+/// Where a new node element of a rubric goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Place {
+    at: usize,
+    /// The document has no node element of the rubric yet.
+    new_rubric: bool,
+    /// The entities of the rubric stand in the order of their IRIs.
+    sorted: bool,
+}
+
+/// A new node element with its lead and the reifications of its axioms.
+struct NewNode {
+    rubric: Rubric,
+    /// The IRI of an entity.
+    iri: Option<Arc<str>>,
+    place: Place,
+    text: String,
+}
+
+/// Adds the node elements that go to one place of the text to `out`: by rubric, a new one with its banner, and in a
+/// rubric as it is ordered.
+fn write_new_nodes(mut nodes: Vec<NewNode>, layout: &Layout, out: &mut String) {
+    nodes.sort_by_key(|node| node.rubric);
+    for rubric in nodes.chunk_by_mut(|a, b| a.rubric == b.rubric) {
+        if rubric.iter().all(|n| n.place.sorted && n.iri.is_some()) {
+            rubric.sort_by(|a, b| match (&a.iri, &b.iri) {
+                (Some(a), Some(b)) => compare_iris(a, b),
+                _ => std::cmp::Ordering::Equal,
+            });
+        }
+        if layout.banners
+            && let Some(first) = rubric.first().filter(|n| n.place.new_rubric)
+        {
+            out.push_str(&layout.banner(first.rubric));
+        }
+        for node in rubric {
+            out.push_str(&node.text);
+        }
+    }
+}
+
 /// The rubric of each node element of the document; reifications belong to the element before them.
 struct Rubrics<'a> {
     /// `(block, rubric, subject IRI)` for the node elements that are not reifications, in text order.
@@ -904,19 +964,16 @@ impl<'a> Rubrics<'a> {
         }
     }
 
-    /// Where a new node element of `rubric` (with `iri` for an entity) goes, and what text comes before its own
-    /// lead (a banner, if the rubric is new). Alphabetically by IRI if the rubric is sorted, else at its end.
-    fn place(
-        &self,
-        text: &Text,
-        xml: &XmlIndex,
-        layout: &Layout,
-        rubric: Rubric,
-        iri: Option<&str>,
-    ) -> (usize, String) {
+    /// Where a new node element of `rubric` (with `iri` for an entity) goes: alphabetically by IRI if the rubric is
+    /// sorted, else at its end.
+    fn place(&self, text: &Text, xml: &XmlIndex, rubric: Rubric, iri: Option<&str>) -> Place {
         let root_end = xml.root.as_ref().map_or(0, |r| r.tag.end);
         if rubric == Rubric::Header {
-            return (root_end, String::new());
+            return Place {
+                at: root_end,
+                new_rubric: false,
+                sorted: false,
+            };
         }
         let own: Vec<&(usize, Rubric, Option<&str>)> = self
             .entries
@@ -928,20 +985,19 @@ impl<'a> Rubrics<'a> {
                 (Some(a), Some(b)) => compare_iris(a, b) != std::cmp::Ordering::Greater,
                 _ => true,
             });
-            if sorted
-                && let Some(iri) = iri
-                && let Some((b, _, _)) = own.iter().find(|(_, _, other)| {
+            let next = iri.filter(|_| sorted).and_then(|iri| {
+                let (b, _, _) = own.iter().find(|(_, _, other)| {
                     other.is_some_and(|o| compare_iris(o, iri) == std::cmp::Ordering::Greater)
-                })
-                && let Some(block) = xml.blocks().get(*b - self.first)
-            {
-                let start = block.range().start;
-                return (lead_start(text, xml, start, *b, self.first), String::new());
-            }
-            return (
-                attached_end(text, xml, last.0, self.first, &self.deleted),
-                String::new(),
-            );
+                })?;
+                let start = xml.blocks().get(*b - self.first)?.range().start;
+                Some(lead_start(text, xml, start, *b, self.first))
+            });
+            return Place {
+                at: next
+                    .unwrap_or_else(|| attached_end(text, xml, last.0, self.first, &self.deleted)),
+                new_rubric: false,
+                sorted,
+            };
         }
         // A new rubric: after the last node element of the rubrics before it.
         let before = self
@@ -949,16 +1005,14 @@ impl<'a> Rubrics<'a> {
             .iter()
             .rev()
             .find(|(b, r, _)| *r < rubric && !self.deleted.contains(b));
-        let at = match before {
-            Some((b, _, _)) => attached_end(text, xml, *b, self.first, &self.deleted),
-            None => root_end,
-        };
-        let banner = if layout.banners {
-            layout.banner(rubric)
-        } else {
-            String::new()
-        };
-        (at, banner)
+        Place {
+            at: match before {
+                Some((b, _, _)) => attached_end(text, xml, *b, self.first, &self.deleted),
+                None => root_end,
+            },
+            new_rubric: true,
+            sorted: true,
+        }
     }
 }
 
@@ -1273,43 +1327,49 @@ impl Rewriter<'_> {
         let tag = rebuild(own, element.tag.clone(), &cuts);
         let subject_left =
             (typed && !name_deleted) || rename.as_deref().is_some_and(|r| r != RDF_DESCRIPTION);
-        if pieces.is_empty() {
-            if !subject_left && attrs_left == 0 {
-                return Ok(None);
-            }
-            // Without property elements the OWL API writes an empty-element tag.
-            return Ok(Some(match element.end_tag {
-                None => tag,
-                Some(_) => format!("{}/>", tag.trim_end_matches('>').trim_end()),
-            }));
+        if pieces.is_empty() && !subject_left && attrs_left == 0 {
+            return Ok(None);
+        }
+        let content = element.tag.end
+            ..element
+                .end_tag
+                .as_ref()
+                .map_or(element.range.end, |end| end.start);
+        let close = match &element.end_tag {
+            Some(end_tag) if rename.is_none() => own[end_tag.clone()].to_owned(),
+            _ => format!("</{name}>"),
+        };
+        let open = tag.trim_end_matches('>').trim_end_matches('/').trim_end();
+        if children.is_empty() && !pieces.is_empty() {
+            let new = List::read(text, content.clone(), &[], Asides::Xml, eol);
+            return Ok(Some(format!(
+                "{open}>{}{eol}{}{}{eol}{}{close}",
+                own[content].trim_end(),
+                spaces(child_col),
+                new.splice(&pieces, &new_gap),
+                spaces(column(text, element.range.start))
+            )));
         }
         let slots: Vec<Range<usize>> = children.iter().map(|c| c.range.clone()).collect();
-        let spliced = splice(text, &slots, &pieces, &new_gap);
-        let block_col = column(text, element.range.start);
-        Ok(Some(
-            match (&element.end_tag, children.first(), children.last()) {
-                (Some(end_tag), Some(first), Some(last)) => {
-                    let close = if rename.is_some() {
-                        format!("</{name}>")
-                    } else {
-                        own[end_tag.clone()].to_owned()
-                    };
-                    format!(
-                        "{tag}{}{spliced}{}{close}",
-                        &own[element.tag.end..first.range.start],
-                        &own[last.range.end..end_tag.start]
-                    )
-                }
-                _ => {
-                    let open = tag.trim_end_matches('>').trim_end_matches('/').trim_end();
-                    format!(
-                        "{open}>{eol}{}{spliced}{eol}{}</{name}>",
-                        spaces(child_col),
-                        spaces(block_col)
-                    )
-                }
-            },
-        ))
+        let list = List::read(text, content.clone(), &slots, Asides::Xml, eol);
+        let inner = format!(
+            "{}{}{}",
+            &own[content.start..list.range.start],
+            list.splice(&pieces, &new_gap),
+            &own[list.range.end..content.end]
+        );
+        Ok(Some(if !pieces.is_empty() {
+            format!("{tag}{inner}{close}")
+        } else if children.is_empty() && !own[content.clone()].trim().is_empty() {
+            format!("{tag}{}{close}", &own[content])
+        } else if !children.is_empty() && !inner.trim().is_empty() {
+            format!("{tag}{inner}{close}")
+        } else if element.end_tag.is_none() {
+            tag
+        } else {
+            // Without property elements the OWL API writes an empty-element tag.
+            format!("{open}/>")
+        }))
     }
 }
 
@@ -1413,7 +1473,11 @@ pub(crate) fn plan_prefixes(
                         });
                     }
                 }
-                // Names written with the prefix need the old namespace, under a prefix that means it everywhere.
+                let written = names_with(text, xml, &change.name)?;
+                if written.is_empty() {
+                    continue;
+                }
+                // They need the old namespace, under a prefix that means it everywhere.
                 let replacement = match bindings.iter().find(|(p, ns)| {
                     *ns == old
                         && (!p.is_empty() || change.name.is_empty())
@@ -1422,7 +1486,10 @@ pub(crate) fn plan_prefixes(
                     Some((p, _)) if !p.is_empty() => p.clone(),
                     _ => names.make_up(&old, &local),
                 };
-                edits.extend(renames(text, xml, &change.name, &replacement)?);
+                edits.extend(written.into_iter().map(|(range, local)| TextEdit {
+                    range,
+                    text: format!("{replacement}:{local}"),
+                }));
             }
         }
     }
@@ -1457,35 +1524,29 @@ fn local_bindings(text: &Text, xml: &XmlIndex) -> Result<Scope, NotWritable> {
     Ok(scope)
 }
 
-/// Edits that rename every element and attribute name written with `prefix` (unprefixed element names for the
-/// default prefix `""`) to `replacement:local`, except where an inner element declares the prefix again.
-fn renames(
+/// Every element and attribute name written with `prefix` (unprefixed element names for the default prefix `""`),
+/// with its local name, except where an inner element declares the prefix again.
+fn names_with(
     text: &Text,
     xml: &XmlIndex,
     prefix: &str,
-    replacement: &str,
-) -> Result<Vec<TextEdit>, NotWritable> {
+) -> Result<Vec<(Range<usize>, String)>, NotWritable> {
     let mut out = Vec::new();
     let Some(root) = &xml.root else {
         return Ok(out);
     };
-    let rename = |range: &Range<usize>, name: &str, element: bool, out: &mut Vec<TextEdit>| {
-        let local = match name.split_once(':') {
-            Some((p, local)) if p == prefix => local,
-            None if element && prefix.is_empty() => name,
-            _ => return,
-        };
-        out.push(TextEdit {
-            range: range.clone(),
-            text: format!("{replacement}:{local}"),
-        });
-    };
     let root_tag = text.window(root.tag.clone());
-    rename(&root.name, &root_tag[root.name.clone()], true, &mut out);
+    name_with(
+        prefix,
+        root.name.clone(),
+        &root_tag[root.name.clone()],
+        true,
+        &mut out,
+    );
     for attr in &root.attrs {
         let name = &root_tag[attr.name.clone()];
         if !name.starts_with("xmlns") && !name.starts_with("xml:") {
-            rename(&attr.name, name, false, &mut out);
+            name_with(prefix, attr.name.clone(), name, false, &mut out);
         }
     }
     let blocks = xml.blocks();
@@ -1500,13 +1561,14 @@ fn renames(
             parse_element(&window, block.range()).map_err(|_| NotWritable::SyntaxError {
                 line: text.line_number(block.range().start),
             })?;
-        rename_element(&window, &element, prefix, &rename, &mut out);
+        element_names_with(&window, &element, prefix, &mut out);
     }
     if let Some(end) = &xml.end {
         let name = text.slice(end.start + 2..end.end - 1);
         let name = name.trim_end();
-        rename(
-            &(end.start + 2..end.start + 2 + name.len()),
+        name_with(
+            prefix,
+            end.start + 2..end.start + 2 + name.len(),
             name,
             true,
             &mut out,
@@ -1515,12 +1577,27 @@ fn renames(
     Ok(out)
 }
 
-fn rename_element(
+/// Adds the local name of `name`, at `range`, if it is written with `prefix`; `element`: it names an element.
+fn name_with(
+    prefix: &str,
+    range: Range<usize>,
+    name: &str,
+    element: bool,
+    out: &mut Vec<(Range<usize>, String)>,
+) {
+    let local = match name.split_once(':') {
+        Some((p, local)) if p == prefix => local,
+        None if element && prefix.is_empty() => name,
+        _ => return,
+    };
+    out.push((range, local.to_owned()));
+}
+
+fn element_names_with(
     text: &Src<'_>,
     element: &Element,
     prefix: &str,
-    rename: &Rename<'_>,
-    out: &mut Vec<TextEdit>,
+    out: &mut Vec<(Range<usize>, String)>,
 ) {
     let declared = element.attrs.iter().any(|a| {
         let name = &text[a.name.clone()];
@@ -1529,20 +1606,27 @@ fn rename_element(
     if declared {
         return;
     }
-    rename(&element.name, &text[element.name.clone()], true, out);
+    name_with(
+        prefix,
+        element.name.clone(),
+        &text[element.name.clone()],
+        true,
+        out,
+    );
     for attr in &element.attrs {
         let name = &text[attr.name.clone()];
         if !name.starts_with("xmlns") && !name.starts_with("xml:") {
-            rename(&attr.name, name, false, out);
+            name_with(prefix, attr.name.clone(), name, false, out);
         }
     }
     for child in element.children() {
-        rename_element(text, child, prefix, rename, out);
+        element_names_with(text, child, prefix, out);
     }
     if let Some(end) = &element.end_tag {
         let name = text[end.start + 2..end.end - 1].trim_end();
-        rename(
-            &(end.start + 2..end.start + 2 + name.len()),
+        name_with(
+            prefix,
+            end.start + 2..end.start + 2 + name.len(),
             name,
             true,
             out,
@@ -1592,7 +1676,6 @@ mod tests {
             let text = tree.text();
             let xml = writable_index(tree).unwrap();
             let first = usize::from(xml.root.as_ref().is_some_and(|r| r.rdf));
-            let layout = Layout::detect(text, "\n", xml, source.blocks());
             let mut iris: Vec<Option<&str>> = vec![None, Some("http://"), Some("http://zzz")];
             iris.extend(xml.blocks().iter().step_by(7).map(|b| b.subject_iri()));
             let every_third: HashSet<usize> =
@@ -1605,8 +1688,8 @@ mod tests {
                 for rubric in rubrics {
                     for iri in &iris {
                         assert_eq!(
-                            kept.place(text, xml, &layout, rubric, *iri),
-                            scanned.place(text, xml, &layout, rubric, *iri),
+                            kept.place(text, xml, rubric, *iri),
+                            scanned.place(text, xml, rubric, *iri),
                             "{entry}: {rubric:?} {iri:?}"
                         );
                     }

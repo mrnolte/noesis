@@ -1,6 +1,7 @@
 //! The single writer of the workspace: atomic transactions with labels and inverses, conflict checks against the
 //! revision they were planned on, one undo stack, and immutable snapshots for readers.
 
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::Range;
@@ -53,7 +54,8 @@ pub struct Writer {
 }
 
 /// The documents whose declarations count for writing `doc` in `snapshot`: `doc` and those it imports, directly or
-/// not, as the project resolves its imports.
+/// not, as the project resolves its imports. The writer asks for the state a transaction makes, before it is
+/// published.
 pub type ImportClosure = Arc<dyn Fn(&Snapshot, DocId) -> Vec<DocId> + Send + Sync>;
 
 impl Writer {
@@ -837,8 +839,14 @@ impl Writer {
         let mut refused = false;
         let (mut changed, written) = loop {
             let changed = apply::net_changes(&base, &change, &progress);
-            let missing =
-                missing_declarations(&tx, &base, &change, &changed, &inputs, &self.imports);
+            let missing = missing_declarations(
+                &tx,
+                &base,
+                &change.preview(),
+                &changed,
+                &inputs,
+                &self.imports,
+            );
             if !missing.is_empty() {
                 // A reading back not taken comes first: what it would need is no question then.
                 return Err(Rejection::Invalid(if refused { seen } else { missing }));
@@ -1116,36 +1124,37 @@ fn read_back_commands(
 
 /// For each document `changed` changes, except those with input (their text is what is read), the declarations
 /// its format needs for the components that are new or changed in it and that neither it nor its import closure
-/// has: without them its text would not read back to them.
+/// has: without them its text would not read back to them. Documents and imports count as `after`, the state after
+/// all commands, has them.
 fn missing_declarations(
     tx: &Transaction,
     base: &Snapshot,
-    change: &Change<'_>,
+    after: &Snapshot,
     changed: &ChangeSet,
     inputs: &BTreeMap<DocId, Input>,
     imports: &ImportClosure,
 ) -> Vec<Violation> {
     let mut out = Vec::new();
     for doc in changed.documents() {
-        let Some(after) = change.document(doc).filter(|_| !inputs.contains_key(&doc)) else {
+        let Some(document) = after.document(doc).filter(|_| !inputs.contains_key(&doc)) else {
             continue;
         };
-        let format = after.format();
+        let format = document.format();
         let new = changed
             .added
             .iter()
             .chain(&changed.replaced)
             .filter(|id| id.doc == doc)
-            .filter_map(|id| after.store().get(id.key));
-        let closure: Vec<Arc<Document>> = imports(base, doc)
-            .into_iter()
-            .filter(|d| *d != doc)
-            .filter_map(|d| base.document(d).cloned())
-            .collect();
+            .filter_map(|id| document.store().get(id.key));
+        // Most documents declare what they use; then nobody asks for the closure.
+        let closure = LazyCell::new(|| imports(after, doc));
         let entities = model::missing_declarations(format, new, |kind, iri| {
-            std::iter::once(after)
-                .chain(closure.iter().map(|d| &**d))
-                .any(|d| d.store().declarations(iri).any(|(k, _)| k == kind))
+            let declares = |d: &Document| d.store().declarations(iri).any(|(k, _)| k == kind);
+            declares(document)
+                || closure
+                    .iter()
+                    .filter_map(|d| after.document(*d))
+                    .any(|d| declares(d))
         });
         if entities.is_empty() {
             continue;
@@ -1165,7 +1174,7 @@ fn missing_declarations(
         });
     }
     out.extend(removed_declarations_in_use(
-        tx, base, change, changed, inputs, imports,
+        tx, base, after, changed, inputs, imports,
     ));
     out
 }
@@ -1176,7 +1185,7 @@ fn missing_declarations(
 fn removed_declarations_in_use(
     tx: &Transaction,
     base: &Snapshot,
-    change: &Change<'_>,
+    after: &Snapshot,
     changed: &ChangeSet,
     inputs: &BTreeMap<DocId, Input>,
     imports: &ImportClosure,
@@ -1195,24 +1204,20 @@ fn removed_declarations_in_use(
     if removed.is_empty() {
         return Vec::new();
     }
-    let current = |doc: DocId| change.document(doc);
     let mut out = Vec::new();
-    for document in base.documents() {
+    for document in after.documents() {
         let doc = document.id();
-        let Some(after) = current(doc) else {
-            continue;
-        };
-        let closure: Vec<&Document> = imports(base, doc)
+        let closure: Vec<&Arc<Document>> = imports(after, doc)
             .into_iter()
-            .filter_map(&current)
+            .filter_map(|d| after.document(d))
             .collect();
         let users = removed
             .iter()
-            .flat_map(|(_, iri)| after.store().by_iri(iri));
+            .flat_map(|(_, iri)| document.store().by_iri(iri));
         let users: BTreeSet<model::AxiomKey> = users.collect();
         let entities: Vec<(model::EntityKind, model::Iri)> = model::missing_declarations(
-            after.format(),
-            users.iter().filter_map(|key| after.store().get(*key)),
+            document.format(),
+            users.iter().filter_map(|key| document.store().get(*key)),
             |kind, iri| {
                 closure
                     .iter()
@@ -1223,7 +1228,7 @@ fn removed_declarations_in_use(
         // A frame that loses the declaration of its subject the format's writer refuses on its own.
         .filter(|entity| {
             removed.contains(entity)
-                && model::declarations::reading_needs_declaration(after.format(), entity.0)
+                && model::declarations::reading_needs_declaration(document.format(), entity.0)
         })
         .collect();
         if entities.is_empty() {
@@ -1242,7 +1247,7 @@ fn removed_declarations_in_use(
             command,
             kind: ViolationKind::DeclarationStillUsed {
                 doc,
-                format: after.format(),
+                format: document.format(),
                 entities,
             },
         });

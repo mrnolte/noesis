@@ -17,7 +17,7 @@ use crate::facts::{connected_blocks, is_entity_type};
 use crate::source::SourceText;
 use crate::spans::RdfIndex;
 use crate::text::Text;
-use crate::write::layout::{Piece, column, deletion_range, end_column, eol, splice};
+use crate::write::layout::{Asides, List, Piece, column, deletion_range, end_column, eol};
 use crate::write::rdf_plan::{NewTriples, deleted_triples, losing_blocks, new_triples};
 use crate::write::serialize::{Graph, Indent, Prefixer, Properties, Serializer, Style, group};
 use crate::write::{FreshLabels, NotWritable, Phase, TextEdit};
@@ -350,13 +350,19 @@ impl Statement<'_, '_> {
             .into_iter()
             .filter(|n| n.kind() == "property")
             .collect();
-        if properties.is_empty() {
-            return Err(self.partial());
-        }
         let property_slots: Vec<Range<usize>> = properties.iter().map(|p| p.byte_range()).collect();
+        let (Some(first), Some(last)) = (property_slots.first(), property_slots.last()) else {
+            return Err(self.partial());
+        };
+        let list = List::read(
+            text,
+            first.start..last.end,
+            &property_slots,
+            Asides::Hash,
+            serializer.style.eol,
+        );
         let property_gap = if properties.len() >= 2 {
-            text.slice(property_slots[0].end..property_slots[1].start)
-                .into_owned()
+            Asides::Hash.white(&text.slice(property_slots[0].end..property_slots[1].start))
         } else {
             serializer.property_gap(match serializer.style.indent {
                 Indent::Aligned => column(text, property_slots[0].start),
@@ -403,7 +409,7 @@ impl Statement<'_, '_> {
             let slots: Vec<Range<usize>> = objects.iter().map(|o| o.byte_range()).collect();
             let first_col = column(text, slots[0].start);
             let gap = if slots.len() >= 2 {
-                text.slice(slots[0].end..slots[1].start).into_owned()
+                Asides::Hash.white(&text.slice(slots[0].end..slots[1].start))
             } else {
                 serializer.object_gap(first_col)
             };
@@ -430,15 +436,23 @@ impl Statement<'_, '_> {
             while let Some(term) = new_objects.pop() {
                 object_pieces.push(Piece::New(serializer.term(&term, col)));
             }
+            let objects = List::read(
+                text,
+                predicate.end_byte()..last_end,
+                &slots,
+                Asides::Hash,
+                serializer.style.eol,
+            );
             if object_pieces.is_empty() {
+                pieces.push(Piece::Drop(i, objects.asides(&gap)));
                 continue;
             }
-            let objects_text = splice(text, &slots, &object_pieces, &gap);
+            let objects_text = objects.splice(&object_pieces, &gap);
             pieces.push(Piece::Replace(
                 i,
                 format!(
                     "{}{objects_text}{}",
-                    text.slice(property.start_byte()..slots[0].start),
+                    text.slice(property.start_byte()..objects.range.start),
                     text.slice(last_end..property.end_byte())
                 ),
             ));
@@ -452,16 +466,14 @@ impl Statement<'_, '_> {
         for (predicate, objects) in &additions {
             pieces.push(Piece::New(serializer.property(predicate, objects, col)));
         }
-        if pieces.is_empty() {
+        if pieces.iter().all(|piece| matches!(piece, Piece::Drop(..))) {
             return Ok(None);
         }
-        let first = property_slots[0].start;
-        let last = property_slots[property_slots.len() - 1].end;
         Ok(Some(format!(
             "{}{}{}",
-            text.slice(self.node.start_byte()..first),
-            splice(text, &property_slots, &pieces, &property_gap),
-            text.slice(last..self.node.end_byte())
+            text.slice(self.node.start_byte()..first.start),
+            list.splice(&pieces, &property_gap),
+            text.slice(last.end..self.node.end_byte())
         )))
     }
 

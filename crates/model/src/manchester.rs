@@ -142,6 +142,14 @@ const KEYWORDS: [&str; 30] = [
 /// The operators of a general class axiom, which split its field.
 const OPERATORS: [&str; 2] = ["SubClassOf", "EquivalentTo"];
 
+/// Whether the reader takes the declaration of the prefix `name` for `namespace`: a table read from RDF/XML may have
+/// names of XML, and one it does not take would make every field unreadable.
+pub(crate) fn is_declarable(name: &str, namespace: &str) -> bool {
+    use crate::prefixes::{name_fits, namespace_fits};
+    name_fits(Format::Manchester, name, namespace)
+        && namespace_fits(Format::Manchester, name, namespace)
+}
+
 /// Whether `local` written alone reads as the name of the default prefix: it is no keyword (in any case) and no
 /// number, which the reader would take for a literal.
 pub fn is_bare_name(local: &str) -> bool {
@@ -241,7 +249,8 @@ fn read_part(
         return Err(error("Type an expression"));
     }
     let mut document = String::new();
-    for (name, namespace) in with_built_in(context.prefixes) {
+    let prefixes = with_built_in(context.prefixes);
+    for (name, namespace) in prefixes.iter().filter(|(n, ns)| is_declarable(n, ns)) {
         let name = if name.is_empty() {
             ":".to_owned()
         } else {
