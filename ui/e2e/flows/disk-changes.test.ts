@@ -203,19 +203,18 @@ test("a_tool_window_that_fails_late_after_a_project_switch_leaves_the_next_proje
     await (await toolButton(b, "Classes", "Classes Options")).click();
     await chooseIn(b, "tool.viewMode", "Window");
 
-    // Meanwhile the window shows the next project, whose Classes get a window of their own: by the layout it keeps,
-    // or, where it shows them in the project window first, put there.
+    // Meanwhile the window shows the next project. It was never open, so it has the layout of a new window and nothing
+    // of the project before: no Classes, until they are shown and get a window of their own.
     await mainMenu(b, "File", "file.recent");
     await chooseIn(b, "file.recent", "recent");
     await (await byText(b, '[role="dialog"] button', "This Window")).click();
     await switchTo(b, "main");
     await treeRow(b, "Project", "second-project", "second-project.md");
-    const docked = () => b.$('section[aria-label="Classes"]').isDisplayed().catch(() => false);
-    await until(b, async () => (await windowsOf(b, "tool")).length === 1 || (await docked()), "the next project shows its Classes");
-    if ((await windowsOf(b, "tool")).length === 0) {
-      await (await toolButton(b, "Classes", "Classes Options")).click();
-      await chooseIn(b, "tool.viewMode", "Window");
-    }
+    expect(await b.$('section[aria-label="Classes"]').isDisplayed().catch(() => false), "Classes of the project before").toBe(false);
+    expect(await windowsOf(b, "tool"), "tool windows of the project before").toHaveLength(0);
+    await showTool(b, "Classes");
+    await (await toolButton(b, "Classes", "Classes Options")).click();
+    await chooseIn(b, "tool.viewMode", "Window");
     await until(b, async () => (await windowsOf(b, "tool")).length === 1, "the next project's Classes in a window");
     await switchTo(b, "main");
 

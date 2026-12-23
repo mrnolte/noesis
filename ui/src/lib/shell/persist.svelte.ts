@@ -164,9 +164,11 @@ function trees(ws: Workspace): WindowPart["trees"] {
 }
 
 /** What the window `ws` shows, to keep; `layout` for a project window. `null` while there is nothing
- *  to keep (no project, still opening). Running edits and unsaved text are not part of it. */
+ *  to keep (no project, still opening), also if the project went while its rows were asked for: what is left of it
+ *  must not go to the next one. Running edits and unsaved text are not part of it. */
 export async function windowPart(ws: Workspace, layout: ToolLayout | null): Promise<WindowPart | null> {
-  const keys = ws.session.axiomKeys;
+  const session = ws.session;
+  const keys = session.axiomKeys;
   if (!ws.project || ws.opening) return null;
   const tabs: TabPart[] = [];
   for (const tab of ws.tabs) {
@@ -180,10 +182,12 @@ export async function windowPart(ws: Workspace, layout: ToolLayout | null): Prom
     focused: groups.focused,
     pinned: groups.pinned,
   };
+  const focus = ws.focusTab ? await tabPart(ws, ws.focusTab, keys) : null;
+  if (!session.alive || ws.opening) return null;
   return {
     layout: layout ? layoutPart(layout) : null,
     focus_mode: ws.focusMode,
-    focus: ws.focusTab ? await tabPart(ws, ws.focusTab, keys) : null,
+    focus,
     pin_iri: ws.pinIri,
     problems: { collapsed: [...ws.problemsUi.collapsed], severities: [...ws.problemsUi.severities], foreground: ws.problemsUi.foreground },
     taxonomy_scope: scopeTo(ws.taxonomyScope, ws.infos()),
@@ -345,10 +349,8 @@ export async function restoreTabs(ws: Workspace, part: WindowPart): Promise<bool
     const mode = c.mode === "source" ? ("source" as const) : ("editor" as const);
     return target && kind ? [{ target, title: c.title ?? "", kind, mode, group: c.group ?? "", index: c.index ?? 0, pinned: c.pinned ?? false }] : [];
   });
-  if (part.focus_mode) {
-    ws.focusMode = true;
-    ws.focusTab = part.focus ? tabOfPart(ws, part.focus, keys, FOCUS, later) : null;
-  }
+  ws.focusMode = part.focus_mode ?? false;
+  ws.focusTab = ws.focusMode && part.focus ? tabOfPart(ws, part.focus, keys, FOCUS, later) : null;
   await Promise.all(later.map((p) => p.catch(() => {})));
   return tabs.length > 0 || (part.focus_mode ?? false);
 }

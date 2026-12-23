@@ -39,7 +39,10 @@ export const commands = {
 	 *  with `xdg-open`. Without a new dependency.
 	 */
 	revealInExplorer: (path: string) => typedError<null, ErrorDto>(__TAURI_INVOKE("reveal_in_explorer", { path })),
-	/**  The recent projects, newest first. */
+	/**
+	 *  The recent projects, newest first. A drive that does not answer soon holds nothing up: what it says about its
+	 *  projects follows as a `RecentChangedEvent`.
+	 */
 	recentProjects: () => __TAURI_INVOKE<RecentProject[]>("recent_projects"),
 	/**  For each of `paths` whether it names the same place as `place`: which recent project a window shows. */
 	samePlaces: (place: string, paths: string[]) => __TAURI_INVOKE<boolean[]>("same_places", { place, paths }),
@@ -494,17 +497,47 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 	/**  The axioms the saved `keys` name now; `None` for a key that names nothing any more. */
 	findAxioms: (keys: string[]) => typedError<(AxiomIdDto | null)[], ErrorDto>(__TAURI_INVOKE("find_axioms", { keys })),
 	/**
-	 *  What this window showed last time, and a message for its status bar. A project window passes the
-	 *  project it opens (`path`): its state is read then, before the project opens, so the layout stands at once. While
-	 *  the window holds the state of another project, which the new one replaces, that one stays held until the new one
-	 *  is open.
+	 *  What this project window showed last time of the project it opens (`path`), read before the project opens, so that
+	 *  the layout stands at once; without `path`, of the project it has open.
 	 */
-	workspaceState: (path: string | null) => __TAURI_INVOKE<WorkspaceStartup>("workspace_state", { path }),
+	workspaceState: (path: string | null) => __TAURI_INVOKE<{
+	/**  The tool windows (project window). */
+	layout?: LayoutPart | null,
+	/**  The focus mode. */
+	focus_mode?: boolean,
+	/**  What the focus mode shows. */
+	focus?: TabPart | null,
+	/**  Whether the IRI line stays at the top; `None`: as by default. */
+	pin_iri?: boolean | null,
+	/**  The Problems tool window: closed groups and the severity filter. */
+	problems?: ProblemsPart | null,
+	/**  The filter of the taxonomies of all tool windows without a setting of their own. */
+	taxonomy_scope?: ScopePart | null,
+	/**  The filter of the axioms of all editors. */
+	axiom_scope?: ScopePart | null,
+	/**  The filters of single tool windows, by tool window id. */
+	tool_scopes?: { [key in string]: ScopePart },
+	/**  The editor groups. */
+	groups?: GroupsPart | null,
+	/**  The tabs of the groups. */
+	tabs?: TabPart[],
+	/**  The closed tabs, the last closed last. */
+	closed?: ClosedPart[],
+	/**  The trees of the tool windows, by tool window id. */
+	trees?: { [key in string]: TreePart },
+	/**  The scroll position of each tab bar, by group id. */
+	tab_scroll?: { [key in string]: number | null },
+	/**
+	 *  The widths of table columns the user set, in px, by table kind and column (`imports.direct:1`,
+	 *  `annotations:type`).
+	 */
+	columns?: { [key in string]: number | null },
+} | null>("workspace_state", { path }),
 	/**  This window's part of the UI state of its project changed; written soon. */
 	setWorkspacePart: (part: WindowPart) => __TAURI_INVOKE<void>("set_workspace_part", { part }),
 	/**
 	 *  The project window restored its own state: its editor windows of last time open again, each where it was and
-	 *  with what it showed.
+	 *  with what it showed. One that cannot open stays in the state for the next time.
 	 */
 	restoreWindows: () => typedError<null, ErrorDto>(__TAURI_INVOKE("restore_windows")),
 	/**  The entries of `folder` of the project, relative with `/`. */
@@ -2949,7 +2982,10 @@ export type RecentProject = {
 	folder: boolean,
 	/**  When it was opened last, in milliseconds since the Unix epoch. */
 	opened_ms: number,
-	/**  Whether the path is gone now (deleted, renamed, a drive offline): listed, but it does not open. */
+	/**
+	 *  Whether the path is gone (deleted, renamed, a drive offline): listed, but it does not open. Not until its drive
+	 *  answered.
+	 */
 	missing: boolean,
 };
 
@@ -4298,14 +4334,6 @@ export type WindowPart = {
 
 /**  To a project window: a message about its window layout for the status bar („Cannot Save the Window Layout“). */
 export type WorkspaceNoticeEvent = string;
-
-/**  What a window gets when its page starts: its part, and a message for the status bar. */
-export type WorkspaceStartup = {
-	/**  What the window showed last time; `None` the first time. */
-	part: WindowPart | null,
-	/**  „Window Layout Was Reset“ after a file that did not read. */
-	notice: string | null,
-};
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

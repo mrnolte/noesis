@@ -72,6 +72,7 @@
   }
 
   async function chooseTheme(chosen: Theme) {
+    error = "";
     try {
       await changeUiSetting({ theme: chosen });
     } catch (err) {
@@ -118,6 +119,15 @@
   onkeydown={(event) => dispatch(event, "app", () => ({ open: () => void choose() }), [openAction])}
 />
 
+{#snippet failure()}
+  {#if error}
+    <div class="err" role="alert">
+      <span>{error}</span>
+      <button type="button" class="ib sm" title="Dismiss" aria-label="Dismiss" onclick={() => (error = "")}>{@html icons.x}</button>
+    </div>
+  {/if}
+{/snippet}
+
 <div class="wwin" role="dialog" aria-label="Welcome">
   <header class="top" class:mac data-tauri-drag-region>
     <span class="wtitle" data-tauri-drag-region>Welcome to Noesis</span>
@@ -146,12 +156,7 @@
           </label>
           <button type="button" class="btn" title={actionTip(openAction, "Open a Folder or Ontology File")} onclick={() => void choose()}>Open</button>
         </div>
-        {#if error}
-          <div class="err" role="alert">
-            <span>{error}</span>
-            <button type="button" class="ib sm" title="Dismiss" aria-label="Dismiss" onclick={() => (error = "")}>{@html icons.x}</button>
-          </div>
-        {/if}
+        {@render failure()}
         <div class="wlist" role="list" use:overlayScroll>
           {#each shown as project (project.path)}
             {@const name = project.name}
@@ -181,6 +186,7 @@
           {/each}
         </div>
       {:else}
+        {@render failure()}
         <div class="wpad">
           <div class="dhead">Color Theme</div>
           <div class="thcs" role="radiogroup" aria-label="Theme">

@@ -2,7 +2,7 @@
 // The opening origin decides whether cancellation returns to the welcome window.
 
 import { commands, type StartupInfo, type WelcomeAfter, type WindowOrigin } from "../api/bindings";
-import { call } from "../api/core";
+import { call, CoreError } from "../api/core";
 import { fileName } from "../paths";
 import type { OpenOutcome, Workspace } from "./workspace.svelte";
 
@@ -16,12 +16,17 @@ interface Question {
   name: string;
 }
 
+/** How long „Cancel“ waits before it asks the core again, in ms. */
+const AGAIN = 100;
+
 export class Opening {
   /** The question showing, if any. */
   question: Question | null = $state(null);
   private ws: Workspace;
   /** How the project of this window came to be: where cancelling returns to. */
   private origin: WindowOrigin | "ThisWindow" = "CommandLine";
+  /** „Cancel“ was chosen for the opening under way: its project goes also if it opened just before. */
+  private cancelled = false;
 
   constructor(ws: Workspace) {
     this.ws = ws;
@@ -31,6 +36,7 @@ export class Opening {
   async start(info: StartupInfo) {
     if (info.origin !== null) this.origin = info.origin;
     if (info.path === null) return;
+    this.cancelled = false;
     await this.ws.open(info.path, false, (outcome) => void this.ended(outcome));
   }
 
@@ -58,8 +64,14 @@ export class Opening {
     this.question = { path, name };
   }
 
-  /** Answers the question showing. */
+  /** The name of the project this window still opens: until that ends, another one can only open in a new window. */
+  get busy(): string | null {
+    return this.ws.opening ? fileName(this.ws.openingPath ?? "") : null;
+  }
+
+  /** Answers the question showing; it stays for „This Window“ while the window opens a project. */
   async answer(choice: Choice) {
+    if (choice === "this" && this.ws.opening) return;
     const question = this.question;
     this.question = null;
     if (question === null || choice === "cancel") return;
@@ -73,18 +85,31 @@ export class Opening {
     }
     const origin = this.origin;
     this.origin = "ThisWindow";
+    this.cancelled = false;
     const outcome = await this.ws.open(question.path, true, (o) => void this.ended(o));
     // The old project stayed: it came from where it came from.
     if (outcome.type === "kept" || outcome.type === "stayed" || outcome.type === "elsewhere") this.origin = origin;
   }
 
-  /** Cancels the opening under way; the window closes when the opening ends as cancelled. */
+  /**
+   * Cancels the opening under way; the window closes when the opening ends as cancelled. Before the core knows the
+   * opening (its drive takes long to answer) there is nothing to close yet: asked again until there is.
+   */
   async cancel() {
-    try {
-      await call(commands.closeProject(true));
-    } catch (err) {
-      this.ws.report(err);
-    }
+    this.cancelled = true;
+    do {
+      try {
+        await call(commands.closeProject(true));
+        return;
+      } catch (err) {
+        if (!(err instanceof CoreError && err.error.code === "NoProject")) {
+          this.cancelled = false;
+          this.ws.report(err);
+          return;
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, AGAIN));
+    } while (this.ws.opening);
   }
 
   /** Closes the project once its windows agreed, then shows welcome even if other projects remain. */
@@ -95,6 +120,8 @@ export class Opening {
   private async ended(outcome: OpenOutcome) {
     switch (outcome.type) {
       case "opened":
+        if (this.cancelled) await this.ended({ type: "cancelled" });
+        return;
       case "kept":
       case "stayed":
         return;

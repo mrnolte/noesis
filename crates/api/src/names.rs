@@ -25,7 +25,7 @@ pub(crate) fn path_label(path: &Utf8Path) -> &str {
 
 /// The name a project in `target` has without one of its own: the name of the folder, or of the file opened as a
 /// project of its own.
-pub(crate) fn default_project_name(target: &Utf8Path) -> String {
+pub fn default_project_name(target: &Utf8Path) -> String {
     let target = resolver::absolute(target).unwrap_or_else(|_| target.to_owned());
     path_label(&target).to_owned()
 }

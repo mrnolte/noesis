@@ -1,8 +1,12 @@
 //! The windows of the app and their cores: every window shows at most one project and has a
 //! core of its own, with its own writer and task pools. A project shows in one window only; two writers on the same
 //! files would overwrite each other.
+//!
+//! The project a window is to show has one owner from the start: the window itself from the moment it is made for the
+//! project, then the one opening ([`Opening`]) that runs in it. Until that ends, no other opening begins in the window,
+//! and only the opening decides whether the project becomes the window's.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
@@ -71,6 +75,9 @@ struct Inner {
     last_mark: u64,
     last_tab_drop: u64,
     tab_drops: HashMap<u64, PendingTabDrop>,
+    last_opening: u64,
+    /// The project and editor windows whose page is up: from then on they hear questions and may hold input.
+    ready: HashSet<String>,
 }
 
 struct PendingTabDrop {
@@ -202,13 +209,15 @@ pub struct EditorWindow {
 
 struct Entry {
     core: Core,
+    /// When it was added.
+    since: Instant,
     /// The project the window shows: the target as the user chose it, absolute.
     project: Option<Utf8PathBuf>,
     /// The folder of that project if it was opened as a folder: only a folder keeps its current ontology.
     folder: Option<Utf8PathBuf>,
-    /// The project the window is opening and its folder: no other window may open it, and it becomes the window's
-    /// project only once the core opened it.
-    reserved: Option<(Utf8PathBuf, Option<Utf8PathBuf>)>,
+    /// The project the window is to show next: no other window may open it, and it becomes the window's project only
+    /// once the core opened it.
+    next: Option<NextProject>,
     /// The project the window opens when it starts (command line, „New Window“).
     startup: Option<String>,
     /// How the window came to be.
@@ -217,31 +226,159 @@ struct Entry {
     active: Option<ToolTarget>,
 }
 
+impl Entry {
+    /// The projects no other window may open.
+    fn projects(&self) -> impl Iterator<Item = &Utf8PathBuf> {
+        self.project
+            .iter()
+            .chain(self.next.as_ref().map(|next| &next.project))
+    }
+}
+
+/// The project a window is to show next.
+struct NextProject {
+    /// The target as the user chose it, absolute.
+    project: Utf8PathBuf,
+    /// Its folder if it is opened as one.
+    folder: Option<Utf8PathBuf>,
+    /// The opening that runs; `None` until the page of a window made for the project begins it.
+    opening: Option<u64>,
+    /// It was closed before the opening ended, which then leaves no project.
+    given_up: bool,
+}
+
+/// Why an opening did not begin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// This other window shows or opens the project.
+    Elsewhere(String),
+    /// The window opens a project already.
+    Opening,
+}
+
+/// The one opening that runs in a window. It ends with [`Opening::opened`] or [`Opening::not_opened`]; dropped before,
+/// it only lets the project go.
+pub struct Opening<'a> {
+    windows: &'a Windows,
+    label: String,
+    id: u64,
+}
+
+impl Opening<'_> {
+    /// Whether the project was closed while it opened, or its window went.
+    pub fn given_up(&self) -> bool {
+        self.of(&mut self.windows.lock())
+            .is_none_or(|entry| entry.next.as_ref().is_none_or(|next| next.given_up))
+    }
+
+    /// The core opened the project: it is the window's now. `false` if it was closed meanwhile or the window went:
+    /// then the window shows none.
+    pub fn opened(self) -> bool {
+        let mut inner = self.windows.lock();
+        let Some(entry) = self.of(&mut inner) else {
+            return false;
+        };
+        let next = entry.next.take().filter(|next| !next.given_up);
+        let opened = next.is_some();
+        (entry.project, entry.folder) = next.map_or((None, None), |n| (Some(n.project), n.folder));
+        inner.forget_drops(&self.label);
+        opened
+    }
+
+    /// The core did not open the project; with `closed`, the window's project before is closed too.
+    pub fn not_opened(self, closed: bool) {
+        let mut inner = self.windows.lock();
+        if closed {
+            inner.forget_drops(&self.label);
+        }
+        if let Some(entry) = self.of(&mut inner) {
+            entry.next = None;
+            if closed {
+                entry.project = None;
+                entry.folder = None;
+            }
+        }
+    }
+
+    /// The window, while this opening runs in it.
+    fn of<'a>(&self, inner: &'a mut Inner) -> Option<&'a mut Entry> {
+        inner
+            .windows
+            .get_mut(&self.label)
+            .filter(|entry| entry.next.as_ref().and_then(|next| next.opening) == Some(self.id))
+    }
+}
+
+impl Drop for Opening<'_> {
+    fn drop(&mut self) {
+        let mut inner = self.windows.lock();
+        if let Some(entry) = self.of(&mut inner) {
+            entry.next = None;
+        }
+    }
+}
+
 impl Windows {
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Adds the window `label` with its core, to open `startup` when its UI is up.
+    /// Adds the window `label` with its core, to open `startup` when its UI is up: the project is the window's to open
+    /// from now on. `Err` with the label of another window that shows or opens it already; then nothing is added.
     pub(crate) fn insert(
         &self,
         label: &str,
         core: crate::shell::AppCore,
         startup: Option<String>,
         origin: WindowOrigin,
-    ) {
-        self.lock().windows.insert(
-            label.to_owned(),
-            Entry {
-                core: core.core().clone(),
-                project: None,
+    ) -> Result<(), String> {
+        let project = startup.as_deref().map(target_of);
+        let entry = Entry {
+            core: core.core().clone(),
+            since: Instant::now(),
+            project: None,
+            folder: None,
+            next: project.clone().map(|project| NextProject {
+                project,
                 folder: None,
-                reserved: None,
-                startup,
-                origin,
-                active: None,
-            },
-        );
+                opening: None,
+                given_up: false,
+            }),
+            startup,
+            origin,
+            active: None,
+        };
+        let add = |inner: &mut Inner| {
+            inner.windows.insert(label.to_owned(), entry);
+        };
+        match project {
+            Some(project) => self.unless_elsewhere(&project, label, add),
+            None => {
+                add(&mut self.lock());
+                Ok(())
+            }
+        }
+    }
+
+    /// The page of the project or editor window `label` is up.
+    pub fn set_ready(&self, label: &str) {
+        self.lock().ready.insert(label.to_owned());
+    }
+
+    /// Whether the project window `label` is made and its page may still come up: it shows by itself then.
+    pub fn is_starting(&self, label: &str) -> bool {
+        let inner = self.lock();
+        !inner.ready.contains(label)
+            && inner
+                .windows
+                .get(label)
+                .is_some_and(|entry| entry.since.elapsed() < crate::splash::TIMEOUT)
+    }
+
+    /// Whether the page of the project or editor window `label` is up. One that never was holds no input and answers
+    /// no question.
+    pub fn is_ready(&self, label: &str) -> bool {
+        self.lock().ready.contains(label)
     }
 
     /// How the window `label` came to be.
@@ -279,7 +416,7 @@ impl Windows {
     }
 
     /// The projects the project windows other than `except` show or open, `main` first, then in the order the windows
-    /// opened.
+    /// opened. A window that opens a project counts with that one, also before its page is up.
     pub fn projects(&self, except: &str) -> Vec<Utf8PathBuf> {
         let inner = self.lock();
         let mut windows: Vec<(&String, &Entry)> = inner
@@ -290,7 +427,12 @@ impl Windows {
         windows.sort_by_key(|(label, _)| order(label));
         windows
             .into_iter()
-            .filter_map(|(_, entry)| entry.project.clone())
+            .filter_map(|(_, entry)| {
+                let next = entry.next.as_ref().filter(|next| !next.given_up);
+                next.map(|next| &next.project)
+                    .or(entry.project.as_ref())
+                    .cloned()
+            })
             .collect()
     }
 
@@ -298,6 +440,7 @@ impl Windows {
     pub fn remove(&self, label: &str) -> Option<Core> {
         let mut inner = self.lock();
         inner.forget_drops(label);
+        inner.ready.remove(label);
         inner.windows.remove(label).map(|entry| entry.core)
     }
 
@@ -379,6 +522,7 @@ impl Windows {
         inner.forget_drops(label);
         inner.unsaved_text.remove(label);
         inner.settled_text.remove(label);
+        inner.ready.remove(label);
         inner.editors.remove(label)
     }
 
@@ -468,6 +612,7 @@ impl Windows {
             return false;
         }
         if answer == TabDropAnswer::Accepted {
+            inner.ready.insert(label.to_owned());
             for (file, _) in drop.drafts {
                 inner.mark_unsaved_text(label, file);
             }
@@ -648,57 +793,103 @@ impl Windows {
 
     /// The window other than `except` that shows or opens `project`.
     pub fn showing(&self, project: &Utf8Path, except: &str) -> Option<String> {
-        showing(&self.lock(), project, except)
+        self.unless_elsewhere(project, except, |_| ()).err()
     }
 
-    /// Reserves `project` (`folder` if it is one) for the window `label` to open, unless another window shows or opens
-    /// it already: then that window's label. The window keeps showing its project until [`Windows::opened`].
-    pub fn reserve(
+    /// Does `then` while no window other than `except` shows or opens `project`; `Err` with the label of one that
+    /// does. The places are compared without the lock, as asking the file system may wait for a drive; a project that
+    /// came meanwhile is compared before `then` runs.
+    fn unless_elsewhere<T>(
         &self,
-        label: &str,
         project: &Utf8Path,
-        folder: Option<Utf8PathBuf>,
-    ) -> Result<(), String> {
-        let mut inner = self.lock();
-        if let Some(other) = showing(&inner, project, label) {
-            return Err(other);
-        }
-        if let Some(entry) = inner.windows.get_mut(label) {
-            entry.reserved = Some((project.to_owned(), folder));
-        }
-        Ok(())
-    }
-
-    /// The core of the window `label` opened the project it reserved: that is the window's project now.
-    pub fn opened(&self, label: &str) {
-        let mut inner = self.lock();
-        if let Some(entry) = inner.windows.get_mut(label)
-            && let Some((project, folder)) = entry.reserved.take()
-        {
-            entry.project = Some(project);
-            entry.folder = folder;
-            inner.forget_drops(label);
-        }
-    }
-
-    /// The core of the window `label` did not open the project it reserved; with `closed`, its project before is
-    /// closed too.
-    pub fn not_opened(&self, label: &str, closed: bool) {
-        let mut inner = self.lock();
-        if closed {
-            inner.forget_drops(label);
-        }
-        if let Some(entry) = inner.windows.get_mut(label) {
-            entry.reserved = None;
-            if closed {
-                entry.project = None;
-                entry.folder = None;
+        except: &str,
+        then: impl FnOnce(&mut Inner) -> T,
+    ) -> Result<T, String> {
+        let place = api::paths::Located::of(project);
+        let mut compared: Vec<Utf8PathBuf> = Vec::new();
+        loop {
+            let left: Vec<(String, Utf8PathBuf)> = {
+                let mut inner = self.lock();
+                let left: Vec<_> = inner
+                    .windows
+                    .iter()
+                    .filter(|(label, _)| label.as_str() != except)
+                    .flat_map(|(label, entry)| {
+                        entry
+                            .projects()
+                            .map(|project| (label.clone(), project.clone()))
+                    })
+                    .filter(|(_, project)| !compared.contains(project))
+                    .collect();
+                if left.is_empty() {
+                    return Ok(then(&mut inner));
+                }
+                left
+            };
+            for (label, project) in left {
+                if place.same_as(&project) {
+                    return Err(label);
+                }
+                compared.push(project);
             }
         }
     }
 
-    /// The window `label` shows no project any more.
+    /// Begins to open `project` (`folder` if it is one) in the window `label`, unless another window shows or opens it
+    /// or this one is opening a project already. The window keeps showing its project until [`Opening::opened`].
+    pub fn begin_opening(
+        &self,
+        label: &str,
+        project: &Utf8Path,
+        folder: Option<Utf8PathBuf>,
+    ) -> Result<Opening<'_>, Refused> {
+        let begun = self
+            .unless_elsewhere(project, label, |inner| {
+                inner.last_opening += 1;
+                let id = inner.last_opening;
+                // Without the window, the opening finds it gone when it ends.
+                let Some(entry) = inner.windows.get_mut(label) else {
+                    return Some(id);
+                };
+                if entry
+                    .next
+                    .as_ref()
+                    .is_some_and(|next| next.opening.is_some())
+                {
+                    return None;
+                }
+                entry.next = Some(NextProject {
+                    project: project.to_owned(),
+                    folder,
+                    opening: Some(id),
+                    given_up: false,
+                });
+                Some(id)
+            })
+            .map_err(Refused::Elsewhere)?;
+        begun
+            .map(|id| Opening {
+                windows: self,
+                label: label.to_owned(),
+                id,
+            })
+            .ok_or(Refused::Opening)
+    }
+
+    /// The opening that runs in the window `label` is to leave no project; `false` if none runs.
+    pub fn give_up(&self, label: &str) -> bool {
+        let mut inner = self.lock();
+        let next = inner
+            .windows
+            .get_mut(label)
+            .and_then(|entry| entry.next.as_mut())
+            .filter(|next| next.opening.is_some());
+        next.map(|next| next.given_up = true).is_some()
+    }
+
+    /// The project of the window `label` closed; one it is opening is given up.
     pub fn release(&self, label: &str) {
+        self.give_up(label);
         let mut inner = self.lock();
         inner.forget_drops(label);
         if let Some(entry) = inner.windows.get_mut(label) {
@@ -716,20 +907,9 @@ impl Windows {
     }
 }
 
-/// The window other than `except` that shows or opens `project`.
-fn showing(inner: &Inner, project: &Utf8Path, except: &str) -> Option<String> {
-    inner
-        .windows
-        .iter()
-        .find(|(label, entry)| {
-            label.as_str() != except
-                && entry
-                    .project
-                    .iter()
-                    .chain(entry.reserved.as_ref().map(|(reserved, _)| reserved))
-                    .any(|shown| api::paths::same_location(shown, project))
-        })
-        .map(|(label, _)| label.clone())
+/// The project in `path` as the windows name it: absolute.
+pub(crate) fn target_of(path: &str) -> Utf8PathBuf {
+    api::absolute_path(Utf8Path::new(path)).unwrap_or_else(|_| path.into())
 }
 
 /// Where the project window `label` comes among the others: `main` first, then in the order the windows opened.
@@ -745,17 +925,23 @@ mod tests {
     use super::*;
     use crate::shell::AppCore;
 
-    fn project_with_editor(windows: &Windows) -> String {
-        windows.insert(
-            MAIN,
-            AppCore::unconfigured(),
-            None,
-            WindowOrigin::CommandLine,
+    /// Adds a project window that starts without a project.
+    fn add(windows: &Windows, label: &str, origin: WindowOrigin) {
+        assert_eq!(
+            windows.insert(label, AppCore::unconfigured(), None, origin),
+            Ok(())
         );
+    }
+
+    fn begin<'a>(windows: &'a Windows, label: &str, project: &str) -> Opening<'a> {
         windows
-            .reserve(MAIN, Utf8Path::new("/project"), None)
-            .unwrap();
-        windows.opened(MAIN);
+            .begin_opening(label, Utf8Path::new(project), None)
+            .unwrap_or_else(|e| panic!("{e:?}"))
+    }
+
+    fn project_with_editor(windows: &Windows) -> String {
+        add(windows, MAIN, WindowOrigin::CommandLine);
+        assert!(begin(windows, MAIN, "/project").opened());
         windows.add_editor(MAIN, Vec::new(), None)
     }
 
@@ -862,8 +1048,7 @@ mod tests {
         assert!(windows.claim_tab_drop(&editor, first.id).is_none());
         assert!(windows.begin_tab_drop(&editor, MAIN, None).is_none());
 
-        windows.reserve(MAIN, Utf8Path::new("/next"), None).unwrap();
-        windows.opened(MAIN);
+        assert!(begin(&windows, MAIN, "/next").opened());
         let editor = windows.add_editor(MAIN, Vec::new(), None);
         let (second, reply) = windows.begin_tab_drop(MAIN, &editor, None).unwrap();
         windows.remove_editor(&editor);
@@ -934,12 +1119,7 @@ mod tests {
     #[test]
     fn a_tool_window_starts_with_the_active_tab_of_its_project_window() {
         let windows = Windows::default();
-        windows.insert(
-            MAIN,
-            AppCore::unconfigured(),
-            None,
-            WindowOrigin::CommandLine,
-        );
+        add(&windows, MAIN, WindowOrigin::CommandLine);
         let target = ToolTarget::File {
             path: "notes.md".to_owned(),
         };
@@ -952,12 +1132,7 @@ mod tests {
     #[test]
     fn tool_window_uses_owner_core() {
         let windows = Windows::default();
-        windows.insert(
-            MAIN,
-            AppCore::unconfigured(),
-            None,
-            WindowOrigin::CommandLine,
-        );
+        add(&windows, MAIN, WindowOrigin::CommandLine);
         let label = add_tool(&windows, MAIN, "entities");
         assert!(label.starts_with(TOOL_PREFIX));
         let tool = windows.tool(&label).unwrap_or_else(|| panic!("no tool"));
@@ -973,19 +1148,9 @@ mod tests {
     #[test]
     fn closing_owner_closes_tool_windows() {
         let windows = Windows::default();
-        windows.insert(
-            MAIN,
-            AppCore::unconfigured(),
-            None,
-            WindowOrigin::CommandLine,
-        );
+        add(&windows, MAIN, WindowOrigin::CommandLine);
         let other = windows.next_label();
-        windows.insert(
-            &other,
-            AppCore::unconfigured(),
-            None,
-            WindowOrigin::NewWindow,
-        );
+        add(&windows, &other, WindowOrigin::NewWindow);
         let entities = add_tool(&windows, MAIN, "entities");
         let project = add_tool(&windows, MAIN, "project");
         let foreign = add_tool(&windows, &other, "project");
@@ -1005,12 +1170,7 @@ mod tests {
     #[test]
     fn editor_window_uses_owner_core() {
         let windows = Windows::default();
-        windows.insert(
-            MAIN,
-            AppCore::unconfigured(),
-            None,
-            WindowOrigin::CommandLine,
-        );
+        add(&windows, MAIN, WindowOrigin::CommandLine);
         let tab = crate::editors::TabTransfer {
             target: ToolTarget::Ontology {
                 doc: api::dto::DocIdDto(3),
@@ -1033,19 +1193,9 @@ mod tests {
     #[test]
     fn closing_owner_closes_editor_windows() {
         let windows = Windows::default();
-        windows.insert(
-            MAIN,
-            AppCore::unconfigured(),
-            None,
-            WindowOrigin::CommandLine,
-        );
+        add(&windows, MAIN, WindowOrigin::CommandLine);
         let other = windows.next_label();
-        windows.insert(
-            &other,
-            AppCore::unconfigured(),
-            None,
-            WindowOrigin::NewWindow,
-        );
+        add(&windows, &other, WindowOrigin::NewWindow);
         let first = windows.add_editor(MAIN, vec![], None);
         let second = windows.add_editor(MAIN, vec![], None);
         let foreign = windows.add_editor(&other, vec![], None);
@@ -1062,22 +1212,10 @@ mod tests {
     fn projects_of_the_windows_in_order() {
         let windows = Windows::default();
         for label in ["project-10", MAIN, "project-2"] {
-            windows.insert(
-                label,
-                AppCore::unconfigured(),
-                None,
-                WindowOrigin::CommandLine,
-            );
-            let reserved = windows.reserve(label, Utf8Path::new(&format!("/p/{label}")), None);
-            assert_eq!(reserved, Ok(()));
-            windows.opened(label);
+            add(&windows, label, WindowOrigin::CommandLine);
+            assert!(begin(&windows, label, &format!("/p/{label}")).opened());
         }
-        windows.insert(
-            "project-3",
-            AppCore::unconfigured(),
-            None,
-            WindowOrigin::Welcome,
-        );
+        add(&windows, "project-3", WindowOrigin::Welcome);
         let projects = |except| {
             windows
                 .projects(except)
@@ -1096,30 +1234,21 @@ mod tests {
     #[test]
     fn same_project_focuses_existing_window() {
         let windows = Windows::default();
-        windows.insert(
-            MAIN,
-            AppCore::unconfigured(),
-            None,
-            WindowOrigin::CommandLine,
-        );
+        add(&windows, MAIN, WindowOrigin::CommandLine);
         let second = windows.next_label();
         assert!(second.starts_with(PREFIX));
-        windows.insert(
-            &second,
-            AppCore::unconfigured(),
-            Some("/p".to_owned()),
-            WindowOrigin::NewWindow,
-        );
+        add(&windows, &second, WindowOrigin::NewWindow);
         assert_eq!(windows.len(), 2);
         assert_eq!(windows.origin(&second), Some(WindowOrigin::NewWindow));
         let p = Utf8Path::new("/p");
-        windows
-            .reserve(MAIN, p, Some(p.to_owned()))
-            .unwrap_or_else(|e| panic!("{e}"));
+        let elsewhere = || Some(Refused::Elsewhere(MAIN.to_owned()));
+        let opening = windows
+            .begin_opening(MAIN, p, Some(p.to_owned()))
+            .unwrap_or_else(|e| panic!("{e:?}"));
         // While the main window opens it, the second window may not open it too: the main window comes forward.
-        assert_eq!(windows.reserve(&second, p, None), Err(MAIN.to_owned()));
-        windows.opened(MAIN);
-        assert_eq!(windows.reserve(&second, p, None), Err(MAIN.to_owned()));
+        assert_eq!(windows.begin_opening(&second, p, None).err(), elsewhere());
+        assert!(opening.opened());
+        assert_eq!(windows.begin_opening(&second, p, None).err(), elsewhere());
         assert_eq!(windows.showing(p, &second), Some(MAIN.to_owned()));
         assert_eq!(
             windows.showing(p, MAIN),
@@ -1131,12 +1260,8 @@ mod tests {
         // Closed in the main window, the project can open in the second one.
         windows.release(MAIN);
         assert_eq!(windows.folder(MAIN), None);
-        windows
-            .reserve(&second, p, None)
-            .unwrap_or_else(|e| panic!("{e}"));
-        windows.opened(&second);
+        assert!(begin(&windows, &second, "/p").opened());
         assert_eq!(windows.showing(p, MAIN), Some(second.clone()));
-        assert_eq!(windows.startup(&second), Some("/p".to_owned()));
         assert!(windows.remove(&second).is_some());
         assert_eq!(windows.showing(p, MAIN), None);
     }
@@ -1146,51 +1271,102 @@ mod tests {
     #[test]
     fn failed_opening_keeps_the_project_before() {
         let windows = Windows::default();
-        windows.insert(
-            MAIN,
-            AppCore::unconfigured(),
-            None,
-            WindowOrigin::CommandLine,
-        );
+        add(&windows, MAIN, WindowOrigin::CommandLine);
         let (a, b) = (Utf8Path::new("/a"), Utf8Path::new("/b"));
-        windows
-            .reserve(MAIN, a, Some(a.to_owned()))
-            .unwrap_or_else(|e| panic!("{e}"));
-        windows.opened(MAIN);
-        windows
-            .reserve(MAIN, b, None)
-            .unwrap_or_else(|e| panic!("{e}"));
+        let opening = windows
+            .begin_opening(MAIN, a, Some(a.to_owned()))
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(opening.opened());
         // Refused (already open, unsaved changes): A stays, B is free.
-        windows.not_opened(MAIN, false);
+        begin(&windows, MAIN, "/b").not_opened(false);
         assert_eq!(windows.projects(""), [a.to_owned()]);
         assert_eq!(windows.folder(MAIN), Some(a.to_owned()));
         assert_eq!(windows.showing(b, ""), None);
         // Failed after closing A: neither.
-        windows
-            .reserve(MAIN, b, None)
-            .unwrap_or_else(|e| panic!("{e}"));
-        windows.not_opened(MAIN, true);
+        begin(&windows, MAIN, "/b").not_opened(true);
         assert!(windows.projects("").is_empty());
         assert_eq!(windows.showing(a, ""), None);
         assert_eq!(windows.showing(b, ""), None);
     }
 
+    /// The opening under way has the window: another project can neither take its place nor end it.
+    #[test]
+    fn a_second_project_does_not_take_over_the_opening_under_way() {
+        let windows = Windows::default();
+        add(&windows, MAIN, WindowOrigin::Welcome);
+        let (a, b) = (Utf8Path::new("/a"), Utf8Path::new("/b"));
+        let opening = windows
+            .begin_opening(MAIN, a, Some(a.to_owned()))
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        for project in [a, b] {
+            let second = windows.begin_opening(MAIN, project, None);
+            assert_eq!(second.err(), Some(Refused::Opening));
+        }
+        assert_eq!(windows.showing(a, ""), Some(MAIN.to_owned()));
+        assert_eq!(windows.showing(b, ""), None);
+        assert!(opening.opened());
+        assert_eq!(windows.projects(""), [a.to_owned()]);
+        assert_eq!(windows.folder(MAIN), Some(a.to_owned()));
+        // One that stops without an end lets go of its project.
+        drop(begin(&windows, MAIN, "/b"));
+        assert_eq!(windows.showing(b, ""), None);
+        assert!(begin(&windows, MAIN, "/b").opened());
+    }
+
+    #[test]
+    fn an_opening_given_up_leaves_no_project_even_if_the_core_was_faster() {
+        let windows = Windows::default();
+        add(&windows, MAIN, WindowOrigin::Welcome);
+        assert!(!windows.give_up(MAIN), "nothing opens");
+        let opening = begin(&windows, MAIN, "/a");
+        assert!(!opening.given_up());
+        windows.release(MAIN);
+        assert!(opening.given_up());
+        assert!(windows.projects("").is_empty());
+        assert!(!opening.opened());
+        assert!(windows.projects("").is_empty());
+        assert_eq!(windows.showing(Utf8Path::new("/a"), ""), None);
+        // Its window went.
+        let opening = begin(&windows, MAIN, "/a");
+        assert!(windows.remove(MAIN).is_some());
+        assert!(!opening.opened());
+    }
+
+    #[test]
+    fn a_window_has_the_project_it_starts_with_from_the_beginning() {
+        let windows = Windows::default();
+        let start = |label: &str| {
+            windows.insert(
+                label,
+                AppCore::unconfigured(),
+                Some("/a".to_owned()),
+                WindowOrigin::Welcome,
+            )
+        };
+        assert_eq!(start("project-1"), Ok(()));
+        let a = target_of("/a");
+        assert_eq!(windows.showing(&a, ""), Some("project-1".to_owned()));
+        assert_eq!(windows.projects(""), vec![a.clone()]);
+        assert!(windows.is_starting("project-1"));
+        windows.set_ready("project-1");
+        assert!(!windows.is_starting("project-1"));
+        // Chosen twice: no second window for it.
+        assert_eq!(start("project-2"), Err("project-1".to_owned()));
+        assert_eq!(windows.len(), 1);
+        let opening = begin(&windows, "project-1", a.as_str());
+        assert_eq!(windows.projects(""), vec![a.clone()], "still opening");
+        opening.not_opened(true);
+        assert!(windows.projects("").is_empty(), "it did not open");
+        assert_eq!(windows.showing(&a, ""), None);
+        assert_eq!(windows.startup("project-1"), Some("/a".to_owned()));
+    }
+
     #[test]
     fn unsaved_text_of_a_project_counts_its_editor_windows() {
         let windows = Windows::default();
-        windows.insert(
-            MAIN,
-            AppCore::unconfigured(),
-            None,
-            WindowOrigin::CommandLine,
-        );
+        add(&windows, MAIN, WindowOrigin::CommandLine);
         let other = windows.next_label();
-        windows.insert(
-            &other,
-            AppCore::unconfigured(),
-            None,
-            WindowOrigin::NewWindow,
-        );
+        add(&windows, &other, WindowOrigin::NewWindow);
         let editor = windows.add_editor(MAIN, Vec::new(), None);
         assert!(!windows.project_has_unsaved_text(MAIN));
         windows.set_unsaved_texts(&editor, vec!["a.md".to_owned()]);
