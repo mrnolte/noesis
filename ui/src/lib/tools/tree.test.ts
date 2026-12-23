@@ -125,6 +125,15 @@ describe("tool window tree", () => {
     expect(await expandWork(4 * 127)).toBeLessThan(6 * few);
   });
 
+  it("a_filter_match_does_not_expand", async () => {
+    const src = source();
+    const tree = new TreeModel(src);
+    await tree.load();
+    await tree.filter("A");
+    await tree.expandAll(tree.rows[0].key);
+    expect(src.calls).toEqual([]);
+  });
+
   it("collapsing_the_row_stops_expand_all_below_it", async () => {
     const src = source({ top: ["A"], A: ["B"], B: ["C"], C: ["D"] });
     const { children } = src;

@@ -279,7 +279,7 @@ export class TreeModel<N> {
   async expandAll(key: string, max = 2000) {
     const seen = new Set<string>();
     const start = this.rows.find((r) => r.key === key);
-    let depth: { key: string; node: N }[] = start?.node ? [{ key, node: start.node }] : [];
+    let depth: { key: string; node: N }[] = start?.node && start.expandable ? [{ key, node: start.node }] : [];
     while (depth.length > 0 && seen.size < max) {
       const opening = depth.filter(({ node }) => {
         const id = this.source.id(node);

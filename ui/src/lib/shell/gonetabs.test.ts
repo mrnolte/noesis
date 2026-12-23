@@ -45,6 +45,8 @@ class Host {
   /** The documents whose files are gone. */
   gone = new Set<number>();
   readOnly = new Set<number>();
+  /** The documents that left the project. */
+  left = new Set<number>();
   /** Whether another window shows whatever is asked about. */
   elsewhere = false;
   saves = true;
@@ -60,7 +62,7 @@ class Host {
   answer(cmd: string, args: unknown): unknown {
     switch (cmd) {
       case "project_info":
-        return project();
+        return { ...project(), revision: 7, documents: project().documents.filter((doc) => !this.left.has(doc.id)) };
       case "view_document":
         return { revision: 5, doc: this.ref((args as { doc: number }).doc), ontology_iri: null, version_iri: null, format: "Turtle", components: 1 };
       case "set_shown_documents":
@@ -126,6 +128,17 @@ describe("tabs of deleted ontologies", () => {
     await until(() => w.tab("doc:1")?.gone === false);
     expect(w.tab("doc:1")?.dirty).toBe(false);
     expect(w.tab(copy)?.gone).toBe(false);
+  });
+
+  it("one_that_leaves_right_after_its_file_is_not_named_as_changed", async () => {
+    const host = new Host();
+    const w = await deletedElsewhere(host);
+    // Its last tab closed as the file went: marked first, it has left by the time the project is asked for.
+    host.left.add(1);
+    await emitCore("ModelChanged", change(6, { documents_moved: [1] }));
+    await until(() => !w.infos().some((doc) => doc.id === 1));
+    await tick();
+    expect(w.notice).toBeNull();
   });
 
   it("the_app_hears_which_ontologies_the_tabs_show", async () => {

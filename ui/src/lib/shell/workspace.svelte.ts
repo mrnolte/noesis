@@ -723,7 +723,8 @@ export class Workspace {
       // One whose rights changed counts as moved too, but its file is where and what it was.
       const now = new Map(this.project?.documents.map((info) => [info.id, info.path.path]));
       const moved = event.documents_moved.filter((doc) => now.get(doc) !== paths.get(doc));
-      const docs = [...new Set([...event.changed_docs, ...event.documents_added, ...moved])];
+      // One that left the project meanwhile has no name any more, and nothing of it was applied.
+      const docs = [...new Set([...event.changed_docs, ...event.documents_added, ...moved])].filter((doc) => now.has(doc));
       if (docs.length === 0 && event.undo_forgotten.length === 0) return;
       // Taken over silently (no unsaved changes) and the undo steps that went: said in the status bar.
       const files = docs.map((doc) => this.fileName(doc));

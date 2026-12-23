@@ -186,6 +186,8 @@ test("the_file_of_a_project_of_one_file_is_back_in_the_project_when_it_is_made_a
     await until(b, async () => !(await b.$('[role="group"][aria-label="owl:versionInfo 2.3.5"]').isExisting()), "the tab closed");
     rmSync(file);
     await until(b, async () => !(await alone()), "the file went");
+    // The message about the change before says nothing about the next one.
+    await until(b, async () => !(await b.$(".balloon").isExisting()), "the message went");
     writeOver(file, text.replace('"2.3.0"', '"2.4.0"'));
     await byText(b, ".balloon", "External Changes Applied: mfg-de.ttl");
     await until(b, alone, "the file back alone");
