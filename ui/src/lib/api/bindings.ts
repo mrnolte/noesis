@@ -1726,6 +1726,11 @@ export type FileVersionDto = {
 export type FilesChanged = {
 	/**  The folders, relative to the project folder with `/` (the project folder itself is `""`), sorted. */
 	folders: string[],
+	/**
+	 *  The files a step of Noesis took away (a deletion, or undoing what made them), also those in folders, relative
+	 *  to the project folder with `/`: undoing the step brings them back, unlike what another program deleted.
+	 */
+	removed: string[],
 };
 
 /**

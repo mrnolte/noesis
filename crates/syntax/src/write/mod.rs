@@ -456,6 +456,17 @@ pub enum NotWritable {
         /// The line, counted from 1.
         line: usize,
     },
+    /// Manchester: a declaration the change adds or removes would make a frame that uses the entity, and that it
+    /// leaves as it is, read differently.
+    #[error("`{entity}` is used as {used_as} in the frame in line {line}; change that use first")]
+    UsedElsewhere {
+        /// The entity, as its declaration writes it.
+        entity: String,
+        /// What the frame takes it for, with its article.
+        used_as: &'static str,
+        /// The first line of the frame, counted from 1.
+        line: usize,
+    },
 }
 
 /// Writes `change` into `source`: `before` is the document the text belongs to, `after` the document with the
@@ -1275,8 +1286,8 @@ fn check_frames_elsewhere(
         crate::manchester::Reader::new(source.tree(), source.blocks()),
         crate::manchester::Reader::new(tree, blocks),
     );
-    let names = old.changed_stubs(&new);
-    if names.is_empty() {
+    let changed = old.changed_stubs(&new);
+    if changed.is_empty() {
         return Ok(());
     }
     // A read gives the axioms of a frame in any order.
@@ -1290,11 +1301,28 @@ fn check_frames_elsewhere(
             continue;
         };
         let body = tree.text().slice(block.range.clone());
-        if names.iter().any(|name| body.contains(name.as_str()))
-            && reads(&old, before) != reads(&new, i)
-        {
-            return Err(NotWritable::ChangesElsewhere {
-                line: tree.text().line_number(block.range.start),
+        let used: Vec<_> = changed.iter().filter(|s| s.may_be_in(&body)).collect();
+        if used.is_empty() {
+            continue;
+        }
+        let was = reads(&old, before);
+        if was != reads(&new, i) {
+            // In the text as it stays.
+            let line = source
+                .text()
+                .line_number(source.blocks()[before].range.start);
+            // A name can be there for another reason (in a comment, as part of a longer one); if only several changes
+            // together decide, none is named.
+            let alone = used
+                .iter()
+                .find(|stub| reads(&old.after(stub), before) != was);
+            return Err(match alone {
+                Some(stub) => NotWritable::UsedElsewhere {
+                    entity: stub.entity().to_owned(),
+                    used_as: stub.used_as(),
+                    line,
+                },
+                None => NotWritable::ChangesElsewhere { line },
             });
         }
     }

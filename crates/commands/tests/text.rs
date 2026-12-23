@@ -2373,7 +2373,9 @@ fn a_new_declaration_does_not_change_how_other_frames_read() {
         }],
     );
     assert!(
-        rejection.to_string().contains("read differently"),
+        rejection
+            .to_string()
+            .contains("`:p` is used as an object property in the frame in line 10"),
         "{rejection}"
     );
     assert_eq!(text_of(&writer, doc), MANCHESTER);
@@ -2403,6 +2405,82 @@ fn a_new_declaration_does_not_change_how_other_frames_read() {
             }],
         );
         assert_text_is_model(&writer, doc, Format::Manchester);
+    }
+}
+
+/// Refusing a declaration that would come or go says which entity stands in the way, as what, and where.
+#[test]
+fn a_refused_declaration_names_the_entity_and_its_use() {
+    let b = Build::new_arc();
+    let data = |name: &str| {
+        Arc::new(Comp::from(Component::DeclareDataProperty(
+            horned_owl::model::DeclareDataProperty(b.data_property(format!("{EX}{name}"))),
+        )))
+    };
+    let datatype = |name: &str| {
+        Arc::new(Comp::from(Component::DeclareDatatype(
+            horned_owl::model::DeclareDatatype(b.datatype(format!("{EX}{name}"))),
+        )))
+    };
+    let some_t = |rest: &str| {
+        let text = MANCHESTER.replace(":p some :A", ":q some :T");
+        format!("{text}{rest}")
+    };
+    // An import declares `:p` and `:T` too: what a removal takes is not missing, but the text alone reads differently.
+    let imported = "Prefix: : <http://example.org/>\nOntology: <http://example.org/i>\n\n\
+                    DataProperty: :p\n\nDatatype: :T\n";
+    let refused = |text: &str, added: &[Arc<Comp>], removed: &[Arc<Comp>]| {
+        let mut writer = Writer::new();
+        let doc = input::read_document(&mut writer, Format::Manchester, text);
+        input::read_document(&mut writer, Format::Manchester, imported);
+        writer.set_import_closure(Arc::new(|snapshot, _| {
+            snapshot.documents().map(|d| d.id()).collect()
+        }));
+        let snapshot = writer.snapshot();
+        let added = added.iter().map(|component| Command::AddComponent {
+            doc,
+            component: Arc::clone(component),
+        });
+        let removed = removed.iter().map(|component| Command::RemoveComponent {
+            id: key_of(&snapshot, doc, component),
+        });
+        let commands = added.chain(removed).collect();
+        let rejection = reject(&mut writer, commands).to_string();
+        assert_eq!(text_of(&writer, doc), text);
+        rejection
+    };
+    let frame = "in the frame in line 10";
+    for (rejection, named) in [
+        (
+            refused(
+                &MANCHESTER.replace("ObjectProperty: :p", "DataProperty: :p"),
+                &[],
+                &[data("p")],
+            ),
+            "`:p` is used as a data property",
+        ),
+        (
+            refused(&some_t(""), &[datatype("T")], &[]),
+            "`:T` is used as a class",
+        ),
+        (
+            refused(&some_t("\nDatatype: :T\n"), &[], &[datatype("T")]),
+            "`:T` is used as a datatype",
+        ),
+        // Of two new declarations, the one in the way; the name of the other occurs in the frame too.
+        (
+            refused(
+                &MANCHESTER.replace("\"b\"", "\"o\""),
+                &[data("o"), data("p")],
+                &[],
+            ),
+            "`:p` is used as an object property",
+        ),
+    ] {
+        assert!(
+            rejection.contains(&format!("{named} {frame}")),
+            "{rejection}"
+        );
     }
 }
 

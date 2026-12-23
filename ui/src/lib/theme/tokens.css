@@ -381,7 +381,7 @@ button {
   color: var(--text-strong);
 }
 .ib.on.focus {
-  background: var(--bg-select);
+  background: var(--accent);
   color: var(--text-on-accent);
 }
 .ib.sm {

@@ -381,4 +381,55 @@ describe("saving text files", () => {
       vi.useRealTimers();
     }
   });
+
+  it("nothing_saves_a_deleted_file_by_itself", async () => {
+    const { texts, writes } = buffers();
+    autoSave(true, null);
+    // Known to be gone, unchanged and changed.
+    texts.seed("a", { text: "zero", saved: "zero", hash: null });
+    texts.seed("b", { text: "one", saved: "zero", hash: null });
+    expect(texts.unsaved()).toEqual(["a", "b"]);
+    texts.focusLost();
+    await settle();
+    expect(writes).toEqual([]);
+    const all = texts.saveAll();
+    await settle();
+    expect(writes.map((w) => [w.text, w.expected])).toEqual([["zero", null], ["one", null]]);
+    writes.forEach((w, i) => w.done.resolve(`h${i}`));
+    expect(await all).toBe(true);
+  });
+
+  it("a_deletion_a_save_finds_creates_the_file_only_if_the_save_was_asked_for", async () => {
+    const gone = { code: "Conflict", message: "changed", disk: { hash: null } };
+    const { texts, writes } = buffers();
+    autoSave(true, null);
+    await texts.open("a");
+    texts.edit("a", "one");
+    texts.focusLost();
+    await settle();
+    // A save asked for while the one by itself is under way is not lost with it.
+    const asked = texts.save("a");
+    writes[0].done.reject(gone);
+    await settle();
+    expect(writes.map((w) => w.expected)).toEqual(["h0", null]);
+    writes[1].done.resolve("h1");
+    expect(await asked).toBe(true);
+    // By itself alone: the text stays, nothing is written and nothing asked.
+    texts.edit("a", "two");
+    texts.focusLost();
+    await settle();
+    writes[2].done.reject(gone);
+    await settle();
+    expect(writes).toHaveLength(3);
+    expect(texts.get("a")).toMatchObject({ text: "two", hash: null, external: null, dirty: true });
+    // Asked for, the deletion found by the save itself.
+    texts.seed("a", { text: "two", saved: "one", hash: "h1" });
+    const found = texts.save("a");
+    await settle();
+    writes[3].done.reject(gone);
+    await settle();
+    writes[4].done.resolve("h2");
+    expect(await found).toBe(true);
+    expect(writes[4].expected).toBeNull();
+  });
 });

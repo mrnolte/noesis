@@ -327,6 +327,20 @@ fn paths_below_roots_follow_the_rule_of_places() {
         below(&["a.ttl", "a.ttl.bak"], &["a.ttl"]),
         vec![true, false]
     );
+    // Roots that are gone, a file and a folder, beside one that is there.
+    assert_eq!(
+        below(
+            &[
+                "gone/x.ttl",
+                "x/../gone.ttl",
+                "gone.ttl.bak",
+                "sub/y.ttl",
+                "a.ttl"
+            ],
+            &["gone", "gone.ttl", "sub"]
+        ),
+        vec![true, true, false, true, false]
+    );
     // No roots, no paths.
     assert_eq!(below(&["a.ttl"], &[]), vec![false]);
     assert_eq!(below(&[], &["sub"]), Vec::<bool>::new());

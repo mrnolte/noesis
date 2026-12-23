@@ -96,6 +96,8 @@ export interface Tab {
   kind: TabKind;
   readOnly: boolean;
   dirty: boolean;
+  /** Its text file was deleted. */
+  gone?: boolean;
   /** Its source editor holds text the core did not take: the editor stays (hidden in the editor mode) so that the
    *  text is not lost by switching modes. */
   untaken?: boolean;
@@ -539,7 +541,7 @@ export class Workspace {
       case "AutoSaveFailed":
         return this.saving.autoSaveFailed(event.payload);
       case "FilesChanged":
-        this.filesChanged(event.payload.folders);
+        this.filesChanged(event.payload.folders, event.payload.removed);
         // A step on files that changes no document brings no other event.
         void this.loadUndo();
         return;
@@ -593,10 +595,17 @@ export class Workspace {
     return () => this.fileListeners.delete(listener);
   }
 
-  /** Files came, went or changed below the project folder. */
-  filesChanged(folders: string[]) {
+  /** Files came, went or changed below the project folder; `removed`: the files a step of Noesis took away. */
+  filesChanged(folders: string[], removed: string[]) {
     for (const listener of this.fileListeners) listener(folders);
-    void this.texts.filesChanged(folders);
+    // Before the texts find their files gone: what Noesis deleted is not to be asked about.
+    const session = this.session;
+    void this.forgetFiles(removed).then(async () => {
+      if (session.alive) await session.texts.filesChanged(folders);
+      if (!session.alive) return;
+      // Unsaved texts nothing shows, whose files went just now.
+      for (const path of session.texts.unsaved()) if (session.texts.get(path)?.gone) this.unshown(path);
+    });
   }
 
   /** Calls `listener` when the entity index is built; returns the unsubscribe function. */
@@ -1233,11 +1242,18 @@ export class Workspace {
             : target.iri.split(/[#/]/).pop() || target.iri),
       kind: target.type === "file" ? "File" : (kind ?? (target.type === "ontology" ? "Ontology" : "Class")),
       readOnly: doc ? !doc.editable : false,
-      dirty: doc?.dirty ?? (target.type === "file" ? (this.texts.get(target.path)?.dirty ?? false) : false),
+      dirty: doc?.dirty ?? false,
+      ...(target.type === "file" ? this.textState(target.path) : {}),
       folding: folding(),
       scrollTop: 0,
       focus: null,
     };
+  }
+
+  /** What a tab shows of the state of its text file `path`. */
+  private textState(path: string): { dirty: boolean; gone: boolean } {
+    const buffer = this.texts.get(path);
+    return { dirty: buffer?.dirty ?? false, gone: buffer?.gone ?? false };
   }
 
   /** The active tab of the focused editor group; in the focus mode the tab it shows. */
@@ -1529,6 +1545,7 @@ export class Workspace {
         mode: tab.mode,
         readOnly: tab.readOnly,
         dirty: tab.dirty,
+        gone: tab.gone,
         folding: copyFolding(tab.folding),
         scrollTop: tab.scrollTop,
       };
@@ -1737,12 +1754,27 @@ export class Workspace {
     preview.kind = next.kind;
     preview.readOnly = next.readOnly;
     preview.dirty = next.dirty;
+    preview.gone = next.gone;
     preview.folding = next.folding;
     preview.scrollTop = 0;
     preview.focus = null;
-    // A text no tab shows any more goes, unless it has unsaved changes: those stay for Save All and the question
-    // before closing.
-    if (before.type === "file" && !this.showsFile(before.path) && !this.texts.get(before.path)?.dirty) this.texts.release(before.path);
+    if (before.type === "file") this.unshown(before.path);
+  }
+
+  /** The text of `path` left a surface. One that nothing shows any more goes, unless it has unsaved changes: those
+   *  stay for Save All and the question before closing. If its file is gone, saving would create it again, so the text
+   *  gets a tab behind the others, where that can be seen and declined. */
+  private unshown(path: string) {
+    if (this.showsFile(path)) return;
+    const buffer = this.texts.get(path);
+    if (!buffer?.dirty) return this.texts.release(path);
+    if (!buffer.gone && !buffer.deletedHere) return;
+    const tab = this.newTab({ type: "file", path });
+    this.tabs = [...this.tabs, tab];
+    const group = this.editors.group(this.editors.focused) ?? this.editors.groups[0];
+    const active = group.active;
+    this.editors.insert(tab.id, group.id, group.tabs.length);
+    if (active !== null) this.editors.activate(active);
   }
 
   /** Enter Focus Mode: the tab bars and splits go; one surface shows what the active tab shows, in its mode,
@@ -1964,10 +1996,13 @@ export class Workspace {
           if (!stays() || session.texts.get(path) !== buffer) return resolve(stays());
         }
         const text = buffer?.text ?? null;
+        const unsaved = path === null ? null : session.texts.unsavedOf(path);
         try {
-          await send(transferOf(tab, path === null ? null : session.texts.unsavedOf(path)));
+          await send(transferOf(tab, unsaved));
           if (!stays()) return resolve(false);
-          if ((path !== null && (session.texts.get(path)?.text ?? null) !== text) || !commit()) {
+          // Its file may have been deleted since, and the text did not go along: it could not be read there.
+          const lost = path !== null && unsaved === null && (session.texts.get(path)?.dirty ?? false);
+          if (lost || (path !== null && (session.texts.get(path)?.text ?? null) !== text) || !commit()) {
             this.notify({ kind: "warning", text: `${tab.title} Stays Here: Its Text Changed While It Moved` });
             return resolve(true);
           }
@@ -2005,7 +2040,7 @@ export class Workspace {
    *  count. */
   textsChanged() {
     for (const tab of this.focusTab ? [...this.tabs, this.focusTab] : this.tabs) {
-      if (tab.target.type === "file") tab.dirty = this.texts.get(tab.target.path)?.dirty ?? false;
+      if (tab.target.type === "file") Object.assign(tab, this.textState(tab.target.path));
       else if ((tab.untaken ?? false) !== this.holdsUntaken(tab.id)) tab.untaken = this.holdsUntaken(tab.id);
     }
     const unsaved = [...this.texts.unsaved(), ...this.untakenPaths()];
@@ -2057,13 +2092,17 @@ export class Workspace {
     if (ids.length > 0) this.dialog.replace({ type: "moveAxioms", value: { ids, to } });
   }
 
-  /** Text tabs and the focus mode let go of the files at or below `paths` (relative with `/`), which were deleted.
-   *  Which of their files lie there, the core says by its rule of places. */
+  /** Text tabs and the focus mode let go of the files `paths` (relative with `/`), which a step of Noesis took away;
+   *  only changes of their own are asked about, since undoing the step brings the files back. Which of their files
+   *  those are, the core says by its rule of places. */
   async forgetFiles(paths: string[]) {
     const session = this.session;
     const shown = (s: { target: TabTarget }) => (s.target.type === "file" ? [s.target.path] : []);
     const files = [
-      ...new Set([...this.tabs, ...this.focusBack, ...this.focusForward, ...(this.focusTab ? [this.focusTab] : [])].flatMap(shown)),
+      ...new Set([
+        ...[...this.tabs, ...this.focusBack, ...this.focusForward, ...(this.focusTab ? [this.focusTab] : [])].flatMap(shown),
+        ...session.texts.paths(),
+      ]),
     ];
     if (files.length === 0 || paths.length === 0) return;
     let below: boolean[];
@@ -2075,8 +2114,11 @@ export class Workspace {
     }
     if (!session.alive) return;
     const gone = new Set(files.filter((_, i) => below[i]));
-    for (const tab of [...this.tabs]) if (tab.target.type === "file" && gone.has(tab.target.path)) this.closeTab(tab.id);
+    for (const path of gone) session.texts.deletedHere(path);
+    // The focus mode first: changes only it shows get a tab, which then asks like the others.
     this.forgetShown((target) => target.type === "file" && gone.has(target.path));
+    for (const path of gone) this.unshown(path);
+    for (const tab of [...this.tabs]) if (tab.target.type === "file" && gone.has(tab.target.path)) this.closeTab(tab.id);
   }
 
   /** Opens „Delete Entities“ for `iris`, named `names`. */

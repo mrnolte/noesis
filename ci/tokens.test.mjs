@@ -155,6 +155,33 @@ function constant(source, name) {
   return m ? Number(m[1]) : undefined;
 }
 
+/** The declarations of the rule `selector` in `css`, by property; the last rule of that selector. */
+function rule(css, selector) {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const found = [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].split(",").some((s) => s.trim() === selector));
+  const body = found.at(-1)?.[2] ?? "";
+  return new Map([...body.matchAll(/([\w-]+)\s*:\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
+}
+
+/** The hex color `value` stands for among the custom properties `tokens`. */
+function color(value, tokens) {
+  const name = value?.match(/^var\((--[\w-]+)\)$/)?.[1];
+  return name ? color(tokens.get(name), tokens) : value;
+}
+
+/** The contrast of two `#rrggbb` colors as WCAG defines it, 1 to 21. */
+function contrast(a, b) {
+  const luminance = (hex) => {
+    const [r, g, bl] = [1, 3, 5].map((i) => {
+      const c = Number.parseInt(hex.slice(i, i + 2), 16) / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [dark, light] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+  return (light + 0.05) / (dark + 0.05);
+}
+
 /** Script constants that repeat a token for arithmetic: file, constant, token. */
 const MIRRORS = [
   ["lib/view/tables.svelte.ts", "GUARD", "--scroll-guard"],
@@ -222,6 +249,23 @@ test("the_ui_takes_sizes_radii_shadows_colors_and_layers_from_its_tokens", () =>
     [],
     "exceptions without a hit",
   );
+});
+
+test("the_icon_of_the_focused_tool_window_stands_out_in_both_themes", () => {
+  assert.equal(Math.round(contrast("#ffffff", "#000000")), 21);
+  assert.equal(contrast("#3574f0", "#3574f0"), 1);
+  const css = read(TOKENS);
+  const button = rule(css, ".ib.on.focus");
+  const base = rule(css, ':root[data-theme="dark"]');
+  // The light theme by the choice of the user and by the system: each lays its values over the ones of `:root`.
+  for (const theme of [':root[data-theme="dark"]', ':root[data-theme="light"]', ':root:not([data-theme="dark"])']) {
+    const own = rule(css, theme);
+    assert.ok(own.size > 0, theme);
+    const tokens = new Map([...base, ...own]);
+    const [icon, ground] = ["color", "background"].map((property) => color(button.get(property), tokens));
+    const found = contrast(icon, ground);
+    assert.ok(found >= 3, `${theme}: ${icon} on ${ground} is ${found.toFixed(2)}:1`);
+  }
 });
 
 test("the_ui_reads_only_variables_it_defines", () => {

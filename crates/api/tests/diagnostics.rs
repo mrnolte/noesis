@@ -1687,6 +1687,27 @@ fn disabling_a_rule_is_undoable() {
 }
 
 #[test]
+fn a_rule_enabled_with_the_severity_of_its_problem_has_its_settings_back() {
+    let f = fixture();
+    two_unused_prefixes(&f);
+    let (core, _) = open(&f.project);
+    let set = |enabled, severity| {
+        core.set_diagnostic_rule(rules::PREFIX_UNUSED, enabled, severity)
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    set(true, Some(Severity::Error));
+    let file = f.project.join(".noesis/settings.toml");
+    let read = || fs::read_to_string(&file).unwrap_or_else(|e| panic!("{e}"));
+    let before = read();
+    let problem = find(&core, rules::PREFIX_UNUSED).unwrap_or_else(|| panic!("no problem"));
+    assert_eq!(problem.severity, Severity::Error);
+    set(false, None);
+    assert_ne!(read(), before);
+    set(true, Some(problem.severity));
+    assert_eq!(read(), before);
+}
+
+#[test]
 fn suppress_here_works_with_hash_in_file_name() {
     use api::SuppressScope;
     for name in ["main#part.ttl", "a#b#c.ttl"] {

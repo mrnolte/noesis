@@ -664,6 +664,59 @@ fn files_removed_by_a_step_go_to_the_trash_given_at_creation() {
     assert!(open.root.join("notes.md").exists());
 }
 
+/// What the events since the last call said a step took away.
+fn removed(events: &std::sync::mpsc::Receiver<api::Event>) -> Vec<String> {
+    let mut removed: Vec<String> = events
+        .try_iter()
+        .filter_map(|event| match event {
+            api::Event::FilesChanged(changed) => Some(changed.removed),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    removed.sort();
+    removed
+}
+
+#[test]
+fn a_step_on_files_tells_what_it_took_away() {
+    let open = open(&[
+        ("o.ttl", O_TTL),
+        ("notes.md", "hello"),
+        ("docs/a/b.md", "b"),
+    ]);
+    let events = open.core.subscribe();
+    let paths = ["notes.md".to_owned(), "docs".to_owned()];
+    delete_shown(&open.core, &paths).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(removed(&events), ["docs/a/b.md", "notes.md"]);
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(open.root.join("docs/a/b.md").exists());
+    assert_eq!(removed(&events), [""; 0], "undo brings them back");
+    open.core.redo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(removed(&events), ["docs/a/b.md", "notes.md"]);
+    // Undoing what made a file takes it away too.
+    make(&open.core, &new(NewFileKind::Text, "", "new.md")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(removed(&events), [""; 0]);
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(removed(&events), ["new.md"]);
+}
+
+#[test]
+fn a_step_on_files_does_not_claim_what_was_gone_before_it() {
+    let open = open(&[("o.ttl", O_TTL), ("docs/n.md", "n"), ("docs/m.md", "m")]);
+    let remove =
+        |path: &str| std::fs::remove_file(open.root.join(path)).unwrap_or_else(|e| panic!("{e}"));
+    make(&open.core, &new(NewFileKind::Text, "", "new.md")).unwrap_or_else(|e| panic!("{e}"));
+    let events = open.core.subscribe();
+    // Another program deletes what the step made, and a file of a folder deleted afterwards.
+    remove("new.md");
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(removed(&events), [""; 0]);
+    remove("docs/n.md");
+    delete_shown(&open.core, &["docs".to_owned()]).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(removed(&events), ["docs/m.md"]);
+}
+
 /// Deletes `paths` as the preview the user saw says.
 fn delete_shown(core: &Core, paths: &[String]) -> Result<String, api::ApiError> {
     let preview = core.preview_delete_files(paths)?;

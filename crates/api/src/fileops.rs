@@ -224,6 +224,15 @@ impl Change {
     }
 }
 
+/// What a step on files did.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Applied {
+    /// The paths to reload.
+    pub(crate) paths: Vec<Utf8PathBuf>,
+    /// The files it took away, also those in folders; not what was gone before.
+    pub(crate) taken: Vec<Utf8PathBuf>,
+}
+
 /// A step on files.
 #[derive(Clone, Debug)]
 pub(crate) struct FileStep {
@@ -459,13 +468,13 @@ impl FileStep {
     /// ([`ApiError::Conflict`]). All paths or none: a path that fails leaves nothing behind, the
     /// paths before it are put back, with the folders made for them; what cannot be put back is reported
     /// ([`ApiError::RollbackFailed`]). Without `keep` (undo is off) nothing taken is kept: it goes to the trash or
-    /// for good. Returns the paths to reload.
+    /// for good.
     pub(crate) fn apply(
         &mut self,
         undo: bool,
         trash: Option<&dyn Trash>,
         keep: bool,
-    ) -> Result<Vec<Utf8PathBuf>, ApiError> {
+    ) -> Result<Applied, ApiError> {
         for change in &self.changes {
             let want = if undo { &change.before } else { &change.after };
             let file = |node: &Option<Node>| matches!(node, None | Some(Node::File(_)));
@@ -489,7 +498,12 @@ impl FileStep {
         // One budget for the whole step: what each path keeps in memory adds up.
         let mut budget = KEEP_LIMIT;
         let mut made: Vec<Put> = Vec::with_capacity(self.changes.len());
+        let mut taken = Vec::new();
         for at in 0..self.changes.len() {
+            let change = &self.changes[at];
+            if (if undo { &change.before } else { &change.after }).is_none() {
+                files_at(&change.path, &mut taken);
+            }
             match put(&mut self.changes[at], undo, trash, keep, &mut budget) {
                 Ok(done) => made.push(done),
                 Err(err) => {
@@ -543,7 +557,25 @@ impl FileStep {
                 }
             }
         }
-        Ok(self.changes.iter().map(|c| c.path.clone()).collect())
+        Ok(Applied {
+            paths: self.changes.iter().map(|c| c.path.clone()).collect(),
+            taken,
+        })
+    }
+}
+
+/// Adds the file at `path`, or the files in the folder there, to `found`: a link as itself, a folder that cannot be
+/// read without its files.
+fn files_at(path: &Utf8Path, found: &mut Vec<Utf8PathBuf>) {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return;
+    };
+    if !meta.is_dir() {
+        found.push(path.to_owned());
+    } else if let Ok(entries) = path.read_dir_utf8() {
+        for entry in entries.flatten() {
+            files_at(entry.path(), found);
+        }
     }
 }
 
