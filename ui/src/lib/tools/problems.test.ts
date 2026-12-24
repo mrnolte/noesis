@@ -3,12 +3,12 @@ import { tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import { quickFixes } from "../actions/edit";
 import type { Diagnostic } from "../api/bindings";
-import { foreign, worded } from "../i18n/i18n.svelte";
+import { foreign, msg, worded } from "../i18n/i18n.svelte";
 import { uiSettings } from "../settings.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import { ToolLayout } from "./layout.svelte";
 import ProblemsTool from "./ProblemsTool.svelte";
-import { cleanUp, emitCore, mountTest, pressAt, uiSettingsOf, until, windowKeys } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, noticeText, pressAt, uiSettingsOf, until, windowKeys } from "../../test/helpers";
 
 let ws: Workspace | null = null;
 
@@ -272,7 +272,7 @@ describe("keys of the tree", () => {
     await until(() => document.querySelectorAll(".pr > .msg").length === 3);
     const list = document.querySelector<HTMLElement>('[data-tool="problems"] .tree')!;
     list.focus();
-    expect(quickFixes.enabled?.(null)).toBe("No Problem Selected");
+    expect(quickFixes.enabled?.(null)).toEqual(msg("problems-none-selected"));
     expect(pressAt(list, { key: "Enter", altKey: true }).defaultPrevented).toBe(false);
     await tick();
     expect(document.querySelector(".menu-pop")).toBeNull();
@@ -306,7 +306,7 @@ describe("keys of the tree", () => {
     const list = document.querySelector<HTMLElement>('[data-tool="problems"] .tree')!;
     await selectProblem(list, 2);
     expect(pressAt(list, { key: "Enter", altKey: true, shiftKey: true }).defaultPrevented).toBe(true);
-    await until(() => ws!.notice?.text === "No Quick Fixes");
+    await until(() => noticeText(ws) === "No Quick Fixes");
   });
 });
 
@@ -568,7 +568,7 @@ describe("pages of the problems as the content changes", () => {
     await emitCore("DiagnosticsChanged", { revision: 5, added: [], removed: [], changed: [], all: true });
     await new Promise((r) => setTimeout(r, 300));
     document.querySelector<HTMLElement>('[data-tool="problems"] .pr')?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
-    await until(() => ws?.notice?.text === "Problem No Longer Exists");
+    await until(() => noticeText(ws) === "Problem No Longer Exists");
     later.resolve({ revision: 5, total: 1, items: [problem("d9", "another")] });
     expect(ws?.tabs.length).toBe(0);
   });

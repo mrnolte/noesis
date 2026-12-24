@@ -5,8 +5,8 @@
 <script lang="ts">
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
   import { onMount, tick } from "svelte";
-  import { commands, events, type RecentProject, type Theme, type ViewRef } from "./lib/api/bindings";
-  import { call } from "./lib/api/core";
+  import { commands, events, type Message, type RecentProject, type Theme, type ViewRef } from "./lib/api/bindings";
+  import { call, messageOf } from "./lib/api/core";
   import DataViewBench from "./lib/bench/DataViewBench.svelte";
   import Dialog from "./lib/shell/Dialog.svelte";
   import EditorArea from "./lib/shell/EditorArea.svelte";
@@ -34,6 +34,7 @@
   import { entries } from "./lib/actions/menus";
   import { mainMenu, PROJECT_SWITCHER, windowContext } from "./lib/actions/registry";
   import ShortcutsDialog from "./lib/actions/ShortcutsDialog.svelte";
+  import { foreign, msg, t, worded } from "./lib/i18n/i18n.svelte";
 
   const ws = new Workspace();
   /** Where the tool windows are; kept for the session and saved with the UI state. */
@@ -43,7 +44,7 @@
     open: (id) => call(openToolWindow(id)),
     close: (id) => commands.closeToolWindow(id),
     failed: (id, error) =>
-      ws.notify({ kind: "warning", text: `${toolName(id)} Stays in the Project Window: ${error instanceof Error ? error.message : String(error)}` }),
+      ws.notify({ kind: "warning", text: msg("notify-stays-in-window", { name: toolTitle(id), why: messageOf(error) }) }),
   });
   const opening = new Opening(ws);
   /** Files from the Explorer; „Open as Project“ asks „This Window / New Window“. */
@@ -136,15 +137,15 @@
     else void area?.toggle(id);
   }
 
-  function toolName(id: ToolId): string {
-    return TOOLS.find((t) => t.id === id)?.title ?? id;
+  function toolTitle(id: ToolId): Message {
+    return TOOLS.find((t) => t.id === id)?.title ?? foreign(id);
   }
 
   function openToolWindow(id: ToolId) {
     const name = ws.project?.name ?? (project ? fileName(project) : "Noesis");
     // Dragged out of the window: where it was released, its head under the pointer.
     const at = layout.windowAt[id];
-    return commands.openToolWindow(id, `${toolName(id)} – ${name}`, layout.tools[id].slot, at ? { x: Math.round(at.x - 60), y: Math.round(at.y - 16) } : null);
+    return commands.openToolWindow(id, `${worded(toolTitle(id))} – ${name}`, layout.tools[id].slot, at ? { x: Math.round(at.x - 60), y: Math.round(at.y - 16) } : null);
   }
 
   $effect(() => toolWindows.sync(ws.project?.root ?? null));
@@ -259,7 +260,7 @@
           <OpeningArea {ws} {name} oncancel={() => void opening.cancel()} />
         {/snippet}
         {#snippet tool(id)}
-          <ToolWindow {id} title={toolName(id)} {layout}><Skeleton shape="tree" delay={0} /></ToolWindow>
+          <ToolWindow {id} title={worded(toolTitle(id))} {layout}><Skeleton shape="tree" delay={0} /></ToolWindow>
         {/snippet}
       </ToolArea>
     {:else if ws.project === null}
@@ -289,11 +290,11 @@
 <OpenQuestion {opening} />
 {#if shortcuts}<ShortcutsDialog onclose={() => (shortcuts = false)} />{/if}
 {#if about}
-  <Dialog title="About Noesis" onclose={() => (about = false)}>
+  <Dialog title={t("action-about")} onclose={() => (about = false)}>
     <p>Noesis{app.info.version ? ` ${app.info.version}` : ""}</p>
-    <p class="hint">A desktop IDE for OWL 2 ontologies. GPL-3.0-or-later.</p>
+    <p class="hint">{t("app-about")}</p>
     {#snippet footer()}
-      <button type="button" class="btn pri" onclick={() => (about = false)}>OK</button>
+      <button type="button" class="btn pri" onclick={() => (about = false)}>{t("button-ok")}</button>
     {/snippet}
   </Dialog>
 {/if}

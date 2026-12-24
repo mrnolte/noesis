@@ -8,6 +8,7 @@
   import type { Workspace } from "../shell/workspace.svelte";
   import type { ToolLayout } from "./layout.svelte";
   import ToolWindow from "./ToolWindow.svelte";
+  import { region, t, worded } from "../i18n/i18n.svelte";
 
   let { ws, layout }: { ws: Workspace; layout: ToolLayout } = $props();
 
@@ -20,7 +21,7 @@
   });
 
   function time(ms: number): string {
-    return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    return new Date(ms).toLocaleTimeString(region(), { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   }
 
   function icon(n: Notification): string {
@@ -28,25 +29,25 @@
   }
 </script>
 
-<ToolWindow id="notifications" title="Notifications" {layout} count={list.length > 0 ? list.length : null}>
+<ToolWindow id="notifications" title={t("tool-notifications")} {layout} count={list.length > 0 ? list.length : null}>
   {#snippet tools()}
-    <button type="button" class="ib sm" aria-label="Clear All" title="Clear All" disabled={list.length === 0} onclick={() => notifications.clear()}
+    <button type="button" class="ib sm" aria-label={t("button-clear-all")} title={t("button-clear-all")} disabled={list.length === 0} onclick={() => notifications.clear()}
       >{@html icons.trash}</button
     >
   {/snippet}
   {#if list.length === 0}
-    <div class="empty">No Notifications</div>
+    <div class="empty">{t("notifications-none")}</div>
   {:else}
-    <ul class="list" aria-label="Notifications">
+    <ul class="list" aria-label={t("tool-notifications")}>
       {#each list as n (n.id)}
         <li class="item {n.kind}">
           <span class="ic" aria-hidden="true">{@html icon(n)}</span>
           <div class="body">
-            <div class="text">{n.text}{#if n.count > 1}<span class="count">×{n.count}</span>{/if}</div>
+            <div class="text">{worded(n.text)}{#if n.count > 1}<span class="count">×{n.count}</span>{/if}</div>
             <div class="meta">
               <span class="time">{time(n.time)}</span>
               {#each n.actions as action, i (i)}
-                <button type="button" class="act" class:fix={i === 0 && !action.secondary} onclick={() => notifications.run(n.id, action)}>{action.label}</button>
+                <button type="button" class="act" class:fix={i === 0 && !action.secondary} onclick={() => notifications.run(n.id, action)}>{worded(action.label)}</button>
               {/each}
             </div>
           </div>

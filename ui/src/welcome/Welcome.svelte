@@ -3,6 +3,7 @@
   Opening creates a project window; the native shell hides Welcome when that window is ready.
 -->
 <script lang="ts">
+  import { openDialogWords } from "../lib/shell/opendialog";
   import { open as openAction } from "../lib/actions/file";
   import { dispatch } from "../lib/actions/keymap";
   import { actionTip } from "../lib/actions/menus";
@@ -11,7 +12,7 @@
   import { onMount } from "svelte";
   import { commands, events, type Message, type RecentProject, type Theme } from "../lib/api/bindings";
   import { call, messageOf } from "../lib/api/core";
-  import { worded } from "../lib/i18n/i18n.svelte";
+  import { msg, t, worded } from "../lib/i18n/i18n.svelte";
   import { icons } from "../lib/icons";
   import { overlayScroll } from "../lib/scroll/overlay";
   import Avatar from "../lib/shell/Avatar.svelte";
@@ -34,9 +35,9 @@
   const shown = $derived(matching(recent, query));
   const mac = $derived(app.info.platform === "macos");
 
-  const themes: { theme: Theme; title: string; light: boolean }[] = [
-    { theme: "Dark", title: "Islands Dark", light: false },
-    { theme: "Light", title: "Islands Light", light: true },
+  const themes: { theme: Theme; title: Message; light: boolean }[] = [
+    { theme: "Dark", title: msg("theme-dark"), light: false },
+    { theme: "Light", title: msg("theme-light"), light: true },
   ];
 
   async function refresh() {
@@ -66,7 +67,7 @@
 
   async function choose() {
     try {
-      const path = await call(commands.chooseProject());
+      const path = await call(commands.chooseProject(openDialogWords(t("open-dialog-title"))));
       if (path !== null) await openPath(path);
     } catch (err) {
       error = messageOf(err);
@@ -126,38 +127,38 @@
   {#if error}
     <div class="err" role="alert">
       <span>{worded(error)}</span>
-      <button type="button" class="ib sm" title="Dismiss" aria-label="Dismiss" onclick={() => (error = null)}>{@html icons.x}</button>
+      <button type="button" class="ib sm" title={t("button-dismiss")} aria-label={t("button-dismiss")} onclick={() => (error = null)}>{@html icons.x}</button>
     </div>
   {/if}
 {/snippet}
 
-<div class="wwin" role="dialog" aria-label="Welcome">
+<div class="wwin" role="dialog" aria-label={t("welcome")}>
   <header class="top" class:mac data-tauri-drag-region>
-    <span class="wtitle" data-tauri-drag-region>Welcome to Noesis</span>
+    <span class="wtitle" data-tauri-drag-region>{t("welcome-title")}</span>
     <span class="sp" data-tauri-drag-region></span>
     <WindowButtons maximize={false} />
   </header>
   <div class="wbody">
-    <nav class="wnav" aria-label="Welcome Sections">
+    <nav class="wnav" aria-label={t("welcome-sections")}>
       <div class="wapp">
         <Logo size={36} />
         <span><span class="wname">Noesis</span><span class="wver">{app.info.version}</span></span>
       </div>
-      <button type="button" class="wn" class:on={page === "projects"} onclick={() => (page = "projects")}>Projects</button>
-      <button type="button" class="wn" class:on={page === "customize"} onclick={() => (page = "customize")}>Customize</button>
+      <button type="button" class="wn" class:on={page === "projects"} onclick={() => (page = "projects")}>{t("title-projects")}</button>
+      <button type="button" class="wn" class:on={page === "customize"} onclick={() => (page = "customize")}>{t("welcome-customize")}</button>
       <span class="sp"></span>
-      <button type="button" class="ib" aria-label="Customize" title="Customize" onclick={() => (page = "customize")}>{@html icons.gear}</button>
+      <button type="button" class="ib" aria-label={t("welcome-customize")} title={t("welcome-customize")} onclick={() => (page = "customize")}>{@html icons.gear}</button>
     </nav>
     <section class="wmain">
       {#if page === "projects"}
         <div class="wbar">
           <label class="wsearch">
-            <span class="sr">Search Projects</span>
+            <span class="sr">{t("welcome-search")}</span>
             <span class="si" aria-hidden="true">{@html icons.magnifyingGlass}</span>
             <!-- svelte-ignore a11y_autofocus -->
-            <input class="in" placeholder="Search Projects" bind:value={query} onkeydown={onsearchkey} autofocus />
+            <input class="in" placeholder={t("welcome-search")} bind:value={query} onkeydown={onsearchkey} autofocus />
           </label>
-          <button type="button" class="btn" title={actionTip(openAction, "Open a Folder or Ontology File")} onclick={() => void choose()}>Open</button>
+          <button type="button" class="btn" title={actionTip(openAction, t("welcome-open-tip"))} onclick={() => void choose()}>{t("action-open")}</button>
         </div>
         {@render failure()}
         <div class="wlist" role="list" use:overlayScroll>
@@ -169,48 +170,48 @@
                 class="wproj"
                 class:missing={project.missing}
                 aria-disabled={project.missing ? "true" : undefined}
-                title={project.missing ? `${project.path} Not Found` : `Open ${name}`}
+                title={project.missing ? t("welcome-missing", { name: project.path }) : t("open-something", { name })}
                 onclick={() => void open(project)}
               >
                 <Avatar {name} size="lg" />
                 <span class="wpt"><span class="wpn">{name}</span><span class="wpp">{project.path}</span></span>
-                <span class="wpw">{project.missing ? "Not Found" : ago(project.opened_ms)}</span>
+                <span class="wpw">{project.missing ? t("not-found") : ago(project.opened_ms)}</span>
               </button>
               <button
                 type="button"
                 class="ib sm forget"
-                aria-label="Remove {name} from Recent Projects"
-                title="Remove from Recent Projects"
+                aria-label={t("welcome-remove-named", { name })}
+                title={t("welcome-remove")}
                 onclick={() => void commands.forgetRecent(project.path)}>{@html icons.x}</button
               >
             </div>
           {:else}
-            <div class="none">{recent.length === 0 ? "No Recent Projects" : "No Matching Projects"}</div>
+            <div class="none">{recent.length === 0 ? t("why-no-recent-projects") : t("welcome-no-match")}</div>
           {/each}
         </div>
       {:else}
         {@render failure()}
         <div class="wpad">
-          <div class="dhead">Color Theme</div>
-          <div class="thcs" role="radiogroup" aria-label="Theme">
-            {#each themes as t (t.theme)}
+          <div class="dhead">{t("welcome-color-theme")}</div>
+          <div class="thcs" role="radiogroup" aria-label={t("welcome-theme")}>
+            {#each themes as choice (choice.theme)}
               <button
                 type="button"
                 class="thc"
-                class:on={theme === t.theme}
+                class:on={theme === choice.theme}
                 role="radio"
-                aria-checked={theme === t.theme}
-                title="Use {t.title}"
-                onclick={() => void chooseTheme(t.theme)}
+                aria-checked={theme === choice.theme}
+                title={t("welcome-use-theme", { theme: choice.title })}
+                onclick={() => void chooseTheme(choice.theme)}
               >
-                <span class="thp" class:thp-l={t.light} class:thp-d={!t.light}><i></i><b></b><em></em><u></u></span>
-                <span class="tht">{t.title}</span>
+                <span class="thp" class:thp-l={choice.light} class:thp-d={!choice.light}><i></i><b></b><em></em><u></u></span>
+                <span class="tht">{worded(choice.title)}</span>
               </button>
             {/each}
           </div>
           <label class="sync">
             <input type="checkbox" checked={theme === "System"} onchange={(e) => void chooseTheme(e.currentTarget.checked ? "System" : "Dark")} />
-            Sync with System
+            {t("theme-system")}
           </label>
         </div>
       {/if}

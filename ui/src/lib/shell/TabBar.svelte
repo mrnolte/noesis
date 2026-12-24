@@ -30,6 +30,7 @@
   import TabButton from "./TabButton.svelte";
   import ViewToggle from "./ViewToggle.svelte";
   import type { Tab, Workspace } from "./workspace.svelte";
+  import { t } from "../i18n/i18n.svelte";
 
   let {
     ws,
@@ -286,7 +287,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <nav
   class="etabs"
-  aria-label="Editor Tabs"
+  aria-label={t("tabs-editor")}
   ondblclick={(e) => {
     // On the free part of the bar, as on a tab: Maximize Editor.
     if (!(e.target as HTMLElement).closest(".etab, button, .menu-pop")) ws.shell?.toggleMaximized();
@@ -298,7 +299,7 @@
     class="tstrip"
     class:quiet
     role="tablist"
-    aria-label="Tabs"
+    aria-label={t("menu-tabs")}
     bind:this={strip}
     use:overlayScroll={{ x: "top", reveal: "hover" }}
     onscroll={measure}
@@ -360,14 +361,15 @@
   </div>
   <div class="ttools">
     {#if hiddenCount > 0}
-      <Popup entries={overflow} label="Hidden Tabs">
+      <Popup entries={overflow} label={t("tabs-hidden")}>
         {#snippet button({ open, toggle })}
           <button
             type="button"
             class="ib sm"
             class:on={open}
-            title="Hidden Tabs"
-            aria-label="Hidden Tabs"
+            data-menu-button="hidden-tabs"
+            title={t("tabs-hidden")}
+            aria-label={t("tabs-hidden")}
             aria-haspopup="menu"
             aria-expanded={open}
             onclick={toggle}>{@html icons.caretDown}</button
@@ -379,14 +381,14 @@
       {#if active.target.type !== "file"}
         <ViewToggle tab={active} />
       {/if}
-      <Popup entries={actions} label="Tab Actions" width={300}>
+      <Popup entries={actions} label={t("tabs-actions")} width={300}>
         {#snippet button({ open, toggle })}
           <button
             type="button"
             class="ib sm"
             class:on={open}
-            title="Tab Actions"
-            aria-label="Tab Actions"
+            title={t("tabs-actions")}
+            aria-label={t("tabs-actions")}
             aria-haspopup="menu"
             aria-expanded={open}
             onclick={toggle}>{@html icons.dotsVertical}</button
@@ -398,7 +400,7 @@
 </nav>
 {#if context}
   <ContextMenu
-    menu={{ entries: menuFor(context.tab), left: context.left, top: context.top, label: "Tab Actions", keyboard: false }}
+    menu={{ entries: menuFor(context.tab), left: context.left, top: context.top, label: t("tabs-actions"), keyboard: false }}
     minWidth={240}
     onclose={() => (context = null)}
   />

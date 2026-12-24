@@ -5,17 +5,18 @@
 // takes the view's width; or the whole list gets the width of the widest table and scrolls as a whole. A column the
 // user dragged has that width (`Widths`).
 
-import type { WideTables } from "../api/bindings";
+import type { Message, WideTables } from "../api/bindings";
 import { offsetOf, thumbOf } from "../scroll/thumb";
 import { followPress } from "../drag/drag.svelte";
 import { annotationColumns } from "./columns";
 import type { Item } from "./flatten";
 import { typeColumn, type VGroup } from "./model";
+import { msg } from "../i18n/i18n.svelte";
 
 /** A column of a table. */
 export interface Column {
-  /** The title in the header row; empty for the status and action columns. */
-  title: string;
+  /** The title in the header row; none for the status and action columns. */
+  title: Message | null;
   /** The least width, in px. */
   min: number;
   /** The share of the room left over; 0 for a column of fixed width. */
@@ -25,37 +26,37 @@ export interface Column {
 }
 
 /** The status column at the left (Loaded, Not Loaded, a stale row): inside the indent of the rows. */
-const STATUS: Column = { title: "", min: 16, share: 0 };
+const STATUS: Column = { title: null, min: 16, share: 0 };
 /** Actions or the lock at the right. */
-const ACTIONS: Column = { title: "", min: 70, share: 0 };
+const ACTIONS: Column = { title: null, min: 70, share: 0 };
 /** The ontology tag. */
-const ONTOLOGY: Column = { title: "Ontology", min: 96, share: 0 };
+const ONTOLOGY: Column = { title: msg("kind-ontology"), min: 96, share: 0 };
 
 /** The columns of each table, by the id of its group. */
 export const TABLES: Record<string, Column[]> = {
-  usages: [STATUS, { title: "Edit In", min: 150, share: 1 }, { title: "Axiom", min: 320, share: 2.4 }, ONTOLOGY, ACTIONS],
+  usages: [STATUS, { title: msg("column-edit-in"), min: 150, share: 1 }, { title: msg("column-axiom"), min: 320, share: 2.4 }, ONTOLOGY, ACTIONS],
   "imports.direct": [
     STATUS,
-    { title: "Ontology", min: 260, share: 1.5 },
-    { title: "Source", min: 96, share: 0 },
-    { title: "Resolved From", min: 160, share: 1 },
-    { title: "Referenced", min: 80, share: 0, num: true },
-    { title: "", min: 48, share: 0 },
+    { title: msg("kind-ontology"), min: 260, share: 1.5 },
+    { title: msg("column-source"), min: 96, share: 0 },
+    { title: msg("column-resolved"), min: 160, share: 1 },
+    { title: msg("column-referenced"), min: 80, share: 0, num: true },
+    { title: null, min: 48, share: 0 },
   ],
   "imports.indirect": [
     STATUS,
-    { title: "Ontology", min: 260, share: 1.5 },
-    { title: "Imported Via", min: 160, share: 1 },
-    { title: "Resolved From", min: 160, share: 1 },
-    { title: "Referenced", min: 80, share: 0, num: true },
-    { title: "", min: 48, share: 0 },
+    { title: msg("kind-ontology"), min: 260, share: 1.5 },
+    { title: msg("column-imported-via"), min: 160, share: 1 },
+    { title: msg("column-resolved"), min: 160, share: 1 },
+    { title: msg("column-referenced"), min: 80, share: 0, num: true },
+    { title: null, min: 48, share: 0 },
   ],
   prefixes: [
     STATUS,
-    { title: "Prefix", min: 110, share: 0 },
-    { title: "Namespace", min: 280, share: 1 },
-    { title: "Usages", min: 64, share: 0, num: true },
-    { title: "", min: 48, share: 0 },
+    { title: msg("section-prefix"), min: 110, share: 0 },
+    { title: msg("namespace"), min: 280, share: 1 },
+    { title: msg("column-usages"), min: 64, share: 0, num: true },
+    { title: null, min: 48, share: 0 },
   ],
 };
 

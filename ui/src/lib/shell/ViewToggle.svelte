@@ -5,16 +5,17 @@
   import { icons } from "../icons";
   import SegmentToggle from "./SegmentToggle.svelte";
   import type { Tab } from "./workspace.svelte";
+  import { t } from "../i18n/i18n.svelte";
 
   let { tab }: { tab: Tab } = $props();
 </script>
 
 <SegmentToggle
-  label="View"
+  label={t("view-toggle")}
   value={tab.mode === "source" ? "source" : "editor"}
   options={[
-    { value: "editor", icon: icons.rows, label: "Editor", title: actionTip(toggleSource, "Editor") },
-    { value: "source", icon: icons.code, label: "Source Text", title: actionTip(toggleSource, "Source Text") },
+    { value: "editor", icon: icons.rows, label: t("menu-editor"), title: actionTip(toggleSource, t("menu-editor")) },
+    { value: "source", icon: icons.code, label: t("view-source"), title: actionTip(toggleSource, t("view-source")) },
   ]}
   onchange={(mode) => (tab.mode = mode)}
 />

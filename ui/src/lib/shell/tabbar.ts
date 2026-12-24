@@ -5,6 +5,7 @@ import { flip } from "svelte/animate";
 import { badgeLetter } from "../kinds";
 import type { MenuEntry } from "./menu";
 import type { TabKind } from "./workspace.svelte";
+import { t } from "../i18n/i18n.svelte";
 
 /** The px between two tabs: none, the room between them belongs to the tabs, so a click there opens one. */
 export const TAB_GAP = 0;
@@ -149,8 +150,8 @@ export function overflowMenu(left: ListedTab[], right: ListedTab[], activate: (i
     run: () => activate(tab.id),
   });
   return [
-    ...(left.length > 0 ? [{ kind: "heading", label: "Left" } as MenuEntry, ...left.map(entry)] : []),
-    ...(right.length > 0 ? [{ kind: "heading", label: "Right" } as MenuEntry, ...right.map(entry)] : []),
+    ...(left.length > 0 ? [{ kind: "heading", label: t("tab-left") } as MenuEntry, ...left.map(entry)] : []),
+    ...(right.length > 0 ? [{ kind: "heading", label: t("tab-right") } as MenuEntry, ...right.map(entry)] : []),
   ];
 }
 

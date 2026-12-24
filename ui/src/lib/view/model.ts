@@ -91,7 +91,7 @@ export interface Arranged {
 /** Where the name an entity shows comes from, for its tooltip: „From rdfs:label@en“, and the name it shares
  *  with others if it was told apart from them. */
 export function nameSource(shown: NameDto): string {
-  return shown.ambiguous === null ? worded(shown.source) : `${worded(shown.source)}\nShared Name: ${shown.ambiguous}`;
+  return shown.ambiguous === null ? worded(shown.source) : t("name-shared", { name: worded(shown.source), shared: shown.ambiguous });
 }
 
 /** The name an entity shows, as the core chose it. */
@@ -465,7 +465,7 @@ function ontologyHead(doc: DocRef, ontologyIri: string | null, format: string): 
   return {
     kind: "Ontology",
     title: doc.name,
-    kindLabel: `Ontology (${format})`,
+    kindLabel: t("popup-ontology", { file: format }),
     titleSource: () => t("name-from-file"),
     iri: ontologyIri,
     editable: doc.editable,

@@ -30,7 +30,7 @@ import type { EditorGroups, Side } from "./groups.svelte";
 import { Notifications, type Notification, type NotificationAction } from "./notifications.svelte";
 import type { DialogRequest } from "./dialogs.svelte";
 import { openLocation } from "../problems/navigate";
-import { msg, worded } from "../i18n/i18n.svelte";
+import { type Given, msg, sameMessage, t, worded } from "../i18n/i18n.svelte";
 import { runFix } from "../problems/quickfix";
 import type { Reveal } from "../problems/navigate";
 import type { Saving, SourceLeaveAction } from "./saving.svelte";
@@ -70,10 +70,10 @@ export type OpenOutcome =
 /** A message in the status bar; `action` runs on a click. */
 interface Notice {
   kind: "info" | "warning";
-  text: string;
+  text: Message;
   /** Its quick fix („Show Details“ unless `label` says otherwise). */
   action?: () => void;
-  label?: string;
+  label?: Message;
 }
 
 /** What a tab shows: an ontology, an entity, or a file as text, its path relative
@@ -754,8 +754,8 @@ export class Workspace {
       // Taken over silently (no unsaved changes) and the undo steps that went: said in the status bar.
       const files = docs.map((doc) => this.fileName(doc));
       const shown = files.length > 3 ? `${files.slice(0, 3).join(", ")} +${files.length - 3}` : files.join(", ");
-      const applied = files.length > 0 ? `External Changes Applied: ${shown}` : "External Changes Applied";
-      this.notify({ kind: "info", text: event.undo_forgotten.length > 0 ? `${applied}; Undo History Cleared` : applied });
+      const applied = files.length > 0 ? msg("merge-applied-to", { files: shown }) : msg("merge-applied");
+      this.notify({ kind: "info", text: event.undo_forgotten.length > 0 ? msg("merge-undo-cleared", { what: applied }) : applied });
     });
   }
 
@@ -796,7 +796,7 @@ export class Workspace {
 
   /** Shows `notice` as a popup. */
   notify(notice: Notice) {
-    this.notifications.add(notice.kind, notice.text, notice.action ? [{ label: notice.label ?? "Show Details", run: notice.action }] : []);
+    this.notifications.add(notice.kind, notice.text, notice.action ? [{ label: notice.label ?? msg("notify-details"), run: notice.action }] : []);
   }
 
   /** The newest info or warning shown as a popup. */
@@ -814,7 +814,8 @@ export class Workspace {
 
   /** The text of the newest error shown as a popup; empty without one. */
   get error(): string {
-    return this.notifications.balloons.find((n) => n.kind === "error")?.text ?? "";
+    const shown = this.notifications.balloons.find((n) => n.kind === "error");
+    return shown ? worded(shown.text) : "";
   }
 
   report(err: unknown) {
@@ -824,7 +825,7 @@ export class Workspace {
     if (err instanceof CoreError && this.declarations.ask(err.error)) return;
     const diagnostics = err instanceof CoreError ? (err.error.diagnostics ?? []) : [];
     const first = diagnostics[0];
-    const message = first ? worded(first.message) : err instanceof Error ? err.message : String(err);
+    const message = first ? first.message : messageOf(err);
     const shown = this.rejectedWith(diagnostics, message);
     const path = err instanceof CoreError ? (err.error.path ?? null) : null;
     if (path !== null) void this.fileFixes(shown, path);
@@ -835,22 +836,22 @@ export class Workspace {
    * user may decide about the refused change) and `show`, else its first location, as actions, their places marked
    * until the next change, and Copy. A refused command and refused source input both say it so.
    */
-  rejectedWith(diagnostics: Diagnostic[], message: string, show: NotificationAction | null = null): Notification {
+  rejectedWith(diagnostics: Diagnostic[], message: Message, show: NotificationAction | null = null): Notification {
     const first = diagnostics[0];
     this.rejected = diagnostics;
     // A refusal offers jumps and what the user may decide about the refused change; it has no fixes to preview.
     const navigate: NotificationAction[] = first
       ? first.fixes.flatMap((fix, i) =>
-          fix.kind.type === "Navigate" || fix.kind.type === "AcceptReadBack" ? [{ label: worded(fix.title), run: () => void runFix(this, first, i) }] : [],
+          fix.kind.type === "Navigate" || fix.kind.type === "AcceptReadBack" ? [{ label: fix.title, run: () => void runFix(this, first, i) }] : [],
         )
       : [];
     const place: NotificationAction[] = show
       ? [show]
       : first?.locations[0]
-        ? [{ label: "Show", run: () => openLocation(this, first.locations[0], [first.id]) }]
+        ? [{ label: msg("button-show"), run: () => openLocation(this, first.locations[0], [first.id]) }]
         : [];
     // A failed copy of an error message adds no second error.
-    const copy: NotificationAction = { label: "Copy", secondary: true, run: () => void copyText(message, () => {}) };
+    const copy: NotificationAction = { label: msg("action-copy"), secondary: true, run: () => void copyText(worded(message), () => {}) };
     return this.notifications.add("error", message, show ? [...place, ...navigate, copy] : [...navigate, ...place, copy]);
   }
 
@@ -867,10 +868,10 @@ export class Workspace {
       ]);
       if (!session.alive) return;
       const actions: NotificationAction[] = [];
-      if (target.type === "Document") actions.push({ label: "Open", run: () => this.openTab({ type: "ontology", doc: target.doc }) });
-      if (shell && below[0]) actions.push({ label: "Show in Project", run: () => shell.selectFileInProject(path) });
+      if (target.type === "Document") actions.push({ label: msg("action-open"), run: () => this.openTab({ type: "ontology", doc: target.doc }) });
+      if (shell && below[0]) actions.push({ label: msg("notify-show-in-project"), run: () => shell.selectFileInProject(path) });
       // The same message again is the same notification: its actions are there already.
-      const fresh = actions.filter((a) => !shown.actions.some((b) => b.label === a.label));
+      const fresh = actions.filter((a) => !shown.actions.some((b) => sameMessage(b.label, a.label)));
       const at = shown.actions.findIndex((a) => a.secondary);
       const end = at < 0 ? shown.actions.length : at;
       shown.actions = [...shown.actions.slice(0, end), ...fresh, ...shown.actions.slice(end)];
@@ -920,7 +921,7 @@ export class Workspace {
 
   /** The display name of the project: from its settings, else the folder's. */
   projectName(): string {
-    return this.project?.name || "Project";
+    return this.project?.name || t("tool-project");
   }
 
   /** Names the project; empty gives the folder's name back. The new name comes as an event too. */
@@ -941,18 +942,18 @@ export class Workspace {
   followed(event: EntriesFollowed) {
     if (event.id === this.shownFollowed) return;
     this.shownFollowed = event.id;
-    const shown = event.moves.slice(0, 3).map((m) => `${shownText(m.from)} → ${shownText(m.to)}`);
-    if (event.moves.length > 3) shown.push(`${event.moves.length - 3} More`);
-    const moves = shown.join(", ");
-    const files = event.moves.length === 1 ? "File" : "Files";
+    const count = event.moves.length;
+    const names = event.moves.slice(0, 3).map((m) => `${shownText(m.from)} → ${shownText(m.to)}`).join(", ");
+    const moves: Given = count > 3 ? msg("moves-more", { moves: names, count: count - 3 }) : names;
     const token = event.token;
     if (token === null) {
-      this.notifications.add("warning", `Settings Could Not Follow Moved ${files}: ${moves}${event.error ? ` (${worded(event.error)})` : ""}`);
+      const why = event.error;
+      this.notifications.add("warning", why ? msg("moves-not-followed-why", { count, moves, why }) : msg("moves-not-followed", { count, moves }));
       return;
     }
-    this.notifications.add("info", `Settings Follow Moved ${files}: ${moves}`, [
+    this.notifications.add("info", msg("moves-followed", { count, moves }), [
       {
-        label: "Undo",
+        label: msg("action-undo"),
         run: () => {
           call(commands.undoFollowed(token)).catch((err) => this.report(err));
         },
@@ -1013,10 +1014,10 @@ export class Workspace {
       if (valid()) session.filters.setTab(tab, next);
     };
     return scopeMenu(
-      "Show Axioms by Ontology",
+      t("view-filter-axioms"),
       this.axiomsScope(tab),
       set,
-      () => this.chooseOntologies("Show Axioms Held By", () => session.filters.axioms(tab), set, valid),
+      () => this.chooseOntologies(t("view-choose-held"), () => session.filters.axioms(tab), set, valid),
       this.infos().length === 0,
     );
   }
@@ -1042,7 +1043,7 @@ export class Workspace {
   /** The file name of `doc`, for dialogs. */
   fileName(doc: number): string {
     const path = this.infos().find((d) => d.id === doc)?.path.path ?? this.documents.get(doc)?.path.path;
-    return (path === undefined ? undefined : fileName(path)) ?? this.documents.get(doc)?.name ?? `Document ${doc}`;
+    return (path === undefined ? undefined : fileName(path)) ?? this.documents.get(doc)?.name ?? t("notify-document", { id: doc });
   }
 
   /** Whether the project of this window may close: every window of it agreed (saved, or its changes may go). The app
@@ -1067,7 +1068,7 @@ export class Workspace {
     // Asked last: one can have started while the windows were asked.
     if (this.opening) {
       const outcome: OpenOutcome = { type: "kept" };
-      this.notify({ kind: "warning", text: `This Window Is Still Opening ${fileName(this.openingPath ?? "")}` });
+      this.notify({ kind: "warning", text: msg("notify-still-opening", { name: fileName(this.openingPath ?? "") }) });
       ended?.(outcome);
       return outcome;
     }
@@ -1328,7 +1329,7 @@ export class Workspace {
         title ??
         doc?.name ??
         (target.type === "ontology"
-          ? (info === undefined ? "Ontology" : stemOf(info.path.path))
+          ? (info === undefined ? t("kind-ontology") : stemOf(info.path.path))
           : target.type === "file"
             ? fileName(target.path)
             : target.iri.split(/[#/]/).pop() || target.iri),
@@ -1450,7 +1451,7 @@ export class Workspace {
     tab.sourceBusy = false;
     tab.untaken = false;
     tab.sourceMount = {};
-    if (discarded) this.notify({ kind: "warning", text: `Input Not Taken Discarded: ${this.fileName(queue.doc)}` });
+    if (discarded) this.notify({ kind: "warning", text: msg("notify-input-discarded", { input: this.fileName(queue.doc) }) });
     this.textsChanged();
   }
 
@@ -1497,7 +1498,7 @@ export class Workspace {
       const shownNow = await elsewhere();
       if (!stays()) return;
       if (!unchanged()) {
-        this.notify({ kind: "warning", text: `${this.fileName(doc.id)} Changed Meanwhile: Its Tab Stays Open` });
+        this.notify({ kind: "warning", text: msg("notify-changed-meanwhile", { name: this.fileName(doc.id) }) });
         return;
       }
       if (shownNow) return close();
@@ -2114,7 +2115,7 @@ export class Workspace {
   async copyOntologyIri(doc: number) {
     try {
       const iri = (await call(commands.viewDocument(doc))).ontology_iri;
-      if (iri === null) this.notify({ kind: "info", text: "No Ontology IRI" });
+      if (iri === null) this.notify({ kind: "info", text: msg("no-ontology-iri") });
       else await this.copyText(iri);
     } catch (err) {
       this.report(err);
@@ -2179,7 +2180,7 @@ export class Workspace {
           // Its file may have been deleted since, and the text did not go along: it could not be read there.
           const lost = path !== null && unsaved === null && (session.texts.get(path)?.dirty ?? false);
           if (lost || (path !== null && (session.texts.get(path)?.text ?? null) !== text) || !commit()) {
-            this.notify({ kind: "warning", text: `${tab.title} Stays Here: Its Text Changed While It Moved` });
+            this.notify({ kind: "warning", text: msg("notify-text-changed", { name: tab.title }) });
             return resolve(true);
           }
           this.removeTab(tab.id, false);

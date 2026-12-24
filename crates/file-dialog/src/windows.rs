@@ -20,7 +20,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::core::{BOOL, ComObject, HRESULT, HSTRING, Interface, PCWSTR, Ref, implement};
 
-use crate::{Error, Request, SELECT_FOLDER};
+use crate::{Error, Request};
 
 /// The id of the button „Select Folder“.
 const SELECT_FOLDER_ID: u32 = 1;
@@ -217,7 +217,10 @@ fn show(owner: Option<isize>, request: &Request) -> Result<Option<PathBuf>, Erro
         }
         if request.folders {
             customize
-                .AddPushButton(SELECT_FOLDER_ID, &HSTRING::from(SELECT_FOLDER))
+                .AddPushButton(
+                    SELECT_FOLDER_ID,
+                    &HSTRING::from(request.buttons.select_folder.as_str()),
+                )
                 .map_err(native)?;
         }
         dialog.Advise(&handler).map_err(native)?

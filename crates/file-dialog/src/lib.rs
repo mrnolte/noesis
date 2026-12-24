@@ -32,8 +32,16 @@ pub use macos_trash::trash;
 #[cfg(windows)]
 pub use windows::choose;
 
-/// The label of the button that takes the folder the dialog shows (Windows, Linux).
-pub const SELECT_FOLDER: &str = "Select Folder";
+/// The labels of the buttons a dialog does not name itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Buttons {
+    /// Takes what is selected (Linux).
+    pub open: String,
+    /// Closes the dialog without a choice (Linux).
+    pub cancel: String,
+    /// Takes the folder the dialog shows (Windows, Linux).
+    pub select_folder: String,
+}
 
 /// A file filter of the dialog: a name and the file extensions it lets through, without dots.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,6 +99,8 @@ impl Filter {
 /// What the dialog shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Request {
+    /// The labels of its buttons.
+    pub buttons: Buttons,
     /// The title of the dialog (on macOS the message above the list).
     pub title: String,
     /// The folder it starts in; see [`start_folder`].

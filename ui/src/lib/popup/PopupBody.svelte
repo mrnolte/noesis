@@ -14,7 +14,7 @@
   import type { Answer } from "./answers";
   import { annotationLines, MANY } from "./layout";
   import { icons } from "../icons";
-  import { worded } from "../i18n/i18n.svelte";
+  import { t, worded } from "../i18n/i18n.svelte";
 
   let { answer, tagClass, onrefresh, refreshing = false }: { answer: Answer; tagClass: (doc: number) => string; onrefresh?: (address: string) => void; refreshing?: boolean } = $props();
 
@@ -33,7 +33,7 @@
           >{#each values as value, i (i)}{#if i > 0}<span class="sep">{" · "}</span>{/if}<RichText text={value} />{/each}{#if cut}<button
               class="more"
               type="button"
-              onclick={() => (all = new Set([...all, line.key]))}>+{line.values.length - values.length} More</button
+              onclick={() => (all = new Set([...all, line.key]))}>{t("popup-more", { count: line.values.length - values.length })}</button
             >{/if}</span
         >
       </div>
@@ -63,7 +63,7 @@
   {@const view = answer.view}
   {@const kind = view.kinds[0] ?? "Iri"}
   <div class="pop-h">
-    <span class="kb kb-{kind}" title={view.kinds.length === 0 ? "IRI" : view.kinds.map(kindLabel).join(" · ")}>{badgeLetter(kind)}</span>
+    <span class="kb kb-{kind}" title={view.kinds.length === 0 ? t("iri") : view.kinds.map(kindLabel).join(" · ")}>{badgeLetter(kind)}</span>
     <span class="pop-name k-{kind} ref" data-href={view.iri} title={`${view.name}\n${nameSource(view.shown)}`}>{shownName(view)}</span>
     {#if view.declared_in}
       <span class="ont {tagClass(view.declared_in.id)} ref" data-doc={view.declared_in.id}
@@ -73,18 +73,18 @@
   </div>
   <span class="pop-iri"><span class="ref pop-self" data-href={view.iri}>{view.iri}</span></span>
   {#if view.imported_from}
-    <div class="pop-flag">Imported from {view.imported_from.title} — Read-Only</div>
+    <div class="pop-flag">{t("popup-imported", { file: view.imported_from.title })}</div>
   {/if}
   {#if view.deprecated}
-    <div class="pop-flag warn">Deprecated</div>
+    <div class="pop-flag warn">{t("popup-deprecated")}</div>
   {/if}
   {#if view.paths.length > 0}
-    <div class="pop-lines">{@render importPaths(view.paths, "Visible Through", "Visible Through")}</div>
+    <div class="pop-lines">{@render importPaths(view.paths, t("popup-visible"), t("popup-visible"))}</div>
   {/if}
   {#if view.kinds.length === 0}
-    <div class="pop-flag">Resource — Not in the Ontology Signature</div>
+    <div class="pop-flag">{t("popup-resource")}</div>
     <div class="pop-lines">
-      <div class="pl"><span class="pk">Namespace</span><span class="pv mono">{view.namespace}</span></div>
+      <div class="pl"><span class="pk">{t("namespace")}</span><span class="pv mono">{view.namespace}</span></div>
     </div>
   {/if}
   {#if view.annotations.length > 0}
@@ -94,14 +94,14 @@
     <div class="pop-lines">
       {#if view.axioms.length > 0}
         <div class="pl">
-          <span class="pk">axioms</span>
+          <span class="pk">{t("popup-axioms")}</span>
           {#each view.axioms as axiom, i (i)}
             <span class="pv mono"><span class="grp">{worded(axiom.group)}</span> <Tokens tokens={axiom.tokens} /></span>
           {/each}
           {#if view.more_axioms > 0}<span class="pv faint">+{view.more_axioms}</span>{/if}
         </div>
       {/if}
-      <div class="pl"><span class="pk">usages</span><span class="pv">{view.usages}</span></div>
+      <div class="pl"><span class="pk">{t("popup-usages")}</span><span class="pv">{view.usages}</span></div>
     </div>
   {/if}
 {:else if answer.type === "planned"}
@@ -113,11 +113,11 @@
     {#if entity.doc}<span class="ont {tagClass(entity.doc.id)}"><span class="od"></span>{entity.doc.name}</span>{/if}
   </div>
   <span class="pop-iri">{entity.iri}</span>
-  <div class="pop-flag">Will Be Created{entity.doc ? ` in ${entity.doc.name}` : ""}</div>
+  <div class="pop-flag">{entity.doc ? t("popup-will-be-created-in", { name: entity.doc.name }) : t("popup-will-be-created")}</div>
   {#if entity.axioms.length > 0}
     <div class="pop-lines">
       <div class="pl">
-        <span class="pk">axioms</span>
+        <span class="pk">{t("popup-axioms")}</span>
         {#each entity.axioms as tokens, i (i)}
           <span class="pv mono"><Tokens {tokens} /></span>
         {/each}
@@ -127,19 +127,19 @@
 {:else if answer.type === "doc"}
   {@const view = answer.view}
   <div class="pop-h">
-    <span class="kb kb-Ontology" title="Ontology ({view.format})"></span>
+    <span class="kb kb-Ontology" title={t("popup-ontology", { file: view.format })}></span>
     <span class="pop-name ref" data-doc={view.doc.id}>{view.title ?? view.doc.name}</span>
   </div>
   {#if view.ontology_iri}<span class="pop-iri"><span class="ref pop-self" data-href={view.ontology_iri}>{view.ontology_iri}</span></span>{/if}
-  {#if !view.doc.editable}<div class="pop-flag">Read-Only</div>{/if}
+  {#if !view.doc.editable}<div class="pop-flag">{t("read-only")}</div>{/if}
   <div class="pop-lines">
     {#if view.version_iri}
-      <div class="pl"><span class="pk">Version IRI</span><span class="pv mono"><span class="ref" data-href={view.version_iri}>{view.version_iri}</span></span></div>
+      <div class="pl"><span class="pk">{t("version-iri")}</span><span class="pv mono"><span class="ref" data-href={view.version_iri}>{view.version_iri}</span></span></div>
     {/if}
     <!-- Where it comes from, as one sentence with the file below. -->
     <div class="pl"><OriginLine origin={originOf(view.source, view.cached_ms, view.doc.path)} />
       {#if onrefresh && view.source?.type === "Web" && view.cached_ms !== null}
-        {@const address = view.source.address}<button type="button" class="ib sm" disabled={refreshing} aria-label="Refresh {address}" title="Refresh: Fetch Again from the Web" onclick={() => onrefresh?.(address)}>{@html icons.refresh}</button>
+        {@const address = view.source.address}<button type="button" class="ib sm" disabled={refreshing} aria-label={t("refresh-something", { name: address })} title={t("refresh-web")} onclick={() => onrefresh?.(address)}>{@html icons.refresh}</button>
       {/if}
     </div>
   </div>
@@ -149,32 +149,32 @@
 {:else if answer.type === "namespace"}
   {@const view = answer.view}
   <div class="pop-h">
-    <span class="kb kb-Iri" title="Namespace">#</span>
-    <span class="pop-name ref" data-href={view.namespace}>{view.prefixes.map((p) => `${p}:`).join(" ") || "Namespace"}</span>
+    <span class="kb kb-Iri" title={t("namespace")}>#</span>
+    <span class="pop-name ref" data-href={view.namespace}>{view.prefixes.map((p) => `${p}:`).join(" ") || t("namespace")}</span>
     <span class="ont {tagClass(view.doc.id)}"><span class="od"></span>{view.doc.name}</span>
   </div>
   <span class="pop-iri"><span class="ref pop-self" data-href={view.namespace}>{view.namespace}</span></span>
   <div class="pop-lines">
     <div class="pl">
-      <span class="pk">usages</span><span class="pv">{view.usages} {view.usages === 1 ? "IRI" : "IRIs"} of {view.doc.name}</span>
+      <span class="pk">{t("popup-usages")}</span><span class="pv">{t("popup-iris-of", { count: view.usages, name: view.doc.name })}</span>
     </div>
   </div>
 {:else}
   {@const view = answer.view}
   <div class="pop-h">
-    <span class="kb kb-Ontology" title="Import"></span>
+    <span class="kb kb-Ontology" title={t("section-import")}></span>
     <span class="pop-name ref" data-doc={view.doc?.id} data-href={view.doc ? undefined : view.iri}>{view.info.title ?? view.doc?.name ?? view.iri}</span>
     {#if view.doc}<span class="ont {tagClass(view.doc.id)}"><span class="od"></span>{view.doc.name}</span>{/if}
   </div>
   <span class="pop-iri"><span class="ref pop-self" data-href={view.iri}>{view.iri}</span></span>
-  {#if view.cycle}<div class="pop-flag warn">Import Cycle: It Leads Back to a Document on Its Path</div>{/if}
+  {#if view.cycle}<div class="pop-flag warn">{t("popup-import-cycle")}</div>{/if}
   <div class="pop-lines">
     <div class="pl"><OriginLine origin={originOf(view.source, view.info.cached_ms, null, view.info.reason && worded(view.info.reason))} />
       {#if onrefresh && view.source.type === "Web" && view.info.cached_ms !== null}
-        {@const address = view.source.address}<button type="button" class="ib sm" disabled={refreshing} aria-label="Refresh {view.iri}" title="Refresh: Fetch Again from the Web" onclick={() => onrefresh?.(address)}>{@html icons.refresh}</button>
+        {@const address = view.source.address}<button type="button" class="ib sm" disabled={refreshing} aria-label={t("refresh-something", { name: view.iri })} title={t("refresh-web")} onclick={() => onrefresh?.(address)}>{@html icons.refresh}</button>
       {/if}
     </div>
-    {@render importPaths(view.paths, "Import Path", "Import Paths")}
+    {@render importPaths(view.paths, t("popup-import-path"), t("popup-import-paths"))}
   </div>
 {/if}
 

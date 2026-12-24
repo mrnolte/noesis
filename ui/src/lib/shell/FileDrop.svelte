@@ -8,6 +8,7 @@
   import type { Point } from "../drag/drag.svelte";
   import Dialog from "./Dialog.svelte";
   import type { FileDrops } from "./filedrops.svelte";
+  import { msg, t } from "../i18n/i18n.svelte";
 
   let { drops }: { drops: FileDrops } = $props();
 
@@ -58,29 +59,26 @@
 
 {#if external}
   {@const names = external.names}
-  <Dialog title={`Open ${names.length === 1 ? names[0] : `${names.length} Files`}`} onclose={() => answerExternal(null)}>
-    <p>
-      {names.length === 1 ? "The file is" : "The files are"} not in the project. Copy {names.length === 1 ? "it" : "them"} into
-      the project folder, or open {names.length === 1 ? "it" : "the first one"} as a project of its own?
-    </p>
+  <Dialog title={t("open-something", { name: names.length === 1 ? names[0] : msg("files-count", { count: names.length }) })} onclose={() => answerExternal(null)}>
+    <p>{t("drop-outside", { count: names.length })}</p>
     {#if names.length > 1}<p class="files">{names.join(", ")}</p>{/if}
-    <label class="check"><input type="checkbox" bind:checked={remember} /> Don't Ask Again</label>
+    <label class="check"><input type="checkbox" bind:checked={remember} /> {t("drop-dont-ask")}</label>
     {#snippet footer()}
-      <button type="button" class="btn" onclick={() => answerExternal(null)}>Cancel</button>
-      <button type="button" class="btn" class:pri={!external.addable} onclick={() => answerExternal("OpenAsProject")}>Open as Project</button>
+      <button type="button" class="btn" onclick={() => answerExternal(null)}>{t("button-cancel")}</button>
+      <button type="button" class="btn" class:pri={!external.addable} onclick={() => answerExternal("OpenAsProject")}>{t("drop-open-as-project")}</button>
       {#if external.addable}
-        <button type="button" class="btn pri" onclick={() => answerExternal("CopyIntoProject")}>Copy into Project</button>
+        <button type="button" class="btn pri" onclick={() => answerExternal("CopyIntoProject")}>{t("drop-copy")}</button>
       {/if}
     {/snippet}
   </Dialog>
 {:else if conflict}
-  <Dialog title={`${conflict.name} Already Exists`} onclose={() => answerConflict(null)}>
-    <p>The folder has a file or folder of this name already.</p>
-    {#if conflict.more}<label class="check"><input type="checkbox" bind:checked={all} /> Apply to All</label>{/if}
+  <Dialog title={t("drop-exists", { name: conflict.name })} onclose={() => answerConflict(null)}>
+    <p>{t("drop-exists-why")}</p>
+    {#if conflict.more}<label class="check"><input type="checkbox" bind:checked={all} /> {t("drop-apply-all")}</label>{/if}
     {#snippet footer()}
-      <button type="button" class="btn" onclick={() => answerConflict("Skip")}>Skip</button>
-      <button type="button" class="btn" onclick={() => answerConflict("KeepBoth")}>Keep Both</button>
-      <button type="button" class="btn pri" onclick={() => answerConflict("Replace")}>Replace</button>
+      <button type="button" class="btn" onclick={() => answerConflict("Skip")}>{t("drop-skip")}</button>
+      <button type="button" class="btn" onclick={() => answerConflict("KeepBoth")}>{t("drop-keep-both")}</button>
+      <button type="button" class="btn pri" onclick={() => answerConflict("Replace")}>{t("drop-replace")}</button>
     {/snippet}
   </Dialog>
 {/if}

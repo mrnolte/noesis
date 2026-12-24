@@ -77,13 +77,13 @@ export const commands = {
 	 *  folder, or `None` if the user cancelled. Starts in the folder chosen last, else this window's project folder,
 	 *  else home; keeps the folder chosen.
 	 */
-	chooseProject: () => typedError<string | null, ErrorDto>(__TAURI_INVOKE("choose_project")),
+	chooseProject: (words: OpenDialogWords) => typedError<string | null, ErrorDto>(__TAURI_INVOKE("choose_project", { words })),
 	/**
 	 *  Shows the native open dialog for one ontology file, for the quick fixes that ask for a path: no folder can be
 	 *  chosen there. Starts in the folder chosen last, else this window's project folder, else home. `None` if the user
 	 *  cancelled.
 	 */
-	chooseFile: (title: string) => typedError<string | null, ErrorDto>(__TAURI_INVOKE("choose_file", { title })),
+	chooseFile: (words: OpenDialogWords) => typedError<string | null, ErrorDto>(__TAURI_INVOKE("choose_file", { words })),
 	/**
 	 *  Opens `path` from the welcome window in a new project window; the welcome window hides
 	 *  when that window is ready. If a window shows the project already, that one comes to the front instead.
@@ -2695,6 +2695,22 @@ export type OntologyView = {
 	cached_ms: number | null,
 };
 
+/**  The words of an open dialog, in the language of the window that asks for it. */
+export type OpenDialogWords = {
+	/**  Its title. */
+	title: string,
+	/**  The name of the filter for ontology files. */
+	ontologies: string,
+	/**  The name of the filter that shows every file. */
+	all_files: string,
+	/**  The button that takes what is selected. */
+	open: string,
+	/**  The button that closes the dialog. */
+	cancel: string,
+	/**  The button that takes the folder the dialog shows. */
+	select_folder: string,
+};
+
 /**  The source text of a document for an editor, which bases its input on it. */
 export type OpenedSource = {
 	/**  The editor. */
@@ -3496,7 +3512,7 @@ export type SourceView = {
 /**  What the start window shows. */
 export type SplashEvent = {
 	/**  The step the start is at. */
-	step: string,
+	step: Message,
 	/**  Whether the start gave up: no window was ready after 10 s. */
 	failed: boolean,
 };
@@ -4408,7 +4424,7 @@ export type WindowPart = {
 };
 
 /**  To a project window: a message about its window layout for the status bar („Cannot Save the Window Layout“). */
-export type WorkspaceNoticeEvent = string;
+export type WorkspaceNoticeEvent = Message;
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

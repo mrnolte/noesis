@@ -9,7 +9,7 @@ import ProjectTool from "./ProjectTool.svelte";
 import ToolArea from "./ToolArea.svelte";
 import ToolWindow from "./ToolWindow.svelte";
 import { uiSettings } from "../settings.svelte";
-import { cleanUp, emitCore, mountTest, pressAt, uiSettingsOf, unmountTest, until, windowKeys } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, noticeText, pressAt, uiSettingsOf, unmountTest, until, windowKeys } from "../../test/helpers";
 import { foreign, msg } from "../i18n/i18n.svelte";
 
 let component: ReturnType<typeof mount> | null = null;
@@ -633,7 +633,7 @@ describe("tool windows", () => {
     // A binary file does not open; the status bar says why.
     row("logo.png")?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     await until(() => ws.notice !== null);
-    expect(ws.notice?.text).toBe("Cannot Open: Binary File");
+    expect(noticeText(ws)).toBe("Cannot Open: Binary File");
     expect(ws.tabs.some((t) => t.key === "file:logo.png")).toBe(false);
   });
 });

@@ -1290,3 +1290,22 @@ unfit-array = { $key } must be an array
 unfit-lost-entry = { $key } lost an entry
 unfit-no-suppression = there is no suppression to remove
 unfit-suppression-gone = the suppression is not there any more
+
+## What the app says: the start, its windows and the system
+
+app-step-core = Starting Core…
+app-step-interface = Loading Interface…
+app-layout-reset = Window Layout Was Reset
+app-layout-not-saved = Cannot Save the Window Layout
+app-window-closing = The Window Is Closing or Moving a Tab
+app-no-tabs = No Tabs to Move
+app-no-destination = The Destination Window Is Unavailable
+app-draft-differs = The Destination Window Has a Different Unsaved Draft of This File
+app-tab-not-taken = The Destination Window Did Not Accept the Tab
+app-window-not-started = Its Window Did Not Start
+app-no-web-link = not a web link: { $link }
+app-cannot-open = cannot open { $what }: { $why }
+app-path-not-absolute = not an absolute path: { $path }
+app-no-path = not a path: { $path }
+app-path-gone = { $path } does not exist
+app-no-log = the app has no log folder

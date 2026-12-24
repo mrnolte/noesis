@@ -176,7 +176,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
             } else {
                 shell::start(handle, path)?;
             }
-            shell::step(handle, "Loading Interface…");
+            shell::step(handle, api::msg!("app-step-interface"));
             Ok(())
         })
         .run(tauri::generate_context!())

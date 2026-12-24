@@ -8,6 +8,7 @@
   import WindowButtons from "./WindowButtons.svelte";
   import type { Menu, MenuEntry } from "./menu";
   import { fileName } from "../paths";
+  import { t } from "../i18n/i18n.svelte";
 
   let {
     menus,
@@ -32,16 +33,16 @@
 
 <header class="top" class:mac data-tauri-drag-region>
   <span class="logo"><Logo /></span>
-  <Popup entries={main} label="Main Menu" width={190}>
+  <Popup entries={main} label={t("menu-main")} width={190}>
     {#snippet button({ open, toggle })}
-      <button type="button" class="ib" class:on={open} aria-label="Main Menu" title="Main Menu" aria-expanded={open} onclick={toggle}
+      <button type="button" class="ib" class:on={open} data-menu-button="main" aria-label={t("menu-main")} title={t("menu-main")} aria-expanded={open} onclick={toggle}
         >{@html icons.list}</button
       >
     {/snippet}
   </Popup>
-  <Popup entries={switcher} label="Projects">
+  <Popup entries={switcher} label={t("title-projects")}>
     {#snippet button({ open, toggle })}
-      <button type="button" class="wid" title="Switch Project" aria-expanded={open} onclick={toggle}>
+      <button type="button" class="wid" title={t("title-switch-project")} aria-expanded={open} onclick={toggle}>
         <Avatar {name} />{name}<span class="car">{@html icons.caretDown}</span>
       </button>
     {/snippet}

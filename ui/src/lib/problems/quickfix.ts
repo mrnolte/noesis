@@ -3,7 +3,7 @@
 
 import { commands, type Diagnostic, type Message, type QuickFixPreview } from "../api/bindings";
 import { call, previewChanged } from "../api/core";
-import { sameMessage } from "../i18n/i18n.svelte";
+import { msg, sameMessage } from "../i18n/i18n.svelte";
 import type { Workspace } from "../shell/workspace.svelte";
 import type { FixDialog } from "./dialogs";
 import type { DialogRequests, QuickfixRequest } from "../shell/dialogs.svelte";
@@ -168,8 +168,8 @@ export async function switchRuleOff(ws: Workspace, d: Diagnostic): Promise<boole
     if (!session.alive) return true;
     ws.notify({
       kind: "info",
-      text: `Rule ${d.rule} Disabled`,
-      label: "Enable",
+      text: msg("problems-rule-off", { rule: d.rule }),
+      label: msg("button-enable"),
       action: () => {
         if (session.alive) void switchRule(ws, d, true).catch((err) => session.alive && ws.report(err));
       },
@@ -182,19 +182,19 @@ export async function switchRuleOff(ws: Workspace, d: Diagnostic): Promise<boole
 }
 
 /** Why Show Quick Fixes does nothing where no problem is marked. */
-export const NO_PROBLEMS_HERE = "No Problems Here";
+export const NO_PROBLEMS_HERE = msg("problems-none-here");
 
 /** Why Show Quick Fixes does nothing in the Problems tool window without a selected problem. */
-export const NO_PROBLEM_SELECTED = "No Problem Selected";
+export const NO_PROBLEM_SELECTED = msg("problems-none-selected");
 
 /** What a problem without a fix says: in its menu and popup, and when its first fix is asked for. */
-export const NO_QUICK_FIXES = "No Quick Fixes";
+export const NO_QUICK_FIXES = msg("problems-no-fixes");
 
 /** What a problem says that was fixed or went away since it was shown. */
-export const PROBLEM_GONE = "Problem No Longer Exists";
+export const PROBLEM_GONE = msg("problems-gone");
 
 /** What a fix says that the problem no longer offers. */
-export const FIX_GONE = "Quick Fix No Longer Offered";
+export const FIX_GONE = msg("problems-fix-gone");
 
 /** The ids of the problems the marks `marked` carry (`data-problems`), each once, in order. */
 export function problemIds(marked: HTMLElement[]): string[] {

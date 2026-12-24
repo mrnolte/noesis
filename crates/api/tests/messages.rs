@@ -130,17 +130,17 @@ fn made(text: &str) -> Vec<(String, BTreeSet<String>)> {
 
 #[test]
 fn every_message_exists_in_every_language() {
-    for file in ["core.ftl", "ui.ftl"] {
-        let words =
-            |language: &str| resource(&read(&root().join("locales").join(language).join(file)));
+    // The core has only its own words; the windows have both files in one.
+    for files in [&["core.ftl"][..], &["core.ftl", "ui.ftl"]] {
+        let words = |language: &str| {
+            let folder = root().join("locales").join(language);
+            let texts: Vec<String> = files.iter().map(|file| read(&folder.join(file))).collect();
+            resource(&texts.join("\n"))
+        };
         let english = words("en");
         for language in api::Language::ALL {
-            assert_eq!(
-                english,
-                words(language.tag()),
-                "{file} in {}",
-                language.tag()
-            );
+            let tag = language.tag();
+            assert_eq!(english, words(tag), "{files:?} in {tag}");
         }
     }
 }
@@ -221,9 +221,9 @@ const ALLOWED: &[(&str, &str)] = &[
     ("DragOver.title", "the name of a tab"),
     ("ImportInfo.title", "the title in the ontology"),
     ("ImportedFrom.title", "the title in the ontology"),
+    ("OpenDialogWords.title", "words of the window"),
     ("ProblemGroup.title", "a path"),
     ("SkippedEntry.detail", "the words of the system"),
-    ("SplashEvent.step", "said before the settings are read"),
     ("UiError.message", "for the log"),
     ("UiError.source", "for the log"),
     ("ValueCell.type_label", "a language tag or a datatype"),
@@ -283,12 +283,17 @@ fn no_user_text_outside_resources() {
         .iter()
         .flat_map(|(path, text)| {
             let text = text.split("#[cfg(test)]").next().unwrap_or_default();
-            text.match_indices("foreign(")
-                .filter(|(at, call)| {
+            // An internal error may put its words together, but it is no sentence for the user.
+            let foreign = text.match_indices("foreign(").map(|found| (found, true));
+            let internal = text.match_indices("internal(").map(|found| (found, false));
+            foreign
+                .chain(internal)
+                .filter(|((at, call), format)| {
                     let given = text[at + call.len()..].trim_start();
-                    given.starts_with("format!")
+                    (*format && given.starts_with("format!"))
                         || (given.starts_with('"') && !given.starts_with("\"\""))
                 })
+                .map(|(found, _)| found)
                 .map(|(at, _)| format!("{}:{}", path.display(), text[..at].lines().count()))
                 .collect::<Vec<_>>()
         })

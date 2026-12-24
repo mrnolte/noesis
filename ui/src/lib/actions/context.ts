@@ -1,10 +1,12 @@
 // What actions act on. A place gives the context of its scope; an action that several places offer asks only for the
 // part they share, so each place's context is a whole of the parts its actions need.
 
-import type { RecentProject } from "../api/bindings";
+import type { Message, RecentProject } from "../api/bindings";
 import type { Opening } from "../shell/opening.svelte";
 import type { Tab, Workspace } from "../shell/workspace.svelte";
 import type { ToolId, ToolLayout } from "../tools/layout.svelte";
+import type { RowNoun } from "../view/menus";
+import { msg } from "../i18n/i18n.svelte";
 
 /** A window with views and the tab an action acts on: the active one, the clicked one, the one of the focus mode. */
 export interface TabContext {
@@ -16,12 +18,12 @@ export interface TabContext {
 export interface Moving {
   /** How many rows; 0 without a selection or row. */
   count: number;
-  /** What they are, for one and for more: `Axiom`/`Axioms`, `Annotation`/`Annotations`, `GCA`/`GCAs`. */
-  noun: { one: string; many: string };
+  /** What they are. */
+  noun: RowNoun;
   /** Whether the place offers a move at all (a row of an axiom of an editable document does); by default it does. */
   shown?: boolean;
   /** Why the rows cannot move, where they cannot. */
-  blocked?: string;
+  blocked?: Message;
   /** Moves the rows the place has when it runs. */
   run(): void;
 }
@@ -63,11 +65,11 @@ export interface Place {
   find?: () => void;
   /** The problems where the focus is: whether there are any (else why not), showing them with their fixes, applying
    *  the first fix. */
-  quickFixes?: { enabled(): true | string; show(): void; applyFirst(): void };
+  quickFixes?: { enabled(): true | Message; show(): void; applyFirst(): void };
 }
 
 /** Why an action on the item in focus (its quick fixes) does nothing. */
-export const NOTHING_IN_FOCUS = "Nothing in Focus";
+export const NOTHING_IN_FOCUS = msg("why-nothing-in-focus");
 
 /** Whether the project keeps settings (suppressions, rules, its name): a folder does, a single file does not. */
 export function hasProjectSettings(ws: Workspace): boolean {
@@ -75,9 +77,9 @@ export function hasProjectSettings(ws: Workspace): boolean {
 }
 
 /** Why an action that needs a project does nothing. */
-export const NO_PROJECT = "No Project";
+export const NO_PROJECT = msg("why-no-project");
 
 /** `true` with a project, else why not. */
-export function hasProject(c: { ws: Workspace }): true | string {
+export function hasProject(c: { ws: Workspace }): true | Message {
   return c.ws.project !== null ? true : NO_PROJECT;
 }

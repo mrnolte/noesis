@@ -276,9 +276,14 @@ pub fn export_bindings(path: &Path) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// An error of the app itself, not of the core.
+/// An error inside the app, in the words of the system or of the code: nothing a user can act on.
 pub(crate) fn internal(message: String) -> ErrorDto {
-    let message = Box::new(api::foreign(message));
+    refused(api::foreign(message))
+}
+
+/// What the app itself, not the core, tells the user instead of doing it.
+pub(crate) fn refused(message: api::Message) -> ErrorDto {
+    let message = Box::new(message);
     ErrorDto {
         diagnostics: Vec::new(),
         code: ErrorCode::Internal,

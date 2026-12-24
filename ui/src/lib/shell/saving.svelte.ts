@@ -6,6 +6,7 @@ import { call } from "../api/core";
 import { holdPage } from "./modal";
 import type { ProjectSession, SourceInput } from "./session.svelte";
 import type { Workspace } from "./workspace.svelte";
+import { msg } from "../i18n/i18n.svelte";
 
 /** A question or notice about saving; one shows at a time, the rest wait. */
 type SaveDialog =
@@ -236,7 +237,7 @@ export class Saving {
     const files = other.map((e) => this.ws.fileName(e.doc)).join(", ");
     this.ws.notify({
       kind: "warning",
-      text: `Auto-Save Failed: ${files}`,
+      text: msg("save-auto-failed", { why: files }),
       action: () => this.show({ type: "failed", errors: other }),
     });
   }
@@ -404,7 +405,7 @@ export class Saving {
     const untaken = [...new Set(inputs.map((input) => input.doc))];
     if (untaken.length > 0 && this.session.alive) {
       const names = untaken.map((doc) => this.ws.fileName(doc)).join(", ");
-      this.ws.notify({ kind: "warning", text: `Input Not Taken Is Not Saved: ${names}` });
+      this.ws.notify({ kind: "warning", text: msg("save-input-not-saved", { files: names }) });
     }
     return untaken.length > 0;
   }

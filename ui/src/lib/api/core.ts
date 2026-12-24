@@ -8,7 +8,8 @@ export class CoreError extends Error {
   readonly error: ErrorDto;
 
   constructor(error: ErrorDto) {
-    super(worded(error.message));
+    // For the log, which is English; what shows is the message (`messageOf`).
+    super(worded(error.message, "en"));
     this.error = error;
   }
 }

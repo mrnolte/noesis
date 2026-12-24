@@ -4,9 +4,9 @@
 
 import { tick, untrack } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
-import { commands, type AxiomIdDto, type ModelChanged, type ViewRef } from "../api/bindings";
+import { type AxiomIdDto, commands, type Message, type ModelChanged, type ViewRef } from "../api/bindings";
 import type { coreActions } from "./context";
-import { call } from "../api/core";
+import { call, messageOf } from "../api/core";
 import { Requests } from "../async/requests";
 import type VirtualList from "../list/VirtualList.svelte";
 import { openFile } from "../popup/links";
@@ -45,7 +45,7 @@ export class ViewState {
   readonly live = $derived.by(() => this.shown === this.tab().key);
   /** The view of the old target showed long enough: the skeleton shows until the new one is there. */
   overdue = $state(false);
-  error = $state("");
+  error = $state.raw<Message | null>(null);
   list: VirtualList<Item> | undefined = $state();
   /** Bumped when the folding changes; the folding sets themselves are not reactive. */
   foldVersion = $state(0);
@@ -249,7 +249,7 @@ export class ViewState {
           this.list?.scrollTo(0);
         }
       }
-      this.error = "";
+      this.error = null;
       // A change told while this was on its way, which the answer does not have.
       if (next.revision < this.heard && this.chased < this.heard) {
         this.chased = this.heard;
@@ -269,7 +269,7 @@ export class ViewState {
         openFile(this.ws, wanted.file);
         return;
       }
-      this.error = err instanceof Error ? err.message : String(err);
+      this.error = messageOf(err);
     }
   };
 
@@ -281,7 +281,7 @@ export class ViewState {
     this.selection.focus = null;
     this.editing.key = null;
     this.editing.outside = false;
-    this.error = "";
+    this.error = null;
     this.behind = [];
     const key = this.current.key;
     if (this.overdueTimer) clearTimeout(this.overdueTimer);

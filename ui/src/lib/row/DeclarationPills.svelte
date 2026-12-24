@@ -5,7 +5,7 @@
   import { tab } from "../view/context";
   import LockMark from "./LockMark.svelte";
   import { classes, ids } from "../problems/anchors";
-  import { msg } from "../i18n/i18n.svelte";
+  import { msg, t } from "../i18n/i18n.svelte";
 
   let { rows }: { rows: Row[] } = $props();
   const ctx = tab();
@@ -18,7 +18,7 @@
   export function act() {}
 </script>
 
-<div class="decl" role="list" aria-label="Declaring Ontologies">
+<div class="decl" role="list" aria-label={t("declarations-of")}>
   {#each rows as row (row.id.doc + ":" + row.id.key)}
     {@const doc = ctx.ws.documents.get(row.provenance.doc)}
     {@const name = doc?.name ?? "…"}
@@ -27,13 +27,13 @@
       class:cur={row.provenance.doc === ctx.ws.current}
       role="listitem"
       data-doc={row.provenance.doc}
-      title={doc ? `${doc.name}${row.provenance.editable ? "" : " (read-only)"}` : "Ontology"}
+      title={doc ? row.provenance.editable ? doc.name : t("read-only-named", { name: doc.name }) : t("kind-ontology")}
     >
       <span class="od"></span>{#if ctx.subject !== null}{@const mark = ctx.problems.declaration(row.provenance.doc, ctx.subject)}<span class={classes(mark)} data-problems={ids(mark)}>{name}</span>{:else}{name}{/if}
       {#if row.provenance.editable}
-        <button type="button" class="rm" title="Remove Declaration from {name}" aria-label="Remove Declaration from {name}" onclick={() => remove(row, name)}>{@html icons.x}</button>
+        <button type="button" class="rm" title={t("declaration-remove", { file: name })} aria-label={t("declaration-remove", { file: name })} onclick={() => remove(row, name)}>{@html icons.x}</button>
       {:else}
-        <LockMark doc={row.provenance.doc} title="Read-Only ({name})" small />
+        <LockMark doc={row.provenance.doc} title={t("read-only-of", { name })} small />
       {/if}
     </span>
   {/each}

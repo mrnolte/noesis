@@ -4,6 +4,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { onMount } from "svelte";
   import { icons } from "../icons";
+  import { t } from "../i18n/i18n.svelte";
 
   let { maximize = true }: { maximize?: boolean } = $props();
   let maximized = $state(false);
@@ -23,16 +24,16 @@
 
 {#if !mac}
   <div class="wc">
-    <button type="button" aria-label="Minimize" title="Minimize" onclick={() => void win().minimize()}>{@html icons.minus}</button>
+    <button type="button" aria-label={t("window-minimize")} title={t("window-minimize")} onclick={() => void win().minimize()}>{@html icons.minus}</button>
     {#if maximize}
       <button
         type="button"
-        aria-label={maximized ? "Restore" : "Maximize"}
-        title={maximized ? "Restore" : "Maximize"}
+        aria-label={maximized ? t("window-restore") : t("window-maximize")}
+        title={maximized ? t("window-restore") : t("window-maximize")}
         onclick={() => void win().toggleMaximize()}>{@html maximized ? icons.restore : icons.square}</button
       >
     {/if}
-    <button type="button" class="x" aria-label="Close Window" title="Close" onclick={() => void win().close()}>{@html icons.x}</button>
+    <button type="button" class="x" aria-label={t("window-close")} title={t("button-close")} onclick={() => void win().close()}>{@html icons.x}</button>
   </div>
 {/if}
 

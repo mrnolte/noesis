@@ -1,6 +1,6 @@
 import { ChangeSet, EditorSelection, EditorState, Text } from "@codemirror/state";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { InputDto, InputResult } from "../api/bindings";
+import type { InputDto, InputResult, Message } from "../api/bindings";
 import { editsOf, external, InputQueue, NotTaken, smallestChange, typedDrafts, type Kept, type Untaken } from "./input";
 import { textOf } from "../../test/helpers";
 import { foreign, worded } from "../i18n/i18n.svelte";
@@ -110,7 +110,7 @@ describe("source input", () => {
 
   it("input_the_core_cannot_place_takes_the_core_text_and_says_so", async () => {
     const taken: [string, number][] = [];
-    const reset: string[] = [];
+    const reset: Message[] = [];
     const queue = new InputQueue(
       3, 1,
       1,
@@ -121,7 +121,7 @@ describe("source input", () => {
     queue.push(insert(3, 0, "z"), textOf(3));
     await vi.advanceTimersByTimeAsync(150);
     expect(taken).toEqual([["core text", 5]]);
-    expect(reset).toEqual(["changed"]);
+    expect(reset).toEqual([foreign("changed")]);
     expect(queue.base).toBe(5);
     expect(queue.holdsUntaken()).toBe(false);
   });

@@ -95,7 +95,7 @@ test("a_remote_drop_reports_conflicting_text_and_preserves_both_drafts", async (
       return typeof error === "object" && error !== null && "message" in error ? JSON.stringify(error.message) : String(error);
     }
   }, destination, outgoing, saved);
-  expect(error).toContain("Different Unsaved Draft");
+  expect(error).toContain("app-draft-differs");
   expect(await textOf(await editor.getElement())).toContain(" Origin draft.");
   await switchToShowing(b, "editor", ".cm-content");
   expect(await textOf(await b.$(".cm-content").getElement())).toContain(" Destination draft.");

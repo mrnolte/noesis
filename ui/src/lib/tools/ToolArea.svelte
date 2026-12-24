@@ -8,6 +8,7 @@
   import { applyToolDrop, toolTarget, type WorkGeometry } from "./drop";
   import { TOOLS, type Box, type Sizes, type Slot, type ToolId, type ToolLayout } from "./layout.svelte";
   import { badgeLetter } from "../kinds";
+  import { t, worded } from "../i18n/i18n.svelte";
 
   let {
     layout,
@@ -120,8 +121,8 @@
     return {
       width: window.innerWidth,
       height: window.innerHeight,
-      left: rect(work?.querySelector('nav[aria-label="Left Tool Windows"]')),
-      right: rect(work?.querySelector('nav[aria-label="Right Tool Windows"]')),
+      left: rect(work?.querySelector('nav[data-stripe="left"]')),
+      right: rect(work?.querySelector('nav[data-stripe="right"]')),
       center: rect(center),
       buttons: [...(work?.querySelectorAll<HTMLElement>("nav.stripe [data-tool-button]") ?? [])].map((b) => ({
         id: b.dataset.toolButton as ToolId,
@@ -133,7 +134,7 @@
   /** Dragging tool window `id` by its stripe button or its head. */
   function dragTool(event: PointerEvent, id: ToolId) {
     const tool = TOOLS.find((t) => t.id === id);
-    const title = tool?.title ?? id;
+    const title = tool ? worded(tool.title) : id;
     startDrag(
       event,
       tool?.kind ? { title, icon: badgeLetter(tool.kind), badge: `kb-${tool.kind}` } : { title, icon: ICONS[id] },
@@ -193,7 +194,7 @@
 </script>
 
 {#snippet stripe(side: "left" | "right")}
-  <nav class="stripe" aria-label={side === "left" ? "Left Tool Windows" : "Right Tool Windows"}>
+  <nav class="stripe" data-stripe={side} aria-label={side === "left" ? t("tools-left") : t("tools-right")}>
     {#each layout.stripe(side) as entry, i (i)}
       {#if entry.kind === "separator"}
         <span class="ssep"></span>
@@ -234,7 +235,7 @@
           {#if lt && lb}
             {@render divider(
               "row",
-              "Drag to Resize",
+              t("drag-to-resize"),
               (e) => size("leftSplit", e, "y", 1, span(e.currentTarget, "y")),
               () => layout.resetSize("leftSplit"),
             )}
@@ -243,7 +244,7 @@
         </div>
         {@render divider(
           "col",
-          "Drag to Resize",
+          t("drag-to-resize"),
           (e) => size("left", e, "x", 1),
           () => layout.resetSize("left"),
         )}
@@ -252,7 +253,7 @@
       {#if rt || rb}
         {@render divider(
           "col",
-          "Drag to Resize",
+          t("drag-to-resize"),
           (e) => size("right", e, "x", -1),
           () => layout.resetSize("right"),
         )}
@@ -261,7 +262,7 @@
           {#if rt && rb}
             {@render divider(
               "row",
-              "Drag to Resize",
+              t("drag-to-resize"),
               (e) => size("rightSplit", e, "y", 1, span(e.currentTarget, "y")),
               () => layout.resetSize("rightSplit"),
             )}
@@ -273,7 +274,7 @@
     {#if bl || br}
       {@render divider(
         "row",
-        "Drag to Resize",
+        t("drag-to-resize"),
         (e) => size("bottom", e, "y", -1),
         () => layout.resetSize("bottom"),
       )}
@@ -282,7 +283,7 @@
         {#if bl && br}
           {@render divider(
             "col",
-            "Drag to Resize",
+            t("drag-to-resize"),
             (e) => size("bottomSplit", e, "x", 1, span(e.currentTarget, "x")),
             () => layout.resetSize("bottomSplit"),
           )}

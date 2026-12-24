@@ -10,7 +10,7 @@ import { clearAnswers } from "../popup/answers";
 import { Workspace } from "../shell/workspace.svelte";
 import ViewTab from "./ViewTab.svelte";
 import { cleanUp, mountTest, stubClipboard, until } from "../../test/helpers";
-import { foreign, worded } from "../i18n/i18n.svelte";
+import { foreign, msg, worded } from "../i18n/i18n.svelte";
 
 let ws: Workspace | null = null;
 
@@ -199,8 +199,8 @@ describe("keys of the rows", () => {
     if (!other) throw new Error("no item other than rows");
     other.focus();
     flushSync();
-    expect(quickFixes.enabled?.(null)).toBe("No Problems Here");
-    expect(applyFirstFix.enabled?.(null)).toBe("No Problems Here");
+    expect(quickFixes.enabled?.(null)).toEqual(msg("problems-none-here"));
+    expect(applyFirstFix.enabled?.(null)).toEqual(msg("problems-none-here"));
     // A mark of a problem in it, as the view draws one (the mocked core reports no problems).
     const mark = document.createElement("span");
     mark.dataset.problems = "d1";

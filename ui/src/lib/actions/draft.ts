@@ -5,6 +5,7 @@ import type { Workspace } from "../shell/workspace.svelte";
 import { type Draft, draftApplicable, draftIn, draftRange, removeDraft } from "../source/drafts";
 import { defineAction } from "./action";
 import type { MenuLayout } from "./menus";
+import { msg } from "../i18n/i18n.svelte";
 
 /** The draft `id`, the editor that shows it and its window. */
 export interface DraftContext {
@@ -14,19 +15,19 @@ export interface DraftContext {
 }
 
 const draftNow = (c: DraftContext): Draft | null => draftIn(c.view.state, c.id);
-const GONE = "The Draft Is Gone";
+const GONE = msg("why-draft-gone");
 
 export const applyDraftAgain = defineAction<DraftContext>({
   id: "draft.applyAgain",
-  name: "Apply Again",
-  group: "Source",
+  name: msg("action-apply-again"),
+  group: msg("menu-source"),
   scope: "app",
-  tip: "Types the draft into the text as it is now, in place of what it deleted where that is still there",
+  tip: msg("tip-apply-again"),
   enabled: (c) => {
-    if (c.view.state.readOnly) return "The Text Is Read-Only";
+    if (c.view.state.readOnly) return msg("why-text-read-only");
     const draft = draftNow(c);
     if (draft === null) return GONE;
-    return draftApplicable(draft, c.view.state) || "The Deleted Text Is No Longer There";
+    return draftApplicable(draft, c.view.state) || msg("why-deleted-text-gone");
   },
   run: (c) => {
     const draft = draftNow(c);
@@ -40,8 +41,8 @@ export const applyDraftAgain = defineAction<DraftContext>({
 
 export const copyDraft = defineAction<DraftContext>({
   id: "draft.copy",
-  name: "Copy",
-  group: "Source",
+  name: msg("action-copy"),
+  group: msg("menu-source"),
   scope: "app",
   run: (c) => {
     const draft = draftNow(c);
@@ -51,8 +52,8 @@ export const copyDraft = defineAction<DraftContext>({
 
 export const discardDraft = defineAction<DraftContext>({
   id: "draft.discard",
-  name: "Discard",
-  group: "Source",
+  name: msg("action-discard"),
+  group: msg("menu-source"),
   scope: "app",
   run: (c) => {
     if (draftNow(c) === null) return;

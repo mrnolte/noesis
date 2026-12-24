@@ -4,6 +4,7 @@
 import { EditorState, StateEffect, StateField, type Extension, type Text } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import type { MenuEntry } from "../shell/menu";
+import { t } from "../i18n/i18n.svelte";
 
 /** A draft: where it would go in the editor's text, what was typed, and what it deleted. */
 export interface Draft {
@@ -68,10 +69,10 @@ export function draftIn(state: EditorState, id: number): Draft | null {
 export function draftLabel(draft: Draft): string {
   const short = (text: string) => {
     const chars = Array.from(text.replace(/\s+/g, " ").trim());
-    if (chars.length === 0) return "Whitespace";
+    if (chars.length === 0) return t("source-whitespace");
     return chars.length > 40 ? `${chars.slice(0, 40).join("")}…` : chars.join("");
   };
-  return draft.text !== "" ? `Your Input: ${short(draft.text)}` : `Deleted: ${short(draft.deleted)}`;
+  return draft.text !== "" ? t("source-your-input", { text: short(draft.text) }) : `Deleted: ${short(draft.deleted)}`;
 }
 
 /** The buttons of the draft `id` in `view`. They stay while the draft moves, so they name it by its id alone. */

@@ -197,6 +197,7 @@ impl Arg {
 
 /// Makes a [`Message`]: its id, then its arguments as `name = kind(value)` with the kinds of [`Arg`]. Every id and its
 /// arguments stand literally in the code, so that a test can compare them with the words.
+#[macro_export]
 macro_rules! msg {
     ($id:literal $(, $name:ident = $kind:ident($value:expr))* $(,)?) => {
         $crate::message::Message::new($id, [$((stringify!($name), $crate::message::Arg::$kind($value))),*])
@@ -315,7 +316,7 @@ impl Digits {
 
 impl Message {
     /// The message `id` with `args`; made with [`msg!`].
-    pub(crate) fn new<const N: usize>(
+    pub fn new<const N: usize>(
         id: impl Into<SharedStr>,
         args: [(&'static str, Arg); N],
     ) -> Message {

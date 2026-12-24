@@ -3,6 +3,7 @@
   import { icons } from "../icons";
   import type { MenuEntry } from "./menu";
   import Popup from "./Popup.svelte";
+  import { t } from "../i18n/i18n.svelte";
 
   let {
     label,
@@ -13,13 +14,13 @@
   }: { label: string; detail?: string; title: string; entries: MenuEntry[]; onclear?: (() => void) | null } = $props();
 </script>
 
-<Popup {entries} label="Filter Options" width={300}>
+<Popup {entries} label={t("filter-options")} width={300}>
   {#snippet button({ open, toggle })}
     <span class="pill fchip" class:on={open} role="status">
-      <button type="button" class="fmain" {title} aria-label="Filter: {label}. Change" aria-haspopup="menu" aria-expanded={open} onclick={toggle}>
+      <button type="button" class="fmain" {title} aria-label={t("filter-change", { what: label })} aria-haspopup="menu" aria-expanded={open} onclick={toggle}>
         <span class="fi" aria-hidden="true">{@html icons.funnel}</span><span class="fl">{label}</span>{#if detail}<span class="fd">{detail}</span>{/if}
       </button>
-      {#if onclear}<button type="button" class="fx" aria-label="Show Everything" title="Show Everything" onclick={onclear}>{@html icons.x}</button>{/if}
+      {#if onclear}<button type="button" class="fx" aria-label={t("show-everything")} title={t("show-everything")} onclick={onclear}>{@html icons.x}</button>{/if}
     </span>
   {/snippet}
 </Popup>

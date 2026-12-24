@@ -10,9 +10,9 @@ import { ToolLayout } from "../tools/layout.svelte";
 import Balloons from "./Balloons.svelte";
 import { Notifications } from "./notifications.svelte";
 import { Workspace } from "./workspace.svelte";
-import { cleanUp, mountTest, uiSettingsOf, unmountTest } from "../../test/helpers";
+import { cleanUp, mountTest, noticeText, uiSettingsOf, unmountTest } from "../../test/helpers";
 import { uiSettings } from "../settings.svelte";
-import { foreign } from "../i18n/i18n.svelte";
+import { foreign, worded } from "../i18n/i18n.svelte";
 
 /** The user's settings of these tests, with times of their own. */
 const INFO_SHOWS_MS = 7000;
@@ -38,13 +38,13 @@ describe("notifications", () => {
   it("an_info_closes_after_the_time_of_the_settings_and_stays_without_them", () => {
     vi.useFakeTimers();
     const n = new Notifications();
-    const timed = n.add("info", "Timed");
+    const timed = n.add("info", foreign("Timed"));
     vi.advanceTimersByTime(INFO_SHOWS_MS - 1);
     expect(n.list.find((x) => x.id === timed.id)?.shown).toBe(true);
     vi.advanceTimersByTime(1);
     expect(n.list.find((x) => x.id === timed.id)?.shown).toBe(false);
     uiSettings.current = null;
-    const kept = n.add("info", "Kept");
+    const kept = n.add("info", foreign("Kept"));
     vi.advanceTimersByTime(INFO_SHOWS_MS * 10);
     expect(n.list.find((x) => x.id === kept.id)?.shown).toBe(true);
   });
@@ -52,12 +52,12 @@ describe("notifications", () => {
   it("a_held_popup_pushed_out_by_newer_ones_is_held_no_longer", async () => {
     vi.useFakeTimers();
     const n = new Notifications();
-    const old = n.add("info", "Old");
+    const old = n.add("info", foreign("Old"));
     component = mountTest(Balloons, { target: document.body, props: { notifications: n } });
     flushSync();
     document.querySelector(".balloon")!.dispatchEvent(new MouseEvent("mouseenter"));
     // Three newer ones take its place without the pointer leaving it.
-    for (let i = 0; i < 3; i++) n.add("warning", `W${i}`);
+    for (let i = 0; i < 3; i++) n.add("warning", foreign(`W${i}`));
     flushSync();
     expect(texts(".balloon .text")).not.toContain("Old");
     vi.advanceTimersByTime(INFO_SHOWS_MS);
@@ -67,8 +67,8 @@ describe("notifications", () => {
   it("an_unmounted_held_popup_is_held_no_longer_and_one_never_held_keeps_its_time", async () => {
     vi.useFakeTimers();
     const n = new Notifications();
-    const other = n.add("info", "Other");
-    const held = n.add("info", "Held");
+    const other = n.add("info", foreign("Other"));
+    const held = n.add("info", foreign("Held"));
     component = mountTest(Balloons, { target: document.body, props: { notifications: n } });
     flushSync();
     document.querySelectorAll(".balloon")[1].dispatchEvent(new MouseEvent("mouseenter"));
@@ -85,13 +85,13 @@ describe("notifications", () => {
 
   it("same_message_counts_up", () => {
     const n = new Notifications();
-    n.add("warning", "Auto-Save Failed: a.ttl");
-    n.add("warning", "Auto-Save Failed: a.ttl");
+    n.add("warning", foreign("Auto-Save Failed: a.ttl"));
+    n.add("warning", foreign("Auto-Save Failed: a.ttl"));
     expect(n.list).toHaveLength(1);
     expect(n.list[0].count).toBe(2);
-    n.add("warning", "Other");
-    n.add("warning", "Auto-Save Failed: a.ttl");
-    expect(n.list.map((x) => x.text)).toEqual(["Auto-Save Failed: a.ttl", "Other", "Auto-Save Failed: a.ttl"]);
+    n.add("warning", foreign("Other"));
+    n.add("warning", foreign("Auto-Save Failed: a.ttl"));
+    expect(n.list.map((x) => worded(x.text))).toEqual(["Auto-Save Failed: a.ttl", "Other", "Auto-Save Failed: a.ttl"]);
     expect(n.unread).toBe(3);
     n.markRead();
     expect(n.unread).toBe(0);
@@ -100,9 +100,9 @@ describe("notifications", () => {
   it("info_goes_errors_stay", () => {
     vi.useFakeTimers();
     const n = new Notifications();
-    const info = n.add("info", "External Changes Applied");
-    const held = n.add("info", "Held");
-    const error = n.add("error", "Refused");
+    const info = n.add("info", foreign("External Changes Applied"));
+    const held = n.add("info", foreign("Held"));
+    const error = n.add("error", foreign("Refused"));
     n.hold(held.id, true);
     vi.advanceTimersByTime(INFO_SHOWS_MS + 10);
     expect(n.balloons.map((x) => x.id)).toEqual([error.id, held.id]);
@@ -122,12 +122,12 @@ describe("notifications", () => {
     const n = new Notifications();
     let more = 0;
     let fixed = 0;
-    n.add("warning", "First");
-    n.add("info", "Second");
-    n.add("error", "Third");
-    n.add("warning", "Fourth", [
-      { label: "Show Details", run: () => fixed++ },
-      { label: "Copy", run: () => {} },
+    n.add("warning", foreign("First"));
+    n.add("info", foreign("Second"));
+    n.add("error", foreign("Third"));
+    n.add("warning", foreign("Fourth"), [
+      { label: foreign("Show Details"), run: () => fixed++ },
+      { label: foreign("Copy"), run: () => {} },
     ]);
     component = mountTest(Balloons, { target: document.body, props: { notifications: n, onmore: () => more++ } });
     flushSync();
@@ -178,7 +178,7 @@ describe("notifications", () => {
     const error = ws.notifications.balloons[0];
     expect(error.kind).toBe("error");
     expect(ws.error).toBe("/p/mfg.ttl has a syntax error in line 3; fix it first");
-    await vi.waitFor(() => expect(error.actions.map((a) => a.label)).toEqual(["Open", "Show in Project", "Copy"]));
+    await vi.waitFor(() => expect(error.actions.map((a) => worded(a.label))).toEqual(["Open", "Show in Project", "Copy"]));
     ws.notifications.run(error.id, error.actions[0]);
     expect(ws.tab(ws.active)?.target).toEqual({ type: "ontology", doc: 3 });
     expect(ws.error).toBe("");
@@ -186,11 +186,11 @@ describe("notifications", () => {
     expect(shown).toEqual(["/p/mfg.ttl"]);
     // Without a path: only the message to copy.
     ws.report(new Error("Something"));
-    expect(ws.notifications.balloons[0].actions.map((a) => a.label)).toEqual(["Copy"]);
+    expect(ws.notifications.balloons[0].actions.map((a) => worded(a.label))).toEqual(["Copy"]);
     // A notice with an action keeps it as its quick fix.
     let details = 0;
-    ws.notify({ kind: "warning", text: "Auto-Save Failed: a.ttl", action: () => details++ });
-    expect(ws.notice?.text).toBe("Auto-Save Failed: a.ttl");
+    ws.notify({ kind: "warning", text: foreign("Auto-Save Failed: a.ttl"), action: () => details++ });
+    expect(noticeText(ws)).toBe("Auto-Save Failed: a.ttl");
     ws.notice?.action?.();
     expect(details).toBe(1);
   });
@@ -198,7 +198,7 @@ describe("notifications", () => {
   it("notifications_tool_lists_and_clears", () => {
     mockWindows("main");
     const ws = new Workspace();
-    ws.notify({ kind: "info", text: "External Changes Applied: o.ttl" });
+    ws.notify({ kind: "info", text: foreign("External Changes Applied: o.ttl") });
     ws.report(new Error("Refused"));
     expect(ws.notifications.unread).toBe(2);
     component = mountTest(NotificationsTool, { target: document.body, props: { ws, layout: new ToolLayout() } });

@@ -12,7 +12,7 @@
   import { mounted } from "./mounted";
   import type { Workspace } from "./workspace.svelte";
   import { fileName } from "../paths";
-  import { worded } from "../i18n/i18n.svelte";
+  import { t, worded } from "../i18n/i18n.svelte";
 
   let { ws, paths, onclose }: { ws: Workspace; paths: string[]; onclose: () => void } = $props();
 
@@ -38,7 +38,7 @@
   const blocked = $derived(preview === null || preview.checks.some((c) => c.blocker));
   /** Neither undo nor the trash brings them back. */
   const forGood = $derived(preview !== null && !preview.undoable && !preview.trash);
-  const title = $derived(paths.length === 1 ? `Delete ${fileName(paths[0])}` : `Delete ${paths.length} Files`);
+  const title = $derived(paths.length === 1 ? t("dialog-delete-named", { name: fileName(paths[0]) }) : t("dialog-delete-files", { count: paths.length }));
 
   async function run() {
     if (blocked || preview === null) return;
@@ -84,24 +84,22 @@
           </ul>
         </div>
       {/each}
-      {#if renewed}<div class="chk">Changed since the preview; this is what deleting means now.</div>{/if}
+      {#if renewed}<div class="chk">{t("dialog-delete-changed")}</div>{/if}
       {#each preview.checks as check, i (i)}<div class="chk" class:block={check.blocker}>{worded(check.message)}</div>{/each}
-      {@const them = paths.length === 1 ? "it" : "them"}
       {#if !preview.undoable}
         <div class="muted">
-          Undo is turned off: Edit ▸ Undo cannot bring {them} back.{#if forGood} {paths.length === 1 ? "It is" : "They are"}
-            deleted for good.{:else} {paths.length === 1 ? "It goes" : "They go"} to the trash.{/if}
+          {forGood ? t("dialog-undo-off-gone", { count: paths.length }) : t("dialog-undo-off-trash", { count: paths.length })}
         </div>
       {:else if preview.trash}
-        <div class="muted">Moves {them} to the trash; Edit ▸ Undo brings {them} back.</div>
+        <div class="muted">{t("dialog-to-trash", { count: paths.length })}</div>
       {:else}
-        <div class="muted">Kept in memory until Noesis closes; Edit ▸ Undo brings {them} back.</div>
+        <div class="muted">{t("dialog-kept", { count: paths.length })}</div>
       {/if}
     {/if}
   </div>
   {#snippet footer()}
-    <button type="button" class="btn" onclick={onclose}>Cancel</button>
-    <button type="button" class="btn pri" disabled={blocked || action.busy} onclick={() => void run()}>{forGood ? "Delete for Good" : "Delete"}</button>
+    <button type="button" class="btn" onclick={onclose}>{t("button-cancel")}</button>
+    <button type="button" class="btn pri" disabled={blocked || action.busy} onclick={() => void run()}>{forGood ? t("dialog-delete-for-good") : t("action-delete")}</button>
   {/snippet}
 </Dialog>
 

@@ -20,7 +20,7 @@
   import LanguageFigures from "./LanguageFigures.svelte";
   import TableRow from "./TableRow.svelte";
   import { classes, ids, marksForRow } from "../problems/anchors";
-  import { msg, worded } from "../i18n/i18n.svelte";
+  import { language, msg, t, worded } from "../i18n/i18n.svelte";
 
   let { entry, adding = false }: { entry: Entry | null; adding?: boolean } = $props();
   const ctx = tab();
@@ -55,12 +55,12 @@
   /** Where the pill of „Source“ leads: the catalog that resolved the import or holds a wrong
    *  entry for it, the address in the browser; `null` for none. */
   function sourceLink(src: ImportSource, iri: string): { title: string; open: () => void } | null {
-    if (src.type === "Catalog") return { title: `Open ${src.catalog.path}`, open: () => openFile(ctx.ws, src.catalog.path) };
+    if (src.type === "Catalog") return { title: t("open-something", { name: src.catalog.path }), open: () => openFile(ctx.ws, src.catalog.path) };
     if (src.type === "Unresolved" && src.catalog !== null) {
       const catalog = src.catalog.path;
-      return { title: `Open ${catalog}: Its Entry for the IRI Points to a Missing File`, open: () => openFile(ctx.ws, catalog) };
+      return { title: t("import-open-missing", { file: catalog }), open: () => openFile(ctx.ws, catalog) };
     }
-    if (src.type === "Web") return { title: `Open ${iri} in the Browser`, open: () => void call(commands.openLink(iri)).catch((err) => ctx.ws.report(err)) };
+    if (src.type === "Web") return { title: t("import-open-named", { name: iri }), open: () => void call(commands.openLink(iri)).catch((err) => ctx.ws.report(err)) };
     return null;
   }
 
@@ -85,8 +85,7 @@
     if (info.reason !== null) return worded(info.reason);
     const file = "file" in src ? src.file.path : info.path;
     if (file === null) return "";
-    return info.cached_ms !== null ? `${file}
-Cached ${ago(info.cached_ms)}` : file;
+    return info.cached_ms !== null ? t("import-iri-cached", { iri: file, when: ago(info.cached_ms) }) : file;
   }
 
   /** The import IRI's last segment, as „Imported Via“ names the imports on the way. */
@@ -121,7 +120,7 @@ Cached ${ago(info.cached_ms)}` : file;
     }
   }
 
-  const count = (n: number | null) => (n === null ? "—" : n.toLocaleString("en-US"));
+  const count = (n: number | null) => (n === null ? "—" : n.toLocaleString(language()));
 </script>
 
 {#snippet source(src: ImportSource, iri: string)}
@@ -143,7 +142,7 @@ Cached ${ago(info.cached_ms)}` : file;
     {#if info.reason !== null}
       <span class="why">{worded(info.reason)}</span>
     {:else if info.cached_ms !== null}
-      <span class="cached">Cached {ago(info.cached_ms)}</span>
+      <span class="cached">{t("import-cached", { when: ago(info.cached_ms) })}</span>
       {#if src.type === "Web"}
         {@const address = src.address}
         <button
@@ -152,8 +151,8 @@ Cached ${ago(info.cached_ms)}` : file;
           class:turning={refreshing.includes(address)}
           class:still={motion() === 0}
           disabled={refreshing.includes(address)}
-          title="Refresh: Fetch Again from the Web"
-          aria-label="Refresh {iri}"
+          title={t("refresh-web")}
+          aria-label={t("refresh-something", { name: iri })}
           onclick={() => void refresh(address)}>{@html icons.refresh}</button
         >
       {/if}
@@ -166,17 +165,17 @@ Cached ${ago(info.cached_ms)}` : file;
 {#snippet status(loaded: boolean, src: ImportSource)}
   <span class="mk">
     {#if loaded}
-      <span class="ok" role="img" aria-label="Loaded" title="Loaded">{@html icons.check}</span>
+      <span class="ok" role="img" aria-label={t("import-loaded")} title={t("import-loaded")}>{@html icons.check}</span>
     {:else if src.type === "Unresolved"}
-      <span class="bad" role="img" aria-label="Unresolved" title="Unresolved"><Warning /></span>
+      <span class="bad" role="img" aria-label={t("import-unresolved")} title={t("import-unresolved")}><Warning /></span>
     {:else}
-      <span class="off" role="img" aria-label="Not Loaded" title="Not Loaded"></span>
+      <span class="off" role="img" aria-label={t("why-not-loaded")} title={t("why-not-loaded")}></span>
     {/if}
   </span>
 {/snippet}
 
 {#if adding}
-  <TableRow table="prefixes" cls="add" label="New Prefix">
+  <TableRow table="prefixes" cls="add" label={t("prefix-new")}>
     <span class="mk"></span>
     <span class="cellf">
       <FieldBox
@@ -184,8 +183,8 @@ Cached ${ago(info.cached_ms)}` : file;
         editable
         mono
         fresh
-        label="Prefix Name"
-        placeholder="name"
+        label={t("prefix-name")}
+        placeholder={t("prefix-name-hint")}
         problem={nameProblem}
         bind:editing={nameEdit.get, nameEdit.set}
         oncommit={async (text) => {
@@ -205,8 +204,8 @@ Cached ${ago(info.cached_ms)}` : file;
         fresh={newNamespace !== ""}
         editable
         mono
-        label="Prefix Namespace"
-        placeholder="Namespace IRI"
+        label={t("prefix-namespace")}
+        placeholder={t("namespace-iri")}
         bind:editing={valueEdit.get, valueEdit.set}
         oncommit={async (text, moved) => {
           const error = await ctx.edit({ type: "Prefix", doc, name: null }, { type: "Prefix", name: newName, namespace: text });
@@ -235,7 +234,7 @@ Cached ${ago(info.cached_ms)}` : file;
     <div class="idg">
     <div class="iris">
       <IriLine
-        label="Ontology IRI"
+        label={t("ontology-iri")}
         value={entry.ontologyIri}
         mark={ctx.problems.header(doc, "OntologyIri")}
         {editable}
@@ -245,7 +244,7 @@ Cached ${ago(info.cached_ms)}` : file;
         oncommit={(text) => ctx.edit({ type: "Header", doc, field: "OntologyIri" }, { type: "Text", text })}
       />
       <IriLine
-        label="Version IRI"
+        label={t("version-iri")}
         value={entry.versionIri}
         mark={ctx.problems.header(doc, "VersionIri")}
         {editable}
@@ -255,11 +254,11 @@ Cached ${ago(info.cached_ms)}` : file;
     </div>
     <!-- Where the ontology comes from, apart from what Noesis derives: beside
          the IRIs if there is room, else beneath them. The file is this tab's own: no Ctrl+click. -->
-    <div class="obox" role="group" aria-label="Source"><OriginLine origin={entry.origin} fileLink={false} />
+    <div class="obox" role="group" aria-label={t("column-source")}><OriginLine origin={entry.origin} fileLink={false} />
       {#if entry.refreshAddress}
         {@const address = entry.refreshAddress}
         <button type="button" class="ib sm refresh" class:turning={refreshing.includes(address)} class:still={motion() === 0}
-          disabled={refreshing.includes(address)} title="Refresh: Fetch Again from the Web" aria-label="Refresh {address}"
+          disabled={refreshing.includes(address)} title={t("refresh-web")} aria-label={t("refresh-something", { name: address })}
           onclick={() => void refresh(address)}>{@html icons.refresh}</button>
       {/if}
     </div>
@@ -267,7 +266,7 @@ Cached ${ago(info.cached_ms)}` : file;
   </div>
 {:else if entry?.type === "metrics"}
   <div class="mets">
-    <div class="kv" role="table" aria-label="Metrics">
+    <div class="kv" role="table" aria-label={t("section-metrics")}>
       {#each entry.metrics as metric (metric.name.id)}
         <span class="k">{worded(metric.name)}</span><span class="v">{metric.value}</span>
       {/each}
@@ -277,14 +276,14 @@ Cached ${ago(info.cached_ms)}` : file;
 {:else if entry?.type === "import"}
   {@const imp = entry.imp}
   {@const imark = marksForRow(imp.row, ctx.problems.ofAxiom(imp.row.id)).whole}
-  <TableRow table="imports.direct" cls={editable ? "" : "ro"} label="Import {imp.iri}">
+  <TableRow table="imports.direct" cls={editable ? "" : "ro"} label={t("import-named", { name: imp.iri })}>
     {@render status(imp.resolved !== null, imp.source)}
     <span class="cellf">
       <FieldBox
         text={imp.row.fields[0]?.text ?? imp.iri}
         editable={imp.row.fields.length > 0}
         mono
-        label="Import"
+        label={t("section-import")}
         bind:editing={valueEdit.get, valueEdit.set}
         oncommit={(text) => ctx.edit({ type: "Row", id: imp.row.id, path: [], subject: null }, { type: "Text", text })}
       >
@@ -300,17 +299,17 @@ Cached ${ago(info.cached_ms)}` : file;
     </span>
     <span class="td">{@render source(imp.source, imp.iri)}</span>
     {@render resolved(imp.info, imp.source, imp.iri)}
-    <span class="td num" title="Entities the Imported Ontology Declares That This One Uses">{count(imp.info.referenced)}</span>
+    <span class="td num" title={t("import-references")}>{count(imp.info.referenced)}</span>
     <span class="end">
-      {#if imp.resolved !== null && imp.resolved === ctx.doc}<span class="stl" title="The ontology imports itself; the import has no effect"
-          >Itself</span
+      {#if imp.resolved !== null && imp.resolved === ctx.doc}<span class="stl" title={t("import-itself-tip")}
+          >{t("import-itself")}</span
         >{/if}
       {#if editable}
         <button
           type="button"
           class="ib sm acts"
-          title="Delete (Del)"
-          aria-label="Delete Import"
+          title={t("action-delete-key")}
+          aria-label={t("action-delete-import")}
           onclick={() => removeImport(imp)}>{@html icons.trash}</button
         >
       {:else}
@@ -320,7 +319,7 @@ Cached ${ago(info.cached_ms)}` : file;
   </TableRow>
 {:else if entry?.type === "indirect"}
   {@const imp = entry.imp}
-  <TableRow table="imports.indirect" cls={imp.cycle ? "ro cycle" : "ro"} label="Indirect Import {imp.iri}">
+  <TableRow table="imports.indirect" cls={imp.cycle ? "ro cycle" : "ro"} label={t("import-indirect-named", { name: imp.iri })}>
     {@render status(imp.resolved !== null, imp.source)}
     <span class="td"
       ><span class="ref k-Iri mono" data-href={imp.iri} data-doc={imp.resolved ?? undefined}>{imp.iri}</span
@@ -328,8 +327,8 @@ Cached ${ago(info.cached_ms)}` : file;
     >
     <!-- The imports on the way are references to them; „+n“ shows every import path. -->
     <span class="td via">
-      {#if imp.cycle}<span class="stl">Cycle</span>{/if}
-      via {#each imp.via.slice(0, -1) as step, j (j)}{#if j > 0}{" › "}{/if}<span class="ref" data-href={step}>{short(step)}</span
+      {#if imp.cycle}<span class="stl">{t("import-cycle")}</span>{/if}
+      {t("import-via")} {#each imp.via.slice(0, -1) as step, j (j)}{#if j > 0}{" › "}{/if}<span class="ref" data-href={step}>{short(step)}</span
         >{/each}{#if imp.paths.length > 1}<span class="more ref" data-import={imp.iri} data-import-doc={doc}>+{imp.paths.length - 1}</span>{/if}
     </span>
     {@render resolved(imp.info, imp.source, imp.iri)}
@@ -340,14 +339,14 @@ Cached ${ago(info.cached_ms)}` : file;
   {@const prefix = entry.prefix}
   {@const can = editable && !prefix.built_in}
   {@const pmark = ctx.problems.prefix(doc, prefix.name)}
-  <TableRow table="prefixes" cls={can ? "" : "ro"} label="Prefix {prefix.name}:">
+  <TableRow table="prefixes" cls={can ? "" : "ro"} label={t("prefix-named", { name: prefix.name })}>
     <span class="mk"></span>
     <span class="cellf">
       <FieldBox
         text={prefix.name === "" ? ":" : `${prefix.name}:`}
         editable={can}
         mono
-        label="Prefix Name"
+        label={t("prefix-name")}
         bind:editing={nameEdit.get, nameEdit.set}
         oncommit={(text) =>
           ctx.edit({ type: "Prefix", doc, name: prefix.name }, { type: "Prefix", name: text.replace(/:$/, ""), namespace: prefix.namespace })}
@@ -360,7 +359,7 @@ Cached ${ago(info.cached_ms)}` : file;
         text={prefix.namespace}
         editable={can}
         mono
-        label="Prefix Namespace"
+        label={t("prefix-namespace")}
         bind:editing={valueEdit.get, valueEdit.set}
         oncommit={(text) => ctx.edit({ type: "Prefix", doc, name: prefix.name }, { type: "Prefix", name: prefix.name, namespace: text })}
       >
@@ -369,18 +368,18 @@ Cached ${ago(info.cached_ms)}` : file;
           >{/snippet}
       </FieldBox>
     </span>
-    <span class="td num" title="Different IRIs of This Ontology in the Namespace">{count(prefix.usages)}</span>
+    <span class="td num" title={t("prefix-references")}>{count(prefix.usages)}</span>
     <span class="end">
       {#if can}
         <button
           type="button"
           class="ib sm acts"
-          title="Delete (Del)"
-          aria-label="Delete Prefix"
+          title={t("action-delete-key")}
+          aria-label={t("action-delete-prefix")}
           onclick={() => deletePrefix(prefix.name)}>{@html icons.trash}</button
         >
       {:else}
-        <span class="lock" title={prefix.built_in ? "Built-In: Predefined by the Format" : "Read-Only"} aria-label="Read-Only"
+        <span class="lock" title={prefix.built_in ? t("why-built-in") : t("read-only")} aria-label={t("read-only")}
           ><Lock /></span
         >
       {/if}

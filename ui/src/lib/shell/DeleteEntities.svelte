@@ -10,7 +10,7 @@
   import Dialog from "./Dialog.svelte";
   import { mounted } from "./mounted";
   import type { Workspace } from "./workspace.svelte";
-  import { worded } from "../i18n/i18n.svelte";
+  import { t, worded } from "../i18n/i18n.svelte";
 
   let { ws, iris, names, onclose }: { ws: Workspace; iris: string[]; names: string[]; onclose: () => void } = $props();
 
@@ -38,8 +38,7 @@
   onMount(load);
 
   const blocked = $derived(preview === null || preview.checks.some((c) => c.blocker));
-  const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
-  const title = $derived(iris.length === 1 ? `Delete ${names[0] ?? "Entity"}` : `Delete ${iris.length} Entities`);
+  const title = $derived(iris.length === 1 ? t("dialog-delete-named", { name: names[0] ?? iris[0] }) : t("dialog-delete-entities", { count: iris.length }));
 
   async function run() {
     if (blocked) return;
@@ -67,26 +66,26 @@
 <Dialog onsubmit={run} busy={action.busy} submitReady={!blocked} {title} {onclose}>
   <div class="del">
     {#if iris.length > 1}
-      <div class="names">{names.slice(0, 8).join(", ")}{names.length > 8 ? ` and ${names.length - 8} more` : ""}</div>
+      <div class="names">{names.length > 8 ? t("dialog-names-more", { names: names.slice(0, 8).join(", "), count: names.length - 8 }) : names.join(", ")}</div>
     {/if}
     {#if preview === null}
       <div class="muted">…</div>
     {:else}
       {#if preview.removed.length > 0}
-        <div>{n(preview.removed.length, "Axiom", "Axioms")} with {iris.length === 1 ? "it" : "them"} will be removed:</div>
+        <div>{t("dialog-delete-axioms", { count: preview.removed.length, entities: iris.length })}</div>
         <ul class="docs">
           {#each preview.per_document as [doc, name, count] (doc)}
-            <li><span class="od {ws.tagClass(doc)}"></span><span class="ont strong">{name}</span><span class="muted">{n(count, "Axiom", "Axioms")}</span></li>
+            <li><span class="od {ws.tagClass(doc)}"></span><span class="ont strong">{name}</span><span class="muted">{t("axioms-count", { count })}</span></li>
           {/each}
         </ul>
       {/if}
-      {#if renewed}<div class="chk">Changed since the preview; this is what deleting means now.</div>{/if}
+      {#if renewed}<div class="chk">{t("dialog-delete-changed")}</div>{/if}
       {#each preview.checks as check, i (i)}<div class="chk" class:block={check.blocker}>{worded(check.message)}</div>{/each}
     {/if}
   </div>
   {#snippet footer()}
-    <button type="button" class="btn" onclick={onclose}>Cancel</button>
-    <button type="button" class="btn pri" bind:this={ok} disabled={blocked || action.busy} onclick={() => void run()}>Delete</button>
+    <button type="button" class="btn" onclick={onclose}>{t("button-cancel")}</button>
+    <button type="button" class="btn pri" bind:this={ok} disabled={blocked || action.busy} onclick={() => void run()}>{t("action-delete")}</button>
   {/snippet}
 </Dialog>
 

@@ -8,7 +8,7 @@ import { problemMenu } from "../actions/problem";
 import { applyFirstFixAt, FIX_GONE, switchRuleOff, problemIds, runFix, showFixesAt } from "./quickfix";
 import { ProjectSession } from "../shell/session.svelte";
 import ViewHost from "../shell/ViewHost.svelte";
-import { cleanUp, mountTest, until } from "../../test/helpers";
+import { cleanUp, mountTest, noticeText, until } from "../../test/helpers";
 
 let ws: Workspace | null = null;
 
@@ -258,7 +258,7 @@ describe("quick fixes", () => {
     });
     const done = await runFix(ws!, diagnostic({ title: title("Remove Import"), kind: { type: "Change", components: 1 } }), 0);
     expect(done).toBe(false);
-    expect(ws!.notice?.text).toBe(FIX_GONE);
+    expect(ws!.notice?.text).toEqual(FIX_GONE);
     expect(calls).not.toContain("apply_quick_fix");
   });
 
@@ -377,13 +377,13 @@ describe("quick fixes at marks", () => {
   it("apply_first_without_a_fix_says_so", async () => {
     setup((cmd) => (cmd === "diagnostics_by_id" ? [withoutFix("d1")] : undefined));
     await applyFirstFixAt(ws!, [mark("d1")]);
-    expect(ws!.notice?.text).toBe("No Quick Fixes");
+    expect(noticeText(ws)).toBe("No Quick Fixes");
   });
 
   it("apply_first_on_problems_that_are_gone_says_so", async () => {
     setup((cmd) => (cmd === "diagnostics_by_id" ? [] : undefined));
     await applyFirstFixAt(ws!, [mark("d1")]);
-    expect(ws!.notice?.text).toBe("Problem No Longer Exists");
+    expect(noticeText(ws)).toBe("Problem No Longer Exists");
   });
 
   it("a_failing_lookup_is_reported", async () => {

@@ -11,6 +11,7 @@
   import FramedTab from "./FramedTab.svelte";
   import type { Tab } from "./workspace.svelte";
   import { isAbsolute, parentOf } from "../paths";
+  import { t } from "../i18n/i18n.svelte";
 
   let {
     tab,
@@ -34,6 +35,11 @@
   } = $props();
 
   const file = $derived(tab.target.type === "file" ? tab.target.path : null);
+  const tip = $derived.by(() => {
+    const name = tab.target.type === "entity" ? tab.target.iri : (file ?? tab.title);
+    const known = tab.gone ? t("tab-gone", { name }) : name;
+    return tab.preview ? t("tab-preview", { name: known }) : known;
+  });
   /** The folder of a file outside the project (an absolute path). */
   const outside = $derived(file !== null && isAbsolute(file) ? parentOf(file) : null);
 </script>
@@ -45,7 +51,7 @@
     role="tab"
     aria-selected={active}
     tabindex={active ? 0 : -1}
-    title={`${tab.preview ? "Preview: " : ""}${tab.target.type === "entity" ? tab.target.iri : (file ?? tab.title)}${tab.gone ? " (Deleted on Disk)" : ""}`}
+    title={tip}
     onclick={onactivate}
   >
     {#if file !== null}
@@ -55,16 +61,16 @@
     {/if}
     <span class="tl" class:mono={tab.kind !== "Ontology"} class:gone={tab.gone}>{tab.title}</span>
     {#if outside !== null}<span class="tpath">{outside}</span>{/if}
-    {#if tab.readOnly}<span class="lk" title="Read-Only" aria-label="Read-Only">{@html icons.lock}</span>{/if}
+    {#if tab.readOnly}<span class="lk" title={t("read-only")} aria-label={t("read-only")}>{@html icons.lock}</span>{/if}
     {#if tab.dirty}
-      {@const unsaved = tab.gone ? "Deleted on Disk, Not Saved" : "Unsaved Changes"}
+      {@const unsaved = tab.gone ? t("tab-deleted") : t("tab-unsaved")}
       <span class="dirty" title={unsaved} aria-label={unsaved}></span>
     {/if}
   </button>
   {#if pinned}
-    <button type="button" class="tx tx-pin" tabindex="-1" title="Unpin Tab" aria-label="Unpin {tab.title}" onclick={onunpin}>{@html icons.pin}</button>
+    <button type="button" class="tx tx-pin" tabindex="-1" title={t("action-unpin-tab")} aria-label={t("tab-unpin", { title: tab.title })} onclick={onunpin}>{@html icons.pin}</button>
   {:else}
-    <button type="button" class="tx tx-x" tabindex="-1" title={actionTip(closeTab)} aria-label="Close {tab.title}" onclick={onclose}>{@html icons.x}</button>
+    <button type="button" class="tx tx-x" tabindex="-1" title={actionTip(closeTab)} aria-label={t("tab-close", { title: tab.title })} onclick={onclose}>{@html icons.x}</button>
   {/if}
 </FramedTab>
 

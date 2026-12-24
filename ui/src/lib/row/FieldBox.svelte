@@ -5,7 +5,7 @@
   import type { FieldError } from "../api/bindings";
   import { Requests, type Ticket } from "../async/requests";
   import { icons } from "../icons";
-  import { worded } from "../i18n/i18n.svelte";
+  import { t, worded } from "../i18n/i18n.svelte";
 
   let {
     editing = $bindable(false),
@@ -256,10 +256,10 @@
 <span class="fbw" class:block={multiline || markdown || wide} style:--tools="{toolsWidth}px">
   {#if editing}
     {#if markdown}
-      <span class="ovl mdbar" role="toolbar" aria-label="Formatting">
-        <button type="button" class="ib sm" title="Bold" aria-label="Bold" onmousedown={(e) => e.preventDefault()} onclick={() => wrap("**")}>{@html icons.textBold}</button>
-        <button type="button" class="ib sm" title="Italic" aria-label="Italic" onmousedown={(e) => e.preventDefault()} onclick={() => wrap("*")}>{@html icons.textItalic}</button>
-        <button type="button" class="ib sm" title="Code" aria-label="Code" onmousedown={(e) => e.preventDefault()} onclick={() => wrap("`")}>{@html icons.code}</button>
+      <span class="ovl mdbar" role="toolbar" aria-label={t("field-formatting")}>
+        <button type="button" class="ib sm" title={t("field-bold")} aria-label={t("field-bold")} onmousedown={(e) => e.preventDefault()} onclick={() => wrap("**")}>{@html icons.textBold}</button>
+        <button type="button" class="ib sm" title={t("field-italic")} aria-label={t("field-italic")} onmousedown={(e) => e.preventDefault()} onclick={() => wrap("*")}>{@html icons.textItalic}</button>
+        <button type="button" class="ib sm" title={t("field-code")} aria-label={t("field-code")} onmousedown={(e) => e.preventDefault()} onclick={() => wrap("`")}>{@html icons.code}</button>
         <span class="mdl">Markdown</span>
       </span>
     {/if}
@@ -286,11 +286,11 @@
       {#if error}
         {worded(error.message)}
       {:else if outside}
-        Changed on Disk · Esc Takes the File
+        {t("field-changed-disk")}
       {:else if changedElsewhere}
-        Changed elsewhere · Enter Keeps Yours · Esc Takes the New Value
+        {t("field-changed")}
       {:else}
-        Enter Apply · Esc Cancel{markdown || multiline ? " · Shift+Enter New Line" : ""}
+        {markdown || multiline ? t("field-hint-lines") : t("field-hint")}
       {/if}
     </span>
   {:else}
@@ -301,7 +301,7 @@
       class:empty={text === "" && placeholder !== ""}
       onclick={begin}
       role={editable ? "button" : undefined}
-      aria-label={editable ? `Edit ${label}` : undefined}
+      aria-label={editable ? t("field-edit", { what: label }) : undefined}
       >{#if display}{@render display()}{:else if text === ""}{placeholder}{:else}{text}{/if}</span
     >
   {/if}

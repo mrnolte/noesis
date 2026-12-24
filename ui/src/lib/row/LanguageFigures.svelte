@@ -1,9 +1,9 @@
 <!-- Ontology and closure figures retain the previous value while the core computes. LanguageChanged requests fresh figures; names and profiles open explanations, target pills open TargetPopup. -->
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import type { LanguageDto, LanguageFigures, TargetDto } from "../api/bindings";
+  import type { LanguageDto, LanguageFigures, Message, TargetDto } from "../api/bindings";
   import { commands } from "../api/bindings";
-  import { call } from "../api/core";
+  import { call, messageOf } from "../api/core";
   import { Requests } from "../async/requests";
   import { tab } from "../view/context";
   import { motion } from "../shell/tabbar";
@@ -12,6 +12,7 @@
   import TagPill from "./TagPill.svelte";
   import TargetPopup from "./TargetPopup.svelte";
   import { PROFILE_TITLES, targetsText, writeTargets } from "./targets";
+  import { msg, oneOf, t, worded } from "../i18n/i18n.svelte";
 
   const ctx = tab();
   const doc = $derived(ctx.doc);
@@ -56,9 +57,9 @@
     targets: TargetDto[];
   };
   const columns = $derived<Column[]>([
-    { label: "Ontology", side: "Ontology", figures: language?.document ?? null, incomplete: false, targets: language?.document_targets ?? [] },
+    { label: t("kind-ontology"), side: "Ontology", figures: language?.document ?? null, incomplete: false, targets: language?.document_targets ?? [] },
     {
-      label: "Imports Closure",
+      label: t("language-closure"),
       side: "Closure",
       figures: language?.closure ?? null,
       incomplete: language?.incomplete ?? false,
@@ -69,7 +70,7 @@
   /** The document and side whose target popup is open, with the pill it hangs on; it ends with its document. */
   let editing = $state.raw<{ doc: number; side: Column["side"]; anchor: HTMLElement } | null>(null);
   const edited = $derived(editing !== null && language !== null && editing.doc === doc ? editing : null);
-  let refused = $state<string | null>(null);
+  let refused = $state.raw<Message | null>(null);
 
   function explain(side: "Ontology" | "Closure", focus: string | null) {
     if (doc !== null) ctx.ws.explainLanguage(doc, side, focus);
@@ -82,7 +83,7 @@
       void load();
       return found;
     } catch (err) {
-      refused = err instanceof Error ? err.message : String(err);
+      refused = messageOf(err);
       return null;
     }
   }
@@ -98,13 +99,13 @@
   }
 </script>
 
-<div class="lang" role="table" aria-label="Expressivity and OWL 2 Profiles" class:pending={language?.pending}>
+<div class="lang" role="table" aria-label={t("language-figures")} class:pending={language?.pending}>
   <span role="columnheader"></span>
   {#each columns as column (column.label)}
     <span class="h" role="columnheader">{column.label}</span>
   {/each}
 
-  <span class="k" role="rowheader">DL Expressivity</span>
+  <span class="k" role="rowheader">{t("language-dl")}</span>
   {#each columns as column (column.label)}
     <span class="v" role="cell">
       {#if column.figures}
@@ -113,71 +114,71 @@
           type="button"
           class="lk dl"
           class:exceeded={nameExceeded(column)}
-          title="Description Logic: {plain} — Explain in Language Window"
+          title={t("language-dl-tip", { name: plain })}
           aria-label={plain}
           oncopy={(e) => copyPlain(e, plain)}
           onclick={() => explain(column.side, null)}><DlName name={plain} /></button
         >
         {#if column.incomplete}
-          <span class="bad" role="img" aria-label="Incomplete" title="Imports Unresolved: The Closure Is Incomplete"><Warning /></span>
+          <span class="bad" role="img" aria-label={t("language-incomplete")} title={t("language-incomplete-tip")}><Warning /></span>
         {/if}
       {:else}
-        <span class="bone" class:still={motion() === 0} aria-busy="true" aria-label="Computing"></span>
+        <span class="bone" class:still={motion() === 0} aria-busy="true" aria-label={t("computing")}></span>
       {/if}
     </span>
   {/each}
 
-  <span class="k" role="rowheader">OWL 2 Profiles</span>
+  <span class="k" role="rowheader">{t("language-profiles")}</span>
   {#each columns as column (column.label)}
     <span class="v" role="cell">
       {#if column.figures}
         {#each column.figures.profiles as profile (profile)}
-          <button type="button" class="lk chip" title="{PROFILE_TITLES[profile]} Met — Explain in Language Window" onclick={() => explain(column.side, profile)}
+          <button type="button" class="lk chip" title={t("language-met-tip", { name: PROFILE_TITLES[profile] })} onclick={() => explain(column.side, profile)}
             >{profile}</button
           >
         {:else}
           <button
             type="button"
             class="lk none"
-            title="Not in OWL 2 DL, Nor in Any of Its Profiles — Explain in Language Window"
-            onclick={() => explain(column.side, "DL")}>None</button
+            title={t("language-none-tip")}
+            onclick={() => explain(column.side, "DL")}>{t("none")}</button
           >
         {/each}
       {:else}
-        <span class="bone" class:still={motion() === 0} aria-busy="true" aria-label="Computing"></span>
+        <span class="bone" class:still={motion() === 0} aria-busy="true" aria-label={t("computing")}></span>
       {/if}
     </span>
   {/each}
 
-  <span class="k" role="rowheader">Targets</span>
+  <span class="k" role="rowheader">{t("language-targets")}</span>
   {#each columns as column (column.label)}
     {@const beyond = exceeded(column)}
     {@const text = targetsText(column.targets)}
     <span class="v" role="cell">
       {#if beyond.length > 0}
-        <span class="bad" role="img" aria-label="Beyond {beyond.join(', ')}" title="Beyond {beyond.join(', ')}: See the Warnings in the Problems Window"
+        <span class="bad" role="img" aria-label={t("language-beyond", { name: beyond.join(', ') })} title={t("language-beyond-tip", { name: beyond.join(', ') })}
           ><Warning /></span
         >
       {/if}
       <TagPill
-        text={text ?? "none"}
+        text={text ?? t("language-targets-none")}
         none={text === null}
         open={edited?.side === column.side}
-        title="Profiles and a Description Logic Name the {column.label} Should Stay Within — Click to Change"
-        label="Targets of the {column.label}: {text ?? 'None'}"
+        title={t("language-targets-tip", { side: oneOf(column.side) })}
+        label={t("language-targets-are", { side: oneOf(column.side), targets: text ?? msg("none") })}
         onclick={(e) => {
           if (doc !== null && language !== null) editing = { doc, side: column.side, anchor: e.currentTarget as HTMLElement };
         }}
       />
     </span>
   {/each}
-  {#if refused}<span class="refused" role="alert">{refused}</span>{/if}
+  {#if refused}<span class="refused" role="alert">{worded(refused)}</span>{/if}
 </div>
 {#if edited}
   {@const of = edited}
   {@const column = columns.find((c) => c.side === of.side) ?? columns[0]}
   <TargetPopup
-    heading="Targets of the {column.label}"
+    heading={t("language-targets-of", { side: oneOf(column.side) })}
     current={column.targets.map((t) => t.text)}
     anchor={of.anchor}
     onapply={(targets, expected) => setTargets(of.doc, of.side, targets, expected)}

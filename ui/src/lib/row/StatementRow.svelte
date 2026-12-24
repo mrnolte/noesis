@@ -1,11 +1,12 @@
 <!-- Axioms, annotations and add rows share field editing. Core fields determine editability; provenance determines lock, tag and outside/stale styling. -->
 <script lang="ts">
+  import { kindLabel } from "../kinds";
   import { onDestroy } from "svelte";
   import { Requests } from "../async/requests";
   import { focusedElement } from "../focus.svelte";
   import LockMark from "./LockMark.svelte";
   import Warning from "./icons/Warning.svelte";
-  import type { AnnotationCell, FieldError, FieldKind, FieldValueDto, NestedAnnotation, Row, ValueTypeDto } from "../api/bindings";
+  import type { AnnotationCell, FieldError, FieldKind, FieldValueDto, Message, NestedAnnotation, Row, ValueTypeDto } from "../api/bindings";
   import { icons } from "../icons";
   import type { RowInfo } from "../view/menus";
   import type { VGroup } from "../view/model";
@@ -16,7 +17,7 @@
   import Tokens from "./Tokens.svelte";
   import { classes, ids, marksForRow } from "../problems/anchors";
   import ValueTypeTag from "./ValueTypeTag.svelte";
-  import { msg, worded } from "../i18n/i18n.svelte";
+  import { msg, t, worded } from "../i18n/i18n.svelte";
 
   type Props =
     | { mode: "row"; row: Row; group: VGroup; depth?: number; annotation?: undefined; path?: undefined }
@@ -101,6 +102,13 @@
       group: group.id === "imports.direct" ? ("Imports" as const) : group.id === "gca" ? ("GeneralClassAxioms" as const) : ("Annotations" as const),
     };
   }
+
+  /** The ontology of the row with what its pill says of it. */
+  const pillName = $derived.by((): string | Message => {
+    if (!doc) return msg("kind-ontology");
+    const named: string | Message = doc.editable ? doc.name : msg("read-only-named", { name: doc.name });
+    return row?.provenance.outside ? msg("row-outside", { name: named }) : named;
+  });
 
   function annotationValue(part: { property?: string; value?: string; type?: ValueTypeDto }): FieldValueDto {
     return {
@@ -236,7 +244,7 @@
   onpointerenter={() => (pointer = true)}
   onpointerleave={() => (pointer = false)}
   bind:this={element}
-  aria-label={cell ? `${cell.property.text} ${cell.value.text}` : row ? row.tokens.map((t) => t.text).join("") : "New"}
+  aria-label={cell ? `${cell.property.text} ${cell.value.text}` : row ? row.tokens.map((t) => t.text).join("") : t("row-new")}
 >
   <div class="rb d{Math.min(depth, 3)} {classes(marks?.whole)}" data-problems={ids(marks?.whole)}>
     {#if cell || addKind === "Annotation"}
@@ -246,8 +254,8 @@
             text={cell?.property.text ?? newProperty}
             editable={valueEditable}
             mono
-            label="Annotation Property"
-            placeholder="Property"
+            label={kindLabel("AnnotationProperty")}
+            placeholder={t("row-property")}
             fresh={cell === null}
             outside={ctx.editing.outside}
             bind:editing={() => editingKey("property"), (on) => setEditing("property", on)}
@@ -261,7 +269,7 @@
               {:else if newProperty !== ""}
                 <span class="k-AnnotationProperty">{newProperty}</span>
               {:else}
-                <span class="faint">Property</span>
+                <span class="faint">{t("row-property")}</span>
               {/if}
             {/snippet}
           </FieldBox>
@@ -275,7 +283,7 @@
               : shownType.type === "Language"
                 ? `@${shownType.tag}`
                 : shownType.type === "Iri"
-                  ? "IRI"
+                  ? t("iri")
                   : shownType.type === "Datatype"
                     ? (shownType.iri.split(/[#/]/).pop() ?? "")
                     : ""}
@@ -292,8 +300,8 @@
               mono={cell?.value.value_type.type === "Iri"}
               {markdown}
               multiline={!markdown}
-              label="Annotation Value"
-              placeholder="Value"
+              label={t("row-annotation-value")}
+              placeholder={t("row-value")}
               bind:this={valueBox}
               fresh={cell === null || pending !== null}
               outside={ctx.editing.outside}
@@ -324,8 +332,8 @@
           text={field?.text ?? (row ? row.tokens.map((t) => t.text).join("") : "")}
           editable={valueEditable}
           mono
-          label={props.mode === "add" ? `New ${worded(props.group.title)}` : "Expression"}
-          placeholder={addKind === "Iri" ? "Ontology IRI" : "Manchester Expression"}
+          label={props.mode === "add" ? t("row-new-of", { title: props.group.title }) : t("row-expression")}
+          placeholder={addKind === "Iri" ? t("ontology-iri") : t("row-manchester")}
           outside={ctx.editing.outside}
           bind:editing={() => editingKey("value"), (on) => setEditing("value", on)}
           oncommit={commitValue}
@@ -343,16 +351,16 @@
   </div>
   <span class="rm">
     {#if row?.stale}
-      <span class="stl" title="Source Text Has an Error in Line {row.stale.line}; the Editor Shows the Last Valid Version"
-        ><Warning />Error in Line {row.stale.line}</span
+      <span class="stl" title={t("row-source-error", { line: row.stale.line })}
+        ><Warning />{t("row-error-line", { line: row.stale.line })}</span
       >
     {/if}
     {#if annotations.length > 0}
       <button
         type="button"
         class="kids"
-        title="Show Annotations"
-        aria-label="{annotations.length} Annotations"
+        title={t("row-show-annotations")}
+        aria-label={t("annotations-count", { count: annotations.length })}
         aria-expanded={ctx.folding.expanded.has(key)}
         onclick={() => ctx.toggle(key)}>{annotations.length}</button
       >
@@ -360,18 +368,18 @@
     <span class="acts" style:width="{actionsWidth}px">
       {#if actions}
         {#if canAnnotate}
-          <button type="button" class="ib sm" title="Add Annotation" aria-label="Add Annotation" onclick={() => ctx.addNested(key, true)}>{@html icons.chatText}</button>
+          <button type="button" class="ib sm" title={t("action-add-annotation")} aria-label={t("action-add-annotation")} onclick={() => ctx.addNested(key, true)}>{@html icons.chatText}</button>
         {/if}
         {#if canCopy}
-          <button type="button" class="ib sm" title="Copy to Current Ontology" aria-label="Copy to Current Ontology" onclick={() => row && ctx.copy(row)}>{@html icons.copy}</button>
+          <button type="button" class="ib sm" title={t("action-copy-to-current")} aria-label={t("action-copy-to-current")} onclick={() => row && ctx.copy(row)}>{@html icons.copy}</button>
         {/if}
         {#if canDelete}
-          <button type="button" class="ib sm" title="Delete (Del)" aria-label="Delete" onclick={remove}>{@html icons.trash}</button>
+          <button type="button" class="ib sm" title={t("action-delete-key")} aria-label={t("action-delete")} onclick={remove}>{@html icons.trash}</button>
         {/if}
       {/if}
     </span>
     {#if row && !editable}
-      <LockMark doc={row?.provenance.doc ?? 0} title="Read-Only ({doc?.name ?? 'Imported'})" />
+      <LockMark doc={row?.provenance.doc ?? 0} title={t("read-only-of", { name: doc?.name ?? msg("row-imported") })} />
     {/if}
     {#if row && props.mode === "row" && !ownDoc && editable}
       <!-- An editable row moves by its pill. -->
@@ -380,7 +388,7 @@
         class="ont {ctx.ws.tagClass(row.provenance.doc)}"
         class:cur={current}
         data-doc={row.provenance.doc}
-        title={doc ? `${doc.name}${row.provenance.outside ? " (Outside the Import Closure of the Current Ontology)" : ""} · Click to Move to Another Ontology` : "Ontology"}
+        title={doc ? t("row-pill-tip", { name: pillName }) : t("kind-ontology")}
         aria-haspopup="menu"
         onclick={(e) => {
           e.stopPropagation();
@@ -392,7 +400,7 @@
         class="ont {ctx.ws.tagClass(row.provenance.doc)}"
         class:cur={current}
         data-doc={row.provenance.doc}
-        title={doc ? `${doc.name}${doc.editable ? "" : " (read-only)"}${row.provenance.outside ? " (Outside the Import Closure of the Current Ontology)" : ""}` : "Ontology"}
+        title={typeof pillName === "string" ? pillName : worded(pillName)}
         ><span class="od"></span>{doc?.name ?? "…"}</span
       >
     {/if}

@@ -19,6 +19,7 @@
   import { holdFocus } from "./focus";
   import type { TreeModel, TreeRow } from "./tree.svelte";
   import { treeKey } from "./treekeys";
+  import { t } from "../i18n/i18n.svelte";
 
   let {
     model,
@@ -195,8 +196,8 @@
       >
         {#if row.node === null && row.failed}
           <!-- The page of this row could not load; trying again keeps the row until it does. -->
-          <span class="fail">Could Not Load</span>
-          <button type="button" class="retry" tabindex="-1" onclick={() => void model.retry(row).catch(() => {})}>Retry</button>
+          <span class="fail">{t("tree-could-not-load")}</span>
+          <button type="button" class="retry" tabindex="-1" onclick={() => void model.retry(row).catch(() => {})}>{t("button-retry")}</button>
         {:else if row.node === null}
           <span class="skel bone" class:still aria-hidden="true"></span>
         {:else}
@@ -205,8 +206,8 @@
               type="button"
               class="tchev"
               tabindex="-1"
-              aria-label={row.open ? "Collapse" : "Expand"}
-              title={row.open ? "Collapse" : "Expand"}
+              aria-label={row.open ? t("action-collapse") : t("action-expand")}
+              title={row.open ? t("action-collapse") : t("action-expand")}
               onclick={() => void model.toggle(row)}><span class="car" class:rot={row.open}>{@html icons.caretRight}</span></button
             >
           {:else}

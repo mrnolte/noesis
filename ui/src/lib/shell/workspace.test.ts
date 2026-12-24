@@ -5,8 +5,8 @@ import { tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ModelChanged, ProjectInfo, StreamState, TaskStatusDto, UndoStateDto } from "../api/bindings";
 import { uniqueNames, Workspace } from "./workspace.svelte";
-import { emitCore, until } from "../../test/helpers";
-import { foreign, msg } from "../i18n/i18n.svelte";
+import { emitCore, noticeText, until } from "../../test/helpers";
+import { foreign, msg, worded } from "../i18n/i18n.svelte";
 
 let ws: Workspace | null = null;
 
@@ -349,8 +349,8 @@ describe("workspace", () => {
     await emit("core-event", { seq: 3, event: { type: "EntriesFollowed", payload: moved } });
     await until(() => ws?.resyncs === 1);
     await emit("core-event", { seq: 3, event: { type: "EntriesFollowed", payload: moved } });
-    const offered = ws.notifications.list.filter((n) => n.text.startsWith("Settings Follow Moved"));
-    expect(offered.map((n) => [n.text, n.count])).toEqual([["Settings Follow Moved File: b.ttl → c.ttl", 1]]);
+    const offered = ws.notifications.list.filter((n) => worded(n.text).startsWith("Settings Follow Moved"));
+    expect(offered.map((n) => [worded(n.text), n.count])).toEqual([["Settings Follow Moved File: b.ttl → c.ttl", 1]]);
     offered[0]?.actions[0]?.run();
     await until(() => undone.length === 1);
     expect(undone).toEqual([{ token: 8 }]);
@@ -470,7 +470,7 @@ describe("workspace", () => {
     const w = ws;
     await until(() => w.notice !== null);
     expect(w.notice?.kind).toBe("info");
-    expect(w.notice?.text).toBe("External Changes Applied: o0.ttl");
+    expect(noticeText(w)).toBe("External Changes Applied: o0.ttl");
     w.dismissNotice();
     expect(w.notice).toBeNull();
   });
@@ -491,7 +491,7 @@ describe("workspace", () => {
     await emitCore("ModelChanged", externalChange(7, { changed_docs: [6], documents_added: [6] }));
     const w = ws;
     await until(() => w.notice !== null);
-    expect(w.notice?.text).toBe("External Changes Applied: o6.ttl");
+    expect(noticeText(w)).toBe("External Changes Applied: o6.ttl");
   });
 
   it("a_change_of_the_rights_alone_is_no_external_change_of_the_file", async () => {
@@ -517,7 +517,7 @@ describe("workspace", () => {
     now.documents[0].path = shownAt("/a/renamed.ttl");
     await emitCore("ModelChanged", externalChange(8, { documents_moved: [0] }));
     await until(() => w.notice !== null);
-    expect(w.notifications.list.map((n) => n.text)).toEqual(["External Changes Applied: renamed.ttl"]);
+    expect(w.notifications.list.map((n) => worded(n.text))).toEqual(["External Changes Applied: renamed.ttl"]);
   });
 
   it("cleared_undo_history_is_noted_in_the_status_bar", async () => {
@@ -528,7 +528,7 @@ describe("workspace", () => {
     await emitCore("ModelChanged", externalChange(7, { changed_docs: [0], undo_forgotten: [0] }));
     const w = ws;
     await until(() => w.notice !== null);
-    expect(w.notice?.text).toBe("External Changes Applied: o0.ttl; Undo History Cleared");
+    expect(noticeText(w)).toBe("External Changes Applied: o0.ttl; Undo History Cleared");
   });
 
   it("a_changed_undo_depth_shows_in_the_undo_menu", async () => {

@@ -10,7 +10,7 @@ use specta::Type;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_specta::Event;
 
-use crate::bridge::{answer_until, focus, internal};
+use crate::bridge::{answer_until, focus, internal, refused};
 use crate::profile::WindowSize;
 use crate::tools::{ScreenPoint, ToolTarget};
 use crate::windows::Windows;
@@ -137,10 +137,10 @@ pub async fn open_editor_window(
     let closing = app.state::<crate::close::Closing>();
     let _moving = closing
         .detaching(window.label())
-        .ok_or_else(|| internal("The Window Is Closing or Moving a Tab".to_owned()))?;
+        .ok_or_else(|| refused(api::msg!("app-window-closing")))?;
     let owner = windows.owner(window.label());
     if tabs.is_empty() {
-        return Err(internal("No Tabs to Move".to_owned()));
+        return Err(refused(api::msg!("app-no-tabs")));
     }
     let drafts: Vec<_> = tabs.iter().filter_map(draft_path).collect();
     let docs: Vec<_> = tabs.iter().filter_map(shown_doc).collect();
@@ -148,7 +148,7 @@ pub async fn open_editor_window(
     let result = async {
         let (pending, reply) = windows
             .begin_tab_drop(window.label(), &label, drafts, docs)
-            .ok_or_else(|| internal("The Destination Window Is Unavailable".to_owned()))?;
+            .ok_or_else(|| refused(api::msg!("app-no-destination")))?;
         let editor = build(&app, &owner, &label, None, at)?;
         wait_for_drop(&pending, reply).await?;
         editor.show().map_err(|err| internal(err.to_string()))?;
@@ -342,7 +342,7 @@ pub async fn drop_tab(
     let draft = draft_path(&tab);
     let (pending, reply) = windows
         .begin_tab_drop(window.label(), &label, draft, shown_doc(&tab))
-        .ok_or_else(|| internal("The Destination Window Is Unavailable".to_owned()))?;
+        .ok_or_else(|| refused(api::msg!("app-no-destination")))?;
     TabDropEvent {
         id: pending.id,
         tab,
@@ -361,12 +361,8 @@ async fn wait_for_drop(
 ) -> Result<(), ErrorDto> {
     match answer_until(pending.expires, reply).await? {
         Some(TabDropAnswer::Accepted) => Ok(()),
-        Some(TabDropAnswer::ConflictingText) => Err(internal(
-            "The Destination Window Has a Different Unsaved Draft of This File".to_owned(),
-        )),
-        Some(TabDropAnswer::Unavailable) | None => Err(internal(
-            "The Destination Window Did Not Accept the Tab".to_owned(),
-        )),
+        Some(TabDropAnswer::ConflictingText) => Err(refused(api::msg!("app-draft-differs"))),
+        Some(TabDropAnswer::Unavailable) | None => Err(refused(api::msg!("app-tab-not-taken"))),
     }
 }
 

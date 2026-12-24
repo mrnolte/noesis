@@ -5,13 +5,13 @@
 -->
 <script lang="ts">
   import { onDestroy, onMount, untrack } from "svelte";
-  import { commands, type LanguageDetails, type LanguageFilter, type LanguageGroup, type LanguageGroupKey, type LanguageItem, type TargetSide, type ViewRef } from "../api/bindings";
-  import { call } from "../api/core";
+  import { commands, type LanguageDetails, type LanguageFilter, type LanguageGroup, type LanguageGroupKey, type LanguageItem, type TargetSide, type ViewRef, type Message as MessageText } from "../api/bindings";
+  import { call, messageOf } from "../api/core";
   import { KeyedRequests, Requests } from "../async/requests";
   import { icons } from "../icons";
   import VirtualList from "../list/VirtualList.svelte";
   import type { MenuEntry } from "../shell/menu";
-  import { searchOf, worded } from "../i18n/i18n.svelte";
+  import { msg, oneOf, searchOf, t, worded } from "../i18n/i18n.svelte";
   import Message from "../problems/Message.svelte";
   import { openLocation } from "../problems/navigate";
   import TagPill from "../row/TagPill.svelte";
@@ -42,7 +42,7 @@
     | { type: "pending"; key: string; group: LanguageGroup; index: number };
 
   let details = $state.raw<LanguageDetails | null>(null);
-  let failed = $state<string | null>(null);
+  let failed = $state.raw<MessageText | null>(null);
   /** The pages loaded, by group and page number, with the question and the revision they answer, and the place of each
    *  item (`placesOf`). A page of another question is no answer to this one and does not show; one of an older revision
    *  shows until the new one comes. */
@@ -156,7 +156,7 @@
         queueMicrotask(() => list?.scrollToIndex(rows.findIndex((r) => r.key === selected)));
       }
     } catch (err) {
-      if (ticket.current) failed = err instanceof Error ? err.message : String(err);
+      if (ticket.current) failed = messageOf(err);
     } finally {
       answered();
     }
@@ -292,7 +292,7 @@
       if (items === null || question !== asked) return null;
       const at = placesOf(items).indexOf(row.place);
       if (at >= 0) return items[at];
-      ws.notify({ kind: "info", text: "Item No Longer Exists" });
+      ws.notify({ kind: "info", text: msg("language-item-gone") });
     } catch (err) {
       ws.report(err);
     }
@@ -360,27 +360,27 @@
       void load();
       return found;
     } catch (err) {
-      failed = err instanceof Error ? err.message : String(err);
+      failed = messageOf(err);
       return null;
     }
   }
 
   const scopeEntries = $derived(
     scopeMenu(
-      "Count Axioms of",
+      t("language-count-of"),
       setting,
       (next) => ws.setToolScope("language", next),
-      () => ws.chooseOntologies("Count Axioms of", () => ws.treeScope("language"), (next) => ws.setToolScope("language", next)),
+      () => ws.chooseOntologies(t("language-count-of"), () => ws.treeScope("language"), (next) => ws.setToolScope("language", next)),
       ws.infos().length === 0,
     ),
   );
   /** The ontologies to show, and following the foreground tab. */
   const ontologyEntries = $derived<MenuEntry[]>([
-    { kind: "heading", label: "Show the Language of" },
+    { kind: "heading", label: t("language-show-of") },
     {
       kind: "item",
-      label: "The Ontology of the Foreground Tab",
-      title: "The ontology of the tab in the foreground, else the current ontology",
+      label: t("language-foreground"),
+      title: t("language-foreground-choice-tip"),
       checked: ws.languageUi.doc === null ? "●" : "",
       run: () => (ws.languageUi = { ...ws.languageUi, doc: null }),
     },
@@ -399,7 +399,6 @@
   const all = $derived((profileGroup ? [profileGroup] : (details?.groups ?? []).filter((g) => g.key.type === "Construct")).reduce((n, g) => n + g.total, 0));
   const narrowed = $derived(details?.filtered === true);
   const targetText = $derived(targetsText(details?.targets ?? []));
-  const sideTitle = $derived(side === "Ontology" ? "Ontology" : "Imports Closure");
 
   /** The list, which takes the focus of the window. */
   let listRoot: HTMLElement | undefined = $state();
@@ -407,12 +406,12 @@
 
 <ToolWindow
   id="language"
-  title="Language"
+  title={t("language-window")}
   {layout}
   menuTop={scopeEntries}
   filterable
   focus={() => listRoot}
-  found={search === "" || !details ? "" : `${counted} Found`}
+  found={search === "" || !details ? "" : t("language-found", { count: counted })}
   onfilter={(text) => {
     if (searchTimer !== null) clearTimeout(searchTimer);
     searchTimer = setTimeout(() => (search = text.trim()), text === "" ? 0 : 150);
@@ -421,43 +420,43 @@
   {#snippet bar()}
     {#if doc !== null}
       <!-- svelte-ignore a11y_interactive_supports_focus -->
-      <div class="strip" role="tablist" aria-label="Language of {name}" onkeydown={tabKey}>
-        {#each tabs as t (t.id)}
-          {@const on = t.id === shownTab}
+      <div class="strip" role="tablist" aria-label={t("language-of", { name })} onkeydown={tabKey}>
+        {#each tabs as entry (entry.id)}
+          {@const on = entry.id === shownTab}
           <!-- Never „first“: the title stands left of the tabs, the first one curves into the line as the others. -->
-          <FramedTab active={on} extra={t.group?.met === false ? "unmet" : ""}>
+          <FramedTab active={on} extra={entry.group?.met === false ? "unmet" : ""}>
             <button
               type="button"
               role="tab"
               class="ltab"
-              data-tab={t.id}
+              data-tab={entry.id}
               aria-selected={on}
               tabindex={on ? 0 : -1}
-              title={t.group === null ? `Description Logic: ${details?.expressivity ?? "…"}` : `${PROFILE_TITLES[t.id]}: ${t.group.met ? "Met" : `Not Met, ${t.group.total} Violations`}`}
-              onclick={() => choose(t.id)}
+              title={entry.group === null ? t("language-dl-named", { name: details?.expressivity ?? "…" }) : `${PROFILE_TITLES[entry.id]}: ${entry.group.met ? t("language-met") : t("language-not-met", { count: entry.group.total })}`}
+              onclick={() => choose(entry.id)}
             >
-              {#if t.group === null}
+              {#if entry.group === null}
                 {#if details?.expressivity}
                   <span class="dl"><DlName name={details.expressivity} /></span>
                 {:else}
-                  <span class="bone" aria-busy="true" aria-label="Computing"></span>
+                  <span class="bone" aria-busy="true" aria-label={t("computing")}></span>
                 {/if}
               {:else}
-                <span class="pn">{t.id}</span>
-                {#if t.group.met}<span class="met" aria-label="Met">{@html icons.check}</span>{:else}<span class="vc">{t.group.count}</span>{/if}
+                <span class="pn">{entry.id}</span>
+                {#if entry.group.met}<span class="met" aria-label={t("language-met")}>{@html icons.check}</span>{:else}<span class="vc">{entry.group.count}</span>{/if}
               {/if}
             </button>
           </FramedTab>
         {/each}
       </div>
       <span class="targets">
-        <span class="tl">Targets</span>
+        <span class="tl">{t("language-targets")}</span>
         <TagPill
-          text={targetText ?? "none"}
+          text={targetText ?? t("language-targets-none")}
           none={targetText === null}
           open={edited !== null}
-          title="Profiles and a Description Logic Name the {sideTitle} Should Stay Within — Click to Change"
-          label="Targets of the {sideTitle}: {targetText ?? 'None'}"
+          title={t("language-targets-tip", { side: oneOf(side) })}
+          label={t("language-targets-are", { side: oneOf(side), targets: targetText ?? msg("none") })}
           onclick={(e) => {
             if (doc !== null && details?.doc === doc && details.side === side) editing = { doc, side, anchor: e.currentTarget as HTMLElement };
           }}
@@ -469,25 +468,25 @@
     {#if doc !== null}
       <FilterChip
         label={name}
-        title="The Language of {name}{ws.languageUi.doc === null ? ' (the Ontology of the Foreground Tab)' : ''} · Click to Change"
+        title={ws.languageUi.doc === null ? t("language-filter-tip-foreground", { name }) : t("language-filter-tip", { name })}
         entries={ontologyEntries}
         onclear={ws.languageUi.doc === null ? null : () => (ws.languageUi = { ...ws.languageUi, doc: null })}
       />
     {/if}
     <SegmentToggle
-      label="Ontology or Imports Closure"
+      label={t("language-choose-scope")}
       value={side}
       options={[
-        { value: "Ontology", icon: icons.cube, label: "Ontology", title: "The Axioms of the Ontology Itself" },
-        { value: "Closure", icon: icons.stack, label: "Imports Closure", title: "The Axioms of the Ontology and Its Imports" },
+        { value: "Ontology", icon: icons.cube, label: t("kind-ontology"), title: t("language-ontology-tip") },
+        { value: "Closure", icon: icons.stack, label: t("language-closure"), title: t("language-closure-tip") },
       ]}
       onchange={(next) => (ws.languageUi = { ...ws.languageUi, side: next })}
     />
     {#if ws.languageUi.foreground}
       <FilterChip
-        label="Foreground Tabs"
-        detail={narrowed ? `${counted} of ${all}` : ""}
-        title="Only the Axioms the Tabs in the Foreground Show; the Figures Count Everything"
+        label={t("problems-foreground-tabs")}
+        detail={narrowed ? t("language-of-count", { count: counted, all }) : ""}
+        title={t("language-foreground-tip")}
         entries={[]}
         onclear={() => (ws.languageUi = { ...ws.languageUi, foreground: false })}
       />
@@ -495,7 +494,7 @@
     {#if filters(setting)}
       <FilterChip
         label={scopeLabel(setting, (d) => ws.ontologyName(d))}
-        title="Only the Axioms of {scopeLabel(setting, (d) => ws.ontologyName(d))}; the Figures Count Everything"
+        title={t("language-only-tip", { name: scopeLabel(setting, (d) => ws.ontologyName(d)) })}
         entries={scopeEntries}
         onclear={() => ws.setToolScope("language", everything())}
       />
@@ -507,27 +506,27 @@
       class="ib sm"
       class:on={ws.languageUi.foreground}
       aria-pressed={ws.languageUi.foreground}
-      title="Automatically Filter by the Foreground Tabs"
-      aria-label="Automatically Filter by the Foreground Tabs"
+      title={t("filter-follow-tabs")}
+      aria-label={t("filter-follow-tabs")}
       onclick={() => (ws.languageUi = { ...ws.languageUi, foreground: !ws.languageUi.foreground })}>{@html icons.browsers}</button
     >
   {/snippet}
   <div class="body">
     {#if doc === null}
-      <div class="empty">No Ontology</div>
+      <div class="empty">{t("language-no-ontology")}</div>
     {:else}
       {#if failed}
-        <div class="empty failed" role="alert">{failed}</div>
+        <div class="empty failed" role="alert">{worded(failed)}</div>
       {:else if details === null}
-        <div class="empty" aria-busy="true">Explaining the Language…</div>
+        <div class="empty" aria-busy="true">{t("language-explaining")}</div>
       {:else if profileGroup?.met === true}
-        <div class="empty ok" role="status"><span class="met">{@html icons.check}</span>Met: No Violations</div>
+        <div class="empty ok" role="status"><span class="met">{@html icons.check}</span>{t("language-met-none")}</div>
       {:else if rows.length === 0}
-        <div class="empty">{search !== "" ? "Nothing Found" : narrowed ? "Nothing Under the Filter" : "No Axioms"}</div>
+        <div class="empty">{search !== "" ? t("language-nothing") : narrowed ? t("language-nothing-filtered") : t("language-no-axioms")}</div>
       {:else}
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
-        <div bind:this={listRoot} class="tree" role="tree" tabindex="0" aria-label="Language" use:holdFocus {onkeydown} class:pending={details.pending || shownQuery !== question}>
-          <VirtualList bind:this={list} items={rows} key={(r) => r.key} estimate={() => TREE_ROW} label="Language" role="tree" onrange={(a, b) => fill(a, b)}>
+        <div bind:this={listRoot} class="tree" role="tree" tabindex="0" aria-label={t("language-window")} use:holdFocus {onkeydown} class:pending={details.pending || shownQuery !== question}>
+          <VirtualList bind:this={list} items={rows} key={(r) => r.key} estimate={() => TREE_ROW} label={t("language-window")} role="tree" onrange={(a, b) => fill(a, b)}>
             {#snippet item(r)}
               {#if r.type === "group"}
                 {@const letter = r.group.key.type === "Construct" ? r.group.key.letter : ""}
@@ -583,7 +582,7 @@
 {#if edited}
   {@const of = edited}
   <TargetPopup
-    heading="Targets of the {sideTitle} {name}"
+    heading={t("language-targets-of-named", { side: oneOf(side), name })}
     current={(details?.targets ?? []).map((t) => t.text)}
     anchor={of.anchor}
     onapply={(targets, expected) => setTargets(of.doc, of.side, targets, expected)}

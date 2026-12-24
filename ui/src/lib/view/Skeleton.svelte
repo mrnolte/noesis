@@ -6,6 +6,7 @@
 <script lang="ts">
   import { motion } from "../shell/tabbar";
   import { bones, top, type Shape } from "./skeleton";
+  import { t } from "../i18n/i18n.svelte";
 
   let { shape, delay = 300 }: { shape: Shape; delay?: number } = $props();
 
@@ -16,7 +17,7 @@
   class="skeleton"
   class:late={delay > 0}
   aria-busy="true"
-  aria-label="Loading"
+  aria-label={t("loading")}
   style:padding-top="{top(shape)}px"
   style:--delay="{delay}ms"
 >

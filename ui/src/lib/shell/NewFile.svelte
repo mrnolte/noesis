@@ -4,17 +4,17 @@
 -->
 <script lang="ts">
   import { onMount } from "svelte";
-  import { commands, type NamedNewFileFormat, type NewFileDto, type NewFileFormat, type NewFileKind } from "../api/bindings";
+  import { commands, type Message, type NamedNewFileFormat, type NewFileDto, type NewFileFormat, type NewFileKind } from "../api/bindings";
   import { call, previewChanged } from "../api/core";
   import { checkedInput } from "./checked.svelte";
   import { DialogAction } from "./dialogs.svelte";
   import Dialog from "./Dialog.svelte";
   import type { Workspace } from "./workspace.svelte";
-  import { worded } from "../i18n/i18n.svelte";
+  import { msg, t, worded } from "../i18n/i18n.svelte";
 
   let { ws, kind, folder, onclose }: { ws: Workspace; kind: NewFileKind; folder: string; onclose: () => void } = $props();
 
-  const TITLES: Record<NewFileKind, string> = { Ontology: "New Ontology", Folder: "New Folder", Text: "New Text File", Catalog: "New Catalog" };
+  const TITLES: Record<NewFileKind, Message> = { Ontology: msg("new-ontology"), Folder: msg("new-folder"), Text: msg("new-text-file"), Catalog: msg("new-catalog") };
   let formats = $state<NamedNewFileFormat[]>([]);
 
   // svelte-ignore state_referenced_locally
@@ -105,42 +105,42 @@
 
 </script>
 
-<Dialog onsubmit={create} busy={action.busy} submitReady={ready} title={TITLES[kind]} {onclose}>
+<Dialog onsubmit={create} busy={action.busy} submitReady={ready} title={worded(TITLES[kind])} {onclose}>
   <div class="nf">
     <label class="field">
-      <span class="lab">Name</span>
-      <input class="in lg" bind:this={input} bind:value={name} spellcheck="false" aria-label="Name" placeholder={kind === "Folder" ? "e.g. modules" : "e.g. tools"} />
+      <span class="lab">{t("new-name")}</span>
+      <input class="in lg" bind:this={input} bind:value={name} spellcheck="false" aria-label={t("new-name")} placeholder={kind === "Folder" ? t("new-folder-hint") : t("new-file-hint")} />
     </label>
     {#if kind === "Ontology"}
       <div class="field">
-        <span class="lab">Format</span>
-        <div class="formats" role="radiogroup" aria-label="Format">
+        <span class="lab">{t("new-format")}</span>
+        <div class="formats" role="radiogroup" aria-label={t("new-format")}>
           {#each formats as { format: id, name: label } (id)}
             <button type="button" class="fmt" role="radio" aria-checked={format === id} class:on={format === id} onclick={() => ((format = id), (picked = true))}>{label}</button>
           {/each}
         </div>
       </div>
       <label class="field">
-        <span class="lab">Ontology IRI</span>
+        <span class="lab">{t("ontology-iri")}</span>
         <input
           class="in lg mono"
           value={iri ?? preview?.suggested_iri ?? ""}
           spellcheck="false"
-          aria-label="Ontology IRI"
+          aria-label={t("ontology-iri")}
           oninput={(e) => (iri = (e.currentTarget as HTMLInputElement).value)}
         />
       </label>
-      <label class="check"><input type="checkbox" bind:checked={setCurrent} /> Set as Current Ontology</label>
+      <label class="check"><input type="checkbox" bind:checked={setCurrent} /> {t("new-set-current")}</label>
     {/if}
     <div class="path">
-      Creates <span class="mono">{preview?.path ?? "…"}</span>
+      {t("new-creates")} <span class="mono">{preview?.path ?? "…"}</span>
     </div>
-    {#if checked.renewed}<div class="chk">Changed since the preview; this is what it makes now.</div>{/if}
+    {#if checked.renewed}<div class="chk">{t("dialog-make-changed")}</div>{/if}
     {#each blockers as check, i (i)}<div class="chk">{worded(check.message)}</div>{/each}
   </div>
   {#snippet footer()}
-    <button type="button" class="btn" onclick={onclose}>Cancel</button>
-    <button type="button" class="btn pri" disabled={!ready || action.busy} onclick={() => void create()}>Create</button>
+    <button type="button" class="btn" onclick={onclose}>{t("button-cancel")}</button>
+    <button type="button" class="btn pri" disabled={!ready || action.busy} onclick={() => void create()}>{t("button-create")}</button>
   {/snippet}
 </Dialog>
 

@@ -1,7 +1,7 @@
 // Moving rows of a view tab: in the text of the ontology (Move Up/Down, the grip) and to another ontology (the pill).
 
 import { commands, type AxiomIdDto, type MovePreview, type Row, type TextItemDto } from "../api/bindings";
-import { worded } from "../i18n/i18n.svelte";
+import { t, worded } from "../i18n/i18n.svelte";
 import { call } from "../api/core";
 import { startDrag } from "../drag/drag.svelte";
 import { icons } from "../icons";
@@ -118,7 +118,7 @@ export class RowMoves {
         const j = gapAt(visible, point.y);
         const gap = j < visible.length ? visible[j].at : last.at + 1;
         const y = j < visible.length ? visible[j].top : last.bottom;
-        return { value: gap, label: "Move Here", preview: { x: first.left + 8, y: y - 1, w: first.width - 16, h: 2 } };
+        return { value: gap, label: t("move-here"), preview: { x: first.left + 8, y: y - 1, w: first.width - 16, h: 2 } };
       },
       // Dropped after the tab went to another target: the gap is none of its view.
       (to) => {
@@ -134,10 +134,9 @@ export class RowMoves {
     const sources = new Set(ids.map((id) => id.doc));
     const infos = ws.infos().filter((info) => (ws.documents.get(info.id)?.editable ?? info.origin.type === "Project") && !(sources.size === 1 && sources.has(info.id)));
     const name = (doc: number) => ws.documents.get(doc)?.name ?? ws.fileName(doc);
-    const count = ids.length > 1 ? `${ids.length} Rows ` : "";
     const doc = row.provenance.doc;
     const opened: PillMenu = {
-      heading: `Move ${count}to`,
+      heading: ids.length > 1 ? t("move-rows-to", { count: ids.length }) : t("move-row-to"),
       targets: infos.map((info) => ({ id: info.id, name: name(info.id), tag: ws.tagClass(info.id), pending: true }) as PickItem),
       previews: new Map(),
       extra: targetEntries(viewMenuContext(ws, this.s.current, { type: "pill", doc, current: ws.current === doc }, this.runMenu)),
@@ -156,9 +155,9 @@ export class RowMoves {
           shown.previews.set(info.id, preview);
           item.pending = false;
           const blocker = preview?.checks.find((c) => c.blocker)?.message;
-          if (preview === null) item.blocked = "Cannot Be Planned";
+          if (preview === null) item.blocked = t("move-cannot-plan");
           else if (blocker !== undefined) item.blocked = worded(blocker);
-          else if (preview.imports.length > 0) item.sign = `Needs an Import (${preview.imports.map((p) => p.name).join(", ")}): Opens Move Axioms`;
+          else if (preview.imports.length > 0) item.sign = t("move-needs-import", { imports: preview.imports.map((p) => p.name).join(", ") });
         });
     });
   };

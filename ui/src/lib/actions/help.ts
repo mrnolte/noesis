@@ -7,14 +7,15 @@ import type { Workspace } from "../shell/workspace.svelte";
 import { defineAction } from "./action";
 import { type AppContext, hasProject } from "./context";
 import { fileManager } from "./file";
+import { foreign, msg } from "../i18n/i18n.svelte";
 
 /** The project page with the documentation of Noesis. */
 const DOCUMENTATION_URL = "https://github.com/mrnolte/noesis";
 
 export const dataViewBench = defineAction<AppContext>({
   id: "dev.dataViewBench",
-  name: "Data View Benchmark",
-  group: "Tools",
+  name: msg("action-benchmark"),
+  group: msg("menu-tools"),
   scope: "app",
   developer: true,
   shown: (c) => c.projectWindow !== null,
@@ -24,17 +25,17 @@ export const dataViewBench = defineAction<AppContext>({
 
 export const documentation = defineAction<{ ws: Workspace }>({
   id: "help.documentation",
-  name: "Documentation",
-  group: "Help",
+  name: msg("action-documentation"),
+  group: msg("menu-help"),
   scope: "app",
-  tip: DOCUMENTATION_URL,
+  tip: foreign(DOCUMENTATION_URL),
   run: (c) => void call(commands.openLink(DOCUMENTATION_URL)).catch((err) => c.ws.report(err)),
 });
 
 export const shortcuts = defineAction<AppContext>({
   id: "help.shortcuts",
-  name: "Keyboard Shortcuts",
-  group: "Help",
+  name: msg("action-shortcuts"),
+  group: msg("menu-help"),
   scope: "app",
   shown: (c) => c.projectWindow !== null,
   run: (c) => c.projectWindow?.show("shortcuts"),
@@ -42,16 +43,16 @@ export const shortcuts = defineAction<AppContext>({
 
 export const showLog = defineAction<{ ws: Workspace }>({
   id: "help.showLog",
-  name: (p) => `Show Log in ${fileManager(p)}`,
-  group: "Help",
+  name: (p) => msg("action-show-log", { manager: fileManager(p) }),
+  group: msg("menu-help"),
   scope: "app",
   run: (c) => void call(commands.revealLog()).catch((err) => c.ws.report(err)),
 });
 
 export const about = defineAction<AppContext>({
   id: "help.about",
-  name: "About Noesis",
-  group: "Help",
+  name: msg("action-about"),
+  group: msg("menu-help"),
   scope: "app",
   shown: (c) => c.projectWindow !== null,
   run: (c) => c.projectWindow?.show("about"),

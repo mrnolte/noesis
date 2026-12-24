@@ -228,7 +228,7 @@ describe("source editor", () => {
     // The caret where there is no problem: Show Quick Fixes is off and says why, Alt+Enter does nothing.
     const content = document.querySelector<HTMLElement>(".cm-content")!;
     content.focus();
-    expect(quickFixes.enabled?.(null)).toBe("No Problems Here");
+    expect(quickFixes.enabled?.(null)).toEqual(msg("problems-none-here"));
     content.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", altKey: true, bubbles: true, cancelable: true }));
     await tick();
     expect(ws?.notifications.balloons ?? []).toEqual([]);

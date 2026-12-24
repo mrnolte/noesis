@@ -8,7 +8,7 @@ import { CoreError } from "../api/core";
 import { openFile } from "../popup/links";
 import { Workspace } from "./workspace.svelte";
 import { cleanUp } from "../../test/helpers";
-import { foreign } from "../i18n/i18n.svelte";
+import { foreign, worded } from "../i18n/i18n.svelte";
 
 let ws: Workspace | null = null;
 afterEach(() =>
@@ -136,7 +136,7 @@ describe("files by the core's rule of places", () => {
     };
     w.report(new CoreError({ diagnostics: [], code: "SyntaxError", message: foreign("bad"), rejection: null, field: null, unsaved: null, path: "/p/a.ttl", declarations: null, disk: null }));
     const error = w.notifications.balloons[0];
-    await vi.waitFor(() => expect(error.actions.map((a) => a.label)).toEqual(["Open", "Copy"]));
+    await vi.waitFor(() => expect(error.actions.map((a) => worded(a.label))).toEqual(["Open", "Copy"]));
     expect(asked).toEqual([["/p/a.ttl"], ["/p"]]);
     error.actions[0].run();
     expect(w.tabs.map((t) => t.target)).toEqual([{ type: "ontology", doc: 2 }]);
@@ -150,7 +150,7 @@ describe("files by the core's rule of places", () => {
     const shown = w.notifications.balloons[0];
     expect(w.notifications.balloons).toHaveLength(1);
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(shown.actions.map((a) => a.label)).toEqual(["Open", "Copy"]);
+    expect(shown.actions.map((a) => worded(a.label))).toEqual(["Open", "Copy"]);
   });
 
   it("the_fixes_of_an_error_after_the_project_left_add_nothing", async () => {
@@ -161,7 +161,7 @@ describe("files by the core's rule of places", () => {
     w.session.end();
     answer.resolve({ type: "Document", doc: 2 });
     await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(error.actions.map((a) => a.label)).toEqual(["Copy"]);
+    expect(error.actions.map((a) => worded(a.label))).toEqual(["Copy"]);
   });
 
   it("nothing_open_asks_nothing", async () => {

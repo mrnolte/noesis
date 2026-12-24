@@ -6,7 +6,7 @@ import { dragging } from "../drag/drag.svelte";
 import EditorArea from "./EditorArea.svelte";
 import { tabOf, transferOf } from "./transfer";
 import { Workspace } from "./workspace.svelte";
-import { cleanUp, mountTest, until } from "../../test/helpers";
+import { cleanUp, mountTest, noticeText, until } from "../../test/helpers";
 
 
 afterEach(() => cleanUp());
@@ -147,7 +147,7 @@ describe("tabs between windows", () => {
       at: { x: 10, y: 10 },
     });
     await until(() => ws.notice !== null);
-    expect(ws.notice?.text).toBe("draft.md Also Stays in the Other Window");
+    expect(noticeText(ws)).toBe("draft.md Also Stays in the Other Window");
     expect(ws.tabs).toHaveLength(1);
     expect(ws.texts.get("draft.md")?.text).toBe("draft");
   });

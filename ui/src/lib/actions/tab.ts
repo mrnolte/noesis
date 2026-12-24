@@ -1,6 +1,7 @@
 // The actions on tabs and on what a tab shows: the Window menu, the ⋮ and context menu of a tab and the ⋮ menu of the
 // focus mode.
 
+import type { Message } from "../api/bindings";
 import { isAbsolute } from "../paths";
 import { changeUiSetting } from "../settings.svelte";
 import { wideTablesMenu } from "../shell/menu";
@@ -9,6 +10,7 @@ import type { Tab, Workspace } from "../shell/workspace.svelte";
 import { defineAction } from "./action";
 import { hasProject, type TabContext } from "./context";
 import type { MenuLayout } from "./menus";
+import { msg } from "../i18n/i18n.svelte";
 
 /** A file a place shows: absolute, its document if it is an ontology of the project, and relative to the project
  *  folder if it lies in it. */
@@ -56,13 +58,13 @@ export interface BarContext extends TabContext, ShowsContext {
   tables: boolean;
 }
 
-const NOT_IN_PROJECT = "Not in the Project Folder";
+const NOT_IN_PROJECT = msg("why-not-in-project");
 
 /** Shows the Project tool window with the file selected. */
 export const selectInProject = defineAction<ShowsContext>({
   id: "file.selectInProject",
-  name: "Select in Project Window",
-  group: "Navigate",
+  name: msg("action-select-in-project"),
+  group: msg("menu-navigate"),
   scope: "app",
   shown: (c) => c.ws.shell !== null && c.file !== null,
   enabled: (c) => (c.file?.relative !== null ? true : NOT_IN_PROJECT),
@@ -76,8 +78,8 @@ export const selectInProject = defineAction<ShowsContext>({
 /** Shows the Entities tool window with the entity selected. */
 export const selectInEntities = defineAction<ShowsContext>({
   id: "entity.selectInEntities",
-  name: "Select in Entities Window",
-  group: "Navigate",
+  name: msg("action-select-in-entities"),
+  group: msg("menu-navigate"),
   scope: "app",
   shown: (c) => c.ws.shell !== null && c.entity !== null,
   run: (c) => {
@@ -88,9 +90,9 @@ export const selectInEntities = defineAction<ShowsContext>({
 /** Copies the absolute path of the file, or of the selected files one per line. */
 export const copyPath = defineAction<ShowsContext>({
   id: "file.copyPath",
-  name: "Copy Path",
-  title: (c) => ((c.paths?.length ?? 0) > 1 ? `Copy ${c.paths?.length} Paths` : "Copy Path"),
-  group: "Edit",
+  name: msg("action-copy-path"),
+  title: (c) => (c.paths && c.paths.length > 1 ? msg("action-copy-paths", { count: c.paths.length }) : msg("action-copy-path")),
+  group: msg("menu-edit"),
   scope: "app",
   shown: (c) => c.file !== null || (c.paths?.length ?? 0) > 0,
   run: (c) => {
@@ -102,8 +104,8 @@ export const copyPath = defineAction<ShowsContext>({
 /** Copies the path of the file relative to the project folder. */
 export const copyRelativePath = defineAction<ShowsContext>({
   id: "file.copyRelativePath",
-  name: "Copy Relative Path",
-  group: "Edit",
+  name: msg("action-copy-relative-path"),
+  group: msg("menu-edit"),
   scope: "app",
   shown: (c) => c.file !== null,
   enabled: (c) => (c.file?.relative !== null ? true : NOT_IN_PROJECT),
@@ -115,8 +117,8 @@ export const copyRelativePath = defineAction<ShowsContext>({
 /** Copies the IRI of the entity or ontology the tab shows. */
 export const copyTabIri = defineAction<TabContext>({
   id: "tab.copyIri",
-  name: "Copy IRI",
-  group: "Edit",
+  name: msg("action-copy-iri"),
+  group: msg("menu-edit"),
   scope: "app",
   shown: (c) => c.on !== undefined && c.on.target.type !== "file",
   run: (c) => {
@@ -126,11 +128,11 @@ export const copyTabIri = defineAction<TabContext>({
 
 export const closeTab = defineAction<TabContext>({
   id: "tab.close",
-  name: "Close Tab",
-  group: "Window",
+  name: msg("action-close-tab"),
+  group: msg("menu-window"),
   keys: ["Mod+F4"],
   scope: "app",
-  enabled: (c) => (c.on ? true : "No Tab"),
+  enabled: (c) => (c.on ? true : msg("why-no-tab")),
   run: (c) => {
     if (c.on) c.ws.closeTab(c.on.id);
   },
@@ -138,38 +140,38 @@ export const closeTab = defineAction<TabContext>({
 
 export const reopenClosedTab = defineAction<TabContext>({
   id: "tab.reopenClosed",
-  name: "Reopen Closed Tab",
-  group: "Window",
+  name: msg("action-reopen-tab"),
+  group: msg("menu-window"),
   keys: ["Mod+Shift+T"],
   scope: "app",
-  enabled: (c) => (c.ws.reopenable ? true : "No Closed Tab"),
+  enabled: (c) => (c.ws.reopenable ? true : msg("why-no-closed-tab")),
   run: (c) => void c.ws.reopenClosed(),
 });
 
 export const nextTab = defineAction<TabContext>({
   id: "tab.next",
-  name: "Next Editor Tab",
-  group: "Window",
+  name: msg("action-next-tab"),
+  group: msg("menu-window"),
   keys: ["Ctrl+Tab"],
   scope: "app",
-  enabled: (c) => (c.ws.tabs.length > 0 ? true : "No Tab"),
+  enabled: (c) => (c.ws.tabs.length > 0 ? true : msg("why-no-tab")),
   run: (c) => c.ws.cycleTab(1),
 });
 
 export const previousTab = defineAction<TabContext>({
   id: "tab.previous",
-  name: "Previous Editor Tab",
-  group: "Window",
+  name: msg("action-previous-tab"),
+  group: msg("menu-window"),
   keys: ["Ctrl+Shift+Tab"],
   scope: "app",
-  enabled: (c) => (c.ws.tabs.length > 0 ? true : "No Tab"),
+  enabled: (c) => (c.ws.tabs.length > 0 ? true : msg("why-no-tab")),
   run: (c) => c.ws.cycleTab(-1),
 });
 
 export const openPreviewTab = defineAction<TabContext>({
   id: "tab.openPreview",
-  name: "Open Preview Tab",
-  group: "Window",
+  name: msg("action-open-preview"),
+  group: msg("menu-window"),
   scope: "app",
   shown: (c) => !c.on?.preview,
   enabled: hasProject,
@@ -178,8 +180,8 @@ export const openPreviewTab = defineAction<TabContext>({
 
 export const keepTabOpen = defineAction<TabContext>({
   id: "tab.keepOpen",
-  name: "Keep Tab Open",
-  group: "Window",
+  name: msg("action-keep-tab"),
+  group: msg("menu-window"),
   scope: "app",
   shown: (c) => c.on?.preview === true,
   run: (c) => {
@@ -189,20 +191,20 @@ export const keepTabOpen = defineAction<TabContext>({
 
 export const toggleSource = defineAction<TabContext>({
   id: "tab.toggleSource",
-  name: "Show Source / Show Editor",
-  title: (c) => (c.on?.mode === "source" ? "Show Editor" : "Show Source"),
-  group: "View",
+  name: msg("action-toggle-source"),
+  title: (c) => (c.on?.mode === "source" ? msg("action-show-editor") : msg("action-show-source")),
+  group: msg("menu-view"),
   keys: ["Mod+Alt+E"],
   scope: "app",
-  enabled: (c) => (c.on && c.on.target.type !== "file" ? true : "No Ontology or Entity Tab"),
+  enabled: (c) => (c.on && c.on.target.type !== "file" ? true : msg("why-no-view")),
   run: (c) => c.ws.toggleMode(),
 });
 
 export const maximizeEditor = defineAction<TabContext>({
   id: "window.maximizeEditor",
-  name: "Maximize Editor / Restore Layout",
-  title: (c) => (c.ws.shell?.maximized() ? "Restore Layout" : "Maximize Editor"),
-  group: "Window",
+  name: msg("action-toggle-maximized"),
+  title: (c) => (c.ws.shell?.maximized() ? msg("action-restore-layout") : msg("action-maximize-editor")),
+  group: msg("menu-window"),
   keys: ["Mod+Shift+F12"],
   scope: "app",
   shown: (c) => c.ws.shell !== null,
@@ -223,31 +225,31 @@ function pinned(c: TabMenuContext): boolean {
   return c.tabs.find((t) => t.id === c.on?.id)?.pinned ?? false;
 }
 
-function closeSome(id: string, name: string, which: CloseWhich) {
+function closeSome(id: string, name: Message, which: CloseWhich) {
   return defineAction<TabMenuContext>({
     id,
     name,
-    group: "Tabs",
+    group: msg("menu-tabs"),
     scope: "app",
-    enabled: (c) => (c.on && tabsToClose(c.tabs, c.on.id, which).length > 0 ? true : "No Such Tab"),
+    enabled: (c) => (c.on && tabsToClose(c.tabs, c.on.id, which).length > 0 ? true : msg("why-no-such-tab")),
     run: (c) => {
       if (c.on) c.ws.closeTabs(tabsToClose(c.tabs, c.on.id, which));
     },
   });
 }
 
-export const closeOthers = closeSome("tab.closeOthers", "Close Other Tabs", "others");
-export const closeLeft = closeSome("tab.closeLeft", "Close Tabs to the Left", "left");
-export const closeRight = closeSome("tab.closeRight", "Close Tabs to the Right", "right");
-export const closeUnmodified = closeSome("tab.closeUnmodified", "Close Unmodified Tabs", "unmodified");
-export const closeReadOnly = closeSome("tab.closeReadOnly", "Close Read-Only Tabs", "readOnly");
-export const closeAll = closeSome("tab.closeAll", "Close All Tabs", "all");
+export const closeOthers = closeSome("tab.closeOthers", msg("action-close-others"), "others");
+export const closeLeft = closeSome("tab.closeLeft", msg("action-close-left"), "left");
+export const closeRight = closeSome("tab.closeRight", msg("action-close-right"), "right");
+export const closeUnmodified = closeSome("tab.closeUnmodified", msg("action-close-unmodified"), "unmodified");
+export const closeReadOnly = closeSome("tab.closeReadOnly", msg("action-close-read-only"), "readOnly");
+export const closeAll = closeSome("tab.closeAll", msg("action-close-all"), "all");
 
 export const pinTab = defineAction<TabMenuContext>({
   id: "tab.pin",
-  name: "Pin Tab / Unpin Tab",
-  title: (c) => (pinned(c) ? "Unpin Tab" : "Pin Tab"),
-  group: "Tabs",
+  name: msg("action-toggle-pinned"),
+  title: (c) => (pinned(c) ? msg("action-unpin-tab") : msg("action-pin-tab")),
+  group: msg("menu-tabs"),
   scope: "app",
   run: (c) => {
     if (c.on) c.ws.editors.pin(c.on.id, !pinned(c));
@@ -256,8 +258,8 @@ export const pinTab = defineAction<TabMenuContext>({
 
 export const splitRight = defineAction<TabMenuContext>({
   id: "tab.splitRight",
-  name: "Split Right",
-  group: "Tabs",
+  name: msg("action-split-right"),
+  group: msg("menu-tabs"),
   scope: "app",
   run: (c) => {
     if (c.on) c.ws.duplicateSplit(c.on.id, "right");
@@ -266,8 +268,8 @@ export const splitRight = defineAction<TabMenuContext>({
 
 export const splitDown = defineAction<TabMenuContext>({
   id: "tab.splitDown",
-  name: "Split Down",
-  group: "Tabs",
+  name: msg("action-split-down"),
+  group: msg("menu-tabs"),
   scope: "app",
   run: (c) => {
     if (c.on) c.ws.duplicateSplit(c.on.id, "bottom");
@@ -276,8 +278,8 @@ export const splitDown = defineAction<TabMenuContext>({
 
 export const moveToOpposite = defineAction<TabMenuContext>({
   id: "tab.moveToOpposite",
-  name: "Move to Opposite Group",
-  group: "Tabs",
+  name: msg("action-move-to-opposite"),
+  group: msg("menu-tabs"),
   scope: "app",
   shown: (c) => c.ws.editors.opposite(c.group) !== null,
   run: (c) => {
@@ -288,8 +290,8 @@ export const moveToOpposite = defineAction<TabMenuContext>({
 
 export const moveToNewWindow = defineAction<TabMenuContext>({
   id: "tab.moveToNewWindow",
-  name: "Move to New Window",
-  group: "Tabs",
+  name: msg("action-move-to-new-window"),
+  group: msg("menu-tabs"),
   scope: "app",
   run: (c) => {
     if (c.on) void c.ws.detach(c.on);
@@ -300,8 +302,8 @@ export const moveToNewWindow = defineAction<TabMenuContext>({
  *  the tab shows tables; the main menu always. */
 export const wideTables = defineAction<{ ws: Workspace; tables?: boolean }>({
   id: "view.wideTables",
-  name: "Wide Tables",
-  group: "View",
+  name: msg("action-wide-tables"),
+  group: msg("menu-view"),
   scope: "app",
   shown: (c) => c.tables !== false,
   items: (c) => {

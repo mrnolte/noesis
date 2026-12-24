@@ -16,8 +16,9 @@ export type Language = "en" | "de";
 /** A piece of a worded message: text, or a reference the page shows as one. */
 export type Segment = Exclude<Extract<Arg, { value: string }>, { type: "Case" }>;
 
-/** An argument given in the code of the UI: a text is shown as it is, a number chooses singular or plural. */
-export type Given = Arg | string | number;
+/** An argument given in the code of the UI: a text is shown as it is, a number chooses singular or plural, a message
+ *  is worded with the one it stands in. */
+export type Given = Arg | Message | string | number;
 
 type Args<K extends keyof Messages> = [Messages[K]] extends [never] ? [] : [args: { [name in Messages[K]]: Given }];
 
@@ -50,6 +51,12 @@ export function language(): Language {
   return languageOf(uiSettings.current?.language ?? "System", navigator.languages);
 }
 
+/** The locale for dates and times: the system's own region where it speaks the language of the page. */
+export function region(): string {
+  const here = language();
+  return navigator.languages.find((tag) => tag.toLowerCase().split("-")[0] === here) ?? { en: "en-GB", de: "de-DE" }[here];
+}
+
 /** What the core searches for in the words of this page. Without a text the language does not matter and stays the
  *  same: then a change of the language is no new question. */
 export function searchOf(text: string): { text: string | null; language: Speech } {
@@ -78,6 +85,7 @@ export function msg<K extends keyof Messages>(id: K, ...[args]: Args<K>): Messag
       given.map(([name, arg]): [string, Arg] => {
         if (typeof arg === "string") return [name, { type: "Text", value: arg }];
         if (typeof arg === "number") return [name, { type: "Number", value: arg }];
+        if ("id" in arg) return [name, { type: "Message", value: arg }];
         return [name, arg];
       }),
     ),
@@ -151,4 +159,14 @@ export function worded(message: Message, tag: Language = language()): string {
 /** The words of the message `id` with its arguments, in the language of the page. */
 export function t<K extends keyof Messages>(id: K, ...args: Args<K>): string {
   return worded(msg(id, ...args));
+}
+
+/** An argument whose place the page fills with an element (a badge, a bold name): {@link around} gives the text between
+ *  such places. */
+export const GAP = "\uE002";
+
+/** The words of the message `id` as the pieces of text around its {@link GAP}s, one more than there are gaps. The gaps
+ *  come in the same order in every language. */
+export function around<K extends keyof Messages>(id: K, ...args: Args<K>): string[] {
+  return t(id, ...args).split(GAP);
 }

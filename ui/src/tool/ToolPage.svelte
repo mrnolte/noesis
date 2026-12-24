@@ -12,6 +12,7 @@
   import SideWindow from "../lib/shell/SideWindow.svelte";
   import ViewHost from "../lib/shell/ViewHost.svelte";
   import { Workspace, type TabKind, type TabTarget } from "../lib/shell/workspace.svelte";
+  import { worded } from "../lib/i18n/i18n.svelte";
   import { TOOLS, type ToolId } from "../lib/tools/layout.svelte";
   import { isTool, RemoteLayout } from "../lib/tools/windowed.svelte";
   import ToolView from "../lib/tools/ToolView.svelte";
@@ -20,7 +21,10 @@
   let startup: ToolStartup | null = $state(null);
   let layout: RemoteLayout | null = $state(null);
 
-  const title = $derived(TOOLS.find((t) => t.id === startup?.id)?.title ?? "");
+  const title = $derived.by(() => {
+    const tool = TOOLS.find((t) => t.id === startup?.id);
+    return tool ? worded(tool.title) : "";
+  });
   const project = $derived(ws.project?.name ?? "");
 
   // The window's title follows the project's name.

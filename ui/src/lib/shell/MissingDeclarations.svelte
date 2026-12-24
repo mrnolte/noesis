@@ -5,6 +5,7 @@
 <script lang="ts">
   import Dialog from "./Dialog.svelte";
   import type { MissingDeclarations } from "./declarations.svelte";
+  import { t } from "../i18n/i18n.svelte";
 
   let { declarations }: { declarations: MissingDeclarations } = $props();
 
@@ -25,11 +26,8 @@
 
 {#if question}
   {@const count = question.iris.length}
-  <Dialog title={count === 1 ? "Add Missing Declaration?" : `Add ${count} Missing Declarations?`} onclose={cancel}>
-    <p>
-      The format of the file only keeps the change if {count === 1 ? "this entity is" : "these entities are"} declared
-      in it or in an ontology it imports:
-    </p>
+  <Dialog title={t("declare-title", { count })} onclose={cancel}>
+    <p>{t("declare-why", { count })}</p>
     <ul class="iris">
       {#each question.iris as iri, i (i)}<li>{iri}</li>{/each}
     </ul>
@@ -37,10 +35,10 @@
         type="checkbox"
         checked={remember}
         onchange={(e) => (rememberFor = e.currentTarget.checked ? question.token : null)}
-      /> Remember My Decision</label>
+      /> {t("remember-decision")}</label>
     {#snippet footer()}
-      <button type="button" class="btn" onclick={cancel}>Cancel</button>
-      <button type="button" class="btn pri" onclick={add}>{count === 1 ? "Add Declaration" : "Add Declarations"}</button>
+      <button type="button" class="btn" onclick={cancel}>{t("button-cancel")}</button>
+      <button type="button" class="btn pri" onclick={add}>{t("declare-add", { count })}</button>
     {/snippet}
   </Dialog>
 {/if}

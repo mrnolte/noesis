@@ -13,7 +13,7 @@ import { Workspace } from "../shell/workspace.svelte";
 import { restoreLook, windowPart } from "../shell/persist.svelte";
 import { annotationColumns, PROPERTY_COLUMN, TYPE_COLUMN } from "./columns";
 import { targetEntries, viewMenuContext } from "../actions/row";
-import { NOUNS, type MenuAction, type MenuTarget, type RowInfo } from "./menus";
+import { type MenuAction, type MenuTarget, type RowInfo } from "./menus";
 import { arrangeOntology, TYPE_MIN } from "./model";
 import { gapAt, moveStep, moveTo, orderOf, textItem } from "./reorder";
 import { COLUMN_MIN, columnKey, gridColumns, minWidth } from "./tables.svelte";
@@ -21,7 +21,7 @@ import ViewTab from "./ViewTab.svelte";
 import { cleanUp, mountTest, projectShell, stubClipboard, uiSettingsOf, until } from "../../test/helpers";
 import { app } from "../actions/platform.svelte";
 import { uiSettings } from "../settings.svelte";
-import { foreign } from "../i18n/i18n.svelte";
+import { foreign, worded } from "../i18n/i18n.svelte";
 
 /** The user's settings of these tests, with times of their own. */
 const OPEN_DELAY = 300;
@@ -161,9 +161,9 @@ describe("context menus", () => {
     const acts: MenuAction[] = [];
     const act = (a: MenuAction) => acts.push(a);
     const of = (target: MenuTarget) => labels(viewMenu(target, act));
-    expect(of({ type: "row", key: "r", info, order: null, noun: NOUNS.axiom })).toEqual(["Edit", "Add Annotation", "Change Value Type…", "—", "Copy", "Copy Value", "—", "Delete"]);
+    expect(of({ type: "row", key: "r", info, order: null, noun: "axiom" })).toEqual(["Edit", "Add Annotation", "Change Value Type…", "—", "Copy", "Copy Value", "—", "Delete"]);
     expect(
-      of({ type: "row", key: "r", info: { ...info, value: null, canEdit: false, canAnnotate: false, canDelete: false, canCopyTo: true }, order: null, noun: NOUNS.axiom }),
+      of({ type: "row", key: "r", info: { ...info, value: null, canEdit: false, canAnnotate: false, canDelete: false, canCopyTo: true }, order: null, noun: "axiom" }),
     ).toEqual(["(Edit: Read-Only)", "—", "Copy", "Copy to Current Ontology"]);
     expect(
       of({ type: "import", key: "i", iri: "http://e/a", doc: 2, catalog: "/p/catalog-v001.xml", web: false, cached: false, editable: true, order: null }),
@@ -191,20 +191,20 @@ describe("context menus", () => {
       "Copy Name",
       "Copy Namespace",
     ]);
-    expect(of({ type: "iri", key: "ids", which: "Ontology IRI", value: "http://e/o", editable: true, pinned: false })).toEqual([
+    expect(of({ type: "iri", key: "ids", which: "ontology", value: "http://e/o", editable: true, pinned: false })).toEqual([
       "Copy",
       "Edit",
       "Pin",
       "—",
       "Open in Browser",
     ]);
-    expect(of({ type: "iri", key: "ids", which: "Version IRI", value: null, editable: true, pinned: null })).toEqual([
+    expect(of({ type: "iri", key: "ids", which: "version", value: null, editable: true, pinned: null })).toEqual([
       "(Copy: No Version IRI)",
       "Edit",
       "—",
       "(Open in Browser: No Version IRI)",
     ]);
-    expect(of({ type: "iri", key: "head", which: "IRI", value: "http://e/A", editable: false, pinned: true })).toEqual(["Copy", "Unpin", "—", "Open in Browser"]);
+    expect(of({ type: "iri", key: "head", which: "entity", value: "http://e/A", editable: false, pinned: true })).toEqual(["Copy", "Unpin", "—", "Open in Browser"]);
     expect(of({ type: "path", path: "C:/p/o.ttl", relative: "o.ttl", doc: 3 })).toEqual([
       "Select in Project Window",
       "Reveal in Explorer",
@@ -235,7 +235,7 @@ describe("context menus", () => {
 
   it("disabled_entry_reason", () => {
     const acts: MenuAction[] = [];
-    const entries = viewMenu({ type: "row", key: "r", info, order: { up: false, down: true, reason: "Reordering Needs Turtle or RDF/XML" }, noun: NOUNS.axiom }, (a) => acts.push(a));
+    const entries = viewMenu({ type: "row", key: "r", info, order: { up: false, down: true, reason: foreign("Reordering Needs Turtle or RDF/XML") }, noun: "axiom" }, (a) => acts.push(a));
     const up = entries.find((e) => e.kind === "item" && e.label === "Move Up");
     const down = entries.find((e) => e.kind === "item" && e.label === "Move Down");
     expect(up).toMatchObject({ disabled: true, title: "Reordering Needs Turtle or RDF/XML", shortcut: "Alt+↑" });
@@ -488,12 +488,13 @@ describe("reordering in the text", () => {
   it("no_drag_other_formats", () => {
     const g = group("Manchester Syntax");
     const order = orderOf(g, 1, { type: "Canonical", format: "Manchester Syntax" }, true);
-    expect(order).toEqual({ up: false, down: false, reason: "Reordering Needs Turtle or RDF/XML: Manchester Syntax Writes in Canonical Order" });
+    expect(order).toMatchObject({ up: false, down: false });
+    expect(order?.reason && worded(order.reason)).toBe("Reordering Needs Turtle or RDF/XML: Manchester Syntax Writes in Canonical Order");
     // The menu greys Move Up / Move Down out and says why.
     const entries = viewMenu({ type: "prefix", key: "p", name: "x", namespace: "http://x#", editable: true, builtIn: false, order }, () => {});
     const up = entries.find((e) => e.kind === "item" && e.label === "Move Up");
     expect(up?.kind === "item" && up.disabled).toBe(true);
-    expect(up?.kind === "item" ? up.title : undefined).toBe(order?.reason);
+    expect(up?.kind === "item" ? up.title : undefined).toBe(order?.reason && worded(order.reason));
     // Other groups and built-in prefixes do not move.
     expect(orderOf({ ...g, id: "imports.indirect" }, 0, { type: "Keeps" }, true)).toBeNull();
     expect(textItem({ type: "prefix", prefix: { name: "xsd", namespace: "x", usages: 0, built_in: true } })).toBeNull();

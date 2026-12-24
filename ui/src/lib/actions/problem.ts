@@ -3,7 +3,7 @@
 // shows the same fixes and suppressions in its own form.
 
 import type { Diagnostic } from "../api/bindings";
-import { worded } from "../i18n/i18n.svelte";
+import { msg, worded } from "../i18n/i18n.svelte";
 import { NO_QUICK_FIXES, runFix, suppress, switchRuleOff } from "../problems/quickfix";
 import type { MenuEntry } from "../shell/menu";
 import type { Workspace } from "../shell/workspace.svelte";
@@ -22,30 +22,30 @@ const hasSettings = (c: ProblemContext) => hasProjectSettings(c.ws);
 
 export const fixesList = defineAction<ProblemContext>({
   id: "problem.fixes",
-  name: "Fixes of the Problem",
-  group: "Problems",
+  name: msg("action-fixes-list"),
+  group: msg("menu-problems"),
   scope: "app",
   // A problem without a fix says so, greyed out.
   items: (c) =>
     c.d.fixes.length === 0
-      ? [{ kind: "item", label: NO_QUICK_FIXES, disabled: true, run: () => {} }]
+      ? [{ kind: "item", label: worded(NO_QUICK_FIXES), disabled: true, run: () => {} }]
       : c.d.fixes.map((fix, i): MenuEntry => ({ kind: "item", label: worded(fix.title), run: () => void runFix(c.ws, c.d, i) })),
 });
 
 export const suppressHere = defineAction<ProblemContext>({
   id: "problem.suppressHere",
-  name: "Suppress Here",
-  group: "Problems",
+  name: msg("action-suppress-here"),
+  group: msg("menu-problems"),
   scope: "app",
   shown: hasSettings,
-  enabled: (c) => (c.d.suppressible ? true : "Can Only Be Suppressed in the Whole File"),
+  enabled: (c) => (c.d.suppressible ? true : msg("why-only-in-file")),
   run: (c) => void suppress(c.ws, c.d, "Here"),
 });
 
 export const suppressInFile = defineAction<ProblemContext>({
   id: "problem.suppressInFile",
-  name: "Suppress in File",
-  group: "Problems",
+  name: msg("action-suppress-in-file"),
+  group: msg("menu-problems"),
   scope: "app",
   shown: hasSettings,
   run: (c) => void suppress(c.ws, c.d, "File"),
@@ -53,9 +53,9 @@ export const suppressInFile = defineAction<ProblemContext>({
 
 export const disableRule = defineAction<ProblemContext>({
   id: "problem.disableRule",
-  name: "Disable Rule",
-  title: (c) => `Disable Rule ${c.d.rule}`,
-  group: "Problems",
+  name: msg("action-disable-rule"),
+  title: (c) => msg("action-disable-this-rule", { rule: c.d.rule }),
+  group: msg("menu-problems"),
   scope: "app",
   shown: hasSettings,
   run: (c) => void switchRuleOff(c.ws, c.d),
@@ -63,8 +63,8 @@ export const disableRule = defineAction<ProblemContext>({
 
 export const copyMessage = defineAction<ProblemContext>({
   id: "problem.copyMessage",
-  name: "Copy Message",
-  group: "Problems",
+  name: msg("action-copy-message"),
+  group: msg("menu-problems"),
   scope: "app",
   run: (c) => void c.ws.copyText(worded(c.d.message)),
 });

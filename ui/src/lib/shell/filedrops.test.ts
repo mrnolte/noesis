@@ -1,3 +1,4 @@
+import { worded } from "../i18n/i18n.svelte";
 import { shownAt } from "../fixtures";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync } from "svelte";
@@ -277,7 +278,7 @@ describe("files from the Explorer", () => {
       </div>`;
     setElement(document.getElementById("folder"));
     await drops.drop(["/far/pack"], at);
-    expect(ws.notifications.list.map((n) => [n.kind, n.text])).toEqual([
+    expect(ws.notifications.list.map((n) => [n.kind, worded(n.text)])).toEqual([
       ["warning", "Not Copied: loop (Link to a Folder), broken.txt (Unreadable)"],
     ]);
     // Nothing skipped: nothing to tell.
@@ -367,7 +368,7 @@ describe("drops one after another", () => {
     const { ws, drops } = setup(core);
     await drops.drop(["/far/first.ttl", "/p/local.txt"], at);
     expect(keys(ws)).toEqual(["doc:0", "file:local.txt", "doc:1"]);
-    expect(ws.notifications.list.some((n) => n.text.includes("disk full"))).toBe(true);
+    expect(ws.notifications.list.some((n) => worded(n.text).includes("disk full"))).toBe(true);
   });
 
   it("does_not_open_a_dropped_folder_after_the_project_closed", async () => {

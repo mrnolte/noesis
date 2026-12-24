@@ -1,9 +1,10 @@
 // The actions of the context menus of a view and the keys of its focused row: what was right-clicked or has the
 // focus is a target (`MenuTarget`), and the view does what the action asks (`MenuAction`).
 
+import type { Message } from "../api/bindings";
 import type { MenuEntry } from "../shell/menu";
 import type { Tab, Workspace } from "../shell/workspace.svelte";
-import { NOUNS, type MenuAction, type MenuTarget } from "../view/menus";
+import type { IriLineKind, MenuAction, MenuTarget } from "../view/menus";
 import { type Action, type Enabled, defineAction } from "./action";
 import type { MoveContext, Moving, TabContext } from "./context";
 import * as editActions from "./edit";
@@ -14,6 +15,7 @@ import type { ShowsContext } from "./tab";
 import * as trees from "./tree";
 import type { Below, BelowContext, OpenRightContext } from "./tree";
 import * as view from "./view";
+import { msg, oneOf } from "../i18n/i18n.svelte";
 
 /** A target of a view and the view that shows it. */
 export interface ViewMenuContext<T extends MenuTarget = MenuTarget> extends TabContext, ShowsContext, MoveContext, BelowContext, OpenRightContext {
@@ -35,11 +37,11 @@ function onTargets<K extends Kind>(
   kinds: readonly K[],
   action: {
     id: string;
-    name: string;
-    group: string;
+    name: Message;
+    group: Message;
     keys?: readonly string[];
-    tip?: string;
-    title?: (t: Target<K>) => string;
+    tip?: Message;
+    title?: (t: Target<K>) => Message;
     shown?: (t: Target<K>) => boolean;
     enabled?: (t: Target<K>) => Enabled;
     run: (t: Target<K>, c: ViewMenuContext) => void;
@@ -58,7 +60,7 @@ function onTargets<K extends Kind>(
       const t = of(c);
       return t !== null && (shown?.(t) ?? true);
     },
-    enabled: enabled && ((c) => (of(c) ? enabled(of(c) as Target<K>) : "Not Here")),
+    enabled: enabled && ((c) => (of(c) ? enabled(of(c) as Target<K>) : msg("why-not-here"))),
     run: (c) => {
       const t = of(c);
       if (t) run(t, c);
@@ -66,63 +68,65 @@ function onTargets<K extends Kind>(
   });
 }
 
-const READ_ONLY = "Read-Only";
-const SOME_READ_ONLY = "Some Rows Are Read-Only";
+const READ_ONLY = msg("read-only");
+/** Why an IRI line without a value offers nothing. */
+const NO_IRI: Record<IriLineKind, Message> = { ontology: msg("no-ontology-iri"), version: msg("no-version-iri"), entity: msg("no-iri") };
+const SOME_READ_ONLY = msg("why-some-read-only");
 
 export const edit = onTargets(["row", "import", "prefix", "iri"], {
   id: "row.edit",
-  name: "Edit",
-  group: "Editor",
+  name: msg("action-edit"),
+  group: msg("menu-editor"),
   keys: ["Enter"],
-  shown: (t) => t.type !== "iri" || t.which !== "IRI",
+  shown: (t) => t.type !== "iri" || t.which !== "entity",
   enabled: (t) => {
     if (t.type === "row") return t.info.canEdit ? true : READ_ONLY;
-    if (t.type === "prefix" && t.builtIn) return "Built-In: Predefined by the Format";
+    if (t.type === "prefix" && t.builtIn) return msg("why-built-in");
     return t.editable ? true : READ_ONLY;
   },
   run: (t, c) => {
-    const part = t.type === "prefix" ? "value" : t.type === "iri" ? (t.which === "Version IRI" ? "version" : "value") : undefined;
+    const part = t.type === "prefix" ? "value" : t.type === "iri" ? (t.which === "version" ? "version" : "value") : undefined;
     c.act({ type: "edit", key: t.key, part });
   },
 });
 
 export const annotate = onTargets(["row"], {
   id: "row.annotate",
-  name: "Add Annotation",
-  group: "Editor",
+  name: msg("action-add-annotation"),
+  group: msg("menu-editor"),
   shown: (t) => t.info.canAnnotate,
   run: (t, c) => c.act({ type: "annotate", key: t.key }),
 });
 
 export const valueType = onTargets(["row"], {
   id: "row.valueType",
-  name: "Change Value Type…",
-  group: "Editor",
+  name: msg("action-change-value-type"),
+  group: msg("menu-editor"),
   shown: (t) => t.info.value !== null,
   enabled: (t) => (t.info.canChangeType ? true : READ_ONLY),
   run: (t, c) => c.act({ type: "valueType", key: t.key }),
 });
 
 /** The text Copy (Ctrl+C) copies from `t`, `null` where there is none, and what the entry is called there. */
-function copied(t: Target<"row" | "iri" | "prefixSelection">): { title: string; text: string | null } {
+function copied(t: Target<"row" | "iri" | "prefixSelection">): { title: Message; text: string | null } {
   switch (t.type) {
     case "row":
-      return { title: "Copy", text: t.info.text };
+      return { title: msg("action-copy"), text: t.info.text };
     case "iri":
-      return { title: "Copy", text: t.value };
+      return { title: msg("action-copy"), text: t.value };
     case "prefixSelection":
-      return { title: `Copy Selected ${t.count} Prefixes`, text: t.text };
+      return { title: msg("action-copy-selected-prefixes", { count: t.count }), text: t.text };
   }
 }
 
 /** Copies the row, the IRI or the selected rows as text. */
 export const copy = onTargets(["row", "iri", "selection", "prefixSelection"], {
   id: "row.copy",
-  name: "Copy",
-  group: "Editor",
+  name: msg("action-copy"),
+  group: msg("menu-editor"),
   keys: ["Mod+C"],
-  title: (t) => (t.type === "selection" ? `Copy Selected ${t.count} ${t.noun.many}` : copied(t).title),
-  enabled: (t) => (t.type === "selection" || copied(t).text !== null ? true : `No ${t.type === "iri" ? t.which : "Text"}`),
+  title: (t) => (t.type === "selection" ? msg("action-copy-selected", { count: t.count, noun: oneOf(t.noun) }) : copied(t).title),
+  enabled: (t) => (t.type === "selection" || copied(t).text !== null ? true : t.type === "iri" ? NO_IRI[t.which] : msg("why-no-text")),
   run: (t, c) => {
     if (t.type === "selection") return c.act({ type: "copySelected" });
     const { text } = copied(t);
@@ -132,33 +136,33 @@ export const copy = onTargets(["row", "iri", "selection", "prefixSelection"], {
 
 export const copyValue = onTargets(["row"], {
   id: "row.copyValue",
-  name: "Copy Value",
-  group: "Editor",
+  name: msg("action-copy-value"),
+  group: msg("menu-editor"),
   shown: (t) => t.info.value !== null,
   run: (t, c) => c.act({ type: "copy", text: t.info.value ?? "" }),
 });
 
 export const copyToCurrent = onTargets(["row", "selection"], {
   id: "row.copyToCurrent",
-  name: "Copy to Current Ontology",
-  group: "Editor",
-  title: (t) => (t.type === "selection" ? `Copy Selected ${t.count} ${t.noun.many} to Current Ontology` : "Copy to Current Ontology"),
+  name: msg("action-copy-to-current"),
+  group: msg("menu-editor"),
+  title: (t) => (t.type === "selection" ? msg("action-copy-selected-to-current", { count: t.count, noun: oneOf(t.noun) }) : msg("action-copy-to-current")),
   shown: (t) => (t.type === "row" ? t.info.canCopyTo : t.count > t.editable),
-  enabled: (t) => (t.type === "selection" && t.editable > 0 ? "Some Rows Are Editable" : true),
+  enabled: (t) => (t.type === "selection" && t.editable > 0 ? msg("why-some-editable") : true),
   run: (t, c) => c.act(t.type === "row" ? { type: "copyTo", key: t.key } : { type: "copyRows" }),
 });
 
 function moveRow(step: -1 | 1) {
   return onTargets(["row", "import", "prefix"], {
     id: step < 0 ? "row.moveUp" : "row.moveDown",
-    name: step < 0 ? "Move Up" : "Move Down",
-    group: "Editor",
+    name: step < 0 ? msg("action-move-up") : msg("action-move-down"),
+    group: msg("menu-editor"),
     keys: [step < 0 ? "Alt+ArrowUp" : "Alt+ArrowDown"],
     shown: (t) => t.order !== null,
     enabled: (t) => {
       if (t.order && (step < 0 ? t.order.up : t.order.down)) return true;
       // An import stops only at the first or last place of the imports, which its reason does not say.
-      return (t.type !== "import" ? t.order?.reason : null) ?? (step < 0 ? "Already at the Top" : "Already at the Bottom");
+      return (t.type !== "import" ? t.order?.reason : null) ?? (step < 0 ? msg("why-at-top") : msg("why-at-bottom"));
     },
     run: (t, c) => c.act({ type: "move", key: t.key, step }),
   });
@@ -170,14 +174,14 @@ export const moveDown = moveRow(1);
 /** Deletes the row, the prefix, the import or the selected rows. */
 export const remove = onTargets(["row", "import", "prefix", "selection", "prefixSelection"], {
   id: "row.delete",
-  name: "Delete",
-  group: "Editor",
+  name: msg("action-delete"),
+  group: msg("menu-editor"),
   keys: ["Delete"],
   title: (t) => {
-    if (t.type === "import") return "Remove Import";
-    if (t.type === "selection") return `Delete Selected ${t.count} ${t.noun.many}`;
-    if (t.type === "prefixSelection") return `Delete Selected ${t.count} Prefixes`;
-    return "Delete";
+    if (t.type === "import") return msg("action-remove-import");
+    if (t.type === "selection") return msg("action-delete-selected", { count: t.count, noun: oneOf(t.noun) });
+    if (t.type === "prefixSelection") return msg("action-delete-selected-prefixes", { count: t.count });
+    return msg("action-delete");
   },
   shown: (t) => {
     if (t.type === "row") return t.info.canDelete;
@@ -188,7 +192,7 @@ export const remove = onTargets(["row", "import", "prefix", "selection", "prefix
   // Selected rows go all or none, by key as from the menu.
   enabled: (t) => {
     if (t.type === "selection" && t.editable < t.count) return SOME_READ_ONLY;
-    if (t.type === "prefixSelection" && !t.editable) return "Read-Only or Built-In";
+    if (t.type === "prefixSelection" && !t.editable) return msg("why-read-only-or-built-in");
     return true;
   },
   run: (t, c) => c.act(t.type === "selection" || t.type === "prefixSelection" ? { type: "deleteRows" } : { type: "delete", key: t.key }),
@@ -196,9 +200,9 @@ export const remove = onTargets(["row", "import", "prefix", "selection", "prefix
 
 export const openOntology = onTargets(["import", "indirect", "pill"], {
   id: "ontology.open",
-  name: "Open Ontology",
-  group: "Navigate",
-  enabled: (t) => (t.doc !== null ? true : "Not Loaded"),
+  name: msg("action-open-ontology"),
+  group: msg("menu-navigate"),
+  enabled: (t) => (t.doc !== null ? true : msg("why-not-loaded")),
   run: (t, c) => {
     if (t.doc !== null) c.act({ type: "open", target: { type: "doc", doc: t.doc } });
   },
@@ -206,9 +210,9 @@ export const openOntology = onTargets(["import", "indirect", "pill"], {
 
 export const openCatalog = onTargets(["import", "catalog"], {
   id: "catalog.open",
-  name: "Open Catalog",
-  group: "Navigate",
-  title: (t) => (t.type === "import" ? "Open Resolving Catalog" : "Open Catalog"),
+  name: msg("action-open-catalog"),
+  group: msg("menu-navigate"),
+  title: (t) => (t.type === "import" ? msg("action-open-resolving-catalog") : msg("action-open-catalog")),
   shown: (t) => t.type === "catalog" || t.catalog !== null,
   run: (t, c) => {
     const path = t.type === "import" ? t.catalog : t.path;
@@ -218,9 +222,9 @@ export const openCatalog = onTargets(["import", "catalog"], {
 
 export const openInBrowser = onTargets(["import", "iri"], {
   id: "iri.openInBrowser",
-  name: "Open in Browser",
-  group: "Navigate",
-  enabled: (t) => (t.type === "import" || t.value !== null ? true : `No ${t.which}`),
+  name: msg("action-open-in-browser"),
+  group: msg("menu-navigate"),
+  enabled: (t) => (t.type === "import" || t.value !== null ? true : NO_IRI[t.which]),
   run: (t, c) => {
     const href = t.type === "import" ? t.iri : t.value;
     if (href !== null) c.act({ type: "browser", href });
@@ -229,88 +233,88 @@ export const openInBrowser = onTargets(["import", "iri"], {
 
 export const refresh = onTargets(["import"], {
   id: "import.refresh",
-  name: "Refresh",
-  group: "Editor",
+  name: msg("action-refresh"),
+  group: msg("menu-editor"),
   shown: (t) => t.web && t.cached,
   run: (t, c) => c.act({ type: "refresh", key: t.key }),
 });
 
 export const importPaths = onTargets(["indirect"], {
   id: "import.showPaths",
-  name: "Show Import Paths",
-  group: "Navigate",
+  name: msg("action-import-paths"),
+  group: msg("menu-navigate"),
   run: (t, c) => c.act({ type: "importPaths", key: t.key }),
 });
 
 /** Copies the IRI of an import, of an indirect import or of a reference. */
 export const copyIri = onTargets(["import", "indirect", "reference"], {
   id: "iri.copy",
-  name: "Copy IRI",
-  group: "Editor",
-  title: (t) => (t.type === "import" ? "Copy Import IRI" : "Copy IRI"),
+  name: msg("action-copy-iri"),
+  group: msg("menu-editor"),
+  title: (t) => (t.type === "import" ? msg("action-copy-import-iri") : msg("action-copy-iri")),
   run: (t, c) => c.act(t.type === "reference" ? { type: "copyIri", target: t.target } : { type: "copy", text: t.iri }),
 });
 
 export const copyName = onTargets(["prefix"], {
   id: "prefix.copyName",
-  name: "Copy Name",
-  group: "Editor",
+  name: msg("action-copy-name"),
+  group: msg("menu-editor"),
   run: (t, c) => c.act({ type: "copy", text: `${t.name}:` }),
 });
 
 export const copyNamespace = onTargets(["prefix"], {
   id: "prefix.copyNamespace",
-  name: "Copy Namespace",
-  group: "Editor",
+  name: msg("action-copy-namespace"),
+  group: msg("menu-editor"),
   run: (t, c) => c.act({ type: "copy", text: t.namespace }),
 });
 
 export const pinIri = onTargets(["iri"], {
   id: "iri.pin",
-  name: "Pin / Unpin",
-  group: "View",
-  tip: "Keep the IRI Line at the Top",
-  title: (t) => (t.pinned ? "Unpin" : "Pin"),
+  name: msg("action-pin-iri"),
+  group: msg("menu-view"),
+  tip: msg("tip-pin-iri"),
+  title: (t) => (t.pinned ? msg("action-unpin") : msg("action-pin")),
   shown: (t) => t.pinned !== null,
   run: (t, c) => c.act({ type: "pin", on: !t.pinned }),
 });
 
 export const openReference = onTargets(["reference"], {
   id: "reference.open",
-  name: "Open",
-  group: "Navigate",
+  name: msg("action-open"),
+  group: msg("menu-navigate"),
   run: (t, c) => c.act({ type: "open", target: t.target }),
 });
 
 export const copyShortName = onTargets(["reference"], {
   id: "reference.copyShortName",
-  name: "Copy Short Name",
-  group: "Editor",
+  name: msg("action-copy-short-name"),
+  group: msg("menu-editor"),
   run: (t, c) => c.act({ type: "copy", text: t.name }),
 });
 
 export const makeCurrent = onTargets(["pill"], {
   id: "ontology.makeCurrent",
-  name: "Make Current Ontology",
-  group: "Editor",
-  enabled: (t) => (t.current ? "It Is the Current Ontology" : true),
+  name: msg("action-make-current"),
+  group: msg("menu-editor"),
+  enabled: (t) => (t.current ? msg("why-current-already") : true),
   run: (t, c) => c.act({ type: "makeCurrent", doc: t.doc }),
 });
 
 export const addToSection = onTargets(["title"], {
   id: "section.add",
-  name: "Add",
-  group: "Editor",
-  title: (t) => `Add ${t.add ?? ""}`,
+  name: msg("action-add"),
+  group: msg("menu-editor"),
+  title: (t) => msg("action-add-something", { what: t.add ?? "" }),
   shown: (t) => t.add !== null,
   run: (t, c) => c.act({ type: "add", id: t.addId ?? t.id }),
 });
 
 export const fold = onTargets(["title"], {
   id: "section.fold",
-  name: "Expand / Collapse",
-  group: "View",
-  title: (t) => (t.open ? "Collapse" : "Expand"),
+  name: msg("action-fold"),
+  group: msg("menu-view"),
+  title: (t) => (t.open ? msg("action-collapse") : msg("action-expand")),
   shown: (t) => t.foldable !== false,
   run: (t, c) => c.act({ type: "fold", id: t.id, open: !t.open }),
 });
@@ -355,7 +359,7 @@ function movingOf(target: MenuTarget, act: (action: MenuAction) => void): Moving
   if (target.type === "row") {
     return { count: 1, noun: target.noun, shown: target.info.canMove, run: () => act({ type: "moveRows", keys: [target.key] }) };
   }
-  return { count: 0, noun: NOUNS.axiom, shown: false, run: () => {} };
+  return { count: 0, noun: "axiom", shown: false, run: () => {} };
 }
 
 /** A context menu of a view: the keys of a row and of the window show beside its entries. */

@@ -128,7 +128,7 @@ export function itemTarget(item: Item, element: Element, v: MenuView): MenuTarge
         ? {
             type: "iri",
             key: item.key,
-            which: "IRI",
+            which: "entity",
             value: view.head.iri,
             editable: false,
             pinned: ws.pinIri,
@@ -172,8 +172,8 @@ export function itemTarget(item: Item, element: Element, v: MenuView): MenuTarge
         const lines = [...(element.closest(".iris")?.querySelectorAll(".iri") ?? [])];
         const line = element.closest(".iri");
         return line !== null && lines.indexOf(line) === 1
-          ? { type: "iri", key: item.key, which: "Version IRI", value: entry.versionIri, editable, pinned: null }
-          : { type: "iri", key: item.key, which: "Ontology IRI", value: entry.ontologyIri, editable, pinned: ws.pinIri };
+          ? { type: "iri", key: item.key, which: "version", value: entry.versionIri, editable, pinned: null }
+          : { type: "iri", key: item.key, which: "ontology", value: entry.ontologyIri, editable, pinned: ws.pinIri };
       }
       return null;
     }

@@ -10,7 +10,7 @@ use specta::Type;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_specta::Event;
 
-use crate::bridge::{answer_until, focus, internal};
+use crate::bridge::{answer_until, focus, internal, refused};
 use crate::windows::{ToolOpening, ToolStart, Windows};
 
 /// What a click in a tool window opens in its project window, and what the active tab of the project window shows.
@@ -140,7 +140,7 @@ pub async fn open_tool_window(
     let result = match started {
         Ok(Some(ToolStart::Ready)) => return Ok(()),
         Ok(Some(ToolStart::Closed)) => Ok(()),
-        Ok(None) => Err(internal("Its Window Did Not Start".to_owned())),
+        Ok(None) => Err(refused(api::msg!("app-window-not-started"))),
         Err(err) => Err(err),
     };
     // Also when it was closed: its window may have been built only after that.

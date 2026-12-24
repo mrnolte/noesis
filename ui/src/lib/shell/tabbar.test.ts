@@ -10,7 +10,7 @@ import { copyPath, TAB_MENU, barContext } from "../actions/tab";
 import { grow, hiddenTabs, motion, overflowMenu, revealScroll, tabsToClose, toggleCorners, type BarTab } from "./tabbar";
 import TabBar from "./TabBar.svelte";
 import { PREVIEW, Workspace } from "./workspace.svelte";
-import { cleanUp, mountTest, projectShell, stubClipboard } from "../../test/helpers";
+import { cleanUp, mountTest, noticeText, projectShell, stubClipboard } from "../../test/helpers";
 
 const restore: (() => void)[] = [];
 
@@ -665,7 +665,7 @@ describe("tab bar", () => {
     iri = null;
     await ws.copyIri("doc:0");
     expect(copied.length).toBe(3);
-    expect(ws.notice?.text).toBe("No Ontology IRI");
+    expect(noticeText(ws)).toBe("No Ontology IRI");
   });
 
   it("a_refused_copy_is_reported", async () => {

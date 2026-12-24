@@ -9,8 +9,8 @@ import App from "../../App.svelte";
 import { InputQueue } from "../source/input";
 import SaveDialogs from "./SaveDialogs.svelte";
 import { Workspace } from "./workspace.svelte";
-import { cleanUp, emitCore, mountTest, until, textOf } from "../../test/helpers";
-import { foreign } from "../i18n/i18n.svelte";
+import { cleanUp, emitCore, mountTest, noticeText, textOf, until } from "../../test/helpers";
+import { foreign, worded } from "../i18n/i18n.svelte";
 
 let ws: Workspace | null = null;
 
@@ -181,7 +181,7 @@ describe("saving", () => {
     w.inputs.add(input);
     finish("h1");
     expect(await saving).toBe(false);
-    expect(w.notice?.text).toBe("Input Not Taken Is Not Saved: a.ttl");
+    expect(noticeText(w)).toBe("Input Not Taken Is Not Saved: a.ttl");
   });
 
   it("save_all_reports_a_new_draft_created_while_writing", async () => {
@@ -194,7 +194,7 @@ describe("saving", () => {
       return report([], [1]);
     });
     expect(await w.saving.saveAll()).toBe(false);
-    expect(w.notice?.text).toBe("Input Not Taken Is Not Saved: a.ttl");
+    expect(noticeText(w)).toBe("Input Not Taken Is Not Saved: a.ttl");
   });
 
   it("saving_says_that_typed_text_the_core_did_not_take_is_not_written", async () => {
@@ -208,7 +208,7 @@ describe("saving", () => {
     expect(await w.saving.saveAll()).toBe(false);
     // The rest is saved; the typed text stays the editor's.
     expect(calls).toContain("save_all");
-    expect(w.notice?.text).toBe("Input Not Taken Is Not Saved: a.ttl");
+    expect(noticeText(w)).toBe("Input Not Taken Is Not Saved: a.ttl");
     expect(queue.holdsUntaken()).toBe(true);
     // Saving another document does not count it.
     expect(await w.saving.save([2])).toBe(true);
@@ -444,7 +444,7 @@ describe("saving", () => {
     w.saving.closeRequested({ attempt: 3, unsaved: [], lost: [], texts: [], ask: false });
     await until(() => answers.length === 1);
     expect(answers).toEqual([{ attempt: 3, answer: "Cancel" }]);
-    expect(w.notifications.balloons.map((b) => b.text)).toContain("Input Not Taken Is Not Saved: a.ttl");
+    expect(w.notifications.balloons.map((b) => worded(b.text))).toContain("Input Not Taken Is Not Saved: a.ttl");
   });
 
   it("refused_save_opens_rel_03_dialog", async () => {
@@ -769,7 +769,7 @@ describe("saving", () => {
     // No dialog of its own.
     expect(title()).toBeNull();
     expect(w.notice?.kind).toBe("warning");
-    expect(w.notice?.text).toBe("Auto-Save Failed: a.ttl");
+    expect(noticeText(w)).toBe("Auto-Save Failed: a.ttl");
     w.notice?.action?.();
     flushSync();
     expect(title()).toBe("a.ttl Not Saved");

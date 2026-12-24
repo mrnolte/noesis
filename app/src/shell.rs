@@ -17,7 +17,7 @@ use specta::Type;
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_specta::Event;
 
-use crate::bridge::internal;
+use crate::bridge::{internal, refused};
 use crate::splash::{Splash, TIMEOUT};
 use crate::state::{RecentProject, UserState};
 use crate::windows::{MAIN, SPLASH, TOOL_PREFIX, WELCOME, WindowOrigin, Windows};
@@ -33,7 +33,7 @@ pub struct Shell {
     /// Whether the start window may close.
     pub splash: Splash,
     /// The step the start is at, for the start window.
-    step: Mutex<String>,
+    step: Mutex<api::Message>,
     /// Why the welcome window shows again, for it to say (a failed opening).
     welcome_error: Mutex<Option<api::Message>>,
 }
@@ -66,7 +66,7 @@ impl Shell {
             settings,
             _ui: ui,
             splash: Splash::new(started),
-            step: Mutex::new("Starting Core…".to_owned()),
+            step: Mutex::new(api::msg!("app-step-core")),
             welcome_error: Mutex::new(None),
         }
     }
@@ -111,7 +111,7 @@ pub struct WelcomeShownEvent;
 #[derive(Clone, Debug, Serialize, Type, Event)]
 pub struct SplashEvent {
     /// The step the start is at.
-    pub step: String,
+    pub step: api::Message,
     /// Whether the start gave up: no window was ready after 10 s.
     pub failed: bool,
 }
@@ -128,8 +128,22 @@ pub enum WelcomeAfter {
 /// How long the list of recent projects waits for their drives; what a drive says later follows as a change.
 const LOOK_UP_WAIT: Duration = Duration::from_millis(300);
 
-/// The title of the open dialog.
-const OPEN_TITLE: &str = "Open File or Project";
+/// The words of an open dialog, in the language of the window that asks for it.
+#[derive(Clone, Debug, Deserialize, Type)]
+pub struct OpenDialogWords {
+    /// Its title.
+    pub title: String,
+    /// The name of the filter for ontology files.
+    pub ontologies: String,
+    /// The name of the filter that shows every file.
+    pub all_files: String,
+    /// The button that takes what is selected.
+    pub open: String,
+    /// The button that closes the dialog.
+    pub cancel: String,
+    /// The button that takes the folder the dialog shows.
+    pub select_folder: String,
+}
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -333,9 +347,9 @@ pub(crate) fn show_welcome(app: &AppHandle, error: Option<api::Message>) {
 }
 
 /// Sets the step the start is at and tells the start window.
-pub(crate) fn step(app: &AppHandle, step: &str) {
+pub(crate) fn step(app: &AppHandle, step: api::Message) {
     let shell = app.state::<Shell>();
-    step.clone_into(&mut shell.step.lock().unwrap_or_else(PoisonError::into_inner));
+    *shell.step.lock().unwrap_or_else(PoisonError::into_inner) = step;
     if let Err(err) = splash_event(&shell).emit_to(app, SPLASH) {
         tracing::debug!(%err, "the start window is gone");
     }
@@ -352,7 +366,10 @@ pub(crate) fn watch_start(app: AppHandle) {
                 return;
             }
             let event = splash_event(&shell);
-            tracing::error!(step = event.step, "no window was ready after {TIMEOUT:?}");
+            tracing::error!(
+                step = event.step.key(),
+                "no window was ready after {TIMEOUT:?}"
+            );
             if let Err(err) = event.emit_to(&app, SPLASH) {
                 tracing::warn!(%err, "cannot tell the start window");
             }
@@ -521,7 +538,7 @@ pub fn welcome_error(shell: State<'_, Shell>) -> Option<api::Message> {
 #[specta::specta]
 pub fn open_link(href: String) -> Result<(), ErrorDto> {
     if !api::view::is_web_link(&href) {
-        return Err(internal(format!("not a web link: {href}")));
+        return Err(refused(api::msg!("app-no-web-link", link = text(href))));
     }
     #[cfg(windows)]
     let mut command = {
@@ -545,7 +562,7 @@ pub fn open_link(href: String) -> Result<(), ErrorDto> {
     command
         .spawn()
         .map(drop)
-        .map_err(|e| internal(format!("cannot open {href}: {e}")))
+        .map_err(|e| cannot_open(&href, &e))
 }
 
 /// Shows the file or folder `path` (absolute) in the file manager of the system, selected where the system can
@@ -561,7 +578,7 @@ pub async fn reveal_in_explorer(path: String) -> Result<(), ErrorDto> {
 }
 
 fn reveal(path: &str) -> Result<(), ErrorDto> {
-    let path = revealable(path).map_err(internal)?;
+    let path = revealable(path).map_err(refused)?;
     #[cfg(windows)]
     let mut command = {
         use std::os::windows::process::CommandExt;
@@ -592,20 +609,33 @@ fn reveal(path: &str) -> Result<(), ErrorDto> {
     command
         .spawn()
         .map(drop)
-        .map_err(|e| internal(format!("cannot reveal {}: {e}", path.display())))
+        .map_err(|e| cannot_open(&path.display().to_string(), &e))
+}
+
+/// The system could not open `what`, a link or a path.
+fn cannot_open(what: &str, err: &std::io::Error) -> ErrorDto {
+    refused(api::msg!(
+        "app-cannot-open",
+        what = text(what.to_owned()),
+        why = text(err.to_string())
+    ))
 }
 
 /// `path` if it is absolute and names a file or folder that is there.
-fn revealable(path: &str) -> Result<PathBuf, String> {
+fn revealable(path: &str) -> Result<PathBuf, api::Message> {
+    let shown = path;
     let path = PathBuf::from(path);
     if !path.is_absolute() {
-        return Err(format!("not an absolute path: {}", path.display()));
+        return Err(api::msg!(
+            "app-path-not-absolute",
+            path = text(shown.to_owned())
+        ));
     }
     if path.to_string_lossy().contains('"') {
-        return Err(format!("not a path: {}", path.display()));
+        return Err(api::msg!("app-no-path", path = text(shown.to_owned())));
     }
     if !path.exists() {
-        return Err(format!("{} does not exist", path.display()));
+        return Err(api::msg!("app-path-gone", path = text(shown.to_owned())));
     }
     Ok(path)
 }
@@ -680,13 +710,13 @@ pub fn reveal_log(app: AppHandle) -> Result<(), ErrorDto> {
     let folder = app
         .try_state::<crate::profile::Dirs>()
         .and_then(|dirs| dirs.log.clone());
-    let place = log_place(folder).map_err(internal)?;
+    let place = log_place(folder).map_err(refused)?;
     reveal(&place.to_string_lossy())
 }
 
 /// What „Show Log“ shows of the log folder `folder`: its newest daily file, else the folder itself.
-fn log_place(folder: Option<PathBuf>) -> Result<PathBuf, String> {
-    let folder = folder.ok_or_else(|| "the app has no log folder".to_owned())?;
+fn log_place(folder: Option<PathBuf>) -> Result<PathBuf, api::Message> {
+    let folder = folder.ok_or_else(|| api::msg!("app-no-log"))?;
     Ok(crate::log::newest(&folder).unwrap_or(folder))
 }
 
@@ -806,19 +836,28 @@ enum Choose {
     FileOrFolder,
 }
 
-/// The open dialog for ontologies titled `title`, starting in `folder`: ontology files first, all files second, and
+/// The open dialog for ontologies with `words`, starting in `folder`: ontology files first, all files second, and
 /// folders only where `choose` lets them.
-fn open_request(title: String, folder: Option<PathBuf>, choose: Choose) -> file_dialog::Request {
+fn open_request(
+    words: OpenDialogWords,
+    folder: Option<PathBuf>,
+    choose: Choose,
+) -> file_dialog::Request {
     file_dialog::Request {
-        title,
+        title: words.title,
+        buttons: file_dialog::Buttons {
+            open: words.open,
+            cancel: words.cancel,
+            select_folder: words.select_folder,
+        },
         folder,
         filters: vec![
             file_dialog::Filter {
-                name: "Ontologies".to_owned(),
+                name: words.ontologies,
                 extensions: api::Format::extensions().map(str::to_owned).collect(),
             },
             file_dialog::Filter {
-                name: "All Files".to_owned(),
+                name: words.all_files,
                 extensions: Vec::new(),
             },
         ],
@@ -853,9 +892,10 @@ pub async fn choose_project(
     window: WebviewWindow,
     shell: State<'_, Shell>,
     windows: State<'_, Windows>,
+    words: OpenDialogWords,
 ) -> Result<Option<String>, ErrorDto> {
     let start = start_folder(&app, &window, &shell, &windows);
-    let request = open_request(OPEN_TITLE.to_owned(), start, Choose::FileOrFolder);
+    let request = open_request(words, start, Choose::FileOrFolder);
     let chosen = show_dialog(&app, &window, request).await?;
     let Some(chosen) = chosen else {
         return Ok(None);
@@ -883,10 +923,10 @@ pub async fn choose_file(
     window: WebviewWindow,
     shell: State<'_, Shell>,
     windows: State<'_, Windows>,
-    title: String,
+    words: OpenDialogWords,
 ) -> Result<Option<String>, ErrorDto> {
     let start = start_folder(&app, &window, &shell, &windows);
-    let request = open_request(title, start, Choose::File);
+    let request = open_request(words, start, Choose::File);
     let Some(chosen) = show_dialog(&app, &window, request).await? else {
         return Ok(None);
     };
@@ -1008,17 +1048,30 @@ pub(crate) fn exiting(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppInfo, Choose, Platform, Told, log_place, open_request, revealable};
+    use super::{
+        AppInfo, Choose, OpenDialogWords, Platform, Told, log_place, open_request, revealable,
+    };
     use std::sync::Mutex;
+
+    fn words() -> OpenDialogWords {
+        OpenDialogWords {
+            title: "Open".to_owned(),
+            ontologies: "Ontologies".to_owned(),
+            all_files: "All Files".to_owned(),
+            open: "Open".to_owned(),
+            cancel: "Cancel".to_owned(),
+            select_folder: "Select Folder".to_owned(),
+        }
+    }
 
     #[test]
     fn only_the_project_dialog_offers_folders() {
-        let file = open_request("Map to Local File".to_owned(), None, Choose::File);
+        let file = open_request(words(), None, Choose::File);
         assert!(
             !file.folders,
             "a file was asked for, the dialog offers folders"
         );
-        let project = open_request("Open".to_owned(), None, Choose::FileOrFolder);
+        let project = open_request(words(), None, Choose::FileOrFolder);
         assert!(project.folders);
         // The same filters in both, all files last.
         assert_eq!(file.filters, project.filters);

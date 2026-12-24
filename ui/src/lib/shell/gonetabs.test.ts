@@ -3,7 +3,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { ChangeSet, Text } from "@codemirror/state";
 import { tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, noticeText, until } from "../../test/helpers";
 import type { DocRef, ModelChanged, ProjectInfo } from "../api/bindings";
 import { shownAt } from "../fixtures";
 import { InputQueue } from "../source/input";
@@ -279,7 +279,7 @@ describe("tabs of deleted ontologies", () => {
     await until(() => heard);
     await w.saving.answerCloseText(false);
     expect(w.tab("doc:1")).toBeDefined();
-    expect(w.notice?.text).toBe("o1.ttl Changed Meanwhile: Its Tab Stays Open");
+    expect(noticeText(w)).toBe("o1.ttl Changed Meanwhile: Its Tab Stays Open");
     // Another window shows it by now: only the tab goes.
     w.closeTab("doc:1");
     await until(() => w.saving.dialog !== null);

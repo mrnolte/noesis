@@ -13,6 +13,7 @@
   import { icons } from "../icons";
   import Message from "./Message.svelte";
   import type { TabProblems } from "./problems.svelte";
+  import { oneOf, t } from "../i18n/i18n.svelte";
 
   let {
     problems,
@@ -28,10 +29,10 @@
     onmore: () => void;
   } = $props();
 
-  const KINDS: { severity: Severity; label: string; icon: string; cls: string }[] = [
-    { severity: "Error", label: "Errors", icon: icons.xCircle, cls: "e" },
-    { severity: "Warning", label: "Warnings", icon: icons.warning, cls: "w" },
-    { severity: "WeakWarning", label: "Weak Warnings", icon: icons.info, cls: "i" },
+  const KINDS: { severity: Severity; icon: string; cls: string }[] = [
+    { severity: "Error", icon: icons.xCircle, cls: "e" },
+    { severity: "Warning", icon: icons.warning, cls: "w" },
+    { severity: "WeakWarning", icon: icons.info, cls: "i" },
   ];
   const LIMIT = 50;
   /** There is a problem to go to. */
@@ -88,14 +89,14 @@
 </script>
 
 {#if problems.pending || counts.length > 0 || problems.checking}
-<span class="pp" role="group" aria-label="Problems">
+<span class="pp" role="group" aria-label={t("menu-problems")}>
   {#if problems.pending}
-    <span class="skel" aria-busy="true" aria-label="Checking"></span>
+    <span class="skel" aria-busy="true" aria-label={t("problems-checking")}></span>
   {:else}
     {#each counts as k (k.severity)}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <span class="wrap" onpointerenter={() => show(k.severity)} onpointerleave={() => (open = null)} onfocusin={afterFocusEvent(() => show(k.severity))} onfocusout={afterFocusEvent(() => (open = null))}>
-        <button type="button" class="pill {k.cls}" title="{k.ids.length} {k.label}" aria-label="{k.ids.length} {k.label}" onclick={() => onjump(k.ids[0])}>
+        <button type="button" class="pill {k.cls}" title={t("problems-count", { severity: oneOf(k.severity), count: k.ids.length })} aria-label={t("problems-count", { severity: oneOf(k.severity), count: k.ids.length })} onclick={() => onjump(k.ids[0])}>
           <span class="ic">{@html k.icon}</span>{k.ids.length}
         </button>
         {#if open === k.severity && shown.length > 0}
@@ -107,17 +108,17 @@
               </button>
             {/each}
             {#if k.ids.length > LIMIT}
-              <button type="button" class="more" onclick={onmore}>+{k.ids.length - LIMIT} More</button>
+              <button type="button" class="more" onclick={onmore}>{t("popup-more", { count: k.ids.length - LIMIT })}</button>
             {/if}
           </div>
         {/if}
       </span>
     {/each}
   {/if}
-  {#if problems.checking}<span class="busy" role="status" aria-label="Still Checking" title="Still Checking the Project…"></span>{/if}
+  {#if problems.checking}<span class="busy" role="status" aria-label={t("problems-still-checking")} title={t("problems-still-checking-project")}></span>{/if}
   {#if counts.length > 0 || !problems.pending}
-    <button type="button" class="ib sm" disabled={!anywhere} title={actionTip(previousProblem)} aria-label="Previous Problem" onclick={() => onstep(false)}>{@html icons.caretUp}</button>
-    <button type="button" class="ib sm" disabled={!anywhere} title={actionTip(nextProblem)} aria-label="Next Problem" onclick={() => onstep(true)}>{@html icons.caretDown}</button>
+    <button type="button" class="ib sm" disabled={!anywhere} title={actionTip(previousProblem)} aria-label={t("action-previous-problem")} onclick={() => onstep(false)}>{@html icons.caretUp}</button>
+    <button type="button" class="ib sm" disabled={!anywhere} title={actionTip(nextProblem)} aria-label={t("action-next-problem")} onclick={() => onstep(true)}>{@html icons.caretDown}</button>
   {/if}
 </span>
 {/if}

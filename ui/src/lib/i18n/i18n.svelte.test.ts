@@ -17,7 +17,10 @@ test("the types of the messages are current", () => {
 });
 
 test("both languages have the same messages with the same arguments", () => {
-  for (const file of ["core.ftl", "ui.ftl"]) expect(messagesOf([source("de", file)])).toEqual(messagesOf([source("en", file)]));
+  const both = (language: string) => messagesOf(["core.ftl", "ui.ftl"].map((file) => source(language, file)));
+  expect(both("de")).toEqual(both("en"));
+  // A message of the core refers to none of the windows: the core words it alone.
+  expect([...messagesOf([source("de", "core.ftl")]).keys()]).toEqual([...messagesOf([source("en", "core.ftl")]).keys()]);
 });
 
 const shared = cases as unknown as { message: Message; en: string; de: string }[];

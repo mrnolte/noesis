@@ -1,10 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { uiSettingsOf } from "../test/helpers";
+import { uiSettings } from "./settings.svelte";
 import { ago } from "./time";
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
+
+afterEach(() => {
+  uiSettings.current = null;
+});
 
 describe("ago", () => {
   const now = Date.UTC(2026, 9, 27, 12);
@@ -23,8 +29,17 @@ describe("ago", () => {
   });
 
   it("from_a_week_on_shows_the_date", () => {
-    expect(ago(now - 7 * DAY, now)).toBe(new Date(now - 7 * DAY).toLocaleDateString());
-    expect(ago(Date.UTC(2026, 0, 5), now)).toBe(new Date(Date.UTC(2026, 0, 5)).toLocaleDateString());
+    expect(ago(now - 7 * DAY, now)).toBe("Oct 20, 2026");
+    expect(ago(Date.UTC(2026, 0, 5, 12), now)).toBe("Jan 5, 2026");
+  });
+
+  it("speaks_german_in_the_middle_of_a_sentence", () => {
+    uiSettings.current = uiSettingsOf({ language: "German" });
+    expect(ago(now, now)).toBe("gerade eben");
+    expect(ago(now - MINUTE, now)).toBe("vor 1 Minute");
+    expect(ago(now - 3 * DAY, now)).toBe("vor 3 Tagen");
+    expect(ago(now - DAY, now)).toBe("gestern");
+    expect(ago(now - 7 * DAY, now)).toBe("am 20.10.2026");
   });
 
   it("a_time_ahead_is_just_now", () => {

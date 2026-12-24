@@ -9,6 +9,7 @@
   import { overlayScroll } from "../scroll/overlay";
   import { composing } from "./keys";
   import { pushModal, trapTab } from "./modal";
+  import { t } from "../i18n/i18n.svelte";
 
   let {
     title,
@@ -74,7 +75,7 @@
   {#if !compact}
     <div class="dlg-h">
       <span class="t">{#if head}{@render head()}{:else}{title}{/if}</span>
-      <button type="button" class="ib sm" aria-label="Close" title="Close (Esc)" onclick={onclose}>{@html icons.x}</button>
+      <button type="button" class="ib sm" aria-label={t("button-close")} title={t("button-close-esc")} onclick={onclose}>{@html icons.x}</button>
     </div>
   {/if}
   <div class="dlg-c" use:overlayScroll>{@render children()}</div>

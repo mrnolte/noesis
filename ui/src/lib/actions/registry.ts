@@ -1,6 +1,7 @@
 // Every action of the app, the main menu as layouts of them, and the actions whose keys work in every window with
 // views.
 
+import type { Message } from "../api/bindings";
 import type { Menu } from "../shell/menu";
 import { modalOpen } from "../shell/modal";
 import type { Workspace } from "../shell/workspace.svelte";
@@ -18,6 +19,7 @@ import * as tab from "./tab";
 import { type ShowsContext, tabContext } from "./tab";
 import * as tree from "./tree";
 import * as view from "./view";
+import { msg, worded } from "../i18n/i18n.svelte";
 
 /** What the main menu and the keys of a window act on: the window, its active tab and what it shows, the rows a move
  *  would take, and the folder new files go to. */
@@ -48,7 +50,7 @@ function movingOf(ws: Workspace): Moving {
     get count() {
       return rows().length;
     },
-    noun: { one: "Axiom", many: "Axioms" },
+    noun: "axiom",
     run: () => ws.requestMove(rows()),
   };
 }
@@ -59,8 +61,8 @@ const NEW_ITEMS: readonly LayoutItem<MainContext>[] = [file.newEntity, "-", file
 /** File ▸ New. */
 export const newMenu = defineAction<MainContext>({
   id: "file.new",
-  name: "New",
-  group: "File",
+  name: msg("action-new"),
+  group: msg("menu-file"),
   scope: "app",
   items: (c) => entries({ keys: [], items: NEW_ITEMS }, c),
 });
@@ -68,9 +70,9 @@ export const newMenu = defineAction<MainContext>({
 type Item = LayoutItem<MainContext>;
 
 /** The menus of the menu bar, in order. */
-export const MAIN_MENU: readonly { label: string; items: readonly Item[] }[] = [
+export const MAIN_MENU: readonly { label: Message; items: readonly Item[] }[] = [
   {
-    label: "File",
+    label: msg("menu-file"),
     items: [
       newMenu,
       "-",
@@ -88,13 +90,13 @@ export const MAIN_MENU: readonly { label: string; items: readonly Item[] }[] = [
     ],
   },
   {
-    label: "Edit",
+    label: msg("menu-edit"),
     items: [edit.undo, edit.redo, "-", edit.quickFixes, edit.applyFirstFix, "-", edit.find],
   },
   {
-    label: "View",
+    label: msg("menu-view"),
     items: [
-      { heading: "Tool Windows" },
+      { heading: msg("menu-tool-windows") },
       ...view.toolActions,
       "-",
       tab.toggleSource,
@@ -109,17 +111,17 @@ export const MAIN_MENU: readonly { label: string; items: readonly Item[] }[] = [
       view.expandAll,
       view.collapseAll,
       "-",
-      { inline: view.theme, heading: "Appearance" },
+      { inline: view.theme, heading: msg("menu-appearance") },
     ],
   },
   {
-    label: "Navigate",
+    label: msg("menu-navigate"),
     items: [view.nextProblem, view.previousProblem, "-", tab.selectInProject, tab.selectInEntities],
   },
-  { label: "Refactor", items: [edit.moveAxioms] },
-  { label: "Tools", items: [view.offline, help.dataViewBench] },
+  { label: msg("menu-refactor"), items: [edit.moveAxioms] },
+  { label: msg("menu-tools"), items: [view.offline, help.dataViewBench] },
   {
-    label: "Window",
+    label: msg("menu-window"),
     items: [
       view.hideAllTools,
       tab.maximizeEditor,
@@ -133,7 +135,7 @@ export const MAIN_MENU: readonly { label: string; items: readonly Item[] }[] = [
     ],
   },
   {
-    label: "Help",
+    label: msg("menu-help"),
     items: [help.documentation, help.shortcuts, help.showLog, "-", help.about],
   },
 ];
@@ -141,12 +143,12 @@ export const MAIN_MENU: readonly { label: string; items: readonly Item[] }[] = [
 /** The project switcher of the title bar: the recent projects, opening another and closing this one. */
 export const PROJECT_SWITCHER: MenuLayout<MainContext> = {
   keys: ["app"],
-  items: [{ inline: file.recent, heading: "Recent Projects" }, "-", file.open, "-", file.closeProject],
+  items: [{ inline: file.recent, heading: msg("menu-recent-projects") }, "-", file.open, "-", file.closeProject],
 };
 
 /** The main menu at `ctx`: each menu with the keys of the whole window; a menu with no entry is left out. */
 export function mainMenu(ctx: MainContext): Menu[] {
-  return MAIN_MENU.map((menu) => ({ label: menu.label, items: entries<MainContext>({ items: menu.items, keys: ["app"] }, ctx) })).filter(
+  return MAIN_MENU.map((menu) => ({ label: worded(menu.label), items: entries<MainContext>({ items: menu.items, keys: ["app"] }, ctx) })).filter(
     (menu) => menu.items.length > 0,
   );
 }
@@ -220,14 +222,14 @@ export interface ShortcutRow {
  *  build. A list of what exists: an action shows here also where a window does not offer it. */
 export function shortcutList(actions: readonly AnyAction[], platform: Platform, filter = ""): { group: string; rows: ShortcutRow[] }[] {
   const needle = filter.trim().toLowerCase();
-  const groups = new Map<string, ShortcutRow[]>();
+  const groups = new Map<string, { group: string; rows: ShortcutRow[] }>();
   for (const action of actions) {
     if (!action.keys || !inThisBuild(action)) continue;
     const row = { id: action.id, name: nameOf(action, platform), keys: action.keys.map((k) => keyText(k, platform)) };
     if (needle && ![row.name, ...row.keys].some((t) => t.toLowerCase().includes(needle))) continue;
-    const rows = groups.get(action.group) ?? [];
-    rows.push(row);
-    groups.set(action.group, rows);
+    const group = groups.get(action.group.id) ?? { group: worded(action.group), rows: [] };
+    group.rows.push(row);
+    groups.set(action.group.id, group);
   }
-  return [...groups].map(([group, rows]) => ({ group, rows }));
+  return [...groups.values()];
 }

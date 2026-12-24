@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use gtk::prelude::*;
 use gtk::{FileChooserAction, FileChooserDialog, FileFilter, ResponseType};
 
-use crate::{Error, Request, SELECT_FOLDER};
+use crate::{Error, Request};
 
 /// The response of the button „Select Folder“.
 const SELECT_FOLDER_RESPONSE: ResponseType = ResponseType::Other(1);
@@ -20,16 +20,18 @@ pub fn choose(
     if !gtk::is_initialized_main_thread() {
         return Err(Error::NotMainThread);
     }
+    let cancel = format!("_{}", request.buttons.cancel);
+    let open = format!("_{}", request.buttons.open);
     let buttons: &[(&str, ResponseType)] = if request.folders {
         &[
-            ("_Cancel", ResponseType::Cancel),
-            (SELECT_FOLDER, SELECT_FOLDER_RESPONSE),
-            ("_Open", ResponseType::Accept),
+            (&cancel, ResponseType::Cancel),
+            (&request.buttons.select_folder, SELECT_FOLDER_RESPONSE),
+            (&open, ResponseType::Accept),
         ]
     } else {
         &[
-            ("_Cancel", ResponseType::Cancel),
-            ("_Open", ResponseType::Accept),
+            (&cancel, ResponseType::Cancel),
+            (&open, ResponseType::Accept),
         ]
     };
     let dialog = FileChooserDialog::with_buttons(

@@ -6,7 +6,7 @@
   import { fileName } from "../paths";
   import Dialog from "./Dialog.svelte";
   import type { Workspace } from "./workspace.svelte";
-  import { worded } from "../i18n/i18n.svelte";
+  import { type Given, msg, oneOf, t, worded } from "../i18n/i18n.svelte";
 
   let { ws }: { ws: Workspace } = $props();
 
@@ -18,56 +18,45 @@
   }
 
   /** „pizza.ttl“ for one file, „3 Files“ for more. */
-  function subject(docs: number[]): string {
-    return docs.length === 1 ? ws.fileName(docs[0]) : `${docs.length} Files`;
+  function subject(docs: number[]): Given {
+    return docs.length === 1 ? ws.fileName(docs[0]) : msg("files-count", { count: docs.length });
   }
 </script>
 
 {#if dialog?.type === "external"}
   {@const docs = dialog.changes.map((c) => c.doc)}
   {@const allDeleted = dialog.deleted}
-  <Dialog title={`${subject(docs)} ${allDeleted ? "Deleted" : "Changed"} on Disk`} onclose={() => saving.dismiss()}>
-    <p>
-      {#if allDeleted}
-        Another program deleted or moved {docs.length === 1 ? "the file" : "the files"}, and you have unsaved changes in
-        {docs.length === 1 ? "it" : "them"}.
-      {:else}
-        Another program changed {docs.length === 1 ? "the file" : "the files"} on disk, and you have unsaved changes in
-        {docs.length === 1 ? "it" : "them"}.
-      {/if}
-    </p>
+  <Dialog title={allDeleted ? t("disk-deleted", { name: subject(docs) }) : t("disk-changed", { name: subject(docs) })} onclose={() => saving.dismiss()}>
+    <p>{allDeleted ? t("disk-deleted-files", { count: docs.length }) : t("disk-changed-files", { count: docs.length })}</p>
     {#if docs.length > 1}<p class="files">{names(docs)}</p>{/if}
     {#if !dialog.deleted}
-      <p class="hint">Merge takes the changes on disk into yours; where both changed the same axiom, yours is kept.</p>
+      <p class="hint">{t("disk-merge-why")}</p>
     {/if}
     {#snippet footer()}
       <button type="button" class="btn" onclick={() => saving.takeExternal(docs)}
-        >{allDeleted ? "Discard Mine" : "Take External Changes and Discard Mine"}</button
+        >{allDeleted ? t("disk-discard-mine") : t("disk-discard-mine-tip")}</button
       >
       {#if !dialog.deleted}
-        <button type="button" class="btn" onclick={() => saving.merge(docs)}>Merge</button>
+        <button type="button" class="btn" onclick={() => saving.merge(docs)}>{t("button-merge")}</button>
       {/if}
       <button type="button" class="btn pri" onclick={() => saving.keepMine(dialog.changes, dialog.saving)}
-        >{allDeleted ? "Keep Mine (Recreate File on Save)" : "Keep Mine (Overwrite File on Save)"}</button
+        >{allDeleted ? t("disk-keep-recreate") : t("disk-keep-overwrite")}</button
       >
     {/snippet}
   </Dialog>
 {:else if dialog?.type === "rewrite"}
   {@const docs = dialog.docs}
-  <Dialog title={`Save ${subject(docs)}`} onclose={() => saving.dismiss()}>
-    <p>
-      Noesis cannot keep the layout of {docs.length === 1 ? "this file" : "these files"}. Saving writes
-      {docs.length === 1 ? "it" : "them"} anew: order, indentation and comments change. You are asked once per file.
-    </p>
+  <Dialog title={t("save-named", { name: subject(docs) })} onclose={() => saving.dismiss()}>
+    <p>{t("save-rewrite-why", { count: docs.length })}</p>
     {#if docs.length > 1}<p class="files">{names(docs)}</p>{/if}
     {#snippet footer()}
-      <button type="button" class="btn" onclick={() => saving.dismiss()}>Cancel</button>
-      <button type="button" class="btn pri" onclick={() => saving.confirmRewrite(docs)}>Reformat and Save</button>
+      <button type="button" class="btn" onclick={() => saving.dismiss()}>{t("button-cancel")}</button>
+      <button type="button" class="btn pri" onclick={() => saving.confirmRewrite(docs)}>{t("save-reformat")}</button>
     {/snippet}
   </Dialog>
 {:else if dialog?.type === "failed"}
   {@const docs = dialog.errors.map((e) => e.doc)}
-  <Dialog title={`${subject(docs)} ${dialog.merging ? "Not Merged" : "Not Saved"}`} onclose={() => saving.dismiss()}>
+  <Dialog title={dialog.merging ? t("save-not-merged", { name: subject(docs) }) : t("save-not-saved", { name: subject(docs) })} onclose={() => saving.dismiss()}>
     <ul class="errors">
       {#each dialog.errors as error (error.doc)}
         <li><span class="file">{ws.fileName(error.doc)}</span> {worded(error.message)}</li>
@@ -77,96 +66,95 @@
       <button
         type="button"
         class="btn"
-        onclick={() => void (dialog.merging ? saving.merge(docs) : saving.saveAgain(docs))}>Retry</button
+        onclick={() => void (dialog.merging ? saving.merge(docs) : saving.saveAgain(docs))}>{t("button-retry")}</button
       >
-      <button type="button" class="btn pri" onclick={() => saving.dismiss()}>OK</button>
+      <button type="button" class="btn pri" onclick={() => saving.dismiss()}>{t("button-ok")}</button>
     {/snippet}
   </Dialog>
 {:else if dialog?.type === "merged"}
   {@const docs = dialog.conflicts.map((c) => c.doc)}
-  <Dialog title={`${subject(docs)} Merged`} onclose={() => saving.dismiss()}>
+  <Dialog title={t("save-merged", { name: subject(docs) })} onclose={() => saving.dismiss()}>
     <ul class="errors">
       {#each dialog.conflicts as merged (merged.doc)}
         <li>
           <span class="file">{ws.fileName(merged.doc)}</span>
-          {merged.conflicts === 1 ? "1 change" : `${merged.conflicts} changes`} on disk touched what you changed too; your
-          version was kept.
+          {t("save-merged-kept", { count: merged.conflicts })}
         </li>
       {/each}
     </ul>
-    <p class="hint">The merged document is not saved yet.</p>
+    <p class="hint">{t("save-merged-unsaved")}</p>
     {#snippet footer()}
-      <button type="button" class="btn pri" onclick={() => saving.dismiss()}>OK</button>
+      <button type="button" class="btn pri" onclick={() => saving.dismiss()}>{t("button-ok")}</button>
     {/snippet}
   </Dialog>
 {:else if dialog?.type === "unsaved"}
   {@const all = [...dialog.docs.map((doc) => ws.fileName(doc)), ...dialog.files.map(fileName)]}
   {@const { lost } = dialog}
-  <Dialog title={all.length > 0 ? `${dialog.subject} Has Unsaved Changes` : `${subject(lost)} Deleted on Disk`} onclose={() => saving.dismiss()}>
+  <Dialog title={all.length > 0 ? t("save-unsaved-title", { name: dialog.subject }) : t("disk-deleted", { name: subject(lost) })} onclose={() => saving.dismiss()}>
     {#if all.length > 0}
-      <p>Save the changes to {all.length === 1 ? all[0] : `${all.length} files`} before closing?</p>
+      <p>{all.length === 1 ? t("save-before-closing", { name: all[0] }) : t("save-before-closing-many", { count: all.length })}</p>
       {#if all.length > 1}<p class="files">{all.join(", ")}</p>{/if}
     {/if}
     {#if lost.length === 1}
-      <p>The file {names(lost)} is gone and read-only. Its text is lost if you close it.</p>
+      <p>{t("save-gone-one", { name: names(lost) })}</p>
     {:else if lost.length > 1}
-      <p>These files are gone and read-only. Their text is lost if you close them.</p>
+      <p>{t("save-gone-many")}</p>
       <p class="files">{names(lost)}</p>
     {/if}
     {#snippet footer()}
-      <button type="button" class="btn" onclick={() => saving.dismiss()}>Cancel</button>
+      <button type="button" class="btn" onclick={() => saving.dismiss()}>{t("button-cancel")}</button>
       {#if all.length > 0}
-        <button type="button" class="btn" onclick={() => saving.answerUnsaved(false)}>Don't Save</button>
-        <button type="button" class="btn pri" disabled={saving.busy} onclick={() => saving.answerUnsaved(true)}>Save All</button>
+        <button type="button" class="btn" onclick={() => saving.answerUnsaved(false)}>{t("button-dont-save")}</button>
+        <button type="button" class="btn pri" disabled={saving.busy} onclick={() => saving.answerUnsaved(true)}>{t("action-save-all")}</button>
       {:else}
-        <button type="button" class="btn pri" onclick={() => saving.answerUnsaved(false)}>Close</button>
+        <button type="button" class="btn pri" onclick={() => saving.answerUnsaved(false)}>{t("button-close")}</button>
       {/if}
     {/snippet}
   </Dialog>
 {:else if dialog?.type === "textConflict"}
-  <Dialog title={`${fileName(dialog.path)} Changed on Disk`} onclose={() => saving.dismiss()}>
-    <p>Another program changed the file on disk, and you have unsaved changes in it.</p>
+  <Dialog title={t("disk-changed", { name: fileName(dialog.path) })} onclose={() => saving.dismiss()}>
+    <p>{t("disk-changed-why")}</p>
     <p class="files">{dialog.path}</p>
     {#snippet footer()}
-      <button type="button" class="btn" onclick={() => saving.dismiss()}>Cancel</button>
-      <button type="button" class="btn" onclick={() => saving.reloadText(dialog.path)}>Reload</button>
-      <button type="button" class="btn pri" onclick={() => saving.overwrite(dialog.path, dialog.disk)}>Overwrite</button>
+      <button type="button" class="btn" onclick={() => saving.dismiss()}>{t("button-cancel")}</button>
+      <button type="button" class="btn" onclick={() => saving.reloadText(dialog.path)}>{t("button-reload")}</button>
+      <button type="button" class="btn pri" onclick={() => saving.overwrite(dialog.path, dialog.disk)}>{t("button-overwrite")}</button>
     {/snippet}
   </Dialog>
 {:else if dialog?.type === "closeText"}
   {@const doc = dialog.doc === undefined ? undefined : ws.documents.get(dialog.doc)}
   {@const gone = dialog.doc !== undefined || (ws.texts.get(dialog.path)?.gone ?? false)}
   {@const writable = doc?.editable ?? true}
-  <Dialog title={gone ? `${fileName(dialog.path)} Deleted on Disk` : `Save Changes to ${fileName(dialog.path)}?`} onclose={() => saving.dismiss()}>
+  <Dialog title={gone ? t("disk-deleted", { name: fileName(dialog.path) }) : t("save-question", { name: fileName(dialog.path) })} onclose={() => saving.dismiss()}>
     <p>
       {#if gone}
         {writable
-          ? "The file is gone. Its text is lost if you close it without saving; saving creates the file again."
-          : "The file is gone. Its text is lost if you close it."}
+          ? t("save-text-gone")
+          : t("save-text-gone-read-only")}
       {:else}
-        The file has unsaved changes. They are lost if you close it without saving.
+        {t("save-text-unsaved")}
       {/if}
     </p>
     {#snippet footer()}
-      <button type="button" class="btn" onclick={() => saving.dismiss()}>Cancel</button>
+      <button type="button" class="btn" onclick={() => saving.dismiss()}>{t("button-cancel")}</button>
       {#if writable}
-        <button type="button" class="btn" onclick={() => saving.answerCloseText(false)}>Don't Save</button>
-        <button type="button" class="btn pri" onclick={() => saving.answerCloseText(true)}>Save</button>
+        <button type="button" class="btn" onclick={() => saving.answerCloseText(false)}>{t("button-dont-save")}</button>
+        <button type="button" class="btn pri" onclick={() => saving.answerCloseText(true)}>{t("action-save")}</button>
       {:else}
-        <button type="button" class="btn pri" onclick={() => saving.answerCloseText(false)}>Close</button>
+        <button type="button" class="btn pri" onclick={() => saving.answerCloseText(false)}>{t("button-close")}</button>
       {/if}
     {/snippet}
   </Dialog>
 {:else if dialog?.type === "closeUntaken"}
   {@const docs = dialog.docs}
-  <Dialog title={`${dialog.action} ${subject(docs)} With Input Not Taken?`} onclose={() => saving.dismiss()}>
+  <Dialog title={t("save-input-title", { action: oneOf(dialog.action), name: subject(docs) })} onclose={() => saving.dismiss()}>
     <p>
-      The ontology did not take your source edits. Continue to discard them, or cancel to keep editing.
+      {t("save-input-why")}
     </p>
     {#if docs.length > 1}<p class="files">{names(docs)}</p>{/if}
     {#snippet footer()}
-      <button type="button" class="btn pri" onclick={() => saving.dismiss()}>Cancel</button>
-      <button type="button" class="btn" onclick={() => saving.answerCloseUntaken()}>{dialog.action} and Discard</button>
+      <button type="button" class="btn pri" onclick={() => saving.dismiss()}>{t("button-cancel")}</button>
+      <button type="button" class="btn" onclick={() => saving.answerCloseUntaken()}>{t("save-input-discard", { action: oneOf(dialog.action) })}</button>
     {/snippet}
   </Dialog>
 {/if}

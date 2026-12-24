@@ -1291,3 +1291,22 @@ unfit-array = { $key } muss eine Liste sein
 unfit-lost-entry = in { $key } fehlt inzwischen ein Eintrag
 unfit-no-suppression = es ist nichts ausgeblendet, was wieder erscheinen könnte
 unfit-suppression-gone = die Ausblendung gibt es nicht mehr
+
+## Was die App sagt: der Start, ihre Fenster und das System
+
+app-step-core = Kern wird gestartet …
+app-step-interface = Oberfläche wird geladen …
+app-layout-reset = Fensteranordnung zurückgesetzt
+app-layout-not-saved = Fensteranordnung lässt sich nicht speichern
+app-window-closing = Das Fenster schließt gerade oder verschiebt einen Tab
+app-no-tabs = Keine Tabs zu verschieben
+app-no-destination = Das Zielfenster ist nicht verfügbar
+app-draft-differs = Das Zielfenster hat einen anderen ungespeicherten Entwurf dieser Datei
+app-tab-not-taken = Das Zielfenster hat den Tab nicht übernommen
+app-window-not-started = das Fenster ist nicht gestartet
+app-no-web-link = kein Weblink: { $link }
+app-cannot-open = { $what } lässt sich nicht öffnen: { $why }
+app-path-not-absolute = kein absoluter Pfad: { $path }
+app-no-path = kein Pfad: { $path }
+app-path-gone = { $path } gibt es nicht
+app-no-log = die App hat keinen Ordner für Protokolle

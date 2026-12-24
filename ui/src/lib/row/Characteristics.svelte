@@ -3,13 +3,13 @@
   import type { FieldKind, Message, Row } from "../api/bindings";
   import { icons } from "../icons";
   import { tab } from "../view/context";
-  import { worded } from "../i18n/i18n.svelte";
+  import { t, worded } from "../i18n/i18n.svelte";
 
   let { groups }: { groups: { id: string; title: Message; rows: Row[]; add: FieldKind | null }[] } = $props();
   const ctx = tab();
 </script>
 
-<div class="ccs" role="group" aria-label="Characteristics">
+<div class="ccs" role="group" aria-label={t("characteristics")}>
   {#each groups as group (group.id)}
     {@const on = group.rows.length > 0}
     {@const locked = group.rows.some((r) => !r.provenance.editable)}
@@ -21,7 +21,7 @@
       class:rod={!enabled}
       aria-pressed={on}
       disabled={!enabled}
-      title={locked ? "Asserted in a Read-Only Ontology" : on ? `Remove ${worded(group.title)}` : `Make ${worded(group.title)}`}
+      title={locked ? t("characteristic-inherited") : on ? t("characteristic-remove", { name: worded(group.title) }) : t("characteristic-make", { name: worded(group.title) })}
       onclick={() =>
         ctx.subject !== null && ctx.edit({ type: "AddToEntity", iri: ctx.subject, group: group.id }, { type: "Toggle", on: !on })}
     >

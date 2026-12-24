@@ -12,6 +12,7 @@
   import { editorTheme } from "../source/theme";
   import type { Tab, Workspace } from "../shell/workspace.svelte";
   import Skeleton from "../view/Skeleton.svelte";
+  import { t } from "../i18n/i18n.svelte";
 
   let { ws, tab }: { ws: Workspace; tab: Tab } = $props();
 
@@ -93,7 +94,7 @@
     if (file !== path) return;
     const buffer = ws.texts.get(file);
     if (!ok || !buffer) {
-      error = "Cannot Open the File";
+      error = t("text-cannot-open");
       return;
     }
     mount(file, buffer.text);

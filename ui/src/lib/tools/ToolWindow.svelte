@@ -16,6 +16,7 @@
   import FilterChip from "../shell/FilterChip.svelte";
   import Popup from "../shell/Popup.svelte";
   import type { ToolId, ToolLayout } from "./layout.svelte";
+  import { t } from "../i18n/i18n.svelte";
 
   /** A filter in force: what it shows, the menu that changes it, × to clear it (none without `onclear`). */
   type Filtered = { label: string; detail?: string; title: string; entries?: MenuEntry[]; onclear?: (() => void) | null };
@@ -169,15 +170,15 @@
       {#if filtering}
         <input
           class="in"
-          placeholder="Filter {title}"
-          aria-label="Filter {title}"
+          placeholder={t("tool-filter", { name: title })}
+          aria-label={t("tool-filter", { name: title })}
           bind:this={input}
           bind:value={text}
           oninput={() => onfilter?.(text)}
           onkeydown={filterKey}
         />
         <span class="fc">{found}</span>
-        <button type="button" class="ib sm" aria-label="Close Filter" title="Close (Esc)" onclick={closeFilter}>{@html icons.x}</button>
+        <button type="button" class="ib sm" aria-label={t("tool-close-filter")} title={t("button-close-esc")} onclick={closeFilter}>{@html icons.x}</button>
       {/if}
 {/snippet}
 
@@ -196,14 +197,14 @@
         {@render tools?.()}
       </div>
     </div>
-    <Popup entries={menu} label="{title} Options" width={300}>
+    <Popup entries={menu} label={t("tool-options", { name: title })} width={300}>
       {#snippet button({ open, toggle })}
-        <button type="button" class="ib sm" aria-label="{title} Options" title="Options" aria-expanded={open} onclick={toggle}
+        <button type="button" class="ib sm" data-menu-button={id} aria-label={t("tool-options", { name: title })} title={t("button-options")} aria-expanded={open} onclick={toggle}
           >{@html icons.dotsVertical}</button
         >
       {/snippet}
     </Popup>
-    <button type="button" class="ib sm" aria-label="Hide {title}" title={actionTip(hide)} onclick={() => hide.run?.(tool)}
+    <button type="button" class="ib sm" aria-label={t("tool-hide", { name: title })} title={actionTip(hide)} onclick={() => hide.run?.(tool)}
       >{@html icons.minus}</button
     >
   </div>

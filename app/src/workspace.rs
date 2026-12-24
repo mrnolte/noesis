@@ -43,10 +43,14 @@ const DEBOUNCE: Duration = Duration::from_secs(1);
 const SETTLED: Duration = Duration::from_millis(500);
 
 /// The message when the file did not read and the layout starts anew.
-pub const RESET: &str = "Window Layout Was Reset";
+pub fn reset() -> api::Message {
+    api::msg!("app-layout-reset")
+}
 
 /// The message when the file cannot be written (a read-only project folder), once per project.
-pub const NOT_SAVED: &str = "Cannot Save the Window Layout";
+pub fn not_saved() -> api::Message {
+    api::msg!("app-layout-not-saved")
+}
 
 /// Where a window is: its outer position and inner size in logical px, and whether it is maximized (then the
 /// position and size are those it has when not maximized).
@@ -570,7 +574,7 @@ pub struct Prepared {
     /// The current ontology to open the project with.
     pub current: Option<CurrentOntology>,
     /// For the status bar: „Window Layout Was Reset“, or that the layout will not be saved.
-    pub notice: Option<String>,
+    pub notice: Option<api::Message>,
 }
 
 /// The UI state of the open projects, by project window label.
@@ -642,7 +646,7 @@ impl Workspaces {
                     held: None,
                     broken: false,
                     current: kept,
-                    notice: Some(NOT_SAVED.to_owned()),
+                    notice: Some(not_saved()),
                 };
             }
         };
@@ -653,21 +657,21 @@ impl Workspaces {
             current: state.current.clone(),
             held: Some(Held::new(file, state)),
             broken,
-            notice: broken.then(|| RESET.to_owned()),
+            notice: broken.then(reset),
         }
     }
 
     /// Holds the state `prepared` for the window `label`: the core opened its project. The state held before for
     /// another project is forgotten, also when the new one has none. A file that does not read and cannot be set aside
     /// stays as it is, and the project has no state this time. Returns what the status bar says.
-    pub fn install(&self, label: &str, mut prepared: Prepared) -> Option<String> {
+    pub fn install(&self, label: &str, mut prepared: Prepared) -> Option<api::Message> {
         if prepared.broken
             && let Some(held) = &prepared.held
             && let Err(err) = api::workspace::set_aside(&held.file)
         {
             tracing::warn!(%err, "cannot set the window layout aside");
             prepared.held = None;
-            prepared.notice = Some(NOT_SAVED.to_owned());
+            prepared.notice = Some(not_saved());
         }
         let mut held = self.lock();
         match prepared.held {
@@ -782,13 +786,13 @@ impl Workspaces {
     /// Writes the state of the project of window `owner` now, with the current ontology and the answers about
     /// rewriting from `core`, unless the project is leaving. `Err` with the message for the status bar if it failed
     /// for the first time.
-    pub fn write(&self, owner: &str, core: Option<&Core>) -> Result<(), String> {
+    pub fn write(&self, owner: &str, core: Option<&Core>) -> Result<(), api::Message> {
         self.write_as(owner, core, false)
     }
 
     /// The project of window `owner` is about to close or to be replaced: writes its state, which from then on stays
     /// as it is, until [`Workspaces::stay`] or the project is gone ([`Workspaces::install`], [`Workspaces::forget`]).
-    pub fn leave(&self, owner: &str, core: Option<&Core>) -> Result<(), String> {
+    pub fn leave(&self, owner: &str, core: Option<&Core>) -> Result<(), api::Message> {
         self.write_as(owner, core, true)
     }
 
@@ -799,7 +803,12 @@ impl Workspaces {
         }
     }
 
-    fn write_as(&self, owner: &str, core: Option<&Core>, leaving: bool) -> Result<(), String> {
+    fn write_as(
+        &self,
+        owner: &str,
+        core: Option<&Core>,
+        leaving: bool,
+    ) -> Result<(), api::Message> {
         let Some(writing) = self.lock().get(owner).map(|held| Arc::clone(&held.writing)) else {
             return Ok(());
         };
@@ -836,7 +845,7 @@ impl Workspaces {
             }
             (held.file.clone(), held.saved())
         };
-        let text = serde_json::to_string_pretty(&state).map_err(|e| e.to_string())?;
+        let text = serde_json::to_string_pretty(&state).map_err(|e| api::foreign(e.to_string()))?;
         match api::workspace::write_workspace(&file, &text) {
             Ok(()) => Ok(()),
             Err(err) => {
@@ -845,7 +854,7 @@ impl Workspaces {
                 match held.get_mut(owner) {
                     Some(held) if !held.warned => {
                         held.warned = true;
-                        Err(NOT_SAVED.to_owned())
+                        Err(not_saved())
                     }
                     _ => Ok(()),
                 }
@@ -872,7 +881,7 @@ fn shown_part(part: WindowPart) -> Option<WindowPart> {
 /// To a project window: a message about its window layout for the status bar („Cannot Save the Window Layout“).
 #[derive(Clone, Debug, Serialize, Type, Event)]
 #[serde(transparent)]
-pub struct WorkspaceNoticeEvent(pub String);
+pub struct WorkspaceNoticeEvent(pub api::Message);
 
 /// Writes the state of the project of window `owner` in [`DEBOUNCE`], unless a write is scheduled already.
 pub(crate) fn save_soon(app: &AppHandle, owner: &str) {
@@ -915,7 +924,7 @@ pub(crate) fn stay(app: &AppHandle, owner: &str) {
 }
 
 /// Shows `message` in the status bar of the project window `owner`.
-pub(crate) fn notice(app: &AppHandle, owner: &str, message: String) {
+pub(crate) fn notice(app: &AppHandle, owner: &str, message: api::Message) {
     if let Err(err) = WorkspaceNoticeEvent(message).emit_to(app, owner) {
         tracing::debug!(%err, "the project window is gone");
     }
@@ -1138,7 +1147,7 @@ mod tests {
     use super::*;
 
     /// Opens the project in `target` in the window `label`, as far as its state goes.
-    fn open(workspaces: &Workspaces, label: &str, target: &Utf8Path) -> Option<String> {
+    fn open(workspaces: &Workspaces, label: &str, target: &Utf8Path) -> Option<api::Message> {
         workspaces.install(label, workspaces.prepare(target, None))
     }
 
@@ -1249,7 +1258,7 @@ mod tests {
             drop(workspaces.prepare(&root, None));
             assert!(file.exists());
             // Opened: the default for everything, a message once, the file set aside.
-            assert_eq!(open(&workspaces, "main", &root).as_deref(), Some(RESET));
+            assert_eq!(open(&workspaces, "main", &root), Some(reset()));
             assert_eq!(workspaces.part("main"), None);
             assert_eq!(open(&workspaces, "main", &root), None, "once");
             assert!(!file.exists());
@@ -1275,7 +1284,7 @@ mod tests {
             !workspaces.set_part("main", "main", focused()),
             "a state is held and would be written over the file"
         );
-        assert_eq!(notice.as_deref(), Some(NOT_SAVED));
+        assert_eq!(notice, Some(not_saved()));
         assert!(file.exists());
     }
 
@@ -1574,7 +1583,7 @@ mod tests {
         std::fs::create_dir_all(&file).unwrap_or_else(|e| panic!("{e}"));
         let workspaces = Workspaces::new(None);
         let notice = open(&workspaces, "main", &root);
-        assert_eq!(notice.as_deref(), Some(NOT_SAVED));
+        assert_eq!(notice, Some(not_saved()));
         assert!(!workspaces.set_part("main", "main", focused()));
         workspaces
             .write("main", None)

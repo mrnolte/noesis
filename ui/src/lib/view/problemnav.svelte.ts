@@ -1,7 +1,7 @@
 // The problems of a view tab: marks along the scroll bar, F2 from one to the next, a place shown with its popup.
 
 import { tick } from "svelte";
-import type { Anchor, ViewProblem } from "../api/bindings";
+import type { Anchor, Message, ViewProblem } from "../api/bindings";
 import type { popupContext } from "../popup/side.svelte";
 import { locateInView } from "../problems/locate";
 import { anchorKey as problemKey, nextProblem } from "../problems/navigate";
@@ -162,7 +162,7 @@ export class ProblemNav {
   }
 
   /** Whether the item in focus has problems; else why not. */
-  readonly problemsHere = (): true | string => (problemIds(this.marksHere()).length > 0 ? true : NO_PROBLEMS_HERE);
+  readonly problemsHere = (): true | Message => (problemIds(this.marksHere()).length > 0 ? true : NO_PROBLEMS_HERE);
 
   /** Alt+Enter: the problems of the item in focus with their fixes, pinned. */
   readonly showFixesHere = () => showFixesAt(this.marksHere(), (element, ids) => this.popups.pin(element, ids, null));

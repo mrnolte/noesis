@@ -2,18 +2,19 @@
 // Unchanged buffers reload disk changes silently; those with changes of their own ask before overwriting. The text of
 // a file that is gone counts as unsaved: it may be the last copy. Only a save asked for creates the file again.
 
-import { commands, type FileVersionDto, type UnsavedText } from "../api/bindings";
+import { commands, type FileVersionDto, type Message, type UnsavedText } from "../api/bindings";
 import { call, CoreError } from "../api/core";
 import { isAbsolute, parentOf } from "../paths";
 import { Requests, type Ticket } from "../async/requests";
 import { uiSettings } from "../settings.svelte";
+import { msg } from "../i18n/i18n.svelte";
 
 /** What the status bar says when a file does not open as text, by the core's error code. */
-const CANNOT_OPEN: Record<string, string> = {
-  NotUtf8: "Cannot Open: Not UTF-8 Text",
-  Binary: "Cannot Open: Binary File",
-  TooLarge: "Cannot Open: Larger than 20 MB",
-  NotFound: "Cannot Open: File Not Found",
+const CANNOT_OPEN: Record<string, Message> = {
+  NotUtf8: msg("text-not-utf8"),
+  Binary: msg("text-binary"),
+  TooLarge: msg("text-too-large"),
+  NotFound: msg("text-not-found"),
 };
 
 /** How often `saveAll` saves again what was typed while it saved. */
@@ -85,7 +86,7 @@ class TextBuffer {
 /** What the buffers need of their window. */
 interface TextHost {
   /** A message in the status bar. */
-  notify(notice: { kind: "info" | "warning"; text: string }): void;
+  notify(notice: { kind: "info" | "warning"; text: Message }): void;
   report(err: unknown): void;
   /** Saving found the file changed on disk, to what `disk` holds: the user picks „Overwrite“ (of that version) or
    *  „Reload“. */

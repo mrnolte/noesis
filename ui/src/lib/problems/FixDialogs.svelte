@@ -3,10 +3,11 @@
   to apply another change.
 -->
 <script lang="ts">
+  import { openDialogWords } from "../shell/opendialog";
   import { onMount, untrack } from "svelte";
-  import { commands } from "../api/bindings";
-  import { call } from "../api/core";
-  import { worded } from "../i18n/i18n.svelte";
+  import { commands, type Message } from "../api/bindings";
+  import { call, messageOf } from "../api/core";
+  import { t, worded } from "../i18n/i18n.svelte";
   import Dialog from "../shell/Dialog.svelte";
   import { DialogAction, type QuickfixRequest } from "../shell/dialogs.svelte";
   import Tokens from "../row/Tokens.svelte";
@@ -20,7 +21,7 @@
   let text = $state(untrack(() => request.type === "quickfixInput" ? request.value.initial : ""));
   let field: HTMLInputElement | undefined = $state();
   /** Why the fix did not take the text; gone with the next change of it. */
-  let refused = $state<{ text: string; why: string } | null>(null);
+  let refused = $state<{ text: string; why: Message } | null>(null);
   const why = $derived(refused?.text === text.trim() ? refused.why : null);
 
   onMount(() => field?.focus());
@@ -41,7 +42,7 @@
   async function browse() {
     if (dialog.type !== "input" || !current()) return;
     try {
-      const chosen = await call(commands.chooseFile(worded(dialog.prompt)));
+      const chosen = await call(commands.chooseFile(openDialogWords(worded(dialog.prompt))));
       if (chosen !== null && current()) text = chosen;
     } catch (error) {
       report(error);
@@ -54,7 +55,7 @@
     if (asked.type !== "input" || value === "" || !current()) return;
     refused = null;
     void action.run(() => asked.resolve(value), (error) => {
-      refused = { text: value, why: error instanceof Error ? error.message : String(error) };
+      refused = { text: value, why: messageOf(error) };
       field?.focus();
     });
   }
@@ -63,7 +64,7 @@
 {#if dialog.type === "preview" && preview}
   <Dialog onsubmit={apply} busy={action.busy} title={worded(dialog.title)} {onclose}>
     <div class="qp">
-      {#if dialog.changed}<div class="note">The Project Changed; This Is What the Fix Does Now.</div>{/if}
+      {#if dialog.changed}<div class="note">{t("fix-preview-changed")}</div>{/if}
       {#each preview.removed as tokens, i (i)}
         <div class="line rm"><span class="sign">−</span><Tokens {tokens} /></div>
       {/each}
@@ -76,7 +77,7 @@
         </ul>
       {/if}
       {#if preview.removed.length === 0 && preview.added.length === 0 && preview.other.length === 0}
-        <div class="note">No Axioms Change.</div>
+        <div class="note">{t("fix-no-axioms")}</div>
       {/if}
       {#if preview.files.length > 0}
         <div class="files">
@@ -87,8 +88,8 @@
       {/if}
     </div>
     {#snippet footer()}
-      <button type="button" class="btn" onclick={onclose}>Cancel</button>
-      <button type="button" class="btn pri" disabled={action.busy} onclick={apply}>Apply</button>
+      <button type="button" class="btn" onclick={onclose}>{t("button-cancel")}</button>
+      <button type="button" class="btn pri" disabled={action.busy} onclick={apply}>{t("button-apply")}</button>
     {/snippet}
   </Dialog>
 {:else if dialog.type === "input"}
@@ -97,13 +98,13 @@
       <label for="fix-input">{worded(dialog.prompt)}</label>
       <div class="row">
         <input id="fix-input" class="in lg" type="text" bind:this={field} bind:value={text} spellcheck="false" aria-invalid={why !== null} aria-describedby={why === null ? undefined : "fix-refused"} />
-        {#if dialog.kind === "FilePath"}<button type="button" class="btn" onclick={() => void browse()}>Browse…</button>{/if}
+        {#if dialog.kind === "FilePath"}<button type="button" class="btn" onclick={() => void browse()}>{t("button-browse")}</button>{/if}
       </div>
-      {#if why !== null}<div class="refused" id="fix-refused" role="alert">{why}</div>{/if}
+      {#if why !== null}<div class="refused" id="fix-refused" role="alert">{worded(why)}</div>{/if}
     </div>
     {#snippet footer()}
-      <button type="button" class="btn" onclick={onclose}>Cancel</button>
-      <button type="button" class="btn pri" disabled={action.busy || text.trim() === ""} onclick={submit}>OK</button>
+      <button type="button" class="btn" onclick={onclose}>{t("button-cancel")}</button>
+      <button type="button" class="btn pri" disabled={action.busy || text.trim() === ""} onclick={submit}>{t("button-ok")}</button>
     {/snippet}
   </Dialog>
 {/if}

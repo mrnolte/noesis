@@ -7,7 +7,7 @@ import { uiSettings } from "../settings.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import LanguageTool from "./LanguageTool.svelte";
 import { ToolLayout } from "./layout.svelte";
-import { cleanUp, emitCore, mountTest, pressAt, uiSettingsOf, until, windowKeys } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, noticeText, pressAt, uiSettingsOf, until, windowKeys } from "../../test/helpers";
 
 
 afterEach(() => cleanUp());
@@ -410,7 +410,7 @@ describe("pages of the language window as the model changes", () => {
     await tick();
     expect(ws.tabs.length).toBe(0);
     later.resolve({ revision: 5, pending: false, total: 1, items: [item("elsewhere", 9)] });
-    await until(() => ws.notice?.text === "Item No Longer Exists");
+    await until(() => noticeText(ws) === "Item No Longer Exists");
     expect(ws.tabs.length).toBe(0);
   });
 });

@@ -7,7 +7,8 @@ import { type Component, type ComponentType, mount, type MountOptions, type Svel
 import { expect, vi } from "vitest";
 import type { ProjectWindow } from "../lib/actions/context";
 import { windowKeydown } from "../lib/actions/registry";
-import type { CoreEventKind, UiSettingsDto } from "../lib/api/bindings";
+import type { CoreEventKind, Message, UiSettingsDto } from "../lib/api/bindings";
+import { worded } from "../lib/i18n/i18n.svelte";
 import { uiSettings } from "../lib/settings.svelte";
 import type { Workspace } from "../lib/shell/workspace.svelte";
 
@@ -131,4 +132,9 @@ export function uiSettingsOf(changes: Partial<UiSettingsDto> = {}): UiSettingsDt
 /** A text of `length` characters: the text before changes a test makes, where only its length matters. */
 export function textOf(length: number): Text {
   return Text.of(["x".repeat(length)]);
+}
+
+/** What the status bar of `ws` says, in English; empty without a notice. */
+export function noticeText(ws: { notice: { text: Message } | null } | null): string {
+  return ws?.notice ? worded(ws.notice.text, "en") : "";
 }

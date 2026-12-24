@@ -45,7 +45,7 @@
   import { RowMoves } from "./rowmove.svelte";
   import { EMPTY_TARGET, keyTargets, menuTargets, runMenu as run, type MenuView } from "./targets";
   import type { VGroup } from "./model";
-  import { msg, worded } from "../i18n/i18n.svelte";
+  import { msg, t, worded } from "../i18n/i18n.svelte";
 
   let { ws, tab: current }: { ws: Workspace; tab: Tab } = $props();
 
@@ -204,13 +204,13 @@
         label: ws.ontologyName(info.id),
         checked: has ? "✓" : "",
         disabled: has || !editable,
-        title: has ? "Declares It Already" : editable ? undefined : "Read-Only",
+        title: has ? t("view-declares-already") : editable ? undefined : t("read-only"),
         run: () => {
           if (current.key === key) void call(commands.declareEntity(iri, info.id, s.revision())).catch((err) => ws.report(err));
         },
       };
     });
-    menu = { entries, ...menuAt({ x: event.clientX, y: event.clientY }, event.currentTarget as HTMLElement), label: "Declare in Ontology" };
+    menu = { entries, ...menuAt({ x: event.clientX, y: event.clientY }, event.currentTarget as HTMLElement), label: t("view-declare-in") };
   }
 
   // The marks along the scroll bar follow the items, the problems and the height of the list, once it has settled.
@@ -340,7 +340,7 @@
     const targets = element ? menuTargets(element, menuView) : [];
     const parts = (targets.length > 0 ? targets : [EMPTY_TARGET]).map((t) => targetEntries(viewMenuContext(ws, current, t, runMenu)));
     const entries = parts.flatMap((part, i) => (i === 0 ? part : [{ kind: "separator" as const }, ...part]));
-    menu = { entries, ...menuAt(point, element), label: "Context Menu" };
+    menu = { entries, ...menuAt(point, element), label: t("menu-context") };
   }
 
   function runMenu(action: MenuAction) {
@@ -462,7 +462,7 @@
         <!-- svelte-ignore a11y_no_static_element_interactions (the line in the list is the keyboard's way) -->
         <span class="fiw" ondblclick={(e) => !(e.target as HTMLElement).closest("button") && void toIri()}>
           <IriLine
-            label={head.kind === "Ontology" ? "Ontology IRI" : "IRI"}
+            label={head.kind === "Ontology" ? t("ontology-iri") : t("iri")}
             value={head.iri}
             editable={false}
             entity={head.kind !== "Ontology"}
@@ -480,10 +480,10 @@
     <div class="vtools"><ViewTools {ws} tab={current} {hidden} {problems} onjump={(id) => void jumpTo(id)} onstep={(forward) => void step(forward)} /></div>
   {/if}
   {#if progress !== undefined && !error && !overdue}
-    <div class="progress" transition:fade><ProgressBar value={progress} label="Mapping Source Texts" track={false} /></div>
+    <div class="progress" transition:fade><ProgressBar value={progress} label={t("view-mapping")} track={false} /></div>
   {/if}
   {#if error}
-    <p class="error" role="alert">{error}</p>
+    <p class="error" role="alert">{worded(error)}</p>
   {:else if !view || overdue}
     <!-- A new target waited `STALE_MS` with the old view already: the skeleton shows at once. -->
     <Skeleton shape={target.type === "ontology" ? "ontology" : "entity"} delay={overdue ? 0 : STALE_MS} />
@@ -531,7 +531,7 @@
           {#if it.type === "head" && view}
             <div class="ind head">
               <IriLine
-                label="IRI"
+                label={t("iri")}
                 value={view.head.iri}
                 editable={false}
                 entity
@@ -551,9 +551,9 @@
                 {#if it.count !== null}<span class="cnt">{it.count}</span>{/if}
               </button>
               {#if bare && bare.add !== null && bare.add !== "Characteristic"}
-                <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === bare.id} title="Add {worded(it.title)}" aria-label="Add {worded(it.title)}" onclick={() => addTo(bare.id)}><Plus /></button>
+                <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === bare.id} title={t("action-add-something", { what: worded(it.title) })} aria-label={t("action-add-something", { what: worded(it.title) })} onclick={() => addTo(bare.id)}><Plus /></button>
               {:else if bare && bare.id === "declarations" && target.type === "entity"}
-                <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === bare.id} title="Declare in Another Ontology" aria-label="Declare in Another Ontology" onclick={declareMenu}><Plus /></button>
+                <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === bare.id} title={t("view-declare")} aria-label={t("view-declare")} onclick={declareMenu}><Plus /></button>
               {/if}
             </div>
           {:else if it.type === "group"}
@@ -564,31 +564,31 @@
                 {#if it.count !== null}<span class="cnt">{it.count}</span>{/if}
               </button>
               {#if it.group.add !== null}
-                <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === it.group.id} title="Add {worded(it.group.title)}" aria-label="Add {worded(it.group.title)}" onclick={() => addTo(it.group.id)}><Plus /></button>
+                <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === it.group.id} title={t("action-add-something", { what: worded(it.group.title) })} aria-label={t("action-add-something", { what: worded(it.group.title) })} onclick={() => addTo(it.group.id)}><Plus /></button>
               {:else if it.group.id === "declarations" && target.type === "entity"}
-                <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === it.group.id} title="Declare in Another Ontology" aria-label="Declare in Another Ontology" onclick={declareMenu}><Plus /></button>
+                <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === it.group.id} title={t("view-declare")} aria-label={t("view-declare")} onclick={declareMenu}><Plus /></button>
               {/if}
             </div>
           {:else if it.type === "annotationHead"}
-            <div class="ann-head" role="row" aria-label="Annotation Columns">
-              {#each [{ title: "Property", key: PROPERTY_COLUMN, min: COLUMN_MIN }, { title: "Type", key: TYPE_COLUMN, min: TYPE_MIN }] as column (column.key)}
-                <span class="ann-th" role="columnheader">{column.title}<span class="cgrip" role="separator" aria-orientation="vertical" aria-label="Resize {column.title}" title="Drag to Resize · Double-Click to Reset"
+            <div class="ann-head" role="row" aria-label={t("view-annotation-columns")}>
+              {#each [{ title: t("row-property"), key: PROPERTY_COLUMN, min: COLUMN_MIN }, { title: t("row-type"), key: TYPE_COLUMN, min: TYPE_MIN }] as column (column.key)}
+                <span class="ann-th" role="columnheader">{column.title}<span class="cgrip" role="separator" aria-orientation="vertical" aria-label={t("view-resize", { name: column.title })} title={t("view-resize-tip")}
                   onpointerdown={(e) => dragColumn(e, (e.currentTarget.parentElement as HTMLElement).offsetWidth, column.min, (w) => (ws.columns[column.key] = w))}
                   ondblclick={() => delete ws.columns[column.key]}></span></span>
               {/each}
-              <span role="columnheader">Value</span>
+              <span role="columnheader">{t("row-value")}</span>
             </div>
           {:else if it.type === "thead"}
-            <TableRow table={it.group.id} head label="{worded(it.group.title)} Columns">
+            <TableRow table={it.group.id} head label={t("view-columns", { name: worded(it.group.title) })}>
               {#each TABLES[it.group.id] ?? [] as column, c (c)}
                 {@const key = columnKey(it.group.id, c)}
                 <span class="td th-cell" class:num={column.num} role="columnheader"
-                  >{column.title}{#if column.title !== ""}<!-- The border at its right: drag to resize, double click resets. --><span
+                  >{#if column.title !== null}{worded(column.title)}<!-- The border at its right: drag to resize, double click resets. --><span
                       class="cgrip"
                       role="separator"
                       aria-orientation="vertical"
-                      aria-label="Resize {column.title}"
-                      title="Drag to Resize · Double-Click to Reset"
+                      aria-label={t("view-resize", { name: column.title })}
+                      title={t("view-resize-tip")}
                       onpointerdown={(e) => dragColumn(e, (e.currentTarget.parentElement as HTMLElement).offsetWidth, COLUMN_MIN, (w) => (ws.columns[key] = w))}
                       ondblclick={() => delete ws.columns[key]}
                     ></span>{/if}</span
@@ -598,7 +598,7 @@
           {:else if it.type === "entry"}
             {#if grip(it) === "drag" || (grip(it) === "why" && it.group.id === "imports.direct")}
               <!-- Drag to reorder in the text. -->
-              <span class="rgrip" role="presentation" title="Drag to Reorder · Alt+↑ / Alt+↓" onpointerdown={(e) => dragRow(e, it)}>{@html icons.grip}</span>
+              <span class="rgrip" role="presentation" title={t("view-reorder-tip")} onpointerdown={(e) => dragRow(e, it)}>{@html icons.grip}</span>
             {/if}
             {#if it.entry.type === "row" && pending(it.entry.row)}
               <!-- Its content is on the way. -->
@@ -682,7 +682,7 @@
             <div class="gap"></div>
           {:else if it.type === "empty"}
             <button type="button" class="none-add" onclick={() => addTo(it.group.id)}>
-              <Plus /> Add {worded(it.group.title)}
+              <Plus /> {t("action-add-something", { what: worded(it.group.title) })}
             </button>
           {/if}
         </div>

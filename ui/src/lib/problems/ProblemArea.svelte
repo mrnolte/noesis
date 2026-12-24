@@ -16,6 +16,7 @@
   import type { Workspace } from "../shell/workspace.svelte";
   import Message from "./Message.svelte";
   import { NO_QUICK_FIXES, switchRuleOff, runFix, suppress } from "./quickfix";
+  import { oneOf, t, worded } from "../i18n/i18n.svelte";
 
   let {
     ws,
@@ -115,8 +116,6 @@
     if (active === null || active === document.body || active === trigger || popup.contains(active)) box.focus();
   });
 
-  const LABEL: Record<string, string> = { Error: "ERROR", Warning: "WARNING", WeakWarning: "WEAK WARNING", Info: "INFO" };
-
   async function apply(d: Diagnostic, index: number) {
     onclose?.();
     await runFix(ws, d, index);
@@ -144,14 +143,14 @@
 
 {#if diagnostics.length > 0}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-  <div class="pa" class:pinned bind:this={box} tabindex={pinned ? 0 : -1} role="group" aria-label="Problems" {onkeydown}>
+  <div class="pa" class:pinned bind:this={box} tabindex={pinned ? 0 : -1} role="group" aria-label={t("menu-problems")} {onkeydown}>
     {#if pinned}
-      <button type="button" class="x" title="Close (Esc)" aria-label="Close" onclick={() => onclose?.()}>{@html icons.x}</button>
+      <button type="button" class="x" title={t("button-close-esc")} aria-label={t("button-close")} onclick={() => onclose?.()}>{@html icons.x}</button>
     {/if}
     {#each shown as d, di (d.id)}
       <div class="pd">
         <div class="ph">
-          <span class="ip-sev sev-{d.severity}">{LABEL[d.severity]}</span>
+          <span class="ip-sev sev-{d.severity}">{t("problems-severity", { severity: oneOf(d.severity) })}</span>
           <Message text={d.message} />
         </div>
         {#if d.detail}<div class="pdet"><Message text={d.detail} /></div>{/if}
@@ -175,30 +174,32 @@
           </ul>
         {:else if pinned}
           <!-- Asked for with Show Quick Fixes: it says there is none; a hover shows the problem alone. -->
-          <div class="nofix">{NO_QUICK_FIXES}</div>
+          <div class="nofix">{worded(NO_QUICK_FIXES)}</div>
         {/if}
       </div>
     {/each}
     {#if !all && diagnostics.length > MAX}
-      <button type="button" class="more" onclick={() => (all = true)}>+{diagnostics.length - MAX} More</button>
+      <button type="button" class="more" onclick={() => (all = true)}>{t("popup-more", { count: diagnostics.length - MAX })}</button>
     {/if}
     <div class="pf">
       <!-- Suppressions and rules live in the project settings; a single file has none. -->
       {#if hasProjectSettings(ws)}
         <span class="sup">
-          <button type="button" class="sbtn" aria-expanded={menu} onclick={() => (menu = !menu)}>Suppress ▸</button>
+          <button type="button" class="sbtn" aria-expanded={menu} onclick={() => (menu = !menu)}>{t("problems-suppress")}</button>
           {#if menu && first}
             <div class="smenu" role="menu">
               {#if first.suppressible}
-                <button type="button" role="menuitem" onclick={() => { menu = false; onclose?.(); void suppress(ws, first, "Here"); }}>Suppress Here</button>
+                <button type="button" role="menuitem" onclick={() => { menu = false; onclose?.(); void suppress(ws, first, "Here"); }}>{t("action-suppress-here")}</button>
               {/if}
-              <button type="button" role="menuitem" onclick={() => { menu = false; onclose?.(); void suppress(ws, first, "File"); }}>Suppress in File</button>
-              <button type="button" role="menuitem" onclick={() => { menu = false; onclose?.(); void switchRuleOff(ws, first); }}>Disable Rule {first.rule}</button>
+              <button type="button" role="menuitem" onclick={() => { menu = false; onclose?.(); void suppress(ws, first, "File"); }}>{t("action-suppress-in-file")}</button>
+              <button type="button" role="menuitem" onclick={() => { menu = false; onclose?.(); void switchRuleOff(ws, first); }}>{t("action-disable-this-rule", { rule: first.rule })}</button>
             </div>
           {/if}
         </span>
       {/if}
-      <span class="keys">{#if position}Problem {position.n} of {position.of} · {actionKey(nextProblem)} Next{:else}{actionKey(quickFixes)} · {actionKey(nextProblem)} Next Problem{/if}</span>
+      <span class="keys">{position
+          ? t("problems-at", { at: position.n, count: position.of, key: actionKey(nextProblem) })
+          : t("problems-keys", { fixes: actionKey(quickFixes), next: actionKey(nextProblem) })}</span>
     </div>
   </div>
 {/if}

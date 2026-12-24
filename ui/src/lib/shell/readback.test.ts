@@ -1,7 +1,7 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Diagnostic, ErrorDto } from "../api/bindings";
-import { foreign } from "../i18n/i18n.svelte";
+import { foreign, worded } from "../i18n/i18n.svelte";
 import { CoreError } from "../api/core";
 import { Workspace } from "./workspace.svelte";
 import { cleanUp, until } from "../../test/helpers";
@@ -62,7 +62,7 @@ describe("a change RDF reads back differently", () => {
     w.report(refused(9));
     const shown = w.notifications.list[0];
     expect(shown?.kind).toBe("error");
-    expect(shown?.actions.map((a) => a.label)).toEqual(["Keep What RDF Reads", "Go to Command Target", "Show", "Copy"]);
+    expect(shown?.actions.map((a) => worded(a.label))).toEqual(["Keep What RDF Reads", "Go to Command Target", "Show", "Copy"]);
     shown?.actions[0]?.run();
     await until(() => calls.some(([cmd]) => cmd === "accept_read_back"));
     expect(calls.find(([cmd]) => cmd === "accept_read_back")?.[1]).toEqual({ token: 9 });

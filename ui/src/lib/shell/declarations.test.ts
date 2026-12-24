@@ -6,7 +6,7 @@ import { CoreError } from "../api/core";
 import MissingDeclarationsDialog from "./MissingDeclarations.svelte";
 import { Workspace } from "./workspace.svelte";
 import { cleanUp, mountTest, until } from "../../test/helpers";
-import { foreign } from "../i18n/i18n.svelte";
+import { foreign, worded } from "../i18n/i18n.svelte";
 
 let ws: Workspace | null = null;
 
@@ -92,7 +92,7 @@ describe("missing declarations", () => {
     flushSync();
     document.querySelector<HTMLInputElement>('input[type="checkbox"]')?.click();
     button("Add Declaration").click();
-    await until(() => w.notifications.list.some((n) => n.text.includes("Cannot write settings")));
+    await until(() => w.notifications.list.some((n) => worded(n.text).includes("Cannot write settings")));
     expect(calls).toEqual([{ token: 7, remember: true }]);
     expect(w.declarations.question?.token).toBe(7);
     await w.declarations.add(false);
