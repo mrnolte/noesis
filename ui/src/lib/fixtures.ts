@@ -2,6 +2,7 @@
 // Rust type breaks them at `pnpm check`.
 
 import type { AxiomIdDto, EntityPatch, EntityView, Group, OntologyView, Row, ShownPath, TokenDto } from "./api/bindings";
+import { msg } from "./i18n/i18n.svelte";
 
 const space: TokenDto = { type: "Space", text: " " };
 
@@ -59,7 +60,7 @@ const mfg = "https://w3id.org/acme/mfg#";
 const bfo = "http://purl.obolibrary.org/obo/";
 
 /** An entity view without the ids of its groups, which `withIds` takes from their rows. */
-type Draft = Omit<EntityView, "sections"> & { sections: { id: string; title: string; groups: Omit<Group, "ids">[] }[] };
+type Draft = Omit<EntityView, "sections"> & { sections: { id: string; title: Group["title"]; groups: Omit<Group, "ids">[] }[] };
 
 /** `view` with the ids of each group from its rows (all rows come with a short view). */
 export function withIds(view: Draft): EntityView {
@@ -75,7 +76,7 @@ export function machineView(revision = 4): EntityView {
     partial: false,
     iri: `${mfg}Machine`,
     name: "Machine",
-    shown: { text: "Machine", source: "From the IRI Fragment", ambiguous: null },
+    shown: { text: "Machine", source: msg("name-from-fragment"), ambiguous: null },
     kinds: ["Class"],
     editable: true,
     imported_from: null,
@@ -87,11 +88,11 @@ export function machineView(revision = 4): EntityView {
     sections: [
       {
         id: "declarations",
-        title: "Declarations",
+        title: msg("section-declarations"),
         groups: [
           {
             id: "declarations",
-            title: "Declarations",
+            title: msg("section-declarations"),
             add: null,
             rows: [
               row(137, [
@@ -109,12 +110,12 @@ export function machineView(revision = 4): EntityView {
       },
       {
         id: "description",
-        title: "Description",
+        title: msg("section-description"),
         groups: [
-          { id: "class.equivalentTo", title: "Equivalent To", add: null, rows: [] },
+          { id: "class.equivalentTo", title: msg("slot-equivalent-to"), add: null, rows: [] },
           {
             id: "class.subClassOf",
-            title: "SubClass Of",
+            title: msg("slot-subclass-of"),
             add: null,
             rows: [
               expr(row(86, [entity("Asset", `${mfg}Asset`)])),
@@ -134,11 +135,11 @@ export function machineView(revision = 4): EntityView {
       },
       {
         id: "usages",
-        title: "Usages",
+        title: msg("section-usages"),
         groups: [
           {
             id: "usages",
-            title: "Usages",
+            title: msg("section-usages"),
             add: null,
             rows: [
               {
@@ -203,8 +204,8 @@ export function mfgView(revision = 4): OntologyView {
         ]),
       ],
       metrics: [
-        { name: "Axioms", value: 249 },
-        { name: "Classes", value: 25 },
+        { name: msg("metric-axioms"), value: 249 },
+        { name: msg("metric-classes"), value: 25 },
       ],
     },
     imports: [

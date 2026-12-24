@@ -178,7 +178,7 @@ impl SeverityCounts {
 pub struct ProblemGroup {
     /// What it is.
     pub key: ProblemGroupKey,
-    /// Project, or the path of the file relative to the project folder.
+    /// The path of the file relative to the project folder; empty for the group of the project.
     pub title: String,
     /// The problems in it, by severity.
     pub counts: SeverityCounts,
@@ -199,7 +199,7 @@ pub struct ProblemSummary {
     /// model only, which the views need.
     pub positioned: bool,
     /// Why the check of this revision failed, if it did (an error or a panic of the build); `retry_check` tries again.
-    pub failed: Option<String>,
+    pub failed: Option<Message>,
     /// The fingerprint of the lists its groups come from; see [`ProblemPage::stand`].
     pub stand: u64,
 }
@@ -426,7 +426,7 @@ impl DiagnosticIndex {
                     },
                 };
                 let title = match &key {
-                    ProblemGroupKey::Project => "Project".to_owned(),
+                    ProblemGroupKey::Project => String::new(),
                     ProblemGroupKey::File { path, .. } => crate::paths::shown(root, path),
                 };
                 Group { key, title, items }

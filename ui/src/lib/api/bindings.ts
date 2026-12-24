@@ -1822,7 +1822,7 @@ export type Group = {
 	/**  A stable id, e.g. `class.subClassOf`. */
 	id: string,
 	/**  The title. */
-	title: string,
+	title: Message,
 	/**
 	 *  What the add row of the group takes; `None` if nothing can be added here (no editable current ontology,
 	 *  or a group without a form to type in). The core decides.
@@ -1842,7 +1842,7 @@ export type GroupOrder = {
 	/**  The id of the group. */
 	id: string,
 	/**  The title. */
-	title: string,
+	title: Message,
 	/**  What its add row takes. */
 	add: FieldKind | null,
 	/**  The ids of its rows, in order. */
@@ -1900,7 +1900,7 @@ export type ImportInfo = {
 	/**  For a web cache entry: when it was last checked, in ms since 1970. */
 	cached_ms: number | null,
 	/**  Why it did not resolve. */
-	reason: string | null,
+	reason: Message | null,
 	/**  How many entities the imported document declares that this document uses; `None` while it is not loaded. */
 	referenced: number | null,
 };
@@ -2319,7 +2319,7 @@ export type Message = {
 /**  One figure. */
 export type Metric = {
 	/**  What is counted, e.g. „Classes“. */
-	name: string,
+	name: Message,
 	/**  How many. */
 	value: number,
 };
@@ -2416,7 +2416,7 @@ export type NameDto = {
 	 */
 	text: string,
 	/**  Where it comes from, for the tooltip: „From rdfs:label@en“, „From the IRI Fragment“. */
-	source: string,
+	source: Message,
 	/**  The name it shares with other entities, if any; `text` then tells it apart where it can. */
 	ambiguous: string | null,
 };
@@ -2777,7 +2777,7 @@ export type Platform =
 /**  An axiom of the description in the popup of an entity: its group and what its row shows. */
 export type PopupAxiom = {
 	/**  The title of its group, e.g. „SubClass Of“. */
-	group: string,
+	group: Message,
 	/**  What the row shows. */
 	tokens: TokenDto[],
 };
@@ -2833,7 +2833,7 @@ export type ProblemFilter = {
 export type ProblemGroup = {
 	/**  What it is. */
 	key: ProblemGroupKey,
-	/**  Project, or the path of the file relative to the project folder. */
+	/**  The path of the file relative to the project folder; empty for the group of the project. */
 	title: string,
 	/**  The problems in it, by severity. */
 	counts: SeverityCounts,
@@ -2894,7 +2894,7 @@ export type ProblemSummary = {
 	 */
 	positioned: boolean,
 	/**  Why the check of this revision failed, if it did (an error or a panic of the build); `retry_check` tries again. */
-	failed: string | null,
+	failed: Message | null,
 	/**  The fingerprint of the lists its groups come from; see [`ProblemPage::stand`]. */
 	stand: number,
 };
@@ -3348,7 +3348,7 @@ export type Section = {
 	/**  A stable id, e.g. `description`. */
 	id: string,
 	/**  The title, e.g. „Description“. */
-	title: string,
+	title: Message,
 	/**  The groups. */
 	groups: Group[],
 };
@@ -3358,7 +3358,7 @@ export type SectionOrder = {
 	/**  The id of the section. */
 	id: string,
 	/**  The title. */
-	title: string,
+	title: Message,
 	/**  The groups. */
 	groups: GroupOrder[],
 };

@@ -21,6 +21,7 @@ mod schema;
 mod suppressions;
 mod value;
 pub mod workspace;
+mod wrong;
 
 pub use change::{USER_SETTINGS, plan, plan_value, user_settings_file, write_planned};
 pub use diagnostics::{
@@ -41,3 +42,4 @@ pub use suppressions::{
     SUPPRESSIONS, Suppression, read_suppressions, with_suppression, without_suppression,
 };
 pub use value::{Choice, SettingValue, TargetEntry, Value};
+pub use wrong::{Form, Wrong};

@@ -6,6 +6,7 @@
 //! them apart; the name they share may follow in parentheses („SOMA:State (State)“). Only the entity index sees all
 //! names, so only it tells them apart.
 
+use crate::message::{Message, msg};
 use model::label::{SKOS_PREF_LABEL, labels_of};
 use model::vocab::RDFS_LABEL;
 use model::{Iri, Prefixes, Snapshot, tokens};
@@ -19,7 +20,7 @@ pub struct NameDto {
     /// share in parentheses.
     pub text: String,
     /// Where it comes from, for the tooltip: „From rdfs:label@en“, „From the IRI Fragment“.
-    pub source: String,
+    pub source: Message,
     /// The name it shares with other entities, if any; `text` then tells it apart where it can.
     pub ambiguous: Option<String>,
 }
@@ -406,7 +407,7 @@ impl Names {
     }
 
     /// Where step `at` comes from, for the tooltip.
-    fn source(&self, at: usize, name: &str, prefixes: &Prefixes) -> String {
+    fn source(&self, at: usize, name: &str, prefixes: &Prefixes) -> Message {
         match self.steps.get(at) {
             Some(Step::Annotation { property, lang }) => {
                 let iri = self.properties[*property].as_str();
@@ -416,19 +417,23 @@ impl Names {
                     other => tokens::short_name(other, prefixes),
                 };
                 match lang {
-                    Some(Some(tag)) => format!("From {property}@{tag}"),
-                    _ => format!("From {property}"),
+                    Some(Some(tag)) => msg!(
+                        "name-from-property-tag",
+                        property = text(property),
+                        tag = text(tag.to_string())
+                    ),
+                    _ => msg!("name-from-property", property = text(property)),
                 }
             }
-            Some(Step::Fragment) => "From the IRI Fragment".to_owned(),
+            Some(Step::Fragment) => msg!("name-from-fragment"),
             Some(Step::Prefixed) => match name.split_once(':') {
-                Some(("", _)) => "From the Short Name with the Default Prefix".to_owned(),
+                Some(("", _)) => msg!("name-from-default-prefix"),
                 Some((prefix, _)) if !name.starts_with('<') => {
-                    format!("From the Short Name with Prefix {prefix}:")
+                    msg!("name-from-prefix", prefix = text(prefix.to_owned()))
                 }
-                _ => "From the IRI".to_owned(),
+                _ => msg!("name-from-iri"),
             },
-            Some(Step::Iri) | None => "From the IRI".to_owned(),
+            Some(Step::Iri) | None => msg!("name-from-iri"),
         }
     }
 }
@@ -509,7 +514,7 @@ mod tests {
         assert!(
             settings
                 .problems()
-                .any(|p| p.message.contains("`nonsense`")),
+                .any(|p| p.wrong == settings::Wrong::NoNameSource("nonsense".to_owned())),
             "the entry is a problem of the file"
         );
         let mut expected = Vec::new();

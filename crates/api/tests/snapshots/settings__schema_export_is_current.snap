@@ -12,7 +12,10 @@ expression: schema
       "type": "Text",
       "value": ""
     },
-    "description": "The name the project shows. Without one, the name of its folder shows.",
+    "description": {
+      "id": "option-project-name",
+      "args": {}
+    },
     "levels": [
       "project"
     ],
@@ -28,7 +31,10 @@ expression: schema
       "type": "List",
       "value": []
     },
-    "description": "The languages of the project's content, in their order, as language tags (`en`, `de`). Without any, the languages of the system count.",
+    "description": {
+      "id": "option-project-languages",
+      "args": {}
+    },
     "levels": [
       "project"
     ],
@@ -44,7 +50,10 @@ expression: schema
       "type": "List",
       "value": []
     },
-    "description": "Files in the project folder that do not belong to the project. They can still be imported.",
+    "description": {
+      "id": "option-project-exclude",
+      "args": {}
+    },
     "levels": [
       "project"
     ],
@@ -60,7 +69,10 @@ expression: schema
       "type": "List",
       "value": []
     },
-    "description": "Documents that stay read-only: a file or folder relative to the project folder, or a folder name without `/`, which matches a folder of that name anywhere.",
+    "description": {
+      "id": "option-project-locked",
+      "args": {}
+    },
     "levels": [
       "project",
       "project-local"
@@ -88,7 +100,10 @@ expression: schema
         "prefixed"
       ]
     },
-    "description": "Where the name of an entity comes from, the first source that gives one: `fragment`, `prefixed`, `iri`, or an annotation property (`rdfs:label`, `skos:prefLabel` or an IRI) with `@` and a language tag, `project`, `system` or `*`; without `@`, literals without a tag.",
+    "description": {
+      "id": "option-rendering-names",
+      "args": {}
+    },
     "levels": [
       "user",
       "project"
@@ -105,7 +120,10 @@ expression: schema
       "type": "Bool",
       "value": true
     },
-    "description": "Two entities with the same name take, each, the next source that tells them apart.",
+    "description": {
+      "id": "option-rendering-disambiguate",
+      "args": {}
+    },
     "levels": [
       "user",
       "project"
@@ -122,7 +140,10 @@ expression: schema
       "type": "Bool",
       "value": true
     },
-    "description": "The name entities that were told apart share follows in parentheses.",
+    "description": {
+      "id": "option-rendering-show-ambiguous",
+      "args": {}
+    },
     "levels": [
       "user",
       "project"
@@ -142,7 +163,10 @@ expression: schema
       "type": "Text",
       "value": "camel"
     },
-    "description": "How the words of the name of a new entity join in its IRI: `camel` (`CuttingTool`) or `underscore` (`Cutting_Tool`).",
+    "description": {
+      "id": "option-new-entities-separator",
+      "args": {}
+    },
     "levels": [
       "project"
     ],
@@ -162,7 +186,10 @@ expression: schema
       "type": "Text",
       "value": "title"
     },
-    "description": "How the label of a new entity is written: `title` (`Cutting Tool`), `lower` (`cutting tool`) or `as_typed`.",
+    "description": {
+      "id": "option-new-entities-label-case",
+      "args": {}
+    },
     "levels": [
       "project"
     ],
@@ -181,7 +208,10 @@ expression: schema
       "type": "Text",
       "value": "prefixed"
     },
-    "description": "How the dialog for a new entity shows its IRI: `prefixed` or `full`.",
+    "description": {
+      "id": "option-new-entities-iri-display",
+      "args": {}
+    },
     "levels": [
       "project"
     ],
@@ -197,7 +227,10 @@ expression: schema
       "type": "Text",
       "value": "ontology"
     },
-    "description": "Where the IRIs of new entities begin: `ontology` (the IRI of the target ontology), an IRI, or a prefix with `:`.",
+    "description": {
+      "id": "option-new-entities-namespace",
+      "args": {}
+    },
     "levels": [
       "project"
     ],
@@ -213,7 +246,10 @@ expression: schema
       "type": "Map",
       "value": []
     },
-    "description": "The namespace of new entities for single ontologies, by ontology IRI, file name, or name without extension; as `new_entities.namespace`.",
+    "description": {
+      "id": "option-new-entities-namespaces",
+      "args": {}
+    },
     "levels": [
       "project"
     ],
@@ -226,7 +262,10 @@ expression: schema
     "range": null,
     "choices": [],
     "default": null,
-    "description": "Rules by id: `false` turns one off, `\"Error\"`, `\"Warning\"`, `\"WeakWarning\"` or `\"Info\"` gives it another severity.",
+    "description": {
+      "id": "option-diagnostics-rules",
+      "args": {}
+    },
     "levels": [
       "project",
       "project-local"
@@ -240,7 +279,10 @@ expression: schema
     "range": null,
     "choices": [],
     "default": null,
-    "description": "Groups of rules by key: `false` turns all rules of the group off.",
+    "description": {
+      "id": "option-diagnostics-groups",
+      "args": {}
+    },
     "levels": [
       "project",
       "project-local"
@@ -257,7 +299,10 @@ expression: schema
       "type": "List",
       "value": []
     },
-    "description": "Folders whose files are not checked, relative to the project folder; a name without `/` matches a folder of that name anywhere.",
+    "description": {
+      "id": "option-diagnostics-exclude",
+      "args": {}
+    },
     "levels": [
       "project",
       "project-local"
@@ -271,7 +316,10 @@ expression: schema
     "range": null,
     "choices": [],
     "default": null,
-    "description": "What an ontology and its imports closure should stay within: OWL 2 profiles (`EL`, `QL`, `RL`, `DL`) or a description logic name (`ALC`, `SROIQ(D)`), per file.",
+    "description": {
+      "id": "option-language-target",
+      "args": {}
+    },
     "levels": [
       "project"
     ],
@@ -290,7 +338,10 @@ expression: schema
       "type": "Text",
       "value": "ask"
     },
-    "description": "When a document lacks declarations its format needs to keep what is written: `ask` before adding them, or `add` them without asking.",
+    "description": {
+      "id": "option-write-missing-declarations",
+      "args": {}
+    },
     "levels": [
       "user",
       "project"
@@ -310,7 +361,10 @@ expression: schema
       "type": "Text",
       "value": "reject"
     },
-    "description": "When Turtle or RDF/XML would read changed axioms back as other axioms (an equivalence of three classes as two of two classes): `reject` the change, or `accept` the axioms as RDF reads them.",
+    "description": {
+      "id": "option-write-reads-differently",
+      "args": {}
+    },
     "levels": [
       "user",
       "project"
@@ -327,7 +381,10 @@ expression: schema
       "type": "Bool",
       "value": true
     },
-    "description": "A document written anew (converted, or saved without its source text) is read back before it is written. Off, a loss or text that does not read goes unnoticed.",
+    "description": {
+      "id": "option-write-read-back",
+      "args": {}
+    },
     "levels": [
       "user",
       "project"
@@ -344,7 +401,10 @@ expression: schema
       "type": "Bool",
       "value": true
     },
-    "description": "Read-only imports are mapped to their text only once a view, a jump or a command needs them; until then their problems have no line and syntax errors are missing. Off, every document is mapped in the background after opening.",
+    "description": {
+      "id": "option-load-map-read-only-on-demand",
+      "args": {}
+    },
     "levels": [
       "user",
       "project"
@@ -364,7 +424,10 @@ expression: schema
       "type": "Text",
       "value": "each_window"
     },
-    "description": "When a project window closes with its editor windows: `each_window` asks in every editor window about its text, `project_window` asks once for all.",
+    "description": {
+      "id": "option-windows-unsaved-on-close",
+      "args": {}
+    },
     "levels": [
       "user"
     ],
@@ -384,7 +447,10 @@ expression: schema
       "type": "Text",
       "value": "system"
     },
-    "description": "The color theme of every window: `system`, `dark` or `light`.",
+    "description": {
+      "id": "option-appearance-theme",
+      "args": {}
+    },
     "levels": [
       "user"
     ],
@@ -404,7 +470,10 @@ expression: schema
       "type": "Text",
       "value": "system"
     },
-    "description": "The language of the user interface: `system` (English where Noesis does not speak the language of the system), `en` or `de`. The content of ontologies is not translated.",
+    "description": {
+      "id": "option-appearance-language",
+      "args": {}
+    },
     "levels": [
       "user"
     ],
@@ -423,7 +492,10 @@ expression: schema
       "type": "Int",
       "value": 500
     },
-    "description": "How many steps undo reaches back; 0 turns undo off. Fewer steps drop the oldest at once.",
+    "description": {
+      "id": "option-editor-undo-depth",
+      "args": {}
+    },
     "levels": [
       "user"
     ],
@@ -439,7 +511,10 @@ expression: schema
       "type": "Bool",
       "value": false
     },
-    "description": "A selection in a tool window opens the preview tab when none is open. Off, it opens only on request.",
+    "description": {
+      "id": "option-editor-preview-on-select",
+      "args": {}
+    },
     "levels": [
       "user"
     ],
@@ -459,7 +534,10 @@ expression: schema
       "type": "Text",
       "value": "scroll"
     },
-    "description": "How tables wider than the view show: `scroll` each table sideways, `wrap` the cells, or scroll the `whole` view sideways.",
+    "description": {
+      "id": "option-editor-wide-tables",
+      "args": {}
+    },
     "levels": [
       "user"
     ],
@@ -475,7 +553,10 @@ expression: schema
       "type": "Bool",
       "value": true
     },
-    "description": "Empty sections of the editor take less room: no imports in one line, empty groups without folding. Off, they show like the others.",
+    "description": {
+      "id": "option-editor-compact-empty-sections",
+      "args": {}
+    },
     "levels": [
       "user"
     ],
@@ -491,7 +572,10 @@ expression: schema
       "type": "Bool",
       "value": true
     },
-    "description": "The entity trees show entities declared in the current ontology in bold, those declared outside its imports closure in italics.",
+    "description": {
+      "id": "option-editor-mark-declared",
+      "args": {}
+    },
     "levels": [
       "user"
     ],
@@ -510,7 +594,10 @@ expression: schema
       "type": "Int",
       "value": 500
     },
-    "description": "How long work in the background (checks, indexes) pauses after input, in milliseconds.",
+    "description": {
+      "id": "option-tasks-idle",
+      "args": {}
+    },
     "levels": [
       "user"
     ],
@@ -526,7 +613,10 @@ expression: schema
       "type": "Bool",
       "value": false
     },
-    "description": "No network access: web imports come from the cache only. Going online loads the web imports that are missing.",
+    "description": {
+      "id": "option-cache-offline",
+      "args": {}
+    },
     "levels": [
       "user"
     ],
@@ -545,7 +635,10 @@ expression: schema
       "type": "Int",
       "value": 7
     },
-    "description": "How many days a cached web import is used without asking its server again; 0 asks every time.",
+    "description": {
+      "id": "option-cache-max-age-days",
+      "args": {}
+    },
     "levels": [
       "user"
     ],
@@ -564,7 +657,10 @@ expression: schema
       "type": "Int",
       "value": 10000
     },
-    "description": "How long a server of the web may take to answer, redirects included, and how long it may pause while it sends the content, in milliseconds. The download itself may take longer.",
+    "description": {
+      "id": "option-cache-timeout",
+      "args": {}
+    },
     "levels": [
       "user"
     ],
@@ -580,7 +676,10 @@ expression: schema
       "type": "Text",
       "value": ""
     },
-    "description": "The folder of the cache of web imports. Without one, the cache folder of the user.",
+    "description": {
+      "id": "option-cache-folder",
+      "args": {}
+    },
     "levels": [
       "user"
     ],
@@ -596,7 +695,10 @@ expression: schema
       "type": "Bool",
       "value": true
     },
-    "description": "Changed documents are saved when the window loses the focus.",
+    "description": {
+      "id": "option-save-on-focus-loss",
+      "args": {}
+    },
     "levels": [
       "user"
     ],
@@ -612,7 +714,10 @@ expression: schema
       "type": "Bool",
       "value": false
     },
-    "description": "Changed documents are saved once nothing changed for `save.idle_seconds`.",
+    "description": {
+      "id": "option-save-after-idle",
+      "args": {}
+    },
     "levels": [
       "user"
     ],
@@ -631,7 +736,10 @@ expression: schema
       "type": "Int",
       "value": 15
     },
-    "description": "How many seconds without a change pass before changed documents are saved.",
+    "description": {
+      "id": "option-save-idle-seconds",
+      "args": {}
+    },
     "levels": [
       "user"
     ],
@@ -650,7 +758,10 @@ expression: schema
       "type": "Int",
       "value": 380
     },
-    "description": "How long the pointer rests on a reference before its popup opens, in milliseconds.",
+    "description": {
+      "id": "option-popups-hover-open",
+      "args": {}
+    },
     "levels": [
       "user"
     ],
@@ -669,7 +780,10 @@ expression: schema
       "type": "Int",
       "value": 220
     },
-    "description": "How long a popup stays after the pointer left it, in milliseconds.",
+    "description": {
+      "id": "option-popups-hover-close",
+      "args": {}
+    },
     "levels": [
       "user"
     ],
@@ -688,7 +802,10 @@ expression: schema
       "type": "Int",
       "value": 550
     },
-    "description": "How long the pointer rests on a control before its tooltip shows, in milliseconds.",
+    "description": {
+      "id": "option-popups-tooltip",
+      "args": {}
+    },
     "levels": [
       "user"
     ],
@@ -707,7 +824,10 @@ expression: schema
       "type": "Int",
       "value": 10000
     },
-    "description": "How long a notification that asks for nothing stays, in milliseconds.",
+    "description": {
+      "id": "option-notifications-info-duration",
+      "args": {}
+    },
     "levels": [
       "user"
     ],
@@ -727,7 +847,10 @@ expression: schema
       "type": "Text",
       "value": "ask"
     },
-    "description": "What an ontology or catalog from outside the project does when dropped on the editor: `ask`, `copy_into_project` or `open_as_project`.",
+    "description": {
+      "id": "option-editor-external-drop",
+      "args": {}
+    },
     "levels": [
       "user"
     ],

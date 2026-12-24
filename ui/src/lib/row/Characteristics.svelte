@@ -1,10 +1,11 @@
 <!-- Property characteristics asserted by the closure. A read-only assertion cannot be switched off. -->
 <script lang="ts">
-  import type { FieldKind, Row } from "../api/bindings";
+  import type { FieldKind, Message, Row } from "../api/bindings";
   import { icons } from "../icons";
   import { tab } from "../view/context";
+  import { worded } from "../i18n/i18n.svelte";
 
-  let { groups }: { groups: { id: string; title: string; rows: Row[]; add: FieldKind | null }[] } = $props();
+  let { groups }: { groups: { id: string; title: Message; rows: Row[]; add: FieldKind | null }[] } = $props();
   const ctx = tab();
 </script>
 
@@ -20,11 +21,11 @@
       class:rod={!enabled}
       aria-pressed={on}
       disabled={!enabled}
-      title={locked ? "Asserted in a Read-Only Ontology" : on ? `Remove ${group.title}` : `Make ${group.title}`}
+      title={locked ? "Asserted in a Read-Only Ontology" : on ? `Remove ${worded(group.title)}` : `Make ${worded(group.title)}`}
       onclick={() =>
         ctx.subject !== null && ctx.edit({ type: "AddToEntity", iri: ctx.subject, group: group.id }, { type: "Toggle", on: !on })}
     >
-      {#if locked}<span class="lk">{@html icons.lock}</span>{/if}{group.title}
+      {#if locked}<span class="lk">{@html icons.lock}</span>{/if}{worded(group.title)}
     </button>
   {/each}
 </div>

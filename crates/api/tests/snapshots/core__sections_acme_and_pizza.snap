@@ -66,11 +66,17 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Declarations"
+          "title": {
+            "args": {},
+            "id": "section-declarations"
+          }
         }
       ],
       "id": "declarations",
-      "title": "Declarations"
+      "title": {
+        "args": {},
+        "id": "section-declarations"
+      }
     },
     {
       "groups": [
@@ -79,11 +85,17 @@ expression: "json(&Value::Object(views))"
           "id": "annotations",
           "ids": [],
           "rows": [],
-          "title": "Annotations"
+          "title": {
+            "args": {},
+            "id": "section-annotations"
+          }
         }
       ],
       "id": "annotations",
-      "title": "Annotations"
+      "title": {
+        "args": {},
+        "id": "section-annotations"
+      }
     },
     {
       "groups": [
@@ -162,14 +174,20 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Types"
+          "title": {
+            "args": {},
+            "id": "slot-types"
+          }
         },
         {
           "add": "Expression",
           "id": "individual.sameAs",
           "ids": [],
           "rows": [],
-          "title": "Same Individual As"
+          "title": {
+            "args": {},
+            "id": "slot-same-as"
+          }
         },
         {
           "add": "Expression",
@@ -249,25 +267,37 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Different Individuals"
+          "title": {
+            "args": {},
+            "id": "slot-different-from"
+          }
         },
         {
           "add": "Expression",
           "id": "individual.objectPropertyAssertions",
           "ids": [],
           "rows": [],
-          "title": "Object Property Assertions"
+          "title": {
+            "args": {},
+            "id": "slot-object-property-assertions"
+          }
         },
         {
           "add": "Expression",
           "id": "individual.dataPropertyAssertions",
           "ids": [],
           "rows": [],
-          "title": "Data Property Assertions"
+          "title": {
+            "args": {},
+            "id": "slot-data-property-assertions"
+          }
         }
       ],
       "id": "description",
-      "title": "Description"
+      "title": {
+        "args": {},
+        "id": "section-description"
+      }
     },
     {
       "groups": [
@@ -728,11 +758,17 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Usages"
+          "title": {
+            "args": {},
+            "id": "section-usages"
+          }
         }
       ],
       "id": "usages",
-      "title": "Usages"
+      "title": {
+        "args": {},
+        "id": "section-usages"
+      }
     }
   ],
   "Machine": [
@@ -851,11 +887,17 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Declarations"
+          "title": {
+            "args": {},
+            "id": "section-declarations"
+          }
         }
       ],
       "id": "declarations",
-      "title": "Declarations"
+      "title": {
+        "args": {},
+        "id": "section-declarations"
+      }
     },
     {
       "groups": [
@@ -1396,11 +1438,17 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Annotations"
+          "title": {
+            "args": {},
+            "id": "section-annotations"
+          }
         }
       ],
       "id": "annotations",
-      "title": "Annotations"
+      "title": {
+        "args": {},
+        "id": "section-annotations"
+      }
     },
     {
       "groups": [
@@ -1409,7 +1457,10 @@ expression: "json(&Value::Object(views))"
           "id": "class.equivalentTo",
           "ids": [],
           "rows": [],
-          "title": "Equivalent To"
+          "title": {
+            "args": {},
+            "id": "slot-equivalent-to"
+          }
         },
         {
           "add": "Expression",
@@ -1556,7 +1607,10 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "SubClass Of"
+          "title": {
+            "args": {},
+            "id": "slot-subclass-of"
+          }
         },
         {
           "add": null,
@@ -2020,7 +2074,10 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "General Class Axioms"
+          "title": {
+            "args": {},
+            "id": "slot-general-class-axioms"
+          }
         },
         {
           "add": "Expression",
@@ -2063,7 +2120,10 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Has Key"
+          "title": {
+            "args": {},
+            "id": "slot-has-key"
+          }
         },
         {
           "add": "Expression",
@@ -2106,11 +2166,17 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Disjoint With"
+          "title": {
+            "args": {},
+            "id": "slot-disjoint-with"
+          }
         }
       ],
       "id": "description",
-      "title": "Description"
+      "title": {
+        "args": {},
+        "id": "section-description"
+      }
     },
     {
       "groups": [
@@ -2543,11 +2609,17 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Usages"
+          "title": {
+            "args": {},
+            "id": "section-usages"
+          }
         }
       ],
       "id": "usages",
-      "title": "Usages"
+      "title": {
+        "args": {},
+        "id": "section-usages"
+      }
     }
   ],
   "Margherita": [
@@ -2613,11 +2685,17 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Declarations"
+          "title": {
+            "args": {},
+            "id": "section-declarations"
+          }
         }
       ],
       "id": "declarations",
-      "title": "Declarations"
+      "title": {
+        "args": {},
+        "id": "section-declarations"
+      }
     },
     {
       "groups": [
@@ -3013,11 +3091,17 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Annotations"
+          "title": {
+            "args": {},
+            "id": "section-annotations"
+          }
         }
       ],
       "id": "annotations",
-      "title": "Annotations"
+      "title": {
+        "args": {},
+        "id": "section-annotations"
+      }
     },
     {
       "groups": [
@@ -3026,7 +3110,10 @@ expression: "json(&Value::Object(views))"
           "id": "class.equivalentTo",
           "ids": [],
           "rows": [],
-          "title": "Equivalent To"
+          "title": {
+            "args": {},
+            "id": "slot-equivalent-to"
+          }
         },
         {
           "add": "Expression",
@@ -3251,21 +3338,30 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "SubClass Of"
+          "title": {
+            "args": {},
+            "id": "slot-subclass-of"
+          }
         },
         {
           "add": null,
           "id": "class.generalClassAxioms",
           "ids": [],
           "rows": [],
-          "title": "General Class Axioms"
+          "title": {
+            "args": {},
+            "id": "slot-general-class-axioms"
+          }
         },
         {
           "add": "Expression",
           "id": "class.hasKey",
           "ids": [],
           "rows": [],
-          "title": "Has Key"
+          "title": {
+            "args": {},
+            "id": "slot-has-key"
+          }
         },
         {
           "add": "Expression",
@@ -3597,11 +3693,17 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Disjoint With"
+          "title": {
+            "args": {},
+            "id": "slot-disjoint-with"
+          }
         }
       ],
       "id": "description",
-      "title": "Description"
+      "title": {
+        "args": {},
+        "id": "section-description"
+      }
     },
     {
       "groups": [
@@ -3610,11 +3712,17 @@ expression: "json(&Value::Object(views))"
           "id": "usages",
           "ids": [],
           "rows": [],
-          "title": "Usages"
+          "title": {
+            "args": {},
+            "id": "section-usages"
+          }
         }
       ],
       "id": "usages",
-      "title": "Usages"
+      "title": {
+        "args": {},
+        "id": "section-usages"
+      }
     }
   ],
   "TemperatureCelsius": [
@@ -3680,11 +3788,17 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Declarations"
+          "title": {
+            "args": {},
+            "id": "section-declarations"
+          }
         }
       ],
       "id": "declarations",
-      "title": "Declarations"
+      "title": {
+        "args": {},
+        "id": "section-declarations"
+      }
     },
     {
       "groups": [
@@ -3938,11 +4052,17 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Annotations"
+          "title": {
+            "args": {},
+            "id": "section-annotations"
+          }
         }
       ],
       "id": "annotations",
-      "title": "Annotations"
+      "title": {
+        "args": {},
+        "id": "section-annotations"
+      }
     },
     {
       "groups": [
@@ -4010,11 +4130,17 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Equivalent To"
+          "title": {
+            "args": {},
+            "id": "slot-equivalent-to"
+          }
         }
       ],
       "id": "description",
-      "title": "Description"
+      "title": {
+        "args": {},
+        "id": "section-description"
+      }
     },
     {
       "groups": [
@@ -4079,11 +4205,17 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Usages"
+          "title": {
+            "args": {},
+            "id": "section-usages"
+          }
         }
       ],
       "id": "usages",
-      "title": "Usages"
+      "title": {
+        "args": {},
+        "id": "section-usages"
+      }
     }
   ],
   "cnc_mill_03": [
@@ -4149,11 +4281,17 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Declarations"
+          "title": {
+            "args": {},
+            "id": "section-declarations"
+          }
         }
       ],
       "id": "declarations",
-      "title": "Declarations"
+      "title": {
+        "args": {},
+        "id": "section-declarations"
+      }
     },
     {
       "groups": [
@@ -4526,11 +4664,17 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Annotations"
+          "title": {
+            "args": {},
+            "id": "section-annotations"
+          }
         }
       ],
       "id": "annotations",
-      "title": "Annotations"
+      "title": {
+        "args": {},
+        "id": "section-annotations"
+      }
     },
     {
       "groups": [
@@ -4575,21 +4719,30 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Types"
+          "title": {
+            "args": {},
+            "id": "slot-types"
+          }
         },
         {
           "add": "Expression",
           "id": "individual.sameAs",
           "ids": [],
           "rows": [],
-          "title": "Same Individual As"
+          "title": {
+            "args": {},
+            "id": "slot-same-as"
+          }
         },
         {
           "add": "Expression",
           "id": "individual.differentFrom",
           "ids": [],
           "rows": [],
-          "title": "Different Individuals"
+          "title": {
+            "args": {},
+            "id": "slot-different-from"
+          }
         },
         {
           "add": "Expression",
@@ -4730,7 +4883,10 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Object Property Assertions"
+          "title": {
+            "args": {},
+            "id": "slot-object-property-assertions"
+          }
         },
         {
           "add": "Expression",
@@ -4829,11 +4985,17 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Data Property Assertions"
+          "title": {
+            "args": {},
+            "id": "slot-data-property-assertions"
+          }
         }
       ],
       "id": "description",
-      "title": "Description"
+      "title": {
+        "args": {},
+        "id": "section-description"
+      }
     },
     {
       "groups": [
@@ -4842,11 +5004,17 @@ expression: "json(&Value::Object(views))"
           "id": "usages",
           "ids": [],
           "rows": [],
-          "title": "Usages"
+          "title": {
+            "args": {},
+            "id": "section-usages"
+          }
         }
       ],
       "id": "usages",
-      "title": "Usages"
+      "title": {
+        "args": {},
+        "id": "section-usages"
+      }
     }
   ],
   "hasComponent": [
@@ -4912,11 +5080,17 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Declarations"
+          "title": {
+            "args": {},
+            "id": "section-declarations"
+          }
         }
       ],
       "id": "declarations",
-      "title": "Declarations"
+      "title": {
+        "args": {},
+        "id": "section-declarations"
+      }
     },
     {
       "groups": [
@@ -5257,11 +5431,17 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Annotations"
+          "title": {
+            "args": {},
+            "id": "section-annotations"
+          }
         }
       ],
       "id": "annotations",
-      "title": "Annotations"
+      "title": {
+        "args": {},
+        "id": "section-annotations"
+      }
     },
     {
       "groups": [
@@ -5270,28 +5450,40 @@ expression: "json(&Value::Object(views))"
           "id": "objectProperty.functional",
           "ids": [],
           "rows": [],
-          "title": "Functional"
+          "title": {
+            "args": {},
+            "id": "characteristic-functional"
+          }
         },
         {
           "add": "Characteristic",
           "id": "objectProperty.inverseFunctional",
           "ids": [],
           "rows": [],
-          "title": "Inverse Functional"
+          "title": {
+            "args": {},
+            "id": "characteristic-inverse-functional"
+          }
         },
         {
           "add": "Characteristic",
           "id": "objectProperty.transitive",
           "ids": [],
           "rows": [],
-          "title": "Transitive"
+          "title": {
+            "args": {},
+            "id": "characteristic-transitive"
+          }
         },
         {
           "add": "Characteristic",
           "id": "objectProperty.symmetric",
           "ids": [],
           "rows": [],
-          "title": "Symmetric"
+          "title": {
+            "args": {},
+            "id": "characteristic-symmetric"
+          }
         },
         {
           "add": "Characteristic",
@@ -5337,25 +5529,37 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Asymmetric"
+          "title": {
+            "args": {},
+            "id": "characteristic-asymmetric"
+          }
         },
         {
           "add": "Characteristic",
           "id": "objectProperty.reflexive",
           "ids": [],
           "rows": [],
-          "title": "Reflexive"
+          "title": {
+            "args": {},
+            "id": "characteristic-reflexive"
+          }
         },
         {
           "add": "Characteristic",
           "id": "objectProperty.irreflexive",
           "ids": [],
           "rows": [],
-          "title": "Irreflexive"
+          "title": {
+            "args": {},
+            "id": "characteristic-irreflexive"
+          }
         }
       ],
       "id": "characteristics",
-      "title": "Characteristics"
+      "title": {
+        "args": {},
+        "id": "section-characteristics"
+      }
     },
     {
       "groups": [
@@ -5364,7 +5568,10 @@ expression: "json(&Value::Object(views))"
           "id": "objectProperty.equivalentTo",
           "ids": [],
           "rows": [],
-          "title": "Equivalent To"
+          "title": {
+            "args": {},
+            "id": "slot-equivalent-to"
+          }
         },
         {
           "add": "Expression",
@@ -5407,7 +5614,10 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "SubProperty Of"
+          "title": {
+            "args": {},
+            "id": "slot-subproperty-of"
+          }
         },
         {
           "add": "Expression",
@@ -5450,7 +5660,10 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Inverse Of"
+          "title": {
+            "args": {},
+            "id": "slot-inverse-of"
+          }
         },
         {
           "add": "Expression",
@@ -5493,7 +5706,10 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Domains"
+          "title": {
+            "args": {},
+            "id": "slot-domains"
+          }
         },
         {
           "add": "Expression",
@@ -5536,18 +5752,27 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Ranges"
+          "title": {
+            "args": {},
+            "id": "slot-ranges"
+          }
         },
         {
           "add": "Expression",
           "id": "objectProperty.disjointWith",
           "ids": [],
           "rows": [],
-          "title": "Disjoint With"
+          "title": {
+            "args": {},
+            "id": "slot-disjoint-with"
+          }
         }
       ],
       "id": "description",
-      "title": "Description"
+      "title": {
+        "args": {},
+        "id": "section-description"
+      }
     },
     {
       "groups": [
@@ -5842,11 +6067,17 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Usages"
+          "title": {
+            "args": {},
+            "id": "section-usages"
+          }
         }
       ],
       "id": "usages",
-      "title": "Usages"
+      "title": {
+        "args": {},
+        "id": "section-usages"
+      }
     }
   ],
   "hasTopping": [
@@ -5912,11 +6143,17 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Declarations"
+          "title": {
+            "args": {},
+            "id": "section-declarations"
+          }
         }
       ],
       "id": "declarations",
-      "title": "Declarations"
+      "title": {
+        "args": {},
+        "id": "section-declarations"
+      }
     },
     {
       "groups": [
@@ -6004,11 +6241,17 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Annotations"
+          "title": {
+            "args": {},
+            "id": "section-annotations"
+          }
         }
       ],
       "id": "annotations",
-      "title": "Annotations"
+      "title": {
+        "args": {},
+        "id": "section-annotations"
+      }
     },
     {
       "groups": [
@@ -6017,7 +6260,10 @@ expression: "json(&Value::Object(views))"
           "id": "objectProperty.functional",
           "ids": [],
           "rows": [],
-          "title": "Functional"
+          "title": {
+            "args": {},
+            "id": "characteristic-functional"
+          }
         },
         {
           "add": "Characteristic",
@@ -6063,46 +6309,67 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Inverse Functional"
+          "title": {
+            "args": {},
+            "id": "characteristic-inverse-functional"
+          }
         },
         {
           "add": "Characteristic",
           "id": "objectProperty.transitive",
           "ids": [],
           "rows": [],
-          "title": "Transitive"
+          "title": {
+            "args": {},
+            "id": "characteristic-transitive"
+          }
         },
         {
           "add": "Characteristic",
           "id": "objectProperty.symmetric",
           "ids": [],
           "rows": [],
-          "title": "Symmetric"
+          "title": {
+            "args": {},
+            "id": "characteristic-symmetric"
+          }
         },
         {
           "add": "Characteristic",
           "id": "objectProperty.asymmetric",
           "ids": [],
           "rows": [],
-          "title": "Asymmetric"
+          "title": {
+            "args": {},
+            "id": "characteristic-asymmetric"
+          }
         },
         {
           "add": "Characteristic",
           "id": "objectProperty.reflexive",
           "ids": [],
           "rows": [],
-          "title": "Reflexive"
+          "title": {
+            "args": {},
+            "id": "characteristic-reflexive"
+          }
         },
         {
           "add": "Characteristic",
           "id": "objectProperty.irreflexive",
           "ids": [],
           "rows": [],
-          "title": "Irreflexive"
+          "title": {
+            "args": {},
+            "id": "characteristic-irreflexive"
+          }
         }
       ],
       "id": "characteristics",
-      "title": "Characteristics"
+      "title": {
+        "args": {},
+        "id": "section-characteristics"
+      }
     },
     {
       "groups": [
@@ -6111,7 +6378,10 @@ expression: "json(&Value::Object(views))"
           "id": "objectProperty.equivalentTo",
           "ids": [],
           "rows": [],
-          "title": "Equivalent To"
+          "title": {
+            "args": {},
+            "id": "slot-equivalent-to"
+          }
         },
         {
           "add": "Expression",
@@ -6154,7 +6424,10 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "SubProperty Of"
+          "title": {
+            "args": {},
+            "id": "slot-subproperty-of"
+          }
         },
         {
           "add": "Expression",
@@ -6197,7 +6470,10 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Inverse Of"
+          "title": {
+            "args": {},
+            "id": "slot-inverse-of"
+          }
         },
         {
           "add": "Expression",
@@ -6240,7 +6516,10 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Domains"
+          "title": {
+            "args": {},
+            "id": "slot-domains"
+          }
         },
         {
           "add": "Expression",
@@ -6283,18 +6562,27 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Ranges"
+          "title": {
+            "args": {},
+            "id": "slot-ranges"
+          }
         },
         {
           "add": "Expression",
           "id": "objectProperty.disjointWith",
           "ids": [],
           "rows": [],
-          "title": "Disjoint With"
+          "title": {
+            "args": {},
+            "id": "slot-disjoint-with"
+          }
         }
       ],
       "id": "description",
-      "title": "Description"
+      "title": {
+        "args": {},
+        "id": "section-description"
+      }
     },
     {
       "groups": [
@@ -18821,11 +19109,17 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Usages"
+          "title": {
+            "args": {},
+            "id": "section-usages"
+          }
         }
       ],
       "id": "usages",
-      "title": "Usages"
+      "title": {
+        "args": {},
+        "id": "section-usages"
+      }
     }
   ],
   "mfg.ttl": {
@@ -21082,7 +21376,10 @@ expression: "json(&Value::Object(views))"
         "info": {
           "cached_ms": null,
           "path": null,
-          "reason": "Offline and not in the cache",
+          "reason": {
+            "args": {},
+            "id": "unresolved-offline"
+          },
           "referenced": null,
           "title": null
         },
@@ -21126,7 +21423,10 @@ expression: "json(&Value::Object(views))"
         "info": {
           "cached_ms": null,
           "path": null,
-          "reason": "Offline and not in the cache",
+          "reason": {
+            "args": {},
+            "id": "unresolved-offline"
+          },
           "referenced": null,
           "title": null
         },
@@ -21170,7 +21470,34 @@ expression: "json(&Value::Object(views))"
         "info": {
           "cached_ms": null,
           "path": null,
-          "reason": "Catalog entry in line 8 points to a missing file: <corpus>/acme-mfg/imports/acme-qa-1.4.0.owl; Offline and not in the cache",
+          "reason": {
+            "args": {
+              "first": {
+                "type": "Message",
+                "value": {
+                  "args": {
+                    "file": {
+                      "type": "File",
+                      "value": "<corpus>/acme-mfg/imports/acme-qa-1.4.0.owl"
+                    },
+                    "line": {
+                      "type": "Text",
+                      "value": "8"
+                    }
+                  },
+                  "id": "unresolved-catalog-target"
+                }
+              },
+              "rest": {
+                "type": "Message",
+                "value": {
+                  "args": {},
+                  "id": "unresolved-offline"
+                }
+              }
+            },
+            "id": "list-semicolon"
+          },
           "referenced": null,
           "title": null
         },
@@ -22284,11 +22611,17 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Declarations"
+          "title": {
+            "args": {},
+            "id": "section-declarations"
+          }
         }
       ],
       "id": "declarations",
-      "title": "Declarations"
+      "title": {
+        "args": {},
+        "id": "section-declarations"
+      }
     },
     {
       "groups": [
@@ -22542,11 +22875,17 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Annotations"
+          "title": {
+            "args": {},
+            "id": "section-annotations"
+          }
         }
       ],
       "id": "annotations",
-      "title": "Annotations"
+      "title": {
+        "args": {},
+        "id": "section-annotations"
+      }
     },
     {
       "groups": [
@@ -22591,14 +22930,20 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "SubProperty Of"
+          "title": {
+            "args": {},
+            "id": "slot-subproperty-of"
+          }
         },
         {
           "add": "Expression",
           "id": "annotationProperty.domains",
           "ids": [],
           "rows": [],
-          "title": "Domains"
+          "title": {
+            "args": {},
+            "id": "slot-domains"
+          }
         },
         {
           "add": "Expression",
@@ -22640,11 +22985,17 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Ranges"
+          "title": {
+            "args": {},
+            "id": "slot-ranges"
+          }
         }
       ],
       "id": "description",
-      "title": "Description"
+      "title": {
+        "args": {},
+        "id": "section-description"
+      }
     },
     {
       "groups": [
@@ -22711,11 +23062,17 @@ expression: "json(&Value::Object(views))"
               ]
             }
           ],
-          "title": "Usages"
+          "title": {
+            "args": {},
+            "id": "section-usages"
+          }
         }
       ],
       "id": "usages",
-      "title": "Usages"
+      "title": {
+        "args": {},
+        "id": "section-usages"
+      }
     }
   ]
 }

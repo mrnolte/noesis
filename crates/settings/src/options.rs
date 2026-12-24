@@ -18,7 +18,6 @@ macro_rules! options {
             levels: $levels:expr,
             applies: $applies:expr,
             $(when: $when:literal,)?
-            description: $description:literal $(,)?
         };
     )*) => {
         $(
@@ -30,7 +29,6 @@ macro_rules! options {
                     let value: $ty = $default;
                     SettingValue::to_value(&value)
                 },
-                description: $description,
                 levels: $levels,
                 when: options!(@when $($when)?),
                 applies: $applies,
@@ -173,7 +171,6 @@ options! {
         kind: Kind::Text,
         levels: PROJECT,
         applies: Applies::OnRead,
-        description: "The name the project shows. Without one, the name of its folder shows.",
     };
 
     /// The content languages of the project, in their order.
@@ -182,8 +179,6 @@ options! {
         kind: Kind::TextList,
         levels: PROJECT,
         applies: Applies::Reload,
-        description: "The languages of the project's content, in their order, as language tags (`en`, `de`). \
-            Without any, the languages of the system count.",
     };
 
     /// Files that are not roots of the project; they can still be reached as imports.
@@ -192,7 +187,6 @@ options! {
         kind: Kind::TextList,
         levels: PROJECT,
         applies: Applies::Reload,
-        description: "Files in the project folder that do not belong to the project. They can still be imported.",
     };
 
     /// Documents that cannot be changed, by pattern.
@@ -201,8 +195,6 @@ options! {
         kind: Kind::TextList,
         levels: PROJECT_AND_LOCAL,
         applies: Applies::Reload,
-        description: "Documents that stay read-only: a file or folder relative to the project folder, or a folder \
-            name without `/`, which matches a folder of that name anywhere.",
     };
 
     /// The sources of an entity's name, in their order.
@@ -222,9 +214,6 @@ options! {
         kind: Kind::TextList,
         levels: USER_AND_PROJECT,
         applies: Applies::Reload,
-        description: "Where the name of an entity comes from, the first source that gives one: `fragment`, \
-            `prefixed`, `iri`, or an annotation property (`rdfs:label`, `skos:prefLabel` or an IRI) with `@` and a \
-            language tag, `project`, `system` or `*`; without `@`, literals without a tag.",
     };
 
     /// Whether two entities with the same name take the next source that tells them apart.
@@ -233,7 +222,6 @@ options! {
         kind: Kind::Bool,
         levels: USER_AND_PROJECT,
         applies: Applies::Reload,
-        description: "Two entities with the same name take, each, the next source that tells them apart.",
     };
 
     /// Whether the name told-apart entities share follows in parentheses.
@@ -243,7 +231,6 @@ options! {
         levels: USER_AND_PROJECT,
         applies: Applies::Reload,
         when: "rendering.disambiguate",
-        description: "The name entities that were told apart share follows in parentheses.",
     };
 
     /// How the words of a new entity's name join in its IRI.
@@ -252,8 +239,6 @@ options! {
         kind: Kind::Choice(<Separator as crate::value::Choice>::NAMES),
         levels: PROJECT,
         applies: Applies::OnRead,
-        description: "How the words of the name of a new entity join in its IRI: `camel` (`CuttingTool`) or \
-            `underscore` (`Cutting_Tool`).",
     };
 
     /// How a new entity's label is written.
@@ -262,8 +247,6 @@ options! {
         kind: Kind::Choice(<LabelCase as crate::value::Choice>::NAMES),
         levels: PROJECT,
         applies: Applies::OnRead,
-        description: "How the label of a new entity is written: `title` (`Cutting Tool`), `lower` \
-            (`cutting tool`) or `as_typed`.",
     };
 
     /// How the dialog for a new entity shows its IRI.
@@ -272,7 +255,6 @@ options! {
         kind: Kind::Choice(<IriDisplay as crate::value::Choice>::NAMES),
         levels: PROJECT,
         applies: Applies::OnRead,
-        description: "How the dialog for a new entity shows its IRI: `prefixed` or `full`.",
     };
 
     /// Where the IRIs of new entities begin.
@@ -281,8 +263,6 @@ options! {
         kind: Kind::Text,
         levels: PROJECT,
         applies: Applies::OnRead,
-        description: "Where the IRIs of new entities begin: `ontology` (the IRI of the target ontology), an IRI, \
-            or a prefix with `:`.",
     };
 
     /// The namespace of new entities for single ontologies.
@@ -291,8 +271,6 @@ options! {
         kind: Kind::TextMap,
         levels: PROJECT,
         applies: Applies::OnRead,
-        description: "The namespace of new entities for single ontologies, by ontology IRI, file name, or name \
-            without extension; as `new_entities.namespace`.",
     };
 
     /// Rules on or off, or with another severity.
@@ -301,8 +279,6 @@ options! {
         kind: Kind::Rules,
         levels: PROJECT_AND_LOCAL,
         applies: Applies::Recheck,
-        description: "Rules by id: `false` turns one off, `\"Error\"`, `\"Warning\"`, `\"WeakWarning\"` or \
-            `\"Info\"` gives it another severity.",
     };
 
     /// Groups of rules on or off.
@@ -311,7 +287,6 @@ options! {
         kind: Kind::Flags,
         levels: PROJECT_AND_LOCAL,
         applies: Applies::Recheck,
-        description: "Groups of rules by key: `false` turns all rules of the group off.",
     };
 
     /// Folders whose files are not checked.
@@ -320,8 +295,6 @@ options! {
         kind: Kind::TextList,
         levels: PROJECT_AND_LOCAL,
         applies: Applies::Recheck,
-        description: "Folders whose files are not checked, relative to the project folder; a name without `/` \
-            matches a folder of that name anywhere.",
     };
 
     /// The language targets of the ontologies.
@@ -330,8 +303,6 @@ options! {
         kind: Kind::Targets,
         levels: PROJECT,
         applies: Applies::Recheck,
-        description: "What an ontology and its imports closure should stay within: OWL 2 profiles (`EL`, `QL`, \
-            `RL`, `DL`) or a description logic name (`ALC`, `SROIQ(D)`), per file.",
     };
 
     /// What to do when a document lacks declarations its format needs.
@@ -340,8 +311,6 @@ options! {
         kind: Kind::Choice(<MissingDeclarations as crate::value::Choice>::NAMES),
         levels: USER_AND_PROJECT,
         applies: Applies::OnRead,
-        description: "When a document lacks declarations its format needs to keep what is written: `ask` before \
-            adding them, or `add` them without asking.",
     };
 
     /// What to do when RDF would read changed axioms back as other axioms.
@@ -350,8 +319,6 @@ options! {
         kind: Kind::Choice(<ReadsDifferently as crate::value::Choice>::NAMES),
         levels: USER_AND_PROJECT,
         applies: Applies::OnRead,
-        description: "When Turtle or RDF/XML would read changed axioms back as other axioms (an equivalence of \
-            three classes as two of two classes): `reject` the change, or `accept` the axioms as RDF reads them.",
     };
 
     /// Whether a document written anew is read back before it is saved or converted.
@@ -360,8 +327,6 @@ options! {
         kind: Kind::Bool,
         levels: USER_AND_PROJECT,
         applies: Applies::OnRead,
-        description: "A document written anew (converted, or saved without its source text) is read back before \
-            it is written. Off, a loss or text that does not read goes unnoticed.",
     };
 
     /// Whether read-only documents are mapped to their text only once needed.
@@ -370,9 +335,6 @@ options! {
         kind: Kind::Bool,
         levels: USER_AND_PROJECT,
         applies: Applies::OnRead,
-        description: "Read-only imports are mapped to their text only once a view, a jump or a command needs them; \
-            until then their problems have no line and syntax errors are missing. Off, every document is mapped in \
-            the background after opening.",
     };
 
     /// Who asks about unsaved text when a project window closes with its editor windows.
@@ -381,8 +343,6 @@ options! {
         kind: Kind::Choice(<UnsavedOnClose as crate::value::Choice>::NAMES),
         levels: USER,
         applies: Applies::OnRead,
-        description: "When a project window closes with its editor windows: `each_window` asks in every editor \
-            window about its text, `project_window` asks once for all.",
     };
 
     /// The color theme.
@@ -391,7 +351,6 @@ options! {
         kind: Kind::Choice(<Theme as crate::value::Choice>::NAMES),
         levels: USER,
         applies: Applies::OnRead,
-        description: "The color theme of every window: `system`, `dark` or `light`.",
     };
 
     /// The language of the user interface.
@@ -400,8 +359,6 @@ options! {
         kind: Kind::Choice(<Language as crate::value::Choice>::NAMES),
         levels: USER,
         applies: Applies::OnRead,
-        description: "The language of the user interface: `system` (English where Noesis does not speak the \
-            language of the system), `en` or `de`. The content of ontologies is not translated.",
     };
 
     /// How many steps undo reaches back.
@@ -410,7 +367,6 @@ options! {
         kind: Kind::Int { min: 0, max: 10_000 },
         levels: USER,
         applies: Applies::Push,
-        description: "How many steps undo reaches back; 0 turns undo off. Fewer steps drop the oldest at once.",
     };
 
     /// Whether a selection in a tool window opens the preview tab when none is open.
@@ -419,8 +375,6 @@ options! {
         kind: Kind::Bool,
         levels: USER,
         applies: Applies::OnRead,
-        description: "A selection in a tool window opens the preview tab when none is open. Off, it opens only on \
-            request.",
     };
 
     /// How tables wider than the view show.
@@ -429,8 +383,6 @@ options! {
         kind: Kind::Choice(<WideTables as crate::value::Choice>::NAMES),
         levels: USER,
         applies: Applies::OnRead,
-        description: "How tables wider than the view show: `scroll` each table sideways, `wrap` the cells, or \
-            scroll the `whole` view sideways.",
     };
 
     /// Whether empty sections take less room.
@@ -439,8 +391,6 @@ options! {
         kind: Kind::Bool,
         levels: USER,
         applies: Applies::OnRead,
-        description: "Empty sections of the editor take less room: no imports in one line, empty groups without \
-            folding. Off, they show like the others.",
     };
 
     /// Whether the entity trees mark where an entity is declared.
@@ -449,8 +399,6 @@ options! {
         kind: Kind::Bool,
         levels: USER,
         applies: Applies::OnRead,
-        description: "The entity trees show entities declared in the current ontology in bold, those declared \
-            outside its imports closure in italics.",
     };
 
     /// How long work in the background pauses after input.
@@ -459,7 +407,6 @@ options! {
         kind: Kind::Millis { min: 0, max: 10_000 },
         levels: USER,
         applies: Applies::Push,
-        description: "How long work in the background (checks, indexes) pauses after input, in milliseconds.",
     };
 
     /// Whether web imports come from the cache only.
@@ -468,8 +415,6 @@ options! {
         kind: Kind::Bool,
         levels: USER,
         applies: Applies::LoadMissing,
-        description: "No network access: web imports come from the cache only. Going online loads the web \
-            imports that are missing.",
     };
 
     /// How long a cached web import is used without asking its server again.
@@ -478,8 +423,6 @@ options! {
         kind: Kind::Int { min: 0, max: 3650 },
         levels: USER,
         applies: Applies::OnRead,
-        description: "How many days a cached web import is used without asking its server again; 0 asks every \
-            time.",
     };
 
     /// How long a server of the web may take to answer.
@@ -488,7 +431,6 @@ options! {
         kind: Kind::Millis { min: 1000, max: 600_000 },
         levels: USER,
         applies: Applies::OnRead,
-        description: "How long a server of the web may take to answer, redirects included, and how long it may pause while it sends the content, in milliseconds. The download itself may take longer.",
     };
 
     /// The folder of the cache of web imports; unset, the user's.
@@ -497,7 +439,6 @@ options! {
         kind: Kind::Text,
         levels: USER,
         applies: Applies::OnRead,
-        description: "The folder of the cache of web imports. Without one, the cache folder of the user.",
     };
 
     /// Whether a document is saved when the window loses the focus.
@@ -506,7 +447,6 @@ options! {
         kind: Kind::Bool,
         levels: USER,
         applies: Applies::OnRead,
-        description: "Changed documents are saved when the window loses the focus.",
     };
 
     /// Whether a document is saved after a quiet time.
@@ -515,7 +455,6 @@ options! {
         kind: Kind::Bool,
         levels: USER,
         applies: Applies::OnRead,
-        description: "Changed documents are saved once nothing changed for `save.idle_seconds`.",
     };
 
     /// The quiet time after which documents are saved.
@@ -525,7 +464,6 @@ options! {
         levels: USER,
         applies: Applies::OnRead,
         when: "save.after_idle",
-        description: "How many seconds without a change pass before changed documents are saved.",
     };
 
     /// How long the pointer rests on a reference before its popup opens.
@@ -534,7 +472,6 @@ options! {
         kind: Kind::Millis { min: 0, max: 5000 },
         levels: USER,
         applies: Applies::OnRead,
-        description: "How long the pointer rests on a reference before its popup opens, in milliseconds.",
     };
 
     /// How long a popup stays after the pointer left it.
@@ -543,7 +480,6 @@ options! {
         kind: Kind::Millis { min: 0, max: 5000 },
         levels: USER,
         applies: Applies::OnRead,
-        description: "How long a popup stays after the pointer left it, in milliseconds.",
     };
 
     /// How long the pointer rests on a control before its tooltip shows.
@@ -552,7 +488,6 @@ options! {
         kind: Kind::Millis { min: 0, max: 5000 },
         levels: USER,
         applies: Applies::OnRead,
-        description: "How long the pointer rests on a control before its tooltip shows, in milliseconds.",
     };
 
     /// How long a notification that needs nothing stays.
@@ -561,7 +496,6 @@ options! {
         kind: Kind::Millis { min: 1000, max: 60_000 },
         levels: USER,
         applies: Applies::OnRead,
-        description: "How long a notification that asks for nothing stays, in milliseconds.",
     };
 
     /// What an ontology or catalog from outside the project does when dropped on the editor.
@@ -570,8 +504,6 @@ options! {
         kind: Kind::Choice(<ExternalDrop as crate::value::Choice>::NAMES),
         levels: USER,
         applies: Applies::OnRead,
-        description: "What an ontology or catalog from outside the project does when dropped on the editor: \
-            `ask`, `copy_into_project` or `open_as_project`.",
     };
 }
 
@@ -589,7 +521,7 @@ mod tests {
     use crate::schema::Layer;
 
     #[test]
-    fn every_option_has_key_kind_default_description_levels_and_effect() {
+    fn every_option_has_key_kind_default_levels_and_effect() {
         let mut keys = BTreeSet::new();
         for spec in SCHEMA {
             assert!(keys.insert(spec.key), "{} twice", spec.key);
@@ -598,11 +530,6 @@ mod tests {
                     && spec.key.split('.').all(|part| !part.is_empty()
                         && part.chars().all(|c| c.is_ascii_lowercase() || c == '_')),
                 "{} is no key of a table",
-                spec.key
-            );
-            assert!(
-                spec.description.ends_with('.') && spec.description.len() > 20,
-                "{} has no description",
                 spec.key
             );
             assert!(

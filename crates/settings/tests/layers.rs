@@ -49,7 +49,7 @@ fn problems(settings: &Settings) -> Vec<String> {
                 p.line.unwrap_or(0),
                 p.column.unwrap_or(0),
                 p.kind,
-                p.message
+                p.wrong
             )
         })
         .collect()
@@ -434,19 +434,30 @@ fn checks_of_the_core_are_problems_at_the_entry() {
         &root.join(PROJECT_SETTINGS),
         "[rendering]\nnames = [\"fragment\", \"label\"]\n",
     );
-    fn names(value: &settings::Value) -> Vec<(settings::At, String)> {
+    fn names(value: &settings::Value) -> Vec<(settings::At, settings::Wrong)> {
         match value {
             settings::Value::List(list) => list
                 .iter()
                 .enumerate()
                 .filter(|(_, entry)| *entry == "label")
-                .map(|(at, _)| (settings::At::Index(at), "no source".to_owned()))
+                .map(|(at, _)| {
+                    (
+                        settings::At::Index(at),
+                        settings::Wrong::NoNameSource("label".to_owned()),
+                    )
+                })
                 .collect(),
             _ => Vec::new(),
         }
     }
     let settings = Settings::read(None, Some(&root), Checks(&[("rendering.names", names)]));
-    assert_eq!(problems(&settings), ["2:22 Invalid no source"]);
+    assert_eq!(
+        problems(&settings),
+        [format!(
+            "2:22 Invalid {}",
+            settings::Wrong::NoNameSource("label".to_owned())
+        )]
+    );
     assert_eq!(
         settings.get(&options::RENDERING_NAMES),
         ["fragment", "label"]

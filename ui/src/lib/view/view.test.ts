@@ -724,7 +724,7 @@ describe("entity tab", () => {
 
   it("view_keeps_old_content_until_new_target_loaded", async () => {
     const ASSET = "https://w3id.org/acme/mfg#Asset";
-    const asset: EntityView = { ...machineView(4), iri: ASSET, name: "Asset", shown: { text: "Asset", source: "From the IRI Fragment", ambiguous: null }, sections: machineView(4).sections.slice(0, 1) };
+    const asset: EntityView = { ...machineView(4), iri: ASSET, name: "Asset", shown: { text: "Asset", source: msg("name-from-fragment"), ambiguous: null }, sections: machineView(4).sections.slice(0, 1) };
     let release = null as (() => void) | null;
     const views = { current: machineView(4) };
     await mountMachine(views, (cmd, args) => {
@@ -821,7 +821,7 @@ describe("entity tab", () => {
   });
 
   it("tab_title_and_tooltip_from_label", async () => {
-    const shown = { text: "Machine Tool", source: "From rdfs:label@en", ambiguous: null };
+    const shown = { text: "Machine Tool", source: foreign("From rdfs:label@en"), ambiguous: null };
     const views: { current: EntityView } = { current: { ...machineView(4), shown } };
     await mountMachine(views);
     const tab = ws?.tab(ws.active);
@@ -842,7 +842,7 @@ describe("entity tab", () => {
     await emitCore("ModelChanged", changed(6, [{ doc: 3, key: 86 }]));
     await until(() => tab.title === "Machine");
     expect(document.querySelector<HTMLElement>(".float .ft")?.title).toBe(`${MACHINE}\nFrom the IRI Fragment`);
-    views.current = { ...machineView(7), shown: { text: "mfg:Machine (Machine)", source: "From the Short Name with Prefix mfg:", ambiguous: "Machine" } };
+    views.current = { ...machineView(7), shown: { text: "mfg:Machine (Machine)", source: foreign("From the Short Name with Prefix mfg:"), ambiguous: "Machine" } };
     await emitCore("ModelChanged", changed(7, [{ doc: 3, key: 86 }]));
     await until(() => tab.title === "mfg:Machine (Machine)");
     expect(document.querySelector<HTMLElement>(".float .ft")?.title).toBe(`${MACHINE}\nFrom the Short Name with Prefix mfg:\nShared Name: Machine`);
@@ -1019,7 +1019,7 @@ describe("entity tab", () => {
     const calls = await mountMachine(views);
     expect(ws?.tab(ws.active)?.title).toBe("Machine");
     // The index tells the name apart from another one.
-    views.current = { ...machineView(4), shown: { text: "mfg:Machine (Machine)", source: "From the Short Name with Prefix mfg:", ambiguous: "Machine" } };
+    views.current = { ...machineView(4), shown: { text: "mfg:Machine (Machine)", source: foreign("From the Short Name with Prefix mfg:"), ambiguous: "Machine" } };
     const before = calls.names.length;
     await emitCore("EntityIndexReady", { revision: 4 });
     await until(() => ws?.tab(ws.active)?.title === "mfg:Machine (Machine)");
@@ -1031,7 +1031,7 @@ describe("entity tab", () => {
   it("other_rules_for_names_bring_the_names_of_the_view_and_its_rows", async () => {
     const views = { current: machineView(4) };
     await mountMachine(views);
-    views.current = withRow({ ...machineView(4), shown: { text: "machine", source: "From rdfs:label", ambiguous: null } }, 86, expr(row(86, [entity("gear", "https://w3id.org/acme/mfg#Gear")])));
+    views.current = withRow({ ...machineView(4), shown: { text: "machine", source: foreign("From rdfs:label"), ambiguous: null } }, 86, expr(row(86, [entity("gear", "https://w3id.org/acme/mfg#Gear")])));
     await emitCore("NamesChanged", { revision: 4 });
     await until(() => ws?.tab(ws.active)?.title === "machine");
     expect(document.querySelector('[data-row="r:3:86"]')?.textContent).toContain("gear");
@@ -1042,7 +1042,7 @@ describe("entity tab", () => {
     mockIPC((cmd) => (cmd === "view_entity" ? new Promise((resolve) => answers.push(resolve)) : null));
     const state = machineState(machineView(4));
     const loads = [state.load(), state.load()];
-    const named = (text: string) => ({ ...machineView(4), shown: { text, source: "", ambiguous: null } });
+    const named = (text: string) => ({ ...machineView(4), shown: { text, source: foreign(""), ambiguous: null } });
     answers[1](named("machine"));
     await loads[1];
     answers[0](named("Machine"));
@@ -1237,7 +1237,7 @@ describe("folding from outside and across targets", () => {
     flushSync();
     // The tab shows Asset now, while Machine's description still shuts.
     const asset = "http://e/Asset";
-    views.current = { ...machineView(5), iri: asset, name: "Asset", shown: { text: "Asset", source: "IRI", ambiguous: null } };
+    views.current = { ...machineView(5), iri: asset, name: "Asset", shown: { text: "Asset", source: foreign("IRI"), ambiguous: null } };
     tab.target = { type: "entity", iri: asset };
     tab.key = `iri:${asset}`;
     tab.folding = freshFolding();
@@ -1258,7 +1258,7 @@ describe("answers and selection across targets", () => {
     const tab = ws?.tab(ws.active);
     if (!tab) throw new Error("no tab");
     const asset = "http://e/Asset";
-    views.current = { ...machineView(6), iri: asset, name: "Asset", shown: { text: "Asset", source: "IRI", ambiguous: null } };
+    views.current = { ...machineView(6), iri: asset, name: "Asset", shown: { text: "Asset", source: foreign("IRI"), ambiguous: null } };
     tab.target = { type: "entity", iri: asset };
     tab.key = `iri:${asset}`;
     flushSync();
@@ -1276,7 +1276,7 @@ describe("answers and selection across targets", () => {
     const tab = ws?.tab(ws.active);
     if (!tab) throw new Error("no tab");
     const asset = "http://e/Asset";
-    views.current = { ...machineView(5), iri: asset, name: "Asset", shown: { text: "Asset", source: "IRI", ambiguous: null } };
+    views.current = { ...machineView(5), iri: asset, name: "Asset", shown: { text: "Asset", source: foreign("IRI"), ambiguous: null } };
     tab.target = { type: "entity", iri: asset };
     tab.key = `iri:${asset}`;
     flushSync();

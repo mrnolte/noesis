@@ -270,7 +270,7 @@ pub(crate) struct Session {
     /// whole result.
     shown: Mutex<Option<Shown>>,
     /// Why the last background build failed, and for what; it is not started again for the same until a retry.
-    index_failed: Mutex<Option<(IndexKey, String)>>,
+    index_failed: Mutex<Option<(IndexKey, Message)>>,
     /// Whether a background build of the diagnostic index is under way, so that the views start at most one (the
     /// Problems window does not wait for it); the builds themselves take turns on `index_build`.
     index_building: AtomicBool,

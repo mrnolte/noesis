@@ -429,7 +429,7 @@ impl Core {
                     Ok(Ok(())) => None,
                     Ok(Err(err)) => {
                         tracing::warn!(%err, "the diagnostics were not built");
-                        Some(err.to_string())
+                        Some(err.message())
                     }
                     Err(payload) => {
                         let why = payload
@@ -438,7 +438,7 @@ impl Core {
                             .or_else(|| payload.downcast_ref::<String>().cloned())
                             .unwrap_or_else(|| "unknown".to_owned());
                         tracing::error!(%why, "building the diagnostics panicked");
-                        Some(format!("The check stopped unexpectedly: {why}"))
+                        Some(msg!("error-check-panicked", why = text(why)))
                     }
                 };
                 *done

@@ -45,7 +45,7 @@
   import { RowMoves } from "./rowmove.svelte";
   import { EMPTY_TARGET, keyTargets, menuTargets, runMenu as run, type MenuView } from "./targets";
   import type { VGroup } from "./model";
-  import { msg } from "../i18n/i18n.svelte";
+  import { msg, worded } from "../i18n/i18n.svelte";
 
   let { ws, tab: current }: { ws: Workspace; tab: Tab } = $props();
 
@@ -454,7 +454,7 @@
           <span
             class="ft"
             class:mono={head.kind !== "Ontology"}
-            title={[head.iri, head.titleSource].filter(Boolean).join("\n")}>{head.title}</span
+            title={[head.iri, head.titleSource()].filter(Boolean).join("\n")}>{head.title}</span
           >
         </span>
       {/if}
@@ -547,11 +547,11 @@
             <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (the title button is the keyboard's way) -->
             <div class="sec-h" class:open={it.open} class:static={!it.foldable} onclick={(e) => { if (it.foldable) fromRow(e, it.id); }}>
               <button type="button" class="sec-t" aria-expanded={it.foldable ? it.open : undefined} onclick={() => { if (it.foldable) toggleFold(it.id); }}>
-                <span class="car" class:ghost={!it.foldable} class:rot={it.open && !shutting.has(it.id)}>{@html icons.caretRight}</span><span class="tt">{it.title}</span>
+                <span class="car" class:ghost={!it.foldable} class:rot={it.open && !shutting.has(it.id)}>{@html icons.caretRight}</span><span class="tt">{worded(it.title)}</span>
                 {#if it.count !== null}<span class="cnt">{it.count}</span>{/if}
               </button>
               {#if bare && bare.add !== null && bare.add !== "Characteristic"}
-                <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === bare.id} title="Add {it.title}" aria-label="Add {it.title}" onclick={() => addTo(bare.id)}><Plus /></button>
+                <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === bare.id} title="Add {worded(it.title)}" aria-label="Add {worded(it.title)}" onclick={() => addTo(bare.id)}><Plus /></button>
               {:else if bare && bare.id === "declarations" && target.type === "entity"}
                 <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === bare.id} title="Declare in Another Ontology" aria-label="Declare in Another Ontology" onclick={declareMenu}><Plus /></button>
               {/if}
@@ -560,11 +560,11 @@
             <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (the title button is the keyboard's way) -->
             <div class="grp-h" class:open={it.open} class:static={!it.foldable} onclick={(e) => { if (it.foldable) fromRow(e, it.group.id); }}>
               <button type="button" class="grp-t" aria-expanded={it.foldable ? it.open : undefined} onclick={() => { if (it.foldable) toggleFold(it.group.id); }}>
-                <span class="car" class:ghost={!it.foldable} class:rot={it.open && !shutting.has(it.group.id)}>{@html icons.caretRight}</span><span class="tt">{it.group.title}</span>
+                <span class="car" class:ghost={!it.foldable} class:rot={it.open && !shutting.has(it.group.id)}>{@html icons.caretRight}</span><span class="tt">{worded(it.group.title)}</span>
                 {#if it.count !== null}<span class="cnt">{it.count}</span>{/if}
               </button>
               {#if it.group.add !== null}
-                <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === it.group.id} title="Add {it.group.title}" aria-label="Add {it.group.title}" onclick={() => addTo(it.group.id)}><Plus /></button>
+                <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === it.group.id} title="Add {worded(it.group.title)}" aria-label="Add {worded(it.group.title)}" onclick={() => addTo(it.group.id)}><Plus /></button>
               {:else if it.group.id === "declarations" && target.type === "entity"}
                 <button type="button" class="ib sm add" class:show={(it.open || !it.foldable) && hovered === it.group.id} title="Declare in Another Ontology" aria-label="Declare in Another Ontology" onclick={declareMenu}><Plus /></button>
               {/if}
@@ -579,7 +579,7 @@
               <span role="columnheader">Value</span>
             </div>
           {:else if it.type === "thead"}
-            <TableRow table={it.group.id} head label="{it.group.title} Columns">
+            <TableRow table={it.group.id} head label="{worded(it.group.title)} Columns">
               {#each TABLES[it.group.id] ?? [] as column, c (c)}
                 {@const key = columnKey(it.group.id, c)}
                 <span class="td th-cell" class:num={column.num} role="columnheader"
@@ -682,7 +682,7 @@
             <div class="gap"></div>
           {:else if it.type === "empty"}
             <button type="button" class="none-add" onclick={() => addTo(it.group.id)}>
-              <Plus /> Add {it.group.title}
+              <Plus /> Add {worded(it.group.title)}
             </button>
           {/if}
         </div>

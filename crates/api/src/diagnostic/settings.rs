@@ -65,7 +65,7 @@ pub(crate) fn problems(settings: &settings::Settings) -> Vec<crate::diagnostic::
                 rule,
                 severity,
                 location,
-                msg!("foreign", text = text(problem.message.clone())),
+                crate::refusal::wrong_setting(&problem.wrong),
                 Some(detail),
             )
         })

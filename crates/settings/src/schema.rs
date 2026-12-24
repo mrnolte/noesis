@@ -1,4 +1,4 @@
-//! What an option is: its key, kind, default, description, the layers it may be set on and how a change takes effect.
+//! What an option is: its key, kind, default, the layers it may be set on and how a change takes effect.
 //! The options themselves are listed once, in [`crate::options`].
 
 use std::marker::PhantomData;
@@ -133,8 +133,6 @@ pub struct Spec {
     pub kind: Kind,
     /// The value without any setting.
     pub default: fn() -> Value,
-    /// What it does, one or two sentences in English.
-    pub description: &'static str,
     /// The layers it may be set on.
     pub levels: Levels,
     /// The key of a boolean option that must be on for this one to matter (and to show).

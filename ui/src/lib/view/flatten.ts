@@ -1,13 +1,14 @@
 // Flattens a view for virtualization and keyboard navigation. Collapsed content is omitted; group segments
 // are cached by group identity and folding stamps so local patches and folds rebuild only affected segments.
 
-import type { NestedAnnotation, Row } from "../api/bindings";
+import type { Message, NestedAnnotation, Row } from "../api/bindings";
+import { msg, sameMessage } from "../i18n/i18n.svelte";
 import { axiomKey, typeColumn, type Arranged, type Entry, type VGroup } from "./model";
 import { isTable } from "./tables.svelte";
 
 export type Item =
   | { type: "head"; key: string }
-  | { type: "section"; key: string; id: string; title: string; count: number | null; open: boolean; foldable: boolean }
+  | { type: "section"; key: string; id: string; title: Message; count: number | null; open: boolean; foldable: boolean }
   | { type: "group"; key: string; group: VGroup; count: number | null; open: boolean; foldable: boolean }
   /** The header row of a table. */
   | { type: "thead"; key: string; group: VGroup }
@@ -165,7 +166,7 @@ const items = new WeakMap<Entry, Item>();
 
 /** Whether a row shows the same of group `a` as of group `b`. */
 function sameLook(a: VGroup, b: VGroup): boolean {
-  return a.id === b.id && a.title === b.title && a.add === b.add && a.bare === b.bare && typeColumn(a) === typeColumn(b);
+  return a.id === b.id && sameMessage(a.title, b.title) && a.add === b.add && a.bare === b.bare && typeColumn(a) === typeColumn(b);
 }
 
 function entryItem(entry: Entry, key: string, group: VGroup): Item {
@@ -235,7 +236,7 @@ export function flatten(view: Arranged, state: Folding, compactEmptySections = t
   const out: Item[] = view.head.kind === "Ontology" ? [] : [HEAD];
   for (const [at, section] of view.sections.entries()) {
     const emptyImports = compactEmptySections && section.id === "imports" && section.groups.every((g) => g.entries.length === 0);
-    const groups = emptyImports ? [{ ...section.groups[0], title: "Import", bare: true }] : section.groups;
+    const groups = emptyImports ? [{ ...section.groups[0], title: msg("section-import"), bare: true }] : section.groups;
     // Without content a section is empty: no caret, not to open; its "+" makes the first row, which shows while it is
     // added.
     const foldable = !compactEmptySections || groups.some((g) => g.entries.length > 0);

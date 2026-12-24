@@ -16,7 +16,7 @@
   import Tokens from "./Tokens.svelte";
   import { classes, ids, marksForRow } from "../problems/anchors";
   import ValueTypeTag from "./ValueTypeTag.svelte";
-  import { msg } from "../i18n/i18n.svelte";
+  import { msg, worded } from "../i18n/i18n.svelte";
 
   type Props =
     | { mode: "row"; row: Row; group: VGroup; depth?: number; annotation?: undefined; path?: undefined }
@@ -324,7 +324,7 @@
           text={field?.text ?? (row ? row.tokens.map((t) => t.text).join("") : "")}
           editable={valueEditable}
           mono
-          label={props.mode === "add" ? `New ${props.group.title}` : "Expression"}
+          label={props.mode === "add" ? `New ${worded(props.group.title)}` : "Expression"}
           placeholder={addKind === "Iri" ? "Ontology IRI" : "Manchester Expression"}
           outside={ctx.editing.outside}
           bind:editing={() => editingKey("value"), (on) => setEditing("value", on)}

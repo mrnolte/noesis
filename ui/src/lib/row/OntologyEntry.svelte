@@ -20,7 +20,7 @@
   import LanguageFigures from "./LanguageFigures.svelte";
   import TableRow from "./TableRow.svelte";
   import { classes, ids, marksForRow } from "../problems/anchors";
-  import { msg } from "../i18n/i18n.svelte";
+  import { msg, worded } from "../i18n/i18n.svelte";
 
   let { entry, adding = false }: { entry: Entry | null; adding?: boolean } = $props();
   const ctx = tab();
@@ -82,7 +82,7 @@
 
   /** The tooltip of „Resolved From“: why it did not resolve, else the full path of the file (and when it was cached). */
   function resolvedTitle(info: ImportInfo, src: ImportSource): string {
-    if (info.reason !== null) return info.reason;
+    if (info.reason !== null) return worded(info.reason);
     const file = "file" in src ? src.file.path : info.path;
     if (file === null) return "";
     return info.cached_ms !== null ? `${file}
@@ -141,7 +141,7 @@ Cached ${ago(info.cached_ms)}` : file;
   <!-- Why it did not resolve wraps instead of being cut off. -->
   <span class="td from" class:flow={info.reason !== null} title={resolvedTitle(info, src)}>
     {#if info.reason !== null}
-      <span class="why">{info.reason}</span>
+      <span class="why">{worded(info.reason)}</span>
     {:else if info.cached_ms !== null}
       <span class="cached">Cached {ago(info.cached_ms)}</span>
       {#if src.type === "Web"}
@@ -268,8 +268,8 @@ Cached ${ago(info.cached_ms)}` : file;
 {:else if entry?.type === "metrics"}
   <div class="mets">
     <div class="kv" role="table" aria-label="Metrics">
-      {#each entry.metrics as metric (metric.name)}
-        <span class="k">{metric.name}</span><span class="v">{metric.value}</span>
+      {#each entry.metrics as metric (metric.name.id)}
+        <span class="k">{worded(metric.name)}</span><span class="v">{metric.value}</span>
       {/each}
       <LanguageFigures />
     </div>

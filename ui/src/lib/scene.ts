@@ -13,6 +13,7 @@ import type { EntityNode, ProjectInfo, Theme } from "./api/bindings";
 import { machineView, mfgView, shownAt } from "./fixtures";
 import { uiSettings } from "./settings.svelte";
 import { uiSettingsOf } from "../test/helpers";
+import { msg } from "./i18n/i18n.svelte";
 
 declare module "vitest/browser" {
   interface BrowserCommands {
@@ -114,7 +115,7 @@ export function projectInfo(): ProjectInfo {
 }
 
 function node(name: string, imported = false, children = 0): EntityNode {
-  return { iri: `${MFG}${name}`, name, shown: { text: name, source: "From the IRI Fragment", ambiguous: null }, kind: "Class", imported, origin: imported ? "Outside" : "Current", children };
+  return { iri: `${MFG}${name}`, name, shown: { text: name, source: msg("name-from-fragment"), ambiguous: null }, kind: "Class", imported, origin: imported ? "Outside" : "Current", children };
 }
 
 export const MFG = "https://w3id.org/acme/mfg#";

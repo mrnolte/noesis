@@ -1,7 +1,7 @@
 //! What the core checks in settings values beyond their kind, because only it knows the rules, their groups and the
 //! grammar of name sources: every settings file is read with [`CHECKS`].
 
-use settings::{At, Checks, Value};
+use settings::{At, Checks, Value, Wrong};
 
 /// The checks of every settings file.
 pub(crate) const CHECKS: Checks = Checks(&[
@@ -19,19 +19,17 @@ pub(crate) fn cache_folder(text: &str) -> Option<camino::Utf8PathBuf> {
 }
 
 /// A `cache.folder` that names no folder by [`cache_folder`]; an empty one leaves the user's.
-fn absolute_folder(value: &Value) -> Vec<(At, String)> {
+fn absolute_folder(value: &Value) -> Vec<(At, Wrong)> {
     match value {
-        Value::Text(folder) if !folder.trim().is_empty() && cache_folder(folder).is_none() => vec![(
-            At::Whole,
-            "`cache.folder` must be an absolute path; until it is, the cache folder of the user counts."
-                .to_owned(),
-        )],
+        Value::Text(folder) if !folder.trim().is_empty() && cache_folder(folder).is_none() => {
+            vec![(At::Whole, Wrong::RelativeCacheFolder)]
+        }
         _ => Vec::new(),
     }
 }
 
 /// Entries of `rendering.names` that name no source.
-fn names(value: &Value) -> Vec<(At, String)> {
+fn names(value: &Value) -> Vec<(At, Wrong)> {
     let Value::List(entries) = value else {
         return Vec::new();
     };
@@ -39,48 +37,30 @@ fn names(value: &Value) -> Vec<(At, String)> {
         .iter()
         .enumerate()
         .filter(|(_, entry)| crate::view::NameSource::parse(entry).is_none())
-        .map(|(at, entry)| {
-            (
-                At::Index(at),
-                format!(
-                    "`{entry}` in `rendering.names` names no source: `fragment`, `prefixed`, `iri`, or a property \
-                     with an optional `@` and a language tag, `project`, `system` or `*`."
-                ),
-            )
-        })
+        .map(|(at, entry)| (At::Index(at), Wrong::NoNameSource(entry.clone())))
         .collect()
 }
 
 /// Rules of `diagnostics.rules` that Noesis does not have.
-fn rules(value: &Value) -> Vec<(At, String)> {
+fn rules(value: &Value) -> Vec<(At, Wrong)> {
     let Value::Rules(rules) = value else {
         return Vec::new();
     };
     rules
         .keys()
         .filter(|rule| analysis::rule_info(rule).is_none())
-        .map(|rule| {
-            (
-                At::Key(rule.clone()),
-                format!("Noesis has no rule `{rule}`."),
-            )
-        })
+        .map(|rule| (At::Key(rule.clone()), Wrong::NoRule(rule.clone())))
         .collect()
 }
 
 /// Groups of `diagnostics.groups` that Noesis does not have.
-fn groups(value: &Value) -> Vec<(At, String)> {
+fn groups(value: &Value) -> Vec<(At, Wrong)> {
     let Value::Flags(groups) = value else {
         return Vec::new();
     };
     groups
         .keys()
         .filter(|group| !crate::diagnostic::settings::is_group(group))
-        .map(|group| {
-            (
-                At::Key(group.clone()),
-                format!("Noesis has no group of rules `{group}`."),
-            )
-        })
+        .map(|group| (At::Key(group.clone()), Wrong::NoGroup(group.clone())))
         .collect()
 }

@@ -15,6 +15,7 @@ use super::{
 };
 use crate::dto::{AxiomIdDto, DocIdDto, RevisionDto};
 use crate::error::ApiError;
+use crate::message::Message;
 use crate::project::ProjectState;
 
 /// The order of a section's groups.
@@ -23,7 +24,7 @@ pub struct SectionOrder {
     /// The id of the section.
     pub id: String,
     /// The title.
-    pub title: String,
+    pub title: Message,
     /// The groups.
     pub groups: Vec<GroupOrder>,
 }
@@ -34,7 +35,7 @@ pub struct GroupOrder {
     /// The id of the group.
     pub id: String,
     /// The title.
-    pub title: String,
+    pub title: Message,
     /// What its add row takes.
     pub add: Option<FieldKind>,
     /// The ids of its rows, in order.

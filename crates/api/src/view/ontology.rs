@@ -19,6 +19,7 @@ use super::{
 use crate::dto::{AxiomIdDto, DocIdDto, RevisionDto};
 use crate::error::ApiError;
 use crate::literal::Literals;
+use crate::message::{Message, msg};
 use crate::project::ProjectState;
 
 /// The view of an ontology document.
@@ -118,7 +119,7 @@ pub struct OntologyHeader {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct Metric {
     /// What is counted, e.g. „Classes“.
-    pub name: String,
+    pub name: Message,
     /// How many.
     pub value: usize,
 }
@@ -149,7 +150,7 @@ pub struct ImportInfo {
     /// For a web cache entry: when it was last checked, in ms since 1970.
     pub cached_ms: Option<u64>,
     /// Why it did not resolve.
-    pub reason: Option<String>,
+    pub reason: Option<Message>,
     /// How many entities the imported document declares that this document uses; `None` while it is not loaded.
     pub referenced: Option<usize>,
 }
@@ -321,24 +322,30 @@ pub(crate) fn view_ontology(
     let figures = derived.figures.counts();
     let entity = |kind: EntityKind| derived.figures.entities(kind);
     let metrics = [
-        ("Axioms", figures.components),
-        ("Logical Axioms", figures.logical_axioms),
-        ("Classes", entity(EntityKind::Class)),
-        ("Object Properties", entity(EntityKind::ObjectProperty)),
-        ("Data Properties", entity(EntityKind::DataProperty)),
+        (msg!("metric-axioms"), figures.components),
+        (msg!("metric-logical-axioms"), figures.logical_axioms),
+        (msg!("metric-classes"), entity(EntityKind::Class)),
         (
-            "Annotation Properties",
+            msg!("metric-object-properties"),
+            entity(EntityKind::ObjectProperty),
+        ),
+        (
+            msg!("metric-data-properties"),
+            entity(EntityKind::DataProperty),
+        ),
+        (
+            msg!("metric-annotation-properties"),
             entity(EntityKind::AnnotationProperty),
         ),
-        ("Individuals", entity(EntityKind::NamedIndividual)),
-        ("Datatypes", entity(EntityKind::Datatype)),
-        ("Imports Closure", closure.len()),
+        (
+            msg!("metric-individuals"),
+            entity(EntityKind::NamedIndividual),
+        ),
+        (msg!("metric-datatypes"), entity(EntityKind::Datatype)),
+        (msg!("metric-imports-closure"), closure.len()),
     ]
     .into_iter()
-    .map(|(name, value)| Metric {
-        name: name.to_owned(),
-        value,
-    })
+    .map(|(name, value)| Metric { name, value })
     .collect();
 
     let edges = imports.of(doc);
@@ -628,9 +635,9 @@ pub(crate) fn import_info(
     let cached_ms = cached(edge.resolution);
     let reason = match edge.resolution {
         Some(resolver::Resolution::Unresolved { attempts }) => Some(if attempts.is_empty() {
-            "No catalog entry, project file or cached copy".to_owned()
+            msg!("unresolved-none")
         } else {
-            attempts.iter().map(attempt).collect::<Vec<_>>().join("; ")
+            crate::refusal::joined(attempts.iter().map(attempt))
         }),
         _ => None,
     };
@@ -670,16 +677,22 @@ pub(crate) fn doc_source(
     )
 }
 
-/// What was tried for an unresolved import, in words.
-pub(crate) fn attempt(attempt: &resolver::Attempt) -> String {
+/// What was tried for an unresolved import.
+pub(crate) fn attempt(attempt: &resolver::Attempt) -> Message {
     match attempt {
         resolver::Attempt::CatalogTargetMissing { target, line, .. } => {
-            format!("Catalog entry in line {line} points to a missing file: {target}")
+            msg!(
+                "unresolved-catalog-target",
+                line = text(line.to_string()),
+                file = file(target.clone())
+            )
         }
-        resolver::Attempt::NotHttp => "Neither a file nor an HTTP(S) IRI".to_owned(),
-        resolver::Attempt::Offline => "Offline and not in the cache".to_owned(),
-        resolver::Attempt::Http { status } => format!("The server answered {status}"),
-        resolver::Attempt::Network { message } => message.clone(),
+        resolver::Attempt::NotHttp => msg!("unresolved-not-http"),
+        resolver::Attempt::Offline => msg!("unresolved-offline"),
+        resolver::Attempt::Http { status } => {
+            msg!("unresolved-http", status = text(status.to_string()))
+        }
+        resolver::Attempt::Network { message } => crate::message::foreign(message.clone()),
     }
 }
 

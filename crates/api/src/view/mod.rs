@@ -23,6 +23,7 @@ use syntax::Sources;
 
 use crate::dto::{AxiomIdDto, DocIdDto};
 use crate::literal::{LiteralText, Literals, TextBlock, TextRun};
+use crate::message::Message;
 use crate::project::ProjectState;
 
 pub(crate) use derived::{DerivedCache, DocDerived, DocFigures, Follow};
@@ -61,7 +62,7 @@ pub struct Section {
     /// A stable id, e.g. `description`.
     pub id: String,
     /// The title, e.g. „Description“.
-    pub title: String,
+    pub title: Message,
     /// The groups.
     pub groups: Vec<Group>,
 }
@@ -73,7 +74,7 @@ pub struct Group {
     /// A stable id, e.g. `class.subClassOf`.
     pub id: String,
     /// The title.
-    pub title: String,
+    pub title: Message,
     /// What the add row of the group takes; `None` if nothing can be added here (no editable current ontology,
     /// or a group without a form to type in). The core decides.
     pub add: Option<FieldKind>,

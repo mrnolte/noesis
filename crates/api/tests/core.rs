@@ -837,7 +837,7 @@ fn indirect_imports_show_path_and_cycle() {
         .header
         .metrics
         .iter()
-        .find(|m| m.name == "Imports Closure")
+        .find(|m| m.name.english() == "Imports Closure")
         .map(|m| m.value);
     assert_eq!(closure, Some(3));
 }
@@ -1188,8 +1188,8 @@ fn import_columns() {
     assert!(
         time.info
             .reason
-            .as_deref()
-            .is_some_and(|r| r.contains("Offline")),
+            .as_ref()
+            .is_some_and(|r| r.english().contains("Offline")),
         "{:?}",
         time.info
     );
@@ -1201,8 +1201,8 @@ fn import_columns() {
     assert!(
         qa.info
             .reason
-            .as_deref()
-            .is_some_and(|r| r.contains("missing file")),
+            .as_ref()
+            .is_some_and(|r| r.english().contains("missing file")),
         "{:?}",
         qa.info
     );
@@ -1492,7 +1492,7 @@ fn entity_popup_deprecated_and_imported() {
         .iter()
         .map(|a| {
             let text: String = a.tokens.iter().map(|t| t.text()).collect();
-            (a.group.clone(), text)
+            (a.group.english(), text)
         })
         .collect();
     assert_eq!(

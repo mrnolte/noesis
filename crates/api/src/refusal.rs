@@ -12,25 +12,26 @@ use model::manchester::EntryProblem;
 use model::wellformed::Malformed;
 use model::{Comp, ReadOnly, ReadOnlyReason, SerializeError};
 use resolver::OpenError;
-use settings::SettingsError;
+use settings::{Form, Layer, SettingsError, Wrong};
 use syntax::{NotWritable, WriteError};
 
 use crate::message::{Arg, Message, foreign, msg};
 
 /// The messages `items` one after the other, with `; ` between them.
-fn joined(items: impl IntoIterator<Item = Arg>) -> Arg {
-    let mut items: Vec<Arg> = items.into_iter().collect();
-    let Some(mut all) = items.pop() else {
-        return Arg::text("");
-    };
-    while let Some(first) = items.pop() {
-        all = Arg::message(msg!(
-            "list-semicolon",
-            first = same(first),
-            rest = same(all)
-        ));
-    }
-    all
+pub(crate) fn joined(
+    items: impl IntoIterator<Item = Message, IntoIter: DoubleEndedIterator>,
+) -> Message {
+    items
+        .into_iter()
+        .rev()
+        .reduce(|rest, first| {
+            msg!(
+                "list-semicolon",
+                first = message(first),
+                rest = message(rest)
+            )
+        })
+        .unwrap_or_else(|| foreign(""))
 }
 
 /// The IRIs of `entities` in angle brackets, separated by `, `.
@@ -77,6 +78,87 @@ pub(crate) fn settings(err: &SettingsError) -> Message {
             file = file(path.clone()),
             version = same(id(version))
         ),
+    }
+}
+
+/// What is wrong in a settings file.
+pub(crate) fn wrong_setting(wrong: &Wrong) -> Message {
+    let named = |name: &String| Arg::code(name.clone());
+    match wrong {
+        Wrong::Unreadable(why) => msg!("setting-unreadable", why = text(why.clone())),
+        Wrong::NoUtf8 => msg!("setting-no-utf8"),
+        Wrong::NoToml(why) => msg!("setting-no-toml", why = text(why.clone())),
+        Wrong::Newer(version) => msg!("setting-newer", version = same(id(version))),
+        Wrong::Version => msg!("setting-version"),
+        Wrong::Documents => msg!("setting-documents"),
+        Wrong::Document(name) => msg!("setting-document", name = same(named(name))),
+        Wrong::Level { key, layer } => {
+            let layer = match layer {
+                Layer::Default => "Default",
+                Layer::User => "User",
+                Layer::Project => "Project",
+                Layer::ProjectLocal => "ProjectLocal",
+                Layer::Document => "Document",
+            };
+            msg!("setting-level", key = same(named(key)), layer = case(layer))
+        }
+        Wrong::NoSetting(key) => msg!("setting-none", key = same(named(key))),
+        Wrong::Form { key, form } => msg!(
+            "setting-form",
+            key = same(named(key)),
+            form = message(setting_form(form))
+        ),
+        Wrong::Entries(key) => msg!("setting-entries", key = same(named(key))),
+        Wrong::Entry { key, name, form } => msg!(
+            "setting-entry",
+            name = same(named(name)),
+            key = same(named(key)),
+            form = message(setting_form(form))
+        ),
+        Wrong::NoFile(key) => msg!("setting-no-file", key = same(named(key))),
+        Wrong::SecondFile { key, file } => msg!(
+            "setting-second-file",
+            key = same(named(key)),
+            file = same(named(file))
+        ),
+        Wrong::RelativeCacheFolder => msg!("setting-relative-cache-folder"),
+        Wrong::NoNameSource(entry) => {
+            msg!("setting-no-name-source", entry = same(named(entry)))
+        }
+        Wrong::NoRule(rule) => msg!("setting-no-rule", rule = same(named(rule))),
+        Wrong::NoGroup(group) => msg!("setting-no-group", group = same(named(group))),
+    }
+}
+
+/// The form a value of the settings takes.
+fn setting_form(form: &Form) -> Message {
+    // The names but the last, and the last.
+    let names = |names: &[&str]| {
+        let mut quoted: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
+        let last = quoted.pop().unwrap_or_default();
+        (Arg::text(quoted.join(", ")), Arg::text(last))
+    };
+    match form {
+        Form::Bool => msg!("form-bool"),
+        Form::Int { min, max, millis } => msg!(
+            "form-int",
+            min = same(id(min)),
+            max = same(id(max)),
+            unit = case(if *millis { "Millis" } else { "None" })
+        ),
+        Form::Choice(choices) => {
+            let (names, last) = names(choices);
+            msg!("form-choice", names = same(names), last = same(last))
+        }
+        Form::Text => msg!("form-text"),
+        Form::Texts => msg!("form-texts"),
+        Form::TextList => msg!("form-text-list"),
+        Form::Table => msg!("form-table"),
+        Form::Tables => msg!("form-tables"),
+        Form::Rule(severities) => {
+            let (names, last) = names(severities);
+            msg!("form-rule", names = same(names), last = same(last))
+        }
     }
 }
 
@@ -208,7 +290,7 @@ pub(crate) fn rejection(err: &Rejection) -> Message {
     match err {
         Rejection::ReadOnly(documents) => msg!(
             "refused-read-only-documents",
-            documents = same(joined(documents.iter().map(|d| Arg::message(read_only(d)))))
+            documents = message(joined(documents.iter().map(read_only)))
         ),
         Rejection::Conflict {
             expected,
@@ -228,9 +310,7 @@ pub(crate) fn rejection(err: &Rejection) -> Message {
         Rejection::SourcePending(doc) => msg!("refused-source-pending", doc = same(id(doc))),
         Rejection::Invalid(violations) => msg!(
             "refused-invalid",
-            why = same(joined(
-                violations.iter().map(|v| Arg::message(violation(&v.kind)))
-            ))
+            why = message(joined(violations.iter().map(|v| violation(&v.kind))))
         ),
     }
 }
@@ -239,7 +319,7 @@ pub(crate) fn conflict(cause: &ConflictCause) -> Message {
     match cause {
         ConflictCause::Overlap(touches) => msg!(
             "refused-overlap",
-            parts = same(joined(touches.iter().map(|t| Arg::message(touch(t)))))
+            parts = message(joined(touches.iter().map(touch)))
         ),
         ConflictCause::HistoryExpired => msg!("refused-history"),
     }
@@ -247,7 +327,7 @@ pub(crate) fn conflict(cause: &ConflictCause) -> Message {
 
 fn touch(touch: &Touch) -> Message {
     match touch {
-        Touch::Component(at) => foreign(format!("{at:?}")),
+        Touch::Component(at) => msg!("touch-component", axiom = text(format!("{at:?}"))),
         Touch::Header(doc) => msg!("touch-header", doc = same(id(doc))),
         Touch::Prefix(doc, prefix) => msg!(
             "touch-prefix",

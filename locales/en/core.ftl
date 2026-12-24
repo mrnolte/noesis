@@ -1058,3 +1058,135 @@ entry-undefined-prefix = Undefined prefix { $prefix }
 ## Moving axioms out of a read-only document
 
 check-read-only-move = { $name } is read-only; its axioms cannot move (copy them instead)
+
+## What is wrong in a settings file
+
+setting-unreadable = The settings file does not read: { $why }.
+setting-no-utf8 = The settings file is no UTF-8 text; its values do not count.
+setting-no-toml = The settings file is no valid TOML ({ $why }); its values do not count.
+setting-newer = The settings file is of version { $version }, written by a newer Noesis; what this one knows counts, and it does not change the file.
+setting-version = `version` must be a whole number from 1.
+setting-documents = `documents` must be a table of documents.
+setting-document = The entry of the document { $name } must be a table.
+setting-level = { $key } cannot be set { $layer ->
+    [Default] by default
+    [User] in the user settings
+    [Project] in the project settings
+    [ProjectLocal] in the local project settings
+   *[Document] for a single document
+    }.
+setting-none = Noesis has no setting { $key }.
+setting-form = { $key } must be { $form }.
+setting-entries = The entries of { $key } must be texts.
+setting-entry = { $name } in { $key } must be { $form }.
+setting-no-file = An entry of { $key } needs a `file`.
+setting-second-file = A second entry of { $key } for { $file } does not count.
+setting-relative-cache-folder = `cache.folder` must be an absolute path; until it is, the cache folder of the user counts.
+setting-no-name-source = { $entry } in `rendering.names` names no source: `fragment`, `prefixed`, `iri`, or a property with an optional `@` and a language tag, `project`, `system` or `*`.
+setting-no-rule = Noesis has no rule { $rule }.
+setting-no-group = Noesis has no group of rules { $group }.
+form-bool = true or false
+form-int = a whole number from { $min } to { $max }{ $unit ->
+    [Millis] {" "}(milliseconds)
+   *[None] {""}
+    }
+form-choice = one of { $names } or { $last }
+form-text = a text
+form-texts = texts
+form-text-list = a list of texts
+form-table = a table
+form-tables = an array of tables
+form-rule = false, true or a severity ({ $names } or { $last })
+
+## What the settings do
+
+option-project-name = The name the project shows. Without one, the name of its folder shows.
+option-project-languages = The languages of the project's content, in their order, as language tags (`en`, `de`). Without any, the languages of the system count.
+option-project-exclude = Files in the project folder that do not belong to the project. They can still be imported.
+option-project-locked = Documents that stay read-only: a file or folder relative to the project folder, or a folder name without `/`, which matches a folder of that name anywhere.
+option-rendering-names = Where the name of an entity comes from, the first source that gives one: `fragment`, `prefixed`, `iri`, or an annotation property (`rdfs:label`, `skos:prefLabel` or an IRI) with `@` and a language tag, `project`, `system` or `*`; without `@`, literals without a tag.
+option-rendering-disambiguate = Two entities with the same name take, each, the next source that tells them apart.
+option-rendering-show-ambiguous = The name entities that were told apart share follows in parentheses.
+option-new-entities-separator = How the words of the name of a new entity join in its IRI: `camel` (`CuttingTool`) or `underscore` (`Cutting_Tool`).
+option-new-entities-label-case = How the label of a new entity is written: `title` (`Cutting Tool`), `lower` (`cutting tool`) or `as_typed`.
+option-new-entities-iri-display = How the dialog for a new entity shows its IRI: `prefixed` or `full`.
+option-new-entities-namespace = Where the IRIs of new entities begin: `ontology` (the IRI of the target ontology), an IRI, or a prefix with `:`.
+option-new-entities-namespaces = The namespace of new entities for single ontologies, by ontology IRI, file name, or name without extension; as `new_entities.namespace`.
+option-diagnostics-rules = Rules by id: `false` turns one off, `"Error"`, `"Warning"`, `"WeakWarning"` or `"Info"` gives it another severity.
+option-diagnostics-groups = Groups of rules by key: `false` turns all rules of the group off.
+option-diagnostics-exclude = Folders whose files are not checked, relative to the project folder; a name without `/` matches a folder of that name anywhere.
+option-language-target = What an ontology and its imports closure should stay within: OWL 2 profiles (`EL`, `QL`, `RL`, `DL`) or a description logic name (`ALC`, `SROIQ(D)`), per file.
+option-write-missing-declarations = When a document lacks declarations its format needs to keep what is written: `ask` before adding them, or `add` them without asking.
+option-write-reads-differently = When Turtle or RDF/XML would read changed axioms back as other axioms (an equivalence of three classes as two of two classes): `reject` the change, or `accept` the axioms as RDF reads them.
+option-write-read-back = A document written anew (converted, or saved without its source text) is read back before it is written. Off, a loss or text that does not read goes unnoticed.
+option-load-map-read-only-on-demand = Read-only imports are mapped to their text only once a view, a jump or a command needs them; until then their problems have no line and syntax errors are missing. Off, every document is mapped in the background after opening.
+option-windows-unsaved-on-close = When a project window closes with its editor windows: `each_window` asks in every editor window about its text, `project_window` asks once for all.
+option-appearance-theme = The color theme of every window: `system`, `dark` or `light`.
+option-appearance-language = The language of the user interface: `system` (English where Noesis does not speak the language of the system), `en` or `de`. The content of ontologies is not translated.
+option-editor-undo-depth = How many steps undo reaches back; 0 turns undo off. Fewer steps drop the oldest at once.
+option-editor-preview-on-select = A selection in a tool window opens the preview tab when none is open. Off, it opens only on request.
+option-editor-wide-tables = How tables wider than the view show: `scroll` each table sideways, `wrap` the cells, or scroll the `whole` view sideways.
+option-editor-compact-empty-sections = Empty sections of the editor take less room: no imports in one line, empty groups without folding. Off, they show like the others.
+option-editor-mark-declared = The entity trees show entities declared in the current ontology in bold, those declared outside its imports closure in italics.
+option-tasks-idle = How long work in the background (checks, indexes) pauses after input, in milliseconds.
+option-cache-offline = No network access: web imports come from the cache only. Going online loads the web imports that are missing.
+option-cache-max-age-days = How many days a cached web import is used without asking its server again; 0 asks every time.
+option-cache-timeout = How long a server of the web may take to answer, redirects included, and how long it may pause while it sends the content, in milliseconds. The download itself may take longer.
+option-cache-folder = The folder of the cache of web imports. Without one, the cache folder of the user.
+option-save-on-focus-loss = Changed documents are saved when the window loses the focus.
+option-save-after-idle = Changed documents are saved once nothing changed for `save.idle_seconds`.
+option-save-idle-seconds = How many seconds without a change pass before changed documents are saved.
+option-popups-hover-open = How long the pointer rests on a reference before its popup opens, in milliseconds.
+option-popups-hover-close = How long a popup stays after the pointer left it, in milliseconds.
+option-popups-tooltip = How long the pointer rests on a control before its tooltip shows, in milliseconds.
+option-notifications-info-duration = How long a notification that asks for nothing stays, in milliseconds.
+option-editor-external-drop = What an ontology or catalog from outside the project does when dropped on the editor: `ask`, `copy_into_project` or `open_as_project`.
+
+## Groups of an entity: headings after Manchester keywords stay as they are
+
+slot-equivalent-to = Equivalent To
+slot-subclass-of = SubClass Of
+slot-general-class-axioms = General Class Axioms
+slot-disjoint-with = Disjoint With
+slot-disjoint-union-of = Disjoint Union Of
+slot-has-key = Has Key
+slot-subproperty-of = SubProperty Of
+slot-subproperty-chains = SubProperty Chains
+slot-inverse-of = Inverse Of
+slot-domains = Domains
+slot-ranges = Ranges
+slot-types = Types
+slot-same-as = Same Individual As
+slot-different-from = Different Individuals
+slot-object-property-assertions = Object Property Assertions
+slot-data-property-assertions = Data Property Assertions
+slot-negative-object-property-assertions = Negative Object Property Assertions
+slot-negative-data-property-assertions = Negative Data Property Assertions
+group-of-kind = { $group } ({ kind-title })
+section-declarations = Declarations
+section-annotations = Annotations
+section-characteristics = Characteristics
+section-description = Description
+section-usages = Usages
+name-from-property-tag = From { $property }@{ $tag }
+name-from-property = From { $property }
+name-from-fragment = From the IRI Fragment
+name-from-default-prefix = From the Short Name with the Default Prefix
+name-from-prefix = From the Short Name with Prefix { $prefix }:
+name-from-iri = From the IRI
+metric-axioms = Axioms
+metric-logical-axioms = Logical Axioms
+metric-classes = Classes
+metric-object-properties = Object Properties
+metric-data-properties = Data Properties
+metric-annotation-properties = Annotation Properties
+metric-individuals = Individuals
+metric-datatypes = Datatypes
+metric-imports-closure = Imports Closure
+unresolved-none = No catalog entry, project file or cached copy
+unresolved-catalog-target = Catalog entry in line { $line } points to a missing file: { $file }
+unresolved-not-http = Neither a file nor an HTTP(S) IRI
+unresolved-offline = Offline and not in the cache
+unresolved-http = The server answered { $status }
+error-check-panicked = The check stopped unexpectedly: { $why }
+touch-component = an axiom ({ $axiom })

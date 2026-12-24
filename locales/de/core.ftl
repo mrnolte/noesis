@@ -1059,3 +1059,135 @@ entry-undefined-prefix = Nicht definiertes Präfix { $prefix }
 ## Axiome aus einem schreibgeschützten Dokument verschieben
 
 check-read-only-move = { $name } ist schreibgeschützt; die Axiome lassen sich nicht verschieben (stattdessen kopieren)
+
+## Was in einer Einstellungsdatei falsch ist
+
+setting-unreadable = Die Einstellungsdatei ist nicht lesbar: { $why }.
+setting-no-utf8 = Die Einstellungsdatei ist kein UTF-8-Text; ihre Werte zählen nicht.
+setting-no-toml = Die Einstellungsdatei ist kein gültiges TOML ({ $why }); ihre Werte zählen nicht.
+setting-newer = Die Einstellungsdatei hat Version { $version } und stammt von einem neueren Noesis; was dieses kennt, zählt, und es ändert die Datei nicht.
+setting-version = `version` muss eine ganze Zahl ab 1 sein.
+setting-documents = `documents` muss eine Tabelle von Dokumenten sein.
+setting-document = Der Eintrag des Dokuments { $name } muss eine Tabelle sein.
+setting-level = { $key } lässt sich { $layer ->
+    [Default] als Vorgabe
+    [User] in den Benutzereinstellungen
+    [Project] in den Projekteinstellungen
+    [ProjectLocal] in den lokalen Projekteinstellungen
+   *[Document] für ein einzelnes Dokument
+    } nicht setzen.
+setting-none = Noesis hat keine Einstellung { $key }.
+setting-form = { $key } muss { $form } sein.
+setting-entries = Die Einträge von { $key } müssen Texte sein.
+setting-entry = { $name } in { $key } muss { $form } sein.
+setting-no-file = Ein Eintrag von { $key } braucht `file`.
+setting-second-file = Ein zweiter Eintrag von { $key } für { $file } zählt nicht.
+setting-relative-cache-folder = `cache.folder` muss ein absoluter Pfad sein; bis dahin gilt der Cache-Ordner des Benutzerkontos.
+setting-no-name-source = { $entry } in `rendering.names` nennt keine Quelle: `fragment`, `prefixed`, `iri` oder eine Eigenschaft, auf Wunsch mit `@` und einem Sprachkürzel, `project`, `system` oder `*`.
+setting-no-rule = Noesis hat keine Regel { $rule }.
+setting-no-group = Noesis hat keine Regelgruppe { $group }.
+form-bool = true oder false
+form-int = eine ganze Zahl von { $min } bis { $max }{ $unit ->
+    [Millis] {" "}(Millisekunden)
+   *[None] {""}
+    }
+form-choice = eines von { $names } oder { $last }
+form-text = ein Text
+form-texts = eine Liste von Texten
+form-text-list = eine Liste von Texten
+form-table = eine Tabelle
+form-tables = ein Array von Tabellen
+form-rule = false, true oder ein Schweregrad ({ $names } oder { $last })
+
+## Was die Einstellungen bewirken
+
+option-project-name = Der Name, den das Projekt zeigt. Ohne ihn der Name seines Ordners.
+option-project-languages = Die Sprachen des Projektinhalts in ihrer Reihenfolge, als Sprachkürzel (`en`, `de`). Ohne Angabe gelten die Sprachen des Systems.
+option-project-exclude = Dateien im Projektordner, die nicht zum Projekt gehören. Importieren lassen sie sich trotzdem.
+option-project-locked = Dokumente, die schreibgeschützt bleiben: eine Datei oder ein Ordner relativ zum Projektordner, oder ein Ordnername ohne `/`, der überall einen Ordner dieses Namens trifft.
+option-rendering-names = Woher der Name einer Entität kommt; es zählt die erste Quelle, die einen liefert: `fragment`, `prefixed`, `iri` oder eine Annotationseigenschaft (`rdfs:label`, `skos:prefLabel` oder eine IRI) mit `@` und einem Sprachkürzel, `project`, `system` oder `*`; ohne `@` Literale ohne Sprachkürzel.
+option-rendering-disambiguate = Von zwei Entitäten mit gleichem Namen nimmt jede die nächste Quelle, die beide unterscheidet.
+option-rendering-show-ambiguous = Der gemeinsame Name unterschiedener Entitäten folgt in Klammern.
+option-new-entities-separator = Wie sich die Wörter des Namens einer neuen Entität in ihrer IRI verbinden: `camel` (`CuttingTool`) oder `underscore` (`Cutting_Tool`).
+option-new-entities-label-case = Wie das Label einer neuen Entität geschrieben wird: `title` (`Cutting Tool`), `lower` (`cutting tool`) oder `as_typed`.
+option-new-entities-iri-display = Wie der Dialog für eine neue Entität deren IRI zeigt: `prefixed` oder `full`.
+option-new-entities-namespace = Womit die IRIs neuer Entitäten beginnen: `ontology` (die IRI der Zielontologie), eine IRI oder ein Präfix mit `:`.
+option-new-entities-namespaces = Der Namensraum neuer Entitäten für einzelne Ontologien, nach Ontologie-IRI, Dateiname oder Name ohne Endung; sonst wie `new_entities.namespace`.
+option-diagnostics-rules = Regeln nach Kennung: `false` schaltet eine aus, `"Error"`, `"Warning"`, `"WeakWarning"` oder `"Info"` gibt ihr einen anderen Schweregrad.
+option-diagnostics-groups = Regelgruppen nach Schlüssel: `false` schaltet alle Regeln der Gruppe aus.
+option-diagnostics-exclude = Ordner, deren Dateien nicht geprüft werden, relativ zum Projektordner; ein Name ohne `/` trifft überall einen Ordner dieses Namens.
+option-language-target = Worin eine Ontologie und ihre Importhülle bleiben sollen: OWL-2-Profile (`EL`, `QL`, `RL`, `DL`) oder der Name einer Beschreibungslogik (`ALC`, `SROIQ(D)`), je Datei.
+option-write-missing-declarations = Wenn einem Dokument Deklarationen fehlen, die sein Format braucht, um das Geschriebene zu behalten: mit `ask` vor dem Ergänzen fragen oder sie mit `add` ohne Frage ergänzen.
+option-write-reads-differently = Wenn Turtle oder RDF/XML geänderte Axiome als andere zurückläse (eine Äquivalenz von drei Klassen als zwei von zwei Klassen): die Änderung ablehnen (`reject`) oder die Axiome so übernehmen, wie RDF sie liest (`accept`).
+option-write-read-back = Ein neu geschriebenes Dokument (umgewandelt oder ohne seinen Quelltext gespeichert) wird vor dem Schreiben zurückgelesen. Ist das aus, bleiben Verluste und unlesbarer Text unbemerkt.
+option-load-map-read-only-on-demand = Schreibgeschützte Importe werden ihrem Text erst zugeordnet, wenn eine Ansicht, ein Sprung oder ein Befehl sie braucht; bis dahin haben ihre Probleme keine Zeile, und Syntaxfehler fehlen. Ist das aus, wird nach dem Öffnen jedes Dokument im Hintergrund zugeordnet.
+option-windows-unsaved-on-close = Wenn ein Projektfenster mit seinen Editorfenstern schließt: `each_window` fragt in jedem Editorfenster nach dessen Text, `project_window` einmal für alle.
+option-appearance-theme = Das Farbschema aller Fenster: `system`, `dark` oder `light`.
+option-appearance-language = Die Sprache der Oberfläche: `system` (Englisch, wo Noesis die Sprache des Systems nicht spricht), `en` oder `de`. Der Inhalt von Ontologien wird nicht übersetzt.
+option-editor-undo-depth = Wie viele Schritte Rückgängig zurückreicht; 0 schaltet es aus. Bei weniger Schritten entfallen die ältesten sofort.
+option-editor-preview-on-select = Eine Auswahl in einem Werkzeugfenster öffnet den Vorschau-Tab, wenn keiner offen ist. Ist das aus, öffnet er sich nur auf Wunsch.
+option-editor-wide-tables = Wie sich Tabellen zeigen, die breiter als die Ansicht sind: jede Tabelle seitlich scrollen (`scroll`), die Zellen umbrechen (`wrap`) oder die ganze Ansicht seitlich scrollen (`whole`).
+option-editor-compact-empty-sections = Leere Abschnitte des Editors nehmen weniger Platz ein: fehlende Importe in einer Zeile, leere Gruppen ohne Aufklappen. Ist das aus, zeigen sie sich wie die anderen.
+option-editor-mark-declared = Die Entitätsbäume zeigen Entitäten, die in der aktuellen Ontologie deklariert sind, fett, und solche von außerhalb ihrer Importhülle kursiv.
+option-tasks-idle = Wie lange Arbeit im Hintergrund (Prüfungen, Indizes) nach einer Eingabe pausiert, in Millisekunden.
+option-cache-offline = Kein Netzzugriff: Importe aus dem Web kommen nur aus dem Cache. Beim Wechsel zu online werden fehlende Importe aus dem Web geladen.
+option-cache-max-age-days = Wie viele Tage ein Import aus dem Web im Cache gilt, ohne den Server erneut zu fragen; 0 fragt jedes Mal.
+option-cache-timeout = Wie lange ein Server im Web für die Antwort brauchen darf, Umleitungen eingeschlossen, und wie lange er beim Senden des Inhalts pausieren darf, in Millisekunden. Das Herunterladen selbst darf länger dauern.
+option-cache-folder = Der Ordner des Caches für Importe aus dem Web. Ohne Angabe der Cache-Ordner des Benutzerkontos.
+option-save-on-focus-loss = Geänderte Dokumente werden gespeichert, wenn das Fenster den Fokus verliert.
+option-save-after-idle = Geänderte Dokumente werden gespeichert, sobald sich `save.idle_seconds` lang nichts geändert hat.
+option-save-idle-seconds = Wie viele Sekunden ohne Änderung vergehen, bevor geänderte Dokumente gespeichert werden.
+option-popups-hover-open = Wie lange der Zeiger auf einem Verweis ruht, bevor sich dessen Popup öffnet, in Millisekunden.
+option-popups-hover-close = Wie lange ein Popup bleibt, nachdem der Zeiger es verlassen hat, in Millisekunden.
+option-popups-tooltip = Wie lange der Zeiger auf einem Bedienelement ruht, bevor sich dessen Tooltip zeigt, in Millisekunden.
+option-notifications-info-duration = Wie lange eine Benachrichtigung bleibt, die nichts verlangt, in Millisekunden.
+option-editor-external-drop = Was mit einer Ontologie oder einem Katalog von außerhalb des Projekts geschieht, die auf dem Editor abgelegt werden: fragen (`ask`), ins Projekt kopieren (`copy_into_project`) oder als Projekt öffnen (`open_as_project`).
+
+## Gruppen einer Entität: Überschriften nach Manchester-Schlüsselwörtern bleiben, wie sie sind
+
+slot-equivalent-to = Equivalent To
+slot-subclass-of = SubClass Of
+slot-general-class-axioms = Allgemeine Klassenaxiome
+slot-disjoint-with = Disjoint With
+slot-disjoint-union-of = Disjoint Union Of
+slot-has-key = Has Key
+slot-subproperty-of = SubProperty Of
+slot-subproperty-chains = SubProperty-Ketten
+slot-inverse-of = Inverse Of
+slot-domains = Domains
+slot-ranges = Ranges
+slot-types = Types
+slot-same-as = Same Individual As
+slot-different-from = Verschiedene Individuen
+slot-object-property-assertions = Objekteigenschaftsaussagen
+slot-data-property-assertions = Dateneigenschaftsaussagen
+slot-negative-object-property-assertions = Negative Objekteigenschaftsaussagen
+slot-negative-data-property-assertions = Negative Dateneigenschaftsaussagen
+group-of-kind = { $group } ({ kind-title })
+section-declarations = Deklarationen
+section-annotations = Annotationen
+section-characteristics = Eigenschaften
+section-description = Beschreibung
+section-usages = Verwendungen
+name-from-property-tag = Aus { $property }@{ $tag }
+name-from-property = Aus { $property }
+name-from-fragment = Aus dem Fragment der IRI
+name-from-default-prefix = Aus dem Kurznamen mit dem Standardpräfix
+name-from-prefix = Aus dem Kurznamen mit dem Präfix { $prefix }:
+name-from-iri = Aus der IRI
+metric-axioms = Axiome
+metric-logical-axioms = Logische Axiome
+metric-classes = Klassen
+metric-object-properties = Objekteigenschaften
+metric-data-properties = Dateneigenschaften
+metric-annotation-properties = Annotationseigenschaften
+metric-individuals = Individuen
+metric-datatypes = Datentypen
+metric-imports-closure = Importhülle
+unresolved-none = Kein Katalogeintrag, keine Projektdatei und keine Kopie im Cache
+unresolved-catalog-target = Der Katalogeintrag in Zeile { $line } zeigt auf eine fehlende Datei: { $file }
+unresolved-not-http = Weder eine Datei noch eine HTTP(S)-IRI
+unresolved-offline = Offline und nicht im Cache
+unresolved-http = Der Server antwortete mit { $status }
+error-check-panicked = Die Prüfung ist abgestürzt: { $why }
+touch-component = ein Axiom ({ $axiom })

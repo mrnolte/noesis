@@ -10,14 +10,14 @@ import ToolArea from "./ToolArea.svelte";
 import ToolWindow from "./ToolWindow.svelte";
 import { uiSettings } from "../settings.svelte";
 import { cleanUp, emitCore, mountTest, pressAt, uiSettingsOf, unmountTest, until, windowKeys } from "../../test/helpers";
-import { foreign } from "../i18n/i18n.svelte";
+import { foreign, msg } from "../i18n/i18n.svelte";
 
 let component: ReturnType<typeof mount> | null = null;
 
 afterEach(() => cleanUp());
 
 function entity(name: string, imported = false, children = 0): EntityNode {
-  return { iri: `http://e/${name}`, name, shown: { text: name, source: "From the IRI Fragment", ambiguous: null }, kind: "Class", imported, origin: imported ? "Outside" : "Current", children };
+  return { iri: `http://e/${name}`, name, shown: { text: name, source: msg("name-from-fragment"), ambiguous: null }, kind: "Class", imported, origin: imported ? "Outside" : "Current", children };
 }
 
 /** The core of a small project: two classes under owl:Thing, one imported; Machine has CNC below. */

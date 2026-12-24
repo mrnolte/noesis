@@ -11,6 +11,7 @@ import type {
   ImportedFrom,
   ImportRow,
   IndirectImport,
+  Message,
   NestedAnnotation,
   NameDto,
   Metric,
@@ -22,6 +23,7 @@ import type {
 } from "../api/bindings";
 import { kindLabel } from "../kinds";
 import { originOf, type Origin } from "../row/resolution";
+import { msg, sameMessage, t, worded } from "../i18n/i18n.svelte";
 
 /** The key of an axiom. */
 export function axiomKey(id: AxiomIdDto): string {
@@ -39,11 +41,11 @@ export type Entry =
   | { type: "metrics"; metrics: Metric[] }
   /** All declarations of an entity as one entry of tags; made by `segment`, not by the arrangement. */
   | { type: "declarations"; rows: Row[] }
-  | { type: "characteristics"; groups: { id: string; title: string; rows: Row[]; add: FieldKind | null }[] };
+  | { type: "characteristics"; groups: { id: string; title: Message; rows: Row[]; add: FieldKind | null }[] };
 
 export interface VGroup {
   id: string;
-  title: string;
+  title: Message;
   /** Without a header of its own: the only group of its section. */
   bare: boolean;
   add: FieldKind | null;
@@ -52,7 +54,7 @@ export interface VGroup {
 
 interface VSection {
   id: string;
-  title: string;
+  title: Message;
   groups: VGroup[];
 }
 
@@ -63,9 +65,9 @@ interface Head {
   title: string;
   /** What the badge stands for, e.g. „Annotation Property“ or „Ontology (Turtle)“. */
   kindLabel: string;
-  /** Where the title comes from as its tooltip says it, when it is not the IRI itself, e.g. „From rdfs:label@en“ or
+  /** Where the title comes from as its tooltip says it in the language of the moment, e.g. „From rdfs:label@en“ or
    *  „From the Short Name with Prefix acme:“. */
-  titleSource: string | null;
+  titleSource: () => string;
   iri: string | null;
   editable: boolean;
   /** The read-only ontology an entity comes from: lock and ontology tag on its IRI line. */
@@ -89,7 +91,7 @@ export interface Arranged {
 /** Where the name an entity shows comes from, for its tooltip: „From rdfs:label@en“, and the name it shares
  *  with others if it was told apart from them. */
 export function nameSource(shown: NameDto): string {
-  return shown.ambiguous === null ? shown.source : `${shown.source}\nShared Name: ${shown.ambiguous}`;
+  return shown.ambiguous === null ? worded(shown.source) : `${worded(shown.source)}\nShared Name: ${shown.ambiguous}`;
 }
 
 /** The name an entity shows, as the core chose it. */
@@ -103,7 +105,7 @@ function entityHead(view: { iri: string; shown: NameDto; kinds: EntityKindDto[];
     kind,
     title: shownName(view),
     kindLabel: view.kinds.length === 0 ? "IRI" : view.kinds.map(kindLabel).join(" · "),
-    titleSource: nameSource(view.shown),
+    titleSource: () => nameSource(view.shown),
     iri: view.iri,
     editable: view.editable,
     importedFrom: view.imported_from,
@@ -203,14 +205,14 @@ function sameRows(entries: Entry[], ids: AxiomIdDto[], changed: Set<string>): bo
 /** `previous` if it is the group `next` would make, else `next()`: the list keeps what it built for it. */
 function keepGroup(
   previous: VGroup | undefined,
-  group: { id: string; title: string; bare: boolean; add: FieldKind | null; ids: AxiomIdDto[] },
+  group: { id: string; title: Message; bare: boolean; add: FieldKind | null; ids: AxiomIdDto[] },
   rows: Map<string, Row>,
   changed: Set<string>,
   places: Places,
 ): VGroup {
   if (
     previous !== undefined &&
-    previous.title === group.title &&
+    sameMessage(previous.title, group.title) &&
     previous.bare === group.bare &&
     previous.add === group.add &&
     sameRows(previous.entries, group.ids, changed)
@@ -227,10 +229,10 @@ function keepGroup(
 }
 
 /** `previous` if it has the same title and group objects, else a new section of them. */
-function keepSection(previous: VSection | undefined, id: string, title: string, groups: VGroup[]): VSection {
+function keepSection(previous: VSection | undefined, id: string, title: Message, groups: VGroup[]): VSection {
   if (
     previous !== undefined &&
-    previous.title === title &&
+    sameMessage(previous.title, title) &&
     previous.groups.length === groups.length &&
     previous.groups.every((g, i) => g === groups[i])
   ) {
@@ -253,7 +255,7 @@ type CharacteristicGroup = Extract<Entry, { type: "characteristics" }>["groups"]
 /** The characteristics section: one entry with all groups, kept as a whole when nothing in it changed. */
 function characteristics(
   previous: VSection | undefined,
-  section: { id: string; title: string; groups: { id: string; title: string; add: FieldKind | null; ids: AxiomIdDto[] }[] },
+  section: { id: string; title: Message; groups: { id: string; title: Message; add: FieldKind | null; ids: AxiomIdDto[] }[] },
   rows: Map<string, Row>,
   changed: Set<string>,
   places: Places,
@@ -262,12 +264,12 @@ function characteristics(
   const old = before?.type === "characteristics" ? before.groups : [];
   const unchanged =
     previous !== undefined &&
-    previous.title === section.title &&
+    sameMessage(previous.title, section.title) &&
     old.length === section.groups.length &&
     section.groups.every(
       (g, i) =>
         old[i].id === g.id &&
-        old[i].title === g.title &&
+        sameMessage(old[i].title, g.title) &&
         old[i].add === g.add &&
         sameRows(old[i].rows.map(rowEntry), g.ids, changed),
     );
@@ -281,7 +283,7 @@ function characteristics(
   return characteristicsSection(section.id, section.title, groups);
 }
 
-function characteristicsSection(id: string, title: string, groups: CharacteristicGroup[]): VSection {
+function characteristicsSection(id: string, title: Message, groups: CharacteristicGroup[]): VSection {
   return {
     id,
     title,
@@ -290,7 +292,7 @@ function characteristicsSection(id: string, title: string, groups: Characteristi
 }
 
 function entitySections(
-  sections: { id: string; title: string; groups: { id: string; title: string; add: FieldKind | null; ids: AxiomIdDto[]; rows: Row[] }[] }[],
+  sections: { id: string; title: Message; groups: { id: string; title: Message; add: FieldKind | null; ids: AxiomIdDto[]; rows: Row[] }[] }[],
   rows: Map<string, Row>,
   places: Places,
 ): VSection[] {
@@ -393,33 +395,33 @@ function ontologySections(
   return [
     {
       id: "header",
-      title: "Header",
+      title: msg("section-header"),
       groups: [
         {
           id: "header.ids",
-          title: "Header",
+          title: msg("section-header"),
           bare: true,
           add: null,
           entries: [{ type: "ids", ontologyIri: view.ontologyIri, versionIri: view.versionIri, origin: view.origin, refreshAddress: view.refreshAddress }],
         },
         view.annotations,
-        { id: "header.metrics", title: "Metrics", bare: false, add: null, entries: [{ type: "metrics", metrics: view.metrics }] },
+        { id: "header.metrics", title: msg("section-metrics"), bare: false, add: null, entries: [{ type: "metrics", metrics: view.metrics }] },
       ],
     },
     {
       id: "imports",
-      title: "Imports",
+      title: msg("section-imports"),
       groups: [
         {
           id: "imports.direct",
-          title: "Direct",
+          title: msg("section-imports-direct"),
           bare: false,
           add: view.editable ? "Iri" : null,
           entries: view.imports.map((imp) => ({ type: "import" as const, imp })),
         },
         {
           id: "imports.indirect",
-          title: "Indirect",
+          title: msg("section-imports-indirect"),
           bare: false,
           add: null,
           entries: view.indirect_imports.map((imp) => ({ type: "indirect" as const, imp })),
@@ -428,28 +430,28 @@ function ontologySections(
     },
     {
       id: "prefixes",
-      title: "Prefixes",
+      title: msg("section-prefixes"),
       groups: [
         {
           id: "prefixes",
-          title: "Prefixes",
+          title: msg("section-prefixes"),
           bare: true,
           add: view.editable ? "Prefix" : null,
           entries: view.prefixes.map((prefix) => ({ type: "prefix" as const, prefix })),
         },
       ],
     },
-    keepSection(before("gca"), "gca", "General Class Axioms", [view.gca]),
+    keepSection(before("gca"), "gca", GCA.title, [view.gca]),
   ];
 }
 
-const ANNOTATIONS = { id: "header.annotations", title: "Annotations", bare: false };
-const GCA = { id: "gca", title: "General Class Axioms", bare: true };
+const ANNOTATIONS = { id: "header.annotations", title: msg("section-annotations"), bare: false };
+const GCA = { id: "gca", title: msg("section-general-class-axioms"), bare: true };
 
 /** The group of the rows of `ids` (or `previous` again, see `keepGroup`). */
 function ontologyGroup(
   previous: Arranged | null,
-  group: { id: string; title: string; bare: boolean; add: FieldKind | null },
+  group: { id: string; title: Message; bare: boolean; add: FieldKind | null },
   ids: AxiomIdDto[],
   rows: Map<string, Row>,
   changed: Set<string>,
@@ -464,7 +466,7 @@ function ontologyHead(doc: DocRef, ontologyIri: string | null, format: string): 
     kind: "Ontology",
     title: doc.name,
     kindLabel: `Ontology (${format})`,
-    titleSource: "From the File Name",
+    titleSource: () => t("name-from-file"),
     iri: ontologyIri,
     editable: doc.editable,
     importedFrom: null,

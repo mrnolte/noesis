@@ -402,7 +402,7 @@ describe("ontology view polish", () => {
       resolved: null,
       source: { type: "Unresolved" as const, catalog: null },
     };
-    unresolved.info = { ...unresolved.info, reason: "Offline and not in the cache", path: null };
+    unresolved.info = { ...unresolved.info, reason: foreign("Offline and not in the cache"), path: null };
     const refreshed: unknown[] = [];
     const calls = await mountMfg({ ...view, imports: [...view.imports, web, unresolved] }, undefined, (cmd, args) => {
       if (cmd !== "refresh_import") return undefined;

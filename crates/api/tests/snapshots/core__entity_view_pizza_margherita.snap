@@ -89,11 +89,17 @@ expression: json(&view)
               ]
             }
           ],
-          "title": "Declarations"
+          "title": {
+            "args": {},
+            "id": "section-declarations"
+          }
         }
       ],
       "id": "declarations",
-      "title": "Declarations"
+      "title": {
+        "args": {},
+        "id": "section-declarations"
+      }
     },
     {
       "groups": [
@@ -489,11 +495,17 @@ expression: json(&view)
               ]
             }
           ],
-          "title": "Annotations"
+          "title": {
+            "args": {},
+            "id": "section-annotations"
+          }
         }
       ],
       "id": "annotations",
-      "title": "Annotations"
+      "title": {
+        "args": {},
+        "id": "section-annotations"
+      }
     },
     {
       "groups": [
@@ -502,7 +514,10 @@ expression: json(&view)
           "id": "class.equivalentTo",
           "ids": [],
           "rows": [],
-          "title": "Equivalent To"
+          "title": {
+            "args": {},
+            "id": "slot-equivalent-to"
+          }
         },
         {
           "add": "Expression",
@@ -727,21 +742,30 @@ expression: json(&view)
               ]
             }
           ],
-          "title": "SubClass Of"
+          "title": {
+            "args": {},
+            "id": "slot-subclass-of"
+          }
         },
         {
           "add": null,
           "id": "class.generalClassAxioms",
           "ids": [],
           "rows": [],
-          "title": "General Class Axioms"
+          "title": {
+            "args": {},
+            "id": "slot-general-class-axioms"
+          }
         },
         {
           "add": "Expression",
           "id": "class.hasKey",
           "ids": [],
           "rows": [],
-          "title": "Has Key"
+          "title": {
+            "args": {},
+            "id": "slot-has-key"
+          }
         },
         {
           "add": "Expression",
@@ -1073,11 +1097,17 @@ expression: json(&view)
               ]
             }
           ],
-          "title": "Disjoint With"
+          "title": {
+            "args": {},
+            "id": "slot-disjoint-with"
+          }
         }
       ],
       "id": "description",
-      "title": "Description"
+      "title": {
+        "args": {},
+        "id": "section-description"
+      }
     },
     {
       "groups": [
@@ -1086,16 +1116,34 @@ expression: json(&view)
           "id": "usages",
           "ids": [],
           "rows": [],
-          "title": "Usages"
+          "title": {
+            "args": {},
+            "id": "section-usages"
+          }
         }
       ],
       "id": "usages",
-      "title": "Usages"
+      "title": {
+        "args": {},
+        "id": "section-usages"
+      }
     }
   ],
   "shown": {
     "ambiguous": null,
-    "source": "From rdfs:label@en",
+    "source": {
+      "args": {
+        "property": {
+          "type": "Text",
+          "value": "rdfs:label"
+        },
+        "tag": {
+          "type": "Text",
+          "value": "en"
+        }
+      },
+      "id": "name-from-property-tag"
+    },
     "text": "Margherita"
   }
 }

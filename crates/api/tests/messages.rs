@@ -167,7 +167,7 @@ fn every_message_of_the_core_has_words_with_its_arguments() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// The messages whose id the code puts together: the words of the rules and their groups.
+/// The messages whose id the code puts together: the words of the rules, their groups and the settings.
 fn made_by_name() -> BTreeSet<String> {
     let rules = analysis::RULES.iter().flat_map(|rule| {
         let id = format!("rule-{}", rule.id.replace('.', "-"));
@@ -177,11 +177,14 @@ fn made_by_name() -> BTreeSet<String> {
     let groups = analysis::Group::ALL
         .iter()
         .map(|group| Some(format!("rule-group-{}", group.key())));
-    rules.chain(groups).flatten().collect()
+    let options = api::settings_schema()
+        .into_iter()
+        .map(|spec| Some(spec.description.id.to_string()));
+    rules.chain(groups).chain(options).flatten().collect()
 }
 
 #[test]
-fn every_rule_and_group_has_words() {
+fn every_rule_group_and_setting_has_words() {
     let words = core_words();
     let missing: Vec<String> = made_by_name()
         .into_iter()
@@ -209,4 +212,86 @@ fn no_words_of_the_core_are_unused() {
         })
         .collect();
     assert!(unused.is_empty(), "{unused:?}");
+}
+
+/// The fields that hold a text all the same, and what it is.
+const ALLOWED: &[(&str, &str)] = &[
+    ("AddedFile.source", "a path"),
+    ("DocumentView.title", "the title in the ontology"),
+    ("DragOver.title", "the name of a tab"),
+    ("ImportInfo.title", "the title in the ontology"),
+    ("ImportedFrom.title", "the title in the ontology"),
+    ("ProblemGroup.title", "a path"),
+    ("SkippedEntry.detail", "the words of the system"),
+    ("SplashEvent.step", "said before the settings are read"),
+    ("UiError.message", "for the log"),
+    ("UiError.source", "for the log"),
+    ("ValueCell.type_label", "a language tag or a datatype"),
+];
+
+/// The fields of the types the windows get that are text by name and `string` by type, as `Type.field`.
+fn text_fields(bindings: &str) -> BTreeSet<String> {
+    const TELLING: [&str; 16] = [
+        "category",
+        "description",
+        "detail",
+        "error",
+        "failed",
+        "hint",
+        "label",
+        "message",
+        "reason",
+        "redo",
+        "source",
+        "step",
+        "title",
+        "type_label",
+        "undo",
+        "why",
+    ];
+    let mut out = BTreeSet::new();
+    let mut of = "";
+    for line in bindings.lines() {
+        if let Some(rest) = line.strip_prefix("export type ") {
+            of = rest.split([' ', '<']).next().unwrap_or_default();
+        }
+        let Some((name, kind)) = line.trim().split_once(": ") else {
+            continue;
+        };
+        if !of.is_empty() && TELLING.contains(&name) && kind.starts_with("string") {
+            out.insert(format!("{of}.{name}"));
+        }
+    }
+    out
+}
+
+/// What the core tells the user is a [`api::Message`]: no field that is one by its name is a plain text, and no message
+/// is a sentence written in the code. The fields listed hold no words of the core.
+#[test]
+fn no_user_text_outside_resources() {
+    let bindings = read(&root().join("ui/src/lib/api/bindings.ts"));
+    let names: BTreeSet<String> = ALLOWED
+        .iter()
+        .map(|(field, _)| (*field).to_owned())
+        .collect();
+    assert_eq!(text_fields(&bindings), names);
+
+    let mut code = Vec::new();
+    sources(&root().join("crates/api/src"), &[".rs"], &mut code);
+    sources(&root().join("app/src"), &[".rs"], &mut code);
+    let written: Vec<String> = code
+        .iter()
+        .flat_map(|(path, text)| {
+            let text = text.split("#[cfg(test)]").next().unwrap_or_default();
+            text.match_indices("foreign(")
+                .filter(|(at, call)| {
+                    let given = text[at + call.len()..].trim_start();
+                    given.starts_with("format!")
+                        || (given.starts_with('"') && !given.starts_with("\"\""))
+                })
+                .map(|(at, _)| format!("{}:{}", path.display(), text[..at].lines().count()))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(written.is_empty(), "{written:?}");
 }

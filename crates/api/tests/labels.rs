@@ -67,10 +67,20 @@ fn main(name: &str) -> String {
     format!("http://e/main#{name}")
 }
 
+/// `shown` with the English words of its source, to compare with [`name`].
+fn in_english(shown: NameDto) -> NameDto {
+    NameDto {
+        source: api::foreign(shown.source.english()),
+        ..shown
+    }
+}
+
 fn label(core: &Core, name: &str) -> NameDto {
-    core.view_entity(&main(name))
-        .unwrap_or_else(|e| panic!("{e}"))
-        .shown
+    in_english(
+        core.view_entity(&main(name))
+            .unwrap_or_else(|e| panic!("{e}"))
+            .shown,
+    )
 }
 
 fn text(core: &Core, name: &str) -> String {
@@ -82,10 +92,10 @@ fn shown(nodes: &[EntityNode]) -> Vec<&str> {
     nodes.iter().map(|n| n.shown.text.as_str()).collect()
 }
 
-fn name(text: &str, source: &str) -> NameDto {
+fn name(text: &str, source: &'static str) -> NameDto {
     NameDto {
         text: text.to_owned(),
-        source: source.to_owned(),
+        source: api::foreign(source),
         ambiguous: None,
     }
 }
@@ -129,7 +139,7 @@ fn label_falls_back_to_pref_label_and_fragment() {
         .view_entity(&main("D"))
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
-        (d.shown, d.name.as_str()),
+        (in_english(d.shown), d.name.as_str()),
         (name("D", "From the IRI Fragment"), "D")
     );
     // The context popup names it the same way.
@@ -263,9 +273,11 @@ soma:Event a owl:Class ; rdfs:label "Event" .
 "#;
 
 fn state(core: &Core, prefix: &str) -> NameDto {
-    core.view_entity(&format!("http://e/{prefix}#State"))
-        .unwrap_or_else(|e| panic!("{e}"))
-        .shown
+    in_english(
+        core.view_entity(&format!("http://e/{prefix}#State"))
+            .unwrap_or_else(|e| panic!("{e}"))
+            .shown,
+    )
 }
 
 /// Two entities with the same name each take the next source that tells them apart, with
@@ -295,7 +307,7 @@ fn shared_names_told_apart() {
         state(&core, "soma"),
         NameDto {
             text: "soma:State (State)".to_owned(),
-            source: "From the Short Name with Prefix soma:".to_owned(),
+            source: api::foreign("From the Short Name with Prefix soma:"),
             ambiguous: Some("State".to_owned()),
         }
     );

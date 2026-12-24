@@ -7,7 +7,7 @@ use settings::{Applies, Kind, Layer, Spec, Value};
 use specta::Type;
 
 use crate::error::ApiError;
-use crate::message::msg;
+use crate::message::{Message, msg};
 
 /// A value of an option, as the UI sends and shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -76,7 +76,7 @@ pub struct SettingSpecDto {
     /// The value without any setting; `None` for kinds with commands of their own.
     pub default: Option<SettingValueDto>,
     /// What it does.
-    pub description: String,
+    pub description: Message,
     /// The layers it may be set on: `user`, `project`, `project-local`, `document`.
     pub levels: Vec<String>,
     /// The key of the boolean option that must be on for this one to matter.
@@ -107,6 +107,11 @@ pub fn settings_schema() -> Vec<SettingSpecDto> {
     settings::SCHEMA.iter().map(spec_dto).collect()
 }
 
+/// What `spec` does: the message `option-` and its key with `-` for `.` and `_`.
+fn description(spec: &Spec) -> Message {
+    Message::new(format!("option-{}", spec.key.replace(['.', '_'], "-")), [])
+}
+
 fn spec_dto(spec: &Spec) -> SettingSpecDto {
     let clamp = |n: i64| i32::try_from(n).unwrap_or(if n < 0 { i32::MIN } else { i32::MAX });
     let (kind, range, choices) = match spec.kind {
@@ -131,7 +136,7 @@ fn spec_dto(spec: &Spec) -> SettingSpecDto {
         range,
         choices,
         default: SettingValueDto::of(&(spec.default)()),
-        description: spec.description.to_owned(),
+        description: description(spec),
         levels: spec
             .levels
             .layers()

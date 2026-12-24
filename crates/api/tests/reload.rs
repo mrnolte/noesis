@@ -756,7 +756,7 @@ fn metric(core: &Core, doc: DocId, name: &str) -> usize {
         .header
         .metrics
         .iter()
-        .find(|m| m.name == name)
+        .find(|m| m.name.english() == name)
         .map(|m| m.value)
         .unwrap_or_else(|| panic!("no figure {name}"))
 }

@@ -1259,7 +1259,7 @@ fn problem_summary_groups_project_and_files() {
     let (core, _) = open(&f.project);
     let summary = summary_of(&core, &ProblemFilter::default()).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(summary.groups[0].key, ProblemGroupKey::Project);
-    assert_eq!(summary.groups[0].title, "Project");
+    assert_eq!(summary.groups[0].title, "");
     let titles: Vec<&str> = summary.groups[1..]
         .iter()
         .map(|g| g.title.as_str())

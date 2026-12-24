@@ -10,6 +10,7 @@
     type Diagnostic,
     type Location,
     type ProblemGroupKey,
+    type ProblemSummary,
     type Severity,
     type SeverityCounts,
     type ViewRef,
@@ -19,7 +20,7 @@
   import { entityScope, everything, filters, scopeLabel, scopeMenu } from "../shell/scope";
   import { icons } from "../icons";
   import VirtualList from "../list/VirtualList.svelte";
-  import { speech } from "../i18n/i18n.svelte";
+  import { speech, t, worded } from "../i18n/i18n.svelte";
   import Message from "../problems/Message.svelte";
   import { openLocation } from "../problems/navigate";
   import { alsoAt, placeOf } from "../problems/place";
@@ -62,7 +63,7 @@
     | { type: "pending"; key: string; group: Group; index: number };
 
   /** The groups and counts the core gave, and the question (`query`) they answer. */
-  let summary = $state.raw<{ revision: number; stand: number; partial: boolean; positioned: boolean; failed: string | null; groups: Group[]; query: string } | null>(null);
+  let summary = $state.raw<{ revision: number; stand: number; partial: boolean; positioned: boolean; failed: ProblemSummary["failed"]; groups: Group[]; query: string } | null>(null);
   /** Why asking the core failed, while no answer is there. */
   let loadError = $state<string | null>(null);
   /** The pages loaded, by group and page number, with what they answer: the question and the state of the summary.
@@ -196,7 +197,7 @@
         summary.stand === next.stand &&
         summary.partial === next.partial &&
         summary.positioned === next.positioned &&
-        summary.failed === next.failed &&
+        (summary.failed && worded(summary.failed)) === (next.failed && worded(next.failed)) &&
         JSON.stringify(summary.groups) === JSON.stringify(next.groups)
       ) {
         summary = { ...summary, revision: next.revision };
@@ -302,8 +303,8 @@
   }
 
   /** The state of the summary a page answers: a page of another state is asked for again. */
-  function stateOf(now: { revision: number; stand: number; partial: boolean; positioned: boolean; failed: string | null }): string {
-    return `${now.revision}|${now.stand}|${now.partial}|${now.positioned}|${now.failed}`;
+  function stateOf(now: { revision: number; stand: number; partial: boolean; positioned: boolean; failed: ProblemSummary["failed"] }): string {
+    return `${now.revision}|${now.stand}|${now.partial}|${now.positioned}|${now.failed && worded(now.failed)}`;
   }
 
   // Another question: what showed answers another one; placeholders at once, until its pages come.
@@ -520,7 +521,7 @@
   {#if summary?.failed}
     <!-- The check stopped: what it says, and a way to try again. -->
     <div class="empty failed" role="alert">
-      <div>The check stopped: {summary.failed}</div>
+      <div>The check stopped: {worded(summary.failed)}</div>
       <button type="button" class="btn" onclick={() => void call(commands.retryCheck()).then(() => load())}>Retry</button>
     </div>
   {:else if summary === null}
@@ -557,7 +558,7 @@
               }}
             >
               <span class="car" class:rot={r.open}>{@html icons.caretRight}</span>
-              <span class="gt">{r.group.title}</span>
+              <span class="gt">{r.group.key.type === "Project" ? t("problems-of-the-project") : r.group.title}</span>
               <span class="cnts">
                 {#if r.group.counts.error > 0}<span class="c e">{r.group.counts.error}</span>{/if}
                 {#if r.group.counts.warning > 0}<span class="c w">{r.group.counts.warning}</span>{/if}

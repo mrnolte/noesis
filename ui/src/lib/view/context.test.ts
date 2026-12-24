@@ -21,6 +21,7 @@ import ViewTab from "./ViewTab.svelte";
 import { cleanUp, mountTest, projectShell, stubClipboard, uiSettingsOf, until } from "../../test/helpers";
 import { app } from "../actions/platform.svelte";
 import { uiSettings } from "../settings.svelte";
+import { foreign } from "../i18n/i18n.svelte";
 
 /** The user's settings of these tests, with times of their own. */
 const OPEN_DELAY = 300;
@@ -55,7 +56,7 @@ describe("context popup beside a list", () => {
         partial: false,
         iri,
         name: `xsd:${iri.slice(XSD.length)}`,
-        shown: { text: `xsd:${iri.slice(XSD.length)}`, source: "", ambiguous: null },
+        shown: { text: `xsd:${iri.slice(XSD.length)}`, source: foreign(""), ambiguous: null },
         kinds: ["Datatype"],
         declared_in: null,
         editable: false,

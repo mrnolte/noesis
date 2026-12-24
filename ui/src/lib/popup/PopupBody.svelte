@@ -14,6 +14,7 @@
   import type { Answer } from "./answers";
   import { annotationLines, MANY } from "./layout";
   import { icons } from "../icons";
+  import { worded } from "../i18n/i18n.svelte";
 
   let { answer, tagClass, onrefresh, refreshing = false }: { answer: Answer; tagClass: (doc: number) => string; onrefresh?: (address: string) => void; refreshing?: boolean } = $props();
 
@@ -95,7 +96,7 @@
         <div class="pl">
           <span class="pk">axioms</span>
           {#each view.axioms as axiom, i (i)}
-            <span class="pv mono"><span class="grp">{axiom.group}</span> <Tokens tokens={axiom.tokens} /></span>
+            <span class="pv mono"><span class="grp">{worded(axiom.group)}</span> <Tokens tokens={axiom.tokens} /></span>
           {/each}
           {#if view.more_axioms > 0}<span class="pv faint">+{view.more_axioms}</span>{/if}
         </div>
@@ -168,7 +169,7 @@
   <span class="pop-iri"><span class="ref pop-self" data-href={view.iri}>{view.iri}</span></span>
   {#if view.cycle}<div class="pop-flag warn">Import Cycle: It Leads Back to a Document on Its Path</div>{/if}
   <div class="pop-lines">
-    <div class="pl"><OriginLine origin={originOf(view.source, view.info.cached_ms, null, view.info.reason)} />
+    <div class="pl"><OriginLine origin={originOf(view.source, view.info.cached_ms, null, view.info.reason && worded(view.info.reason))} />
       {#if onrefresh && view.source.type === "Web" && view.info.cached_ms !== null}
         {@const address = view.source.address}<button type="button" class="ib sm" disabled={refreshing} aria-label="Refresh {view.iri}" title="Refresh: Fetch Again from the Web" onclick={() => onrefresh?.(address)}>{@html icons.refresh}</button>
       {/if}
