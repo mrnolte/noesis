@@ -1599,3 +1599,37 @@ fn pending_focus_loss_does_not_save_the_next_project() {
     assert_eq!(next.read("other.ttl"), edited);
     assert!(!dirty(&core, other));
 }
+
+#[test]
+fn merge_says_why_a_file_did_not_read() {
+    let owx = "<?xml version=\"1.0\"?>\n<Ontology xmlns=\"http://www.w3.org/2002/07/owl#\" \
+               ontologyIRI=\"http://example.org/c\">\n    <Declaration><Class IRI=\"http://example.org/c#X\"/></Declaration>\n\
+               </Ontology>\n";
+    let folder = project(&[("c.owx", owx), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder);
+    let c = doc(&info, "c.owx");
+    change(&core, c);
+    let broken = owx.replace("</Declaration>", "");
+    let path = folder.write("c.owx", &broken);
+    core.reload(std::slice::from_ref(&path), &ReloadOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let merge = || {
+        let report = core.merge_external(&[c]).unwrap_or_else(|e| panic!("{e}"));
+        assert!(report.merged.is_empty(), "{report:?}");
+        match &report.failed[..] {
+            [failed] => failed.message.clone(),
+            other => panic!("{other:?}"),
+        }
+    };
+    let gone = std::io::Error::from(std::io::ErrorKind::NotFound).to_string();
+    let message = merge();
+    assert!(!message.contains(&gone), "{message}");
+    assert!(message.contains("cannot be read"), "{message}");
+    assert_eq!(core.externally_changed(), vec![c]);
+    assert!(dirty(&core, c));
+    // A file that is gone is one.
+    fs::remove_file(&path).unwrap_or_else(|e| panic!("{e}"));
+    let message = merge();
+    assert!(message.contains(&gone), "{message}");
+}

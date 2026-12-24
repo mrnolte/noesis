@@ -28,6 +28,8 @@ pub struct Reply {
     pub body: Vec<u8>,
     /// Waits this long before answering.
     pub delay: Duration,
+    /// Sends the body in pieces of this many bytes, waiting this long before each after the first; `None`: at once.
+    pub pieces: Option<(usize, Duration)>,
 }
 
 impl Reply {
@@ -38,6 +40,7 @@ impl Reply {
             headers: vec![("Content-Type".to_owned(), content_type.to_owned())],
             body: body.as_bytes().to_vec(),
             delay: Duration::ZERO,
+            pieces: None,
         }
     }
 
@@ -48,6 +51,7 @@ impl Reply {
             headers: Vec::new(),
             body: Vec::new(),
             delay: Duration::ZERO,
+            pieces: None,
         }
     }
 
@@ -155,6 +159,15 @@ fn answer(stream: TcpStream, seen: &Mutex<Vec<Request>>, handler: &Handler) {
     }
     head.push_str("\r\n");
     let _ = out.write_all(head.as_bytes());
-    let _ = out.write_all(&reply.body);
+    let (piece, pause) = reply.pieces.unwrap_or((usize::MAX, Duration::ZERO));
+    for (i, bytes) in reply.body.chunks(piece.max(1)).enumerate() {
+        if i > 0 {
+            thread::sleep(pause);
+        }
+        // The client went: nobody reads the rest.
+        if out.write_all(bytes).and_then(|()| out.flush()).is_err() {
+            return;
+        }
+    }
     let _ = out.flush();
 }

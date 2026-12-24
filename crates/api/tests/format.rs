@@ -242,3 +242,53 @@ fn another_name_for_the_source_gets_the_same_protection() {
         assert_eq!(fs::read_to_string(&file).unwrap_or_default(), theirs);
     }
 }
+
+#[test]
+fn documents_with_anonymous_individuals_are_written_in_each_format_that_holds_them() {
+    // Without label, with one, in an annotation, alike among themselves, and in a chain.
+    let text = "@prefix : <http://example.org/o#> .\n\
+                @prefix owl: <http://www.w3.org/2002/07/owl#> .\n\
+                @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n\
+                <http://example.org/o> a owl:Ontology .\n\
+                :A a owl:Class ; rdfs:seeAlso _:x .\n\
+                :p a owl:ObjectProperty .\n\
+                :i a owl:NamedIndividual ; :p [ a :A ] , [ a :A ] .\n\
+                _:x a :A ; :p _:y , :i .\n\
+                _:y :p _:z .\n\
+                _:z a :A .\n";
+    let contents = |project: &Project, path: &Utf8PathBuf| {
+        let info = project
+            .document(path)
+            .unwrap_or_else(|| panic!("{path} is not in the project"));
+        let snapshot = project.snapshots().latest();
+        let document = snapshot
+            .document(info.id)
+            .unwrap_or_else(|| panic!("no document"));
+        let comps: Vec<model::Comp> = document.store().iter().map(|(_, c)| c.clone()).collect();
+        let mut comps = model::rdf::with_canonical_anonymous_names(&comps);
+        comps.sort();
+        comps
+    };
+    // Manchester Syntax has no frame for an anonymous individual here.
+    for to in [
+        Format::Turtle,
+        Format::NTriples,
+        Format::RdfXml,
+        Format::Functional,
+        Format::OwlXml,
+    ] {
+        let (folder, project, file) = project_with("o.ttl", text);
+        let before = contents(&project, &file);
+        let request = FormatRequest {
+            to: Some(to),
+            ..FormatRequest::default()
+        };
+        let written = match project.format(&file, &request) {
+            Ok(FormatOutcome::Written(path) | FormatOutcome::Unchanged(path)) => path,
+            other => panic!("{to:?}: {other:?}"),
+        };
+        let again =
+            Project::open(&folder.path, &OpenOptions::default()).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(contents(&again, &written), before, "{to:?}");
+    }
+}

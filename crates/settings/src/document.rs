@@ -6,6 +6,8 @@
 //! its values; another type where a table belongs is an error, never replaced.
 
 use camino::{Utf8Path, Utf8PathBuf};
+use std::collections::HashSet;
+
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Key, Table, TableLike, Value};
 
 use crate::project::{SettingsError, read_text};
@@ -40,6 +42,94 @@ pub(crate) struct SettingsDocument {
     doc: DocumentMut,
     /// The text as read; `None` without file.
     original: Option<String>,
+    /// Whether `doc` holds an [`ANCHOR`] for each line of the text.
+    anchored: bool,
+}
+
+/// Starts the comment put before each line of a file read for a change, followed by the number of the line. An entry
+/// removed takes the comments above it along; the numbers missing afterwards say which, and the next one still there
+/// says where they belong.
+const ANCHOR: &str = "#\u{E000}";
+
+/// `text` (line ends `\n`) with an [`ANCHOR`] before each line that is not empty; `None` if it cannot have them.
+fn anchored(text: &str) -> Option<DocumentMut> {
+    // A byte order mark counts only at the start.
+    let text = text.trim_start_matches('\u{FEFF}');
+    // In a string over several lines, an anchor would be part of the value.
+    if text.contains(ANCHOR) || text.contains("\"\"\"") || text.contains("'''") {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len() * 2);
+    for (at, line) in text.split_inclusive('\n').enumerate() {
+        if !line.trim().is_empty() {
+            out.push_str(&format!("{ANCHOR}{at}\n"));
+        }
+        out.push_str(line);
+    }
+    out.parse().ok()
+}
+
+/// The text of `doc` without its anchors, with the comment lines of `original` that went with a removed entry: before
+/// what followed them and is still there, or at the end.
+fn without_anchors(doc: &DocumentMut, original: &str) -> String {
+    let text = doc.to_string();
+    let anchor = |line: &str| {
+        let number = line.trim().strip_prefix(ANCHOR)?;
+        number.parse::<usize>().ok()
+    };
+    let there: HashSet<usize> = text.lines().filter_map(anchor).collect();
+    let before: Vec<&str> = original.trim_start_matches('\u{FEFF}').lines().collect();
+    // The lost comments, each with the number of the line it goes before.
+    let mut lost: Vec<(usize, usize)> = before
+        .iter()
+        .enumerate()
+        .filter(|(at, line)| line.trim_start().starts_with('#') && !there.contains(at))
+        .map(|(at, _)| {
+            let next = (at..before.len()).find(|at| there.contains(at));
+            (next.unwrap_or(usize::MAX), at)
+        })
+        .collect();
+    lost.sort_unstable();
+    let mut out: Vec<String> = Vec::new();
+    let place = |out: &mut Vec<String>, next: usize| {
+        let of_next = lost.iter().filter(|(before, _)| *before == next);
+        let mut comments = of_next.map(|&(_, at)| at).peekable();
+        if comments.peek().is_none() {
+            return;
+        }
+        // Empty lines there part what follows from the comments.
+        let end = out.iter().rposition(|line| !line.trim().is_empty());
+        let mut rest = out.split_off(end.map_or(0, |at| at + 1));
+        for at in comments {
+            let parted = at > 0 && before[at - 1].trim().is_empty();
+            if parted && out.last().is_some_and(|line| !line.trim().is_empty()) {
+                out.push(String::new());
+            }
+            out.push(before[at].trim_end().to_owned());
+        }
+        if rest.is_empty() && next != usize::MAX {
+            rest.push(String::new());
+        }
+        out.append(&mut rest);
+    };
+    for line in text.lines() {
+        match anchor(line) {
+            Some(next) => place(&mut out, next),
+            None => out.push(line.to_owned()),
+        }
+    }
+    place(&mut out, usize::MAX);
+    let mut restored = out.join("\n");
+    if !restored.is_empty() && (original.ends_with('\n') || text.ends_with('\n')) {
+        restored.push('\n');
+    }
+    if restored.parse::<DocumentMut>().is_ok() {
+        return restored;
+    }
+    // Rather without the lost comments than with a file no one can read.
+    text.split_inclusive('\n')
+        .filter(|line| anchor(line).is_none())
+        .collect()
 }
 
 impl SettingsDocument {
@@ -60,9 +150,13 @@ impl SettingsDocument {
                 version,
             });
         }
+        let with_anchors = original
+            .as_deref()
+            .and_then(|text| anchored(&text.replace("\r\n", "\n")));
         Ok(SettingsDocument {
             path: path.to_owned(),
-            doc,
+            anchored: with_anchors.is_some(),
+            doc: with_anchors.unwrap_or(doc),
             original,
         })
     }
@@ -193,17 +287,25 @@ impl SettingsDocument {
     }
 
     /// The text of the file with the changes, with CRLF line ends if the file had them. A changed file without
-    /// `version` gets one, first.
+    /// `version` gets one, first. Comments on lines of their own stay when the entry below them goes.
     fn bytes(&self) -> Vec<u8> {
-        let bytes = self.text_of(&self.doc);
+        let restored = self.anchored.then(|| {
+            let original = self.original.as_deref().unwrap_or_default();
+            without_anchors(&self.doc, &original.replace("\r\n", "\n"))
+        });
+        let doc = match restored.map(|text| text.parse::<DocumentMut>()) {
+            Some(Ok(doc)) => doc,
+            _ => self.doc.clone(),
+        };
+        let bytes = self.text_of(&doc);
         let unchanged = match &self.original {
             Some(original) => original.as_bytes() == bytes.as_slice(),
             None => bytes.is_empty(),
         };
-        if unchanged || self.doc.contains_key("version") {
+        if unchanged || doc.contains_key("version") {
             return bytes;
         }
-        self.text_of(&versioned(&self.doc))
+        self.text_of(&versioned(&doc))
     }
 
     fn text_of(&self, doc: &DocumentMut) -> Vec<u8> {
@@ -245,7 +347,16 @@ fn versioned(doc: &DocumentMut) -> DocumentMut {
 }
 
 /// Takes the comment that heads `doc` from the decor of its first entry: what comes before the last empty line there.
+/// Without entries, that is all there is.
 fn take_header(doc: &mut DocumentMut) -> Option<String> {
+    if doc.is_empty() {
+        let mut all = doc.trailing().as_str()?.to_owned();
+        doc.set_trailing("");
+        if !all.is_empty() && !all.ends_with('\n') {
+            all.push('\n');
+        }
+        return Some(all);
+    }
     let root = doc.as_table_mut();
     let first_value = root
         .iter()
@@ -266,13 +377,21 @@ fn take_header(doc: &mut DocumentMut) -> Option<String> {
         decor.set_prefix(rest);
         return Some(header);
     }
+    let position = |item: &Item| match item {
+        Item::Table(table) => table.position(),
+        Item::ArrayOfTables(tables) => tables.iter().next()?.position(),
+        _ => None,
+    };
     let first_table = root
         .iter()
-        .filter_map(|(key, item)| item.as_table().map(|t| (key.to_owned(), t.position())))
-        .filter_map(|(key, position)| position.map(|p| (p, key)))
+        .filter_map(|(key, item)| Some((position(item)?, key.to_owned())))
         .min()
         .map(|(_, key)| key)?;
-    let table = root.get_mut(&first_table)?.as_table_mut()?;
+    let table = match root.get_mut(&first_table)? {
+        Item::Table(table) => table,
+        Item::ArrayOfTables(tables) => tables.iter_mut().next()?,
+        _ => return None,
+    };
     let decor = table.decor_mut();
     let (header, rest) = split(decor.prefix()?.as_str()?)?;
     decor.set_prefix(rest);

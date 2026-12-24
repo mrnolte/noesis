@@ -416,7 +416,13 @@ fn remove_parents(created: &[Utf8PathBuf]) -> Vec<Utf8PathBuf> {
 fn remove(path: &Utf8Path, kept: Option<&Node>) -> Result<(), ApiError> {
     let meta = fs::symlink_metadata(path).map_err(io_error(path))?;
     if !meta.is_dir() {
-        return fs::remove_file(path).map_err(io_error(path));
+        return fs::remove_file(path)
+            // Windows removes a link to a folder like a folder; what it leads to stays.
+            .or_else(|err| match meta.file_type().is_symlink() && cfg!(windows) {
+                true => fs::remove_dir(path),
+                false => Err(err),
+            })
+            .map_err(io_error(path));
     }
     // Only its name is needed: a folder is renamed onto nothing.
     let aside =
@@ -625,7 +631,7 @@ fn put(
         path,
         before,
         after,
-        ..
+        exact,
     } = change;
     let (want, other) = if undo {
         (before, after)
@@ -649,13 +655,22 @@ fn put(
                         )),
                     })
                 }
-                node => write_node(path, node, other.as_ref()),
+                _ => write_node(path, node, other.as_ref()),
             };
             match written {
-                Ok(()) => Ok(Put {
-                    parents,
-                    lost: false,
-                }),
+                Ok(()) => {
+                    // The next step back compares with what the trash gave back.
+                    if *exact
+                        && matches!(node, Node::Trashed(_))
+                        && let Ok(Some(back)) = capture(path)
+                    {
+                        *node = back;
+                    }
+                    Ok(Put {
+                        parents,
+                        lost: false,
+                    })
+                }
                 Err(err) => {
                     remove_parents(&parents);
                     Err(err)
@@ -689,10 +704,12 @@ fn take(
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok((None, false)),
         Err(err) => return Err(io_error(path)(err)),
     };
+    let link = meta.file_type().is_symlink();
     let empty = if meta.is_dir() {
         fs::read_dir(path).is_ok_and(|mut read| read.next().is_none())
     } else {
-        meta.len() == 0
+        // A link has no length on Windows.
+        !link && meta.len() == 0
     };
     if !empty && let Some(trash) = trash {
         match trash.trash(path) {
@@ -715,7 +732,7 @@ fn take(
     }
     let lose = |path: &Utf8Path| remove(path, None).map(|()| (None, true));
     // A link would come back as a copy of what it points to.
-    if meta.file_type().is_symlink() {
+    if link {
         if keep == Keep::Rollback {
             return lose(path);
         }
@@ -1462,6 +1479,66 @@ mod tests {
             fs::read(root.join("real.md")).unwrap_or_else(|e| panic!("{e}")),
             b"real"
         );
+    }
+
+    #[test]
+    fn an_exact_step_sees_a_change_after_undo_and_redo() {
+        let (_dir, root) = folder();
+        let trash = crate::trash::FolderTrash::new(root.join("trash"));
+        let path = root.join("settings.toml");
+        let mut step = FileStep {
+            label: "Change".to_owned(),
+            changes: vec![Change {
+                path: path.clone(),
+                before: None,
+                after: Some(Node::File(b"mine".to_vec())),
+                exact: true,
+            }],
+            folders: Vec::new(),
+        };
+        let mut apply = |undo: bool| step.apply(undo, Some(&trash), true);
+        for undo in [false, true, false, true, false] {
+            apply(undo).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(path.exists(), !undo);
+        }
+        fs::write(&path, "theirs").unwrap_or_else(|e| panic!("{e}"));
+        assert!(matches!(apply(true), Err(ApiError::Conflict(_))));
+        assert_eq!(fs::read(&path).unwrap_or_else(|e| panic!("{e}")), b"theirs");
+    }
+
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn a_link_goes_to_the_trash_and_what_it_leads_to_stays() {
+        let (_dir, root) = folder();
+        let trash = crate::trash::FolderTrash::new(root.join("trash"));
+        let (real, link) = (root.join("real"), root.join("link"));
+        fs::create_dir(&real).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(real.join("a.md"), "a").unwrap_or_else(|e| panic!("{e}"));
+        let step = || FileStep {
+            label: "Delete".to_owned(),
+            changes: vec![Change {
+                path: link.clone(),
+                before: None,
+                after: None,
+                exact: false,
+            }],
+            folders: Vec::new(),
+        };
+        let is_link = || fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink());
+        crate::trash::folder_link(real.as_std_path(), link.as_std_path());
+        let mut kept = step();
+        kept.apply(false, Some(&trash), true)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(!is_link());
+        kept.apply(true, Some(&trash), true)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(is_link(), "it comes back as a link");
+        // Without a trash and without undo it goes for good, alone.
+        step()
+            .apply(false, None, false)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(!is_link());
+        assert_eq!(entries(&real), ["a.md"]);
     }
 
     #[test]

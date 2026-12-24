@@ -72,3 +72,39 @@ fn read_back_names_the_same_component_whatever_the_store_order() {
         .collect();
     assert_eq!(errors[0], errors[1]);
 }
+
+#[test]
+fn reading_back_compares_anonymous_individuals_by_what_is_said_of_them() {
+    let head = "Prefix(:=<http://e/>)\nOntology(<http://e/o>\n";
+    let of = |body: &str| format!("{head}{body}\n)");
+    let check = |doc: &str, written: &str| {
+        let doc = document(&of(doc), Format::Functional);
+        read_back(Format::Functional, of(written).into_bytes(), &doc, &[])
+    };
+    let two = "ClassAssertion(:A _:x)\nClassAssertion(:A _:y)\nObjectPropertyAssertion(:p _:x :i)";
+    let renamed =
+        "ObjectPropertyAssertion(:p _:b1 :i)\nClassAssertion(:A _:b2)\nClassAssertion(:A _:b1)";
+    assert!(check(two, renamed).is_ok());
+    // Names count for nothing, also where the text swaps them.
+    assert!(check(two, &two.replace("_:x :i", "_:y :i")).is_ok());
+    // One of two assertions that differ only in the individual is lost: one component is named, not every one
+    // about the individuals.
+    let one = "ClassAssertion(:A _:x)\nObjectPropertyAssertion(:p _:x :i)";
+    match check(two, one) {
+        Err(SerializeError::Lost {
+            components, more, ..
+        }) => {
+            assert_eq!((components.len(), more), (1, 0), "{components:?}");
+            assert!(
+                components[0].starts_with("ClassAssertion"),
+                "{components:?}"
+            );
+        }
+        other => panic!("{}", other.is_ok()),
+    }
+    // Two individuals fell together, or one came apart.
+    let joined = "ClassAssertion(:A _:x)\nObjectPropertyAssertion(:p _:x :i)";
+    let apart = "ClassAssertion(:A _:x)\nObjectPropertyAssertion(:p _:y :i)";
+    assert!(check(joined, apart).is_err());
+    assert!(check(apart, joined).is_err());
+}

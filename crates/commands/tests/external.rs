@@ -622,12 +622,18 @@ fn a_document_changed_after_planning_keeps_its_place_against_another_format() {
     assert_eq!(ids(&writer), BTreeSet::from([a, b, ro]));
     assert!(version(&writer, a).dirty());
 
+    apply(
+        &mut writer,
+        vec![Command::SetCurrentOntology { doc: Some(a) }],
+    );
     let applied = writer
         .apply_external(replacement(Unsaved::Discard))
         .unwrap_or_else(|r| panic!("{r}"));
     let [Some(new)] = applied.added[..] else {
         panic!("{:?}", applied.added)
     };
+    assert_eq!(writer.snapshot().current_ontology(), Some(new));
+    assert!(applied.changed.current_ontology);
     assert_eq!(applied.changed.documents_removed, BTreeSet::from([a]));
     assert_eq!(ids(&writer), BTreeSet::from([new, b, ro]));
     assert_eq!(version(&writer, new).path(), path);

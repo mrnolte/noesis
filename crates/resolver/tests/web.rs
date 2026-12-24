@@ -22,6 +22,7 @@ fn web_probe_accepts_html_and_rdf_and_skips_offline_misses() {
             headers: vec![("Content-Type".into(), content_type.into())],
             body: body.as_bytes().to_vec(),
             delay: std::time::Duration::ZERO,
+            pieces: None,
         }
     });
     let folder = Folder::new();
@@ -114,8 +115,12 @@ fn asked_again(folder: &Folder, iri: &str) -> [CacheEntry; 3] {
         },
     );
     let online = web(folder, quick());
-    [offline.get(iri), online.get(iri), online.refresh(iri)]
-        .map(|found| found.unwrap_or_else(|e| panic!("{iri}: {e:?}")).0)
+    [
+        offline.get(iri),
+        online.get(iri),
+        online.refresh(iri, &|| false),
+    ]
+    .map(|found| found.unwrap_or_else(|e| panic!("{iri}: {e:?}")).0)
 }
 
 const C_TTL: &str = "<http://e/c> <http://e/p> 1 .";
@@ -168,7 +173,7 @@ fn a_confirmed_redirect_target_loses_its_own_obsolete_alias() {
     let [a, b, c] = ["/a", "/b", "/c"].map(|path| server.url(path));
     let (own, _) = online.get(&b).expect("own content");
     redirects.store(true, Ordering::SeqCst);
-    let (other, _) = online.refresh(&b).expect("redirect");
+    let (other, _) = online.refresh(&b, &|| false).expect("redirect");
     assert_eq!(other.iri, c);
     redirects.store(false, Ordering::SeqCst);
     let (_, source) = online.get(&a).expect("confirmation");
@@ -298,7 +303,7 @@ fn a_late_confirmation_only_applies_to_the_requested_version() {
     let iri = server.url("/o");
     let web = web(&folder, quick());
     let old = store_expired(web.cache(), &iri);
-    let (entry, source) = web.refresh(&iri).expect("refresh");
+    let (entry, source) = web.refresh(&iri, &|| false).expect("refresh");
     assert_ne!(old.hash, entry.hash);
     assert_eq!(entry.etag.as_deref(), Some("\"v2\""));
     assert_eq!(entry.checked, new_time());
@@ -321,7 +326,7 @@ fn a_late_answer_to_an_older_request_keeps_the_newer_content() {
         }
         // The next request leaves later and is answered before this one.
         let iri = format!("http://{}{}", request.headers["host"], request.path);
-        let answered = newer.refresh(&iri).map(|(_, source)| source.how);
+        let answered = newer.refresh(&iri, &|| false).map(|(_, source)| source.how);
         assert_eq!(answered, Ok(Obtained::Fetched));
         Reply::ok("text/turtle", TTL)
     });
@@ -388,7 +393,7 @@ fn a_confirmation_of_lost_content_fetches_it_again() {
         let iri = server.url("/o");
         let web = web(&folder, quick());
         web.get(&iri).expect("fetch");
-        let (entry, source) = web.refresh(&iri).expect("refresh");
+        let (entry, source) = web.refresh(&iri, &|| false).expect("refresh");
         assert_eq!(
             std::fs::read_to_string(&entry.content).unwrap_or_default(),
             TTL
@@ -658,7 +663,7 @@ fn validators_belong_to_the_final_resource() {
     let web = web(&folder, quick());
     let iri = server.url("/a");
     assert_eq!(web.get(&iri).expect("first").0.iri, server.url("/old"));
-    let (entry, _) = web.refresh(&iri).expect("refresh");
+    let (entry, _) = web.refresh(&iri, &|| false).expect("refresh");
     assert_eq!(
         entry.iri, iri,
         "revalidated the old target after the redirect ended"
@@ -787,7 +792,10 @@ fn a_web_page_does_not_replace_a_cached_ontology() {
         assert_eq!(&entry.bytes[..], TTL.as_bytes(), "{answer}");
         // Asked for explicitly, the failure shows.
         assert!(
-            matches!(expired().refresh(&iri), Err(Attempt::Network { .. })),
+            matches!(
+                expired().refresh(&iri, &|| false),
+                Err(Attempt::Network { .. })
+            ),
             "{answer}"
         );
         let offline = web(
@@ -802,7 +810,7 @@ fn a_web_page_does_not_replace_a_cached_ontology() {
     }
     // The ontology is back.
     phase.store(0, Ordering::SeqCst);
-    let (_, source) = expired().refresh(&iri).expect("fetches again");
+    let (_, source) = expired().refresh(&iri, &|| false).expect("fetches again");
     assert_eq!(source.how, Obtained::Fetched);
 }
 
@@ -835,7 +843,7 @@ fn an_ontology_served_as_a_web_page_replaces_the_cached_one() {
     let web = web(&folder, quick());
     web.get(&iri).expect("fetches");
     changed.store(true, Ordering::SeqCst);
-    let (_, source) = web.refresh(&iri).expect("fetches again");
+    let (_, source) = web.refresh(&iri, &|| false).expect("fetches again");
     assert_eq!(source.how, Obtained::Fetched);
     assert_eq!(offline(&folder, &iri), triples);
 }
@@ -861,7 +869,7 @@ fn a_web_page_behind_a_redirect_keeps_the_ontology_there() {
     assert!(matches!(alt, Err(Attempt::Network { .. })), "{alt:?}");
     assert_eq!(offline(&folder, &iri), TTL);
     // Another spelling of the same address.
-    let spelled = web.refresh(&format!("{iri}#"));
+    let spelled = web.refresh(&format!("{iri}#"), &|| false);
     assert!(
         matches!(spelled, Err(Attempt::Network { .. })),
         "{spelled:?}"
@@ -923,11 +931,111 @@ fn a_confirmed_web_page_does_not_replace_a_cached_ontology() {
     std::thread::sleep(Duration::from_millis(5));
     // Nothing is lost for an address that had no ontology: the page is kept and confirmed.
     expired.get(&b).expect("fetches the page");
-    let (_, source) = expired.refresh(&b).expect("confirms the page");
+    let (_, source) = expired.refresh(&b, &|| false).expect("confirms the page");
     assert_eq!(source.how, Obtained::Revalidated);
     let (entry, source) = expired.get(&a).expect("from the cache");
     assert_eq!(source.how, Obtained::Cached { stale: true });
     assert_eq!(&entry.bytes[..], TTL.as_bytes());
-    assert!(matches!(expired.refresh(&a), Err(Attempt::Network { .. })));
+    assert!(matches!(
+        expired.refresh(&a, &|| false),
+        Err(Attempt::Network { .. })
+    ));
     assert_eq!(offline(&folder, &a), TTL);
+}
+
+#[test]
+fn a_slow_body_that_goes_on_is_read_to_its_end() {
+    let server = Server::start(|_| Reply {
+        pieces: Some((TTL.len().div_ceil(8), Duration::from_millis(300))),
+        ..Reply::ok("text/turtle", TTL)
+    });
+    let folder = Folder::new();
+    let options = WebOptions {
+        timeout: Duration::from_millis(1200),
+        ..WebOptions::default()
+    };
+    // The pauses take longer than the timeout; no single one does.
+    let (entry, _) = web(&folder, options)
+        .get(&server.url("/slow"))
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(&entry.bytes[..], TTL.as_bytes());
+}
+
+#[test]
+fn a_probe_ends_with_the_timeout_while_the_body_still_comes_in() {
+    // The body takes a minute; no single pause is near the timeout.
+    let body = format!("{TTL}{}", "# \n".repeat(1200));
+    let piece = body.len() / 1200;
+    let server = Server::start(move |_| Reply {
+        pieces: Some((piece, Duration::from_millis(50))),
+        ..Reply::ok("text/turtle", &body)
+    });
+    let folder = Folder::new();
+    let options = WebOptions {
+        timeout: Duration::from_millis(1000),
+        ..WebOptions::default()
+    };
+    let web = web(&folder, options);
+    assert_eq!(web.probe(&server.url("/slow")), None);
+    assert!(web.cache().lookup(&server.url("/slow")).is_none());
+}
+
+#[test]
+fn a_body_that_stops_is_a_network_error() {
+    let server = Server::start(|_| Reply {
+        pieces: Some((TTL.len() / 2, Duration::from_secs(4))),
+        ..Reply::ok("text/turtle", TTL)
+    });
+    let folder = Folder::new();
+    let options = WebOptions {
+        timeout: Duration::from_millis(400),
+        ..WebOptions::default()
+    };
+    let web = web(&folder, options);
+    let result = web.get(&server.url("/stops"));
+    assert!(matches!(result, Err(Attempt::Network { .. })), "{result:?}");
+    assert!(web.cache().lookup(&server.url("/stops")).is_none());
+}
+
+#[test]
+fn a_server_that_cannot_answer_now_says_nothing_about_the_ontology() {
+    let server = Server::start(|request| {
+        Reply::status(request.path.trim_start_matches('/').parse().unwrap_or(500))
+    });
+    let folder = Folder::new();
+    let web = web(&folder, quick());
+    let probe = |status: u16| web.probe(&server.url(&format!("/{status}")));
+    for status in [408, 429, 500, 503] {
+        assert_eq!(probe(status), None, "{status}");
+    }
+    for status in [403, 404, 410] {
+        assert_eq!(probe(status), Some(false), "{status}");
+    }
+}
+
+#[test]
+fn addresses_with_other_letters_go_to_the_server_as_a_uri() {
+    let server = Server::start(|request| match request.path.as_str() {
+        "/moved" => Reply::status(302).header("Location", "/é?a=%20ü"),
+        "/%C3%A9?a=%20%C3%BC" => Reply::ok("text/turtle", TTL),
+        _ => Reply::status(400),
+    });
+    let folder = Folder::new();
+    let web = web(&folder, quick());
+    let encoded = server.url("/%C3%A9?a=%20%C3%BC");
+    // One resource, whichever way it is written, and the one the redirect leads to.
+    for iri in [
+        server.url("/é?a=%20ü"),
+        encoded.clone(),
+        server.url("/moved"),
+    ] {
+        let (entry, _) = web.get(&iri).unwrap_or_else(|e| panic!("{iri}: {e:?}"));
+        assert_eq!(entry.iri, encoded, "{iri}");
+        assert!(web.cache().lookup(&iri).is_some(), "{iri}");
+    }
+    // The name of the server would need another encoding.
+    match web.get("http://é.example/o") {
+        Err(Attempt::Network { message }) => assert!(message.contains("é.example"), "{message}"),
+        other => panic!("{other:?}"),
+    }
 }

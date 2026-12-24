@@ -2086,6 +2086,51 @@ mod tests {
         }
     }
 
+    /// Texts with a literal whose lines look like blocks, with blocks after it.
+    const BLOCKS_IN_LITERALS: &[(SegmentSyntax, &str)] = &[
+        (
+            SegmentSyntax::Manchester,
+            "Prefix: : <http://e/>\nPrefix: rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nOntology: <http://e/o>\n\
+             AnnotationProperty: rdfs:comment\nClass: :A\n    Annotations: rdfs:comment \"Example \\\" of:\n\
+             Class: Pizza\n    SubClassOf: Food\nClass: Base\n    SubClassOf: Food\nClass: Topping\n\"\n\
+             Class: :B\n    SubClassOf: :A\nClass: :C\n",
+        ),
+        (
+            SegmentSyntax::Functional,
+            "Prefix(:=<http://e/>)\nPrefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)\nOntology(<http://e/o>\n\
+             Declaration(Class(:A))\nAnnotationAssertion(rdfs:comment :A \"Example \\\" of:\n\
+             Declaration(Class(:Pizza))\nSubClassOf(:Pizza :Food)\nSubClassOf(:Base :Food)\n\")\n\
+             Declaration(Class(:B))\nSubClassOf(:B :A)\n)\n",
+        ),
+        (
+            SegmentSyntax::Turtle,
+            "@prefix : <http://e/> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n:A a :C .\n\
+             :A rdfs:comment \"\"\"Example \" of:\n:Pizza a :C .\n:Pizza rdfs:subClassOf :Food .\n:Base a :C .\n\"\"\" .\n\
+             :B a :C .\n:B rdfs:subClassOf :A .\n",
+        ),
+    ];
+
+    #[test]
+    fn no_segment_ends_in_a_literal_whose_lines_look_like_blocks() {
+        for (syntax, text) in BLOCKS_IN_LITERALS {
+            let language = syntax.language();
+            set_segmenting(usize::MAX, 1);
+            let whole =
+                crate::parse(language, (*text).to_owned()).unwrap_or_else(|e| panic!("{e}"));
+            set_segmenting(0, 1);
+            let segmented =
+                crate::parse(language, (*text).to_owned()).unwrap_or_else(|e| panic!("{e}"));
+            set_segmenting(MIN, EVERY);
+            assert!(segmented.segments().len() > 2, "{syntax:?}");
+            let ends: Vec<&str> = segmented
+                .segments()
+                .iter()
+                .map(|s| &text[s.range.clone()])
+                .collect();
+            assert_eq!(seen(&segmented), seen(&whole), "{syntax:?}: {ends:#?}");
+        }
+    }
+
     // A segment that comes to end the text, or no longer does, is parsed in another wrapper; reusing its old tree
     // gives the tree of a fresh parse, as tree-sitter parses again what the changed included ranges cover.
     #[test]

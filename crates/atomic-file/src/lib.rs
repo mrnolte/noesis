@@ -397,7 +397,17 @@ pub fn create_new<T>(
         temp.as_file().set_permissions(permissions.clone())?;
     }
     temp.as_file().sync_all()?;
-    let file = temp.persist_noclobber(target).map_err(|err| err.error)?;
+    // A scanner may hold what was just written for a moment.
+    let mut temp = Some(temp);
+    let file = retry(target, &Policy::PROJECT_FILE, || {
+        let held = temp
+            .take()
+            .ok_or_else(|| io::Error::other("the new file is gone"))?;
+        held.persist_noclobber(target).map_err(|err| {
+            temp = Some(err.file);
+            err.error
+        })
+    })?;
     if let Some(permissions) = permissions
         && !cfg!(unix)
         && let Err(err) = file.set_permissions(permissions)
@@ -765,6 +775,31 @@ mod tests {
         );
         drop(held);
         assert_eq!(fs::read(&path).unwrap_or_default(), b"theirs");
+        assert!(leftovers(dir.path()).is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_new_file_held_for_a_moment_takes_its_name_once_free() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let target = dir.path().join("new.txt");
+        let mut release = None;
+        create_new(&target, None, |file| {
+            // A scanner opens what was just written, without letting others rename it.
+            let held = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(3)
+                .open(dir.path().join(&leftovers(dir.path())[0]))?;
+            release = Some(std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(60));
+                drop(held);
+            }));
+            file.write_all(b"mine")
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(fs::read(&target).unwrap_or_default(), b"mine");
+        assert!(release.is_some_and(|thread| thread.join().is_ok()));
         assert!(leftovers(dir.path()).is_empty());
     }
 }

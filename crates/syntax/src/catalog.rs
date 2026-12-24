@@ -59,7 +59,7 @@ pub fn edit_catalog(raw: &str, base: &str, edit: &CatalogEdit) -> Result<String,
                 .find(|e| e.range.contains(offset))
                 .ok_or_else(fail)?;
             match edit {
-                CatalogEdit::Remove(_) => out.replace_range(entry.range.clone(), ""),
+                CatalogEdit::Remove(_) => out.replace_range(with_its_line(raw, &entry.range), ""),
                 CatalogEdit::Rename { iri, .. } => {
                     let text = Src::whole(raw);
                     let element =
@@ -77,18 +77,26 @@ pub fn edit_catalog(raw: &str, base: &str, edit: &CatalogEdit) -> Result<String,
         CatalogEdit::Map { iri, target } => {
             for entry in catalog.entries.iter().rev() {
                 if matches!(&entry.kind, CatalogEntryKind::Uri { name, .. } if name == iri) {
-                    out.replace_range(entry.range.clone(), "");
+                    out.replace_range(with_its_line(raw, &entry.range), "");
                 }
             }
             let (root, _) = xml::document_element(&Src::whole(&out)).map_err(|_| fail())?;
+            let line_end = if raw.contains("\r\n") { "\r\n" } else { "\n" };
             let mapping = format!(
-                "\n    <uri xmlns=\"{CATALOG_NAMESPACE}\" name=\"{}\" uri=\"{}\"/>\n",
+                "    <uri xmlns=\"{CATALOG_NAMESPACE}\" name=\"{}\" uri=\"{}\"/>{line_end}",
                 quick_xml::escape::escape(iri),
                 quick_xml::escape::escape(target)
             );
             if let Some(end) = root.end_tag {
-                out.insert_str(end.start, &mapping);
+                // On a line of its own: before the line of the end tag, or after what stands before it there.
+                let line = out[..end.start].rfind('\n').map_or(0, |at| at + 1);
+                if line > 0 && out[line..end.start].trim().is_empty() {
+                    out.insert_str(line, &mapping);
+                } else {
+                    out.insert_str(end.start, &format!("{line_end}{mapping}"));
+                }
             } else {
+                let mapping = format!("{line_end}{mapping}");
                 let name = out[root.name.clone()].to_owned();
                 out.replace_range(
                     root.tag.end - 2..root.tag.end,
@@ -99,6 +107,20 @@ pub fn edit_catalog(raw: &str, base: &str, edit: &CatalogEdit) -> Result<String,
     }
     read_catalog(&out, base)?;
     Ok(out)
+}
+
+/// The range `entry` of `raw`, with its whole line if nothing else is on it.
+fn with_its_line(raw: &str, entry: &Range<usize>) -> Range<usize> {
+    let start = raw[..entry.start].rfind('\n').map_or(0, |at| at + 1);
+    let end = raw[entry.end..]
+        .find('\n')
+        .map_or(raw.len(), |at| entry.end + at + 1);
+    let alone = raw[start..entry.start].trim().is_empty() && raw[entry.end..end].trim().is_empty();
+    if alone && start > 0 {
+        start..end
+    } else {
+        entry.clone()
+    }
 }
 
 /// One entry of a catalog.

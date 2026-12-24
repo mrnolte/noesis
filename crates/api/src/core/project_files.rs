@@ -483,7 +483,10 @@ impl Task for Refreshing {
 
     fn run(self: Box<Self>, ctx: &TaskCtx<Self::Output>) -> Result<Self::Output, TaskError> {
         ctx.indeterminate();
-        self.web.refresh(&self.address).map_err(|attempt| {
+        let cancelled = || ctx.is_cancelled();
+        let fetched = self.web.refresh(&self.address, &cancelled);
+        ctx.checkpoint()?;
+        fetched.map_err(|attempt| {
             TaskError::Failed(match attempt {
                 resolver::Attempt::Offline => "Offline; the cached copy stays".to_owned(),
                 other => crate::view::attempt(&other),

@@ -1,5 +1,6 @@
 //! Ontologies from the web, through the cache.
 
+use std::io::Read as _;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -24,7 +25,8 @@ const MAX_REDIRECTS: usize = 10;
 pub struct WebOptions {
     /// No network access, only the cache.
     pub offline: bool,
-    /// Timeout of one request, including redirects.
+    /// How long the server may take for each step until it answers: finding it, connecting and answering, over all
+    /// redirects together; and how long it may pause while it sends the content, which itself may take longer.
     pub timeout: Duration,
     /// How long a cache entry is used without asking the server again.
     pub max_age: Duration,
@@ -57,11 +59,14 @@ pub struct Web {
 
 impl Web {
     /// Whether an ontology IRI serves RDF or HTML (OOPS! P37). Uses the ordinary cache,
-    /// conditional requests and offline policy. An offline cache miss or transport failure
-    /// is unknown rather than evidence that an ontology is unavailable.
+    /// conditional requests and offline policy. An offline cache miss, a transport failure or a server that
+    /// cannot answer now, or not within the timeout for all of it, is unknown rather than evidence that an
+    /// ontology is unavailable.
     pub fn probe(&self, iri: &str) -> Option<bool> {
         let iri = iri.split('#').next().unwrap_or(iri);
-        match self.get(iri) {
+        // Of a large ontology, or a slow server, no more is read than an answer is worth.
+        let started = Instant::now();
+        match self.get_unless(iri, &|| started.elapsed() > self.timeout) {
             Ok((entry, _)) => {
                 let content_type = entry.content_type.as_deref().unwrap_or("");
                 // An ontology in a format Noesis reads, other RDF, or a page about it.
@@ -82,6 +87,10 @@ impl Web {
                         || head.contains("ontology("),
                 )
             }
+            // It may answer later: too many requests, or trouble of its own.
+            Err(Attempt::Http {
+                status: 408 | 429 | 500..,
+            }) => None,
             Err(Attempt::Http { .. } | Attempt::NotHttp) => Some(false),
             Err(_) => None,
         }
@@ -105,6 +114,15 @@ impl Web {
     /// The content of `iri`: from the cache while valid, else asked from the server (conditionally, if cached).
     /// Offline or after a fetch failure, an existing entry is used even when stale; an offline miss fails.
     pub fn get(&self, iri: &str) -> Result<(CacheEntry, WebSource), Attempt> {
+        self.get_unless(iri, &|| false)
+    }
+
+    /// [`get`](Web::get), which stops asking the server once `cancelled` holds, also while the content comes in.
+    pub fn get_unless(
+        &self,
+        iri: &str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(CacheEntry, WebSource), Attempt> {
         if !is_http(iri) {
             return Err(Attempt::NotHttp);
         }
@@ -119,7 +137,7 @@ impl Web {
         {
             return Ok(self.as_cached(entry));
         }
-        self.fetch(agent, iri).or_else(|attempt| {
+        self.fetch(agent, iri, cancelled).or_else(|attempt| {
             // The server cannot be asked: the cache serves, with what it holds now. Others may have changed it since
             // the request left.
             let entry = self.cache.lookup(iri).ok_or_else(|| attempt.clone())?;
@@ -142,19 +160,28 @@ impl Web {
     }
 
     /// Asks the server for `iri` again however old the cache entry is („Refresh“), conditionally if cached;
-    /// offline it fails with [`Attempt::Offline`].
-    pub fn refresh(&self, iri: &str) -> Result<(CacheEntry, WebSource), Attempt> {
+    /// offline it fails with [`Attempt::Offline`]. It stops once `cancelled` holds, also while the content comes in.
+    pub fn refresh(
+        &self,
+        iri: &str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(CacheEntry, WebSource), Attempt> {
         if !is_http(iri) {
             return Err(Attempt::NotHttp);
         }
         let agent = self.agent.as_ref().ok_or(Attempt::Offline)?;
-        self.fetch(agent, iri)
+        self.fetch(agent, iri, cancelled)
     }
 
     /// Asks the server for `iri`, redirect by redirect: each address is asked conditionally with the entry of its own
     /// resource, so that a 304 confirms that resource and no other. The cache is not locked meanwhile: what a 304
     /// confirms is settled with what the cache holds then.
-    fn fetch(&self, agent: &ureq::Agent, iri: &str) -> Result<(CacheEntry, WebSource), Attempt> {
+    fn fetch(
+        &self,
+        agent: &ureq::Agent,
+        iri: &str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(CacheEntry, WebSource), Attempt> {
         let now = SystemTime::now();
         let started = Instant::now();
         let mut address = normal(iri)?;
@@ -171,15 +198,23 @@ impl Web {
                     let bytes = Bytes::default();
                     (CacheEntry { bytes, ..entry }, page)
                 });
+            if cancelled() {
+                return Err(network(CANCELLED));
+            }
             let left = self
                 .timeout
                 .checked_sub(started.elapsed())
                 .filter(|left| !left.is_zero())
                 .ok_or_else(|| network("the server took too long to answer"))?;
+            // No limit for the whole, which would count the content too: it takes as long as it takes while it comes.
             let mut request = agent
                 .get(&address)
                 .config()
-                .timeout_global(Some(left))
+                .timeout_resolve(Some(left))
+                .timeout_connect(Some(left))
+                .timeout_recv_response(Some(left))
+                .timeout_per_read(Some(self.timeout))
+                .timeout_per_write(Some(self.timeout))
                 .build()
                 .header("Accept", ACCEPT);
             if let Some((entry, _)) = &cached {
@@ -199,6 +234,10 @@ impl Web {
                     .and_then(|v| v.to_str().ok())
                     .map(str::to_owned)
             };
+            let location = response
+                .headers()
+                .get("Location")
+                .map(|v| ascii(v.as_bytes()));
             match (status, cached) {
                 (200, _) => {}
                 (304, Some((entry, page))) => {
@@ -220,7 +259,7 @@ impl Web {
                     }
                 }
                 (301 | 302 | 303 | 307 | 308, _) => {
-                    let location = header("Location").ok_or(Attempt::Http { status })?;
+                    let location = location.ok_or(Attempt::Http { status })?;
                     let next = oxiri::Iri::parse_unchecked(address.as_str())
                         .resolve_unchecked(&location)
                         .into_inner();
@@ -236,12 +275,7 @@ impl Web {
             let etag = header("ETag");
             let last_modified = header("Last-Modified");
             let content_type = header("Content-Type");
-            let bytes = response
-                .body_mut()
-                .with_config()
-                .limit(MAX_BYTES)
-                .read_to_vec()
-                .map_err(network)?;
+            let bytes = content(&mut response, cancelled)?;
             let page = is_web_page(content_type.as_deref(), &bytes);
             self.keep_ontologies(iri, &redirects, &address, page)?;
             let entry = self
@@ -345,9 +379,56 @@ fn begins_as_html(bytes: &[u8]) -> bool {
         })
 }
 
-/// `iri` as the address requested, which names the resource in the cache: without fragment, with a path.
+/// The message of a fetch that was cancelled; whoever cancelled it does not look at it.
+const CANCELLED: &str = "cancelled";
+
+/// The content `response` brings, read piece by piece, so that it ends soon once `cancelled` holds.
+fn content(
+    response: &mut ureq::http::Response<ureq::Body>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<u8>, Attempt> {
+    let mut reader = response.body_mut().with_config().limit(MAX_BYTES).reader();
+    let mut bytes = Vec::new();
+    let mut piece = vec![0; 64 * 1024];
+    loop {
+        if cancelled() {
+            return Err(network(CANCELLED));
+        }
+        match reader.read(&mut piece) {
+            Ok(0) => return Ok(bytes),
+            Ok(n) => bytes.extend_from_slice(&piece[..n]),
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(err) => return Err(network(err)),
+        }
+    }
+}
+
+/// The bytes `iri` of an IRI as a URI: those of other than ASCII characters percent-encoded, the rest as it is.
+fn ascii(iri: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(iri.len());
+    for &b in iri {
+        if b.is_ascii() {
+            out.push(char::from(b));
+        } else {
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
+}
+
+/// `iri` as the address requested, which names the resource in the cache: a URI without fragment, with a path. The
+/// name of a server with other than ASCII letters is not supported.
 fn normal(iri: &str) -> Result<String, Attempt> {
-    iri.parse::<ureq::http::Uri>()
+    let server = iri.split_once("://").map_or("", |(_, rest)| rest);
+    let server = server.split(['/', '?', '#']).next().unwrap_or_default();
+    if !server.is_ascii() {
+        return Err(network(format!(
+            "the name of the server {server} has other than ASCII letters, which is not supported"
+        )));
+    }
+    ascii(iri.as_bytes())
+        .parse::<ureq::http::Uri>()
         .map(|uri| uri.to_string())
         .map_err(network)
 }

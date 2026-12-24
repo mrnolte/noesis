@@ -234,12 +234,24 @@ fn document_info_follows_a_format_change() {
     let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL), ("c.owl", C_OWL)]);
     let core = core();
     let info = open(&core, &folder, false);
-    assert_eq!(format_of(&core, doc(&info, "c.owl")), "RDF/XML");
+    let c = doc(&info, "c.owl");
+    assert_eq!(format_of(&core, c), "RDF/XML");
+    core.execute(TransactionDto {
+        label: "Set Current Ontology".to_owned(),
+        commands: vec![CommandDto::SetCurrentOntology {
+            doc: Some(c.into()),
+        }],
+        expected: latest(&core),
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
     let path = folder.write("c.owl", C_OWX);
     reload(&core, &[&path]);
-    // Another format makes it another document.
+    // Another format makes it another document, which takes the place of the old one.
     let info = core.project_info().unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(format_of(&core, doc(&info, "c.owl")), "OWL/XML");
+    let new = doc(&info, "c.owl");
+    assert_ne!(new, c);
+    assert_eq!(format_of(&core, new), "OWL/XML");
+    assert_eq!(info.current.map(DocId::from), Some(new));
 }
 
 #[test]

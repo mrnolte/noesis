@@ -159,13 +159,15 @@ impl Trash for SystemTrash {
                 })
                 .collect::<Vec<_>>()
         };
+        // Without knowing where it lies, the item could not be found again: then nothing goes.
+        let origin = origin(path).map_err(|e| TrashError::Refused(e.to_string()))?;
         // The item is the one from that path that was not there before.
         let before = trash::os_limited::list().map_err(|e| TrashError::Refused(e.to_string()))?;
         let before: std::collections::HashSet<OsString> =
             ids(before).into_iter().map(|(id, _)| id).collect();
         trash::delete(path.as_std_path()).map_err(|e| TrashError::Refused(e.to_string()))?;
         let after = trash::os_limited::list().map_err(|e| TrashError::Untracked(e.to_string()))?;
-        let id = new_item(path, &before, ids(after))?;
+        let id = new_item(&origin, &before, ids(after))?;
         let kept = kept_files(&id);
         TrashedItem::new(id, kept)
     }
@@ -175,7 +177,8 @@ impl Trash for SystemTrash {
         let Some(found) = items.into_iter().find(|i| i.id == item.id) else {
             return Err(RestoreError::Gone);
         };
-        if found.original_path() != to.as_std_path() {
+        let origin = origin(to).map_err(|e| RestoreError::Failed(e.to_string()))?;
+        if !same_origin(&found.original_path(), &origin) {
             return Err(RestoreError::Failed(format!(
                 "it came from {}",
                 found.original_path().display()
@@ -205,24 +208,69 @@ fn kept_files(_: &std::ffi::OsStr) -> Vec<PathBuf> {
     Vec::new()
 }
 
+/// Where the trash says a file at `path` came from: the crate `trash` names the folder it really lies in, without the
+/// links and other spellings on the way there, and the shell of Windows knows no prefix `\\?\`.
+#[cfg(any(windows, target_os = "linux", test))]
+fn origin(path: &Utf8Path) -> std::io::Result<PathBuf> {
+    let no_place = || std::io::Error::from(std::io::ErrorKind::InvalidInput);
+    let folder = match path.parent().ok_or_else(no_place)? {
+        folder if folder.as_str().is_empty() => Utf8Path::new("."),
+        folder => folder,
+    };
+    let name = path.file_name().ok_or_else(no_place)?;
+    Ok(without_verbatim_prefix(&fs::canonicalize(folder)?).join(name))
+}
+
+/// `path` without the prefix `\\?\` or `\\?\UNC\` that canonicalizing gives it on Windows.
+#[cfg(any(windows, target_os = "linux", test))]
+fn without_verbatim_prefix(path: &Path) -> PathBuf {
+    use std::path::{Component, Prefix};
+    let mut parts = path.components();
+    let Some(Component::Prefix(prefix)) = parts.next() else {
+        return path.to_owned();
+    };
+    let start = match prefix.kind() {
+        Prefix::VerbatimDisk(disk) => OsString::from(format!("{}:", char::from(disk))),
+        Prefix::VerbatimUNC(server, share) => {
+            let mut start = OsString::from(r"\\");
+            start.push(server);
+            start.push(r"\");
+            start.push(share);
+            start
+        }
+        _ => return path.to_owned(),
+    };
+    PathBuf::from(start).join(parts.as_path())
+}
+
+/// Whether two paths as the trash names them are the same. The shell of Windows may name a file in another letter
+/// case than the one it was deleted under.
+#[cfg(any(windows, target_os = "linux", test))]
+fn same_origin(a: &Path, b: &Path) -> bool {
+    a == b
+        || cfg!(windows) && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+}
+
 #[cfg(any(windows, target_os = "linux", test))]
 /// The id of the one item of `after` (id and original path) from `path` whose id is not among `before`: what deleting `path`
 /// put into the trash.
 fn new_item(
-    path: &Utf8Path,
+    path: &Path,
     before: &std::collections::HashSet<OsString>,
     after: Vec<(OsString, std::path::PathBuf)>,
 ) -> Result<OsString, TrashError> {
     let mut new = after
         .into_iter()
-        .filter(|(id, from)| from == path.as_std_path() && !before.contains(id));
+        .filter(|(id, from)| same_origin(from, path) && !before.contains(id));
     match (new.next(), new.next()) {
         (Some((id, _)), None) => Ok(id),
         (Some(_), Some(_)) => Err(TrashError::Untracked(format!(
-            "{path} came into the trash more than once meanwhile"
+            "{} came into the trash more than once meanwhile",
+            path.display()
         ))),
         (None, _) => Err(TrashError::Untracked(format!(
-            "{path} is not in the trash after deleting it"
+            "{} is not in the trash after deleting it",
+            path.display()
         ))),
     }
 }
@@ -278,13 +326,31 @@ pub fn restore_moved(item: &TrashedItem, to: &Utf8Path) -> Result<(), RestoreErr
     fs::rename(&item.id, to).map_err(|e| RestoreError::Failed(e.to_string()))
 }
 
+/// Makes `link` a link to the folder `target`: a junction on Windows.
+#[cfg(test)]
+pub(crate) fn folder_link(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap_or_else(|e| panic!("{e}"));
+    #[cfg(windows)]
+    assert!(
+        std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .output()
+            .unwrap_or_else(|e| panic!("create junction: {e}"))
+            .status
+            .success()
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn the_new_item_is_the_one_not_there_before() {
-        let path = Utf8Path::new("/p/a.md");
+        let path = Path::new("/p/a.md");
         let item = |id: &str, from: &str| (OsString::from(id), std::path::PathBuf::from(from));
         let before = std::collections::HashSet::from([OsString::from("1")]);
         // An older item from the same path, deleted in the same second, is told apart by its id.
@@ -306,6 +372,39 @@ mod tests {
         assert!(matches!(twice, Err(TrashError::Untracked(_))));
         let none = new_item(path, &before, vec![item("1", "/p/a.md")]);
         assert!(matches!(none, Err(TrashError::Untracked(_))));
+    }
+
+    #[test]
+    fn an_item_deleted_through_a_link_is_found_where_its_folder_lies() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        // The system's trash names the folder a link leads to, and on Windows without the prefix `\\?\`.
+        let real = fs::canonicalize(dir.path()).unwrap_or_else(|e| panic!("{e}"));
+        let real = real.to_string_lossy();
+        let real = PathBuf::from(real.strip_prefix(r"\\?\").unwrap_or(&real)).join("real");
+        fs::create_dir(&real).unwrap_or_else(|e| panic!("{e}"));
+        folder_link(&real, &dir.path().join("link"));
+        let link = Utf8PathBuf::from_path_buf(dir.path().join("link"))
+            .unwrap_or_else(|p| panic!("{}", p.display()));
+        fs::write(real.join("a.md"), "a").unwrap_or_else(|e| panic!("{e}"));
+        let found = |path: &Utf8Path| {
+            let origin = origin(path).unwrap_or_else(|e| panic!("{e}"));
+            new_item(
+                &origin,
+                &std::collections::HashSet::new(),
+                vec![(OsString::from("1"), real.join("a.md"))],
+            )
+        };
+        assert!(matches!(found(&link.join("a.md")), Ok(id) if id == "1"));
+        // Not another file of that folder, and not the file elsewhere.
+        assert!(found(&link.join("b.md")).is_err());
+        let elsewhere = link.with_file_name("a.md");
+        assert!(found(&elsewhere).is_err());
+        // Windows finds a file under any letter case; elsewhere another case is another file.
+        assert_eq!(found(&link.join("A.md")).is_ok(), cfg!(windows));
+        // A link itself lies in its own folder.
+        let own = origin(&link).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(own, real.with_file_name("link"));
+        assert!(origin(&link.join("missing").join("a.md")).is_err());
     }
 
     #[test]

@@ -431,6 +431,31 @@ fn field_edit_keeps_axiom_id_and_annotations() {
 }
 
 #[test]
+fn a_field_is_edited_beside_a_prefix_only_xml_allows() {
+    let dir = folder();
+    let path = dir.path.join("a.owl");
+    let xml = format!(
+        "<?xml version=\"1.0\"?>\n<rdf:RDF xmlns:owl=\"http://www.w3.org/2002/07/owl#\" xmlns:_3=\"{MAIN}\"\n     \
+         xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" xmlns:rdfs=\"http://www.w3.org/2000/01/rdf-schema#\">\n    \
+         <owl:Ontology rdf:about=\"http://example.org/o\"/>\n    <owl:Class rdf:about=\"{MAIN}A\"/>\n    \
+         <owl:Class rdf:about=\"{MAIN}C\"/>\n    <owl:Class rdf:about=\"{MAIN}B\">\n        \
+         <rdfs:subClassOf rdf:resource=\"{MAIN}A\"/>\n    </owl:Class>\n</rdf:RDF>\n"
+    );
+    fs::write(&path, xml).unwrap_or_else(|e| panic!("{e}"));
+    let open = open(&dir.path);
+    let view = entity(&open, "B");
+    let id = rows(&view, "class.subClassOf")[0].id;
+    let typed = format!("<{MAIN}A> or <{MAIN}C>");
+    open.core
+        .edit_field(edit(row_target(id, "B"), text(&typed), view.revision))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let view = entity(&open, "B");
+    assert_eq!(rows(&view, "class.subClassOf").len(), 1);
+    assert_eq!(rows(&view, "class.subClassOf")[0].id, id);
+    assert!(plain(rows(&view, "class.subClassOf")[0]).contains(" or "));
+}
+
+#[test]
 fn field_edit_on_read_only_row_is_rejected() {
     let open = project();
     let view = open
