@@ -182,6 +182,34 @@ proptest! {
 }
 
 #[test]
+fn a_broken_segment_reads_alike_wherever_it_stands() {
+    // Error recovery weighs what it skips, and the text before a segment must not count: a segment that only moved
+    // keeps its tree, one read anew at its new place has to get the same.
+    let broken = "ample.org/o> rdf:type owl:Ontology .\n\n:A rdf:type owl:Class ;\n    rdfs:label \"a\"@en ;\n    rdfs:comment \"\"\"A literal\nof two lines.\"\"\"@en ;\n    rdfs:subClassOf :B .\n";
+    let directive = "@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n";
+    syntax::set_segmenting(1, 1);
+    let read = |text: String| parse(SyntaxLanguage::Turtle, text).unwrap();
+    let last = |tree: &syntax::SyntaxTree| {
+        tree.to_sexp()
+            .rsplit_once("(document ")
+            .unwrap()
+            .1
+            .to_string()
+    };
+    let alone = last(&read(format!("{directive}{broken}")));
+    for lines in 0..40 {
+        let before = "#\n".repeat(lines);
+        let mut moved = read(format!("{directive}{broken}"));
+        moved.edit(0..0, &before).unwrap();
+        let anew = read(format!("{before}{directive}{broken}"));
+        assert_eq!(last(&anew), alone, "after {lines} more lines");
+        assert_eq!(moved.to_sexp(), anew.to_sexp(), "after {lines} more lines");
+        assert_eq!(moved.errors(), anew.errors(), "after {lines} more lines");
+        assert_eq!(moved.blocks(), anew.blocks(), "after {lines} more lines");
+    }
+}
+
+#[test]
 fn segments_of_valid_text_equal_one_piece() {
     // For valid text, segments give the blocks a parse in one piece gives.
     for path in turtle_files()
