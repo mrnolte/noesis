@@ -211,7 +211,9 @@ pub enum Shape {
 pub struct Facts {
     /// The entity a declaration declares.
     pub declares: Option<(EntityKind, Iri)>,
-    /// The entities the component uses (not as annotation subject or value), each once, in order of first use.
+    /// The entities the component uses (not as annotation subject or value), each once, in order of first use. The
+    /// datatype of a literal is left out: the literal reads the same without a declaration of it, so nothing needs
+    /// one ([`uses_and_literal_datatypes`] has it).
     pub uses: Vec<(EntityKind, Iri)>,
     /// The shape.
     pub shape: Shape,
@@ -228,7 +230,7 @@ pub fn facts(comp: &Comp) -> Facts {
     } else {
         let mut walk = Walk::new(Uses::default());
         walk.annotated_component(comp);
-        walk.into_visit().0
+        walk.into_visit().found
     };
     Facts {
         declares,
@@ -238,23 +240,30 @@ pub fn facts(comp: &Comp) -> Facts {
     }
 }
 
-/// The entities used in `comp` (empty for a declaration).
-pub fn uses(comp: &AnnotatedComponent<ArcStr>) -> Vec<(EntityKind, Iri)> {
+/// The entities used in `comp` as in [`Facts::uses`], and the datatypes of its literals (empty for a declaration).
+pub fn uses_and_literal_datatypes(comp: &AnnotatedComponent<ArcStr>) -> Vec<(EntityKind, Iri)> {
     if store::declared(&comp.component).is_some() {
         return Vec::new();
     }
-    let mut walk = Walk::new(Uses::default());
+    let mut walk = Walk::new(Uses {
+        literals: true,
+        ..Uses::default()
+    });
     walk.annotated_component(comp);
-    walk.into_visit().0
+    walk.into_visit().found
 }
 
 #[derive(Default)]
-struct Uses(Vec<(EntityKind, Iri)>);
+struct Uses {
+    found: Vec<(EntityKind, Iri)>,
+    /// Whether the datatypes of literals count.
+    literals: bool,
+}
 
 impl Uses {
     fn push(&mut self, kind: EntityKind, iri: &Iri) {
-        if !self.0.iter().any(|(k, i)| *k == kind && i == iri) {
-            self.0.push((kind, iri.clone()));
+        if !self.found.iter().any(|(k, i)| *k == kind && i == iri) {
+            self.found.push((kind, iri.clone()));
         }
     }
 }
@@ -277,6 +286,13 @@ impl Visit<ArcStr> for Uses {
     }
     fn visit_named_individual(&mut self, e: &NamedIndividual<ArcStr>) {
         self.push(EntityKind::NamedIndividual, &e.0);
+    }
+    fn visit_literal(&mut self, e: &Literal<ArcStr>) {
+        if self.literals
+            && let Literal::Datatype { datatype_iri, .. } = e
+        {
+            self.push(EntityKind::Datatype, datatype_iri);
+        }
     }
 }
 

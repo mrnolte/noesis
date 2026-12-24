@@ -27,7 +27,11 @@ AnnotationAssertion(owl:deprecated :C \"true\"^^xsd:boolean)\nAnnotationAssertio
 SubClassOf(<http://lib/o#Y> :A)\nSubAnnotationPropertyOf(:note rdfs:comment)\nDeclaration(AnnotationProperty(:note))\n\
 AnnotationAssertion(:note :B \"untagged\")
 Declaration(Class(:Cat))
-SubClassOf(:A :Catt))";
+SubClassOf(:A :Catt)
+DataPropertyAssertion(:d :A \"5\"^^:Celcius)
+Declaration(Datatype(:Celcius))
+Declaration(Datatype(:Celsius))
+AnnotationAssertion(owl:deprecated :Celcius \"true\"^^xsd:boolean))";
 
 fn pool() -> Vec<Arc<Comp>> {
     let mut comps = parse(&format!("{}{POOL}", common::PREFIXES)).components;

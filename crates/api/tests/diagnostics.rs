@@ -115,6 +115,52 @@ fn revision(core: &Core) -> api::dto::RevisionDto {
         .revision
 }
 
+/// The datatype of a literal is marked where it is written, not where the text of a literal spells it.
+#[test]
+fn the_undeclared_datatype_of_a_literal_is_marked_in_every_format() {
+    let owl = "http://www.w3.org/2002/07/owl#";
+    let turtle = format!(
+        "@prefix : <http://e/> .\n@prefix owl: <{owl}> .\n<http://e/o> a owl:Ontology .\n\
+         :d a owl:DatatypeProperty .\n:i a owl:NamedIndividual ;\n    :d \":celsius\"^^:celsius .\n"
+    );
+    let functional = "Prefix(:=<http://e/>)\nOntology(<http://e/o>\nDeclaration(DataProperty(:d))\n\
+                      Declaration(NamedIndividual(:i))\nDataPropertyAssertion(:d :i \":celsius\"^^:celsius)\n)\n";
+    let manchester = "Prefix: : <http://e/>\nOntology: <http://e/o>\nDataProperty: :d\nIndividual: :i\n    \
+                      Facts: :d \":celsius\"^^:celsius\n";
+    let rdf_xml = format!(
+        "<rdf:RDF xmlns=\"http://e/\" xmlns:owl=\"{owl}\" \
+         xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n<owl:Ontology rdf:about=\"http://e/o\"/>\n\
+         <owl:DatatypeProperty rdf:about=\"http://e/d\"/>\n<owl:NamedIndividual rdf:about=\"http://e/i\">\n\
+         <d rdf:datatype=\"http://e/celsius\">5</d>\n</owl:NamedIndividual>\n</rdf:RDF>\n"
+    );
+    for (name, text, before) in [
+        ("main.ttl", turtle.as_str(), "\":celsius\"^^"),
+        ("main.ofn", functional, "\":celsius\"^^"),
+        ("main.omn", manchester, "\":celsius\"^^"),
+        ("main.rdf", rdf_xml.as_str(), "rdf:datatype=\""),
+    ] {
+        let f = fixture();
+        fs::remove_file(f.project.join("main.ttl")).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(f.project.join(name), text).unwrap_or_else(|e| panic!("{e}"));
+        let (core, _) = open(&f.project);
+        let undeclared = find(&core, rules::OWL_UNDECLARED_ENTITY)
+            .unwrap_or_else(|| panic!("{name}: nothing undeclared"));
+        let place = undeclared
+            .location()
+            .unwrap_or_else(|| panic!("{name}: no place"));
+        let line = text
+            .lines()
+            .nth(place.line.unwrap_or_default() - 1)
+            .unwrap_or_default();
+        let column = place.column.unwrap_or_default() - 1;
+        assert!(
+            line[..column].ends_with(before),
+            "{name}: {} at {column} of {line}",
+            undeclared.rule
+        );
+    }
+}
+
 #[test]
 fn location_is_the_token() {
     let f = fixture();

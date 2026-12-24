@@ -127,6 +127,10 @@ const CASES: &[(&str, &str)] = &[
         "Ontology(<http://e/o> Declaration(Class(:A)) Declaration(Class(:New)) Declaration(Class(:Old)) AnnotationAssertion(owl:deprecated :Old \"true\"^^xsd:boolean) AnnotationAssertion(<http://purl.org/dc/terms/isReplacedBy> :Old :New) SubClassOf(:A :Old))",
     ),
     (
+        "owl.deprecated-usage",
+        "Ontology(<http://e/o> Declaration(NamedIndividual(:i)) Declaration(DataProperty(:d)) Declaration(Datatype(:new)) Declaration(Datatype(:old)) AnnotationAssertion(owl:deprecated :old \"true\"^^xsd:boolean) AnnotationAssertion(<http://purl.org/dc/terms/isReplacedBy> :old :new) DataPropertyAssertion(:d :i \"5\"^^:old))",
+    ),
+    (
         "project.duplicate-annotation",
         "Ontology(<http://e/o> Import(<http://lib/o>) Declaration(Class(:A)) AnnotationAssertion(rdfs:comment :A \"shared\"@en))",
     ),
@@ -147,6 +151,10 @@ const CASES: &[(&str, &str)] = &[
     (
         "owl.undeclared-entity",
         "Ontology(<http://e/o> Declaration(Class(:A)) SubClassOf(:A :Missing))",
+    ),
+    (
+        "owl.undeclared-entity",
+        "Ontology(<http://e/o> Declaration(NamedIndividual(:i)) Declaration(DataProperty(:d)) Declaration(Datatype(:celsius)) DataPropertyAssertion(:d :i \"5\"^^:celcius))",
     ),
     (
         "owl.punning",

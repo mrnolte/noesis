@@ -661,6 +661,40 @@ fn format_to_rdf_adds_missing_declarations_only_when_asked() {
     );
 }
 
+/// A literal reads back without a declaration of its datatype: `format` neither refuses one that lacks it nor adds it.
+#[test]
+fn format_needs_no_declaration_of_the_datatype_of_a_literal() {
+    let dir = folder();
+    let cache = folder();
+    let file = dir.path.join("o.ofn");
+    std::fs::write(
+        &file,
+        "Prefix(:=<http://e/>)\nOntology(<http://e/o>\nDeclaration(DataProperty(:d))\n\
+         Declaration(NamedIndividual(:i))\nDataPropertyAssertion(:d :i \"5\"^^:celsius)\n)\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    for (format, extension) in [("ttl", "ttl"), ("rdf", "owl"), ("omn", "omn")] {
+        for add in [&[][..], &["--add-declarations"]] {
+            let output = dir.path.join(format!("o.{extension}"));
+            let run = noesis(
+                &[
+                    &["format", file.as_str(), "--to", format][..],
+                    add,
+                    &["--offline", "--cache", cache.path.as_str()],
+                ]
+                .concat(),
+            );
+            assert_eq!(run.code, Some(0), "{format}: {}", run.stderr);
+            let text = std::fs::read_to_string(&output).unwrap_or_default();
+            assert!(text.contains("celsius"), "{format}: {text}");
+            assert!(!text.contains("Datatype:"), "{format}: {text}");
+            assert!(!text.contains("rdfs:Datatype"), "{format}: {text}");
+            assert!(!text.contains("rdf-schema#Datatype"), "{format}: {text}");
+            std::fs::remove_file(&output).unwrap_or_else(|e| panic!("{e}"));
+        }
+    }
+}
+
 /// A profile whose user settings are `toml`.
 fn profile(toml: &str) -> Folder {
     let profile = folder();
