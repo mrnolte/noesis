@@ -143,13 +143,15 @@ test("an_editor_window_saves_its_text_file_when_it_loses_the_focus", async () =>
     await choose(b, "tab.moveToNewWindow");
     await switchToShowing(b, "editor", ".cm-content");
     await append(b, " Editor window.");
+    // Without the focus there is none to lose.
+    await until(b, () => b.execute(() => document.hasFocus()), "the editor window has the focus");
     // The project window takes the focus as the system gives it.
     await b.execute(() => {
       const { invoke } = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args: object) => Promise<void> } }).__TAURI_INTERNALS__;
       window.addEventListener("blur", () => (document.body.dataset.left = "yes"));
       void invoke("plugin:window|set_focus", { label: "main" });
     });
-    await until(b, () => b.execute(() => document.body.dataset.left === "yes"), "the editor window lost the focus");
+    await until(b, () => b.execute(() => document.body.dataset.left === "yes"), "the editor window lost the focus (the system gives it to no other window while another program holds the foreground)");
     await fileHolds(b, file(app, "glossary.md"), (text) => text.includes(" Editor window."), "the editor window's text");
   });
 });
