@@ -784,9 +784,9 @@ pub(crate) fn still_open(snapshot: &Snapshot, tabs: &BTreeSet<DocId>, path: &Utf
         .any(|doc| crate::paths::location_key(doc.path()) == place)
 }
 
-/// Why nothing can be made at the place of an ontology that is [`still_open`].
-pub(crate) fn still_open_message(name: &str) -> String {
-    format!("{name} is still open although its file is gone; save it or close its tab first")
+/// Why nothing can be put at the place of an ontology that is [`still_open`], and what to do `first`.
+pub(crate) fn still_open_message(name: &str, first: &str) -> String {
+    format!("{name} is still open although its file is gone; {first} first")
 }
 
 /// The path of `request` and what blocks it.
@@ -836,7 +836,10 @@ fn target(
             format!("{rel} exists already"),
         ));
     } else if still_open(snapshot, &state.session.lock_tabs(), &path) {
-        checks.push(Check::blocker(CheckCode::Exists, still_open_message(&rel)));
+        checks.push(Check::blocker(
+            CheckCode::Exists,
+            still_open_message(&rel, "save it or close its tab"),
+        ));
     }
     (Some(path), rel, checks)
 }

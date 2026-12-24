@@ -776,20 +776,20 @@ mod tests {
                 .read(true)
                 .share_mode(FILE_SHARE_WRITE)
                 .open(&file)
+                .unwrap_or_else(|e| panic!("{e}"))
         };
         #[cfg(unix)]
-        let held = {
+        {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&file, fs::Permissions::from_mode(0o200))
-        };
-        let held = held.unwrap_or_else(|e| panic!("{e}"));
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
         recent.set_last_folder(Utf8Path::new("/c"));
         #[cfg(windows)]
         drop(held);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let () = held;
             // The file as it is by now: one written anew has permissions of its own.
             let _ = fs::set_permissions(&file, fs::Permissions::from_mode(0o600));
         }

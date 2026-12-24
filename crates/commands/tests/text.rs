@@ -2755,9 +2755,9 @@ fn a_comment_in_the_head_of_a_header_stays_when_an_iri_goes() {
     for eol in ["\n", "\r\n"] {
         for (head, version, both) in [
             (
-                "Ontology: <http://e/o>\n# Stand 2024\n<http://e/o/1>",
-                "Ontology: <http://e/o>\n# Stand 2024",
-                "Ontology:\n# Stand 2024",
+                "Ontology: <http://e/o>\n# As of 2024\n<http://e/o/1>",
+                "Ontology: <http://e/o>\n# As of 2024",
+                "Ontology:\n# As of 2024",
             ),
             (
                 "Ontology: # first\n  <http://e/o> # second\n  <http://e/o/1>",

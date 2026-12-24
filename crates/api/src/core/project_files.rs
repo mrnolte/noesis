@@ -202,7 +202,7 @@ impl Core {
     }
 
     /// Whether `step` (`undo`: taken back) puts nothing at the place of an ontology that is still open although its
-    /// file is gone; else an error, and the step stays to be done once the ontology is saved or closed.
+    /// file is gone; else an error, and the step stays to be done once the ontology is closed.
     fn leaves_open_ontologies(
         &self,
         session: &Session,
@@ -225,6 +225,8 @@ impl Core {
                 if crate::fileops::still_open(&snapshot, &tabs, path) {
                     return Err(ApiError::Invalid(crate::fileops::still_open_message(
                         path.file_name().unwrap_or_default(),
+                        // Saved, its file would be in the way of the step for good.
+                        "close its tab",
                     )));
                 }
             }
