@@ -112,6 +112,7 @@ export async function emitCore<K extends CoreEventKind["type"]>(type: K, payload
 export function uiSettingsOf(changes: Partial<UiSettingsDto> = {}): UiSettingsDto {
   return {
     theme: "System",
+    language: "English",
     externalDrop: null,
     autoSave: { onFocusLoss: true, afterIdle: null },
     offline: false,

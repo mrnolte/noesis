@@ -392,6 +392,26 @@ expression: schema
     "applies": "on-read"
   },
   {
+    "key": "appearance.language",
+    "kind": "choice",
+    "range": null,
+    "choices": [
+      "system",
+      "en",
+      "de"
+    ],
+    "default": {
+      "type": "Text",
+      "value": "system"
+    },
+    "description": "The language of the user interface: `system` (English where Noesis does not speak the language of the system), `en` or `de`. The content of ontologies is not translated.",
+    "levels": [
+      "user"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
     "key": "editor.undo_depth",
     "kind": "int",
     "range": [

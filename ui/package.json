@@ -19,6 +19,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && tsc -p e2e/tsconfig.json",
     "test": "vitest run --project unit --project components",
     "test:flows": "vitest run --project flows",
+    "messages": "node scripts/messages.mjs",
     "licenses:check": "node scripts/check-licenses.mjs"
   },
   "devDependencies": {
@@ -43,6 +44,7 @@
     "@codemirror/language": "6.13.1",
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.43.14",
+    "@fluent/bundle": "0.19.1",
     "@fontsource/jetbrains-mono": "5.3.0",
     "@phosphor-icons/core": "2.1.1",
     "@tauri-apps/api": "2.12.4",

@@ -35,8 +35,11 @@ interface StartOptions {
   recent?: Corpus;
   /** The color theme kept in the profile (`user.json`); without it the app follows the system. */
   theme?: "Dark" | "Light";
-  /** The user settings of the profile (`settings.toml`, TOML); without them the defaults apply. */
+  /** The user settings of the profile (`settings.toml`, TOML) besides the language; without them the defaults apply. */
   settings?: string;
+  /** The language of the user interface (`appearance.language`), English without one: the flows look for English words,
+   *  while the system is German (`driverEnv`). */
+  language?: "system" | "en" | "de";
   /** A fixed folder in place of a fresh temporary one, emptied first: the scenes, whose pictures show paths. */
   dir?: string;
 }
@@ -197,6 +200,12 @@ function fillWebCache(dir: string) {
   execFileSync(binary("fill-web-cache"), [join(dir, "profile", "cache"), ...files], { stdio: ["ignore", "ignore", "inherit"] });
 }
 
+/** The text of the user settings `options` ask for. */
+export function settingsOf(options: Pick<StartOptions, "settings" | "language">): string {
+  // Dotted, before every table: settings of a flow may have an `[appearance]` table only without this key.
+  return `appearance.language = "${options.language ?? "en"}"\n${options.settings ?? ""}`;
+}
+
 /** Starts the app as `options` say. */
 export async function startApp(options: StartOptions): Promise<App> {
   let dir: string;
@@ -230,10 +239,8 @@ export async function startApp(options: StartOptions): Promise<App> {
     mkdirSync(join(dir, "profile", "data"), { recursive: true });
     writeFileSync(join(dir, "profile", "data", "user.json"), JSON.stringify(user));
   }
-  if (options.settings !== undefined) {
-    mkdirSync(join(dir, "profile"), { recursive: true });
-    writeFileSync(join(dir, "profile", "settings.toml"), options.settings);
-  }
+  mkdirSync(join(dir, "profile"), { recursive: true });
+  writeFileSync(join(dir, "profile", "settings.toml"), settingsOf(options));
   try {
     fillWebCache(dir);
   } catch (err) {

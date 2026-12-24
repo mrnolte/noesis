@@ -21,6 +21,7 @@ const WHOLE_WORKSPACE = [
 const READ_BY = [
   [/^ui\/src\/lib\/api\/bindings\.ts$/, "app"],
   [/^(NOTICE|LICENSE)$/, "api"],
+  [/^locales\//, "api"],
 ];
 /** Where packages live: a path there that belongs to none (a package moved or removed) concerns the workspace. */
 const PACKAGE_DIRS = /^(crates|grammars)\//;
@@ -80,7 +81,7 @@ export function stepsFor(files, packages, uiBuilt) {
     }
   }
   const rust = whole || changed.size > 0;
-  const ui = files.some((f) => f.startsWith("ui/"));
+  const ui = files.some((f) => f.startsWith("ui/") || f.startsWith("locales/"));
   const steps = [{ recipe: "fmt" }];
   if (rust) {
     // The app embeds `ui/dist`; a built one serves until the UI changes.

@@ -1,0 +1,186 @@
+//! The words of the messages (`locales/`) and the code that uses them belong together: every message in every
+//! language with the same arguments, every message of the code with words, no words nobody uses.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn read(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// The messages of a resource: id to the arguments its words name, those of messages it refers to included.
+fn resource(text: &str) -> BTreeMap<String, BTreeSet<String>> {
+    let mut bodies: BTreeMap<String, String> = BTreeMap::new();
+    let mut current = None;
+    for line in text.lines() {
+        if line.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            let (id, words) = line
+                .split_once('=')
+                .unwrap_or_else(|| panic!("no message: {line}"));
+            let id = id.trim().to_owned();
+            assert!(!bodies.contains_key(&id), "{id} twice");
+            bodies.insert(id.clone(), words.to_owned());
+            current = Some(id);
+        } else if line.starts_with('#') || line.is_empty() {
+            current = None;
+        } else if let Some(body) = current.as_ref().and_then(|id| bodies.get_mut(id)) {
+            body.push('\n');
+            body.push_str(line);
+        } else {
+            panic!("belongs to no message: {line}");
+        }
+    }
+    fn arguments(id: &str, bodies: &BTreeMap<String, String>, out: &mut BTreeSet<String>) {
+        let body = bodies
+            .get(id)
+            .unwrap_or_else(|| panic!("a reference to {id}, which has no words"));
+        let name = |text: &str| -> String {
+            text.chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+                .collect()
+        };
+        for (_, rest) in body.match_indices('$').map(|(at, _)| body.split_at(at + 1)) {
+            out.insert(name(rest));
+        }
+        for (at, _) in body.match_indices('{') {
+            let rest = body[at + 1..].trim_start();
+            let other = name(rest);
+            if rest.starts_with(|c: char| c.is_ascii_lowercase()) {
+                arguments(&other, bodies, out);
+            }
+        }
+    }
+    bodies
+        .keys()
+        .map(|id| {
+            let mut names = BTreeSet::new();
+            arguments(id, &bodies, &mut names);
+            (id.clone(), names)
+        })
+        .collect()
+}
+
+fn core_words() -> BTreeMap<String, BTreeSet<String>> {
+    resource(&read(&root().join("locales/en/core.ftl")))
+}
+
+/// The files below `dir` with one of the `endings`, without tests of the UI and generated ones.
+fn sources(dir: &Path, endings: &[&str], out: &mut Vec<(PathBuf, String)>) {
+    for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
+        let path = entry.unwrap_or_else(|e| panic!("{e}")).path();
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if path.is_dir() {
+            sources(&path, endings, out);
+        } else if endings.iter().any(|ending| name.ends_with(ending))
+            && !name.contains(".test.")
+            && !name.contains(".scene.")
+            && name != "messages.ts"
+        {
+            let text = read(&path);
+            out.push((path, text));
+        }
+    }
+}
+
+/// The messages `text` makes with `msg!`: id and names of the arguments.
+fn made(text: &str) -> Vec<(String, BTreeSet<String>)> {
+    let mut out = Vec::new();
+    for (at, _) in text.match_indices("msg!(") {
+        let rest = text[at + 5..].trim_start();
+        let Some(rest) = rest.strip_prefix('"') else {
+            // The macro itself, or a mention of it.
+            continue;
+        };
+        let (id, rest) = rest.split_once('"').unwrap_or_else(|| panic!("{rest}"));
+        let mut names = BTreeSet::new();
+        // Outside of every bracket, text and character of the call, each `name =` is an argument.
+        let (mut depth, mut chars, mut word) = (0, rest.chars().peekable(), String::new());
+        while let Some(c) = chars.next() {
+            match c {
+                '"' => {
+                    while let Some(c) = chars.next() {
+                        match c {
+                            '\\' => {
+                                chars.next();
+                            }
+                            '"' => break,
+                            _ => {}
+                        }
+                    }
+                }
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' if depth == 0 => break,
+                ')' | ']' | '}' => depth -= 1,
+                '=' if depth == 0 => {
+                    names.insert(std::mem::take(&mut word));
+                }
+                ',' if depth == 0 => word.clear(),
+                c if depth == 0 && !c.is_whitespace() => word.push(c),
+                _ => {}
+            }
+        }
+        out.push((id.to_owned(), names));
+    }
+    out
+}
+
+#[test]
+fn every_message_exists_in_every_language() {
+    for file in ["core.ftl", "ui.ftl"] {
+        let words =
+            |language: &str| resource(&read(&root().join("locales").join(language).join(file)));
+        let english = words("en");
+        for language in api::Language::ALL {
+            assert_eq!(
+                english,
+                words(language.tag()),
+                "{file} in {}",
+                language.tag()
+            );
+        }
+    }
+}
+
+#[test]
+fn every_message_of_the_core_has_words_with_its_arguments() {
+    let words = core_words();
+    let mut code = Vec::new();
+    sources(&root().join("crates/api/src"), &[".rs"], &mut code);
+    sources(&root().join("app/src"), &[".rs"], &mut code);
+    let mut wrong = Vec::new();
+    for (path, text) in &code {
+        for (id, names) in made(text) {
+            match words.get(&id) {
+                None => wrong.push(format!("{}: {id} has no words", path.display())),
+                Some(expected) if *expected != names => wrong.push(format!(
+                    "{}: {id} names {expected:?}, the code gives {names:?}",
+                    path.display()
+                )),
+                Some(_) => {}
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn no_words_of_the_core_are_unused() {
+    let english = read(&root().join("locales/en/core.ftl"));
+    let mut code = Vec::new();
+    sources(&root().join("crates/api/src"), &[".rs"], &mut code);
+    sources(&root().join("app/src"), &[".rs"], &mut code);
+    sources(&root().join("ui/src"), &[".ts", ".svelte"], &mut code);
+    let unused: Vec<String> = core_words()
+        .into_keys()
+        .filter(|id| {
+            let quoted = format!("\"{id}\"");
+            let referred = format!("{{ {id} }}");
+            !code.iter().any(|(_, text)| text.contains(&quoted)) && !english.contains(&referred)
+        })
+        .collect();
+    assert!(unused.is_empty(), "{unused:?}");
+}

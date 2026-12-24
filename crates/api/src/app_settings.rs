@@ -47,6 +47,38 @@ impl Theme {
     }
 }
 
+/// The language of the user interface.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum LanguageChoice {
+    /// The first language of the system Noesis speaks, else English.
+    #[default]
+    System,
+    /// English.
+    English,
+    /// German.
+    German,
+}
+
+impl LanguageChoice {
+    /// The choice the setting `appearance.language` names.
+    pub fn of(setting: options::Language) -> LanguageChoice {
+        match setting {
+            options::Language::System => LanguageChoice::System,
+            options::Language::English => LanguageChoice::English,
+            options::Language::German => LanguageChoice::German,
+        }
+    }
+
+    /// The setting that names this choice.
+    pub fn setting(self) -> options::Language {
+        match self {
+            LanguageChoice::System => options::Language::System,
+            LanguageChoice::English => options::Language::English,
+            LanguageChoice::German => options::Language::German,
+        }
+    }
+}
+
 /// How tables wider than the view show.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub enum WideTables {
@@ -115,6 +147,8 @@ impl ExternalDrop {
 pub enum UiSettingChange {
     /// The color theme.
     Theme(Theme),
+    /// The language of the user interface.
+    Language(LanguageChoice),
     /// The answer kept for ontologies and catalogs from outside dropped on the editor; `None` asks again.
     ExternalDrop(Option<ExternalDrop>),
     /// Whether web imports come from the cache only.
@@ -134,6 +168,8 @@ pub enum UiSettingChange {
 pub struct UiSettingsDto {
     /// The color theme.
     pub theme: Theme,
+    /// The language of the user interface.
+    pub language: LanguageChoice,
     /// The answer kept for ontologies and catalogs from outside dropped on the editor; `None` asks.
     pub external_drop: Option<ExternalDrop>,
     /// When the text tabs save by themselves.
@@ -164,6 +200,7 @@ impl UiSettingsDto {
         let millis = |duration: Duration| u32::try_from(duration.as_millis()).unwrap_or(u32::MAX);
         UiSettingsDto {
             theme: Theme::of(settings.get(&options::APPEARANCE_THEME)),
+            language: LanguageChoice::of(settings.get(&options::APPEARANCE_LANGUAGE)),
             external_drop: ExternalDrop::of(settings.get(&options::EDITOR_EXTERNAL_DROP)),
             auto_save: AutoSave::of(settings),
             offline: settings.get(&options::CACHE_OFFLINE),
@@ -188,6 +225,13 @@ mod tests {
         for theme in [Theme::System, Theme::Dark, Theme::Light] {
             assert_eq!(Theme::of(theme.setting()), theme);
         }
+        for language in [
+            LanguageChoice::System,
+            LanguageChoice::English,
+            LanguageChoice::German,
+        ] {
+            assert_eq!(LanguageChoice::of(language.setting()), language);
+        }
         for mode in [WideTables::Scroll, WideTables::Wrap, WideTables::Whole] {
             assert_eq!(WideTables::of(mode.setting()), mode);
         }
@@ -204,5 +248,6 @@ mod tests {
             "every setting has its mode"
         );
         assert_eq!(<options::Theme as settings::Choice>::NAMES.len(), 3);
+        assert_eq!(<options::Language as settings::Choice>::NAMES.len(), 3);
     }
 }

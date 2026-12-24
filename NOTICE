@@ -139,6 +139,11 @@ CodeMirror: @codemirror/state, @codemirror/view, @codemirror/commands, @codemirr
   Copyright (c) 2017 - Present Tauri Apps Contributors.
   Licensed under the Apache License, Version 2.0 or the MIT License.
 
+Fluent: @fluent/bundle
+  Words the messages of the user interface. https://github.com/projectfluent/fluent.js
+  Copyright 2017 Mozilla Foundation and others.
+  Licensed under the Apache License, Version 2.0.
+
 Phosphor Icons (@phosphor-icons/core)
   Icons embedded as SVG. https://github.com/phosphor-icons/core
   Copyright (c) 2023 Phosphor Icons.

@@ -127,6 +127,9 @@ gtk = "0.18"
 # Parse annotation Markdown in the core to share entity-reference segments.
 # Disable HTML output and the CLI binary.
 pulldown-cmark = { version = "0.13.6", default-features = false }
+# Messages with plural and case in several languages (`api`, `locales/`); the UI words the same resources with
+# `@fluent/bundle`.
+fluent-bundle = "0.16"
 # Line diffs of the file changes a quick fix previews. The features of `insta`, which uses it too, so that builds
 # with and without tests share one copy.
 similar = { version = "2.7", features = ["inline"] }

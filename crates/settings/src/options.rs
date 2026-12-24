@@ -94,6 +94,18 @@ choice! {
 }
 
 choice! {
+    /// The language of the user interface; the content of ontologies has its own (`project.languages`).
+    pub enum Language {
+        /// The language of the system; English where Noesis does not speak it.
+        System = "system",
+        /// English.
+        English = "en",
+        /// German.
+        German = "de",
+    }
+}
+
+choice! {
     /// What an ontology or catalog from outside the project does when dropped on the editor.
     pub enum ExternalDrop {
         /// Ask each time.
@@ -382,6 +394,16 @@ options! {
         description: "The color theme of every window: `system`, `dark` or `light`.",
     };
 
+    /// The language of the user interface.
+    pub const APPEARANCE_LANGUAGE: Language = Language::System => {
+        key: "appearance.language",
+        kind: Kind::Choice(<Language as crate::value::Choice>::NAMES),
+        levels: USER,
+        applies: Applies::OnRead,
+        description: "The language of the user interface: `system` (English where Noesis does not speak the \
+            language of the system), `en` or `de`. The content of ontologies is not translated.",
+    };
+
     /// How many steps undo reaches back.
     pub const EDITOR_UNDO_DEPTH: u32 = 500 => {
         key: "editor.undo_depth",
@@ -637,6 +659,7 @@ mod tests {
         // They belong to the person or the machine: a project would carry them to others.
         let ui = [
             APPEARANCE_THEME.key(),
+            APPEARANCE_LANGUAGE.key(),
             EDITOR_EXTERNAL_DROP.key(),
             EDITOR_PREVIEW_ON_SELECT.key(),
             EDITOR_WIDE_TABLES.key(),

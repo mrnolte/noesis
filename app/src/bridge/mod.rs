@@ -238,6 +238,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             system_info,
             finish_data_view_bench,
         ])
+        .typ::<api::Message>()
         .events(collect_events![
             crate::stream::CoreEvent,
             crate::close::CloseRequestedEvent,

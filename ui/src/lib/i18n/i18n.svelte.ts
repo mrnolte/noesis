@@ -1,0 +1,134 @@
+// The words of the app in the language of the user: messages of the core and of the windows, worded when they are
+// shown. Everything here reads the language reactively, so a change of the setting words the page anew.
+
+import { FluentBundle, FluentResource, type FluentVariable } from "@fluent/bundle";
+import deCore from "../../../../locales/de/core.ftl?raw";
+import deUi from "../../../../locales/de/ui.ftl?raw";
+import enCore from "../../../../locales/en/core.ftl?raw";
+import enUi from "../../../../locales/en/ui.ftl?raw";
+import type { Arg, LanguageChoice, Message } from "../api/bindings";
+import { uiSettings } from "../settings.svelte";
+import type { Messages } from "./messages";
+
+/** A language the app speaks, as language tag. */
+export type Language = "en" | "de";
+
+/** A piece of a worded message: text, or a reference the page shows as one. */
+export type Segment = Exclude<Extract<Arg, { value: string }>, { type: "Case" }>;
+
+/** An argument given in the code of the UI: a text is shown as it is, a number chooses singular or plural. */
+export type Given = Arg | string | number;
+
+type Args<K extends keyof Messages> = [Messages[K]] extends [never] ? [] : [args: { [name in Messages[K]]: Given }];
+
+function bundleOf(language: Language, texts: string[]): FluentBundle {
+  // Without the marks around arguments of another direction, which would end up in what is copied.
+  const bundle = new FluentBundle(language, { useIsolating: false });
+  for (const text of texts) bundle.addResource(new FluentResource(text));
+  return bundle;
+}
+
+const bundles: Record<Language, FluentBundle> = {
+  en: bundleOf("en", [enCore, enUi]),
+  de: bundleOf("de", [deCore, deUi]),
+};
+
+/** The language `choice` means on a system that prefers `system` (language tags, the first most): its first language
+ *  the app speaks, else English. */
+export function languageOf(choice: LanguageChoice, system: readonly string[]): Language {
+  if (choice === "English") return "en";
+  if (choice === "German") return "de";
+  for (const tag of system) {
+    const language = tag.toLowerCase().split("-")[0];
+    if (language === "en" || language === "de") return language;
+  }
+  return "en";
+}
+
+/** The language of this page. */
+export function language(): Language {
+  return languageOf(uiSettings.current?.language ?? "System", navigator.languages);
+}
+
+/** An argument that chooses among the cases of the words, e.g. the kind of an entity. */
+export const oneOf = (value: string): Arg => ({ type: "Case", value });
+
+/** A message for the core or for later: its id with its arguments, not worded yet. */
+export function msg<K extends keyof Messages>(id: K, ...[args]: Args<K>): Message {
+  const given = Object.entries<Given>(args ?? {});
+  return {
+    id,
+    args: Object.fromEntries(
+      given.map(([name, arg]): [string, Arg] => {
+        if (typeof arg === "string") return [name, { type: "Text", value: arg }];
+        if (typeof arg === "number") return [name, { type: "Number", value: arg }];
+        return [name, arg];
+      }),
+    ),
+  };
+}
+
+/** Around the number of an argument in what Fluent formats: arguments are put in afterwards, so that nothing in them
+ *  is taken for a part of the message, and references stay references. */
+const PLACE = /\uE000(\d+)\uE001/;
+
+function push(out: Segment[], text: string) {
+  const last = out.at(-1);
+  if (text === "") return;
+  if (last?.type === "Text") out[out.length - 1] = { type: "Text", value: last.value + text };
+  else out.push({ type: "Text", value: text });
+}
+
+function writeArg(arg: Arg, tag: Language, out: Segment[]) {
+  if (arg.type === "Text" || arg.type === "Case") push(out, arg.value);
+  else if (arg.type === "Number") push(out, arg.value.toLocaleString(tag));
+  else if (arg.type === "Message") write(arg.value, tag, out);
+  else if (arg.type === "List") {
+    arg.value.forEach((item, at) => {
+      // `a, b and c`: the last two are joined by the word, those before by the comma.
+      if (at > 0) write(msg(at === arg.value.length - 1 ? "list-and" : "list-comma"), tag, out);
+      writeArg(item, tag, out);
+    });
+  } else out.push(arg);
+}
+
+function write(message: Message, tag: Language, out: Segment[]) {
+  const bundle = bundles[tag].hasMessage(message.id) ? bundles[tag] : bundles.en;
+  const words = bundle.getMessage(message.id)?.value;
+  if (!words) {
+    push(out, message.id);
+    return;
+  }
+  const args = Object.values(message.args);
+  const places = Object.fromEntries(
+    Object.entries(message.args).map(([name, arg], at): [string, FluentVariable] => [
+      name,
+      arg.type === "Number" || arg.type === "Case" ? arg.value : `\uE000${at}\uE001`,
+    ]),
+  );
+  // An argument that is missing shows by its name; the type check and the tests find it.
+  const parts = bundle.formatPattern(words, places, []).split(PLACE);
+  parts.forEach((part, at) => {
+    if (at % 2 === 0) push(out, part);
+    else writeArg(args[Number(part)], tag, out);
+  });
+}
+
+/** The pieces of `message` in the language of the page, for places that show references as such. */
+export function segments(message: Message, tag: Language = language()): Segment[] {
+  const out: Segment[] = [];
+  write(message, tag, out);
+  return out;
+}
+
+/** `message` as text without markup, in the language of the page. */
+export function worded(message: Message, tag: Language = language()): string {
+  return segments(message, tag)
+    .map((segment) => segment.value)
+    .join("");
+}
+
+/** The words of the message `id` with its arguments, in the language of the page. */
+export function t<K extends keyof Messages>(id: K, ...args: Args<K>): string {
+  return worded(msg(id, ...args));
+}

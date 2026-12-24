@@ -15,8 +15,8 @@ const diffs = (root: string) => resolve(root, "../target/ui-scenes", os, "compon
 export default defineConfig(({ mode }) => ({
   // `buildInputs`: the files the build read, for `scripts/build-if-changed.mjs`.
   plugins: [svelte(), buildInputs()],
-  // The logo comes from the app icons (`Logo.svelte`).
-  server: { fs: { allow: [".", "../app/icons"] } },
+  // The logo comes from the app icons (`Logo.svelte`), the words from `locales/`.
+  server: { fs: { allow: [".", "../app/icons", "../locales"] } },
   // Five pages: project windows, the welcome window, the start window, tool
   // windows and editor windows in windows of their own; relative to the root.
   build: {

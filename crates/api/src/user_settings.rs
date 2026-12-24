@@ -181,6 +181,9 @@ impl UserSettings {
             crate::UiSettingChange::Theme(theme) => {
                 self.set(&options::APPEARANCE_THEME, Some(&theme.setting()))
             }
+            crate::UiSettingChange::Language(language) => {
+                self.set(&options::APPEARANCE_LANGUAGE, Some(&language.setting()))
+            }
             crate::UiSettingChange::ExternalDrop(answer) => {
                 let kept = crate::ExternalDrop::setting(answer);
                 let kept = (kept != options::ExternalDrop::Ask).then_some(kept);

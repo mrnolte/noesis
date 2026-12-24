@@ -25,6 +25,7 @@ pub mod language;
 pub mod language_details;
 pub mod literal;
 mod mapping;
+pub mod message;
 mod names;
 pub mod paths;
 mod project;
@@ -51,7 +52,8 @@ pub mod workspace {
 }
 
 pub use app_settings::{
-    ExternalDrop, Theme, UiSettingChange, UiSettingsDto, WideTables, unsaved_on_close,
+    ExternalDrop, LanguageChoice, Theme, UiSettingChange, UiSettingsDto, WideTables,
+    unsaved_on_close,
 };
 pub use core::{Core, CoreOptions, CurrentOntology, Diagnostics, ProjectInfo, TaskList};
 pub use diagnostic::settings::RuleDto;
@@ -73,6 +75,7 @@ pub use event::{
 pub use format::{FormatOutcome, FormatRequest};
 #[cfg(any(test, feature = "test-hooks"))]
 pub use mapping::MappingHold;
+pub use message::{Arg, Language, Message};
 pub use model::{AxiomId, DocId, Format, MissingDeclarations, ReadBack};
 pub use names::{default_project_name, project_display_name};
 pub use project::{CloseOptions, DocumentInfo, DocumentRecord, OpenOptions, Origin, Project};

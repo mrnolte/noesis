@@ -1,0 +1,56 @@
+import { readFileSync } from "node:fs";
+import { flushSync } from "svelte";
+import { afterEach, expect, test } from "vitest";
+import { generated, messagesOf, source, TARGET } from "../../../scripts/messages.mjs";
+import { uiSettingsOf } from "../../test/helpers";
+import type { Message } from "../api/bindings";
+import { uiSettings } from "../settings.svelte";
+import { language, languageOf, segments, t, worded } from "./i18n.svelte";
+
+afterEach(() => {
+  uiSettings.current = null;
+});
+
+test("the types of the messages are current", () => {
+  expect(readFileSync(TARGET, "utf8").replaceAll("\r\n", "\n"), "run `pnpm -C ui messages`").toBe(generated());
+});
+
+test("both languages have the same messages with the same arguments", () => {
+  for (const file of ["core.ftl", "ui.ftl"]) expect(messagesOf([source("de", file)])).toEqual(messagesOf([source("en", file)]));
+});
+
+test("the system's first language the app speaks counts, else English", () => {
+  expect(languageOf("System", ["de-DE", "en"])).toBe("de");
+  expect(languageOf("System", ["fr", "en-US", "de"])).toBe("en");
+  expect(languageOf("System", ["fr"])).toBe("en");
+  expect(languageOf("System", [])).toBe("en");
+  expect(languageOf("English", ["de"])).toBe("en");
+  expect(languageOf("German", ["en"])).toBe("de");
+});
+
+test("a change of the setting words what is shown anew", () => {
+  uiSettings.current = uiSettingsOf({ language: "English" });
+  let shown = "";
+  const stop = $effect.root(() => {
+    $effect(() => {
+      shown = `${language()}${t("list-and")}`;
+    });
+  });
+  flushSync();
+  expect(shown).toBe("en and ");
+  uiSettings.current = uiSettingsOf({ language: "German" });
+  flushSync();
+  expect(shown).toBe("de und ");
+  stop();
+});
+
+test("references stay references, and nothing in an argument is read as part of the message", () => {
+  const odd = "{ $x } \uE0000\uE001";
+  const message: Message = {
+    id: "list-and",
+    args: {},
+  };
+  expect(segments(message, "en")).toEqual([{ type: "Text", value: " and " }]);
+  const unknown: Message = { id: odd, args: { a: { type: "Entity", value: "http://e/a" } } };
+  expect(worded(unknown, "de")).toBe(odd);
+});

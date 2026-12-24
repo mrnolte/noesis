@@ -1041,6 +1041,15 @@ fn ui_changes_reach_the_options_they_belong_to() {
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(UserSettings::at(file.clone()).ui().theme, theme);
     }
+    for language in [
+        api::LanguageChoice::German,
+        api::LanguageChoice::English,
+        api::LanguageChoice::System,
+    ] {
+        user.change_ui(api::UiSettingChange::Language(language))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(UserSettings::at(file.clone()).ui().language, language);
+    }
     for answer in [
         Some(api::ExternalDrop::CopyIntoProject),
         Some(api::ExternalDrop::OpenAsProject),
@@ -1135,6 +1144,7 @@ fn ui_settings_follow_the_user_file() {
     let user = UserSettings::at(f.user.clone());
     let defaults = user.ui();
     assert_eq!(defaults.theme, api::Theme::System);
+    assert_eq!(defaults.language, api::LanguageChoice::System);
     assert_eq!(defaults.external_drop, None);
     assert_eq!(
         defaults.auto_save,
@@ -1152,6 +1162,10 @@ fn ui_settings_follow_the_user_file() {
     for (key, value) in [
         ("appearance.theme", SettingValueDto::Text("dark".to_owned())),
         (
+            "appearance.language",
+            SettingValueDto::Text("de".to_owned()),
+        ),
+        (
             "editor.external_drop",
             SettingValueDto::Text("open_as_project".to_owned()),
         ),
@@ -1168,6 +1182,7 @@ fn ui_settings_follow_the_user_file() {
     }
     let set = user.ui();
     assert_eq!(set.theme, api::Theme::Dark);
+    assert_eq!(set.language, api::LanguageChoice::German);
     assert_eq!(set.external_drop, Some(api::ExternalDrop::OpenAsProject));
     assert_eq!(set.auto_save.after_idle, Some(15));
     assert!(set.offline);

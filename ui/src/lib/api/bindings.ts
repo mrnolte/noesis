@@ -720,6 +720,27 @@ export type AppliedDto = {
 	created: AxiomIdDto[],
 };
 
+/**  What a message names. */
+export type Arg = 
+/**  A name, a value or the words of someone else (the system, a parser), shown as they are. */
+{ type: "Text"; value: string } | 
+/**  A count: chooses between singular and plural. */
+{ type: "Number"; value: number } | 
+/**  One of the cases the words tell apart, e.g. the kind of an entity. */
+{ type: "Case"; value: string } | 
+/**  An entity, by IRI. */
+{ type: "Entity"; value: string } | 
+/**  An ontology, by IRI. */
+{ type: "Ontology"; value: string } | 
+/**  A file. */
+{ type: "File"; value: string } | 
+/**  Code: a keyword, a prefix, an IRI start. */
+{ type: "Code"; value: string } | 
+/**  Several, worded as an enumeration. */
+{ type: "List"; value: Arg[] } | 
+/**  A message within the message. */
+{ type: "Message"; value: Message };
+
 /**  When the core saves by itself, as the settings `save.*` say; either, both or neither. */
 export type AutoSave = {
 	/**  When the window loses the focus ([`Core::focus_lost`](crate::Core::focus_lost)). */
@@ -2056,6 +2077,15 @@ export type LanguageChanged = {
 	doc: DocIdDto,
 };
 
+/**  The language of the user interface. */
+export type LanguageChoice = 
+/**  The first language of the system Noesis speaks, else English. */
+"System" | 
+/**  English. */
+"English" | 
+/**  German. */
+"German";
+
 /**  The groups of the Language window for one ontology and side. */
 export type LanguageDetails = {
 	/**  The revision they are of. */
@@ -2252,6 +2282,19 @@ export type MergedDocument = {
 	doc: DocIdDto,
 	/**  The changes of the file that the document's own changes overrode. */
 	conflicts: number,
+};
+
+/**
+ *  A message to the user.
+ * 
+ *  Compared, sorted and hashed by id and arguments, never by words: what depends on a message does not depend on the
+ *  language.
+ */
+export type Message = {
+	/**  The id of its words. */
+	id: string,
+	/**  What the words name, by the name the words use. */
+	args: { [key in string]: Arg },
 };
 
 /**  One figure. */
@@ -4030,17 +4073,19 @@ export type UiError = {
  */
 export type UiSettingChange = 
 /**  The color theme. */
-({ theme: Theme }) & { compactEmptySections?: never; externalDrop?: never; markDeclared?: never; offline?: never; wideTables?: never } | 
+({ theme: Theme }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; wideTables?: never } | 
+/**  The language of the user interface. */
+({ language: LanguageChoice }) & { compactEmptySections?: never; externalDrop?: never; markDeclared?: never; offline?: never; theme?: never; wideTables?: never } | 
 /**  The answer kept for ontologies and catalogs from outside dropped on the editor; `None` asks again. */
-({ externalDrop: ExternalDrop | null }) & { compactEmptySections?: never; markDeclared?: never; offline?: never; theme?: never; wideTables?: never } | 
+({ externalDrop: ExternalDrop | null }) & { compactEmptySections?: never; language?: never; markDeclared?: never; offline?: never; theme?: never; wideTables?: never } | 
 /**  Whether web imports come from the cache only. */
-({ offline: boolean }) & { compactEmptySections?: never; externalDrop?: never; markDeclared?: never; theme?: never; wideTables?: never } | 
+({ offline: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; theme?: never; wideTables?: never } | 
 /**  How tables wider than the view show. */
-({ wideTables: WideTables }) & { compactEmptySections?: never; externalDrop?: never; markDeclared?: never; offline?: never; theme?: never } | 
+({ wideTables: WideTables }) & { compactEmptySections?: never; externalDrop?: never; language?: never; markDeclared?: never; offline?: never; theme?: never } | 
 /**  Whether empty sections of the editor take less room. */
-({ compactEmptySections: boolean }) & { externalDrop?: never; markDeclared?: never; offline?: never; theme?: never; wideTables?: never } | 
+({ compactEmptySections: boolean }) & { externalDrop?: never; language?: never; markDeclared?: never; offline?: never; theme?: never; wideTables?: never } | 
 /**  Whether the entity trees mark where an entity is declared. */
-({ markDeclared: boolean }) & { compactEmptySections?: never; externalDrop?: never; offline?: never; theme?: never; wideTables?: never };
+({ markDeclared: boolean }) & { compactEmptySections?: never; externalDrop?: never; language?: never; offline?: never; theme?: never; wideTables?: never };
 
 /**  What the windows follow of the user's settings changed; every window gets it anew. */
 export type UiSettingsChangedEvent = UiSettingsDto;
@@ -4052,6 +4097,8 @@ export type UiSettingsChangedEvent = UiSettingsDto;
 export type UiSettingsDto = {
 	/**  The color theme. */
 	theme: Theme,
+	/**  The language of the user interface. */
+	language: LanguageChoice,
 	/**  The answer kept for ontologies and catalogs from outside dropped on the editor; `None` asks. */
 	externalDrop: ExternalDrop | null,
 	/**  When the text tabs save by themselves. */

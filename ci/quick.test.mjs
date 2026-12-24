@@ -63,6 +63,12 @@ test("the_ui_runs_its_checks_and_is_built_first_when_rust_needs_it", () => {
   ]);
 });
 
+test("the_words_belong_to_the_core_and_the_ui", () => {
+  const found = steps(["locales/de/core.ftl"]);
+  assert.ok(found.includes("ui"));
+  assert.ok(found.includes("nextest rdeps(api) | binary(architecture)"));
+});
+
 test("scripts_workflows_recipes_and_ui_sources_run_the_script_tests", () => {
   for (const file of ["ci/quick.mjs", "corpus/fetch.sh", ".github/workflows/ci.yml", "Justfile", "ui/src/lib/theme/tokens.css"]) {
     assert.ok(steps([file]).includes("ci-test"), file);
