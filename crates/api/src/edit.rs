@@ -918,7 +918,8 @@ fn prefix(
 }
 
 /// The transaction that copies the components `ids` into the current ontology („Copy to Current
-/// Ontology“ for read-only rows), with their annotations; what it has already is left out.
+/// Ontology“ for read-only rows), with their annotations; what it has already is left out. An axiom about an anonymous
+/// individual is not: the one of the same label there can be another, and applying refuses an equal axiom.
 pub(crate) fn plan_copy(
     snapshot: &Snapshot,
     ids: &[AxiomIdDto],
@@ -929,7 +930,9 @@ pub(crate) fn plan_copy(
     let mut coming = BTreeSet::new();
     for id in ids {
         let comp = component(snapshot, (*id).into())?;
-        if target.store().find(comp).is_some() || !coming.insert(comp) {
+        if model::rdf::anonymous_names(comp).is_empty()
+            && (target.store().find(comp).is_some() || !coming.insert(comp))
+        {
             continue;
         }
         commands.push(Command::AddComponent {

@@ -608,13 +608,31 @@ describe("saving", () => {
     });
     const w = opened();
     w.saving.show({ type: "failed", errors: [failure(1, "Io")], merging });
-    w.saving.externally({ changed: [{ doc: 2, disk: { hash: "h2" } }], resolved: [] });
+    w.saving.externally({ revision: 7, changed: [{ doc: 2, disk: { hash: "h2" } }], resolved: [] });
     flushSync();
     expect(title()).toBe(merging ? "a.ttl Not Merged" : "a.ttl Not Saved");
     button("Retry").click();
     await until(() => calls.includes(merging ? "merge_external" : "save"));
     await tick();
     expect(title()).toBe("o.ofn Changed on Disk");
+  });
+
+  it("retrying_leaves_the_question_before_closing_unanswered", async () => {
+    const calls: [string, unknown][] = [];
+    mockIPC((cmd, args) => {
+      calls.push([cmd, args]);
+      return cmd === "save" ? report([], [1]) : null;
+    });
+    const w = opened();
+    w.saving.show({ type: "failed", errors: [failure(1, "Io")] });
+    w.saving.closeRequested({ attempt: 4, unsaved: [2], lost: [], texts: [], ask: true });
+    flushSync();
+    button("Retry").click();
+    await until(() => calls.some(([cmd]) => cmd === "save"));
+    await tick();
+    expect(w.saving.dialog).toMatchObject({ type: "unsaved", attempt: 4, docs: [2] });
+    expect(calls.filter(([cmd]) => cmd === "answer_close")).toEqual([]);
+    expect(calls.filter(([cmd]) => cmd === "save").map(([, args]) => (args as { docs: number[] }).docs)).toEqual([[1]]);
   });
 
   it("a_document_merge_could_not_take_stays_to_be_decided", async () => {

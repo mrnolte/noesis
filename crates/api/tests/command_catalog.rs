@@ -1224,6 +1224,70 @@ fn moving_an_axiom_of_two_documents_adds_it_once() {
     });
 }
 
+/// An anonymous individual is one only within its document: axioms that differ in nothing but whose `_:x` they name
+/// all arrive, also where the target has a `_:x` of its own.
+#[test]
+fn moving_axioms_about_anonymous_individuals_keeps_each() {
+    let about = |text: &str, iri: &str| {
+        format!(
+            "{}<http://example.org/o#A> <http://www.w3.org/2000/01/rdf-schema#seeAlso> _:x .\n",
+            text.replace("example.org/o>", iri)
+        )
+    };
+    let open = open(&[
+        ("o.ttl", &about(O_TTL, "example.org/o>")),
+        ("same.ttl", &about(O_TTL, "example.org/same>")),
+        ("o2.ttl", &about(O2_TTL, "example.org/o2>")),
+    ]);
+    let [o, same, o2] = ["o.ttl", "same.ttl", "o2.ttl"].map(|file| doc(&open, file));
+    let ids = [o, same].map(|doc| find(&open, doc, &["seeAlso"]));
+    let p = move_preview(&open, &ids, o2);
+    assert_eq!((p.moved, p.removed), (ids.to_vec(), Vec::new()));
+    undoable(&open, "move", |open| {
+        open.core
+            .move_axioms(&ids, o2, false, revision(open))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let holds = [o, same, o2].map(|doc| {
+            let about = |k: &&String| k.contains("seeAlso");
+            keys(open, doc).iter().filter(about).count()
+        });
+        assert_eq!(holds, [0, 0, 3]);
+    });
+}
+
+/// Copying takes no axiom about an anonymous individual for one there already: it says no and loses none unnoticed.
+#[test]
+fn copying_an_axiom_about_another_anonymous_individual_is_refused() {
+    let about =
+        |text: &str| format!("{text}<{O}A> <http://www.w3.org/2000/01/rdf-schema#seeAlso> _:x .\n");
+    let open = open(&[("o.ttl", &about(O_TTL)), ("o2.ttl", &about(O2_TTL))]);
+    let [o, o2] = ["o.ttl", "o2.ttl"].map(|file| doc(&open, file));
+    set_current(&open, Some(o2));
+    let ids = [
+        find(&open, o, &["seeAlso"]),
+        find(&open, o, &["SubClassOf", "o#A", "o#B"]),
+    ];
+    let before = fingerprint(&open);
+    let copied = open.core.copy_to_current(&ids, revision(&open));
+    assert!(copied.is_err(), "{copied:?}");
+    assert_eq!(fingerprint(&open), before);
+}
+
+/// Two files of one ontology need one import of it.
+#[test]
+fn moving_from_two_files_of_one_ontology_adds_one_import() {
+    let open = open(&[("a.ttl", O_TTL), ("b.ttl", O_TTL), ("o2.ttl", O2_TTL)]);
+    let [a, b, o2] = ["a.ttl", "b.ttl", "o2.ttl"].map(|file| doc(&open, file));
+    let ids = [
+        find(&open, a, &["SubClassOf", "o#A", "o#B"]),
+        find(&open, b, &["SubClassOf", "o#C", "o#B"]),
+    ];
+    assert_eq!(move_preview(&open, &ids, o2).imports.len(), 1);
+    open.core
+        .move_axioms(&ids, o2, true, revision(&open))
+        .unwrap_or_else(|e| panic!("{e}"));
+}
+
 /// An import the target states already is not suggested again while it does not lead to the document yet.
 #[test]
 fn moving_twice_adds_the_import_once() {
@@ -1442,6 +1506,44 @@ fn reparent_of_a_class_with_two_parents_adds_one_axiom() {
             .reparent(&places(["B", "B"]), Some(&to), false, revision(open))
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(above(open), 2);
+    });
+}
+
+/// Moved from two places, an entity keeps the annotations of both axioms, and each ontology keeps its axiom.
+#[test]
+fn reparent_of_a_class_with_two_parents_keeps_what_the_axioms_say() {
+    let noted = |parent: &str, note: &str| {
+        format!(
+            "[] a owl:Axiom ; owl:annotatedSource :A ; owl:annotatedProperty rdfs:subClassOf ; \
+             owl:annotatedTarget :{parent} ; rdfs:comment \"{note}\" .\n"
+        )
+    };
+    let one = format!(
+        "{O_TTL}:D a owl:Class .\n:A rdfs:subClassOf :C .\n{}{}",
+        noted("B", "first"),
+        noted("C", "second")
+    );
+    let other = format!(
+        "{}:A rdfs:subClassOf :Z .\n:Z a owl:Class .\n",
+        O_TTL
+            .replace("example.org/o>", "example.org/other>")
+            .replace(":A rdfs:subClassOf :B .\n", "")
+    );
+    let open = open(&[("o.ttl", &one), ("other.ttl", &other)]);
+    let [o, other] = ["o.ttl", "other.ttl"].map(|file| doc(&open, file));
+    set_current(&open, Some(o));
+    let places = ["B", "C", "Z"].map(|from| ReparentDto {
+        kind: EntityKindDto::Class,
+        child: format!("{O}A"),
+        from: Some(format!("{O}{from}")),
+    });
+    undoable(&open, "reparent", |open| {
+        open.core
+            .reparent(&places, Some(&format!("{O}D")), false, revision(open))
+            .unwrap_or_else(|e| panic!("{e}"));
+        for (doc, note) in [(o, "first"), (o, "second"), (other, "SubClassOf")] {
+            find(open, doc, &["SubClassOf", "o#A", "o#D", note]);
+        }
     });
 }
 

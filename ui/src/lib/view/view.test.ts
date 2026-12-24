@@ -447,6 +447,11 @@ describe("entity tab", () => {
     press(300);
     keys.deleteSelected();
     expect(ran[1]).toEqual(["Delete Row", 1]);
+    // Rows that are all there are on the clipboard before the key or click is over.
+    press(5);
+    press(8, { shiftKey: true });
+    runMenu({ type: "copySelected" }, { ws: state.ws, view: state.view, selectedText: keys.selectedText } as MenuHost);
+    expect(copied[1].split("\n")).toHaveLength(4);
   });
 
   it("newer_page_does_not_change_rows_under_an_older_revision", async () => {

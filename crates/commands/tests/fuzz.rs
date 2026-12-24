@@ -237,18 +237,16 @@ fn run_case(seed: u64, files: &[(String, Format, String)], steps: usize) {
     run_inputs(seed, rng, file, steps);
 }
 
-/// The case of `seed` on the corpus file `path`, which it picked when it was found: played on that file whatever
-/// others the corpus has now. The inputs follow from the text of the file and from the insertions, in their order.
+/// The case of `seed` on the corpus file `path`, whatever other files the corpus has. The inputs follow from the text of the file and from the insertions, in their order.
 fn replay(seed: u64, path: &str) {
     assert_eq!(INSERTS.len(), 32, "the seeds pick other insertions now");
     let files = files();
+    let mut rng = random(seed);
+    // The file `run_case` picks comes first of the random numbers.
+    let _ = rng.random_range(0..files.len());
     let Some(file) = files.iter().find(|(file, ..)| file == path) else {
         panic!("{path} is not in the corpus here");
     };
-    let mut rng = random(seed);
-    // The file `run_case` picks comes first of the random numbers.
-    let picked = rng.random_range(0..files.len());
-    eprintln!("REPLAY {seed} {}", files[picked].0);
     run_inputs(seed, rng, file, STEPS);
 }
 
@@ -481,12 +479,12 @@ fn fuzz_case_copied_statement() {
 
 #[test]
 fn fuzz_case_split_language_tag() {
-    replay(1_000_603, "?");
+    replay(1_000_603, "pizza/pizza.ttl");
 }
 
 #[test]
 fn fuzz_case_split_property_chain_name() {
-    replay(1_004_508, "?");
+    replay(1_004_508, "edge-cases/ttl/blank-node-lists.ttl");
 }
 
 #[test]

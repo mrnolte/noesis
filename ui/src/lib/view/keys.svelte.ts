@@ -69,9 +69,15 @@ export class ViewKeys {
     return this.s.items.flatMap((it) => (selectable(it) && keys.has(it.key) ? [it.entry.row] : []));
   };
 
-  /** The texts of the selected rows, one per line; what is still to come of them is asked for, a page at a time. */
-  readonly selectedText = async (): Promise<string> => {
+  /** The texts of the selected rows, one per line; at once if all are there, as a web view may take text for the
+   *  clipboard only while it handles the key or click. */
+  readonly selectedText = (): string | Promise<string> => {
     const list = this.selectedRows();
+    return list.some(pending) ? this.textOnceThere(list) : list.map(textOf).join("\n");
+  };
+
+  /** The texts of `list`; what is still to come of them is asked for, a page at a time. */
+  private async textOnceThere(list: Row[]): Promise<string> {
     const ref = this.s.viewRef();
     const missing = list.filter(pending).map((row) => row.id);
     const came = new Map<string, Row>();
@@ -81,7 +87,7 @@ export class ViewKeys {
     }
     // One deleted meanwhile has no text any more.
     return list.flatMap((row) => (pending(row) ? (came.get(axiomKey(row.id)) ?? []) : row)).map(textOf).join("\n");
-  };
+  }
 
   /** A press with Ctrl/Cmd or Shift on a row selects; Ctrl/Cmd on a reference opens it as before. */
   readonly onpress = (event: MouseEvent, item: Item) => {

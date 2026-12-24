@@ -737,11 +737,13 @@ fn plan_move_of(
         if source.check_editable().is_err() {
             read_only.insert(document_name(source));
         }
-        let has = target.store().find(comp).is_some();
+        let anonymous = !model::rdf::anonymous_names(comp).is_empty();
+        // An anonymous individual is one only within its document: an axiom about one is no other document's.
+        let has = !anonymous && target.store().find(comp).is_some();
         if !has {
             used.entry(id.doc).or_default().extend(component_iris(comp));
         }
-        let there = has || !coming.insert(comp);
+        let there = has || (!anonymous && !coming.insert(comp));
         if there {
             removed.push(id.into());
         } else {
@@ -789,6 +791,8 @@ fn plan_move_of(
             .ontology_ids()
             .find_map(|(_, id)| id.iri.as_ref().map(ToString::to_string))
         {
+            // Another file of the same ontology suggested it.
+            Some(iri) if suggestions.iter().any(|s: &ImportSuggestion| s.iri == iri) => {}
             // It imports it already, which does not lead to this document (yet).
             Some(iri)
                 if target
@@ -1081,8 +1085,9 @@ pub(crate) fn plan_reparent(
         .unwrap_or_default();
     let short = |iri: &str| tokens::short_name(iri, &prefixes);
     let mut commands = Vec::new();
-    // A selection can hold an entity at several of its places: what one of them adds is there for the next.
-    let mut added: BTreeSet<model::Component> = BTreeSet::new();
+    // A selection can hold an entity at several of its places: what one of them adds to a document is there for the
+    // next. Axioms with other annotations are others.
+    let mut added: BTreeSet<(DocId, Comp)> = BTreeSet::new();
     let mut seen = BTreeSet::new();
     for m in moves {
         if !seen.insert((EntityKind::from(m.kind), &m.child, &m.from)) {
@@ -1154,7 +1159,6 @@ pub(crate) fn plan_reparent(
                 .any(|d| d.store().logically_equal(component).next().is_some())
         });
         let mut old = old.into_iter();
-        let new = new.filter(|component| present || added.insert(component.clone()));
         match (new, present) {
             (Some(component), false) => match old.next() {
                 Some(first) => {
@@ -1163,9 +1167,13 @@ pub(crate) fn plan_reparent(
                         .cloned()
                         .ok_or_else(|| ApiError::Invalid("An axiom is gone".to_owned()))?;
                     comp.component = component;
-                    commands.push(Command::ReplaceComponent {
-                        id: first,
-                        component: comp.into(),
+                    commands.push(if added.insert((first.doc, comp.clone())) {
+                        Command::ReplaceComponent {
+                            id: first,
+                            component: comp.into(),
+                        }
+                    } else {
+                        Command::RemoveComponent { id: first }
                     });
                 }
                 None => {
@@ -1180,10 +1188,13 @@ pub(crate) fn plan_reparent(
                             document_name(target)
                         ))
                     })?;
-                    commands.push(Command::AddComponent {
-                        doc: target.id(),
-                        component: ann::annotated(component, model::Annotations::new()).into(),
-                    });
+                    let comp = ann::annotated(component, model::Annotations::new());
+                    if added.insert((target.id(), comp.clone())) {
+                        commands.push(Command::AddComponent {
+                            doc: target.id(),
+                            component: comp.into(),
+                        });
+                    }
                 }
             },
             (Some(_), true) if copy => {
