@@ -185,28 +185,77 @@ proptest! {
 fn a_broken_segment_reads_alike_wherever_it_stands() {
     // Error recovery weighs what it skips, and the text before a segment must not count: a segment that only moved
     // keeps its tree, one read anew at its new place has to get the same.
-    let broken = "ample.org/o> rdf:type owl:Ontology .\n\n:A rdf:type owl:Class ;\n    rdfs:label \"a\"@en ;\n    rdfs:comment \"\"\"A literal\nof two lines.\"\"\"@en ;\n    rdfs:subClassOf :B .\n";
-    let directive = "@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n";
+    let cases = [
+        (
+            SyntaxLanguage::Turtle,
+            "(document ",
+            "@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n",
+            "ample.org/o> rdf:type owl:Ontology .\n\n:A rdf:type owl:Class ;\n    rdfs:label \"a\"@en ;\n    rdfs:comment \"\"\"A literal\nof two lines.\"\"\"@en ;\n    rdfs:subClassOf :B .\n",
+        ),
+        (
+            SyntaxLanguage::Functional,
+            "(ontologyDocument ",
+            "Prefix(:=<http://e/>)\nOntology(<http://e/o>\nDeclaration(Class(:A))\n",
+            "SubClassOf(:A ObjectSomeValuesFrom(:p \"two\nlines\"@en :B)\n    ) ) :C)\nSubClassOf(:B :C)\n)\n",
+        ),
+        (
+            SyntaxLanguage::Manchester,
+            "(source_file ",
+            "Prefix: : <http://e/>\nOntology: <http://e/o>\n",
+            "Class: :A\n    Annotations: rdfs:label \"two\nlines\"@en, ,\n    SubClassOf: :p some some :B,\n        and :C\n",
+        ),
+    ];
     syntax::set_segmenting(1, 1);
-    let read = |text: String| parse(SyntaxLanguage::Turtle, text).unwrap();
-    let last = |tree: &syntax::SyntaxTree| {
-        tree.to_sexp()
-            .rsplit_once("(document ")
-            .unwrap()
-            .1
-            .to_string()
-    };
-    let alone = last(&read(format!("{directive}{broken}")));
-    for lines in 0..40 {
-        let before = "#\n".repeat(lines);
-        let mut moved = read(format!("{directive}{broken}"));
-        moved.edit(0..0, &before).unwrap();
-        let anew = read(format!("{before}{directive}{broken}"));
-        assert_eq!(last(&anew), alone, "after {lines} more lines");
-        assert_eq!(moved.to_sexp(), anew.to_sexp(), "after {lines} more lines");
-        assert_eq!(moved.errors(), anew.errors(), "after {lines} more lines");
-        assert_eq!(moved.blocks(), anew.blocks(), "after {lines} more lines");
+    for (language, root, head, broken) in cases {
+        let read = |text: String| parse(language, text).unwrap();
+        let last = |tree: &syntax::SyntaxTree| {
+            let sexp = tree.to_sexp();
+            sexp.rsplit_once(root).unwrap().1.to_string()
+        };
+        let first = read(format!("{head}{broken}"));
+        assert!(!first.errors().is_empty(), "{language:?} is broken");
+        assert!(
+            first.to_sexp().matches(root).count() > 1,
+            "{language:?} is cut: {}",
+            first.to_sexp()
+        );
+        let alone = last(&first);
+        for lines in 0..40 {
+            let before = "#\n".repeat(lines);
+            let mut moved = read(format!("{head}{broken}"));
+            moved.edit(0..0, &before).unwrap();
+            let anew = read(format!("{before}{head}{broken}"));
+            let at = format!("{language:?} after {lines} more lines");
+            assert_eq!(last(&anew), alone, "{at}");
+            assert_eq!(moved.to_sexp(), anew.to_sexp(), "{at}");
+            assert_eq!(moved.errors(), anew.errors(), "{at}");
+            assert_eq!(moved.blocks(), anew.blocks(), "{at}");
+        }
     }
+}
+
+#[test]
+fn a_byte_order_mark_within_the_text_is_an_error_wherever_the_text_is_cut() {
+    // Two files put together: only at the start of the text is the mark none of its content.
+    let file = "\u{FEFF}@prefix : <http://e/> .\n:A a :B .\n";
+    let text = format!("{file}{file}");
+    let ranges = |tree: &syntax::SyntaxTree| -> Vec<std::ops::Range<usize>> {
+        tree.errors().into_iter().map(|e| e.range).collect()
+    };
+    syntax::set_segmenting(usize::MAX, 1);
+    let whole = parse(SyntaxLanguage::Turtle, text.clone()).unwrap();
+    assert!(!whole.errors().is_empty());
+    syntax::set_segmenting(1, 1);
+    let cut = parse(SyntaxLanguage::Turtle, text.clone()).unwrap();
+    assert_eq!(ranges(&cut), ranges(&whole));
+    // Also where the mark comes to stand at the start of a segment by an edit.
+    let mut edited = parse(SyntaxLanguage::Turtle, text.replace('\u{FEFF}', "")).unwrap();
+    edited
+        .edit(file.len() - 3..file.len() - 3, "\u{FEFF}")
+        .unwrap();
+    edited.edit(0..0, "\u{FEFF}").unwrap();
+    assert_eq!(edited.text().to_string(), text);
+    assert_eq!(ranges(&edited), ranges(&whole));
 }
 
 #[test]

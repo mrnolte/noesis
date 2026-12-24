@@ -135,10 +135,11 @@ impl SegmentSyntax {
     /// node element, after the root start tag, says whether the segment before ends cleanly.
     fn may_start_block(self, line: &str, head: Option<&XmlHead>) -> bool {
         match self {
+            // The lexer skips a byte order mark at the start of what it reads; within the text it is an error.
             SegmentSyntax::Turtle => line
-                .bytes()
+                .chars()
                 .next()
-                .is_some_and(|b| !b.is_ascii_whitespace() && b != b'#'),
+                .is_some_and(|c| !c.is_ascii_whitespace() && c != '#' && c != '\u{FEFF}'),
             SegmentSyntax::Functional => {
                 let line = prefix(line, crate::functional::LONGEST + 1);
                 let word = line
