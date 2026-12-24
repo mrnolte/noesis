@@ -341,9 +341,4 @@
     font-size: var(--size-ui);
     cursor: pointer;
   }
-  @media (prefers-reduced-motion: reduce) {
-    .car {
-      transition: none;
-    }
-  }
 </style>

@@ -99,4 +99,12 @@
       opacity: 0.5;
     }
   }
+  :global(:root[data-motion="off"]) .fill {
+    background: var(--accent);
+  }
+  :global(:root[data-motion="off"]) .indet .fill {
+    left: 0;
+    width: 100%;
+    opacity: 0.5;
+  }
 </style>

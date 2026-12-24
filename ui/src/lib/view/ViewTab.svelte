@@ -123,7 +123,7 @@
     restick();
   });
 
-  /** The bar fades in and out, unless the system asks for reduced motion. */
+  /** The bar fades in and out, unless nothing is to move. */
   function fade(_node: HTMLElement) {
     const duration = motion() > 0 ? 120 : 0;
     return duration === 0 ? { duration } : { duration, css: (t: number) => `opacity:${t}` };

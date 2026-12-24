@@ -788,6 +788,31 @@ expression: schema
     "applies": "on-read"
   },
   {
+    "key": "appearance.animations",
+    "kind": "bool",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "default": {
+      "type": "Bool",
+      "value": true
+    },
+    "title": {
+      "id": "option-appearance-animations-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-appearance-animations",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "User"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
     "key": "editor.undo_depth",
     "kind": "int",
     "range": [

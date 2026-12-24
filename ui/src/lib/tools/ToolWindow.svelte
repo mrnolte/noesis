@@ -356,9 +356,4 @@
     padding-bottom: 6px;
     position: relative;
   }
-  @media (prefers-reduced-motion: reduce) {
-    .ptools {
-      transition: none;
-    }
-  }
 </style>

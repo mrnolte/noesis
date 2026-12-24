@@ -752,11 +752,21 @@ button {
   margin: 4px 6px;
 }
 
+/* Nothing moves if the system asks for reduced motion or the user turned animations off; a component adds rules only
+   for what it shows instead. */
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *,
+  *::before,
+  *::after {
     transition: none !important;
     animation: none !important;
   }
+}
+:root[data-motion="off"] *,
+:root[data-motion="off"] *::before,
+:root[data-motion="off"] *::after {
+  transition: none !important;
+  animation: none !important;
 }
 
 /* Overlay scroll bars (lib/scroll/overlay.ts): the native bar is hidden, a half-transparent thumb lies over the

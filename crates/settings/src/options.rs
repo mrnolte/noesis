@@ -361,6 +361,14 @@ options! {
         applies: Applies::OnRead,
     };
 
+    /// Whether tabs, sections and progress bars move; the system's wish for reduced motion counts either way.
+    pub const APPEARANCE_ANIMATIONS: bool = true => {
+        key: "appearance.animations",
+        kind: Kind::Bool,
+        levels: USER,
+        applies: Applies::OnRead,
+    };
+
     /// How many steps undo reaches back.
     pub const EDITOR_UNDO_DEPTH: u32 = 500 => {
         key: "editor.undo_depth",
@@ -587,6 +595,7 @@ mod tests {
         let ui = [
             APPEARANCE_THEME.key(),
             APPEARANCE_LANGUAGE.key(),
+            APPEARANCE_ANIMATIONS.key(),
             EDITOR_EXTERNAL_DROP.key(),
             EDITOR_PREVIEW_ON_SELECT.key(),
             EDITOR_WIDE_TABLES.key(),

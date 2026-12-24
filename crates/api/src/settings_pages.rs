@@ -56,7 +56,10 @@ const PAGES: &[Page] = &[
     Page {
         id: "appearance",
         group: None,
-        sections: &[only(&[options::APPEARANCE_THEME.key()])],
+        sections: &[only(&[
+            options::APPEARANCE_THEME.key(),
+            options::APPEARANCE_ANIMATIONS.key(),
+        ])],
     },
     Page {
         id: "languages",

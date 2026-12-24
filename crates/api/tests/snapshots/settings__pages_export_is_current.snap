@@ -14,7 +14,8 @@ expression: pages
       {
         "title": null,
         "options": [
-          "appearance.theme"
+          "appearance.theme",
+          "appearance.animations"
         ]
       }
     ]

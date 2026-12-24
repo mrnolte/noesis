@@ -48,7 +48,7 @@ export class ViewFolding {
   /**
    * Changes the folding with `change`, gliding the parts it opens or shuts (`marks`: what turns its arrow). Shutting
    * glides first and folds at the end; a click on a part that is shutting (`back`) turns it around. Without motion
-   * (reduced motion, tests) at once.
+   * (`motion`) at once.
    */
   readonly glide = async (change: (f: Folding) => void, marks: string[], back = false, collapsedOnly = false) => {
     const s = this.s;

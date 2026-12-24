@@ -892,6 +892,8 @@ export interface Messages {
   "open-this-window": never;
   "opening": "name";
   "opening-dots": "name";
+  "option-appearance-animations": never;
+  "option-appearance-animations-title": never;
   "option-appearance-language": never;
   "option-appearance-language-title": never;
   "option-appearance-language-value-de": never;

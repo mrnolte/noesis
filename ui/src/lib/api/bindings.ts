@@ -4310,6 +4310,8 @@ export type UiSettingsDto = {
 	theme: Theme,
 	/**  The language of the user interface. */
 	language: LanguageChoice,
+	/**  Whether the interface moves, unless the system asks for reduced motion. */
+	animations: boolean,
 	/**  The answer kept for ontologies and catalogs from outside dropped on the editor; `None` asks. */
 	externalDrop: ExternalDrop | null,
 	/**  When the text tabs save by themselves. */

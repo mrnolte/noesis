@@ -114,6 +114,7 @@ export function uiSettingsOf(changes: Partial<UiSettingsDto> = {}): UiSettingsDt
   return {
     theme: "System",
     language: "English",
+    animations: true,
     externalDrop: null,
     autoSave: { onFocusLoss: true, afterIdle: null },
     offline: false,

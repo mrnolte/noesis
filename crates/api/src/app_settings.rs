@@ -170,6 +170,8 @@ pub struct UiSettingsDto {
     pub theme: Theme,
     /// The language of the user interface.
     pub language: LanguageChoice,
+    /// Whether the interface moves, unless the system asks for reduced motion.
+    pub animations: bool,
     /// The answer kept for ontologies and catalogs from outside dropped on the editor; `None` asks.
     pub external_drop: Option<ExternalDrop>,
     /// When the text tabs save by themselves.
@@ -201,6 +203,7 @@ impl UiSettingsDto {
         UiSettingsDto {
             theme: Theme::of(settings.get(&options::APPEARANCE_THEME)),
             language: LanguageChoice::of(settings.get(&options::APPEARANCE_LANGUAGE)),
+            animations: settings.get(&options::APPEARANCE_ANIMATIONS),
             external_drop: ExternalDrop::of(settings.get(&options::EDITOR_EXTERNAL_DROP)),
             auto_save: AutoSave::of(settings),
             offline: settings.get(&options::CACHE_OFFLINE),

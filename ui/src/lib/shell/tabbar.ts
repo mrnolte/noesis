@@ -6,6 +6,7 @@ import { badgeLetter } from "../kinds";
 import type { MenuEntry } from "./menu";
 import type { TabKind } from "./workspace.svelte";
 import { t } from "../i18n/i18n.svelte";
+import { motionReduced } from "../theme/motion.svelte";
 
 /** The px between two tabs: none, the room between them belongs to the tabs, so a click there opens one. */
 export const TAB_GAP = 0;
@@ -18,10 +19,10 @@ export const FOREIGN_WIDTH = 120;
 /** The px at the ends of the strip in which a dragged tab scrolls it. */
 export const EDGE = 24;
 
-/** The duration of an animation: none where the system asks for reduced motion or nothing can animate (tests). */
+/** The duration of an animation: none where nothing is to move or can animate (tests). */
 export function motion(): number {
   if (typeof Element === "undefined" || typeof Element.prototype.animate !== "function") return 0;
-  if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) return 0;
+  if (motionReduced()) return 0;
   return ANIMATION_MS;
 }
 

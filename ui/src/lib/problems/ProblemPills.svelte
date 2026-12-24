@@ -180,11 +180,6 @@
       opacity: 0.25;
     }
   }
-  @media (prefers-reduced-motion: reduce) {
-    .busy {
-      animation: none;
-    }
-  }
   .skel {
     width: 54px;
     height: 16px;

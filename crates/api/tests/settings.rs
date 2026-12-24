@@ -1097,6 +1097,7 @@ fn ui_settings_follow_wide_tables_compact_and_marking() {
     assert_eq!(defaults.wide_tables, api::WideTables::Scroll);
     assert!(defaults.compact_empty_sections);
     assert!(defaults.mark_declared);
+    assert!(defaults.animations, "the app moves unless told not to");
     let heard = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&heard);
     let _listening = user.on_change(move || {
@@ -1120,6 +1121,12 @@ fn ui_settings_follow_wide_tables_compact_and_marking() {
     assert!(!again.mark_declared);
     assert_eq!(user.ui(), again, "the handle reads its own change");
     assert_eq!(heard.load(Ordering::SeqCst), 5, "each change is told once");
+    user.set_value(
+        "appearance.animations",
+        Some(api::SettingValueDto::Bool(false)),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!user.ui().animations);
     let text = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{e}"));
     assert!(
         text.contains("wide_tables = \"scroll\"")
