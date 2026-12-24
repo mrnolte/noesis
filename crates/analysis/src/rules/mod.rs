@@ -162,6 +162,34 @@ where
 mod tests {
     use std::collections::BTreeSet;
 
+    use crate::rule::ids;
+
+    /// The rules the core checks itself: they need files, settings, commands, the network or the language.
+    const ELSEWHERE: &[&str] = &[
+        ids::SYNTAX_PARSE_ERROR,
+        ids::SYNTAX_DUPLICATE_STATEMENT,
+        ids::IMPORT_UNRESOLVED,
+        ids::CATALOG_TARGET_MISSING,
+        ids::CATALOG_REWRITE_TARGET_MISSING,
+        ids::CATALOG_NO_LOCAL_COPY,
+        ids::CATALOG_SHADOWED,
+        ids::PROJECT_CATALOG_DUPLICATE,
+        ids::PROJECT_CATALOG_REPEATED,
+        ids::PROJECT_CATALOG_CONFLICT,
+        ids::PROJECT_CATALOG_IRI_MISMATCH,
+        ids::PROJECT_UNREADABLE,
+        ids::PROJECT_PROFILE_EXCEEDED,
+        ids::OWL_PROFILE_VIOLATION,
+        ids::PROJECT_TARGET_UNUSABLE,
+        ids::PROJECT_LANGUAGE_CHECK_FAILED,
+        ids::SETTINGS_INVALID,
+        ids::SETTINGS_UNKNOWN,
+        ids::COMMAND_INVALID,
+        ids::COMMAND_READ_ONLY,
+        ids::COMMAND_CONFLICT,
+        ids::MODELING_NOT_ON_WEB,
+    ];
+
     #[test]
     fn each_rule_is_checked_in_one_place_and_has_its_entry() {
         let checked: Vec<&str> = [
@@ -193,6 +221,15 @@ mod tests {
         assert_eq!(checked.len(), distinct.len(), "a rule twice: {checked:?}");
         for rule in checked {
             assert!(crate::rule_info(rule).is_some(), "{rule} has no entry");
+        }
+        let unchecked: Vec<&str> = crate::RULES
+            .iter()
+            .map(|rule| rule.id)
+            .filter(|rule| !distinct.contains(rule) && !ELSEWHERE.contains(rule))
+            .collect();
+        assert!(unchecked.is_empty(), "nothing checks {unchecked:?}");
+        for rule in ELSEWHERE {
+            assert!(!distinct.contains(rule), "{rule} is checked here");
         }
     }
 }

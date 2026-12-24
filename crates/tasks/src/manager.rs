@@ -143,11 +143,9 @@ impl TaskManager {
         Inner::submit(&self.inner, task, None, before)
     }
 
-    /// Starts a group titled `title`: a task without a thread of its own that the caller leads and that the tasks
-    /// submitted into it belong to, e.g. "Open go" with one child per file. Its progress follows the
-    /// weights of its ended children, its step names the largest running one, with how many ended
-    /// ([`Children`]). Cancelling it cancels its children; its priority, `kind`'s at first, applies to them. A group that is not `cancellable` has children
-    /// that are not either.
+    /// Starts a group titled `title`: a task without a thread of its own, led by the caller, that the tasks submitted
+    /// into it belong to. Its progress and step come from them ([`Children`]). Cancelling it, its priority and
+    /// not being `cancellable` apply to them too.
     pub fn group(&self, title: impl Into<Words>, kind: TaskKind, cancellable: bool) -> TaskGroup {
         let title = title.into();
         let mut state = lock(&self.inner.state);

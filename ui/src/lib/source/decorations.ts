@@ -118,7 +118,7 @@ export function build(doc: Text, part: Part): DecorationSet {
     if (to <= from) to = Math.min(length, from + 1);
     if (from >= length) from = Math.max(0, length - 1);
     if (from < to && to <= length) {
-      marks.push(Decoration.mark({ class: "cm-broken", attributes: { "data-message": worded(b.message) } }).range(from, to));
+      marks.push(Decoration.mark({ class: "cm-broken" }).range(from, to));
     }
   }
   for (const m of part.problems ?? []) {

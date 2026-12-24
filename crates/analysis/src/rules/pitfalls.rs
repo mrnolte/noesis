@@ -286,10 +286,7 @@ fn multiple_domains(p: &Declared<'_>, rule: &'static str, out: &mut Vec<Finding>
     if !p.is_property() {
         return;
     }
-    // Only axioms that one document sees together count: those of the documents in
-    // its import closure. The same expression stated in two documents (an ontology and its copy, both loaded, or a
-    // domain combined in each document) is one domain, not several; axioms of documents that do not import each
-    // other are no conflict.
+    // Only axioms in the import closure of one document conflict; the same expression in two documents is one domain.
     let distinct = |axioms: &BTreeMap<AxiomId, Operand>| {
         axioms
             .values()
