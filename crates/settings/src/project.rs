@@ -40,10 +40,41 @@ pub fn with_excluded_project_file(
             .is_some_and(|entry| FileKey::of_entry(root, entry) == *file)
     };
     if !array.iter().any(excluded) {
-        array.push(file.as_str());
+        push_entry(&mut array, file.as_str());
     }
     set(project, "exclude", value(array));
     Ok(doc.planned())
+}
+
+/// Adds `entry` at the end of `array`. In an array over several lines it gets one of its own; a comment after the last
+/// entry stays there.
+fn push_entry(array: &mut toml_edit::Array, entry: &str) {
+    let text = |raw: Option<&toml_edit::RawString>| {
+        raw.and_then(|raw| raw.as_str())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let last = array.iter().last().map(|last| {
+        let decor = last.decor();
+        (text(decor.prefix()), text(decor.suffix()))
+    });
+    let (prefix, suffix) = last.unwrap_or_default();
+    // Without a comma at the end, what follows the last entry is its own.
+    let trailing = suffix + &text(Some(array.trailing()));
+    let (Some((_, indent)), Some((before, end))) =
+        (prefix.rsplit_once('\n'), trailing.rsplit_once('\n'))
+    else {
+        array.push(entry);
+        return;
+    };
+    let at = array.len() - 1;
+    if let Some(last) = array.get_mut(at) {
+        last.decor_mut().set_suffix("");
+    }
+    let mut new = toml_edit::Value::from(entry);
+    new.decor_mut().set_prefix(format!("{before}\n{indent}"));
+    array.push_formatted(new);
+    array.set_trailing(format!("\n{end}"));
 }
 
 /// Reading or writing the project settings failed.

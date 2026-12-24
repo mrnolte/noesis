@@ -460,13 +460,13 @@ options! {
             time.",
     };
 
-    /// How long one request to the web may take.
+    /// How long a server of the web may take to answer.
     pub const CACHE_TIMEOUT: Duration = Duration::from_secs(10) => {
         key: "cache.timeout",
         kind: Kind::Millis { min: 1000, max: 600_000 },
         levels: USER,
         applies: Applies::OnRead,
-        description: "How long one request to the web may take, redirects included, in milliseconds.",
+        description: "How long a server of the web may take to answer, redirects included, and how long it may pause while it sends the content, in milliseconds. The download itself may take longer.",
     };
 
     /// The folder of the cache of web imports; unset, the user's.

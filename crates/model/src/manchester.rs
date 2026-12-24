@@ -3,6 +3,7 @@
 //! Horned-OWL writes whole documents only (`io::omn::writer::write`); the syntax layer takes the frames, sections
 //! and entries it needs from the text of a small document. Layout and placement stay in `syntax`.
 
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -289,12 +290,33 @@ fn read_part(
         let message = reader_message(&message, range.clone().and_then(|r| text.get(r)));
         EntryError { message, range }
     })?;
-    let mut found: Vec<Component> = parsed
-        .components
-        .iter()
-        .filter(|comp| declared(&comp.component).is_none())
-        .map(|comp| comp.component.clone())
-        .collect();
+    // Only the declarations written above are not of the text; it may name the same ones again.
+    let mut above: HashSet<(EntityKind, &str)> = HashSet::from([(kind, &**iri)]);
+    above.extend(
+        context
+            .data_properties
+            .iter()
+            .map(|dp| (EntityKind::DataProperty, dp.as_str())),
+    );
+    above.extend(
+        context
+            .datatypes
+            .iter()
+            .map(|dt| (EntityKind::Datatype, dt.as_str())),
+    );
+    let mut found: Vec<Component> = Vec::new();
+    for comp in &parsed.components {
+        if !comp.ann.is_empty() {
+            return Err(error(
+                "Annotations are not part of the expression; add them to the axiom",
+            ));
+        }
+        match declared(&comp.component) {
+            Some((kind, iri)) if above.contains(&(kind, &**iri)) => {}
+            Some(_) => return Err(error("Type an expression without frames of other entities")),
+            None => found.push(comp.component.clone()),
+        }
+    }
     match found.len() {
         1 => {}
         0 => return Err(error("The text reads as nothing")),

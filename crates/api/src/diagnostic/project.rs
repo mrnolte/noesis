@@ -319,6 +319,12 @@ impl Problem<'_> {
     /// The entry of the catalog at the problem's place as the key of its diagnostic: the file, the kind of entry and
     /// how many entries of that kind come before it.
     fn catalog_entry_key(&self) -> Option<String> {
+        let (kind, before) = self.catalog_entry()?;
+        Some(format!("{}|{kind:?}|{before}", self.problem.file))
+    }
+
+    /// The catalog entry the problem is at, and how many alike are before it.
+    fn catalog_entry(&self) -> Option<(syntax::CatalogEntryKind, usize)> {
         let problem = self.problem;
         let raw = self.state.catalogs.get(&problem.file)?;
         let catalog = syntax::read_catalog(raw, &resolver::file_iri(&problem.file)).ok()?;
@@ -327,12 +333,12 @@ impl Problem<'_> {
             .entries
             .iter()
             .position(|entry| entry.range.contains(&offset))?;
-        let entry = &catalog.entries[index];
-        let duplicate = catalog.entries[..index]
+        let kind = catalog.entries[index].kind.clone();
+        let before = catalog.entries[..index]
             .iter()
-            .filter(|previous| previous.kind == entry.kind)
+            .filter(|previous| previous.kind == kind)
             .count();
-        Some(format!("{}|{:?}|{duplicate}", problem.file, entry.kind))
+        Some((kind, before))
     }
 
     /// The place `range` (line `line`) in the catalog `file`.
@@ -408,7 +414,14 @@ impl Problem<'_> {
             format!("{other_file}|{}", targets[1]),
         ];
         mappings.sort();
-        diagnostic.set_stable_key(&format!("{iri}|{mappings:?}"));
+        // An entry written again says the same as the one before it, and is a problem of its own.
+        let again = self.catalog_entry().map_or(0, |(_, before)| before);
+        let again = if again > 0 {
+            format!("|{again}")
+        } else {
+            String::new()
+        };
+        diagnostic.set_stable_key(&format!("{iri}|{mappings:?}{again}"));
         diagnostic.locations.push(other);
         diagnostic
     }

@@ -5,14 +5,21 @@
 //! read again (on a task), [`Writer::merge_external`](crate::Writer::merge_external) maps that onto the document
 //! as it is then and applies it as one transaction. Components are matched by value, not by key; where the
 //! document changed or removed what the file changed or removed, the document wins and the merge counts a
-//! conflict.
+//! conflict. The ontology IRI and the version IRI are merged one by one like prefixes, and a declaration that one side
+//! removed stays while the other side uses it. A declaration that came from an import the document removed does not
+//! come back: the merge is refused then.
 
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
-use model::{AxiomId, Comp, DocDiff, DocId, Document, FileState, ParsedOntology, Revision};
+use model::wellformed::Malformed;
+use model::{
+    AxiomId, Comp, Component, DocDiff, DocId, Document, EntityKind, FileState, Iri, OntologyId,
+    ParsedOntology, Revision,
+};
 
-use crate::Command;
+use crate::apply::is_ontology_id;
+use crate::{Command, Rejection, ViolationKind};
 
 /// The label of the transaction a merge applies.
 pub const LABEL: &str = "Merge External Changes";
@@ -102,7 +109,7 @@ impl External {
                     .is_some_and(|mine| mine != comp && base.find(mine).is_none())
             })
         };
-        for (_, old) in &self.diff.removed {
+        for (_, old) in self.diff.removed.iter().filter(|(_, c)| !is_ontology_id(c)) {
             match store.find(old) {
                 Some(key) => removed.push(Command::RemoveComponent { id: id(key) }),
                 // Changed in `mine` (only its annotations, else it would not be found logically): kept.
@@ -111,7 +118,7 @@ impl External {
                 None => {}
             }
         }
-        for changed in &self.diff.changed {
+        for changed in self.diff.changed.iter().filter(|c| !is_ontology_id(&c.old)) {
             match (store.find(&changed.old), store.find(&changed.new)) {
                 (Some(key), None) if adding.insert(&changed.new) => {
                     replaced.push(Command::ReplaceComponent {
@@ -126,7 +133,7 @@ impl External {
                 (None, None) => conflicts += 1,
             }
         }
-        for new in &self.diff.added {
+        for new in self.diff.added.iter().filter(|c| !is_ontology_id(c)) {
             if store.find(new).is_some() || adding.contains(&**new) {
                 continue;
             }
@@ -141,6 +148,8 @@ impl External {
                 component: Arc::clone(new),
             });
         }
+        let (header, header_conflict) = self.header(mine);
+        conflicts += usize::from(header_conflict);
         let mut prefixes = Vec::new();
         if let Some(theirs) = &self.prefixes {
             let theirs: model::Prefixes = theirs.iter().cloned().collect();
@@ -169,14 +178,258 @@ impl External {
                 });
             }
         }
-        // Prefixes first, so that added components can be written with them; removals before additions, so that a
-        // replaced ontology id is never there twice.
+        // Prefixes first, so that added components can be written with them.
         let mut commands = prefixes;
+        commands.extend(header);
         commands.extend(removed);
         commands.extend(replaced);
         commands.extend(added);
         (commands, conflicts)
     }
+
+    /// The command that brings the ontology IRI and the version IRI of the file into `mine`, each on its own, and
+    /// whether both sides changed one of them in different ways: then `mine` is kept. Also if what comes out were a
+    /// version IRI without an ontology IRI.
+    fn header(&self, mine: &Document) -> (Option<Command>, bool) {
+        let doc = self.doc;
+        let of = |document: &Document| {
+            let (key, _) = document.store().ontology_ids().next()?;
+            Some((key, document.store().get_shared(key).cloned()?))
+        };
+        let base = of(&self.base.version).map(|(_, comp)| comp);
+        let diff = &self.diff;
+        let added = diff.added.iter().find(|c| is_ontology_id(c));
+        let changed = diff.changed.iter().find(|c| is_ontology_id(&c.old));
+        let theirs = if let Some(new) = added {
+            Some(Arc::clone(new))
+        } else if let Some(changed) = changed {
+            Some(Arc::clone(&changed.new))
+        } else if diff.removed.iter().any(|(_, c)| is_ontology_id(c)) {
+            None
+        } else {
+            base.clone()
+        };
+        let (key, mine) = of(mine).unzip();
+        if theirs == base || theirs == mine {
+            return (None, false);
+        }
+        let mut conflict = false;
+        let merged = if mine == base {
+            theirs
+        } else {
+            let iris = |comp: &Option<Arc<Comp>>| match comp.as_ref().map(|c| &c.component) {
+                Some(Component::OntologyID(id)) => (id.iri.clone(), id.viri.clone()),
+                _ => (None, None),
+            };
+            let (old, new, now) = (iris(&base), iris(&theirs), iris(&mine));
+            let mut field = |old: Option<Iri>, new: Option<Iri>, now: Option<Iri>| {
+                if now == old {
+                    return new;
+                }
+                conflict |= new != old && new != now;
+                now
+            };
+            let id = OntologyId {
+                iri: field(old.0, new.0, now.0),
+                viri: field(old.1, new.1, now.1),
+            };
+            if id.iri.is_none() && id.viri.is_some() {
+                return (None, true);
+            }
+            let ann = mine.as_ref().map(|c| c.ann.clone()).unwrap_or_default();
+            Some(Arc::new(Comp {
+                component: Component::OntologyID(id),
+                ann,
+            }))
+        };
+        let id = key.map(|key| AxiomId { doc, key });
+        let command = match (id, merged) {
+            (_, merged) if merged == mine => None,
+            (Some(id), Some(component)) => Some(Command::ReplaceComponent { id, component }),
+            (Some(id), None) => Some(Command::RemoveComponent { id }),
+            (None, Some(component)) => Some(Command::AddComponent { doc, component }),
+            (None, None) => None,
+        };
+        (command, conflict)
+    }
+
+    /// Changes `commands`, which `rejection` refused for `mine`, so that a declaration one side removed stays while
+    /// the other side uses it, and returns the further conflicts; `None` if nothing changed, as the refusal has another
+    /// reason. Each round takes a removal away or brings a declaration back, so the rounds end.
+    pub(crate) fn settle(
+        &self,
+        mine: &Document,
+        commands: &mut Vec<Command>,
+        rejection: &Rejection,
+    ) -> Option<usize> {
+        let Rejection::Invalid(violations) = rejection else {
+            return None;
+        };
+        let before = commands.clone();
+        let mut conflicts = 0;
+        for violation in violations {
+            match &violation.kind {
+                ViolationKind::DeclarationStillUsed { entities, .. } => {
+                    for (kind, iri) in entities {
+                        conflicts += keep_declaration(mine, commands, *kind, iri);
+                    }
+                }
+                ViolationKind::MissingDeclarations { doc, entities, .. } if *doc == self.doc => {
+                    for (kind, iri) in entities {
+                        conflicts += self.bring_back(commands, *kind, iri);
+                    }
+                }
+                // A text of frames has none for what is said of an entity without declaration.
+                ViolationKind::NotWritable {
+                    doc,
+                    reason:
+                        syntax::NotWritable::NeedsDeclaration(_) | syntax::NotWritable::NoForm(_),
+                } if *doc == self.doc => {
+                    for (kind, iri) in still_used(mine, commands) {
+                        conflicts += keep_declaration(mine, commands, kind, &iri);
+                    }
+                    for (kind, iri) in self.newly_used(mine, commands) {
+                        conflicts += self.bring_back(commands, kind, &iri);
+                    }
+                }
+                _ => {}
+            }
+        }
+        (*commands != before).then_some(conflicts)
+    }
+
+    /// Adds the declaration of `iri` that the document removed, as the file has it, and returns the conflicts: none if
+    /// it counts already, as the file changed what the document removed.
+    fn bring_back(&self, commands: &mut Vec<Command>, kind: EntityKind, iri: &Iri) -> usize {
+        let changed = self.diff.changed.iter().map(|c| &c.new);
+        let base = self.base.version.store();
+        let (component, counts) =
+            if let Some(new) = changed.into_iter().find(|c| declares(c, kind, iri)) {
+                (Arc::clone(new), 0)
+            } else if let Some(old) = base
+                .declarations(iri)
+                .filter(|(k, _)| *k == kind)
+                .find_map(|(_, key)| base.get_shared(key))
+            {
+                (Arc::clone(old), 1)
+            } else {
+                return 0;
+            };
+        let add = Command::AddComponent {
+            doc: self.doc,
+            component,
+        };
+        if commands.contains(&add) {
+            return 0;
+        }
+        commands.push(add);
+        counts
+    }
+
+    /// The entities that components added by `commands` need and only the base declares.
+    fn newly_used(&self, mine: &Document, commands: &[Command]) -> Vec<(EntityKind, Iri)> {
+        let added: Vec<&Comp> = commands
+            .iter()
+            .filter_map(|command| match command {
+                Command::AddComponent { component, .. } => Some(&**component),
+                _ => None,
+            })
+            .collect();
+        let base = self.base.version.store();
+        base.declared_iris()
+            .filter(|(kind, iri)| {
+                !mine.store().declarations(iri).any(|(k, _)| k == *kind)
+                    && added.iter().any(|comp| needs(comp, *kind, iri))
+            })
+            .map(|(kind, iri)| (kind, iri.clone()))
+            .collect()
+    }
+
+    /// `rejection` of `commands`; with the component if one of the file is malformed, which a document takes only
+    /// when it is read anew.
+    pub(crate) fn refused(
+        &self,
+        mine: &Document,
+        commands: &[Command],
+        rejection: Rejection,
+    ) -> MergeRejection {
+        let malformed = match &rejection {
+            Rejection::Invalid(violations) => violations.iter().find_map(|v| {
+                let ViolationKind::Malformed(reason) = &v.kind else {
+                    return None;
+                };
+                match commands.get(v.command)? {
+                    Command::AddComponent { component, .. }
+                    | Command::ReplaceComponent { component, .. } => Some((component, reason)),
+                    _ => None,
+                }
+            }),
+            _ => None,
+        };
+        match malformed {
+            Some((component, reason)) => MergeRejection::Malformed {
+                component: model::describe(component, mine.prefixes()),
+                reason: reason.clone(),
+            },
+            None => MergeRejection::Rejected(rejection),
+        }
+    }
+}
+
+fn declares(comp: &Comp, kind: EntityKind, iri: &Iri) -> bool {
+    model::declared(&comp.component) == Some((kind, iri))
+}
+
+/// Whether `comp` uses the entity or says something of it in an annotation, which stands in its frame.
+fn needs(comp: &Comp, kind: EntityKind, iri: &Iri) -> bool {
+    let facts = model::facts::facts(comp);
+    let subject = match &facts.shape {
+        model::facts::Shape::AnnotationAssertion { subject, .. } => subject.as_ref(),
+        _ => None,
+    };
+    subject == Some(iri) || facts.uses.iter().any(|(k, i)| *k == kind && i == iri)
+}
+
+/// Takes the removals of the declaration of `iri` in `mine` out of `commands`; returns how many.
+fn keep_declaration(
+    mine: &Document,
+    commands: &mut Vec<Command>,
+    kind: EntityKind,
+    iri: &Iri,
+) -> usize {
+    let before = commands.len();
+    commands.retain(|command| match command {
+        Command::RemoveComponent { id } => !mine
+            .store()
+            .get(id.key)
+            .is_some_and(|comp| declares(comp, kind, iri)),
+        _ => true,
+    });
+    before - commands.len()
+}
+
+/// The entities whose declaration `commands` remove from `mine` while something else in it needs them.
+fn still_used(mine: &Document, commands: &[Command]) -> Vec<(EntityKind, Iri)> {
+    let store = mine.store();
+    let removed: HashSet<_> = commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::RemoveComponent { id } => Some(id.key),
+            _ => None,
+        })
+        .collect();
+    commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::RemoveComponent { id } => model::declared(&store.get(id.key)?.component),
+            _ => None,
+        })
+        .filter(|(kind, iri)| {
+            let mut left = store.by_iri(iri).filter(|key| !removed.contains(key));
+            left.any(|key| store.get(key).is_some_and(|comp| needs(comp, *kind, iri)))
+        })
+        .map(|(kind, iri)| (kind, iri.clone()))
+        .collect()
 }
 
 /// What a merge did.
@@ -194,7 +447,17 @@ pub enum MergeRejection {
     /// The document was saved, reloaded or removed since the file was compared: compare again.
     #[error("{0} was saved or reloaded since its file was compared")]
     Stale(DocId),
+    /// The file holds a malformed component that the merge would have to add.
+    #[error(
+        "the file holds {component}, which is malformed ({reason}); correct it there, or take the file"
+    )]
+    Malformed {
+        /// The component in Functional Syntax.
+        component: String,
+        /// The first structural rule it violates.
+        reason: Malformed,
+    },
     /// The writer refused the transaction.
     #[error(transparent)]
-    Rejected(#[from] crate::Rejection),
+    Rejected(Rejection),
 }

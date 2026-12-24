@@ -1161,7 +1161,7 @@ impl SourceText {
 
     /// The components whose [`order_key`](Self::order_key) may differ from the one in `old`, an earlier version of
     /// this text: those with a span in a block of only one of the two versions (changed, new, gone or renumbered
-    /// blocks). For another text that is every component.
+    /// blocks, and those whose components were mapped anew). For another text that is every component.
     pub fn changed_keys(&self, old: &SourceText) -> BTreeSet<AxiomKey> {
         // A block keeps its order key while it keeps both its id and its version: an id may come again for an
         // edited block.
@@ -1344,6 +1344,7 @@ impl SourceText {
             maps,
             facts,
             touched,
+            remapped: BTreeSet::new(),
         }
     }
 
@@ -1467,6 +1468,9 @@ pub(crate) struct NextSource<'a> {
     maps: SpanMaps,
     facts: TurtleFacts,
     touched: BTreeSet<AxiomKey>,
+    /// The blocks whose components were mapped anew. What a block states may depend on others (a declaration, the
+    /// other triples of a blank node), so they are new versions, whether their text changed or not.
+    remapped: BTreeSet<BlockId>,
 }
 
 impl NextSource<'_> {
@@ -1497,6 +1501,7 @@ impl NextSource<'_> {
         }
         let keys = self.maps.drop_blocks(&ids);
         self.touched.extend(keys);
+        self.remapped.extend(ids);
     }
 
     /// The spans of `key` so far, in the blocks of the new text.
@@ -1531,7 +1536,9 @@ impl NextSource<'_> {
     pub(crate) fn set(&mut self, key: AxiomKey, mut spans: Vec<Span>, location: Option<Location>) {
         spans.sort_by_key(|s| (s.block, s.ranges.first().map(|r| r.start)));
         spans.dedup();
+        self.remap(key);
         self.maps.set(&self.table, key, &spans, location);
+        self.remap(key);
     }
 
     /// Sets the location of `key` alone.
@@ -1548,7 +1555,15 @@ impl NextSource<'_> {
 
     /// Removes the spans and the location of `key`.
     pub(crate) fn remove(&mut self, key: AxiomKey) {
+        self.remap(key);
         self.maps.remove(key);
+    }
+
+    /// Counts the blocks `key` has spans in as mapped anew.
+    fn remap(&mut self, key: AxiomKey) {
+        if let Some(spans) = self.maps.spans.get(&key) {
+            self.remapped.extend(spans.iter().map(|span| span.block));
+        }
     }
 
     /// Turtle: the facts so far; those of the changed blocks are missing.
@@ -1614,7 +1629,8 @@ impl NextSource<'_> {
     }
 
     /// The source text with `tree` and `regions`.
-    pub(crate) fn finish(self, tree: SyntaxTree, regions: Regions) -> SourceText {
+    pub(crate) fn finish(mut self, tree: SyntaxTree, regions: Regions) -> SourceText {
+        self.table.renew(std::mem::take(&mut self.remapped));
         let fingerprint = self.table.fingerprint(tree.text().len());
         let xml_facts = if tree.language() == SyntaxLanguage::RdfXml {
             self.old

@@ -1217,6 +1217,20 @@ fn undo_with_a_trash_of_its_own() {
     assert!(!file.exists());
     assert_eq!(in_trash(), first);
     assert_eq!(depths(), before);
+
+    // A project reached through a link: the trash names the folder the link leads to.
+    let link = base.join("link");
+    std::os::unix::fs::symlink(&open.root, &link).unwrap_or_else(|e| panic!("{e}"));
+    let linked = Utf8PathBuf::from_path_buf(link.join("linked.md"))
+        .unwrap_or_else(|p| panic!("{}", p.display()));
+    fs::write(&linked, "linked").unwrap_or_else(|e| panic!("{e}"));
+    let system = api::trash::system().unwrap_or_else(|| panic!("no trash"));
+    let item = system.trash(&linked).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!linked.exists());
+    system
+        .restore(&item, &linked)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(fs::read_to_string(&linked).unwrap_or_default(), "linked");
 }
 
 #[test]

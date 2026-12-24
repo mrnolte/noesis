@@ -5,10 +5,10 @@
 //! writes them.
 //!
 //! Whatever writes a whole document hands its bytes to [`read_back`]: an independent reader of the format reads them,
-//! and every component of the document must come back. Only that makes a [`Written`], and saving a rewritten
+//! and every component of the document must come back; the names of anonymous individuals count only within one text
+//! and may be others. Only that makes a [`Written`], and saving a rewritten
 //! document or another format takes only a [`Written`], so no writer can skip the check.
 
-use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use horned_owl::curie::PrefixMapping;
@@ -145,11 +145,9 @@ pub fn read_back(
                 }));
         }
     };
-    let read: HashSet<&Comp> = parsed.components.iter().map(|c| &**c).collect();
-    let lost: Vec<&Comp> = components
-        .into_iter()
-        .filter(|comp| !crate::says_nothing(comp) && !read.contains(comp))
-        .collect();
+    components.retain(|comp| !crate::says_nothing(comp));
+    let read: Vec<&Comp> = parsed.components.iter().map(|c| &**c).collect();
+    let lost = crate::rdf::missing_from(&components, &read);
     if lost.is_empty() {
         return Ok(Written(bytes));
     }
@@ -247,12 +245,15 @@ fn written_back(format: Format, comp: &Comp, ids: &[Comp], mapping: &PrefixMappi
         format: Some(format),
         ..LoadOptions::default()
     };
-    crate::load(&bytes, &options).is_ok_and(|parsed| parsed.components.iter().any(|c| **c == *comp))
+    crate::load(&bytes, &options).is_ok_and(|parsed| {
+        let read: Vec<&Comp> = parsed.components.iter().map(|c| &**c).collect();
+        crate::rdf::missing_from(&[comp], &read).is_empty()
+    })
 }
 
 /// `comp` for a message: in Functional Syntax if that shows it as it is, else as Horned-OWL's value (the writer
 /// leaves out or simplifies some malformed components, e.g. `ObjectIntersectionOf` with one operand).
-fn describe(comp: &Comp, prefixes: &Prefixes) -> String {
+pub fn describe(comp: &Comp, prefixes: &Prefixes) -> String {
     let mapping = prefix_mapping(prefixes);
     if written_back(Format::Functional, comp, &[], &mapping) {
         functional(comp, prefixes)

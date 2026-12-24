@@ -57,3 +57,65 @@ fn catalog_edits_preserve_structure_and_escape_values() {
     assert_eq!(pairs(&mapped, base), [a, b]);
     assert!(edit_catalog(text, base, &CatalogEdit::Remove(text.len() + 1)).is_err());
 }
+
+#[test]
+fn an_edit_keeps_the_lines_of_the_file() {
+    let base = "file:///p/catalog-v001.xml";
+    let head = "<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\n";
+    let entry = |name: &str| format!("    <uri name=\"http://e/{name}\" uri=\"{name}.ttl\"/>\n");
+    let text = format!("{head}{}{}</catalog>\n", entry("a"), entry("b"));
+    let map = CatalogEdit::Map {
+        iri: "http://e/a".into(),
+        target: "file:///p/c.ttl".into(),
+    };
+    for end in ["\n", "\r\n"] {
+        let of = |text: &str| text.replace('\n', end);
+        let text = of(&text);
+        let mapped = edit_catalog(&text, base, &map).unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            !mapped
+                .replace("\r\n", "")
+                .contains(['\r', if end == "\n" { '\r' } else { '\n' }]),
+            "{mapped:?}"
+        );
+        assert_eq!(mapped.lines().count(), text.lines().count(), "{mapped:?}");
+        assert!(
+            mapped.starts_with(&of(&format!("{head}{}", entry("b")))),
+            "{mapped:?}"
+        );
+        assert!(
+            mapped.lines().all(|line| !line.trim().is_empty()),
+            "{mapped:?}"
+        );
+        assert_eq!(pairs(&mapped, base).len(), 2);
+        let removed = edit_catalog(
+            &text,
+            base,
+            &CatalogEdit::Remove(text.find("a.ttl").expect("a")),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(removed, of(&format!("{head}{}</catalog>\n", entry("b"))));
+        // Beside something else on its line, only the entry goes.
+        let beside = text.replacen("    <uri", "<!-- a --> <uri", 1);
+        let removed = edit_catalog(
+            &beside,
+            base,
+            &CatalogEdit::Remove(beside.find("a.ttl").expect("a")),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert!(removed.contains("<!-- a -->"), "{removed:?}");
+        assert_eq!(removed.lines().count(), beside.lines().count());
+    }
+    // A catalog on one line stays one.
+    let line = format!(
+        "{}<uri name=\"http://e/a\" uri=\"a.ttl\"/></catalog>",
+        head.trim()
+    );
+    let removed = edit_catalog(
+        &line,
+        base,
+        &CatalogEdit::Remove(line.find("a.ttl").expect("a")),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(removed, format!("{}</catalog>", head.trim()));
+}
