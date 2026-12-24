@@ -62,7 +62,7 @@ class Files {
   project: string | null = "/p";
   user: Record<string, SettingValueDto> = {};
   inProject: Record<string, SettingValueDto> = {};
-  problems: { key: string; layer: SettingLayer }[] = [];
+  problems: { key: string; layer: SettingLayer; index?: number }[] = [];
   /** What the problems say. */
   why = foreign("does not fit");
   lockedUser = false;
@@ -95,7 +95,7 @@ class Files {
           value: project ?? own ?? value,
           origin: project ? "Project" : own ? "User" : "Default",
           set: [...(own ? [{ layer: "User" as const, value: own }] : []), ...(project ? [{ layer: "Project" as const, value: project }] : [])],
-          problems: this.problems.filter((p) => p.key === key).map(({ layer }) => ({ layer, message: this.why })),
+          problems: this.problems.filter((p) => p.key === key).map(({ layer, index = null }) => ({ layer, index, message: this.why })),
         };
       }),
     };

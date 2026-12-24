@@ -149,6 +149,11 @@ pub(crate) fn wrong_setting(wrong: &Wrong) -> Message {
                 key = same(named(settings::options::RENDERING_NAMES.key()))
             )
         }
+        Wrong::NoLanguage { key, tag } => msg!(
+            "setting-no-language",
+            tag = same(named(tag)),
+            key = same(named(key))
+        ),
         Wrong::NoRule(rule) => msg!("setting-no-rule", rule = same(named(rule))),
         Wrong::NoGroup(group) => msg!("setting-no-group", group = same(named(group))),
     }

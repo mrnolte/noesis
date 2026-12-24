@@ -30,7 +30,7 @@ function stateOf(mine: Values, shared: Values, broken: string | null): SettingsS
       ),
       problems:
         key === broken
-          ? [{ layer: "Project", message: msg("setting-form", { key: { type: "Code", value: key }, form: msg("form-choice", { names: "`reject`", last: "`accept`" }) }) }]
+          ? [{ layer: "Project", index: null, message: msg("setting-form", { key: { type: "Code", value: key }, form: msg("form-choice", { names: "`reject`", last: "`accept`" }) }) }]
           : [],
     })),
   };

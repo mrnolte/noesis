@@ -40,6 +40,8 @@ pub struct Problem {
     pub key: Option<String>,
     /// What is wrong.
     pub wrong: Wrong,
+    /// Where in the value of the option, as far as it is read.
+    pub at: At,
     /// The byte range in the file; `None` for the file as a whole.
     pub range: Option<Range<usize>>,
     /// The line, counted from 1.
@@ -188,11 +190,10 @@ impl LayerFile {
     }
 
     /// What is wrong with the option `key`, in the order of the file.
-    pub fn problems_of(&self, key: &str) -> impl Iterator<Item = &Wrong> {
+    pub fn problems_of(&self, key: &str) -> impl Iterator<Item = &Problem> {
         self.problems
             .iter()
             .filter(move |problem| problem.key.as_deref() == Some(key))
-            .map(|problem| &problem.wrong)
     }
 
     fn whole(&mut self, wrong: Wrong) {
@@ -201,6 +202,7 @@ impl LayerFile {
             kind: ProblemKind::Invalid,
             key: None,
             wrong,
+            at: At::Whole,
             range: None,
             line: None,
             column: None,
@@ -215,6 +217,17 @@ impl LayerFile {
         wrong: Wrong,
         range: Option<Range<usize>>,
     ) {
+        self.problem_at(text, kind, key, (At::Whole, wrong), range);
+    }
+
+    fn problem_at(
+        &mut self,
+        text: &str,
+        kind: ProblemKind,
+        key: Option<&str>,
+        (at, wrong): (At, Wrong),
+        range: Option<Range<usize>>,
+    ) {
         let (line, column) = match &range {
             Some(range) => {
                 let (line, column) = position(text, range.start);
@@ -227,6 +240,7 @@ impl LayerFile {
             kind,
             key: key.map(str::to_owned),
             wrong,
+            at,
             range,
             line,
             column,
@@ -377,6 +391,7 @@ impl Reader<'_> {
     fn value(&self, file: &mut LayerFile, spec: &Spec, item: &Item) -> Option<Entry> {
         let mut parts = Vec::new();
         let mut bad: Vec<(Option<Range<usize>>, Wrong)> = Vec::new();
+        let mut checked = Vec::new();
         let key = spec.key;
         let form = |form| Wrong::Form {
             key: key.to_owned(),
@@ -459,11 +474,14 @@ impl Reader<'_> {
                         .map(|(_, range)| range.clone())
                         .or_else(|| entry.range.clone()),
                 };
-                bad.push((range, wrong));
+                checked.push(((at, wrong), range));
             }
         }
         for (range, wrong) in bad {
             file.problem(self.text, ProblemKind::Invalid, Some(key), wrong, range);
+        }
+        for (found, range) in checked {
+            file.problem_at(self.text, ProblemKind::Invalid, Some(key), found, range);
         }
         entry
     }

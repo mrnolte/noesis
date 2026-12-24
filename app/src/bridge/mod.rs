@@ -139,6 +139,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             project::rename_project,
             project::settings_schema,
             project::settings_pages,
+            project::check_setting,
             project::settings_state,
             project::change_settings,
             project::save,

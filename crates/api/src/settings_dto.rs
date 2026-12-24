@@ -2,13 +2,16 @@
 //! form that crosses the bridge ([`SettingValueDto`]).
 
 use camino::Utf8Path;
+use model::label::SKOS_PREF_LABEL;
+use model::vocab::RDFS_LABEL;
 use serde::{Deserialize, Serialize};
-use settings::{Applies, Kind, Layer, Settings, Spec, Value};
+use settings::{Applies, At, Kind, Layer, Settings, Spec, Value};
 use specta::Type;
 
 use crate::error::ApiError;
 use crate::message::{Message, msg};
 use crate::settings_checks::CHECKS;
+use crate::view::{NameLang, NameSource};
 
 /// Where a value is set; a later layer overrides an earlier one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -74,12 +77,250 @@ pub enum SettingValueDto {
     List(Vec<String>),
     /// Texts by name, in their order.
     Map(Vec<(String, String)>),
+    /// The sources of names in their order.
+    Names(Vec<NameSourceDto>),
+}
+
+/// A source of names in its parts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "type", content = "value")]
+pub enum NameSourceDto {
+    /// `rdfs:label` in a language.
+    Label(NameLangDto),
+    /// `skos:prefLabel` in a language.
+    PrefLabel(NameLangDto),
+    /// Another annotation property in a language.
+    Property {
+        /// The IRI of the property.
+        iri: String,
+        /// The language.
+        lang: NameLangDto,
+    },
+    /// The part of the IRI after its last `#` or `/`.
+    Fragment,
+    /// The prefixed name.
+    Prefixed,
+    /// The whole IRI.
+    Iri,
+    /// An entry of the file that names no source, as it is written; it cannot be set.
+    Unread(String),
+}
+
+/// Which literals of a source of names count.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "type", content = "value")]
+pub enum NameLangDto {
+    /// Those without a language tag.
+    Untagged,
+    /// Those in the content languages.
+    Project,
+    /// Those in the languages of the system.
+    System,
+    /// All.
+    Any,
+    /// Those with this tag.
+    Tag(String),
+}
+
+impl NameSourceDto {
+    /// The source the entry `entry` of the settings names.
+    fn of(entry: &str) -> NameSourceDto {
+        let (property, lang) = match NameSource::parse(entry) {
+            None => return NameSourceDto::Unread(entry.to_owned()),
+            Some(NameSource::Fragment) => return NameSourceDto::Fragment,
+            Some(NameSource::Prefixed) => return NameSourceDto::Prefixed,
+            Some(NameSource::Iri) => return NameSourceDto::Iri,
+            Some(NameSource::Annotation { property, lang }) => (property, lang),
+        };
+        let lang = match lang {
+            NameLang::Untagged => NameLangDto::Untagged,
+            NameLang::Project => NameLangDto::Project,
+            NameLang::System => NameLangDto::System,
+            NameLang::Any => NameLangDto::Any,
+            NameLang::Tag(tag) => NameLangDto::Tag(tag),
+        };
+        match property.as_str() {
+            RDFS_LABEL => NameSourceDto::Label(lang),
+            SKOS_PREF_LABEL => NameSourceDto::PrefLabel(lang),
+            _ => NameSourceDto::Property {
+                iri: property,
+                lang,
+            },
+        }
+    }
+
+    /// The entry of the settings that names the source, or what does not fit in it.
+    fn written(self) -> Result<String, Message> {
+        let (property, lang) = match self {
+            NameSourceDto::Fragment => return Ok(NameSource::Fragment.written()),
+            NameSourceDto::Prefixed => return Ok(NameSource::Prefixed.written()),
+            NameSourceDto::Iri => return Ok(NameSource::Iri.written()),
+            // The check of the option says what is wrong with it.
+            NameSourceDto::Unread(entry) => return Ok(entry),
+            NameSourceDto::Label(lang) => (RDFS_LABEL.to_owned(), lang),
+            NameSourceDto::PrefLabel(lang) => (SKOS_PREF_LABEL.to_owned(), lang),
+            NameSourceDto::Property { iri, lang } => (iri, lang),
+        };
+        // In brackets, an `@` belongs to the IRI: the language has a place of its own.
+        let bare = property.trim().trim_matches(['<', '>']);
+        let entry = match bare.contains(['/', '@']) {
+            true => format!("<{bare}>"),
+            false => bare.to_owned(),
+        };
+        let property = match NameSource::parse(&entry) {
+            Some(NameSource::Annotation {
+                property,
+                lang: NameLang::Untagged,
+            }) => property,
+            _ if property.trim().is_empty() => return Err(msg!("setting-property-missing")),
+            _ => {
+                return Err(msg!(
+                    "setting-no-property",
+                    property = code(property.trim().to_owned())
+                ));
+            }
+        };
+        let lang = match lang {
+            NameLangDto::Untagged => NameLang::Untagged,
+            NameLangDto::Project => NameLang::Project,
+            NameLangDto::System => NameLang::System,
+            NameLangDto::Any => NameLang::Any,
+            NameLangDto::Tag(tag) => match tag.trim() {
+                "" => return Err(msg!("setting-language-missing")),
+                tag if model::annotation::is_language_tag(tag) => NameLang::Tag(tag.to_owned()),
+                tag => {
+                    return Err(crate::refusal::wrong_setting(
+                        &settings::Wrong::NoLanguage {
+                            key: settings::options::RENDERING_NAMES.key().to_owned(),
+                            tag: tag.to_owned(),
+                        },
+                    ));
+                }
+            },
+        };
+        Ok(NameSource::Annotation { property, lang }.written())
+    }
+}
+
+/// What does not fit in a value to be set.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct SettingFaultDto {
+    /// The entry of the list or table, counted from 0; `None` for the value as a whole.
+    pub index: Option<u32>,
+    /// What does not fit.
+    pub message: Message,
+}
+
+impl SettingFaultDto {
+    fn at(index: usize, message: Message) -> SettingFaultDto {
+        SettingFaultDto {
+            index: u32::try_from(index).ok(),
+            message,
+        }
+    }
+}
+
+/// The texts of `list` with their places, without the empty ones, which are no entries.
+fn entries(list: Vec<String>) -> (Vec<usize>, Vec<String>) {
+    list.into_iter()
+        .enumerate()
+        .map(|(at, text)| (at, text.trim().to_owned()))
+        .filter(|(_, text)| !text.is_empty())
+        .unzip()
+}
+
+/// The entries of the table `map` of the option `key`, each with a name of its own and a text.
+fn named_texts(
+    key: &str,
+    map: Vec<(String, String)>,
+) -> Result<Vec<(String, String)>, Vec<SettingFaultDto>> {
+    let mut faults = Vec::new();
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (at, (name, text)) in map.into_iter().enumerate() {
+        let (name, text) = (name.trim().to_owned(), text.trim().to_owned());
+        let fault = if name.is_empty() {
+            Some(msg!("setting-entry-nameless", key = code(key.to_owned())))
+        } else if out.iter().any(|(other, _)| *other == name) {
+            Some(msg!(
+                "setting-entry-twice",
+                name = code(name.clone()),
+                key = code(key.to_owned())
+            ))
+        } else if text.is_empty() {
+            Some(msg!(
+                "setting-entry-empty",
+                name = code(name.clone()),
+                key = code(key.to_owned())
+            ))
+        } else {
+            None
+        };
+        faults.extend(fault.map(|message| SettingFaultDto::at(at, message)));
+        out.push((name, text));
+    }
+    if faults.is_empty() {
+        Ok(out)
+    } else {
+        Err(faults)
+    }
 }
 
 impl SettingValueDto {
-    /// The value in the shared form, checked against the option `spec`.
-    pub(crate) fn into_value(self, spec: &Spec) -> Result<Value, ApiError> {
-        let wrong = || ApiError::Invalid(msg!("error-setting-value", key = code(spec.key)));
+    /// The value in the shared form, checked as reading it from a file does, or everything that does not fit.
+    fn into_checked(self, spec: &Spec) -> Result<Value, Vec<SettingFaultDto>> {
+        let mut places: Option<Vec<usize>> = None;
+        let value = match (spec.kind, self) {
+            (Kind::TextList, SettingValueDto::List(list)) => {
+                let (at, list) = entries(list);
+                places = Some(at);
+                Value::List(list)
+            }
+            (Kind::TextList, SettingValueDto::Names(sources))
+                if spec.key == settings::options::RENDERING_NAMES.key() =>
+            {
+                let mut faults = Vec::new();
+                let mut list = Vec::new();
+                for (at, source) in sources.into_iter().enumerate() {
+                    match source.written() {
+                        Ok(entry) => list.push(entry),
+                        Err(message) => faults.push(SettingFaultDto::at(at, message)),
+                    }
+                }
+                if !faults.is_empty() {
+                    return Err(faults);
+                }
+                Value::List(list)
+            }
+            (Kind::TextMap, SettingValueDto::Map(map)) => Value::Map(named_texts(spec.key, map)?),
+            (_, value) => value.into_value(spec).map_err(|message| {
+                vec![SettingFaultDto {
+                    index: None,
+                    message,
+                }]
+            })?,
+        };
+        let faults: Vec<SettingFaultDto> = CHECKS
+            .of(spec.key, &value)
+            .map(|(at, wrong)| {
+                let place = match (&at, &places) {
+                    (At::Index(at), Some(places)) => places.get(*at).copied(),
+                    _ => index_in(&value, &at),
+                };
+                SettingFaultDto {
+                    index: place.and_then(|at| u32::try_from(at).ok()),
+                    message: crate::refusal::wrong_setting(&wrong),
+                }
+            })
+            .collect();
+        if faults.is_empty() {
+            Ok(value)
+        } else {
+            Err(faults)
+        }
+    }
+
+    /// The value of a kind without entries in the shared form, or why it is none.
+    fn into_value(self, spec: &Spec) -> Result<Value, Message> {
         Ok(match (spec.kind, self) {
             (Kind::Bool, SettingValueDto::Bool(on)) => Value::Bool(on),
             (Kind::Int { min, max } | Kind::Millis { min, max }, SettingValueDto::Int(n))
@@ -93,22 +334,33 @@ impl SettingValueDto {
                 Value::Text(name)
             }
             (Kind::Text, SettingValueDto::Text(text)) => Value::Text(text.trim().to_owned()),
-            (Kind::TextList, SettingValueDto::List(list)) => Value::List(list),
-            (Kind::TextMap, SettingValueDto::Map(map)) => Value::Map(map),
-            _ => return Err(wrong()),
+            _ => return Err(msg!("error-setting-value", key = code(spec.key))),
         })
     }
 
-    /// The value as the UI shows it; `None` for kinds that have commands of their own (rules, groups, targets).
-    fn of(value: &Value) -> Option<SettingValueDto> {
+    /// The value of the option `spec` as the UI shows it; `None` for kinds that have commands of their own (rules,
+    /// groups, targets).
+    fn of(spec: &Spec, value: &Value) -> Option<SettingValueDto> {
         Some(match value {
             Value::Bool(on) => SettingValueDto::Bool(*on),
             Value::Int(n) => SettingValueDto::Int(i32::try_from(*n).ok()?),
             Value::Text(text) => SettingValueDto::Text(text.clone()),
+            Value::List(list) if spec.key == settings::options::RENDERING_NAMES.key() => {
+                SettingValueDto::Names(list.iter().map(|entry| NameSourceDto::of(entry)).collect())
+            }
             Value::List(list) => SettingValueDto::List(list.clone()),
             Value::Map(map) => SettingValueDto::Map(map.clone()),
             Value::Rules(_) | Value::Flags(_) | Value::Targets(_) => return None,
         })
+    }
+}
+
+/// The place of `at` among the entries of `value`.
+fn index_in(value: &Value, at: &At) -> Option<usize> {
+    match (value, at) {
+        (_, At::Index(at)) => Some(*at),
+        (Value::Map(map), At::Key(name)) => map.iter().position(|(key, _)| key == name),
+        _ => None,
     }
 }
 
@@ -118,7 +370,7 @@ pub struct SettingSpecDto {
     /// The key, with `.` between its tables: `write.read_back`.
     pub key: String,
     /// The form of its value: `bool`, `int`, `millis`, `choice`, `theme`, `text`, `text-list`, `text-map`, `rules`,
-    /// `flags`, `targets`.
+    /// `flags`, `targets`, or a list or table with entries of its own form: `languages`, `names`, `namespaces`.
     pub kind: String,
     /// The least and greatest valid number, for `int` and `millis`.
     pub range: Option<(i32, i32)>,
@@ -214,6 +466,8 @@ pub struct SettingAtDto {
 pub struct SettingProblemDto {
     /// The layer of the file.
     pub layer: SettingLayer,
+    /// The entry of the value of that layer it is about, counted from 0; `None` for the option as a whole.
+    pub index: Option<u32>,
     /// What is wrong.
     pub message: Message,
 }
@@ -257,14 +511,14 @@ fn option_state(settings: &Settings, spec: &Spec) -> SettingStateDto {
         .unwrap_or_else(|| ((spec.default)(), Layer::Default));
     SettingStateDto {
         key: spec.key.to_owned(),
-        value: SettingValueDto::of(&value),
+        value: SettingValueDto::of(spec, &value),
         origin: origin.into(),
         set: spec
             .levels
             .layers()
             .into_iter()
             .filter_map(|layer| {
-                let value = SettingValueDto::of(&settings.value_at(spec.key, layer)?)?;
+                let value = SettingValueDto::of(spec, &settings.value_at(spec.key, layer)?)?;
                 let layer = layer.into();
                 Some(SettingAtDto { layer, value })
             })
@@ -273,10 +527,16 @@ fn option_state(settings: &Settings, spec: &Spec) -> SettingStateDto {
             .files()
             .into_iter()
             .flat_map(|file| {
-                file.problems_of(spec.key).map(|wrong| SettingProblemDto {
-                    layer: file.layer().into(),
-                    message: crate::refusal::wrong_setting(wrong),
-                })
+                let value = settings.value_at(spec.key, file.layer());
+                file.problems_of(spec.key)
+                    .map(move |problem| SettingProblemDto {
+                        layer: file.layer().into(),
+                        index: value
+                            .as_ref()
+                            .and_then(|value| index_in(value, &problem.at))
+                            .and_then(|at| u32::try_from(at).ok()),
+                        message: crate::refusal::wrong_setting(&problem.wrong),
+                    })
             })
             .collect(),
     }
@@ -296,13 +556,26 @@ pub(crate) fn checked(
             key = code(key.to_owned())
         )));
     }
-    let value = value.map(|value| value.into_value(spec)).transpose()?;
-    if let Some(value) = &value
-        && let Some((_, wrong)) = CHECKS.of(spec.key, value).next()
-    {
-        return Err(ApiError::Invalid(crate::refusal::wrong_setting(&wrong)));
-    }
+    let value = value
+        .map(|value| value.into_checked(spec))
+        .transpose()
+        .map_err(|faults| {
+            let first = faults.into_iter().next().map(|fault| fault.message);
+            let none = || msg!("error-setting-value", key = code(spec.key));
+            ApiError::Invalid(first.unwrap_or_else(none))
+        })?;
     Ok((spec.key, value))
+}
+
+/// What does not fit in `value` for the option `key`: what setting it would refuse, for every entry.
+pub fn check_setting(key: &str, value: SettingValueDto) -> Vec<SettingFaultDto> {
+    match settings::options::spec(key) {
+        Some(spec) => value.into_checked(spec).err().unwrap_or_default(),
+        None => vec![SettingFaultDto {
+            index: None,
+            message: msg!("error-no-setting", key = code(key.to_owned())),
+        }],
+    }
 }
 
 /// Every option, in the order of the schema.
@@ -315,6 +588,18 @@ pub fn settings_schema() -> Vec<SettingSpecDto> {
 fn words(spec: &Spec, part: &str) -> Message {
     let id = format!("option-{}{part}", spec.key).replace(['.', '_'], "-");
     Message::new(id, [])
+}
+
+/// The form of the entries of the list or table `spec`.
+fn entries_kind(spec: &Spec) -> &'static str {
+    use settings::options::{NEW_ENTITIES_NAMESPACES, PROJECT_LANGUAGES, RENDERING_NAMES};
+    match spec.key {
+        key if key == RENDERING_NAMES.key() => "names",
+        key if key == PROJECT_LANGUAGES.key() => "languages",
+        key if key == NEW_ENTITIES_NAMESPACES.key() => "namespaces",
+        _ if spec.kind == Kind::TextMap => "text-map",
+        _ => "text-list",
+    }
 }
 
 fn spec_dto(spec: &Spec) -> SettingSpecDto {
@@ -339,8 +624,7 @@ fn spec_dto(spec: &Spec) -> SettingSpecDto {
                 .collect(),
         ),
         Kind::Text => ("text", None, Vec::new()),
-        Kind::TextList => ("text-list", None, Vec::new()),
-        Kind::TextMap => ("text-map", None, Vec::new()),
+        Kind::TextList | Kind::TextMap => (entries_kind(spec), None, Vec::new()),
         Kind::Rules => ("rules", None, Vec::new()),
         Kind::Flags => ("flags", None, Vec::new()),
         Kind::Targets => ("targets", None, Vec::new()),
@@ -355,7 +639,7 @@ fn spec_dto(spec: &Spec) -> SettingSpecDto {
             _ => None,
         },
         choices,
-        default: SettingValueDto::of(&(spec.default)()),
+        default: SettingValueDto::of(spec, &(spec.default)()),
         title: words(spec, "-title"),
         description: words(spec, ""),
         warning: RISKY_OFF.contains(&spec.key).then(|| SettingWarningDto {

@@ -5,6 +5,7 @@ use settings::{At, Checks, Value, Wrong};
 
 /// The checks of every value, read or to be set.
 pub(crate) const CHECKS: Checks = Checks(&[
+    ("project.languages", languages),
     ("rendering.names", names),
     ("diagnostics.rules", rules),
     ("diagnostics.groups", groups),
@@ -26,6 +27,22 @@ fn absolute_folder(value: &Value) -> Vec<(At, Wrong)> {
         }
         _ => Vec::new(),
     }
+}
+
+/// Entries of `project.languages` that are no language tag.
+fn languages(value: &Value) -> Vec<(At, Wrong)> {
+    let Value::List(tags) = value else {
+        return Vec::new();
+    };
+    tags.iter()
+        .enumerate()
+        .filter(|(_, tag)| !model::annotation::is_language_tag(tag.trim()))
+        .map(|(at, tag)| {
+            let key = settings::options::PROJECT_LANGUAGES.key().to_owned();
+            let tag = tag.clone();
+            (At::Index(at), Wrong::NoLanguage { key, tag })
+        })
+        .collect()
 }
 
 /// Entries of `rendering.names` that name no source.

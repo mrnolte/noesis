@@ -30,7 +30,7 @@ expression: schema
   },
   {
     "key": "project.languages",
-    "kind": "text-list",
+    "kind": "languages",
     "range": null,
     "unit": null,
     "choices": [],
@@ -106,23 +106,69 @@ expression: schema
   },
   {
     "key": "rendering.names",
-    "kind": "text-list",
+    "kind": "names",
     "range": null,
     "unit": null,
     "choices": [],
     "default": {
-      "type": "List",
+      "type": "Names",
       "value": [
-        "rdfs:label@project",
-        "rdfs:label",
-        "rdfs:label@system",
-        "rdfs:label@en",
-        "skos:prefLabel@project",
-        "skos:prefLabel",
-        "skos:prefLabel@system",
-        "skos:prefLabel@en",
-        "fragment",
-        "prefixed"
+        {
+          "type": "Label",
+          "value": {
+            "type": "Project"
+          }
+        },
+        {
+          "type": "Label",
+          "value": {
+            "type": "Untagged"
+          }
+        },
+        {
+          "type": "Label",
+          "value": {
+            "type": "System"
+          }
+        },
+        {
+          "type": "Label",
+          "value": {
+            "type": "Tag",
+            "value": "en"
+          }
+        },
+        {
+          "type": "PrefLabel",
+          "value": {
+            "type": "Project"
+          }
+        },
+        {
+          "type": "PrefLabel",
+          "value": {
+            "type": "Untagged"
+          }
+        },
+        {
+          "type": "PrefLabel",
+          "value": {
+            "type": "System"
+          }
+        },
+        {
+          "type": "PrefLabel",
+          "value": {
+            "type": "Tag",
+            "value": "en"
+          }
+        },
+        {
+          "type": "Fragment"
+        },
+        {
+          "type": "Prefixed"
+        }
       ]
     },
     "title": {
@@ -347,7 +393,7 @@ expression: schema
   },
   {
     "key": "new_entities.namespaces",
-    "kind": "text-map",
+    "kind": "namespaces",
     "range": null,
     "unit": null,
     "choices": [],

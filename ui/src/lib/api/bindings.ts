@@ -265,6 +265,8 @@ doc: DocIdDto | null } | null, ErrorDto>(__TAURI_INVOKE("problem_group_of", { pa
 	settingsSchema: () => __TAURI_INVOKE<SettingSpecDto[]>("settings_schema"),
 	/**  The pages of the settings, each with its options. */
 	settingsPages: () => __TAURI_INVOKE<SettingsPageDto[]>("settings_pages"),
+	/**  What does not fit in `value` for the option `key`, for every entry. */
+	checkSetting: (key: string, value: SettingValueDto) => __TAURI_INVOKE<SettingFaultDto[]>("check_setting", { key, value }),
 	/**  What the settings files of the user and of the project of this window say. */
 	settingsState: () => typedError<SettingsStateDto, ErrorDto>(__TAURI_INVOKE("settings_state")),
 	/**
@@ -2417,6 +2419,41 @@ export type NameDto = {
 	ambiguous: string | null,
 };
 
+/**  Which literals of a source of names count. */
+export type NameLangDto = 
+/**  Those without a language tag. */
+{ type: "Untagged" } | 
+/**  Those in the content languages. */
+{ type: "Project" } | 
+/**  Those in the languages of the system. */
+{ type: "System" } | 
+/**  All. */
+{ type: "Any" } | 
+/**  Those with this tag. */
+{ type: "Tag"; value: string };
+
+/**  A source of names in its parts. */
+export type NameSourceDto = 
+/**  `rdfs:label` in a language. */
+{ type: "Label"; value: NameLangDto } | 
+/**  `skos:prefLabel` in a language. */
+{ type: "PrefLabel"; value: NameLangDto } | 
+/**  Another annotation property in a language. */
+{ type: "Property"; value: {
+	/**  The IRI of the property. */
+	iri: string,
+	/**  The language. */
+	lang: NameLangDto,
+} } | 
+/**  The part of the IRI after its last `#` or `/`. */
+{ type: "Fragment" } | 
+/**  The prefixed name. */
+{ type: "Prefixed" } | 
+/**  The whole IRI. */
+{ type: "Iri" } | 
+/**  An entry of the file that names no source, as it is written; it cannot be set. */
+{ type: "Unread"; value: string };
+
 /**  A format a new ontology can have, with its name for views. */
 export type NamedNewFileFormat = {
 	/**  The format. */
@@ -3401,6 +3438,14 @@ export type SettingChoiceDto = {
 	label: Message,
 };
 
+/**  What does not fit in a value to be set. */
+export type SettingFaultDto = {
+	/**  The entry of the list or table, counted from 0; `None` for the value as a whole. */
+	index: number | null,
+	/**  What does not fit. */
+	message: Message,
+};
+
 /**  Where a value is set; a later layer overrides an earlier one. */
 export type SettingLayer = 
 /**  The default of Noesis. */
@@ -3418,6 +3463,8 @@ export type SettingLayer =
 export type SettingProblemDto = {
 	/**  The layer of the file. */
 	layer: SettingLayer,
+	/**  The entry of the value of that layer it is about, counted from 0; `None` for the option as a whole. */
+	index: number | null,
 	/**  What is wrong. */
 	message: Message,
 };
@@ -3428,7 +3475,7 @@ export type SettingSpecDto = {
 	key: string,
 	/**
 	 *  The form of its value: `bool`, `int`, `millis`, `choice`, `theme`, `text`, `text-list`, `text-map`, `rules`,
-	 *  `flags`, `targets`.
+	 *  `flags`, `targets`, or a list or table with entries of its own form: `languages`, `names`, `namespaces`.
 	 */
 	kind: string,
 	/**  The least and greatest valid number, for `int` and `millis`. */
@@ -3478,7 +3525,9 @@ export type SettingValueDto =
 /**  Texts in their order. */
 { type: "List"; value: string[] } | 
 /**  Texts by name, in their order. */
-{ type: "Map"; value: ([string, string])[] };
+{ type: "Map"; value: ([string, string])[] } | 
+/**  The sources of names in their order. */
+{ type: "Names"; value: NameSourceDto[] };
 
 /**  A value that risks something. */
 export type SettingWarningDto = {

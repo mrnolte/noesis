@@ -7,6 +7,7 @@
 //! names, so only it tells them apart.
 
 use crate::message::{Message, msg};
+use model::annotation::is_language_tag;
 use model::label::{SKOS_PREF_LABEL, labels_of};
 use model::vocab::RDFS_LABEL;
 use model::{Iri, Prefixes, Snapshot, tokens};
@@ -33,14 +34,15 @@ pub struct Languages {
 }
 
 impl Languages {
-    /// The project's languages as its settings give them, and the system's (`system`, as the UI reports them, e.g.
+    /// The project's languages as its settings give them, without those that are no language tag, and the system's (`system`, as the UI reports them, e.g.
     /// `de-DE`): each of those first with its full tag, then its primary language (`de-DE`, then `de`).
     pub fn new(project: Option<Vec<String>>, system: &[String]) -> Languages {
         let project = unique(
             project
                 .unwrap_or_default()
                 .iter()
-                .map(|tag| tag.trim().to_lowercase()),
+                .map(|tag| tag.trim().to_lowercase())
+                .filter(|tag| is_language_tag(tag)),
         );
         let system = unique(system.iter().flat_map(|tag| {
             let tag = tag.trim().to_lowercase();
@@ -117,7 +119,8 @@ pub enum NameSource {
 impl NameSource {
     /// The source an entry of the settings names: `fragment`, `prefixed`, `iri`, or a property (`rdfs:label`,
     /// `skos:prefLabel` or a full IRI, with or without `<>`) with `@` and a tag, `project`, `system` or `*`; without
-    /// `@` the literals without a tag. `None` for an entry that does not read.
+    /// `@` the literals without a tag. `None` for an entry that does not read, also for a tag that is none: no literal
+    /// has it.
     pub fn parse(entry: &str) -> Option<NameSource> {
         let entry = entry.trim();
         match entry.to_lowercase().as_str() {
@@ -136,7 +139,9 @@ impl NameSource {
             "skos:prefLabel" => SKOS_PREF_LABEL.to_owned(),
             iri => {
                 let iri = iri.trim_start_matches('<').trim_end_matches('>');
-                if !iri.contains("://") && !iri.starts_with("urn:") {
+                if !(iri.contains("://") || iri.starts_with("urn:"))
+                    || iri.contains(|c: char| c.is_whitespace() || "<>\"".contains(c))
+                {
                     return None;
                 }
                 iri.to_owned()
@@ -147,10 +152,48 @@ impl NameSource {
             Some(lang) if lang == "project" => NameLang::Project,
             Some(lang) if lang == "system" => NameLang::System,
             Some(lang) if lang == "*" => NameLang::Any,
-            Some(lang) if !lang.is_empty() => NameLang::Tag(lang),
+            Some(lang) if is_language_tag(&lang) => NameLang::Tag(lang),
             Some(_) => return None,
         };
         Some(NameSource::Annotation { property, lang })
+    }
+
+    /// The source as an entry of the settings, which [`parse`](NameSource::parse) reads.
+    pub fn written(&self) -> String {
+        let (property, lang) = match self {
+            NameSource::Fragment => return "fragment".to_owned(),
+            NameSource::Prefixed => return "prefixed".to_owned(),
+            NameSource::Iri => return "iri".to_owned(),
+            NameSource::Annotation { property, lang } => (property.as_str(), lang),
+        };
+        let property = match property {
+            RDFS_LABEL => "rdfs:label".to_owned(),
+            SKOS_PREF_LABEL => "skos:prefLabel".to_owned(),
+            // The brackets tell an `@` of the IRI from the one before the language.
+            iri if iri.contains('@') => format!("<{iri}>"),
+            iri => iri.to_owned(),
+        };
+        match lang {
+            NameLang::Untagged => property,
+            NameLang::Tag(tag) => format!("{property}@{tag}"),
+            NameLang::Project => format!("{property}@project"),
+            NameLang::System => format!("{property}@system"),
+            NameLang::Any => format!("{property}@*"),
+        }
+    }
+}
+
+/// Gives each entry of `new` that names the same source as one of `old` the spelling it has there.
+pub(crate) fn keep_spelling(old: &[String], new: &mut [String]) {
+    let mut old: Vec<(&String, NameSource)> = old
+        .iter()
+        .filter_map(|entry| Some((entry, NameSource::parse(entry)?)))
+        .collect();
+    for entry in new {
+        let source = NameSource::parse(entry);
+        if let Some(at) = old.iter().position(|(_, of)| Some(of) == source.as_ref()) {
+            entry.clone_from(old.remove(at).0);
+        }
     }
 }
 
@@ -497,7 +540,15 @@ mod tests {
                 lang: NameLang::Untagged
             })
         );
-        assert_eq!(NameSource::parse("label"), None);
+        for none in [
+            "label",
+            "rdfs:label@",
+            "rdfs:label@d",
+            "http://e/a b",
+            "<http://e/a>b@en",
+        ] {
+            assert_eq!(NameSource::parse(none), None, "{none}");
+        }
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let root = camino::Utf8PathBuf::from_path_buf(dir.path().to_owned())
             .unwrap_or_else(|p| panic!("{}", p.display()));
@@ -533,6 +584,35 @@ mod tests {
         }
         expected.extend([NameSource::Fragment, NameSource::Prefixed]);
         assert_eq!(Rendering::default().sources, expected);
+    }
+
+    #[test]
+    fn every_name_source_reads_back_as_written() {
+        let mut sources = vec![NameSource::Fragment, NameSource::Prefixed, NameSource::Iri];
+        for property in [
+            RDFS_LABEL,
+            SKOS_PREF_LABEL,
+            "http://e/p",
+            "urn:e:p",
+            "http://e/a@b",
+            "http://u@e/p",
+            "http://e/𝔘#名",
+        ] {
+            for lang in [
+                NameLang::Untagged,
+                NameLang::Tag("de-ch".to_owned()),
+                NameLang::Project,
+                NameLang::System,
+                NameLang::Any,
+            ] {
+                let property = property.to_owned();
+                sources.push(NameSource::Annotation { property, lang });
+            }
+        }
+        for source in sources {
+            let written = source.written();
+            assert_eq!(NameSource::parse(&written), Some(source), "{written}");
+        }
     }
 
     #[test]

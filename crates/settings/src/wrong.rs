@@ -112,6 +112,14 @@ pub enum Wrong {
          and a language tag, `project`, `system` or `*`."
     )]
     NoNameSource(String),
+    /// An entry of the option `key` is no language tag.
+    #[error("`{tag}` in `{key}` is no language tag, like `en` or `de-CH`.")]
+    NoLanguage {
+        /// The option.
+        key: String,
+        /// The entry.
+        tag: String,
+    },
     /// No rule has this id.
     #[error("Noesis has no rule `{0}`.")]
     NoRule(String),

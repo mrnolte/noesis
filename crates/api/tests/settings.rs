@@ -8,8 +8,8 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use api::{
-    Core, CoreOptions, Event, Layer, OpenOptions, SettingChangeDto, SettingLayer, SettingValueDto,
-    SettingsChanged, SettingsStateDto, UserSettings, options,
+    Core, CoreOptions, Event, Layer, NameLangDto, NameSourceDto, OpenOptions, SettingChangeDto,
+    SettingLayer, SettingValueDto, SettingsChanged, SettingsStateDto, UserSettings, options,
 };
 use camino::{Utf8Path, Utf8PathBuf};
 #[path = "../../resolver/tests/common/mod.rs"]
@@ -1294,6 +1294,229 @@ fn a_name_source_that_names_nothing_is_refused_when_set() {
     );
     assert!(!project_settings(&f.project).exists());
     names(&["fragment", "rdfs:label@en"]).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn a_name_source_of_the_file_shows_in_its_parts() {
+    let f = fixture();
+    write(
+        &f.user,
+        "[rendering]\nnames = [\"RDFS:label@de\", \"rdfs:label@DE\", \"skos:prefLabel@*\", \"<http://e/a@b>\", \"Iri\"]\n",
+    );
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    let state = core.settings_state();
+    let names = option(&state, options::RENDERING_NAMES.key());
+    assert_eq!(
+        names.value,
+        Some(SettingValueDto::Names(vec![
+            NameSourceDto::Unread("RDFS:label@de".to_owned()),
+            NameSourceDto::Label(NameLangDto::Tag("de".to_owned())),
+            NameSourceDto::PrefLabel(NameLangDto::Any),
+            NameSourceDto::Property {
+                iri: "http://e/a@b".to_owned(),
+                lang: NameLangDto::Untagged,
+            },
+            NameSourceDto::Iri,
+        ]))
+    );
+    // The entry that names nothing is told by its place.
+    let at: Vec<_> = names
+        .problems
+        .iter()
+        .map(|p| (p.index, p.message.id.to_string()))
+        .collect();
+    assert_eq!(at, [(Some(0), "setting-no-name-source".to_owned())]);
+}
+
+#[test]
+fn names_and_lists_keep_their_order_and_characters_beyond_the_bmp() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::none());
+    write(
+        &project_settings(&f.project),
+        "version = 1\n[rendering]\nnames = [\n    \"rdfs:label@de-CH\", # Swiss\n    \"fragment\",\n]\n",
+    );
+    open(&core, &f.project, false);
+    let property = NameSourceDto::Property {
+        iri: "http://e/𝔘@名".to_owned(),
+        lang: NameLangDto::Tag("en".to_owned()),
+    };
+    let names = SettingValueDto::Names(vec![
+        NameSourceDto::Fragment,
+        NameSourceDto::Label(NameLangDto::Tag("de-ch".to_owned())),
+        property,
+    ]);
+    let files = SettingValueDto::List(vec!["z/𝔘.ttl".to_owned(), "a.ttl".to_owned()]);
+    let table = SettingValueDto::Map(vec![
+        ("🦉.ttl".to_owned(), "http://e/z#".to_owned()),
+        ("a.ttl".to_owned(), "http://e/a#".to_owned()),
+    ]);
+    let keys = [
+        options::RENDERING_NAMES.key(),
+        options::PROJECT_LOCKED.key(),
+        options::NEW_ENTITIES_NAMESPACES.key(),
+    ];
+    let values = [names, files, table];
+    let changes = keys
+        .iter()
+        .zip(&values)
+        .map(|(key, value)| change(SettingLayer::Project, key, Some(value.clone())))
+        .collect();
+    core.change_settings(Some(&f.project), changes)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let state = core.settings_state();
+    for (key, value) in keys.iter().zip(&values) {
+        assert_eq!(option(&state, key).value.as_ref(), Some(value), "{key}");
+    }
+    // What the file has already stays as it is spelled.
+    let text = fs::read_to_string(project_settings(&f.project)).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        text.contains("names = [\n    \"fragment\",\n    \"rdfs:label@de-CH\", # Swiss\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_empty_list_is_set_and_a_reset_removes_it() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::none());
+    open(&core, &f.project, false);
+    let key = options::PROJECT_LANGUAGES.key();
+    let set = |value| {
+        core.set_setting(Layer::Project, key, value)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let state = core.settings_state();
+        option(&state, key).clone()
+    };
+    let list = |list: &[&str]| {
+        SettingValueDto::List(list.iter().map(|entry| (*entry).to_owned()).collect())
+    };
+    // An empty entry is none.
+    assert_eq!(set(Some(list(&["de", " "]))).value, Some(list(&["de"])));
+    let empty = set(Some(list(&[])));
+    assert_eq!(empty.value, Some(list(&[])));
+    assert_eq!(empty.origin, SettingLayer::Project);
+    assert_eq!(set(None).origin, SettingLayer::Default);
+}
+
+/// The places and message ids of what does not fit.
+fn faults(key: &str, value: SettingValueDto) -> Vec<(Option<u32>, String)> {
+    api::check_setting(key, value)
+        .into_iter()
+        .map(|fault| (fault.index, fault.message.id.to_string()))
+        .collect()
+}
+
+#[test]
+fn each_entry_that_does_not_fit_is_named_by_its_place() {
+    let list = |list: &[&str]| {
+        SettingValueDto::List(list.iter().map(|entry| (*entry).to_owned()).collect())
+    };
+    let at = |found: &[(u32, &str)]| -> Vec<(Option<u32>, String)> {
+        found
+            .iter()
+            .map(|(at, id)| (Some(*at), (*id).to_owned()))
+            .collect()
+    };
+    let languages = options::PROJECT_LANGUAGES.key();
+    assert_eq!(faults(languages, list(&["de", "zh-Hant"])), []);
+    // Counted as given, also behind an empty entry.
+    assert_eq!(
+        faults(languages, list(&["de_DE", "", "en", "𝔘"])),
+        at(&[(0, "setting-no-language"), (3, "setting-no-language")])
+    );
+    let property = |iri: &str| NameSourceDto::Property {
+        iri: iri.to_owned(),
+        lang: NameLangDto::Untagged,
+    };
+    let tag = |tag: &str| NameSourceDto::Label(NameLangDto::Tag(tag.to_owned()));
+    let names = options::RENDERING_NAMES.key();
+    assert_eq!(
+        faults(
+            names,
+            SettingValueDto::Names(vec![
+                property(" "),
+                property("label"),
+                property("http://e/p"),
+                property("http://e/p@en"),
+                tag(""),
+                tag("d"),
+                tag(" de "),
+            ])
+        ),
+        at(&[
+            (0, "setting-property-missing"),
+            (1, "setting-no-property"),
+            (4, "setting-language-missing"),
+            (5, "setting-no-language"),
+        ])
+    );
+    let unread = NameSourceDto::Unread("nothing".to_owned());
+    assert_eq!(
+        faults(
+            names,
+            SettingValueDto::Names(vec![NameSourceDto::Fragment, unread])
+        ),
+        at(&[(1, "setting-no-name-source")])
+    );
+    // A value of another kind does not fit as a whole.
+    let whole = vec![(None, "error-setting-value".to_owned())];
+    assert_eq!(faults(languages, SettingValueDto::Bool(true)), whole);
+    assert_eq!(faults(languages, SettingValueDto::Names(Vec::new())), whole);
+}
+
+#[test]
+fn a_table_with_a_name_twice_or_without_one_is_refused() {
+    let table = |entries: &[(&str, &str)]| {
+        let own = |text: &&str| (*text).to_owned();
+        SettingValueDto::Map(entries.iter().map(|(a, b)| (own(a), own(b))).collect())
+    };
+    let key = options::NEW_ENTITIES_NAMESPACES.key();
+    let bad = table(&[
+        ("a.ttl", "x:"),
+        (" a.ttl ", "y:"),
+        ("", "z:"),
+        ("b.ttl", " "),
+    ]);
+    let expected = [
+        (1, "setting-entry-twice"),
+        (2, "setting-entry-nameless"),
+        (3, "setting-entry-empty"),
+    ];
+    assert_eq!(
+        faults(key, bad.clone()),
+        expected.map(|(at, id)| (Some(at), id.to_owned()))
+    );
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::none());
+    open(&core, &f.project, false);
+    let refused = core.set_setting(Layer::Project, key, Some(bad));
+    assert_eq!(
+        refused.map_err(|e| e.message().id.to_string()).err(),
+        Some("setting-entry-twice".to_owned())
+    );
+    assert!(!project_settings(&f.project).exists());
+}
+
+#[test]
+fn a_language_that_is_none_is_a_problem_and_does_not_count() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::none());
+    write(
+        &project_settings(&f.project),
+        "[project]\nlanguages = [\"de_DE\", \"fr\"]\n",
+    );
+    open(&core, &f.project, false);
+    let state = core.settings_state();
+    let problems = &option(&state, options::PROJECT_LANGUAGES.key()).problems;
+    assert_eq!(problems.len(), 1);
+    assert_eq!(problems[0].index, Some(0));
+    assert_eq!(problems[0].message.id, "setting-no-language");
+    let languages = api::view::Languages::new(
+        Some(core.settings().get(&options::PROJECT_LANGUAGES)),
+        &["en-US".to_owned()],
+    );
+    assert_eq!(languages.content(), ["fr"]);
 }
 
 fn change(layer: SettingLayer, key: &str, value: Option<SettingValueDto>) -> SettingChangeDto {

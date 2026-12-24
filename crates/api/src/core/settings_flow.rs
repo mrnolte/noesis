@@ -183,6 +183,18 @@ impl Core {
         }
     }
 
+    /// `changes` of `layer` with the entries of `rendering.names` that the file has already as it spells them.
+    fn as_spelled(&self, layer: Layer, changes: &mut [Checked]) {
+        let names = options::RENDERING_NAMES.key();
+        for (_, value) in changes.iter_mut().filter(|(key, _)| *key == names) {
+            if let Some(Value::List(new)) = value
+                && let Some(Value::List(old)) = self.settings().value_at(names, layer)
+            {
+                crate::view::keep_spelling(&old, new);
+            }
+        }
+    }
+
     /// Sets the option `key` on `layer` to `value`, or removes it there for `None`, so that the layer before decides
     /// again. A project layer changes as one undoable step; the user layer is written directly, as it belongs to no
     /// project. The change takes effect at once ([`Event::SettingsChanged`]).
@@ -192,13 +204,14 @@ impl Core {
         key: &str,
         value: Option<SettingValueDto>,
     ) -> Result<AppliedDto, ApiError> {
-        let change = checked(layer, key, value)?;
+        let mut change = [checked(layer, key, value)?];
+        self.as_spelled(layer, &mut change);
         if layer == Layer::User {
-            self.inner.user_settings.change_values(&[change])?;
+            self.inner.user_settings.change_values(&change)?;
             Ok(AppliedDto::none(self.inner.snapshots.latest().revision()))
         } else {
             let state = self.project()?;
-            self.change_project_file(&state, layer, &[change])
+            self.change_project_file(&state, layer, &change)
         }
     }
 
@@ -220,11 +233,13 @@ impl Core {
             })
             .collect::<Result<Vec<(Layer, Checked)>, ApiError>>()?;
         let of = |wanted: Layer| -> Vec<Checked> {
-            changes
+            let mut own: Vec<Checked> = changes
                 .iter()
                 .filter(|(layer, _)| *layer == wanted)
                 .map(|(_, change)| change.clone())
-                .collect()
+                .collect();
+            self.as_spelled(wanted, &mut own);
+            own
         };
         let state = if changes.iter().any(|(layer, _)| *layer != Layer::User) {
             let state = self.project()?;
