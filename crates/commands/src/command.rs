@@ -83,6 +83,15 @@ pub enum Command {
         /// The target document.
         to: DocId,
     },
+    /// Copies components into another document, where they get ids of their own. An anonymous individual is one only
+    /// within its document: what is copied is about another one there, under a label the target has not, and what one
+    /// command copies about the same one is about the same one there.
+    CopyComponents {
+        /// The components, copied in this order.
+        ids: Vec<AxiomId>,
+        /// The target document.
+        to: DocId,
+    },
     /// Input in the source view: changes the source text of `doc`. The edits refer to the text as it is
     /// when the command applies, are sorted and do not overlap.
     ///
@@ -132,7 +141,8 @@ impl Command {
             | Command::SetPrefix { doc, .. }
             | Command::RemovePrefix { doc, .. }
             | Command::ApplyTextEdits { doc, .. }
-            | Command::MoveInText { doc, .. } => vec![*doc],
+            | Command::MoveInText { doc, .. }
+            | Command::CopyComponents { to: doc, .. } => vec![*doc],
             Command::RestoreComponent { id, .. }
             | Command::RemoveComponent { id }
             | Command::ReplaceComponent { id, .. }

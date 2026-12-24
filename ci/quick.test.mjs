@@ -23,7 +23,7 @@ test("a_changed_crate_tests_itself_and_its_dependants_after_lints", () => {
   assert.deepEqual(steps(["crates/syntax/src/turtle.rs", "crates/model/src/store.rs"]), [
     "fmt",
     "lint",
-    "nextest rdeps(model) | rdeps(syntax)",
+    "nextest rdeps(model) | rdeps(syntax) | binary(architecture)",
     "machete",
   ]);
 });
@@ -32,7 +32,7 @@ test("a_grammar_is_a_package_of_its_own", () => {
   assert.deepEqual(steps(["grammars/turtle/src/parser.c"]), [
     "fmt",
     "lint",
-    "nextest rdeps(tree-sitter-turtle)",
+    "nextest rdeps(tree-sitter-turtle) | binary(architecture)",
     "machete",
   ]);
 });
@@ -40,7 +40,7 @@ test("a_grammar_is_a_package_of_its_own", () => {
 test("the_workspace_the_lock_file_and_the_corpus_need_every_test_and_the_license_check_where_it_reads", () => {
   assert.deepEqual(steps(["Cargo.lock"]), ["fmt", "lint", "nextest all", "machete", "deny"]);
   assert.deepEqual(steps(["corpus/small/pizza.ttl"]), ["fmt", "lint", "nextest all", "machete"]);
-  assert.deepEqual(steps(["crates/model/Cargo.toml"]), ["fmt", "lint", "nextest rdeps(model)", "machete", "deny"]);
+  assert.deepEqual(steps(["crates/model/Cargo.toml"]), ["fmt", "lint", "nextest rdeps(model) | binary(architecture)", "machete", "deny"]);
 });
 
 test("the_ui_runs_its_checks_and_is_built_first_when_rust_needs_it", () => {
@@ -49,7 +49,7 @@ test("the_ui_runs_its_checks_and_is_built_first_when_rust_needs_it", () => {
     "fmt",
     "ui-build",
     "lint",
-    "nextest rdeps(app)",
+    "nextest rdeps(app) | binary(architecture)",
     "machete",
     "ui",
     "ci-test",
@@ -58,7 +58,7 @@ test("the_ui_runs_its_checks_and_is_built_first_when_rust_needs_it", () => {
     "fmt",
     "ui-build",
     "lint",
-    "nextest rdeps(model)",
+    "nextest rdeps(model) | binary(architecture)",
     "machete",
   ]);
 });
@@ -98,12 +98,12 @@ test("files_outside_packages_run_the_tests_that_read_them", () => {
     "fmt",
     "ui-build",
     "lint",
-    "nextest rdeps(app)",
+    "nextest rdeps(app) | binary(architecture)",
     "machete",
     "ui",
     "ci-test",
   ]);
-  assert.deepEqual(steps(["NOTICE"]), ["fmt", "lint", "nextest rdeps(api)", "machete"]);
+  assert.deepEqual(steps(["NOTICE"]), ["fmt", "lint", "nextest rdeps(api) | binary(architecture)", "machete"]);
 });
 
 test("tool_settings_need_every_test", () => {
@@ -135,7 +135,7 @@ test("without_a_branch_point_every_step_runs", () => {
 test("paths_from_git_stay_as_they_are", () => {
   const out = "crates/model/src/ä.rs\0crates/model/src/\u{10000}.rs\0";
   assert.deepEqual(nulPaths(out), ["crates/model/src/ä.rs", "crates/model/src/\u{10000}.rs"]);
-  assert.deepEqual(steps(nulPaths(out)), ["fmt", "lint", "nextest rdeps(model)", "machete"]);
+  assert.deepEqual(steps(nulPaths(out)), ["fmt", "lint", "nextest rdeps(model) | binary(architecture)", "machete"]);
 });
 
 test("changes_to_checkout_and_timeout_settings_run_the_script_tests", () => {

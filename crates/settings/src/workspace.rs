@@ -46,14 +46,14 @@ pub fn read_workspace(path: &Utf8Path) -> Result<Option<String>, SettingsError> 
     }
 }
 
-/// Puts a UI state that does not read aside as `<file>.bak`, in place of an older one.
+/// Puts a state file that does not read aside as `<file>.bak`, in place of an older one.
 pub fn set_aside(path: &Utf8Path) -> Result<Utf8PathBuf, SettingsError> {
     let backup = Utf8PathBuf::from(format!("{path}.bak"));
     fs::rename(path, &backup).map_err(|source| SettingsError::Io {
         path: path.to_owned(),
         source,
     })?;
-    tracing::warn!(%backup, "the window layout did not read and was set aside");
+    tracing::warn!(%backup, "a state file did not read and was set aside");
     Ok(backup)
 }
 

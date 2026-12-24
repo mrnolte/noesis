@@ -211,6 +211,46 @@ fn merge_prefixes() {
     assert_eq!(document.prefixes().get("both"), Some(mine.as_str()));
 }
 
+/// A prefix of the file that no one could enter does not stop the rest of the merge: it is left out and counts as a
+/// conflict.
+#[test]
+fn a_prefix_the_format_does_not_allow_does_not_stop_the_merge() {
+    let text = |prefixes: &str, body: &str| {
+        format!(
+            "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" \
+             xmlns:owl=\"http://www.w3.org/2002/07/owl#\"{prefixes}>\n  \
+             <owl:Ontology rdf:about=\"{EX}o\"/>\n{body}</rdf:RDF>\n"
+        )
+    };
+    let old = format!("{EX}old#");
+    let class = format!("  <owl:Class rdf:about=\"{EX}C\"/>\n");
+    let mut writer = Writer::new();
+    let doc = read_document(
+        &mut writer,
+        Format::RdfXml,
+        &text(&format!(" xmlns:was=\"{old}\""), ""),
+    );
+    apply(
+        &mut writer,
+        vec![Command::AddComponent {
+            doc,
+            component: declare_class("X"),
+        }],
+    );
+    let theirs = text_file(
+        syntax::SyntaxLanguage::RdfXml,
+        &text(" xmlns:was=\"rel#\" xmlns:new=\"onto#\"", &class),
+    );
+    let merged = merge(&mut writer, doc, theirs);
+    assert_eq!(merged.conflicts, 2);
+    assert!(has(&writer, doc, &declare_class("C")), "the file's class");
+    assert!(has(&writer, doc, &declare_class("X")), "mine");
+    let document = version(&writer, doc);
+    assert_eq!(document.prefixes().get("was"), Some(old.as_str()));
+    assert_eq!(document.prefixes().get("new"), None);
+    assert_model_follows_text(&writer, doc);
+}
+
 #[test]
 fn merge_external_rebases_file_and_stays_dirty() {
     let (mut writer, a, _, _) = writer();

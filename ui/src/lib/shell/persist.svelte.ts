@@ -395,13 +395,17 @@ export class Persister {
  *  documents are known. */
 export function keptState(ws: Workspace, layout: ToolLayout): SavedState {
   let kept: WindowPart | null = null;
+  // Whether what is kept for the project that opens was read, also if there is nothing.
+  let ahead = false;
   return {
     before: async (opening) => {
+      if (opening !== null) ahead = false;
       const read = await commands.workspaceState(opening);
       // The state the app holds is the one it writes, so it wins over the one read before the project opened. If it
       // holds none, it writes none, and what shows already stays.
-      if (opening === null && kept !== null && (read === null || JSON.stringify(read) === JSON.stringify(kept))) return;
+      if (opening === null && ahead && (read === null || JSON.stringify(read) === JSON.stringify(kept))) return;
       kept = read;
+      ahead = opening !== null;
       // Without a kept layout, as in a new window.
       if (kept) restoreLook(ws, layout, kept);
       else ws.trees = {};
@@ -410,6 +414,7 @@ export function keptState(ws: Workspace, layout: ToolLayout): SavedState {
     after: async () => {
       const part = kept;
       kept = null;
+      ahead = false;
       const restored = part ? await restoreTabs(ws, part) : false;
       // The editor windows of last time open where they were.
       void commands.restoreWindows().catch(() => {});

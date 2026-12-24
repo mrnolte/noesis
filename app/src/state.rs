@@ -1,15 +1,17 @@
 //! What the app keeps between starts in its data folder: the recent projects, the folder chosen last, the projects
 //! open at exit, and from earlier versions the current ontology per project folder, which the UI state of the project
-//! takes over once. JSON files; a missing or broken file is an empty one. What the user chooses (theme, answers kept
-//! with „Don't Ask Again“) are settings, not state; earlier versions kept them here, and [`move_preferences`] takes
-//! them over once.
+//! takes over once. JSON files; a missing file is an empty one, a broken one too, and is set aside before a new one is
+//! written. What the user chooses (theme, answers kept with „Don't Ask Again“) are settings, not state; earlier versions
+//! kept them here, and [`move_preferences`] takes them over once.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use api::workspace::{SettingsError, read_workspace, set_aside, write_workspace};
 use api::{CurrentOntology, ExternalDrop, Theme};
 use camino::{Utf8Path, Utf8PathBuf};
 use serde::{Deserialize, Serialize};
@@ -128,11 +130,11 @@ pub fn move_preferences(kept: &UserState, settings: &api::UserSettings) {
 }
 
 /// The user-wide state: the recent projects, the folder chosen last in the open dialog, the projects open at exit. A JSON
-/// file in the app's data folder; a missing or broken file is an empty one. The lock keeps two windows of this
-/// process from writing at once; nothing that may wait for a drive (comparing and looking up the projects) runs under
-/// it.
+/// file in the app's data folder; a missing file is an empty one, a broken one is set aside. The lock keeps two windows
+/// of this process from writing at once; nothing that may wait for a drive (comparing and looking up the projects) runs
+/// under it.
 pub struct UserState {
-    file: Option<PathBuf>,
+    file: Option<Utf8PathBuf>,
     lock: Mutex<()>,
     /// The app ends: the projects to open at the next start are decided. Held while they are written.
     ended: Mutex<bool>,
@@ -168,11 +170,42 @@ struct Found {
     missing: bool,
 }
 
+/// How often a file that cannot be read is tried again, and after how long: a virus scanner or a backup holds it only
+/// for a moment.
+const READ_AGAIN: (u32, Duration) = (3, Duration::from_millis(20));
+
+/// Why the user-wide state did not read.
+enum Unread {
+    /// The file holds no state.
+    Broken,
+    /// It could not be read: nothing says what it holds.
+    Failed(SettingsError),
+}
+
+/// The state in `file`; an empty one if there is no file.
+fn load(file: &Utf8Path) -> Result<UserFile, Unread> {
+    let (mut again, pause) = READ_AGAIN;
+    loop {
+        match read_workspace(file) {
+            Ok(None) => return Ok(UserFile::default()),
+            Ok(Some(text)) => return serde_json::from_str(&text).map_err(|_| Unread::Broken),
+            Err(SettingsError::Io { source, .. }) if source.kind() == ErrorKind::InvalidData => {
+                return Err(Unread::Broken);
+            }
+            Err(err) if again == 0 => return Err(Unread::Failed(err)),
+            Err(_) => {
+                again -= 1;
+                std::thread::sleep(pause);
+            }
+        }
+    }
+}
+
 impl UserState {
     /// The store in `folder`; `None` keeps nothing (no data folder).
     pub fn new(folder: Option<PathBuf>) -> UserState {
         UserState {
-            file: folder.map(|f| f.join(USER_FILE)),
+            file: folder.and_then(|f| Utf8PathBuf::from_path_buf(f.join(USER_FILE)).ok()),
             lock: Mutex::new(()),
             ended: Mutex::new(false),
             looked: Mutex::new(Looked::default()),
@@ -184,30 +217,34 @@ impl UserState {
         }
     }
 
+    /// What the file holds; nothing if it does not read.
     fn read(&self) -> UserFile {
         self.file
             .as_ref()
-            .and_then(|file| fs::read_to_string(file).ok())
-            .and_then(|text| serde_json::from_str(&text).ok())
+            .and_then(|file| load(file).ok())
             .unwrap_or_default()
     }
 
+    /// Writes the file changed by `change`; not over one that cannot be read now or be set aside, as what it holds
+    /// would be lost.
     fn change(&self, change: impl FnOnce(&mut UserFile)) {
         let Some(file) = &self.file else {
             return;
         };
         let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut state = self.read();
-        change(&mut state);
-        let written = file
-            .parent()
-            .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| {
-                let text = serde_json::to_string_pretty(&state).map_err(std::io::Error::other)?;
-                fs::write(file, text)
-            });
+        let written = match load(file) {
+            Ok(state) => Ok(state),
+            Err(Unread::Broken) => set_aside(file).map(|_| UserFile::default()),
+            Err(Unread::Failed(err)) => Err(err),
+        }
+        .map_err(|err| err.to_string())
+        .and_then(|mut state| {
+            change(&mut state);
+            let text = serde_json::to_string_pretty(&state).map_err(|err| err.to_string())?;
+            write_workspace(file, &text).map_err(|err| err.to_string())
+        });
         if let Err(err) = written {
-            tracing::warn!(%err, file = %file.display(), "cannot keep the recent projects");
+            tracing::warn!(%err, %file, "cannot keep the recent projects");
         }
     }
 
@@ -705,7 +742,7 @@ mod tests {
     }
 
     #[test]
-    fn recent_broken_file_is_empty() {
+    fn recent_broken_file_is_set_aside() {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let state = dir.path().join("state");
         fs::create_dir_all(&state).unwrap_or_else(|e| panic!("{e}"));
@@ -713,11 +750,50 @@ mod tests {
         let recent = recent_in(&dir);
         assert!(recent.list().is_empty());
         recent.add(Utf8Path::new("/a"), true, 1);
-        assert_eq!(paths(&recent), ["/a"], "a broken file is overwritten");
+        assert_eq!(paths(&recent), ["/a"], "the state starts anew");
+        let aside = fs::read_to_string(state.join(format!("{USER_FILE}.bak")));
+        assert_eq!(aside.unwrap_or_default(), "{ not json");
         assert!(
             UserState::new(None).list().is_empty(),
             "no data folder keeps nothing"
         );
+    }
+
+    /// A file that cannot be read for a moment says nothing about what it holds: it is not written over.
+    #[test]
+    fn an_unreadable_user_file_is_not_written_over() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let recent = recent_in(&dir);
+        recent.add(Utf8Path::new("/a"), true, 1);
+        recent.add(Utf8Path::new("/b"), true, 2);
+        let file = dir.path().join("state").join(USER_FILE);
+        // Another program lets it be written, but not read.
+        #[cfg(windows)]
+        let held = {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_SHARE_WRITE: u32 = 2;
+            fs::OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_WRITE)
+                .open(&file)
+                .unwrap_or_else(|e| panic!("{e}"))
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o200))
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        recent.set_last_folder(Utf8Path::new("/c"));
+        #[cfg(windows)]
+        drop(held);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            // The file as it is by now: one written anew has permissions of its own.
+            let _ = fs::set_permissions(&file, fs::Permissions::from_mode(0o600));
+        }
+        assert_eq!(paths(&recent), ["/b", "/a"]);
     }
 
     #[test]

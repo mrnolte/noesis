@@ -12,6 +12,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
+use model::prefixes::{name_fits, namespace_fits};
 use model::wellformed::Malformed;
 use model::{
     AxiomId, Comp, Component, DocDiff, DocId, Document, EntityKind, FileState, Iri, OntologyId,
@@ -88,7 +89,8 @@ impl External {
     }
 
     /// The commands that bring the changes of the file into `mine`, and the number of conflicts, where `mine`
-    /// changed or removed what the file changed or removed in another way and is kept.
+    /// changed or removed what the file changed or removed in another way, or cannot take a prefix of the file, and is
+    /// kept.
     pub(crate) fn commands(&self, mine: &Document) -> (Vec<Command>, usize) {
         let doc = self.doc;
         let store = mine.store();
@@ -161,7 +163,12 @@ impl External {
                 if old == new || now == new {
                     continue;
                 }
-                if now != old {
+                // Changed in `mine` too, or to what no command may set (a relative namespace, say): kept.
+                let fits = new.is_none_or(|namespace| {
+                    name_fits(mine.format(), name, namespace)
+                        && namespace_fits(mine.format(), name, namespace)
+                });
+                if now != old || !fits {
                     conflicts += 1;
                     continue;
                 }

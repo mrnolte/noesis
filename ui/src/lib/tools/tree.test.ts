@@ -125,6 +125,64 @@ describe("tool window tree", () => {
     expect(await expandWork(4 * 127)).toBeLessThan(6 * few);
   });
 
+  it("keeping_and_restoring_open_rows_grows_linearly_with_them", async () => {
+    /** The ids read to keep the open rows of a binary tree of `n` nodes, and to open them again in a new one whose
+     *  rows show after each answer. */
+    async function work(n: number): Promise<{ kept: number; restored: number }> {
+      const kids: Record<string, string[]> = { top: ["b1"] };
+      for (let i = 1; i <= n; i++) kids[`b${i}`] = [`b${2 * i}`, `b${2 * i + 1}`];
+      const src = source(kids);
+      const { id, children } = src;
+      let count = 0;
+      src.id = (node) => {
+        count++;
+        return id(node);
+      };
+      const tree = new TreeModel(src);
+      await tree.load();
+      await tree.expandAll("top");
+      count = 0;
+      const snapshot = tree.snapshot();
+      const kept = count;
+      src.children = async (node, offset, limit) => {
+        void tree.rows;
+        return children(node, offset, limit);
+      };
+      const rebuilt = new TreeModel(src);
+      src.children = async (node, offset, limit) => {
+        void rebuilt.rows;
+        return children(node, offset, limit);
+      };
+      await rebuilt.load();
+      count = 0;
+      await rebuilt.restore(snapshot.open, null, [], snapshot.places);
+      expect(rebuilt.rows.map((r) => r.key)).toEqual(tree.rows.map((r) => r.key));
+      expect(rebuilt.rows.filter((r) => r.open)).toHaveLength(n + 1);
+      return { kept, restored: count };
+    }
+    const few = await work(127);
+    const many = await work(4 * 127);
+    expect(many.kept).toBeLessThan(6 * few.kept);
+    expect(many.restored).toBeLessThan(6 * few.restored);
+  });
+
+  it("keeping_open_rows_of_one_long_level_reads_it_once", async () => {
+    const top = Array.from({ length: PAGE }, (_, i) => `t${i}`);
+    const src = source({ [TOP]: top, ...Object.fromEntries(top.map((id) => [id, [`below ${id}`]])) });
+    const tree = new TreeModel(src);
+    await tree.load();
+    for (const row of [...tree.rows]) await tree.expand(row);
+    const { id } = src;
+    let count = 0;
+    src.id = (node) => {
+      count++;
+      return id(node);
+    };
+    const kept = tree.snapshot();
+    expect(kept.places?.t150).toBe(150);
+    expect(count).toBeLessThanOrEqual(2 * PAGE);
+  });
+
   it("a_filter_match_does_not_expand", async () => {
     const src = source();
     const tree = new TreeModel(src);

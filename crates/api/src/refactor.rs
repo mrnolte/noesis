@@ -1067,7 +1067,7 @@ fn descendants(snapshot: &Snapshot, kind: EntityKind, iri: &str) -> BTreeSet<Str
     seen
 }
 
-/// The transaction that puts `moves` below `to` (`None`: the top level), replacing the axiom to their old parent
+/// The transaction that puts `moves` below `to` (`None`: the top level), replacing every axiom to their old parent
 /// unless `copy`.
 pub(crate) fn plan_reparent(
     snapshot: &Snapshot,
@@ -1088,6 +1088,7 @@ pub(crate) fn plan_reparent(
     // A selection can hold an entity at several of its places: what one of them adds to a document is there for the
     // next. Axioms with other annotations are others.
     let mut added: BTreeSet<(DocId, Comp)> = BTreeSet::new();
+    let mut replacing: Vec<(AxiomId, Comp)> = Vec::new();
     let mut seen = BTreeSet::new();
     for m in moves {
         if !seen.insert((EntityKind::from(m.kind), &m.child, &m.from)) {
@@ -1152,61 +1153,88 @@ pub(crate) fn plan_reparent(
                 )));
             }
         }
-        // Already below `to`: nothing to add, only the old axioms go.
+        // Whether it is below `to` already.
         let present = new.as_ref().is_some_and(|component| {
             snapshot
                 .documents()
                 .any(|d| d.store().logically_equal(component).next().is_some())
         });
-        let mut old = old.into_iter();
-        match (new, present) {
-            (Some(component), false) => match old.next() {
-                Some(first) => {
-                    let mut comp = snapshot
-                        .component(first)
-                        .cloned()
-                        .ok_or_else(|| ApiError::Invalid("An axiom is gone".to_owned()))?;
-                    comp.component = component;
-                    commands.push(if added.insert((first.doc, comp.clone())) {
-                        Command::ReplaceComponent {
-                            id: first,
-                            component: comp.into(),
-                        }
-                    } else {
-                        Command::RemoveComponent { id: first }
-                    });
-                }
-                None => {
-                    let Some(target) = current else {
-                        return Err(ApiError::Invalid(
-                            "No current ontology; choose one in the status bar".to_owned(),
-                        ));
-                    };
-                    target.check_editable().map_err(|_| {
-                        ApiError::Invalid(format!(
-                            "The current ontology {} is read-only",
-                            document_name(target)
-                        ))
-                    })?;
-                    let comp = ann::annotated(component, model::Annotations::new());
-                    if added.insert((target.id(), comp.clone())) {
-                        commands.push(Command::AddComponent {
-                            doc: target.id(),
-                            component: comp.into(),
-                        });
-                    }
-                }
-            },
-            (Some(_), true) if copy => {
+        let Some(component) = new else {
+            commands.extend(old.into_iter().map(|id| Command::RemoveComponent { id }));
+            continue;
+        };
+        for &id in &old {
+            let mut comp = snapshot
+                .component(id)
+                .cloned()
+                .ok_or_else(|| ApiError::Invalid("An axiom is gone".to_owned()))?;
+            comp.component = component.clone();
+            replacing.push((id, comp));
+        }
+        if !old.is_empty() {
+            continue;
+        }
+        if present {
+            if copy {
                 return Err(ApiError::Invalid(format!(
                     "{} is below {} already",
                     short(&m.child),
                     to.map(short).unwrap_or_default()
                 )));
             }
-            _ => {}
+            continue;
         }
-        commands.extend(old.map(|id| Command::RemoveComponent { id }));
+        let Some(target) = current else {
+            return Err(ApiError::Invalid(
+                "No current ontology; choose one in the status bar".to_owned(),
+            ));
+        };
+        target.check_editable().map_err(|_| {
+            ApiError::Invalid(format!(
+                "The current ontology {} is read-only",
+                document_name(target)
+            ))
+        })?;
+        let comp = ann::annotated(component, model::Annotations::new());
+        if added.insert((target.id(), comp.clone())) {
+            commands.push(Command::AddComponent {
+                doc: target.id(),
+                component: comp.into(),
+            });
+        }
+    }
+    // Each axiom to an old parent goes below the new one in its own ontology, with what it says. One without
+    // annotations says nothing more where another says the same, and RDF cannot hold both: those come last, and one
+    // there before gives way.
+    replacing.sort_by_key(|(_, comp)| comp.ann.is_empty());
+    let mut plain_gone: BTreeSet<AxiomId> = BTreeSet::new();
+    for (id, comp) in replacing {
+        let store = snapshot.document(id.doc).map(|d| d.store());
+        let there = if comp.ann.is_empty() {
+            store.is_some_and(|s| s.logically_equal(&comp.component).next().is_some())
+                // The one without annotations comes first of those that say the same.
+                || added
+                    .range((id.doc, comp.clone())..)
+                    .next()
+                    .is_some_and(|(doc, new)| *doc == id.doc && new.component == comp.component)
+        } else {
+            store.is_some_and(|s| s.find(&comp).is_some())
+        };
+        if there || !added.insert((id.doc, comp.clone())) {
+            commands.push(Command::RemoveComponent { id });
+            continue;
+        }
+        let plain = ann::annotated(comp.component.clone(), model::Annotations::new());
+        if let Some(key) = store.and_then(|s| s.find(&plain)) {
+            let plain = AxiomId { doc: id.doc, key };
+            if plain_gone.insert(plain) {
+                commands.push(Command::RemoveComponent { id: plain });
+            }
+        }
+        commands.push(Command::ReplaceComponent {
+            id,
+            component: comp.into(),
+        });
     }
     if commands.is_empty() {
         return Err(ApiError::Invalid("Nothing changes".to_owned()));

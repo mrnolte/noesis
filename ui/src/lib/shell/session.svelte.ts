@@ -22,7 +22,7 @@ import type { ClosedTab, Selection, Tab, ViewHandle, Workspace } from "./workspa
 import type { InputQueue } from "../source/input";
 
 /** What the session needs of a source editor's input: a queue, or what is held while the editor is built anew. */
-export type SourceInput = Pick<InputQueue, "doc" | "settle" | "end" | "holdsUntaken" | "hasPending" | "inputMark" | "drained">;
+export type SourceInput = Pick<InputQueue, "doc" | "base" | "settle" | "end" | "holdsUntaken" | "hasPending" | "inputMark" | "drained">;
 
 export class ProjectSession {
   /** Whether the window still shows this session; an ended one takes no part any more. */

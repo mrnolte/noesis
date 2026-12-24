@@ -240,6 +240,8 @@ pub(crate) struct FileStep {
     pub(crate) changes: Vec<Change>,
     /// The folders it made above its paths, outermost first: they go again with what they were made for.
     pub(crate) folders: Vec<Utf8PathBuf>,
+    /// The files it took when it last ran, also those in folders: putting back what it took brings them again.
+    pub(crate) taken: Vec<Utf8PathBuf>,
 }
 
 fn io_error(path: &Utf8Path) -> impl FnOnce(io::Error) -> ApiError + '_ {
@@ -578,6 +580,7 @@ impl FileStep {
         }
         self.folders
             .extend(made.into_iter().flat_map(|put| put.parents));
+        self.taken.clone_from(&taken);
         Ok(Applied {
             paths: self.changes.iter().map(|c| c.path.clone()).collect(),
             taken,
@@ -768,8 +771,30 @@ fn take(
     Ok((now, false))
 }
 
+/// Whether an ontology of the place `path` is still open although its file is gone: with unsaved changes, or shown by a
+/// tab. What comes to that place would be read in its stead, and what it holds is nowhere else.
+pub(crate) fn still_open(snapshot: &Snapshot, tabs: &BTreeSet<DocId>, path: &Utf8Path) -> bool {
+    if fs::symlink_metadata(path).is_ok() {
+        return false;
+    }
+    let place = crate::paths::location_key(path);
+    snapshot
+        .documents()
+        .filter(|doc| doc.edited() || tabs.contains(&doc.id()))
+        .any(|doc| crate::paths::location_key(doc.path()) == place)
+}
+
+/// Why nothing can be put at the place of an ontology that is [`still_open`], and what to do `first`.
+pub(crate) fn still_open_message(name: &str, first: &str) -> String {
+    format!("{name} is still open although its file is gone; {first} first")
+}
+
 /// The path of `request` and what blocks it.
-fn target(state: &ProjectState, request: &NewFileDto) -> (Option<Utf8PathBuf>, String, Vec<Check>) {
+fn target(
+    state: &ProjectState,
+    snapshot: &Snapshot,
+    request: &NewFileDto,
+) -> (Option<Utf8PathBuf>, String, Vec<Check>) {
     let mut checks = Vec::new();
     let name = request.name.trim();
     let mut file = name.to_owned();
@@ -809,6 +834,11 @@ fn target(state: &ProjectState, request: &NewFileDto) -> (Option<Utf8PathBuf>, S
         checks.push(Check::blocker(
             CheckCode::Exists,
             format!("{rel} exists already"),
+        ));
+    } else if still_open(snapshot, &state.session.lock_tabs(), &path) {
+        checks.push(Check::blocker(
+            CheckCode::Exists,
+            still_open_message(&rel, "save it or close its tab"),
         ));
     }
     (Some(path), rel, checks)
@@ -852,7 +882,7 @@ struct NewFile {
 }
 
 fn new_file(state: &ProjectState, snapshot: &Snapshot, request: &NewFileDto) -> NewFile {
-    let (path, rel, mut checks) = target(state, request);
+    let (path, rel, mut checks) = target(state, snapshot, request);
     let suggested =
         (request.kind == NewFileKind::Ontology).then(|| suggested_iri(snapshot, &request.name));
     let written = request.ontology_iri.as_deref().map(str::trim);
@@ -986,6 +1016,7 @@ pub(crate) fn plan_new_file(
                 exact: false,
             }],
             folders: Vec::new(),
+            taken: Vec::new(),
         },
         preview.path,
     ))
@@ -1265,6 +1296,16 @@ pub(crate) fn preview_delete_files(
                     notes.push(format!("{name}: {note}"));
                 }
             }
+            let tabs = state.session.lock_tabs();
+            for info in &state.documents {
+                if let Ok(name) = info.path.strip_prefix(path)
+                    && still_open(snapshot, &tabs, &info.path)
+                {
+                    notes.push(format!(
+                        "{name}: Its file is gone already; it stays open, unsaved."
+                    ));
+                }
+            }
         } else {
             notes = notes_of(state, snapshot, path, &gone);
         }
@@ -1351,6 +1392,7 @@ pub(crate) fn plan_delete_files(
         label,
         changes,
         folders: Vec::new(),
+        taken: Vec::new(),
     })
 }
 
@@ -1413,6 +1455,7 @@ mod tests {
                 exact: false,
             }],
             folders: Vec::new(),
+            taken: Vec::new(),
         };
         step.apply(false, None, true)
             .unwrap_or_else(|e| panic!("{e}"));
@@ -1441,6 +1484,7 @@ mod tests {
                 },
             ],
             folders: Vec::new(),
+            taken: Vec::new(),
         };
         assert!(step.apply(false, None, true).is_err());
         assert_eq!(
@@ -1495,6 +1539,7 @@ mod tests {
                 exact: true,
             }],
             folders: Vec::new(),
+            taken: Vec::new(),
         };
         let mut apply = |undo: bool| step.apply(undo, Some(&trash), true);
         for undo in [false, true, false, true, false] {
@@ -1523,6 +1568,7 @@ mod tests {
                 exact: false,
             }],
             folders: Vec::new(),
+            taken: Vec::new(),
         };
         let is_link = || fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink());
         crate::trash::folder_link(real.as_std_path(), link.as_std_path());
@@ -1565,6 +1611,7 @@ mod tests {
                 },
             ],
             folders: Vec::new(),
+            taken: Vec::new(),
         };
         assert!(step.apply(false, None, true).is_err());
         assert_eq!(entries(&root), Vec::<String>::new());

@@ -362,6 +362,8 @@ export class InputQueue {
  *  as drafts. Until then it counts as the tab's input, so that saving and closing see it. */
 export class HeldInput {
   readonly inputMark: object = {};
+  /** It is at no version of the core's text. */
+  readonly base = 0;
 
   constructor(
     /** The ontology document the input is for. */
