@@ -69,19 +69,24 @@ pub(crate) fn at_key(
     })
 }
 
-/// The place `at` without the IRI it names at an axiom.
-fn without_iri(at: &str) -> &str {
-    if at.starts_with("axiom:") && at.ends_with('>') {
-        at.rsplit_once(" <").map_or(at, |(axiom, _)| axiom)
-    } else {
-        at
-    }
+/// The axiom the place `at` names in its file (its hash, and `~n` among equal ones), and the IRI it names at it;
+/// `None` for another place. The path in the key does not count: the entry names its file beside the place.
+fn axiom_of(at: &str) -> Option<(&str, Option<&str>)> {
+    let key = at.strip_prefix("axiom:")?;
+    let (key, iri) = match key.rsplit_once(" <") {
+        Some((key, iri)) if iri.ends_with('>') => (key, Some(iri)),
+        _ => (key, None),
+    };
+    Some((key.rsplit_once('#')?.1, iri))
 }
 
-/// Whether the entry for the place `entry` hides a problem at the place `at`: an entry that names an axiom and no IRI
-/// hides the problems of its rule at every IRI of the axiom.
+/// Whether the entry for the place `entry` hides a problem at the place `at` of the same file: an entry that names
+/// an axiom and no IRI hides the problems of its rule at every IRI of the axiom.
 fn covers(entry: &str, at: &str) -> bool {
-    entry == at || entry == without_iri(at)
+    match (axiom_of(entry), axiom_of(at)) {
+        (Some((entry, iri)), Some((axiom, of))) => entry == axiom && (iri.is_none() || iri == of),
+        _ => entry == at,
+    }
 }
 
 /// The entry that hides `diagnostic` as far as `scope` says.
@@ -146,7 +151,7 @@ pub(crate) fn retain_unsuppressed(
 /// Whether an `axiom:` entry cannot name the axiom of `location`: its component hash differs. Saves the full key
 /// of the other axioms of the rule (go-base: 109 436 of one rule).
 fn cheap_mismatch(snapshot: &Snapshot, location: &Location, at: &str) -> bool {
-    let Some(rest) = without_iri(at).strip_prefix("axiom:") else {
+    let Some((of, _)) = axiom_of(at) else {
         return false;
     };
     let Some(Anchor::Row { axiom, .. }) = &location.anchor else {
@@ -155,8 +160,6 @@ fn cheap_mismatch(snapshot: &Snapshot, location: &Location, at: &str) -> bool {
     let Some(comp) = snapshot.component((*axiom).into()) else {
         return true;
     };
-    let Some(key) = crate::keys::StableKey::parse(rest) else {
-        return true;
-    };
-    model::component_key(&comp.component) != key.hash
+    let hash = of.split_once('~').map_or(of, |(hash, _)| hash);
+    model::component_key(&comp.component) != hash
 }

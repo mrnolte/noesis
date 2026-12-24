@@ -14,7 +14,7 @@ use crate::suppressions::SUPPRESSIONS;
 pub struct FollowedEntries {
     /// `.noesis/settings.toml`: language targets and `[project] exclude`.
     pub settings: Option<Planned>,
-    /// `.noesis/suppressions.toml`: the `file` of each suppression.
+    /// `.noesis/suppressions.toml`: the `file` of each suppression, and the file its `at` names at an axiom.
     pub suppressions: Option<Planned>,
 }
 
@@ -180,6 +180,13 @@ fn suppressions(
             && let Some(to) = moved_to(root, moves, &file)
         {
             set(table, "file", value(to.as_str()));
+            // The place of an axiom names the file too.
+            let from = FileKey::of_entry(root, &file);
+            if let Some(at) = text(table, "at")
+                && let Some(axiom) = at.strip_prefix(&format!("axiom:{from}#"))
+            {
+                set(table, "at", value(format!("axiom:{to}#{axiom}")));
+            }
             moved.push(at);
         }
     }

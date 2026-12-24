@@ -1841,6 +1841,71 @@ fn suppress_here_works_with_hash_in_file_name() {
 }
 
 #[test]
+fn a_suppressed_axiom_stays_suppressed_when_its_file_moves() {
+    use api::SuppressScope;
+    for (from, to) in [
+        ("main.ttl", "sub/renamed.ttl"),
+        ("a#b.ttl", "c#d#e.ttl"),
+        ("a <b#.ttl", "a.ttl"),
+    ] {
+        // Windows allows no `<` in a name.
+        if cfg!(windows) && from.contains('<') {
+            continue;
+        }
+        let f = fixture();
+        let (old, new) = (f.project.join(from), f.project.join(to));
+        fs::create_dir_all(f.project.join("sub")).unwrap_or_else(|e| panic!("{e}"));
+        fs::rename(f.project.join("main.ttl"), &old).unwrap_or_else(|e| panic!("{e}"));
+        let (core, _) = open(&f.project);
+        let shown = |core: &Core| find(core, rules::OWL_UNDECLARED_ENTITY);
+        let undeclared = shown(&core).unwrap_or_else(|| panic!("undeclared"));
+        core.suppress_diagnostic(&undeclared.id, SuppressScope::Here)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(shown(&core).is_none());
+        let before = fs::read_to_string(suppressions_file(&f)).unwrap_or_default();
+        assert!(before.contains(&format!("axiom:{from}#")), "{before}");
+        let reload = |paths: [&Utf8PathBuf; 2]| {
+            core.reload(&paths.map(Clone::clone), &api::ReloadOptions::default())
+                .unwrap_or_else(|e| panic!("{e}"));
+        };
+        fs::rename(&old, &new).unwrap_or_else(|e| panic!("{e}"));
+        reload([&old, &new]);
+        assert!(shown(&core).is_none(), "{from} to {to}: shown again");
+        let after = fs::read_to_string(suppressions_file(&f)).unwrap_or_default();
+        assert_eq!(after, before.replace(from, to));
+        // Taken back, the entry names the old place again, and counts once the file is back there.
+        let token = core.followed().and_then(|followed| followed.token);
+        core.undo_followed(token.unwrap_or_else(|| panic!("a token")))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let undone = fs::read_to_string(suppressions_file(&f)).unwrap_or_default();
+        assert_eq!(undone, before);
+        assert!(shown(&core).is_some());
+        fs::rename(&new, &old).unwrap_or_else(|e| panic!("{e}"));
+        reload([&new, &old]);
+        assert!(shown(&core).is_none());
+    }
+}
+
+#[test]
+fn the_file_of_a_suppressed_axiom_is_the_one_its_entry_names() {
+    use api::SuppressScope;
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let undeclared =
+        find(&core, rules::OWL_UNDECLARED_ENTITY).unwrap_or_else(|| panic!("undeclared"));
+    core.suppress_diagnostic(&undeclared.id, SuppressScope::Here)
+        .unwrap_or_else(|e| panic!("{e}"));
+    drop(core);
+    // An entry whose file was moved while its place still says the old one.
+    let text = fs::read_to_string(suppressions_file(&f)).unwrap_or_default();
+    let stale = text.replace("axiom:main.ttl#", "axiom:old#place.ttl#");
+    assert_ne!(stale, text);
+    fs::write(suppressions_file(&f), stale).unwrap_or_else(|e| panic!("{e}"));
+    let (again, _) = open(&f.project);
+    assert!(find(&again, rules::OWL_UNDECLARED_ENTITY).is_none());
+}
+
+#[test]
 fn unsuppress() {
     use api::SuppressScope;
     let f = fixture();
