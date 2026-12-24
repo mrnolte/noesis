@@ -6,6 +6,7 @@ use toml_edit::{Array, ArrayOfTables, Item, Table, value};
 
 use crate::SettingsError;
 use crate::document::{Planned, SettingsDocument, set};
+use crate::entries::{set_list, set_table};
 use crate::schema::Setting;
 use crate::value::{SettingValue, Value};
 
@@ -60,17 +61,35 @@ fn change(
         return Ok(false);
     };
     let other = doc.remove_other_spellings(&parts, false);
-    match value.and_then(item) {
-        Some(item) => set(doc.table_mut(tables)?, last, item),
-        None => {
-            let removed = doc
-                .existing_table_mut(tables)?
-                .and_then(|table| table.remove(last));
-            if removed.is_none() && !other {
-                return Ok(false);
+    match value {
+        Some(Value::List(list)) => {
+            let table = doc.table_mut(tables)?;
+            if !table.get(last).is_some_and(Item::is_array) {
+                set(table, last, toml_edit::value(Array::new()));
             }
-            doc.prune(tables);
+            if let Some(array) = table.get_mut(last).and_then(Item::as_array_mut) {
+                set_list(array, &list);
+            }
         }
+        Some(Value::Map(map)) if !map.is_empty() => {
+            let table = doc.table_mut(tables)?;
+            if table.get(last).is_some_and(|item| !item.is_table_like()) {
+                table.remove(last);
+            }
+            set_table(doc.table_mut(&parts)?, &map);
+        }
+        value => match value.and_then(item) {
+            Some(item) => set(doc.table_mut(tables)?, last, item),
+            None => {
+                let removed = doc
+                    .existing_table_mut(tables)?
+                    .and_then(|table| table.remove(last));
+                if removed.is_none() && !other {
+                    return Ok(false);
+                }
+                doc.prune(tables);
+            }
+        },
     }
     Ok(true)
 }
@@ -104,21 +123,15 @@ pub fn write_planned(
     }
 }
 
-/// How `value` is written; `None` for a value that is written as no entry (an empty text).
+/// How `value` is written; `None` for a value that is written as no entry: an empty text, and an empty table, as its
+/// entries only add to those of the layers before. A list and the entries of a table change in place instead.
 fn item(written: Value) -> Option<Item> {
     Some(match written {
         Value::Bool(on) => value(on),
         Value::Int(n) => value(n),
         Value::Text(text) if text.trim().is_empty() => return None,
         Value::Text(text) => toml_edit::value(text),
-        Value::List(list) => toml_edit::value(list.iter().map(String::as_str).collect::<Array>()),
-        Value::Map(map) => {
-            let mut table = Table::new();
-            for (key, text) in map {
-                table.insert(&key, toml_edit::value(text));
-            }
-            Item::Table(table)
-        }
+        Value::List(_) | Value::Map(_) => return None,
         Value::Rules(rules) => {
             let mut table = Table::new();
             for (rule, setting) in rules {

@@ -11,6 +11,7 @@ const _: &str = env!("NOESIS_CHECKOUT");
 mod change;
 mod diagnostics;
 mod document;
+mod entries;
 mod key;
 mod language;
 mod layers;

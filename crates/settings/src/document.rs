@@ -50,7 +50,7 @@ pub(crate) struct SettingsDocument {
 /// Starts the comment put before each line of a file read for a change, followed by the number of the line. An entry
 /// removed takes the comments above it along; the numbers missing afterwards say which, and the next one still there
 /// says where they belong.
-const ANCHOR: &str = "#\u{E000}";
+pub(crate) const ANCHOR: &str = "#\u{E000}";
 
 /// `text` (line ends `\n`) with an [`ANCHOR`] before each line that is not empty; `None` if it cannot have them.
 fn anchored(text: &str) -> Option<DocumentMut> {

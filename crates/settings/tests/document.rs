@@ -601,3 +601,187 @@ fn a_comment_above_an_inline_array_of_tables_stays_once() {
         },
     );
 }
+
+/// Plans `list` for the option `setting` of the project.
+fn list_of(
+    setting: &'static settings::Setting<Vec<String>>,
+    list: &'static [&'static str],
+) -> impl Fn(&Utf8Path) -> settings::Planned {
+    move |root| {
+        let list: Vec<String> = list.iter().map(|entry| (*entry).to_owned()).collect();
+        settings::plan(&root.join(PROJECT_SETTINGS), setting, Some(&list)).unwrap()
+    }
+}
+
+#[test]
+fn a_list_changed_keeps_the_layout_and_comments_of_its_entries() {
+    let names = |list| list_of(&options::RENDERING_NAMES, list);
+    // One entry kept as it is spelled, one replaced at its place, one added behind it.
+    assert_changed(
+        PROJECT_SETTINGS,
+        "version = 1\n[rendering]\nnames = [ # in this order\n    # ours\n    'fragment', # short\n    \"iri\" # long\n    # end\n] # done\n",
+        "version = 1\n[rendering]\nnames = [ # in this order\n    # ours\n    'fragment', # short\n    \"rdfs:label\", # long\n    \"prefixed\"\n    # end\n] # done\n",
+        names(&["fragment", "rdfs:label", "prefixed"]),
+    );
+    // An entry that goes leaves its comments, as any entry of a settings file does.
+    assert_changed(
+        PROJECT_SETTINGS,
+        "version = 1\n[rendering]\nnames = [\n    # ours\n    \"fragment\", # short\n    \"iri\", # long\n]\n",
+        "version = 1\n[rendering]\nnames = [\n    # ours\n    # short\n    \"iri\", # long\n]\n",
+        names(&["iri"]),
+    );
+    // On one line it stays on one.
+    assert_changed(
+        PROJECT_SETTINGS,
+        "version = 1\n[rendering]\nnames = [ 'fragment', \"iri\" ] # done\n",
+        "version = 1\n[rendering]\nnames = [ \"prefixed\", 'fragment', \"iri\" ] # done\n",
+        names(&["prefixed", "fragment", "iri"]),
+    );
+    // Something else in place of a list gives way to it.
+    assert_changed(
+        PROJECT_SETTINGS,
+        "version = 1\n[rendering]\nnames = \"iri\" # done\n",
+        "version = 1\n[rendering]\nnames = [\"iri\"] # done\n",
+        names(&["iri"]),
+    );
+}
+
+#[test]
+fn entries_that_change_places_take_their_comments_along() {
+    let names = |list| list_of(&options::RENDERING_NAMES, list);
+    assert_changed(
+        PROJECT_SETTINGS,
+        "version = 1\n[rendering]\nnames = [\n    \"fragment\", # short\n    # the long one\n    \"iri\"\n]\n",
+        "version = 1\n[rendering]\nnames = [\n    # the long one\n    \"iri\",\n    \"fragment\" # short\n]\n",
+        names(&["iri", "fragment"]),
+    );
+    assert_changed(
+        PROJECT_SETTINGS,
+        "version = 1\n[rendering]\nnames = [\"fragment\", \"iri\", 'prefixed']\n",
+        "version = 1\n[rendering]\nnames = ['prefixed', \"fragment\", \"iri\"]\n",
+        names(&["prefixed", "fragment", "iri"]),
+    );
+    // The same entry twice: each keeps its own comment.
+    assert_changed(
+        PROJECT_SETTINGS,
+        "version = 1\n[rendering]\nnames = [\n    \"iri\", # one\n    \"fragment\",\n    \"iri\", # two\n]\n",
+        "version = 1\n[rendering]\nnames = [\n    \"iri\", # one\n    \"iri\", # two\n    \"fragment\",\n]\n",
+        names(&["iri", "iri", "fragment"]),
+    );
+    // Only the first shares its line with the bracket; a comment ends the line all the same.
+    assert_changed(
+        PROJECT_SETTINGS,
+        "version = 1\n[rendering]\nnames = [\"fragment\", \"iri\", # long\n    \"prefixed\"]\n",
+        "version = 1\n[rendering]\nnames = [\"iri\", # long\n    \"fragment\",\n    \"prefixed\"]\n",
+        names(&["iri", "fragment", "prefixed"]),
+    );
+}
+
+#[test]
+fn an_emptied_list_stays_as_an_empty_one() {
+    let none = list_of(&options::PROJECT_EXCLUDE, &[]);
+    assert_changed(
+        PROJECT_SETTINGS,
+        "version = 1\n[project]\nexclude = [\n    \"a.ttl\",\n]\n",
+        "version = 1\n[project]\nexclude = []\n",
+        &none,
+    );
+    assert_changed(
+        PROJECT_SETTINGS,
+        "version = 1\n[project]\nexclude = [\n    # drafts\n    \"a.ttl\", # old\n]\n",
+        "version = 1\n[project]\nexclude = [\n    # drafts\n    # old\n]\n",
+        &none,
+    );
+    // And takes entries again.
+    assert_changed(
+        PROJECT_SETTINGS,
+        "version = 1\n[project]\nexclude = [\n    # drafts\n]\n",
+        "version = 1\n[project]\nexclude = [\n    # drafts\n    \"b.ttl\"\n]\n",
+        list_of(&options::PROJECT_EXCLUDE, &["b.ttl"]),
+    );
+}
+
+/// Plans `table` for the namespaces of the project.
+fn namespaces(
+    table: &'static [(&'static str, &'static str)],
+) -> impl Fn(&Utf8Path) -> settings::Planned {
+    move |root| {
+        let table: Vec<(String, String)> = table
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect();
+        let path = root.join(PROJECT_SETTINGS);
+        settings::plan(&path, &options::NEW_ENTITIES_NAMESPACES, Some(&table)).unwrap()
+    }
+}
+
+#[test]
+fn a_table_changed_keeps_its_comments_and_takes_the_new_order() {
+    assert_changed(
+        PROJECT_SETTINGS,
+        "version = 1\n\n# Per file\n[new_entities.namespaces]\n# parts\n'a.ttl' = 'http://e/a#' # own\n\"b.ttl\" = \"http://e/b#\"\n\n[project]\nname = \"n\"\n",
+        "version = 1\n\n# Per file\n[new_entities.namespaces]\n\"b.ttl\" = \"http://e/b#\"\n# parts\n'a.ttl' = 'http://e/a#' # own\n\"c.ttl\" = \"http://e/c#\"\n\n[project]\nname = \"n\"\n",
+        namespaces(&[
+            ("b.ttl", "http://e/b#"),
+            ("a.ttl", "http://e/a#"),
+            ("c.ttl", "http://e/c#"),
+        ]),
+    );
+    // Another value, another name: the comments stay where they are.
+    assert_changed(
+        PROJECT_SETTINGS,
+        "version = 1\n[new_entities.namespaces]\n# parts\n\"a.ttl\" = \"http://e/a#\" # own\n\"b.ttl\" = \"http://e/b#\" # other\n",
+        "version = 1\n[new_entities.namespaces]\n# parts\n\"a.ttl\" = \"http://e/x#\" # own\n\"c.ttl\" = \"http://e/b#\" # other\n",
+        namespaces(&[("a.ttl", "http://e/x#"), ("c.ttl", "http://e/b#")]),
+    );
+}
+
+#[test]
+fn an_emptied_table_goes() {
+    // An empty one says nothing: the entries of the layers before count beside its own.
+    assert_changed(
+        PROJECT_SETTINGS,
+        "version = 1\n[new_entities]\nseparator = \"-\"\n[new_entities.namespaces]\n# parts\n\"a.ttl\" = \"http://e/a#\"\n",
+        "version = 1\n[new_entities]\nseparator = \"-\"\n# parts\n",
+        namespaces(&[]),
+    );
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
+
+    /// Whatever a list held and holds then, in whatever layout: it reads back as it was set, and no comment is lost.
+    #[test]
+    fn any_list_reads_back_as_it_was_written(
+        before in proptest::collection::vec(("[a-c𝔘🦉\"\\\\#]{1,3}", 0..4u8), 0..5),
+        after in proptest::collection::vec("[a-c𝔘🦉\"\\\\#]{1,3}", 0..5),
+    ) {
+        let (_dir, root) = folder();
+        let mut text = "version = 1\n[project]\nexclude = [".to_owned();
+        let mut comments = 0;
+        for (at, (entry, layout)) in before.iter().enumerate() {
+            let written = toml_edit::Value::from(entry.as_str());
+            let written = written.to_string();
+            match layout {
+                0 => text += &format!("{written}, "),
+                1 => text += &format!("\n  {written},"),
+                2 => text += &format!("\n  # c{at}\n  {written} , # d{at}\n"),
+                _ => text += &format!("{written} # c{at}\n  ,"),
+            }
+            comments += match layout { 2 => 2, 3 => 1, _ => 0 };
+        }
+        text += "]\n";
+        project_file(&root, &text);
+        let path = root.join(PROJECT_SETTINGS);
+        let planned = settings::plan(&path, &options::PROJECT_EXCLUDE, Some(&after)).unwrap();
+        let new = String::from_utf8(planned.after).unwrap();
+        fs::write(&path, &new).unwrap();
+        let read = read(&root).get(&options::PROJECT_EXCLUDE);
+        proptest::prop_assert_eq!(&read, &after, "{}\n{}", text, new);
+        let kept = (0..before.len())
+            .flat_map(|at| [format!("# c{at}"), format!("# d{at}")])
+            .filter(|comment| new.contains(comment.as_str()))
+            .count();
+        proptest::prop_assert_eq!(kept, comments, "{}\n{}", text, new);
+    }
+}
