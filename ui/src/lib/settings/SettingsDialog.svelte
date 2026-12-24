@@ -46,6 +46,9 @@
     untrack(() => void draft.load());
   });
 
+  /** The names of the files of the project's own ontologies, each once. */
+  const files = $derived([...new Set((ws.project?.documents ?? []).filter((doc) => doc.origin.type === "Project").map((doc) => doc.key.slice(doc.key.lastIndexOf("/") + 1)))].sort());
+
   const blocked = $derived(draft.blocked());
   const count = $derived(draft.hits.reduce((sum, { rows }) => sum + rows.length, 0));
 
@@ -150,7 +153,7 @@
         <h2>{#if page.group}<span class="crumb">{worded(page.group)}</span><span class="crumb" aria-hidden="true">›</span>{/if}<span>{worded(page.title)}</span></h2>
         {#each rows as { spec, heading, waits } (spec.key)}
           {#if heading}<h3><Hit text={worded(heading)} query={draft.query} /></h3>{/if}
-          <SettingRow {draft} {spec} {waits} />
+          <SettingRow {draft} {spec} {waits} {files} />
         {/each}
       {:else if draft.state !== null}
         <p class="none">{t("settings-none")}</p>

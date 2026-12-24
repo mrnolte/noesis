@@ -10,11 +10,14 @@
   import Hit from "../tools/Hit.svelte";
   import { hitRange } from "../tools/hit";
   import { type EditedLayer, type SettingsDraft, valueText } from "./draft.svelte";
+  import ListSetting from "./ListSetting.svelte";
   import Prose from "./Prose.svelte";
   import ThemeCards from "./ThemeCards.svelte";
 
-  let { draft, spec, waits = null }: { draft: SettingsDraft; spec: SettingSpecDto; waits?: SettingSpecDto | null } = $props();
+  let { draft, spec, waits = null, files = [] }: { draft: SettingsDraft; spec: SettingSpecDto; waits?: SettingSpecDto | null; files?: string[] } = $props();
 
+  /** The kinds whose control stands below the title, in the width of the row. */
+  const WIDE = ["theme", "text-list", "text-map", "languages", "names", "namespaces"];
   const THEMES: Theme[] = ["System", "Dark", "Light"];
   const id = $props.id();
 
@@ -38,7 +41,7 @@
   async function act(what: () => void) {
     what();
     await tick();
-    const control = row?.querySelector<HTMLElement>(":is([role=radio][aria-checked=true], input[type=radio]:checked, input:not([type=radio]), select):not(:disabled)");
+    const control = row?.querySelector<HTMLElement>(":is([role=radio][aria-checked=true], input[type=radio]:checked, input:not([type=radio]), select, .add):not(:disabled)");
     (control ?? row?.closest<HTMLElement>("[role=dialog]"))?.focus();
   }
   const themeOf = (name: SettingValueDto | null) => THEMES.find((theme) => theme.toLowerCase() === name?.value) ?? "System";
@@ -59,7 +62,7 @@
         />
         <span>{@render label()}</span>
       </label>
-    {:else if spec.kind === "theme"}
+    {:else if WIDE.includes(spec.kind)}
       <span class="themes" id="{id}-title">{@render label()}</span>
     {:else if spec.kind === "choice" && spec.choices.length <= 3}
       <span class="name" id="{id}-title">{@render label()}</span>
@@ -129,6 +132,9 @@
     {/if}
   </div>
   {#if spec.kind === "theme"}<ThemeCards value={themeOf(value)} disabled={off} describedby="{id}-about" onchange={(theme) => set({ type: "Text", value: theme.toLowerCase() })} />{/if}
+  {#if WIDE.includes(spec.kind) && spec.kind !== "theme"}
+    {#key layer}<ListSetting {draft} {spec} {layer} {files} disabled={off} labelledby="{id}-title" describedby="{id}-about" />{/key}
+  {/if}
   <div class="about" class:under={spec.kind === "bool"} id="{id}-about">
     <div class="says"><Prose text={description} query={draft.query} /></div>
     {#if byKey}<div class="key"><Hit text={spec.key} query={draft.query} /></div>{/if}
@@ -139,9 +145,9 @@
       </div>
     {/if}
     {#if waits}<div class="note">{t("settings-waits", { option: waits.title })}</div>{/if}
-    {#if wrong}<div class="note error">{@html icons.warningCircle}<span>{worded(wrong)}</span></div>{/if}
+    {#if wrong}<div class="note error">{@html icons.warningCircle}<Prose text={worded(draft.named(wrong))} /></div>{/if}
     {#if risky}<div class="note warn">{@html icons.warning}<span>{worded(risky)}</span></div>{/if}
-    {#each draft.problemsLeft(spec.key) as problem, at (at)}
+    {#each draft.problemsLeft(spec.key, layer) as problem, at (at)}
       <div class="note error">{@html icons.warningCircle}<Prose text={t(problem.layer === "User" ? "settings-wrong-user" : "settings-wrong-project", { why: draft.named(problem.message) })} /></div>
     {/each}
     {#if spec.applies === "restart"}<div class="note">{t("settings-restart")}</div>{/if}
@@ -183,6 +189,8 @@
     color: var(--text-faint);
   }
   .themes {
+    flex: 1;
+    min-width: 0;
     font-weight: 600;
   }
   .check {

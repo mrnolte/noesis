@@ -705,6 +705,12 @@ it("every_control_has_its_title_and_what_is_said_about_it", async () => {
         expect(words(document.getElementById(group.getAttribute("aria-describedby") ?? ""))).not.toBe("");
         continue;
       }
+      // A field of an entry says which entry and what it holds.
+      if (control.closest("li")) {
+        expect(control.getAttribute("aria-label")).toMatch(/Entry \d/);
+        expect(words(document.getElementById(control.getAttribute("aria-describedby")!))).not.toBe("");
+        continue;
+      }
       const named = group ?? control;
       const title = group ? document.getElementById(group.getAttribute("aria-labelledby")!) : (control as HTMLInputElement).labels?.[0];
       expect(words(title ?? null)).not.toBe("");

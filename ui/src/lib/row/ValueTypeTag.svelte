@@ -10,7 +10,8 @@
   import { overlayScroll } from "../scroll/overlay";
   import { motion } from "../shell/tabbar";
   import TagPill from "./TagPill.svelte";
-  import { language, msg, oneOf, t, worded } from "../i18n/i18n.svelte";
+  import { msg, oneOf, t, worded } from "../i18n/i18n.svelte";
+  import { languageName } from "../i18n/languageName";
 
   let {
     value,
@@ -46,22 +47,6 @@
     segment = next;
   }
 
-  /** The name of the language `tag` in the language of the page (the English name of `de` is German), `""` if the tag names none. */
-  const names = $derived.by(() => {
-    try {
-      return new Intl.DisplayNames([language()], { type: "language" });
-    } catch {
-      return null;
-    }
-  });
-  function languageName(tag: string): string {
-    try {
-      const name = names?.of(tag) ?? "";
-      return name.toLowerCase() === tag.toLowerCase() ? "" : name;
-    } catch {
-      return "";
-    }
-  }
   let types: ValueTypes | null = $state(null);
   let other = $state("");
   let anchor: HTMLButtonElement | undefined = $state();

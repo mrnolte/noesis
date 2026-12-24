@@ -37,10 +37,11 @@ function stateOf(mine: Values, shared: Values, broken: string | null): SettingsS
 }
 
 /** The dialog on `page` as the look has it, photographed as `name`. */
-async function scene(look: Look, page: string, name: string, state = stateOf({}, {}, null), act: (ws: Workspace) => Promise<void> = async () => {}) {
+async function scene(look: Look, page: string, name: string, state = stateOf({}, {}, null), act: (ws: Workspace) => Promise<void> = async () => {}, pages = PAGES) {
   mockApp(look, (cmd) => {
     if (cmd === "settings_schema") return SCHEMA;
-    if (cmd === "settings_pages") return PAGES;
+    if (cmd === "settings_pages") return pages;
+    if (cmd === "check_setting") return [];
     if (cmd === "settings_state") return structuredClone(state);
     return undefined;
   });
@@ -123,6 +124,52 @@ for (const look of LOOKS) {
       ws.resyncs++;
       await until(() => document.querySelector(".elsewhere") !== null, "the change elsewhere");
     });
+  });
+
+  // Sources of every form, one that reads as none and a tag that is none.
+  test(`scene_settings_sources_${look.name}`, async () => {
+    await screen.viewport(1000, 700);
+    const names: SettingValueDto = {
+      type: "Names",
+      value: [
+        { type: "Label", value: { type: "Project" } },
+        { type: "Property", value: { iri: "http://purl.obolibrary.org/obo/IAO_0000589", lang: { type: "Tag", value: "de" } } },
+        { type: "Unread", value: "lable@en" },
+        { type: "PrefLabel", value: { type: "Any" } },
+        { type: "Prefixed" },
+      ],
+    };
+    const state = stateOf({}, { "rendering.names": names }, null);
+    const key = { type: "Code" as const, value: "rendering.names" };
+    const option = state.options.find((option) => option.key === "rendering.names");
+    option?.problems.push({ layer: "Project", index: 2, message: msg("setting-no-name-source", { entry: { type: "Code", value: "lable@en" }, key }) });
+    await scene(look, "rendering", "sources", state);
+  });
+
+  // The namespaces of single ontologies, and a new row.
+  test(`scene_settings_namespaces_${look.name}`, async () => {
+    await screen.viewport(1000, 700);
+    const value: [string, string][] = [
+      ["acme-mfg.ttl", "http://example.org/acme#"],
+      ["https://spec.industrialontologies.org/ontology/core/Core/", "iof-core:"],
+    ];
+    await scene(look, "new-entities", "namespaces", stateOf({}, { "new_entities.namespaces": { type: "Map", value } }, null), async () => {
+      document.querySelector<HTMLElement>('[data-key="new_entities.namespaces"] .add')?.click();
+      await settled();
+      document.querySelector('[data-key="new_entities.namespaces"]')?.scrollIntoView({ block: "end" });
+    });
+  });
+
+  // Lists of files, as a page of the project shows them.
+  test(`scene_settings_files_${look.name}`, async () => {
+    await screen.viewport(1000, 700);
+    const options = ["project.exclude", "project.locked", "diagnostics.exclude"];
+    const files: Values = {
+      "project.exclude": { type: "List", value: ["drafts/old-machines.ttl", "vendor/a-very-long-folder-name-of-a-supplier/ontologies/modules/measurement-and-calibration.rdf"] },
+      "project.locked": { type: "List", value: ["vendor"] },
+    };
+    const page = { id: "files", title: PAGES[0].title, group: null, sections: [{ title: null, options }] };
+    await scene(look, "files", "files", stateOf({}, files, null), undefined, [page]);
   });
 
   test(`scene_settings_small_${look.name}`, async () => {

@@ -61,7 +61,10 @@ const PAGES: &[Page] = &[
     Page {
         id: "languages",
         group: None,
-        sections: &[only(&[options::APPEARANCE_LANGUAGE.key()])],
+        sections: &[only(&[
+            options::APPEARANCE_LANGUAGE.key(),
+            options::PROJECT_LANGUAGES.key(),
+        ])],
     },
     Page {
         id: "cache",
@@ -118,6 +121,7 @@ const PAGES: &[Page] = &[
         id: "rendering",
         group: Some("ontologies"),
         sections: &[only(&[
+            options::RENDERING_NAMES.key(),
             options::RENDERING_DISAMBIGUATE.key(),
             options::RENDERING_SHOW_AMBIGUOUS.key(),
         ])],
@@ -127,6 +131,7 @@ const PAGES: &[Page] = &[
         group: Some("ontologies"),
         sections: &[only(&[
             options::NEW_ENTITIES_NAMESPACE.key(),
+            options::NEW_ENTITIES_NAMESPACES.key(),
             options::NEW_ENTITIES_SEPARATOR.key(),
             options::NEW_ENTITIES_LABEL_CASE.key(),
             options::NEW_ENTITIES_IRI_DISPLAY.key(),
@@ -181,9 +186,6 @@ mod tests {
 
     /// The options without a control for them yet, so on no page.
     const WAITING: &[&str] = &[
-        options::RENDERING_NAMES.key(),
-        options::PROJECT_LANGUAGES.key(),
-        options::NEW_ENTITIES_NAMESPACES.key(),
         options::PROJECT_NAME.key(),
         options::PROJECT_EXCLUDE.key(),
         options::PROJECT_LOCKED.key(),

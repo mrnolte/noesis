@@ -30,7 +30,8 @@ expression: pages
       {
         "title": null,
         "options": [
-          "appearance.language"
+          "appearance.language",
+          "project.languages"
         ]
       }
     ]
@@ -128,6 +129,7 @@ expression: pages
       {
         "title": null,
         "options": [
+          "rendering.names",
           "rendering.disambiguate",
           "rendering.show_ambiguous"
         ]
@@ -149,6 +151,7 @@ expression: pages
         "title": null,
         "options": [
           "new_entities.namespace",
+          "new_entities.namespaces",
           "new_entities.separator",
           "new_entities.label_case",
           "new_entities.iri_display"

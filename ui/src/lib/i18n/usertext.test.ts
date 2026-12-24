@@ -32,6 +32,13 @@ const ALLOWED: { why: string; texts: Record<string, string[]> }[] = [
     },
   },
   {
+    why: "examples that are the same in every language",
+    texts: {
+      "lib/settings/ListSetting.svelte": ["http://example.org/ontology#"],
+      "lib/settings/NameSourceFields.svelte": ["en"],
+    },
+  },
+  {
     why: "codes the core or the page reads",
     texts: {
       "lib/actions/registry.ts": ["axiom"],
@@ -52,6 +59,7 @@ const ALLOWED: { why: string; texts: Record<string, string[]> }[] = [
       ],
       "lib/row/OntologyEntry.svelte": ["ro cycle"],
       "lib/scroll/overlay.ts": ["ovs-mark ovs-mark-{}", "ovs-rail ovs-{}{}{}"],
+      "lib/settings/ListEditor.svelte": [":is(input, select, button):not(:disabled)"],
       "lib/shell/EditorArea.svelte": ["translate({}px, {}px)"],
       "lib/shell/modal.ts": ["button, [href], input:not([type='hidden']), select, textarea, [tabindex]:not([tabindex='-1'])"],
       "lib/source/SourceEditor.svelte": ['<span class="od"></span>', "ont {} ref cm-tag"],

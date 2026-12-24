@@ -1,12 +1,13 @@
 // The settings dialog without its elements: what the settings files say, what is changed in the dialog and not saved
 // yet, and the search. Of the changes only the difference to the files is kept, for each option and layer.
 
-import { type Arg, commands, type Message, type SettingLayer, type SettingSpecDto, type SettingsPageDto, type SettingsStateDto, type SettingStateDto, type SettingValueDto } from "../api/bindings";
+import { type Arg, commands, type Message, type SettingFaultDto, type SettingLayer, type SettingSpecDto, type SettingsPageDto, type SettingsStateDto, type SettingStateDto, type SettingValueDto } from "../api/bindings";
 import { call, messageOf } from "../api/core";
 import { Requests } from "../async/requests";
 import { SvelteMap } from "svelte/reactivity";
 import { msg, t, worded } from "../i18n/i18n.svelte";
 import { hitRange } from "../tools/hit";
+import { entriesText } from "./entries";
 
 /** The layers the dialog writes. */
 export type EditedLayer = Extract<SettingLayer, "User" | "Project">;
@@ -21,6 +22,8 @@ interface Edit {
   typed: string | null;
   /** Why the value cannot be saved. */
   wrong: Message | null;
+  /** What does not fit in a list or table, as the core said last. */
+  faults: SettingFaultDto[];
   /** What the file said when the change began (`stand`). */
   began: string;
 }
@@ -141,11 +144,30 @@ export class SettingsDraft {
   }
 
   private put(key: string, layer: EditedLayer, value: SettingValueDto | null, typed: string | null = null, wrong: Message | null = null) {
-    const edit: Edit = { key, layer, value, typed, wrong, began: this.edit(key, layer)?.began ?? this.stand(key, layer) };
+    const before = this.edit(key, layer);
+    // Until the core has looked at the new entries, what it said counts while it may still be about the same rows.
+    const faults = before && lengthOf(before.value) === lengthOf(value) ? before.faults : [];
+    const edit: Edit = { key, layer, value, typed, wrong, faults, began: before?.began ?? this.stand(key, layer) };
     // The row stays on the layer changed, whatever layer decides after it.
     this.layers.set(key, layer);
     if (this.isStand(edit)) this.edits.delete(idOf(key, layer));
-    else this.edits.set(idOf(key, layer), edit);
+    else {
+      this.edits.set(idOf(key, layer), edit);
+      if (value !== null && lengthOf(value) !== null) void this.check(key, layer, value);
+    }
+  }
+
+  /** Asks the core what does not fit in the entries of `value`. */
+  private async check(key: string, layer: EditedLayer, value: SettingValueDto) {
+    let faults: SettingFaultDto[];
+    try {
+      faults = await commands.checkSetting(key, value);
+    } catch {
+      // The core checks again before it saves.
+      return;
+    }
+    const edit = this.edit(key, layer);
+    if (edit && same(edit.value, value)) this.edits.set(idOf(key, layer), { ...edit, faults });
   }
 
   /** The layers of `spec` the dialog writes. */
@@ -203,6 +225,8 @@ export class SettingsDraft {
 
   /** Sets the option on `layer`. Back to the value that counts without an entry, a layer without one gets none. */
   set(spec: SettingSpecDto, layer: EditedLayer, value: SettingValueDto) {
+    // The core writes no empty table: its entries only add to those of the layers before.
+    if (value.type === "Map" && value.value.length === 0) return this.put(spec.key, layer, null);
     const none = this.setAt(spec.key, layer) === null && same(value, this.below(spec, layer));
     this.put(spec.key, layer, none ? null : value);
   }
@@ -249,7 +273,14 @@ export class SettingsDraft {
 
   /** Why what is typed cannot be saved. */
   wrong(key: string, layer: EditedLayer): Message | null {
-    return this.edit(key, layer)?.wrong ?? null;
+    const edit = this.edit(key, layer);
+    return edit?.wrong ?? edit?.faults.find((fault) => fault.index === null)?.message ?? null;
+  }
+
+  /** What does not fit in the entries of a list or table on `layer`, by their places. */
+  faults(key: string, layer: EditedLayer): Map<number, Message> {
+    const found = this.edit(key, layer)?.faults ?? this.problems(key).filter((problem) => problem.layer === layer);
+    return new Map(found.flatMap(({ index, message }) => (index === null ? [] : [[index, message]])));
   }
 
   /** What is wrong with the option in the files. */
@@ -257,9 +288,9 @@ export class SettingsDraft {
     return this.option(key)?.problems ?? [];
   }
 
-  /** The problems still there once the changes are saved. */
-  problemsLeft(key: string): SettingStateDto["problems"] {
-    return this.problems(key).filter(({ layer }) => !isEdited(layer) || this.edit(key, layer) === undefined);
+  /** The problems still there once the changes are saved, without those the entries of `shown` say themselves. */
+  problemsLeft(key: string, shown: EditedLayer): SettingStateDto["problems"] {
+    return this.problems(key).filter(({ layer, index }) => (!isEdited(layer) || this.edit(key, layer) === undefined) && (index === null || layer !== shown));
   }
 
   /** Whether the file of `layer` says something else of the option than when its change here began. */
@@ -296,8 +327,8 @@ export class SettingsDraft {
   }
 
   /** Why `edit` cannot be saved. */
-  private trouble({ wrong, layer }: Edit): Message | null {
-    if (wrong !== null) return msg("settings-invalid");
+  private trouble({ wrong, faults, layer }: Edit): Message | null {
+    if (wrong !== null || faults.length > 0) return msg("settings-invalid");
     return this.locked(layer) === null ? null : msg("settings-locked");
   }
 
@@ -305,7 +336,7 @@ export class SettingsDraft {
   private pending = $derived(
     [...this.edits.values()].filter((edit) => {
       const spec = this.specs.get(edit.key);
-      return edit.wrong === null || (spec !== undefined && this.waits(spec) === null);
+      return (edit.wrong === null && edit.faults.length === 0) || (spec !== undefined && this.waits(spec) === null);
     }),
   );
 
@@ -390,5 +421,10 @@ export function valueText(spec: SettingSpecDto, value: SettingValueDto | null): 
     const choice = spec.choices.find((c) => c.value === value.value);
     return choice ? worded(choice.label) : value.value === "" ? t("settings-empty") : value.value;
   }
-  return JSON.stringify(value.value);
+  return entriesText(value) ?? "";
+}
+
+/** How many entries a list or table has; `null` for another value. */
+function lengthOf(value: SettingValueDto | null): number | null {
+  return Array.isArray(value?.value) ? value.value.length : null;
 }
