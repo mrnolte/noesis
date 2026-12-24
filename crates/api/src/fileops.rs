@@ -1494,6 +1494,7 @@ mod tests {
                 after: Some(Node::File(b"mine".to_vec())),
                 exact: true,
             }],
+            folders: Vec::new(),
         };
         let mut apply = |undo: bool| step.apply(undo, Some(&trash), true);
         for undo in [false, true, false, true, false] {
@@ -1521,6 +1522,7 @@ mod tests {
                 after: None,
                 exact: false,
             }],
+            folders: Vec::new(),
         };
         let is_link = || fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink());
         crate::trash::folder_link(real.as_std_path(), link.as_std_path());
