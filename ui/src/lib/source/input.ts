@@ -2,9 +2,10 @@
 // External text uses one replacement between the common prefix and suffix to preserve selection.
 
 import { ChangeSet, type EditorState, type Text } from "@codemirror/state";
+import { Refused } from "../api/core";
 import type { DraftDto, InputDto, InputResult, Message, TextEditDto } from "../api/bindings";
 import { editorText } from "../text/lineBreaks";
-import { foreign, t } from "../i18n/i18n.svelte";
+import { foreign, msg } from "../i18n/i18n.svelte";
 
 const DEBOUNCE = 150;
 
@@ -68,9 +69,9 @@ export function typedDrafts(undo: ChangeSet, text: Text): { at: number; text: st
 export type Untaken = { from: number; to: number };
 
 /** `settle` ends with input the core did not take: it is still the editor's only. */
-export class NotTaken extends Error {
+export class NotTaken extends Refused {
   constructor() {
-    super(t("source-not-taken"));
+    super(msg("source-not-taken"));
   }
 }
 

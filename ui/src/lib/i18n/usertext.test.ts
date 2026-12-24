@@ -28,6 +28,7 @@ const ALLOWED: { why: string; texts: Record<string, string[]> }[] = [
       "lib/actions/keymap.ts": ["End", "Enter", "Escape", "Home"],
       "lib/actions/row.ts": ["Enter"],
       "lib/shell/screenshot.ts": ["Escape"],
+      "lib/source/SourceEditor.svelte": ["Alt-Enter", "Alt-Shift-Enter"],
     },
   },
   {
@@ -51,9 +52,11 @@ const ALLOWED: { why: string; texts: Record<string, string[]> }[] = [
       ],
       "lib/row/OntologyEntry.svelte": ["ro cycle"],
       "lib/scroll/overlay.ts": ["ovs-mark ovs-mark-{}", "ovs-rail ovs-{}{}{}"],
+      "lib/shell/EditorArea.svelte": ["translate({}px, {}px)"],
       "lib/shell/modal.ts": ["button, [href], input:not([type='hidden']), select, textarea, [tabindex]:not([tabindex='-1'])"],
       "lib/source/SourceEditor.svelte": ['<span class="od"></span>', "ont {} ref cm-tag"],
       "lib/source/theme.ts": ["{}px 0 28px"],
+      "lib/view/tables.svelte.ts": ["minmax({}px, {}fr)"],
       "lib/tools/ToolArea.svelte": ['<span class="kb kb-{}" aria-hidden="true">{}</span>'],
     },
   },
@@ -103,8 +106,27 @@ test("words_in_the_code_are_found_wherever_they_show", () => {
   expect(inFile('type Kind = "Class"; const kind: Kind = "Class"; element.querySelector("nav a");', "x.ts")).toEqual([]);
 });
 
+test("words_are_found_in_templates_properties_and_defaults", () => {
+  expect(inFile("export const say = (d: Draft) => `Deleted: ${d.y}`;", "x.ts")).toEqual(["Deleted: {}"]);
+  // A type elsewhere names the same text as a code: what a function returns as text shows all the same.
+  const named = 'type Source = { type: "Catalog" };';
+  expect(inFile(`${named} function name(): string { return "Catalog"; }`, "x.ts")).toEqual(["Catalog"]);
+  expect(inFile(`${named} const name = (web: boolean): string => (web ? "Catalog" : "");`, "x.ts")).toEqual(["Catalog"]);
+  expect(inFile(`${named} function kind(): Source["type"] { return "Catalog"; }`, "x.ts")).toEqual([]);
+  expect(inFile('span.title = "Read-Only";', "x.ts")).toEqual(["Read-Only"]);
+  expect(inFile('span.textContent = open ? "hide" : name;', "x.ts")).toEqual(["hide"]);
+  expect(inFile('<script lang="ts">let { title = "Read-Only" }: { title?: string } = $props();</script>')).toEqual(["Read-Only"]);
+  expect(inFile('el.setAttribute("aria-label", "Close the window");', "x.ts")).toEqual(["Close the window"]);
+  expect(inFile('el.setAttribute("aria-label", "close");', "x.ts")).toEqual(["close"]);
+  // What an attribute holds that does not show is a code.
+  expect(inFile('el.setAttribute("class", "Some Class");', "x.ts")).toEqual([]);
+});
+
 test("a_message_shown_without_wording_is_guarded", () => {
   expect(guarded("x.svelte", "<p>{text}</p>")).toBe("<p>{__shown(text)}</p>");
+  // Beside text in an attribute, not alone in it: there the type of the attribute counts.
+  expect(guarded("x.svelte", '<p title="{a} b" class={c}></p>')).toBe('<p title="{__shown(a)} b" class={c}></p>');
+  expect(guarded("x.svelte", '<Field label="{a}{b}" />')).toBe('<Field label="{__shown(a)}{__shown(b)}" />');
   expect(guarded("x.ts", "const a = `${x} of ${y}` + z;")).toBe("const a = __shown(`${__shown(x)} of ${__shown(y)}`) + __shown(z);");
   expect(guarded("x.ts", 'const a = list.map(f).join(", ");')).toBe('const a = __list(list.map(f)).join(", ");');
 });

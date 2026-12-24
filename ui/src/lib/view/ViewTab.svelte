@@ -94,7 +94,7 @@
   const stripe = $derived(nav.stripe);
   const { onpress, onkeydown } = keys;
   const { orderFor, grip, dragRow, pickPill } = moves;
-  const pill = $derived(moves.pill);
+  const pill = $derived(moves.pillShown);
 
   /** The height of the bar above the content, with its line. */
   const FLOAT = 30;

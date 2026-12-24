@@ -94,6 +94,9 @@ describe("decorations through edits", () => {
     view.dispatch({ changes: { from: 0, to: 8 } });
     expect(said(4)).toBe("x (line 2)");
     expect(brokenTooltip(view, 0)).toBeNull();
+    // The number names a line: no separators in it.
+    view.dispatch({ changes: { from: 0, insert: "\n".repeat(1232) } });
+    expect(said(1236)).toBe("x (line 1234)");
     view.destroy();
   });
 

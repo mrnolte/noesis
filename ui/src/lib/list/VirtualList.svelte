@@ -17,7 +17,7 @@
     estimate,
     item,
     overscan = 400,
-    label = "List",
+    label,
     role = "list",
     onscrolled,
     onindexed,
@@ -37,7 +37,7 @@
     estimate: (item: T) => number;
     item: Snippet<[T, number]>;
     overscan?: number;
-    label?: string;
+    label: string;
     /** `list` with list items, or `tree` whose items hold their own tree items. */
     role?: "list" | "tree";
     onscrolled?: (top: number) => void;

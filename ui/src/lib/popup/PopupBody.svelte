@@ -127,7 +127,7 @@
 {:else if answer.type === "doc"}
   {@const view = answer.view}
   <div class="pop-h">
-    <span class="kb kb-Ontology" title={t("popup-ontology", { file: view.format })}></span>
+    <span class="kb kb-Ontology" title={t("popup-ontology", { format: view.format })}></span>
     <span class="pop-name ref" data-doc={view.doc.id}>{view.title ?? view.doc.name}</span>
   </div>
   {#if view.ontology_iri}<span class="pop-iri"><span class="ref pop-self" data-href={view.ontology_iri}>{view.ontology_iri}</span></span>{/if}

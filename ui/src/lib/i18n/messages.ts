@@ -315,10 +315,10 @@ export interface Messages {
   "disk-deleted": "name";
   "disk-deleted-files": "count";
   "disk-discard-mine": never;
-  "disk-discard-mine-tip": never;
   "disk-keep-overwrite": never;
   "disk-keep-recreate": never;
   "disk-merge-why": never;
+  "disk-take-external": never;
   "drag-to-resize": never;
   "drop-apply-all": never;
   "drop-behind-link": never;
@@ -598,6 +598,10 @@ export interface Messages {
   "hidden-count": "count";
   "import-cached": "when";
   "import-cycle": never;
+  "import-from-catalog": never;
+  "import-from-file": never;
+  "import-from-project": never;
+  "import-from-web": never;
   "import-indirect-named": "name";
   "import-iri-cached": "iri" | "when";
   "import-itself": never;
@@ -926,7 +930,7 @@ export interface Messages {
   "popup-imported": "file";
   "popup-iris-of": "count" | "name";
   "popup-more": "count";
-  "popup-ontology": "file";
+  "popup-ontology": "format";
   "popup-resource": never;
   "popup-usages": never;
   "popup-visible": never;
@@ -1295,7 +1299,7 @@ export interface Messages {
   "rule-syntax-duplicate-statement-description": never;
   "rule-syntax-parse-error": never;
   "rule-syntax-parse-error-description": never;
-  "save-auto-failed": "why";
+  "save-auto-failed": "files";
   "save-before-closing": "name";
   "save-before-closing-many": "count";
   "save-changed": "file";
@@ -1400,6 +1404,7 @@ export interface Messages {
   "slot-subproperty-of": never;
   "slot-types": never;
   "source-collision": never;
+  "source-deleted": "text";
   "source-edits-misfit": never;
   "source-keeps-changing": never;
   "source-kept": "why";
@@ -1616,6 +1621,7 @@ export interface Messages {
   "value-type-none": never;
   "value-type-other": never;
   "value-type-other-hint": never;
+  "value-type-without": never;
   "version-iri": never;
   "view-annotation-columns": never;
   "view-choose-held": never;

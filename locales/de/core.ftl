@@ -1289,8 +1289,8 @@ unfit-table = { $key } muss eine Tabelle sein
 unfit-tables = { $key } muss eine Liste von Tabellen sein
 unfit-array = { $key } muss eine Liste sein
 unfit-lost-entry = in { $key } fehlt inzwischen ein Eintrag
-unfit-no-suppression = es ist nichts ausgeblendet, was wieder erscheinen könnte
-unfit-suppression-gone = die Ausblendung gibt es nicht mehr
+unfit-no-suppression = es gibt keine Unterdrückung, die sich aufheben ließe
+unfit-suppression-gone = die Unterdrückung gibt es nicht mehr
 
 ## Was die App sagt: der Start, ihre Fenster und das System
 

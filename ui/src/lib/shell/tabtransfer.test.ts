@@ -1,11 +1,11 @@
 // A tab moved to another window closes here only once it arrived there, and only if it is still the tab that left:
 // the same tab, of the same project, with the text it took along. A drag to another window ends with the drag.
 
-import { worded } from "../i18n/i18n.svelte";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { dragging } from "../drag/drag.svelte";
+import { worded } from "../i18n/i18n.svelte";
 import EditorArea from "./EditorArea.svelte";
 import { ProjectSession } from "./session.svelte";
 import TabBar from "./TabBar.svelte";

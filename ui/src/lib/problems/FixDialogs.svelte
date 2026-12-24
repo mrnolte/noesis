@@ -3,13 +3,13 @@
   to apply another change.
 -->
 <script lang="ts">
-  import { openDialogWords } from "../shell/opendialog";
   import { onMount, untrack } from "svelte";
   import { commands, type Message } from "../api/bindings";
   import { call, messageOf } from "../api/core";
   import { t, worded } from "../i18n/i18n.svelte";
   import Dialog from "../shell/Dialog.svelte";
   import { DialogAction, type QuickfixRequest } from "../shell/dialogs.svelte";
+  import { openDialogWords } from "../shell/opendialog";
   import Tokens from "../row/Tokens.svelte";
   import { openFile } from "../popup/links";
   import type { Workspace } from "../shell/workspace.svelte";

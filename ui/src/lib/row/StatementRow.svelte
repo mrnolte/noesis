@@ -1,6 +1,5 @@
 <!-- Axioms, annotations and add rows share field editing. Core fields determine editability; provenance determines lock, tag and outside/stale styling. -->
 <script lang="ts">
-  import { kindLabel } from "../kinds";
   import { onDestroy } from "svelte";
   import { Requests } from "../async/requests";
   import { focusedElement } from "../focus.svelte";
@@ -8,6 +7,7 @@
   import Warning from "./icons/Warning.svelte";
   import type { AnnotationCell, FieldError, FieldKind, FieldValueDto, Message, NestedAnnotation, Row, ValueTypeDto } from "../api/bindings";
   import { icons } from "../icons";
+  import { kindLabel } from "../kinds";
   import type { RowInfo } from "../view/menus";
   import type { VGroup } from "../view/model";
   import { tab } from "../view/context";
@@ -351,8 +351,8 @@
   </div>
   <span class="rm">
     {#if row?.stale}
-      <span class="stl" title={t("row-source-error", { line: row.stale.line })}
-        ><Warning />{t("row-error-line", { line: row.stale.line })}</span
+      <span class="stl" title={t("row-source-error", { line: String(row.stale.line) })}
+        ><Warning />{t("row-error-line", { line: String(row.stale.line) })}</span
       >
     {/if}
     {#if annotations.length > 0}

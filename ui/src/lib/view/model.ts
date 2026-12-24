@@ -465,7 +465,7 @@ function ontologyHead(doc: DocRef, ontologyIri: string | null, format: string): 
   return {
     kind: "Ontology",
     title: doc.name,
-    kindLabel: t("popup-ontology", { file: format }),
+    kindLabel: t("popup-ontology", { format }),
     titleSource: () => t("name-from-file"),
     iri: ontologyIri,
     editable: doc.editable,

@@ -37,6 +37,7 @@
   import { popupContext } from "../popup/side.svelte";
   import { problemMenu } from "../actions/problem";
   import { msg, t, worded } from "../i18n/i18n.svelte";
+  import { LiveWords } from "../i18n/live.svelte";
   import { NO_PROBLEMS_HERE, applyFirstFixAt, problemIds, problemsNow, showFixesAt } from "../problems/quickfix";
   import ContextMenu, { menuAt, type OpenMenu } from "../shell/ContextMenu.svelte";
   import Skeleton from "../view/Skeleton.svelte";
@@ -518,13 +519,17 @@
     }
   }
 
+  const lockWords = new LiveWords();
   class Lock extends GutterMarker {
     toDOM() {
       const span = document.createElement("span");
       span.className = "cm-lock";
-      span.title = "Read-Only";
       span.innerHTML = icons.lock;
+      lockWords.add(span, () => (span.title = t("read-only")));
       return span;
+    }
+    destroy(dom: Node) {
+      lockWords.drop(dom);
     }
   }
   const lock = new Lock();

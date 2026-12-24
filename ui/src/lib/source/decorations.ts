@@ -6,6 +6,7 @@ import { Decoration, EditorView, hoverTooltip, type DecorationSet, type Tooltip 
 import { foldService } from "@codemirror/language";
 import type { BrokenDto, HighlightDto, ProblemMark, RangeDto } from "../api/bindings";
 import { t, worded } from "../i18n/i18n.svelte";
+import { live } from "../i18n/live.svelte";
 import { classOf } from "../problems/anchors";
 
 /** The CSS class of a tree-sitter capture: the theme knows a few families. */
@@ -190,9 +191,8 @@ export function brokenTooltip(view: EditorView, pos: number): Tooltip | null {
       dom.className = "cm-problem";
       // Of the text as it is now: lines may have come or gone since the core's answer.
       const { doc } = view.state;
-      const line = doc.lineAt(Math.min(broken.range.from, doc.length)).number;
-      dom.textContent = t("source-line", { what: worded(broken.message), line });
-      return { dom };
+      const line = String(doc.lineAt(Math.min(broken.range.from, doc.length)).number);
+      return { dom, destroy: live(() => (dom.textContent = t("source-line", { what: worded(broken.message), line }))) };
     },
   };
 }

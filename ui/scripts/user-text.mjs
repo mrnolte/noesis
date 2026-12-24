@@ -15,10 +15,13 @@ const SHOWN = new Set(["title", "placeholder", "alt", "label", "aria-label", "ar
 /** Properties that hold words by their name, whatever these read like. */
 const TELLING = new Set(["blocked", "caption", "group", "heading", "hint", "label", "many", "noun", "one", "placeholder", "plural", "reason", "text", "tip", "title", "tooltip", "why"]);
 
+/** Properties of an element that show what they are set to, besides those of {@link TELLING}. */
+const SHOWN_PROPERTIES = new Set(["alt", "ariaDescription", "ariaLabel", "ariaPlaceholder", "ariaRoleDescription", "ariaValueText", "innerText", "textContent"]);
+
 /** Functions whose texts are no words for the user: selectors, events, patterns, ids of messages, the log. */
 const CODE_CALLS = new Set([
   "addEventListener", "closest", "getAttribute", "getPropertyValue", "getContext", "logError", "matches", "matchMedia", "msg", "oneOf",
-  "querySelector", "querySelectorAll", "removeEventListener", "removeProperty", "setAttribute", "setContext", "setProperty", "t",
+  "querySelector", "querySelectorAll", "removeEventListener", "removeProperty", "setContext", "setProperty", "t",
 ]);
 
 /** @typedef {{ file: string, line: number, start: number, end: number, kind: string, text: string }} Finding */
@@ -32,7 +35,21 @@ const hasLetters = (text) => /\p{L}/u.test(text);
  *  @type {(text: string, codes: Set<string>) => boolean} */
 const readsAsWords = (text, codes) =>
   !codes.has(text) &&
-  (/\p{L}[\p{L}\d’'”)]*[,;:.…]? +(?:[^\p{L}\s]{1,2} +)?[„“(]?[\p{L}\d]/u.test(text) || /^\s*(?:\p{Lu}\p{Ll}+|\p{Lu}{4,})[.:…!?]*\s*$/u.test(text) || /\p{L}…/u.test(text));
+  (/\p{L}[\p{L}\d’'”)]*[,;:.…]? +(?:[^\p{L}\s]{1,2} +)?[„“(]?[\p{L}\d]/u.test(text) || /^\s*(?:\p{Lu}\p{Ll}+(?:-\p{Lu}\p{Ll}+)*|\p{Lu}{4,})[.:…!?]*\s*$/u.test(text) || /\p{L}…/u.test(text));
+
+/** The name `node`, the key of a property or the left side of an assignment, gives what it holds; `""` for a computed one.
+ *  @type {(node: Node) => string} */
+function nameOf(node) {
+  if (node.type === "MemberExpression") return node.computed ? "" : nameOf(node.property);
+  return node.type === "Identifier" ? node.name : typeof node.value === "string" ? node.value : "";
+}
+
+/** Whether the function `node` says that it returns any text: what it returns is then no code, whatever types name it.
+ *  @type {(node: Node) => boolean} */
+const returnsText = (node) => {
+  const type = node.returnType?.typeAnnotation;
+  return (type?.type === "TSUnionType" ? type.types : [type]).some((/** @type {Node} */ one) => one?.type === "TSStringKeyword");
+};
 
 /** The program or component in `text`.
  *  @type {(file: string, text: string) => { ast: Node, offset: number }} */
@@ -79,9 +96,28 @@ function runsOf(nodes) {
   return runs.filter((run) => run.length > 0);
 }
 
+/** No text is a code. */
+const NO_CODES = /** @type {Set<string>} */ (new Set());
+
 /** The words in `ast`, `shown` where the page shows the value whatever it reads like.
  *  @type {(ast: Node, codes: Set<string>, add: (node: Node, kind: string, text: string) => void) => void} */
 function wordsIn(ast, codes, add) {
+  /** Whether the function being read returns any text. */
+  let text = false;
+  /** Reads what the function `node` holds. @type {(node: Node, read: () => void) => void} */
+  const inFunction = (node, read) => {
+    const outer = text;
+    text = returnsText(node);
+    read();
+    text = outer;
+  };
+  /** Reads `node`, which a function returns. @type {(node: Node, shown: boolean) => void} */
+  const returned = (node, shown) => {
+    const outer = codes;
+    if (text) codes = NO_CODES;
+    walk(node, shown);
+    codes = outer;
+  };
   /** @type {(node: Node, shown: boolean) => void} */
   const walk = (node, shown) => {
     const each = (/** @type {boolean} */ on) => children(node, (child) => walk(child, on));
@@ -91,7 +127,7 @@ function wordsIn(ast, codes, add) {
         return;
       case "TemplateLiteral": {
         const text = templateText(node);
-        if (shown ? hasLetters(text) : readsAsWords(text.replaceAll("{}", " x "), codes) && hasLetters(text) && /\p{L}{2} | \p{L}{2}/u.test(text)) add(node, "template", text);
+        if (shown ? hasLetters(text) : readsAsWords(text.replaceAll("{}", " x "), codes) && hasLetters(text) && /\p{L}{2}[.,;:!?)]* | \(?\p{L}{2}/u.test(text)) add(node, "template", text);
         node.expressions.forEach((/** @type {Node} */ e) => walk(e, shown));
         return;
       }
@@ -149,6 +185,12 @@ function wordsIn(ast, codes, add) {
       case "NewExpression": {
         const callee = node.callee.type === "MemberExpression" ? node.callee.property.name : node.callee.name;
         walk(node.callee, false);
+        if (callee === "setAttribute") {
+          const [name, value] = node.arguments;
+          const shows = name?.type === "Literal" && SHOWN.has(name.value);
+          if (value && (shows || (value.type !== "Literal" && value.type !== "TemplateLiteral") || name.type !== "Literal")) walk(value, shows);
+          return;
+        }
         for (const argument of node.arguments) if (!CODE_CALLS.has(callee) || (argument.type !== "Literal" && argument.type !== "TemplateLiteral")) walk(argument, false);
         return;
       }
@@ -168,11 +210,33 @@ function wordsIn(ast, codes, add) {
       case "ArrowFunctionExpression":
         // Of `title: (ctx) => …` the result shows.
         for (const parameter of node.params) walk(parameter, false);
-        walk(node.body, shown && node.body.type !== "BlockStatement");
+        inFunction(node, () => (node.body.type === "BlockStatement" ? walk(node.body, false) : returned(node.body, shown)));
         return;
       case "FunctionExpression":
       case "FunctionDeclaration":
-        return each(false);
+        return inFunction(node, () => each(false));
+      case "ReturnStatement":
+        if (node.argument) returned(node.argument, false);
+        return;
+      case "AssignmentExpression": {
+        const shows = node.left.type === "MemberExpression" && (TELLING.has(nameOf(node.left)) || SHOWN_PROPERTIES.has(nameOf(node.left)));
+        walk(node.left, false);
+        walk(node.right, shows);
+        return;
+      }
+      case "ObjectPattern":
+        // The default of a property or a parameter goes by the name the caller gives it.
+        for (const property of node.properties) {
+          const value = property.value;
+          if (value?.type === "AssignmentPattern") {
+            walk(value.left, false);
+            walk(value.right, !property.computed && TELLING.has(nameOf(property.key)));
+          } else walk(property.type === "Property" ? value : property, false);
+        }
+        return;
+      case "PropertyDefinition":
+        if (node.value) walk(node.value, !node.computed && TELLING.has(nameOf(node.key)));
+        return;
       case "ImportDeclaration":
       case "ExportAllDeclaration":
       case "StyleSheet":

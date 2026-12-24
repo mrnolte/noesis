@@ -1,16 +1,15 @@
-import { worded } from "../i18n/i18n.svelte";
-import { shownAt } from "../fixtures";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AddSource, ExternalDrop, PathInfo, SkippedEntry } from "../api/bindings";
 import { dragging } from "../drag/drag.svelte";
+import { shownAt } from "../fixtures";
+import { worded } from "../i18n/i18n.svelte";
 import { Workspace } from "./workspace.svelte";
 import { editorItems, FileDrops, folderUnder } from "./filedrops.svelte";
 import type { TabDrop } from "./tabdrop";
 import { uiSettings } from "../settings.svelte";
 import { cleanUp, uiSettingsOf, until } from "../../test/helpers";
-
 
 afterEach(() =>
   cleanUp({

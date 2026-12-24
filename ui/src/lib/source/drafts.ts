@@ -5,6 +5,7 @@ import { EditorState, StateEffect, StateField, type Extension, type Text } from 
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import type { MenuEntry } from "../shell/menu";
 import { t } from "../i18n/i18n.svelte";
+import { LiveWords } from "../i18n/live.svelte";
 
 /** A draft: where it would go in the editor's text, what was typed, and what it deleted. */
 export interface Draft {
@@ -72,11 +73,13 @@ export function draftLabel(draft: Draft): string {
     if (chars.length === 0) return t("source-whitespace");
     return chars.length > 40 ? `${chars.slice(0, 40).join("")}…` : chars.join("");
   };
-  return draft.text !== "" ? t("source-your-input", { text: short(draft.text) }) : `Deleted: ${short(draft.deleted)}`;
+  return draft.text !== "" ? t("source-your-input", { text: short(draft.text) }) : t("source-deleted", { text: short(draft.deleted) });
 }
 
 /** The buttons of the draft `id` in `view`. They stay while the draft moves, so they name it by its id alone. */
 export type DraftMenu = (view: EditorView, id: number) => MenuEntry[];
+
+const words = new LiveWords();
 
 class DraftWidget extends WidgetType {
   constructor(
@@ -100,21 +103,29 @@ class DraftWidget extends WidgetType {
     label.className = "cm-draft-label";
     label.id = `cm-draft-${this.draft.id}`;
     box.setAttribute("aria-labelledby", label.id);
-    label.textContent = draftLabel(this.draft);
     box.append(label);
-    for (const entry of this.menu(view, this.draft.id)) {
-      if (entry.kind !== "item") continue;
+    const actions = () => this.menu(view, this.draft.id).filter((entry) => entry.kind === "item");
+    const buttons = actions().map((entry) => {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "cm-draft-action";
-      button.textContent = entry.label;
       button.disabled = entry.disabled === true;
-      if (entry.title) button.title = entry.title;
       button.onmousedown = (event) => event.preventDefault();
       button.onclick = () => entry.run();
       box.append(button);
-    }
+      return button;
+    });
+    words.add(box, () => {
+      label.textContent = draftLabel(this.draft);
+      actions().forEach((entry, at) => {
+        buttons[at].textContent = entry.label;
+        buttons[at].title = entry.title ?? "";
+      });
+    });
     return box;
+  }
+  destroy(dom: HTMLElement) {
+    words.drop(dom);
   }
   ignoreEvent() {
     return true;

@@ -1043,7 +1043,7 @@ export class Workspace {
   /** The file name of `doc`, for dialogs. */
   fileName(doc: number): string {
     const path = this.infos().find((d) => d.id === doc)?.path.path ?? this.documents.get(doc)?.path.path;
-    return (path === undefined ? undefined : fileName(path)) ?? this.documents.get(doc)?.name ?? t("notify-document", { id: doc });
+    return (path === undefined ? undefined : fileName(path)) ?? this.documents.get(doc)?.name ?? t("notify-document", { id: String(doc) });
   }
 
   /** Whether the project of this window may close: every window of it agreed (saved, or its changes may go). The app

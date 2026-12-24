@@ -65,7 +65,7 @@
   <TableRow table="usages" cls={[editable ? "" : "ro", row.stale ? "stale" : ""].join(" ")} label={row.tokens.map((t) => t.text).join("")}>
     <span class="mk">
       {#if row.stale}
-        <span class="warn" title={t("row-source-error", { line: row.stale.line })}><Warning /></span>
+        <span class="warn" title={t("row-source-error", { line: String(row.stale.line) })}><Warning /></span>
       {/if}
     </span>
     <span class="td owners">

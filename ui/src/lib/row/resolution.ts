@@ -10,15 +10,15 @@ import { t } from "../i18n/i18n.svelte";
 export function sourceName(source: ImportSource): string {
   switch (source.type) {
     case "Catalog":
-      return "Catalog";
+      return t("import-from-catalog");
     case "ProjectFile":
-      return "Project";
+      return t("import-from-project");
     case "File":
-      return "File";
+      return t("import-from-file");
     case "Web":
-      return "Web";
+      return t("import-from-web");
     case "Unresolved":
-      return "Unresolved";
+      return t("import-unresolved");
     case "NotLoaded":
       return t("why-not-loaded");
   }

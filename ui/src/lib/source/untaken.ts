@@ -5,6 +5,7 @@ import { StateEffect, StateField, type EditorState, type Extension, type Range }
 import { Decoration, EditorView, WidgetType, hoverTooltip, type DecorationSet } from "@codemirror/view";
 import type { Untaken } from "./input";
 import { t, worded } from "../i18n/i18n.svelte";
+import { live } from "../i18n/live.svelte";
 
 /** New ranges not taken and why, or `null`: the core took the input. */
 export const setUntaken = StateEffect.define<{ ranges: Untaken[]; reason: Message } | null>();
@@ -75,8 +76,7 @@ export function untaken(): Extension {
         create: () => {
           const dom = document.createElement("div");
           dom.className = "cm-problem";
-          dom.textContent = t("source-not-taken-why", { why: untakenReason(view.state) });
-          return { dom };
+          return { dom, destroy: live(() => (dom.textContent = t("source-not-taken-why", { why: untakenReason(view.state) }))) };
         },
       };
     }),

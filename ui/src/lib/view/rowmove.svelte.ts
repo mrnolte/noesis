@@ -1,7 +1,7 @@
 // Moving rows of a view tab: in the text of the ontology (Move Up/Down, the grip) and to another ontology (the pill).
 
-import { commands, type AxiomIdDto, type MovePreview, type Row, type TextItemDto } from "../api/bindings";
-import { t, worded } from "../i18n/i18n.svelte";
+import { commands, type AxiomIdDto, type Message, type MovePreview, type Row, type TextItemDto } from "../api/bindings";
+import { msg, t, worded } from "../i18n/i18n.svelte";
 import { call } from "../api/core";
 import { startDrag } from "../drag/drag.svelte";
 import { icons } from "../icons";
@@ -14,12 +14,16 @@ import type { MenuAction, Order } from "./menus";
 import { gapAt, moveStep, moveTo, ORDERED_GROUPS, orderOf, textItem } from "./reorder";
 import type { ViewState } from "./state.svelte";
 
+/** An ontology the rows may go to; why it cannot be picked and what the move needs are worded when they show. */
+type PickTarget = Omit<PickItem, "blocked" | "sign"> & { blocked?: Message; sign?: Message };
+
 /** The open pill popup: where the rows may go, the previews as they come. */
 export interface PillMenu {
-  heading: string;
-  targets: PickItem[];
+  heading: Message;
+  targets: PickTarget[];
   previews: Map<number, MovePreview | null>;
-  extra: MenuEntry[];
+  /** The entries below them, worded when they show. */
+  extra: () => MenuEntry[];
   anchor: HTMLElement;
   ids: AxiomIdDto[];
 }
@@ -136,10 +140,10 @@ export class RowMoves {
     const name = (doc: number) => ws.documents.get(doc)?.name ?? ws.fileName(doc);
     const doc = row.provenance.doc;
     const opened: PillMenu = {
-      heading: ids.length > 1 ? t("move-rows-to", { count: ids.length }) : t("move-row-to"),
-      targets: infos.map((info) => ({ id: info.id, name: name(info.id), tag: ws.tagClass(info.id), pending: true }) as PickItem),
+      heading: ids.length > 1 ? msg("move-rows-to", { count: ids.length }) : msg("move-row-to"),
+      targets: infos.map((info) => ({ id: info.id, name: name(info.id), tag: ws.tagClass(info.id), pending: true })),
       previews: new Map(),
-      extra: targetEntries(viewMenuContext(ws, this.s.current, { type: "pill", doc, current: ws.current === doc }, this.runMenu)),
+      extra: () => targetEntries(viewMenuContext(ws, this.s.current, { type: "pill", doc, current: ws.current === doc }, this.runMenu)),
       anchor: element,
       ids,
     };
@@ -155,12 +159,20 @@ export class RowMoves {
           shown.previews.set(info.id, preview);
           item.pending = false;
           const blocker = preview?.checks.find((c) => c.blocker)?.message;
-          if (preview === null) item.blocked = t("move-cannot-plan");
-          else if (blocker !== undefined) item.blocked = worded(blocker);
-          else if (preview.imports.length > 0) item.sign = t("move-needs-import", { imports: preview.imports.map((p) => p.name).join(", ") });
+          if (preview === null) item.blocked = msg("move-cannot-plan");
+          else if (blocker !== undefined) item.blocked = blocker;
+          else if (preview.imports.length > 0) item.sign = msg("move-needs-import", { imports: preview.imports.map((p) => p.name).join(", ") });
         });
     });
   };
+
+  /** What the open pill popup shows, in the language of the page. */
+  readonly pillShown = $derived.by(() => {
+    if (this.pill === null) return null;
+    const { heading, targets, extra, anchor } = this.pill;
+    const say = (message: Message | undefined) => message && worded(message);
+    return { heading: worded(heading), targets: targets.map((target): PickItem => ({ ...target, blocked: say(target.blocked), sign: say(target.sign) })), extra: extra(), anchor };
+  });
 
   /** The rows of the open pill go to `target`; with imports to add, through Move Axioms. */
   readonly pickPill = (target: PickItem) => {

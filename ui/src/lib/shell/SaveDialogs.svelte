@@ -34,7 +34,7 @@
     {/if}
     {#snippet footer()}
       <button type="button" class="btn" onclick={() => saving.takeExternal(docs)}
-        >{allDeleted ? t("disk-discard-mine") : t("disk-discard-mine-tip")}</button
+        >{allDeleted ? t("disk-discard-mine") : t("disk-take-external")}</button
       >
       {#if !dialog.deleted}
         <button type="button" class="btn" onclick={() => saving.merge(docs)}>{t("button-merge")}</button>

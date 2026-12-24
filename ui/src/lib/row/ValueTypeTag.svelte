@@ -31,7 +31,7 @@
     ["Language", msg("language-window")],
     ["Datatype", msg("kind-title", { kind: oneOf("Datatype") })],
     ["Iri", msg("iri")],
-    ["Plain", msg("none")],
+    ["Plain", msg("value-type-without")],
   ];
   let open = $state(false);
   let segment: Segment = $state("Plain");
@@ -110,9 +110,9 @@
     none={label === ""}
     {open}
     disabled={!editable}
-    title={`${label === "" ? t("none") : label}
+    title={`${label === "" ? t("value-type-without") : label}
 ${editable ? t("value-type-change") : t("value-type")}`}
-    label={t("value-type-named", { name: label === "" ? msg("none") : label })}
+    label={t("value-type-named", { name: label === "" ? msg("value-type-without") : label })}
     onclick={toggle}
   /></span
 >

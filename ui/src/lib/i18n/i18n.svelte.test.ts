@@ -23,6 +23,13 @@ test("both languages have the same messages with the same arguments", () => {
   expect([...messagesOf([source("de", "core.ftl")]).keys()]).toEqual([...messagesOf([source("en", "core.ftl")]).keys()]);
 });
 
+test("to suppress a problem has a word of its own in both languages", () => {
+  const words = (language: string) => new Map(["core.ftl", "ui.ftl"].flatMap((file) => [...source(language, file).matchAll(/^([a-z-]+) = (.*)$/gm)].map(([, id, text]) => [id, text] as const)));
+  const german = words("de");
+  const said = (word: RegExp, texts: Map<string, string>) => [...texts].filter(([, text]) => word.test(text)).map(([id]) => id).sort();
+  expect(said(/unterdrück/i, german)).toEqual(said(/suppress/i, words("en")));
+});
+
 const shared = cases as unknown as { message: Message; en: string; de: string }[];
 test.each(shared)("$message.id is worded as the core words it", ({ message, en, de }) => {
   expect(worded(message, "en")).toBe(en);

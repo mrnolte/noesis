@@ -3,7 +3,6 @@
   Opening creates a project window; the native shell hides Welcome when that window is ready.
 -->
 <script lang="ts">
-  import { openDialogWords } from "../lib/shell/opendialog";
   import { open as openAction } from "../lib/actions/file";
   import { dispatch } from "../lib/actions/keymap";
   import { actionTip } from "../lib/actions/menus";
@@ -19,6 +18,7 @@
   import Logo from "../lib/shell/Logo.svelte";
   import WindowButtons from "../lib/shell/WindowButtons.svelte";
   import { composing } from "../lib/shell/keys";
+  import { openDialogWords } from "../lib/shell/opendialog";
   import { firstOpenable, matching } from "../lib/shell/recent";
   import { ago } from "../lib/time";
   import { changeUiSetting, uiSettings } from "../lib/settings.svelte";

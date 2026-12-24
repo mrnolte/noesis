@@ -212,12 +212,12 @@ wide-tables-whole-tip = Die Ansicht ist so breit wie ihre breiteste Tabelle und 
 ## Probleme und Entwürfe
 
 action-fixes-list = Quickfixes des Problems
-action-suppress-here = Hier ausblenden
-action-suppress-in-file = In der Datei ausblenden
+action-suppress-here = Hier unterdrücken
+action-suppress-in-file = In der Datei unterdrücken
 action-disable-rule = Regel abschalten
 action-disable-this-rule = Regel { $rule } abschalten
 action-copy-message = Meldung kopieren
-why-only-in-file = Lässt sich nur in der ganzen Datei ausblenden
+why-only-in-file = Lässt sich nur in der ganzen Datei unterdrücken
 action-apply-again = Erneut anwenden
 tip-apply-again = Fügt den Entwurf in den jetzigen Text ein, anstelle dessen, was er gelöscht hat, falls das noch da ist
 action-discard = Verwerfen
@@ -369,14 +369,14 @@ popup-imported = Importiert aus { $file } — Schreibgeschützt
 popup-deprecated = Veraltet
 popup-visible = Sichtbar über
 popup-resource = Ressource — nicht in der Signatur der Ontologie
-popup-ontology = Ontologie ({ $file })
+popup-ontology = Ontologie ({ $format })
 popup-import-cycle = Importzyklus: führt zu einem Dokument auf dem eigenen Pfad zurück
 refresh-web = Aktualisieren: erneut aus dem Web abrufen
 refresh-something = { $name } aktualisieren
 
 ## Probleme
 
-problems-suppress = Ausblenden ▸
+problems-suppress = Unterdrücken ▸
 problems-checking = Prüfung läuft
 problems-still-checking = Prüfung läuft noch
 problems-still-checking-project = Das Projekt wird noch geprüft …
@@ -459,6 +459,10 @@ import-named = Import { $name }
 import-indirect-named = Indirekter Import { $name }
 import-loaded = Geladen
 import-unresolved = Nicht aufgelöst
+import-from-catalog = Katalog
+import-from-project = Projekt
+import-from-file = Datei
+import-from-web = Web
 import-itself = Sich selbst
 import-itself-tip = Die Ontologie importiert sich selbst; der Import bewirkt nichts
 import-cycle = Zyklus
@@ -664,7 +668,7 @@ remember-decision = Entscheidung merken
 
 disk-merge-why = „Zusammenführen“ übernimmt die Änderungen auf der Platte in die eigenen; wo beide dasselbe Axiom geändert haben, bleibt die eigene Fassung.
 disk-discard-mine = Eigene verwerfen
-disk-discard-mine-tip = Externe Änderungen übernehmen und eigene verwerfen
+disk-take-external = Externe Änderungen übernehmen und eigene verwerfen
 disk-keep-recreate = Eigene behalten (Speichern legt die Datei neu an)
 disk-keep-overwrite = Eigene behalten (Speichern überschreibt die Datei)
 disk-changed = Auf der Platte geändert: { $name }
@@ -684,7 +688,7 @@ save-text-gone = Die Datei ist weg. Der Text geht beim Schließen ohne Speichern
 save-text-gone-read-only = Die Datei ist weg. Der Text geht beim Schließen verloren.
 save-text-unsaved = Die Datei hat ungespeicherte Änderungen. Sie gehen beim Schließen ohne Speichern verloren.
 save-input-why = Die Ontologie hat Eingaben im Quelltext nicht übernommen. Fortfahren verwirft sie; Abbrechen lässt sie weiter bearbeiten.
-save-auto-failed = Automatisches Speichern gescheitert: { $why }
+save-auto-failed = Automatisches Speichern gescheitert: { $files }
 save-input-not-saved = Nicht übernommene Eingaben sind nicht gespeichert: { $files }
 merge-applied = Externe Änderungen übernommen
 merge-applied-to = Externe Änderungen übernommen: { $files }
@@ -711,6 +715,7 @@ source-kept = Eingabe als Entwurf behalten: { $why }
 source-refused = Abgelehnt
 source-whitespace = Leerraum
 source-your-input = Eingabe: { $text }
+source-deleted = Gelöscht: { $text }
 source-line = { $what } (Zeile { $line })
 text-cannot-open = Die Datei lässt sich nicht öffnen
 text-not-utf8 = Lässt sich nicht öffnen: kein UTF-8-Text
@@ -869,7 +874,8 @@ characteristics = Merkmale
 field-hint = Eingabe Übernehmen · Esc Abbrechen
 field-hint-lines = { field-hint } · Umschalt+Eingabe Neue Zeile
 value-type-named = Werttyp { $name }
-value-type-none = ohne
+value-type-none = Ohne
+value-type-without = Ohne
 column-usages = Verwendungen
 section-prefix = Präfix
 move-row-to = Verschieben nach
@@ -921,24 +927,30 @@ language-targets-changed = Anderswo geändert auf { $targets }: Auswahl prüfen 
 
 dialog-names-more = { $names } und { $count } weitere
 dialog-delete-axioms = { $entities ->
-    [one] Mit ihr entfernt: { axioms-count }
-   *[other] Mit ihnen entfernt: { axioms-count }
+    [one] { $count ->
+        [one] { axioms-count } wird mit ihr entfernt:
+   *[other] { axioms-count } werden mit ihr entfernt:
+        }
+   *[other] { $count ->
+        [one] { axioms-count } wird mit ihnen entfernt:
+   *[other] { axioms-count } werden mit ihnen entfernt:
+        }
     }
 dialog-undo-off-gone = { $count ->
-    [one] „Rückgängig“ ist abgeschaltet: Bearbeiten ▸ Rückgängig holt es nicht zurück. Das Löschen ist endgültig.
-   *[other] „Rückgängig“ ist abgeschaltet: Bearbeiten ▸ Rückgängig holt sie nicht zurück. Das Löschen ist endgültig.
+    [one] „Rückgängig“ ist abgeschaltet: Lässt sich mit Bearbeiten ▸ Rückgängig nicht zurückholen. Das Löschen ist endgültig.
+   *[other] „Rückgängig“ ist abgeschaltet: Lassen sich mit Bearbeiten ▸ Rückgängig nicht zurückholen. Das Löschen ist endgültig.
     }
 dialog-undo-off-trash = { $count ->
-    [one] „Rückgängig“ ist abgeschaltet: Bearbeiten ▸ Rückgängig holt es nicht zurück. Es kommt in den Papierkorb.
-   *[other] „Rückgängig“ ist abgeschaltet: Bearbeiten ▸ Rückgängig holt sie nicht zurück. Sie kommen in den Papierkorb.
+    [one] „Rückgängig“ ist abgeschaltet: Lässt sich mit Bearbeiten ▸ Rückgängig nicht zurückholen. Kommt in den Papierkorb.
+   *[other] „Rückgängig“ ist abgeschaltet: Lassen sich mit Bearbeiten ▸ Rückgängig nicht zurückholen. Kommen in den Papierkorb.
     }
 dialog-to-trash = { $count ->
-    [one] Kommt in den Papierkorb; Bearbeiten ▸ Rückgängig holt es zurück.
-   *[other] Kommen in den Papierkorb; Bearbeiten ▸ Rückgängig holt sie zurück.
+    [one] Kommt in den Papierkorb; lässt sich mit Bearbeiten ▸ Rückgängig zurückholen.
+   *[other] Kommen in den Papierkorb; lassen sich mit Bearbeiten ▸ Rückgängig zurückholen.
     }
 dialog-kept = { $count ->
-    [one] Bleibt im Speicher, bis Noesis beendet wird; Bearbeiten ▸ Rückgängig holt es zurück.
-   *[other] Bleiben im Speicher, bis Noesis beendet wird; Bearbeiten ▸ Rückgängig holt sie zurück.
+    [one] Bleibt im Speicher, bis Noesis beendet wird; lässt sich mit Bearbeiten ▸ Rückgängig zurückholen.
+   *[other] Bleiben im Speicher, bis Noesis beendet wird; lassen sich mit Bearbeiten ▸ Rückgängig zurückholen.
     }
 drop-outside = { $count ->
     [one] Die Datei liegt nicht im Projekt. In den Projektordner kopieren oder als eigenes Projekt öffnen?

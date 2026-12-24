@@ -3,20 +3,24 @@
 import type { ErrorDto, Message } from "./bindings";
 import { foreign, worded } from "../i18n/i18n.svelte";
 
-/** An error of the core, as the bindings deliver it. */
-export class CoreError extends Error {
-  readonly error: ErrorDto;
-
-  constructor(error: ErrorDto) {
+/** An error with a message for the user. */
+export class Refused extends Error {
+  constructor(readonly why: Message) {
     // For the log, which is English; what shows is the message (`messageOf`).
-    super(worded(error.message, "en"));
-    this.error = error;
+    super(worded(why, "en"));
+  }
+}
+
+/** An error of the core, as the bindings deliver it. */
+export class CoreError extends Refused {
+  constructor(readonly error: ErrorDto) {
+    super(error.message);
   }
 }
 
 /** What `err` says, for places that keep it and word it when they show it. */
 export function messageOf(err: unknown): Message {
-  if (err instanceof CoreError) return err.error.message;
+  if (err instanceof Refused) return err.why;
   return foreign(err instanceof Error ? err.message : String(err));
 }
 

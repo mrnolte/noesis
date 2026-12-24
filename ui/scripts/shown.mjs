@@ -33,6 +33,10 @@ export function guarded(file, text) {
     if (node.type.startsWith("TS") && !node.expression) return;
     if (node.type === "ImportDeclaration" || node.type === "StyleSheet") return;
     if (node.type === "Fragment") for (const child of node.nodes) if (child.type === "ExpressionTag") wrap(child.expression);
+    // Several parts make a text; one alone keeps its type, which the attribute checks.
+    if ((node.type === "Attribute" || node.type === "StyleDirective") && Array.isArray(node.value) && node.value.length > 1) {
+      for (const part of node.value) if (part.type === "ExpressionTag") wrap(part.expression);
+    }
     if (node.type === "TemplateLiteral") for (const expression of node.expressions) wrap(expression);
     if (node.type === "BinaryExpression" && node.operator === "+") for (const side of [node.left, node.right]) if (side.type !== "Literal") wrap(side);
     // Of a list, not `RangeSet.join`, which joins something else.
