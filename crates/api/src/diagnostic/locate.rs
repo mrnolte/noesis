@@ -468,15 +468,22 @@ enum Needles {
     Literal(Vec<String>),
 }
 
-/// The literals and comments of `source` that overlap `range`.
+/// The literals and comments of `source` that overlap `range`, without the datatype a literal names.
 fn quoted_in(source: &SourceText, range: Range<usize>) -> Vec<Range<usize>> {
     source
         .tree()
         .highlights_in(range)
         .unwrap_or_default()
         .into_iter()
-        .filter(|h| h.capture == "string" || h.capture.starts_with("comment"))
-        .map(|h| h.range)
+        .filter_map(|h| match h.capture {
+            // Functional and Manchester Syntax capture a literal with a datatype as a whole.
+            "constant.builtin" => {
+                let text = source.text().slice(h.range.clone());
+                let end = text.rfind('"')?;
+                Some(h.range.start..h.range.start + end + 1)
+            }
+            capture => (capture == "string" || capture.starts_with("comment")).then_some(h.range),
+        })
         .collect()
 }
 
