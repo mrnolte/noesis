@@ -260,8 +260,12 @@ fn save_is_atomic_original_survives_failure() {
         .unwrap();
     let before = fs::read(&path).unwrap();
     job.path = path.join("o.ofn");
+    let create = SaveOptions {
+        overwrite: Some(save::FileVersion::Missing),
+        ..REWRITE
+    };
     assert!(matches!(
-        save::write(&job, &overwrite(&job.path)),
+        save::write(&job, &create),
         Err(SaveError::Io { .. })
     ));
     assert_eq!(fs::read(&path).unwrap(), before);
