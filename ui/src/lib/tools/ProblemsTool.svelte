@@ -286,6 +286,14 @@
     return out;
   });
 
+  // A row selected while it was loading: once its problem is there, that is the selected row.
+  $effect(() => {
+    const at = selected;
+    if (at === null || !at.startsWith("x:")) return;
+    const row = rows.find((r) => r.type === "problem" && rowKey.pending(keyOf(r.group.key), r.index) === at);
+    if (row) selected = row.key;
+  });
+
   /** The items in the DOM, as the list last said. */
   let sight = { start: 0, end: 30 };
   function refill() {

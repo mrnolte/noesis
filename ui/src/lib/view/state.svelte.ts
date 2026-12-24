@@ -7,6 +7,7 @@ import { SvelteSet } from "svelte/reactivity";
 import { commands, type AxiomIdDto, type ModelChanged, type ViewRef } from "../api/bindings";
 import type { coreActions } from "./context";
 import { call } from "../api/core";
+import { Requests } from "../async/requests";
 import type VirtualList from "../list/VirtualList.svelte";
 import { openFile } from "../popup/links";
 import { TabProblems } from "../problems/problems.svelte";
@@ -25,7 +26,7 @@ export const STALE_MS = 300;
  *  answers know already before it loads anew. */
 const SETTLE_MS = 400;
 /** How many placeholders one request fills; the next ones follow with its answer. */
-const FILL = 200;
+export const FILL = 200;
 
 /** A row in the DOM that acts on keys and menu entries. */
 export interface RowControl {
@@ -70,9 +71,9 @@ export class ViewState {
   private readonly asked = new WeakMap<Arranged["rows"], Set<string>>();
   /** The latest change told by an event. */
   private heard = 0;
-  /** The changes told that the view does not have yet, with the rows they name: a patch asks for all of them, so any
-   *  answer brings the view up to its revision, in whatever order the answers come. */
-  private behind: { revision: number; ids: AxiomIdDto[] }[] = [];
+  /** The changes told that the view does not have yet, with the rows they name: a patch asks for those that came or
+   *  changed, so any answer brings the view up to its revision, in whatever order the answers come. */
+  private behind: { revision: number; ids: AxiomIdDto[]; removed: AxiomIdDto[] }[] = [];
   /** The revision the view is right for: its own, or a later one whose changes do not concern it. */
   private through = 0;
   /** The change a load was repeated for, as it answered without it. */
@@ -215,7 +216,11 @@ export class ViewState {
       .catch(forget);
   };
 
+  /** The loads of the view: an older one brings nothing new to a view as late as its answer. */
+  private readonly loads = new Requests();
+
   readonly load = async () => {
+    const ticket = this.loads.next();
     const current = this.current;
     const key = current.key;
     const of = this.target;
@@ -226,7 +231,7 @@ export class ViewState {
       // Meanwhile the tab shows something else: that load answers.
       if (key !== current.key) return;
       const fresh = this.shown !== key;
-      if (this.view === null || fresh || next.revision >= this.view.revision) {
+      if (this.view === null || fresh || next.revision > this.view.revision || (ticket.current && next.revision === this.view.revision)) {
         this.view = next;
         this.viewChanged();
         // Deleted rows the new view does not have any more are done.
@@ -296,8 +301,15 @@ export class ViewState {
     if (this.target.type === "entity") current.readOnly = !view.head.editable;
   };
 
+  /** The view is without the rows `ids`: they need not be hidden any more. */
+  private gone(ids: AxiomIdDto[]) {
+    for (const id of ids) this.removing.delete(axiomKey(id));
+  }
+
   /** The view has all changes up to `revision`. */
   private reached(revision: number) {
+    // The rows it no longer has are done.
+    for (const change of this.behind) if (change.revision <= revision) this.gone(change.removed);
     this.behind = this.behind.filter((change) => change.revision > revision);
     this.through = Math.max(this.through, revision);
   }
@@ -367,7 +379,9 @@ export class ViewState {
       if (this.behind.length === 0 && Math.max(this.through, this.view.revision) >= before) this.through = event.revision;
       return;
     }
-    if (event.revision > this.view.revision) this.behind.push({ revision: event.revision, ids });
+    const { removed } = event.axioms;
+    if (event.revision > this.view.revision) this.behind.push({ revision: event.revision, ids, removed });
+    else this.gone(removed);
     const open = this.behind.reduce((n, change) => n + change.ids.length, event.axioms.removed.length);
     if (event.rerender || open > PATCH_LIMIT) {
       await this.load();
@@ -378,7 +392,6 @@ export class ViewState {
       const taken = await this.advance(key);
       if (taken) await this.painted(received, taken.data, taken.arranged, total);
       this.update();
-      for (const id of event.axioms.removed) this.removing.delete(axiomKey(id));
     } catch (err) {
       // An answer about the target before: the load of the one shown now is under way already.
       if (this.shown !== key || current.key !== key) return;

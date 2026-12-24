@@ -20,7 +20,7 @@ function viewOf(items: Item[], selection = new Selection()): MenuView {
     rowInfo: () => undefined,
     orderFor: () => null,
     selection,
-    selectionTarget: (): MenuTarget => ({ type: "selection", keys: [...selection.keys], count: selection.size, editable: 0, noun: NOUNS.axiom, text: "" }),
+    selectionTarget: (): MenuTarget => ({ type: "selection", keys: [...selection.keys], count: selection.size, editable: 0, noun: NOUNS.axiom }),
   };
 }
 
@@ -82,6 +82,7 @@ describe("targets of the context menu", () => {
       act: (key, what) => done.push(`act ${key} ${what}`),
       deleteSelected: () => done.push("delete"),
       selectedRows: () => [],
+      selectedText: async () => "",
       moveRow: (key, step) => done.push(`move ${key} ${step}`),
       addTo: (id) => done.push(`add ${id}`),
       toggleFold: (id) => done.push(`fold ${id}`),

@@ -19,8 +19,8 @@ pub(super) struct EntityIndexCache {
 struct IndexState {
     index: Option<Arc<EntityIndex>>,
     building: bool,
-    /// The index of the latest revision over some documents only: its revision, the
-    /// documents, the index.
+    /// The index of the latest revision over some documents only: its revision, the documents, the index. Like the
+    /// one above it holds for the names it was built with.
     scoped: Option<(Revision, Vec<DocId>, Arc<EntityIndex>)>,
 }
 
@@ -188,7 +188,7 @@ impl Core {
             .flatten()
     }
 
-    /// The entity index of the latest revision: the one built, or built now on a task.
+    /// The entity index of the latest revision with the names of the settings: the one built, or built now on a task.
     pub(super) fn entity_index(&self) -> Result<Arc<EntityIndex>, ApiError> {
         let project = self.project()?;
         let snapshot = self.inner.snapshots.latest();
@@ -198,12 +198,14 @@ impl Core {
         loop {
             if let Some(index) = &state.index
                 && index.revision() >= revision
+                && index.names_as(&project.names)
             {
                 return Ok(Arc::clone(index));
             }
             // Only source texts arrived since (or the revision moved otherwise): the documents are the same.
             if let Some(index) = &state.index
                 && index.fits(&snapshot)
+                && index.names_as(&project.names)
             {
                 let index = Arc::new(index.at(revision));
                 state.index = Some(Arc::clone(&index));
@@ -232,13 +234,15 @@ impl Core {
                 only: None,
             })
             .wait();
+        // The settings can have changed during the build: an index with the names before does not take the place of
+        // one with those now.
+        let current = self.project().is_ok_and(|now| *now.names == *project.names);
         let mut state = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
         let result = crate::task::done(outcome).inspect(|index| {
-            let newer = state
-                .index
-                .as_ref()
-                .is_none_or(|old| old.revision() < index.revision());
-            if newer {
+            let newer = state.index.as_ref().is_none_or(|old| {
+                old.revision() < index.revision() || !old.names_as(&project.names)
+            });
+            if newer && current {
                 state.index = Some(Arc::clone(index));
                 // Views opened before it fetch names and titles again.
                 self.inner
@@ -274,12 +278,15 @@ impl Core {
         only.dedup();
         let revision = snapshot.revision();
         let cache = &state.session.entities;
+        let names = Arc::clone(&state.names);
         let kept = || {
             let state = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
             state
                 .scoped
                 .as_ref()
-                .filter(|(at, docs, _)| *at == revision && *docs == only)
+                .filter(|(at, docs, index)| {
+                    *at == revision && *docs == only && index.names_as(&names)
+                })
                 .map(|(_, _, index)| Arc::clone(index))
         };
         if let Some(index) = kept() {
@@ -298,14 +305,13 @@ impl Core {
         tasks::pause::point("scoped_index.building");
         #[cfg(test)]
         cache.scoped_builds.fetch_add(1, Ordering::SeqCst);
-        let names = Arc::clone(&state.names);
         let wanted = only.clone();
         let outcome = self
             .inner
             .tasks
             .submit(Indexing {
                 snapshot,
-                names,
+                names: Arc::clone(&names),
                 only: Some(wanted),
             })
             .wait();

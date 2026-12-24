@@ -954,6 +954,8 @@ export type CoreEventKind =
 { type: "EntityIndexReady"; payload: EntityIndexReady } | 
 /**  Views fetch the diagnostics of their documents again. */
 { type: "DiagnosticsChanged"; payload: DiagnosticsChanged } | 
+/**  The settings name entities in another way: trees and views show their names again. */
+{ type: "NamesChanged"; payload: NamesChanged } | 
 /**  The ontology view asks for the expressivity and profiles again. */
 { type: "LanguageChanged"; payload: LanguageChanged } | 
 /**  The source view of a document being mapped asks for its colors again. */
@@ -2324,7 +2326,7 @@ export type MovePreview = {
 	revision: RevisionDto,
 	/**  The axioms that move. */
 	moved: AxiomIdDto[],
-	/**  The axioms the target has already: removed from their document instead. */
+	/**  The axioms the target has already, or gets from another of the documents: removed from their document instead. */
 	removed: AxiomIdDto[],
 	/**  The axioms that are in the target already and stay as they are. */
 	unchanged: AxiomIdDto[],
@@ -2363,6 +2365,12 @@ export type NamedNewFileFormat = {
 	format: NewFileFormat,
 	/**  Its name (`Manchester Syntax`). */
 	name: string,
+};
+
+/**  The rules for the names of entities are others. */
+export type NamesChanged = {
+	/**  The latest revision; the change of the rules made none. */
+	revision: RevisionDto,
 };
 
 /**  A namespace of a prefix in the context popup. */

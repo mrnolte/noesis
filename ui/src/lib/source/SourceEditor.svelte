@@ -27,7 +27,7 @@
   import { icons } from "../icons";
   import type { Tab, Workspace } from "../shell/workspace.svelte";
   import { brokenTooltips, decorationField, folds, requestRange, setPart } from "./decorations";
-  import { external, InputQueue, typedDrafts, type Kept, type Untaken } from "./input";
+  import { external, HeldInput, InputQueue, typedDrafts, type Kept, type Untaken } from "./input";
   import { addDrafts, drafts, draftsOf } from "./drafts";
   import { DRAFT_MENU } from "../actions/draft";
   import { entries } from "../actions/menus";
@@ -247,6 +247,9 @@
     decorationTimer = setTimeout(() => void decorate(), 40);
   }
 
+  /** The version of the text the editor has: input the core took moves it on. */
+  const textBase = () => queue?.base ?? textVersion;
+
   async function decorate() {
     const ticket = shownTicket;
     if (!view || !ticket || target.type !== "ontology" || (queue && queue.busy())) return;
@@ -255,7 +258,7 @@
       const part = await call(commands.sourceDecorations(target.doc, from, to));
       // Only an answer for the text the editor has: of its target, no input open, the version of the editor's text.
       if (!ticket.current) return;
-      if (view && part.version === (queue?.base ?? textVersion) && !(queue && queue.busy())) {
+      if (view && part.version === textBase() && !(queue && queue.busy())) {
         view.dispatch({ effects: setPart.of({ ...part, from, to }) });
       }
     } catch {
@@ -289,8 +292,14 @@
     if (old && queueTab !== null && ws.sourceInputs.get(queueTab) === old) ws.sourceInputs.delete(queueTab);
     queueTab = next ? current.id : null;
     if (next) {
+      // What the editor before held is in this one now.
+      const held = ws.sourceInputs.get(current.id);
       ws.inputs.add(next);
       ws.sourceInputs.set(current.id, next);
+      if (held instanceof HeldInput) {
+        ws.inputs.delete(held);
+        ws.textsChanged();
+      }
     }
   }
 
@@ -366,12 +375,35 @@
     view.focus();
   }
 
-  /** The drafts of `state` moved onto `text`, the text the editor shows next; with input open also that. */
-  function carryDrafts(state: EditorState, text: string) {
+  /** The page is about to be built anew: what the core did not take waits for the next editor of the tab, which takes
+   *  it as drafts. */
+  function hold() {
+    // No answer still coming takes it back into this editor.
+    loads.end();
+    if (!view || !queue || shown !== current.key) return;
+    const open = queue.busy();
+    if (!open && draftsOf(view.state).length === 0) return;
+    const held = new HeldInput(queue.doc, view.state, open);
+    queue.handOver();
+    replaceQueue(null);
+    ws.inputs.add(held);
+    ws.sourceInputs.set(current.id, held);
+    ws.textsChanged();
+  }
+
+  /** What the text shown, or the editor before a rebuild of the page, has that the core did not take. */
+  function untakenOf(doc: number, key: string | null): { state: EditorState; open: boolean } | null {
+    if (shown === key && view) return { state: view.state, open: queue?.busy() ?? false };
+    const held = ws.sourceInputs.get(current.id);
+    return held instanceof HeldInput && held.doc === doc ? held : null;
+  }
+
+  /** The drafts of `state` moved onto `text`, the text the editor shows next; with input `open` also that. */
+  function carryDrafts({ state, open }: { state: EditorState; open: boolean }, text: string) {
     const spec = external(state, text);
     const change = spec ? ChangeSet.of(spec.changes, state.doc.length) : null;
     const carried = draftsOf(state).map(({ at, text, deleted }) => ({ at: change ? change.mapPos(at, -1) : at, text, deleted }));
-    return spec && queue?.busy() ? [...difference(state, spec.changes), ...carried] : carried;
+    return spec && open ? [...difference(state, spec.changes), ...carried] : carried;
   }
 
   /** What the editor has in place of the core's text, as a draft. */
@@ -410,7 +442,8 @@
       partial = source.partial;
       // Loaded anew for the same target (its text was mapped): the editor stays where it was, its drafts with it.
       const scroll = shown === key ? (view?.scrollDOM.scrollTop ?? 0) : 0;
-      const carried = shown === key && view ? carryDrafts(view.state, source.text) : [];
+      const before = untakenOf(doc, key);
+      const carried = before ? carryDrafts(before, source.text) : [];
       if (shown === key && view) queue?.handOver();
       // Also while the document is read-only: its drafts count as input not taken, and it may become editable.
       replaceQueue(inputOf(doc, opened.editor, source.version));
@@ -477,7 +510,7 @@
       if (queue?.busy()) stale = true;
       else {
         stale = false;
-        if (source.version >= textVersion) take(source.text, source.version);
+        if (source.version >= textBase()) take(source.text, source.version);
       }
     } catch {
       // The next event tries again.
@@ -643,6 +676,7 @@
   onMount(() => {
     void load();
     const stop = ws.subscribe(changed);
+    const stopRebuild = ws.onRebuild(hold);
     // The problems changed: their marks follow.
     const stopProblems = ws.onDiagnostics(() => requestDecorations());
     // The text being mapped can be colored now: the request that found it not yet asks again.
@@ -652,6 +686,7 @@
     ws.steppers.set(current.id, (forward) => void step(forward));
     return () => {
       stop();
+      stopRebuild();
       stopProblems();
       stopColors();
       ws.steppers.delete(current.id);

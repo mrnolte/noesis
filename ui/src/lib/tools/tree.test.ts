@@ -562,6 +562,25 @@ describe("pages that come late or not at all", () => {
 });
 
 describe("a page that cannot load stops nothing else", () => {
+  it("a_row_selected_while_it_loads_stays_selected_in_its_place", async () => {
+    const top = Array.from({ length: PAGE + 50 }, (_, i) => `t${i}`);
+    const tree = new TreeModel(source({ [TOP]: top, t0: top.map((id) => `below ${id}`) }));
+    await tree.load();
+    await open(tree, "t0");
+    // The last row of the inner and of the top level, both not loaded yet.
+    for (const [at, id] of [[PAGE + 50, `below t${PAGE + 49}`], [tree.rows.length - 1, `t${PAGE + 49}`]] as const) {
+      const row = tree.rows[at];
+      expect(row.node).toBeNull();
+      tree.selected = row.key;
+      tree.selection.only(row.key);
+      await tree.fill(at, at + 1);
+      expect(tree.nodeOf(tree.selected ?? "")).toBe(id);
+      expect(tree.rows[at].key).toBe(tree.selected);
+      expect(tree.selection.keys).toEqual([tree.selected]);
+      expect([tree.selection.anchor, tree.selection.focus]).toEqual([tree.selected, tree.selected]);
+    }
+  });
+
   it("restoring_goes_on_past_a_page_that_could_not_load", async () => {
     const plain = new TreeModel(source());
     await plain.load();

@@ -60,7 +60,7 @@ use crate::edit::{
 use crate::error::ApiError;
 use crate::event::{
     DiagnosticsChanged, EntityIndexReady, Event, ExternallyChanged, FilesChanged, LanguageChanged,
-    ModelChanged, ProvisionalColors,
+    ModelChanged, NamesChanged, ProvisionalColors,
 };
 use crate::files::{
     self, AddPlan, AddSource, AddedFile, FileList, FileMatches, FileText, InspectedPaths,

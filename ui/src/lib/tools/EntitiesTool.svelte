@@ -280,15 +280,18 @@
       .finally(() => (loaded = true));
     let timer: ReturnType<typeof setTimeout> | null = null;
     // The index follows the model; many quick changes (typing) are one refresh.
-    const stop = ws.subscribe(() => {
+    const later = () => {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => model.refresh().catch(report), 150);
-    });
+    };
+    const stop = ws.subscribe(later);
+    const stopNames = ws.onNames(later);
     return () => {
       ws.trees[id] = model.snapshot();
       ws.treeModels.delete(id);
       model.dispose();
       stop();
+      stopNames();
       if (timer) clearTimeout(timer);
     };
   });

@@ -5,13 +5,14 @@ import type { EntityView, FieldEditDto, ModelChanged, Row, TaskStatusDto } from 
 import { newer } from "../api/core";
 import { entity, expr, machineView, mfgView, patchOf, row, shownAt, withIds } from "../fixtures";
 import { Workspace } from "../shell/workspace.svelte";
-import { folding as freshFolding } from "./flatten";
+import { folding as freshFolding, type Item } from "./flatten";
 import ViewTab from "./ViewTab.svelte";
 import { arrangeEntity, arrangeOntology } from "./model";
 import { ViewKeys } from "./keys.svelte";
 import { RowMoves } from "./rowmove.svelte";
 import { ViewState } from "./state.svelte";
-import { cleanUp, emitCore, mountTest, pressAt, until, windowKeys } from "../../test/helpers";
+import { runMenu, type MenuHost } from "./targets";
+import { cleanUp, emitCore, mountTest, pressAt, stubClipboard, until, windowKeys } from "../../test/helpers";
 
 const MACHINE = "https://w3id.org/acme/mfg#Machine";
 
@@ -338,6 +339,33 @@ describe("entity tab", () => {
     expect(state.view?.rows.get("3:187")).toEqual(second);
   });
 
+  it("a_deleted_row_stays_away_until_the_view_has_its_deletion", async () => {
+    const without = (view: EntityView, ...keys: number[]) =>
+      withIds({ ...view, sections: view.sections.map((s) => ({ ...s, groups: s.groups.map((g) => ({ ...g, rows: g.rows.filter((r) => !keys.includes(r.id.key)) })) })) });
+    const six = without(machineView(6), 86, 187);
+    const answers: (() => void)[] = [];
+    mockIPC((cmd, args) =>
+      cmd === "view_entity_patch" ? new Promise((resolve) => answers.push(() => resolve(patchOf(six, (args as { ids: Row["id"][] }).ids)))) : null,
+    );
+    const state = machineState(machineView());
+    const removed = (revision: number, key: number): ModelChanged => ({ ...changed(revision, []), axioms: { added: [], removed: [{ doc: 3, key }], replaced: [] } });
+    state.removing.add("3:86");
+    const earlier = state.patch(removed(5, 86), 0);
+    state.removing.add("3:187");
+    const later = state.patch(removed(6, 187), 0);
+    // The answer for the first deletion knows the second already and is left to the next one.
+    answers[0]();
+    await earlier;
+    expect(state.view?.revision).toBe(4);
+    expect(state.indexOf("r:3:86")).toBe(-1);
+    answers[1]();
+    await later;
+    expect(state.view?.revision).toBe(6);
+    expect(state.indexOf("r:3:86")).toBe(-1);
+    // Done: undone, the rows would show again.
+    expect(state.removing.size).toBe(0);
+  });
+
   it("a_change_told_during_a_load_is_not_lost", async () => {
     const gear = expr(row(86, [entity("Gear", "https://w3id.org/acme/mfg#Gear")]));
     let answer!: (view: EntityView) => void;
@@ -378,6 +406,52 @@ describe("entity tab", () => {
     await sleep(80);
     expect(requested).toHaveLength(901);
     expect(new Set(requested).size).toBe(901);
+  });
+
+  it("a_selection_takes_in_the_rows_whose_content_is_still_to_come", async () => {
+    const view = machineView();
+    const group = view.sections[1].groups[1];
+    const rows = Array.from({ length: 450 }, (_, i) => expr(row(1000 + i, [entity(`P${i}`, `http://e/P${i}`)])));
+    group.rows = rows.slice(0, 100);
+    group.ids = rows.map((r) => r.id);
+    const asked: number[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd !== "view_rows") return null;
+      const ids = (args as { ids: Row["id"][] }).ids;
+      asked.push(ids.length);
+      return { revision: view.revision, rows: ids.map((id) => rows[id.key - 1000]) };
+    });
+    const state = machineState(view);
+    const ran: [string, number][] = [];
+    const keys = new ViewKeys(state, { run: async (label, list) => (ran.push([label, list.length]), true), openMenu() {}, toggleFold() {}, keyContexts: () => [] });
+    const at = (i: number) => state.items.find((it) => it.type === "entry" && it.key.endsWith(`:${1000 + i}`)) as Item;
+    const cell = document.createElement("div");
+    const press = (i: number, init: MouseEventInit = {}) => {
+      cell.onclick = (event) => keys.onpress(event, at(i));
+      cell.dispatchEvent(new MouseEvent("click", { cancelable: true, ...init }));
+    };
+    // From a row that is there to one far below that is not.
+    press(5);
+    press(440, { shiftKey: true });
+    expect(keys.movableIds()).toEqual(rows.slice(5, 441).map((r) => r.id));
+    expect(keys.selectionTarget()).toMatchObject({ type: "selection", count: 436, editable: 436 });
+    // Copied with their texts, which come a page at a time.
+    const copied = stubClipboard();
+    runMenu({ type: "copySelected" }, { ws: state.ws, view: state.view, selectedText: keys.selectedText } as MenuHost);
+    await until(() => copied.length === 1);
+    expect(copied[0].split("\n")).toEqual(rows.slice(5, 441).map((r) => r.tokens.map((t) => t.text).join("")));
+    expect(asked).toEqual([200, 141]);
+    keys.deleteSelected();
+    expect(ran).toEqual([["Delete 436 Rows", 436]]);
+    // One alone, which has no text yet to name it by.
+    press(300);
+    keys.deleteSelected();
+    expect(ran[1]).toEqual(["Delete Row", 1]);
+    // Rows that are all there are on the clipboard before the key or click is over.
+    press(5);
+    press(8, { shiftKey: true });
+    runMenu({ type: "copySelected" }, { ws: state.ws, view: state.view, selectedText: keys.selectedText } as MenuHost);
+    expect(copied[1].split("\n")).toHaveLength(4);
   });
 
   it("newer_page_does_not_change_rows_under_an_older_revision", async () => {
@@ -951,6 +1025,28 @@ describe("entity tab", () => {
     expect(calls.names.slice(before)).toEqual(["view_entity_patch"]);
     // The rows stay as they were.
     expect(document.querySelector('[data-row="r:3:86"]')).not.toBeNull();
+  });
+
+  it("other_rules_for_names_bring_the_names_of_the_view_and_its_rows", async () => {
+    const views = { current: machineView(4) };
+    await mountMachine(views);
+    views.current = withRow({ ...machineView(4), shown: { text: "machine", source: "From rdfs:label", ambiguous: null } }, 86, expr(row(86, [entity("gear", "https://w3id.org/acme/mfg#Gear")])));
+    await emitCore("NamesChanged", { revision: 4 });
+    await until(() => ws?.tab(ws.active)?.title === "machine");
+    expect(document.querySelector('[data-row="r:3:86"]')?.textContent).toContain("gear");
+  });
+
+  it("an_older_load_of_the_same_revision_does_not_bring_the_names_before", async () => {
+    const answers: ((view: EntityView) => void)[] = [];
+    mockIPC((cmd) => (cmd === "view_entity" ? new Promise((resolve) => answers.push(resolve)) : null));
+    const state = machineState(machineView(4));
+    const loads = [state.load(), state.load()];
+    const named = (text: string) => ({ ...machineView(4), shown: { text, source: "", ambiguous: null } });
+    answers[1](named("machine"));
+    await loads[1];
+    answers[0](named("Machine"));
+    await loads[0];
+    expect(state.view?.head.title).toBe("machine");
   });
 
   it("long_part_folds_at_once", async () => {

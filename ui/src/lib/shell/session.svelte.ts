@@ -21,7 +21,7 @@ import { Saving } from "./saving.svelte";
 import type { ClosedTab, Selection, Tab, ViewHandle, Workspace } from "./workspace.svelte";
 import type { InputQueue } from "../source/input";
 
-/** What the session needs of a source editor's input. */
+/** What the session needs of a source editor's input: a queue, or what is held while the editor is built anew. */
 export type SourceInput = Pick<InputQueue, "doc" | "settle" | "end" | "holdsUntaken" | "hasPending" | "inputMark" | "drained">;
 
 export class ProjectSession {
