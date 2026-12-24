@@ -17,8 +17,8 @@ const PAGES: SettingsPageDto[] = exported(pagesText);
 
 type Values = Record<string, SettingValueDto>;
 
-/** What the core says with `user` and `project` in the files, and a value of the option `broken` that does not fit. */
-function stateOf(user: Values, project: Values, broken: string | null): SettingsStateDto {
+/** What the core says with `mine` and `shared` in the files, and a value of the option `broken` that does not fit. */
+function stateOf(mine: Values, shared: Values, broken: string | null): SettingsStateDto {
   return {
     project: "/p/acme-mfg",
     files: [
@@ -27,9 +27,9 @@ function stateOf(user: Values, project: Values, broken: string | null): Settings
     ],
     options: SCHEMA.map(({ key, default: value }) => ({
       key,
-      value: project[key] ?? user[key] ?? value,
-      origin: key in project ? "Project" : key in user ? "User" : "Default",
-      set: ([["User", user], ["Project", project]] as [SettingLayer, Values][]).flatMap(([layer, values]) => (key in values ? [{ layer, value: values[key] }] : [])),
+      value: shared[key] ?? mine[key] ?? value,
+      origin: key in shared ? "Project" : key in mine ? "User" : "Default",
+      set: ([["User", mine], ["Project", shared]] as [SettingLayer, Values][]).flatMap(([layer, values]) => (key in values ? [{ layer, value: values[key] }] : [])),
       problems:
         key === broken
           ? [{ layer: "Project", message: { id: "setting-form", args: { key: { type: "Code", value: key }, form: { type: "Text", value: "`reject`, `accept`" } } } }]

@@ -243,13 +243,13 @@ it("reset_removes_the_entry_of_the_chosen_layer", async () => {
   files.inProject = { "write.read_back": bool(true) };
   await opened(files);
   show("formatting");
-  const it = () => row("write.read_back")!;
+  const option = () => row("write.read_back")!;
   // The row begins on the layer the value comes from.
-  expect(button("This Project", it()).getAttribute("aria-pressed")).toBe("true");
-  press("For Me", it());
+  expect(button("This Project", option()).getAttribute("aria-pressed")).toBe("true");
+  press("For Me", option());
   expect(input("write.read_back").checked).toBe(false);
-  expect(words(it())).toContain("The project uses: On");
-  press("Reset", it());
+  expect(words(option())).toContain("The project uses: On");
+  press("Reset", option());
   expect(input("write.read_back").checked).toBe(true);
   press("Apply");
   await saved(files, 1);
