@@ -1,19 +1,15 @@
-// The settings dialog with the options and pages of the core: each page, the end of the longest, one with what a row can say, the search with a
-// number that does not fit, and the dialog in a small window; in both themes and languages.
+// The settings dialog with the options and pages of the core: each page, the end of the longest, one with what a row can
+// say, the search with a number that does not fit, an option that waits for another, one changed elsewhere, and the
+// dialog in a small window; in both themes and languages.
 
 import { afterEach, test } from "vitest";
 import { page as screen } from "vitest/browser";
-import pagesText from "../../../../crates/api/tests/snapshots/settings__pages_export_is_current.snap?raw";
-import schemaText from "../../../../crates/api/tests/snapshots/settings__schema_export_is_current.snap?raw";
-import type { SettingLayer, SettingSpecDto, SettingsPageDto, SettingsStateDto, SettingValueDto } from "../api/bindings";
+import { PAGES, SCHEMA } from "../../test/settings";
+import type { SettingLayer, SettingsStateDto, SettingValueDto } from "../api/bindings";
+import { msg } from "../i18n/i18n.svelte";
 import { type Look, LOOKS, mockApp, mounted, projectInfo, settled, shoot, until } from "../scene";
 import { Workspace } from "../shell/workspace.svelte";
 import SettingsDialog from "./SettingsDialog.svelte";
-
-/** The JSON of a snapshot of the core, after its head. */
-const exported = (text: string) => JSON.parse(text.replaceAll("\r\n", "\n").split("\n---\n")[1]);
-const SCHEMA: SettingSpecDto[] = exported(schemaText);
-const PAGES: SettingsPageDto[] = exported(pagesText);
 
 type Values = Record<string, SettingValueDto>;
 
@@ -29,21 +25,23 @@ function stateOf(mine: Values, shared: Values, broken: string | null): SettingsS
       key,
       value: shared[key] ?? mine[key] ?? value,
       origin: key in shared ? "Project" : key in mine ? "User" : "Default",
-      set: ([["User", mine], ["Project", shared]] as [SettingLayer, Values][]).flatMap(([layer, values]) => (key in values ? [{ layer, value: values[key] }] : [])),
+      set: ([["User", mine], ["Project", shared]] as [SettingLayer, Values][]).flatMap(([layer, values]) =>
+        key in values ? [{ layer, value: values[key] }] : [],
+      ),
       problems:
         key === broken
-          ? [{ layer: "Project", message: { id: "setting-form", args: { key: { type: "Code", value: key }, form: { type: "Text", value: "`reject`, `accept`" } } } }]
+          ? [{ layer: "Project", message: msg("setting-form", { key: { type: "Code", value: key }, form: msg("form-choice", { names: "`reject`", last: "`accept`" }) }) }]
           : [],
     })),
   };
 }
 
 /** The dialog on `page` as the look has it, photographed as `name`. */
-async function scene(look: Look, page: string, name: string, state = stateOf({}, {}, null), act: () => Promise<void> = async () => {}) {
+async function scene(look: Look, page: string, name: string, state = stateOf({}, {}, null), act: (ws: Workspace) => Promise<void> = async () => {}) {
   mockApp(look, (cmd) => {
     if (cmd === "settings_schema") return SCHEMA;
     if (cmd === "settings_pages") return PAGES;
-    if (cmd === "settings_state") return state;
+    if (cmd === "settings_state") return structuredClone(state);
     return undefined;
   });
   const ws = new Workspace();
@@ -51,7 +49,7 @@ async function scene(look: Look, page: string, name: string, state = stateOf({},
   ws.settingsPage = page;
   await mounted(SettingsDialog, { ws, onclose: () => {} }, async () => {
     await until(() => document.querySelector("[data-key]") !== null, "the options");
-    await act();
+    await act(ws);
     await settled();
     await shoot(screen, `settings-${name}-${look.name}`);
   });
@@ -95,6 +93,35 @@ for (const look of LOOKS) {
       if (!field) throw new Error("no field");
       field.value = "9000";
       field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  });
+
+  // An option that waits for another one, which only the search shows.
+  test(`scene_settings_waits_${look.name}`, async () => {
+    await screen.viewport(1000, 700);
+    await scene(look, "editor-general", "waits", undefined, async () => {
+      await screen.getByRole("textbox").first().fill("save.");
+      await until(() => document.querySelector('[data-key="save.idle_seconds"]') !== null, "the option that waits");
+    });
+  });
+
+  // An option changed here and elsewhere, and one changed here whose file can no longer be changed.
+  test(`scene_settings_elsewhere_${look.name}`, async () => {
+    await screen.viewport(1000, 700);
+    const state = stateOf({}, {}, null);
+    await scene(look, "formatting", "elsewhere", state, async (ws) => {
+      document.querySelector<HTMLInputElement>('[data-key="write.read_back"] input')?.click();
+      const missing = document.querySelector('[data-key="write.missing_declarations"]');
+      missing?.querySelector<HTMLElement>(".layers button:last-child")?.click();
+      await settled();
+      missing?.querySelector<HTMLInputElement>("label:last-child input")?.click();
+      const project = state.files.find(({ layer }) => layer === "Project");
+      const readBack = state.options.find(({ key }) => key === "write.read_back");
+      if (!project || !readBack) throw new Error("no option");
+      project.locked = msg("setting-newer", { version: "2" });
+      readBack.set = [{ layer: "User", value: { type: "Bool", value: true } }];
+      ws.resyncs++;
+      await until(() => document.querySelector(".elsewhere") !== null, "the change elsewhere");
     });
   });
 

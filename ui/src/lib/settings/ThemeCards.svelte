@@ -3,7 +3,18 @@
   import type { Message, Theme } from "../api/bindings";
   import { msg, t, worded } from "../i18n/i18n.svelte";
 
-  let { value, disabled = false, onchange }: { value: Theme; disabled?: boolean; onchange: (theme: Theme) => void } = $props();
+  let {
+    value,
+    disabled = false,
+    describedby,
+    onchange,
+  }: {
+    value: Theme;
+    disabled?: boolean;
+    /** The id of what is said about the choice. */
+    describedby?: string;
+    onchange: (theme: Theme) => void;
+  } = $props();
 
   const themes: { theme: Theme; title: Message; light: boolean }[] = [
     { theme: "Dark", title: msg("theme-dark"), light: false },
@@ -11,7 +22,7 @@
   ];
 </script>
 
-<div class="thcs" role="radiogroup" aria-label={t("welcome-theme")}>
+<div class="thcs" role="radiogroup" aria-label={t("welcome-theme")} aria-describedby={describedby}>
   {#each themes as choice (choice.theme)}
     <button
       type="button"
@@ -29,7 +40,7 @@
   {/each}
 </div>
 <label class="sync">
-  <input type="checkbox" checked={value === "System"} {disabled} onchange={(e) => onchange(e.currentTarget.checked ? "System" : "Dark")} />
+  <input type="checkbox" checked={value === "System"} {disabled} aria-describedby={describedby} onchange={(e) => onchange(e.currentTarget.checked ? "System" : "Dark")} />
   {t("theme-system")}
 </label>
 

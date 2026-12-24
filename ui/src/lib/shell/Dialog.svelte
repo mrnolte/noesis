@@ -1,6 +1,6 @@
 <!--
-  Shared dialog frame with title, content and footer. Escape and backdrop clicks close it; the owner hears which. While it is open, it is
-  modal: the rest of the window is inert, Tab goes round in it and the keys of the window wait. Cleanup restores the
+  Shared dialog frame with title, content and footer. Escape and backdrop clicks close it; the owner hears which.
+  While it is open, it is modal: the rest of the window is inert, Tab goes round in it and the keys of the window wait. Cleanup restores the
   previous focus if no other element has taken focus.
 -->
 <script module lang="ts">

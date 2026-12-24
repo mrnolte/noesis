@@ -1447,7 +1447,9 @@ export interface Messages {
   "setting-unit-millis": never;
   "setting-unreadable": "why";
   "setting-version": never;
+  "settings-discard": never;
   "settings-elsewhere": "value";
+  "settings-elsewhere-all": "options";
   "settings-empty": never;
   "settings-for-me": never;
   "settings-for-me-tip": never;
@@ -1459,6 +1461,7 @@ export interface Messages {
   "settings-hits": "count";
   "settings-invalid": never;
   "settings-layer": "option";
+  "settings-locked": never;
   "settings-none": never;
   "settings-number": "number" | "unit";
   "settings-of-single-file": never;
@@ -1467,6 +1470,7 @@ export interface Messages {
   "settings-open-file": never;
   "settings-open-file-tip": never;
   "settings-open-file-why": never;
+  "settings-option": "option";
   "settings-page-appearance": never;
   "settings-page-cache": never;
   "settings-page-editor-general": never;
@@ -1492,6 +1496,7 @@ export interface Messages {
   "settings-set-in-project": never;
   "settings-take-over": never;
   "settings-title": never;
+  "settings-waits": "option";
   "settings-without-project": never;
   "settings-wrong-project": "why";
   "settings-wrong-user": "why";

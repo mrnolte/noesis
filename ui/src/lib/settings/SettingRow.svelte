@@ -13,7 +13,7 @@
   import Prose from "./Prose.svelte";
   import ThemeCards from "./ThemeCards.svelte";
 
-  let { draft, spec }: { draft: SettingsDraft; spec: SettingSpecDto } = $props();
+  let { draft, spec, waits = null }: { draft: SettingsDraft; spec: SettingSpecDto; waits?: SettingSpecDto | null } = $props();
 
   const THEMES: Theme[] = ["System", "Dark", "Light"];
   const id = $props.id();
@@ -21,6 +21,7 @@
   const layers = $derived(draft.layersOf(spec));
   const layer = $derived(draft.layerOf(spec));
   const locked = $derived(draft.locked(layer));
+  const off = $derived(locked !== null || waits !== null);
   const value = $derived(draft.valueOn(spec, layer));
   const title = $derived(worded(spec.title));
   const description = $derived(worded(spec.description));
@@ -37,21 +38,22 @@
   async function act(what: () => void) {
     what();
     await tick();
-    row?.querySelector<HTMLElement>(":is(input[type=radio]:checked, input:not([type=radio]), select):not(:disabled)")?.focus();
+    const control = row?.querySelector<HTMLElement>(":is([role=radio][aria-checked=true], input[type=radio]:checked, input:not([type=radio]), select):not(:disabled)");
+    (control ?? row?.closest<HTMLElement>("[role=dialog]"))?.focus();
   }
   const themeOf = (name: SettingValueDto | null) => THEMES.find((theme) => theme.toLowerCase() === name?.value) ?? "System";
 </script>
 
 {#snippet label()}<Hit text={title} query={draft.query} />{/snippet}
 
-<div class="set" class:off={locked !== null} data-key={spec.key} bind:this={row}>
+<div class="set" class:off data-key={spec.key} bind:this={row}>
   <div class="line">
     {#if spec.kind === "bool"}
       <label class="check">
         <input
           type="checkbox"
           checked={value?.value === true}
-          disabled={locked !== null}
+          disabled={off}
           aria-describedby="{id}-about"
           onchange={(e) => set({ type: "Bool", value: e.currentTarget.checked })}
         />
@@ -68,7 +70,7 @@
               type="radio"
               name={id}
               checked={value?.value === choice.value}
-              disabled={locked !== null}
+              disabled={off}
               onchange={() => set({ type: "Text", value: choice.value })}
             />
             <span><Hit text={worded(choice.label)} query={draft.query} /></span>
@@ -81,7 +83,7 @@
         class="in"
         id="{id}-field"
         value={value?.value}
-        disabled={locked !== null}
+        disabled={off}
         aria-describedby="{id}-about"
         onchange={(e) => set({ type: "Text", value: e.currentTarget.value })}
       >
@@ -99,10 +101,11 @@
           inputmode={spec.kind === "text" ? undefined : "numeric"}
           spellcheck="false"
           autocomplete="off"
-          disabled={locked !== null}
+          disabled={off}
           aria-invalid={wrong !== null}
           aria-describedby="{id}-about"
           oninput={(e) => draft.type(spec, layer, e.currentTarget.value)}
+          onblur={() => draft.typed()}
         />
         {#if spec.unit}<span class="unit">{worded(spec.unit)}</span>{/if}
       </span>
@@ -115,7 +118,7 @@
             type="button"
             class:on={layer === of}
             aria-pressed={layer === of}
-            disabled={why !== null && layer !== of}
+            disabled={why !== null && layer !== of && !draft.edited(spec.key, of as EditedLayer)}
             title={why ? worded(why) : tip}
             onclick={() => draft.chooseLayer(spec, of as EditedLayer)}>{name}</button
           >
@@ -125,22 +128,28 @@
       <span class="only" title={t("settings-for-project-tip")}>{t("settings-project-only")}</span>
     {/if}
   </div>
-  {#if spec.kind === "theme"}<ThemeCards value={themeOf(value)} disabled={locked !== null} onchange={(theme) => set({ type: "Text", value: theme.toLowerCase() })} />{/if}
+  {#if spec.kind === "theme"}<ThemeCards value={themeOf(value)} disabled={off} describedby="{id}-about" onchange={(theme) => set({ type: "Text", value: theme.toLowerCase() })} />{/if}
   <div class="about" class:under={spec.kind === "bool"} id="{id}-about">
     <div class="says"><Prose text={description} query={draft.query} /></div>
     {#if byKey}<div class="key"><Hit text={spec.key} query={draft.query} /></div>{/if}
-    {#if locked}<div class="note"><Prose text={worded(locked)} /></div>{/if}
+    {#if locked}
+      <div class="note">
+        <Prose text={worded(draft.named(locked))} />
+        {#if draft.edited(spec.key, layer)}<button type="button" class="act" onclick={() => act(() => draft.discard(spec.key, layer))}>{t("settings-discard")}</button>{/if}
+      </div>
+    {/if}
+    {#if waits}<div class="note">{t("settings-waits", { option: waits.title })}</div>{/if}
     {#if wrong}<div class="note error">{@html icons.warningCircle}<span>{worded(wrong)}</span></div>{/if}
     {#if risky}<div class="note warn">{@html icons.warning}<span>{worded(risky)}</span></div>{/if}
     {#each draft.problemsLeft(spec.key) as problem, at (at)}
-      <div class="note error">{@html icons.warningCircle}<Prose text={t(problem.layer === "User" ? "settings-wrong-user" : "settings-wrong-project", { why: problem.message })} /></div>
+      <div class="note error">{@html icons.warningCircle}<Prose text={t(problem.layer === "User" ? "settings-wrong-user" : "settings-wrong-project", { why: draft.named(problem.message) })} /></div>
     {/each}
     {#if spec.applies === "restart"}<div class="note">{t("settings-restart")}</div>{/if}
     {#if project}<div class="note">{t("settings-project-uses", { value: valueText(spec, project) })}</div>{/if}
-    {#if draft.changedElsewhere(spec.key, layer)}
+    {#if locked === null && draft.changedElsewhere(spec.key, layer)}
       <div class="note warn">
         <span>{t("settings-elsewhere", { value: valueText(spec, draft.saved(spec, layer)) })}</span>
-        <button type="button" class="act" onclick={() => act(() => draft.takeOver(spec.key, layer))}>{t("settings-take-over")}</button>
+        <button type="button" class="act" onclick={() => act(() => draft.discard(spec.key, layer))}>{t("settings-take-over")}</button>
       </div>
     {/if}
     {#if locked === null && draft.resettable(spec.key, layer)}

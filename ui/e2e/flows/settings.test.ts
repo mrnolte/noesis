@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { type App, startApp } from "../support/app";
 import { leaveFocusMode, openEntity, tabTitles } from "../support/project";
-import { byLabel, byText, choose, dialogButton, dialogClosed, fileHolds, Key, mainMenu, shortcut, switchTo, switchToShowing, until } from "../support/ui";
+import { byLabel, byText, choose, dialogButton, dialogClosed, fileHolds, Key, mainMenu, shortcut, switchTo, switchToShowing, textOf, type, until } from "../support/ui";
 import { say, speaks } from "../support/words";
 
 type Browser = WebdriverIO.Browser;
@@ -111,6 +111,48 @@ test("a_project_option_is_one_step_of_undo", async () => {
   await until(b, () => textOfFile(projectFile()) === before, "the file is as it was");
 });
 
+/** What has the focus: its text or what labels it, or its page or key of the settings. */
+const focused = (b: Browser) =>
+  b.execute(() => {
+    const at = document.activeElement;
+    if (at instanceof HTMLInputElement) return at.closest<HTMLElement>("[data-key]")?.dataset.key ?? at.placeholder;
+    return at instanceof HTMLElement ? (at.dataset.page ?? at.innerText.trim()) : "";
+  });
+
+test("tab_goes_through_the_dialog_and_space_uses_its_controls", async () => {
+  const b = app.browser;
+  await switchTo(b, "main");
+  const before = textOfFile(projectFile());
+  await shortcut(b, [Key.Ctrl, Key.Alt, "s"]);
+  await b.$('[role="dialog"] [data-page="formatting"]').waitForDisplayed({ timeout: 10_000 });
+  const goes = async (keys: string[], to: string) => {
+    await shortcut(b, keys);
+    await until(b, async () => (await focused(b)) === to, `the focus on ${to}, not ${await focused(b)}`);
+  };
+  const checked = () => b.execute((selector) => document.querySelector<HTMLInputElement>(selector)?.checked, `${option("write.read_back")} input`);
+  await until(b, async () => (await focused(b)) === "Search Settings", "the focus in the search");
+  await shortcut(b, [Key.Tab]);
+  await goes([Key.End], "imports");
+  await goes([Key.Up], "formatting");
+  await goes([Key.Tab], "write.read_back");
+  await goes([Key.Tab], "For Me");
+  await goes([Key.Tab], "This Project");
+  await shortcut(b, [" "]);
+  await b.$(`${option("write.read_back")} .layers button.on`).waitForExist();
+  await goes([Key.Shift, Key.Tab], "For Me");
+  await goes([Key.Shift, Key.Tab], "write.read_back");
+  await shortcut(b, [" "]);
+  await until(b, async () => (await checked()) === false, "the option is off");
+  await goes([Key.Tab], "For Me");
+  await goes([Key.Tab], "This Project");
+  await goes([Key.Tab], "Reset");
+  await goes([" "], "write.read_back");
+  expect(await checked()).toBe(true);
+  await shortcut(b, [Key.Escape]);
+  await dialogClosed(b);
+  expect(textOfFile(projectFile())).toBe(before);
+});
+
 test("the_open_dialog_follows_the_settings_file", async () => {
   const b = app.browser;
   await switchTo(b, "main");
@@ -134,4 +176,36 @@ test("the_settings_file_opens_as_text_from_the_dialog", async () => {
   await until(b, async () => (await tabTitles(b)).some((t) => t.startsWith("settings.toml")), "a tab of settings.toml");
   await byText(b, ".cm-content", "language");
   expect(existsSync(userFile())).toBe(true);
+});
+
+test("unsaved_text_of_the_settings_file_and_the_dialog_lose_nothing_of_each_other", async () => {
+  const b = app.browser;
+  await switchTo(b, "main");
+  await openSettings(b, "cache");
+  await press(b, "Open Settings File");
+  await dialogClosed(b);
+  const editor = b.$(".cm-content");
+  await editor.waitForDisplayed({ timeout: 10_000 });
+  await byText(b, ".cm-content", "language");
+  await editor.click();
+  await shortcut(b, [Key.Ctrl, Key.End]);
+  await type(b, "# mine");
+  await openSettings(b, "cache");
+  await b.$(`${option("cache.offline")} input`).click();
+  await press(b, "OK");
+  await dialogClosed(b);
+  await fileHolds(b, userFile(), (text) => /offline\s*=\s*true/.test(text) && !text.includes("# mine"), "the dialog wrote its option only");
+  expect(await textOf(await editor.getElement())).toContain("# mine");
+  // Saving the text asks instead of writing over what the dialog wrote.
+  await editor.click();
+  await shortcut(b, [Key.Ctrl, "s"]);
+  await (await dialogButton(b, "Reload")).waitForDisplayed();
+  expect(textOfFile(userFile())).toMatch(/offline\s*=\s*true/);
+  await press(b, "Cancel");
+  await dialogClosed(b);
+  expect(await textOf(await editor.getElement())).toContain("# mine");
+  await shortcut(b, [Key.Ctrl, "s"]);
+  await press(b, "Reload");
+  await dialogClosed(b);
+  await until(b, async () => /offline\s*=\s*true/.test(await textOf(await editor.getElement())), "the text of the file");
 });

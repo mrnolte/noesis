@@ -46,6 +46,7 @@
     untrack(() => void draft.load());
   });
 
+  const blocked = $derived(draft.blocked());
   const count = $derived(draft.hits.reduce((sum, { rows }) => sum + rows.length, 0));
 
   function choose(page: string) {
@@ -55,14 +56,20 @@
   }
 
   async function save(close: boolean) {
+    // While it saves, what had the focus is inert; Escape needs it within the dialog.
+    const before = document.activeElement;
+    const frame = content?.closest<HTMLElement>("[role=dialog]");
+    frame?.focus();
     const saved = await draft.apply();
     if (!open) {
       if (!saved && draft.error) ws.report(draft.error);
     } else if (saved && close) onclose();
     else {
-      // „Apply“ has nothing left to do and gives up the focus; the keys of the dialog need it within.
       await tick();
-      if (document.activeElement === document.body || document.activeElement?.matches(":disabled")) ok?.focus();
+      if (document.activeElement !== frame && document.activeElement !== document.body) return;
+      // „Apply“ may have nothing left to do.
+      const back = before instanceof HTMLElement && before.isConnected && !before.matches(":disabled") ? before : ok;
+      back?.focus();
     }
   }
 
@@ -104,7 +111,7 @@
   wide
   title={t("settings-title")}
   onsubmit={() => void save(true)}
-  submitReady={draft.valid && draft.state !== null}
+  submitReady={blocked === null && draft.state !== null}
   busy={draft.saving}
   onclose={closeBy}
 >
@@ -131,7 +138,7 @@
             onclick={() => choose(page.id)}
           >
             <Hit text={worded(page.title)} query={draft.query} />
-            {#if draft.wrongOn(page)}<span class="bad" role="img" aria-label={t("settings-invalid")} title={t("settings-invalid")}>{@html icons.warningCircle}</span>{/if}
+            {#if draft.blocked(page)}{@const why = worded(draft.blocked(page)!)}<span class="bad" role="img" aria-label={why} title={why}>{@html icons.warningCircle}</span>{/if}
           </button>
         {/each}
       </nav>
@@ -141,23 +148,26 @@
       {#if draft.shown}
         {@const { page, rows } = draft.shown}
         <h2>{#if page.group}<span class="crumb">{worded(page.group)}</span><span class="crumb" aria-hidden="true">›</span>{/if}<span>{worded(page.title)}</span></h2>
-        {#each rows as { spec, heading } (spec.key)}
+        {#each rows as { spec, heading, waits } (spec.key)}
           {#if heading}<h3><Hit text={worded(heading)} query={draft.query} /></h3>{/if}
-          <SettingRow {draft} {spec} />
+          <SettingRow {draft} {spec} {waits} />
         {/each}
       {:else if draft.state !== null}
         <p class="none">{t("settings-none")}</p>
       {/if}
     </section>
   </div>
+  {#if draft.elsewhere.length > 0}
+    <div class="elsewhere" role="status">{@html icons.warning}<span>{t("settings-elsewhere-all", { options: { type: "List", value: draft.elsewhere.map((value) => ({ type: "Message" as const, value })) } })}</span></div>
+  {/if}
   {#if draft.error}
     <div class="failed" role="alert">{@html icons.warningCircle}<Prose text={worded(draft.error)} /></div>
   {/if}
   {#snippet footer()}
     <button type="button" class="file" disabled={draft.changed} title={draft.changed ? t("settings-open-file-why") : t("settings-open-file-tip")} onclick={openFile}>{t("settings-open-file")}</button>
     <button type="button" class="btn" onclick={onclose}>{t("button-cancel")}</button>
-    <button type="button" class="btn" disabled={!draft.changed || !draft.valid || draft.saving} title={draft.valid ? undefined : t("settings-invalid")} onclick={() => void save(false)}>{t("button-apply")}</button>
-    <button type="button" class="btn pri" bind:this={ok} disabled={!draft.valid || draft.saving || draft.state === null} title={draft.valid ? undefined : t("settings-invalid")} onclick={() => void save(true)}>{t("button-ok")}</button>
+    <button type="button" class="btn" disabled={!draft.changed || blocked !== null || draft.saving} title={blocked ? worded(blocked) : undefined} onclick={() => void save(false)}>{t("button-apply")}</button>
+    <button type="button" class="btn pri" bind:this={ok} disabled={blocked !== null || draft.saving || draft.state === null} title={blocked ? worded(blocked) : undefined} onclick={() => void save(true)}>{t("button-ok")}</button>
   {/snippet}
 </Dialog>
 
@@ -280,17 +290,25 @@
   .none {
     color: var(--text-faint);
   }
-  .failed {
+  .failed,
+  .elsewhere {
     flex: none;
     display: flex;
     align-items: center;
     gap: 8px;
     padding: 7px 14px;
-    background: var(--bg-error);
-    color: var(--error-text);
     overflow-wrap: anywhere;
   }
-  .failed :global(svg) {
+  .failed {
+    background: var(--bg-error);
+    color: var(--error-text);
+  }
+  .elsewhere {
+    border-top: 1px solid var(--border);
+    color: var(--warning-text);
+  }
+  .failed :global(svg),
+  .elsewhere :global(svg) {
     flex: none;
     width: 14px;
     height: 14px;

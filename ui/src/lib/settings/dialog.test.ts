@@ -2,9 +2,10 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync } from "svelte";
 import { afterEach, expect, it } from "vitest";
 import type { SettingChangeDto, SettingLayer, SettingSpecDto, SettingsPageDto, SettingsStateDto, SettingValueDto } from "../api/bindings";
-import { foreign } from "../i18n/i18n.svelte";
+import { foreign, msg } from "../i18n/i18n.svelte";
 import { uiSettings } from "../settings.svelte";
 import { Workspace } from "../shell/workspace.svelte";
+import * as core from "../../test/settings";
 import { cleanUp, emitCore, mountTest, pressAt, uiSettingsOf, until } from "../../test/helpers";
 import SettingsDialog from "./SettingsDialog.svelte";
 
@@ -56,26 +57,35 @@ const PAGES = [
 
 /** The settings files of a test, as the core reads and writes them. */
 class Files {
+  specs = SPECS;
+  pages = PAGES;
   project: string | null = "/p";
   user: Record<string, SettingValueDto> = {};
   inProject: Record<string, SettingValueDto> = {};
   problems: { key: string; layer: SettingLayer }[] = [];
+  /** What the problems say. */
+  why = foreign("does not fit");
   lockedUser = false;
+  lockedProject = false;
+  /** Why the settings cannot be read. */
+  unreadable = false;
   /** What was asked to change, in order. */
   sent: { project: string | null; changes: SettingChangeDto[] }[] = [];
   /** The layer whose file cannot be written. */
   failing: SettingLayer | null = null;
   /** Holds the answers of the state back; each call releases the oldest one. */
   held: (() => void)[] | null = null;
+  /** Holds the answer to a change back; a call releases it. */
+  writing: (() => void) | null = null;
 
   state(): SettingsStateDto {
     return {
       project: this.project,
       files: [
         { layer: "User", path: "/u/settings.toml", locked: this.lockedUser ? foreign("broken") : null },
-        { layer: "Project", path: null, locked: this.project === null ? { id: "settings-without-project", args: {} } : null },
+        { layer: "Project", path: null, locked: this.project === null ? { id: "settings-without-project", args: {} } : this.lockedProject ? foreign("broken") : null },
       ],
-      options: SPECS.map(({ key, default: value }) => {
+      options: this.specs.map(({ key, default: value }) => {
         const own = this.user[key];
         const project = this.project === null ? undefined : this.inProject[key];
         return {
@@ -83,7 +93,7 @@ class Files {
           value: project ?? own ?? value,
           origin: project ? "Project" : own ? "User" : "Default",
           set: [...(own ? [{ layer: "User" as const, value: own }] : []), ...(project ? [{ layer: "Project" as const, value: project }] : [])],
-          problems: this.problems.filter((p) => p.key === key).map(({ layer }) => ({ layer, message: foreign("does not fit") })),
+          problems: this.problems.filter((p) => p.key === key).map(({ layer }) => ({ layer, message: this.why })),
         };
       }),
     };
@@ -97,7 +107,8 @@ class Files {
       const file = layer === "User" ? this.user : this.inProject;
       for (const { key, value } of own) {
         this.problems = this.problems.filter((p) => p.key !== key || p.layer !== layer);
-        if (value === null) delete file[key];
+        // As the core writes it: an empty text is no entry.
+        if (value === null || (value.type === "Text" && value.value.trim() === "")) delete file[key];
         else file[key] = value;
       }
     }
@@ -105,14 +116,17 @@ class Files {
   }
 }
 
+const refused = (why: string) => ({ diagnostics: [], code: "Other", message: foreign(why), rejection: null, field: null, unsaved: null, path: null, declarations: null, disk: null });
+
 /** The dialog open over a window with the project `/p`, unless `files` has none. */
 async function opened(files = new Files()) {
   let closed = 0;
   mockIPC(
     (cmd, args) => {
-      if (cmd === "settings_schema") return SPECS;
-      if (cmd === "settings_pages") return PAGES;
+      if (cmd === "settings_schema") return files.specs;
+      if (cmd === "settings_pages") return files.pages;
       if (cmd === "settings_state") {
+        if (files.unreadable) return Promise.reject(refused("not read"));
         const state = files.state();
         return files.held === null ? state : new Promise((resolve) => files.held?.push(() => resolve(state)));
       }
@@ -120,7 +134,8 @@ async function opened(files = new Files()) {
         const sent = args as unknown as (typeof files.sent)[number];
         files.sent.push(structuredClone(sent));
         const failed = files.change(sent.changes);
-        if (failed !== null) return Promise.reject({ diagnostics: [], code: "Other", message: foreign(failed), rejection: null, field: null, unsaved: null, path: null, declarations: null, disk: null });
+        if (failed !== null) return Promise.reject(refused(failed));
+        if (files.writing !== null) return new Promise((resolve) => (files.writing = () => resolve(null)));
       }
       return null;
     },
@@ -196,6 +211,142 @@ it("apply_sends_only_what_differs", async () => {
   press("OK");
   await until(() => closed() === 1);
   expect(files.sent).toHaveLength(1);
+});
+
+/** Files with the options and pages of the core. */
+function realFiles(): Files {
+  const files = new Files();
+  files.specs = core.SCHEMA;
+  files.pages = core.PAGES;
+  return files;
+}
+const leave = (field: HTMLInputElement) => {
+  field.dispatchEvent(new FocusEvent("blur"));
+  flushSync();
+};
+
+it("an_emptied_text_removes_its_entry", async () => {
+  const files = realFiles();
+  files.inProject = { "new_entities.namespace": text("https://e.org/") };
+  const { closed } = await opened(files);
+  show("new-entities");
+  const field = () => input("new_entities.namespace");
+  write(field(), "");
+  // The field stays as typed until it is left; then the value without an entry shows.
+  expect(field().value).toBe("");
+  leave(field());
+  expect(field().value).toBe("ontology");
+  press("Apply");
+  await saved(files, 1);
+  expect(files.sent[0].changes).toEqual([{ layer: "Project", key: "new_entities.namespace", value: null }]);
+  // Without an entry there is nothing to remove, whatever was typed before.
+  write(field(), "x");
+  write(field(), "  ");
+  expect(button("Apply").disabled).toBe(true);
+  write(field(), "https://e.org/new#");
+  expect(field().value).toBe("https://e.org/new#");
+  press("OK");
+  await until(() => closed() === 1);
+  expect(files.inProject).toEqual({ "new_entities.namespace": text("https://e.org/new#") });
+});
+
+it("a_change_whose_layer_is_locked_meanwhile_can_be_discarded", async () => {
+  const { files } = await opened();
+  toggle("cache.offline");
+  show("formatting");
+  press("This Project", row("write.read_back")!);
+  toggle("write.read_back");
+  press("For Me", row("write.read_back")!);
+  files.lockedProject = true;
+  await emitCore("SettingsChanged", { keys: [], layers: ["write.read_back"] });
+  await until(() => button("Apply").disabled);
+  expect(button("OK").disabled).toBe(true);
+  expect(document.querySelector('[data-page="formatting"] [aria-label="A changed option can no longer be set"]')).not.toBeNull();
+  // The layer with the change can still be reached, others that are locked cannot.
+  expect(button("This Project", row("write.missing_declarations")!).disabled).toBe(true);
+  press("This Project", row("write.read_back")!);
+  expect(input("write.read_back").disabled).toBe(true);
+  button("Discard Change", row("write.read_back")!).focus();
+  press("Discard Change", row("write.read_back")!);
+  await until(() => document.activeElement === document.querySelector('[role="dialog"]'));
+  press("Apply");
+  await saved(files, 1);
+  expect(files.sent[0].changes).toEqual([{ layer: "User", key: "cache.offline", value: bool(true) }]);
+});
+
+it("a_reading_that_works_again_takes_its_error_away", async () => {
+  const { files } = await opened();
+  const said = () => words(document.querySelector('[role="alert"]'));
+  const changed = () => emitCore("SettingsChanged", { keys: ["cache.offline"], layers: ["cache.offline"] });
+  files.unreadable = true;
+  await changed();
+  await until(() => said().includes("not read"));
+  files.unreadable = false;
+  await changed();
+  await until(() => said() === "");
+  // Why a save failed stays, though the settings are read again.
+  files.failing = "User";
+  toggle("cache.offline");
+  press("Apply");
+  await until(() => said().includes("no access"));
+  files.user = { "cache.folder": text("/c") };
+  await changed();
+  await until(() => input("cache.folder").value === "/c");
+  expect(said()).toContain("no access");
+});
+
+it("escape_works_while_it_saves_and_a_failure_leads_back_to_the_field", async () => {
+  const { files, closed } = await opened();
+  const field = input("cache.folder");
+  const dialog = document.querySelector('[role="dialog"]');
+  files.failing = "User";
+  field.focus();
+  write(field, "/c");
+  pressAt(field, { key: "Enter" });
+  await until(() => document.querySelector('[role="alert"]') !== null && document.activeElement === field);
+  files.failing = null;
+  files.writing = () => {};
+  pressAt(field, { key: "Enter" });
+  await until(() => files.sent.length === 2 && document.activeElement === dialog);
+  pressAt(document.activeElement, { key: "Escape" });
+  expect(closed()).toBe(1);
+  files.writing();
+});
+
+it("what_changed_elsewhere_is_said_whatever_shows", async () => {
+  const { files } = await opened();
+  const said = () => words(document.querySelector(".elsewhere"));
+  write(input("cache.folder"), "/mine");
+  show("formatting");
+  press("This Project", row("write.read_back")!);
+  toggle("write.read_back");
+  press("For Me", row("write.read_back")!);
+  expect(said()).toBe("");
+  files.user = { "cache.folder": text("/theirs") };
+  files.inProject = { "write.read_back": bool(true) };
+  await emitCore("SettingsChanged", { keys: ["cache.folder"], layers: ["cache.folder", "write.read_back"] });
+  await until(() => said() !== "");
+  expect(said()).toContain("Cache Folder and Read Documents Back Before Writing");
+  press("Apply");
+  await until(() => files.sent.length === 1 && said() === "");
+});
+
+it("a_refusal_names_the_option_by_its_title", async () => {
+  const files = new Files();
+  files.problems = [{ key: "cache.offline", layer: "User" }];
+  files.why = msg("setting-form", { key: { type: "Code", value: "cache.offline" }, form: msg("form-bool") });
+  await opened(files);
+  expect(words(row("cache.offline"))).toContain("In your settings: “Work Offline” must be true or false");
+});
+
+it("the_search_finds_an_option_that_waits_for_another", async () => {
+  await opened();
+  write(search(), "length of the pause");
+  expect(input("save.idle_seconds").disabled).toBe(true);
+  expect(words(row("save.idle_seconds"))).toContain("Counts only while “Save After a Pause” is on");
+  write(search(), "");
+  show("editor-general");
+  expect(row("save.idle_seconds")).toBeNull();
 });
 
 it("cancel_changes_nothing", async () => {
@@ -315,8 +466,8 @@ it("a_file_that_cannot_be_changed_locks_its_options", async () => {
 
 it("an_option_that_needs_a_restart_says_so", async () => {
   await opened();
-  expect(words(row("cache.offline"))).toContain("Counts once Noesis was restarted");
-  expect(words(row("cache.folder"))).not.toContain("restarted");
+  expect(words(row("cache.offline"))).toContain("Takes effect after Noesis restarts");
+  expect(words(row("cache.folder"))).not.toContain("restarts");
 });
 
 it("a_number_outside_its_range_cannot_be_saved", async () => {
@@ -326,7 +477,7 @@ it("a_number_outside_its_range_cannot_be_saved", async () => {
     write(input("popups.tooltip"), wrong);
     expect(input("popups.tooltip").value).toBe(wrong);
     expect(input("popups.tooltip").getAttribute("aria-invalid")).toBe("true");
-    expect(words(row("popups.tooltip"))).toContain("A whole number from 0 to 5,000");
+    expect(words(row("popups.tooltip"))).toContain("A whole number from 0 to 5000");
     expect([button("Apply").disabled, button("OK").disabled]).toEqual([true, true]);
   }
   // Said from another page, too.
@@ -358,7 +509,7 @@ it("a_change_elsewhere_updates_untouched_rows_and_marks_touched_ones", async () 
   expect(input("cache.folder").value).toBe("/mine");
   expect(words(row("cache.folder"))).toContain("Changed elsewhere: /theirs");
   expect(words(row("cache.offline"))).not.toContain("Changed elsewhere");
-  press("Take Over", row("cache.folder")!);
+  press("Use That Value", row("cache.folder")!);
   expect(input("cache.folder").value).toBe("/theirs");
   expect(button("Apply").disabled).toBe(true);
 });
@@ -457,7 +608,7 @@ it("the_focus_stays_in_the_dialog_when_its_button_goes", async () => {
   files.user["cache.folder"] = text("/theirs");
   await emitCore("SettingsChanged", { keys: ["cache.folder"], layers: ["cache.folder"] });
   await until(() => words(row("cache.folder")).includes("Changed elsewhere"));
-  click("Take Over", row("cache.folder")!);
+  click("Use That Value", row("cache.folder")!);
   await until(() => document.activeElement === input("cache.folder"));
   click("Apply");
   await saved(files, 1);
@@ -491,11 +642,15 @@ it("the_backdrop_does_not_discard_changes", async () => {
 });
 
 it("every_control_has_its_title_and_what_is_said_about_it", async () => {
-  await opened();
+  await opened(realFiles());
   for (const id of pages()) {
     show(id!);
-    for (const control of document.querySelectorAll<HTMLElement>("[data-key] :is(input, select)")) {
+    for (const control of document.querySelectorAll<HTMLElement>("[data-key] :is(input, select, [role=radio])")) {
       const group = control.closest('[role="radiogroup"]');
+      if (group?.hasAttribute("aria-label")) {
+        expect(words(document.getElementById(group.getAttribute("aria-describedby") ?? ""))).not.toBe("");
+        continue;
+      }
       const named = group ?? control;
       const title = group ? document.getElementById(group.getAttribute("aria-labelledby")!) : (control as HTMLInputElement).labels?.[0];
       expect(words(title ?? null)).not.toBe("");

@@ -1,7 +1,7 @@
 // The settings dialog without its elements: what the settings files say, what is changed in the dialog and not saved
 // yet, and the search. Of the changes only the difference to the files is kept, for each option and layer.
 
-import { commands, type Message, type SettingLayer, type SettingSpecDto, type SettingsPageDto, type SettingsStateDto, type SettingStateDto, type SettingValueDto } from "../api/bindings";
+import { type Arg, commands, type Message, type SettingLayer, type SettingSpecDto, type SettingsPageDto, type SettingsStateDto, type SettingStateDto, type SettingValueDto } from "../api/bindings";
 import { call, messageOf } from "../api/core";
 import { Requests } from "../async/requests";
 import { SvelteMap } from "svelte/reactivity";
@@ -17,7 +17,7 @@ interface Edit {
   layer: EditedLayer;
   /** The value to set; `null` removes the entry. */
   value: SettingValueDto | null;
-  /** What was typed into its field, as it stands there; `null` for an option without one. */
+  /** What was typed into its field if that is no value (`wrong`). */
   typed: string | null;
   /** Why the value cannot be saved. */
   wrong: Message | null;
@@ -30,6 +30,8 @@ export interface Row {
   spec: SettingSpecDto;
   /** The heading of its section where the option is the first of it shown. */
   heading: Message | null;
+  /** The option that must be on for this one to count, if it is off: only the search shows such a row. */
+  waits: SettingSpecDto | null;
 }
 
 /** A page with what the search finds on it. */
@@ -39,6 +41,7 @@ export interface PageHits {
 }
 
 const isEdited = (layer: SettingLayer): layer is EditedLayer => layer === "User" || layer === "Project";
+const idOf = (key: string, layer: EditedLayer) => `${layer} ${key}`;
 const same = (a: SettingValueDto | null, b: SettingValueDto | null) => JSON.stringify(a) === JSON.stringify(b);
 
 export class SettingsDraft {
@@ -48,14 +51,19 @@ export class SettingsDraft {
   private pages = $state.raw<SettingsPageDto[]>([]);
   private edits = new SvelteMap<string, Edit>();
   private layers = new SvelteMap<string, EditedLayer>();
+  /** The text in the field being typed into, until it is left: what it means may read otherwise (nothing typed means
+   *  the value without an entry). */
+  private typing = $state.raw<{ id: string; text: string } | null>(null);
   /** What is searched for. */
   query = $state("");
   /** The page chosen; without hits of the search another one shows (`page`). */
   chosen = $state<string | null>(null);
   /** Whether the changes are on their way. */
   saving = $state(false);
-  /** Why the settings could not be read or saved. */
-  error = $state.raw<Message | null>(null);
+  /** Why the settings could not be read. */
+  private unread = $state.raw<Message | null>(null);
+  /** Why the last save failed, until the next one. */
+  private unsaved = $state.raw<Message | null>(null);
   private requests = new Requests();
 
   private states = $derived(new Map((this.state?.options ?? []).map((option) => [option.key, option])));
@@ -70,16 +78,27 @@ export class SettingsDraft {
         this.pages = pages;
       }
       const state = await call(commands.settingsState());
-      if (ticket.current) this.take(state);
+      if (!ticket.current) return;
+      this.unread = null;
+      this.take(state);
     } catch (err) {
-      if (ticket.current) this.error = messageOf(err);
+      if (ticket.current) this.unread = messageOf(err);
     }
+  }
+
+  /** Why the settings could not be saved or read. */
+  get error(): Message | null {
+    const why = this.unsaved ?? this.unread;
+    return why && this.named(why);
   }
 
   private take(state: SettingsStateDto) {
     const other = this.state !== null && this.state.project !== state.project;
     this.state = state;
-    if (other) for (const [key, layer] of [...this.layers]) if (layer === "Project") this.layers.delete(key);
+    if (other) {
+      this.typing = null;
+      for (const [key, layer] of [...this.layers]) if (layer === "Project") this.layers.delete(key);
+    }
     for (const [id, edit] of [...this.edits]) {
       if ((other && edit.layer === "Project") || this.isStand(edit)) this.edits.delete(id);
     }
@@ -112,15 +131,15 @@ export class SettingsDraft {
   }
 
   private edit(key: string, layer: EditedLayer): Edit | undefined {
-    return this.edits.get(`${layer} ${key}`);
+    return this.edits.get(idOf(key, layer));
   }
 
   private put(key: string, layer: EditedLayer, value: SettingValueDto | null, typed: string | null = null, wrong: Message | null = null) {
     const edit: Edit = { key, layer, value, typed, wrong, began: this.edit(key, layer)?.began ?? this.stand(key, layer) };
     // The row stays on the layer changed, whatever layer decides after it.
     this.layers.set(key, layer);
-    if (this.isStand(edit)) this.edits.delete(`${layer} ${key}`);
-    else this.edits.set(`${layer} ${key}`, edit);
+    if (this.isStand(edit)) this.edits.delete(idOf(key, layer));
+    else this.edits.set(idOf(key, layer), edit);
   }
 
   /** The layers of `spec` the dialog writes. */
@@ -162,6 +181,7 @@ export class SettingsDraft {
 
   /** What the field of an option holds: as it was typed, else its value. */
   text(spec: SettingSpecDto, layer: EditedLayer): string {
+    if (this.typing?.id === idOf(spec.key, layer)) return this.typing.text;
     const typed = this.edit(spec.key, layer)?.typed;
     if (typed !== null && typed !== undefined) return typed;
     const value = this.valueOn(spec, layer);
@@ -176,30 +196,36 @@ export class SettingsDraft {
   }
 
   /** Sets the option on `layer`. Back to the value that counts without an entry, a layer without one gets none. */
-  set(spec: SettingSpecDto, layer: EditedLayer, value: SettingValueDto, typed: string | null = null) {
+  set(spec: SettingSpecDto, layer: EditedLayer, value: SettingValueDto) {
     const none = this.setAt(spec.key, layer) === null && same(value, this.below(spec, layer));
-    this.put(spec.key, layer, none ? null : value, typed);
+    this.put(spec.key, layer, none ? null : value);
   }
 
   /** Takes what is typed into the field of an option. */
   type(spec: SettingSpecDto, layer: EditedLayer, typed: string) {
     const text = typed.trim();
+    this.typing = { id: idOf(spec.key, layer), text: typed };
     if (spec.kind === "text") {
-      const value: SettingValueDto = { type: "Text", value: text };
-      // An empty field asks for nothing: no entry where that means the same.
-      if (text === "" && same(value, this.below(spec, layer))) this.put(spec.key, layer, null, typed);
-      else this.set(spec, layer, value, typed);
+      // The core writes no empty text: nothing typed asks for no entry.
+      if (text === "") this.put(spec.key, layer, null);
+      else this.set(spec, layer, { type: "Text", value: text });
       return;
     }
     const [min, max] = spec.range ?? [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER];
     const number = Number(text);
     const fits = /^-?\d+$/.test(text) && number >= min && number <= max;
-    if (fits) this.set(spec, layer, { type: "Int", value: number }, typed);
-    else this.put(spec.key, layer, null, typed, msg("settings-range", { min, max }));
+    if (fits) this.set(spec, layer, { type: "Int", value: number });
+    else this.put(spec.key, layer, null, typed, msg("settings-range", { min: String(min), max: String(max) }));
+  }
+
+  /** The field typed into is left: it shows its value again, or what is wrong as it was typed. */
+  typed() {
+    this.typing = null;
   }
 
   /** Removes the entry of `layer`: the layers before decide again. */
   reset(spec: SettingSpecDto, layer: EditedLayer) {
+    this.typing = null;
     this.put(spec.key, layer, null);
   }
 
@@ -208,6 +234,11 @@ export class SettingsDraft {
     const edit = this.edit(key, layer);
     if (edit) return edit.value !== null || edit.wrong !== null;
     return this.setAt(key, layer) !== null || this.problems(key).some((problem) => problem.layer === layer);
+  }
+
+  /** Whether the option is changed on `layer`. */
+  edited(key: string, layer: EditedLayer): boolean {
+    return this.edit(key, layer) !== undefined;
   }
 
   /** Why what is typed cannot be saved. */
@@ -237,63 +268,90 @@ export class SettingsDraft {
   }
 
   /** Gives up the change of the option on `layer`. */
-  takeOver(key: string, layer: EditedLayer) {
-    this.edits.delete(`${layer} ${key}`);
+  discard(key: string, layer: EditedLayer) {
+    this.typing = null;
+    this.edits.delete(idOf(key, layer));
   }
 
-  /** Whether the option shows: it waits for no other one, or that one is on. */
-  private shows(spec: SettingSpecDto | undefined): boolean {
-    return spec !== undefined && (spec.when === null || same(this.inEffect(spec.when), { type: "Bool", value: true }));
+  /** `message` with the titles of the options it names by their keys. */
+  named(message: Message): Message {
+    const arg = (of: Arg): Arg => {
+      if (of.type === "Message") return { type: "Message", value: this.named(of.value) };
+      const title = of.type === "Code" ? this.specs.get(of.value)?.title : undefined;
+      return title ? { type: "Message", value: msg("settings-option", { option: title }) } : of;
+    };
+    return { id: message.id, args: Object.fromEntries(Object.entries(message.args).map(([name, of]) => [name, arg(of)])) };
+  }
+
+  /** The option that must be on for `spec` to count, if it is off. */
+  private waits(spec: SettingSpecDto): SettingSpecDto | null {
+    if (spec.when === null || same(this.inEffect(spec.when), { type: "Bool", value: true })) return null;
+    return this.specs.get(spec.when) ?? null;
+  }
+
+  /** Why `edit` cannot be saved. */
+  private trouble({ wrong, layer }: Edit): Message | null {
+    if (wrong !== null) return msg("settings-invalid");
+    return this.locked(layer) === null ? null : msg("settings-locked");
   }
 
   /** The changes, without what was typed wrongly into a field that no longer shows. */
-  private pending = $derived([...this.edits.values()].filter((edit) => edit.wrong === null || this.shows(this.specs.get(edit.key))));
+  private pending = $derived(
+    [...this.edits.values()].filter((edit) => {
+      const spec = this.specs.get(edit.key);
+      return edit.wrong === null || (spec !== undefined && this.waits(spec) === null);
+    }),
+  );
 
   /** Whether something is changed. */
   get changed(): boolean {
     return this.pending.length > 0;
   }
 
-  /** Whether everything changed can be saved. */
-  get valid(): boolean {
-    return this.pending.every((edit) => edit.wrong === null);
+  /** Why the changes cannot be saved, on `page` or at all. */
+  blocked(page: SettingsPageDto | null = null): Message | null {
+    for (const edit of this.pending) {
+      if (page !== null && !page.sections.some((section) => section.options.includes(edit.key))) continue;
+      const why = this.trouble(edit);
+      if (why !== null) return why;
+    }
+    return null;
   }
 
-  /** Whether something on `page` cannot be saved. */
-  wrongOn(page: SettingsPageDto): boolean {
-    return this.pending.some((edit) => edit.wrong !== null && page.sections.some((section) => section.options.includes(edit.key)));
+  /** The titles of the options changed here and elsewhere, on whatever page and layer, that Apply would set. */
+  get elsewhere(): Message[] {
+    const keys = new Set(this.pending.filter((edit) => this.locked(edit.layer) === null && this.changedElsewhere(edit.key, edit.layer)).map((edit) => edit.key));
+    return [...keys].flatMap((key) => this.specs.get(key)?.title ?? []);
   }
 
   /** Saves the changes; `true` once they are in the files. What could not be saved stays. */
   async apply(): Promise<boolean> {
-    if (this.saving || !this.valid || this.state === null) return false;
-    this.error = null;
+    if (this.saving || this.blocked() !== null || this.state === null) return false;
+    this.unsaved = null;
     if (!this.changed) return true;
     this.saving = true;
     const changes = this.pending.map(({ layer, key, value }) => ({ layer, key, value }));
-    let failed: Message | null = null;
     try {
       await call(commands.changeSettings(this.state.project, changes));
     } catch (err) {
-      failed = messageOf(err);
+      this.unsaved = messageOf(err);
     }
     await this.load();
     this.saving = false;
-    if (failed !== null) this.error = failed;
-    return failed === null;
+    return this.unsaved === null;
   }
 
   /** Every page with the options the search finds, in the words shown: by title, description, names of values, the
-   *  heading, the page and the key. Options that wait for another one to be on are left out. */
+   *  heading, the page and the key. Options that wait for another one to be on show only to who searches. */
   hits = $derived.by((): PageHits[] =>
     this.pages.flatMap((page) => {
       const whole = this.finds([page.title, ...(page.group ? [page.group] : [])]);
       const rows = page.sections.flatMap((section) =>
         section.options
           .flatMap((key) => this.specs.get(key) ?? [])
-          .filter((spec) => this.shows(spec))
+          .filter((spec) => this.query.trim() !== "" || this.waits(spec) === null)
           .filter((spec) => whole || this.finds([...(section.title ? [section.title] : []), ...wordsOf(spec)]) || hitRange(spec.key, this.query) !== null)
-          .map((spec, at) => ({ spec, heading: at === 0 ? section.title : null })),
+          .map((spec, at) => ({ spec, heading: at === 0 ? section.title : null, waits: this.waits(spec) })),
       );
       return rows.length > 0 ? [{ page, rows }] : [];
     }),
@@ -316,7 +374,7 @@ function wordsOf(spec: SettingSpecDto): Message[] {
 export function valueText(spec: SettingSpecDto, value: SettingValueDto | null): string {
   if (value === null) return "";
   if (value.type === "Bool") return t(value.value ? "settings-on" : "settings-off");
-  if (value.type === "Int") return spec.unit ? t("settings-number", { number: value.value, unit: spec.unit }) : String(value.value);
+  if (value.type === "Int") return spec.unit ? t("settings-number", { number: String(value.value), unit: spec.unit }) : String(value.value);
   if (value.type === "Text") {
     const choice = spec.choices.find((c) => c.value === value.value);
     return choice ? worded(choice.label) : value.value === "" ? t("settings-empty") : value.value;
