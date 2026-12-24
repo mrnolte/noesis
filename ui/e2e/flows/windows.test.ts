@@ -8,7 +8,8 @@ import { byLabel, byText, choose, chooseIn, contextMenu, drag, Key, mainMenu, sh
 
 let app: App;
 beforeAll(async () => {
-  app = await startApp({ project: "acme-mfg" });
+  // A window that loses the focus, also to another program, would save the drafts these flows compare.
+  app = await startApp({ project: "acme-mfg", settings: "[save]\non_focus_loss = false\n" });
 });
 afterAll(async () => {
   await app?.close();
