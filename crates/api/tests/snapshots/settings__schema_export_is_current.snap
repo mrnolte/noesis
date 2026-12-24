@@ -7,15 +7,21 @@ expression: schema
     "key": "project.name",
     "kind": "text",
     "range": null,
+    "unit": null,
     "choices": [],
     "default": {
       "type": "Text",
       "value": ""
     },
+    "title": {
+      "id": "option-project-name-title",
+      "args": {}
+    },
     "description": {
       "id": "option-project-name",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "Project"
     ],
@@ -26,15 +32,21 @@ expression: schema
     "key": "project.languages",
     "kind": "text-list",
     "range": null,
+    "unit": null,
     "choices": [],
     "default": {
       "type": "List",
       "value": []
     },
+    "title": {
+      "id": "option-project-languages-title",
+      "args": {}
+    },
     "description": {
       "id": "option-project-languages",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "Project"
     ],
@@ -45,15 +57,21 @@ expression: schema
     "key": "project.exclude",
     "kind": "text-list",
     "range": null,
+    "unit": null,
     "choices": [],
     "default": {
       "type": "List",
       "value": []
     },
+    "title": {
+      "id": "option-project-exclude-title",
+      "args": {}
+    },
     "description": {
       "id": "option-project-exclude",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "Project"
     ],
@@ -64,15 +82,21 @@ expression: schema
     "key": "project.locked",
     "kind": "text-list",
     "range": null,
+    "unit": null,
     "choices": [],
     "default": {
       "type": "List",
       "value": []
     },
+    "title": {
+      "id": "option-project-locked-title",
+      "args": {}
+    },
     "description": {
       "id": "option-project-locked",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "Project",
       "ProjectLocal"
@@ -84,6 +108,7 @@ expression: schema
     "key": "rendering.names",
     "kind": "text-list",
     "range": null,
+    "unit": null,
     "choices": [],
     "default": {
       "type": "List",
@@ -100,10 +125,15 @@ expression: schema
         "prefixed"
       ]
     },
+    "title": {
+      "id": "option-rendering-names-title",
+      "args": {}
+    },
     "description": {
       "id": "option-rendering-names",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "User",
       "Project"
@@ -115,15 +145,21 @@ expression: schema
     "key": "rendering.disambiguate",
     "kind": "bool",
     "range": null,
+    "unit": null,
     "choices": [],
     "default": {
       "type": "Bool",
       "value": true
     },
+    "title": {
+      "id": "option-rendering-disambiguate-title",
+      "args": {}
+    },
     "description": {
       "id": "option-rendering-disambiguate",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "User",
       "Project"
@@ -135,15 +171,21 @@ expression: schema
     "key": "rendering.show_ambiguous",
     "kind": "bool",
     "range": null,
+    "unit": null,
     "choices": [],
     "default": {
       "type": "Bool",
       "value": true
     },
+    "title": {
+      "id": "option-rendering-show-ambiguous-title",
+      "args": {}
+    },
     "description": {
       "id": "option-rendering-show-ambiguous",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "User",
       "Project"
@@ -155,18 +197,36 @@ expression: schema
     "key": "new_entities.separator",
     "kind": "choice",
     "range": null,
+    "unit": null,
     "choices": [
-      "camel",
-      "underscore"
+      {
+        "value": "camel",
+        "label": {
+          "id": "option-new-entities-separator-value-camel",
+          "args": {}
+        }
+      },
+      {
+        "value": "underscore",
+        "label": {
+          "id": "option-new-entities-separator-value-underscore",
+          "args": {}
+        }
+      }
     ],
     "default": {
       "type": "Text",
       "value": "camel"
     },
+    "title": {
+      "id": "option-new-entities-separator-title",
+      "args": {}
+    },
     "description": {
       "id": "option-new-entities-separator",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "Project"
     ],
@@ -177,19 +237,43 @@ expression: schema
     "key": "new_entities.label_case",
     "kind": "choice",
     "range": null,
+    "unit": null,
     "choices": [
-      "title",
-      "lower",
-      "as_typed"
+      {
+        "value": "title",
+        "label": {
+          "id": "option-new-entities-label-case-value-title",
+          "args": {}
+        }
+      },
+      {
+        "value": "lower",
+        "label": {
+          "id": "option-new-entities-label-case-value-lower",
+          "args": {}
+        }
+      },
+      {
+        "value": "as_typed",
+        "label": {
+          "id": "option-new-entities-label-case-value-as-typed",
+          "args": {}
+        }
+      }
     ],
     "default": {
       "type": "Text",
       "value": "title"
     },
+    "title": {
+      "id": "option-new-entities-label-case-title",
+      "args": {}
+    },
     "description": {
       "id": "option-new-entities-label-case",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "Project"
     ],
@@ -200,18 +284,36 @@ expression: schema
     "key": "new_entities.iri_display",
     "kind": "choice",
     "range": null,
+    "unit": null,
     "choices": [
-      "prefixed",
-      "full"
+      {
+        "value": "prefixed",
+        "label": {
+          "id": "option-new-entities-iri-display-value-prefixed",
+          "args": {}
+        }
+      },
+      {
+        "value": "full",
+        "label": {
+          "id": "option-new-entities-iri-display-value-full",
+          "args": {}
+        }
+      }
     ],
     "default": {
       "type": "Text",
       "value": "prefixed"
     },
+    "title": {
+      "id": "option-new-entities-iri-display-title",
+      "args": {}
+    },
     "description": {
       "id": "option-new-entities-iri-display",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "Project"
     ],
@@ -222,15 +324,21 @@ expression: schema
     "key": "new_entities.namespace",
     "kind": "text",
     "range": null,
+    "unit": null,
     "choices": [],
     "default": {
       "type": "Text",
       "value": "ontology"
     },
+    "title": {
+      "id": "option-new-entities-namespace-title",
+      "args": {}
+    },
     "description": {
       "id": "option-new-entities-namespace",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "Project"
     ],
@@ -241,15 +349,21 @@ expression: schema
     "key": "new_entities.namespaces",
     "kind": "text-map",
     "range": null,
+    "unit": null,
     "choices": [],
     "default": {
       "type": "Map",
       "value": []
     },
+    "title": {
+      "id": "option-new-entities-namespaces-title",
+      "args": {}
+    },
     "description": {
       "id": "option-new-entities-namespaces",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "Project"
     ],
@@ -260,12 +374,18 @@ expression: schema
     "key": "diagnostics.rules",
     "kind": "rules",
     "range": null,
+    "unit": null,
     "choices": [],
     "default": null,
+    "title": {
+      "id": "option-diagnostics-rules-title",
+      "args": {}
+    },
     "description": {
       "id": "option-diagnostics-rules",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "Project",
       "ProjectLocal"
@@ -277,12 +397,18 @@ expression: schema
     "key": "diagnostics.groups",
     "kind": "flags",
     "range": null,
+    "unit": null,
     "choices": [],
     "default": null,
+    "title": {
+      "id": "option-diagnostics-groups-title",
+      "args": {}
+    },
     "description": {
       "id": "option-diagnostics-groups",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "Project",
       "ProjectLocal"
@@ -294,15 +420,21 @@ expression: schema
     "key": "diagnostics.exclude",
     "kind": "text-list",
     "range": null,
+    "unit": null,
     "choices": [],
     "default": {
       "type": "List",
       "value": []
     },
+    "title": {
+      "id": "option-diagnostics-exclude-title",
+      "args": {}
+    },
     "description": {
       "id": "option-diagnostics-exclude",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "Project",
       "ProjectLocal"
@@ -314,12 +446,18 @@ expression: schema
     "key": "language.target",
     "kind": "targets",
     "range": null,
+    "unit": null,
     "choices": [],
     "default": null,
+    "title": {
+      "id": "option-language-target-title",
+      "args": {}
+    },
     "description": {
       "id": "option-language-target",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "Project"
     ],
@@ -330,18 +468,36 @@ expression: schema
     "key": "write.missing_declarations",
     "kind": "choice",
     "range": null,
+    "unit": null,
     "choices": [
-      "ask",
-      "add"
+      {
+        "value": "ask",
+        "label": {
+          "id": "option-write-missing-declarations-value-ask",
+          "args": {}
+        }
+      },
+      {
+        "value": "add",
+        "label": {
+          "id": "option-write-missing-declarations-value-add",
+          "args": {}
+        }
+      }
     ],
     "default": {
       "type": "Text",
       "value": "ask"
     },
+    "title": {
+      "id": "option-write-missing-declarations-title",
+      "args": {}
+    },
     "description": {
       "id": "option-write-missing-declarations",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "User",
       "Project"
@@ -353,18 +509,36 @@ expression: schema
     "key": "write.reads_differently",
     "kind": "choice",
     "range": null,
+    "unit": null,
     "choices": [
-      "reject",
-      "accept"
+      {
+        "value": "reject",
+        "label": {
+          "id": "option-write-reads-differently-value-reject",
+          "args": {}
+        }
+      },
+      {
+        "value": "accept",
+        "label": {
+          "id": "option-write-reads-differently-value-accept",
+          "args": {}
+        }
+      }
     ],
     "default": {
       "type": "Text",
       "value": "reject"
     },
+    "title": {
+      "id": "option-write-reads-differently-title",
+      "args": {}
+    },
     "description": {
       "id": "option-write-reads-differently",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "User",
       "Project"
@@ -376,14 +550,29 @@ expression: schema
     "key": "write.read_back",
     "kind": "bool",
     "range": null,
+    "unit": null,
     "choices": [],
     "default": {
       "type": "Bool",
       "value": true
     },
+    "title": {
+      "id": "option-write-read-back-title",
+      "args": {}
+    },
     "description": {
       "id": "option-write-read-back",
       "args": {}
+    },
+    "warning": {
+      "value": {
+        "type": "Bool",
+        "value": false
+      },
+      "message": {
+        "id": "option-write-read-back-warning",
+        "args": {}
+      }
     },
     "levels": [
       "User",
@@ -396,15 +585,21 @@ expression: schema
     "key": "load.map_read_only_on_demand",
     "kind": "bool",
     "range": null,
+    "unit": null,
     "choices": [],
     "default": {
       "type": "Bool",
       "value": true
     },
+    "title": {
+      "id": "option-load-map-read-only-on-demand-title",
+      "args": {}
+    },
     "description": {
       "id": "option-load-map-read-only-on-demand",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "User",
       "Project"
@@ -416,18 +611,36 @@ expression: schema
     "key": "windows.unsaved_on_close",
     "kind": "choice",
     "range": null,
+    "unit": null,
     "choices": [
-      "each_window",
-      "project_window"
+      {
+        "value": "each_window",
+        "label": {
+          "id": "option-windows-unsaved-on-close-value-each-window",
+          "args": {}
+        }
+      },
+      {
+        "value": "project_window",
+        "label": {
+          "id": "option-windows-unsaved-on-close-value-project-window",
+          "args": {}
+        }
+      }
     ],
     "default": {
       "type": "Text",
       "value": "each_window"
     },
+    "title": {
+      "id": "option-windows-unsaved-on-close-title",
+      "args": {}
+    },
     "description": {
       "id": "option-windows-unsaved-on-close",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "User"
     ],
@@ -436,21 +649,45 @@ expression: schema
   },
   {
     "key": "appearance.theme",
-    "kind": "choice",
+    "kind": "theme",
     "range": null,
+    "unit": null,
     "choices": [
-      "system",
-      "dark",
-      "light"
+      {
+        "value": "system",
+        "label": {
+          "id": "option-appearance-theme-value-system",
+          "args": {}
+        }
+      },
+      {
+        "value": "dark",
+        "label": {
+          "id": "option-appearance-theme-value-dark",
+          "args": {}
+        }
+      },
+      {
+        "value": "light",
+        "label": {
+          "id": "option-appearance-theme-value-light",
+          "args": {}
+        }
+      }
     ],
     "default": {
       "type": "Text",
       "value": "system"
     },
+    "title": {
+      "id": "option-appearance-theme-title",
+      "args": {}
+    },
     "description": {
       "id": "option-appearance-theme",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "User"
     ],
@@ -461,19 +698,43 @@ expression: schema
     "key": "appearance.language",
     "kind": "choice",
     "range": null,
+    "unit": null,
     "choices": [
-      "system",
-      "en",
-      "de"
+      {
+        "value": "system",
+        "label": {
+          "id": "option-appearance-language-value-system",
+          "args": {}
+        }
+      },
+      {
+        "value": "en",
+        "label": {
+          "id": "option-appearance-language-value-en",
+          "args": {}
+        }
+      },
+      {
+        "value": "de",
+        "label": {
+          "id": "option-appearance-language-value-de",
+          "args": {}
+        }
+      }
     ],
     "default": {
       "type": "Text",
       "value": "system"
     },
+    "title": {
+      "id": "option-appearance-language-title",
+      "args": {}
+    },
     "description": {
       "id": "option-appearance-language",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "User"
     ],
@@ -487,15 +748,24 @@ expression: schema
       0,
       10000
     ],
+    "unit": {
+      "id": "option-editor-undo-depth-unit",
+      "args": {}
+    },
     "choices": [],
     "default": {
       "type": "Int",
       "value": 500
     },
+    "title": {
+      "id": "option-editor-undo-depth-title",
+      "args": {}
+    },
     "description": {
       "id": "option-editor-undo-depth",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "User"
     ],
@@ -506,15 +776,21 @@ expression: schema
     "key": "editor.preview_on_select",
     "kind": "bool",
     "range": null,
+    "unit": null,
     "choices": [],
     "default": {
       "type": "Bool",
       "value": false
     },
+    "title": {
+      "id": "option-editor-preview-on-select-title",
+      "args": {}
+    },
     "description": {
       "id": "option-editor-preview-on-select",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "User"
     ],
@@ -525,19 +801,43 @@ expression: schema
     "key": "editor.wide_tables",
     "kind": "choice",
     "range": null,
+    "unit": null,
     "choices": [
-      "scroll",
-      "wrap",
-      "whole"
+      {
+        "value": "scroll",
+        "label": {
+          "id": "option-editor-wide-tables-value-scroll",
+          "args": {}
+        }
+      },
+      {
+        "value": "wrap",
+        "label": {
+          "id": "option-editor-wide-tables-value-wrap",
+          "args": {}
+        }
+      },
+      {
+        "value": "whole",
+        "label": {
+          "id": "option-editor-wide-tables-value-whole",
+          "args": {}
+        }
+      }
     ],
     "default": {
       "type": "Text",
       "value": "scroll"
     },
+    "title": {
+      "id": "option-editor-wide-tables-title",
+      "args": {}
+    },
     "description": {
       "id": "option-editor-wide-tables",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "User"
     ],
@@ -548,15 +848,21 @@ expression: schema
     "key": "editor.compact_empty_sections",
     "kind": "bool",
     "range": null,
+    "unit": null,
     "choices": [],
     "default": {
       "type": "Bool",
       "value": true
     },
+    "title": {
+      "id": "option-editor-compact-empty-sections-title",
+      "args": {}
+    },
     "description": {
       "id": "option-editor-compact-empty-sections",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "User"
     ],
@@ -567,15 +873,21 @@ expression: schema
     "key": "editor.mark_declared",
     "kind": "bool",
     "range": null,
+    "unit": null,
     "choices": [],
     "default": {
       "type": "Bool",
       "value": true
     },
+    "title": {
+      "id": "option-editor-mark-declared-title",
+      "args": {}
+    },
     "description": {
       "id": "option-editor-mark-declared",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "User"
     ],
@@ -589,15 +901,24 @@ expression: schema
       0,
       10000
     ],
+    "unit": {
+      "id": "setting-unit-millis",
+      "args": {}
+    },
     "choices": [],
     "default": {
       "type": "Int",
       "value": 500
     },
+    "title": {
+      "id": "option-tasks-idle-title",
+      "args": {}
+    },
     "description": {
       "id": "option-tasks-idle",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "User"
     ],
@@ -608,15 +929,21 @@ expression: schema
     "key": "cache.offline",
     "kind": "bool",
     "range": null,
+    "unit": null,
     "choices": [],
     "default": {
       "type": "Bool",
       "value": false
     },
+    "title": {
+      "id": "option-cache-offline-title",
+      "args": {}
+    },
     "description": {
       "id": "option-cache-offline",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "User"
     ],
@@ -630,15 +957,24 @@ expression: schema
       0,
       3650
     ],
+    "unit": {
+      "id": "option-cache-max-age-days-unit",
+      "args": {}
+    },
     "choices": [],
     "default": {
       "type": "Int",
       "value": 7
     },
+    "title": {
+      "id": "option-cache-max-age-days-title",
+      "args": {}
+    },
     "description": {
       "id": "option-cache-max-age-days",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "User"
     ],
@@ -652,15 +988,24 @@ expression: schema
       1000,
       600000
     ],
+    "unit": {
+      "id": "setting-unit-millis",
+      "args": {}
+    },
     "choices": [],
     "default": {
       "type": "Int",
       "value": 10000
     },
+    "title": {
+      "id": "option-cache-timeout-title",
+      "args": {}
+    },
     "description": {
       "id": "option-cache-timeout",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "User"
     ],
@@ -671,15 +1016,21 @@ expression: schema
     "key": "cache.folder",
     "kind": "text",
     "range": null,
+    "unit": null,
     "choices": [],
     "default": {
       "type": "Text",
       "value": ""
     },
+    "title": {
+      "id": "option-cache-folder-title",
+      "args": {}
+    },
     "description": {
       "id": "option-cache-folder",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "User"
     ],
@@ -690,15 +1041,21 @@ expression: schema
     "key": "save.on_focus_loss",
     "kind": "bool",
     "range": null,
+    "unit": null,
     "choices": [],
     "default": {
       "type": "Bool",
       "value": true
     },
+    "title": {
+      "id": "option-save-on-focus-loss-title",
+      "args": {}
+    },
     "description": {
       "id": "option-save-on-focus-loss",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "User"
     ],
@@ -709,15 +1066,21 @@ expression: schema
     "key": "save.after_idle",
     "kind": "bool",
     "range": null,
+    "unit": null,
     "choices": [],
     "default": {
       "type": "Bool",
       "value": false
     },
+    "title": {
+      "id": "option-save-after-idle-title",
+      "args": {}
+    },
     "description": {
       "id": "option-save-after-idle",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "User"
     ],
@@ -731,15 +1094,24 @@ expression: schema
       1,
       3600
     ],
+    "unit": {
+      "id": "option-save-idle-seconds-unit",
+      "args": {}
+    },
     "choices": [],
     "default": {
       "type": "Int",
       "value": 15
     },
+    "title": {
+      "id": "option-save-idle-seconds-title",
+      "args": {}
+    },
     "description": {
       "id": "option-save-idle-seconds",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "User"
     ],
@@ -753,15 +1125,24 @@ expression: schema
       0,
       5000
     ],
+    "unit": {
+      "id": "setting-unit-millis",
+      "args": {}
+    },
     "choices": [],
     "default": {
       "type": "Int",
       "value": 380
     },
+    "title": {
+      "id": "option-popups-hover-open-title",
+      "args": {}
+    },
     "description": {
       "id": "option-popups-hover-open",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "User"
     ],
@@ -775,15 +1156,24 @@ expression: schema
       0,
       5000
     ],
+    "unit": {
+      "id": "setting-unit-millis",
+      "args": {}
+    },
     "choices": [],
     "default": {
       "type": "Int",
       "value": 220
     },
+    "title": {
+      "id": "option-popups-hover-close-title",
+      "args": {}
+    },
     "description": {
       "id": "option-popups-hover-close",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "User"
     ],
@@ -797,15 +1187,24 @@ expression: schema
       0,
       5000
     ],
+    "unit": {
+      "id": "setting-unit-millis",
+      "args": {}
+    },
     "choices": [],
     "default": {
       "type": "Int",
       "value": 550
     },
+    "title": {
+      "id": "option-popups-tooltip-title",
+      "args": {}
+    },
     "description": {
       "id": "option-popups-tooltip",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "User"
     ],
@@ -819,15 +1218,24 @@ expression: schema
       1000,
       60000
     ],
+    "unit": {
+      "id": "setting-unit-millis",
+      "args": {}
+    },
     "choices": [],
     "default": {
       "type": "Int",
       "value": 10000
     },
+    "title": {
+      "id": "option-notifications-info-duration-title",
+      "args": {}
+    },
     "description": {
       "id": "option-notifications-info-duration",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "User"
     ],
@@ -838,19 +1246,43 @@ expression: schema
     "key": "editor.external_drop",
     "kind": "choice",
     "range": null,
+    "unit": null,
     "choices": [
-      "ask",
-      "copy_into_project",
-      "open_as_project"
+      {
+        "value": "ask",
+        "label": {
+          "id": "option-editor-external-drop-value-ask",
+          "args": {}
+        }
+      },
+      {
+        "value": "copy_into_project",
+        "label": {
+          "id": "option-editor-external-drop-value-copy-into-project",
+          "args": {}
+        }
+      },
+      {
+        "value": "open_as_project",
+        "label": {
+          "id": "option-editor-external-drop-value-open-as-project",
+          "args": {}
+        }
+      }
     ],
     "default": {
       "type": "Text",
       "value": "ask"
     },
+    "title": {
+      "id": "option-editor-external-drop-title",
+      "args": {}
+    },
     "description": {
       "id": "option-editor-external-drop",
       "args": {}
     },
+    "warning": null,
     "levels": [
       "User"
     ],

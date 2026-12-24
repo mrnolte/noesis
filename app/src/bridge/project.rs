@@ -352,3 +352,43 @@ pub async fn rename_project(
     })
     .await
 }
+
+/// Every option of the settings.
+#[tauri::command]
+#[specta::specta]
+pub fn settings_schema() -> Vec<api::SettingSpecDto> {
+    api::settings_schema()
+}
+
+/// The pages of the settings, each with its options.
+#[tauri::command]
+#[specta::specta]
+pub fn settings_pages() -> Vec<api::SettingsPageDto> {
+    api::settings_pages()
+}
+
+/// What the settings files of the user and of the project of this window say.
+#[tauri::command]
+#[specta::specta]
+pub async fn settings_state(
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+) -> Result<api::SettingsStateDto, ErrorDto> {
+    blocking(&windows, &window, |core| Ok(core.settings_state())).await
+}
+
+/// Changes options of the user's and the project's settings, all or, if one is not valid, none; `project` is the folder
+/// of the project they were shown for. Every window and core follows.
+#[tauri::command]
+#[specta::specta]
+pub async fn change_settings(
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    project: Option<String>,
+    changes: Vec<api::SettingChangeDto>,
+) -> Result<AppliedDto, ErrorDto> {
+    blocking(&windows, &window, move |core| {
+        core.change_settings(project.as_deref().map(camino::Utf8Path::new), changes)
+    })
+    .await
+}

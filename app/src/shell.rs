@@ -812,21 +812,6 @@ pub fn change_ui_setting(
     shell.settings.change_ui(change).map_err(ErrorDto::from)
 }
 
-/// Sets the option `key` in the user's settings, or removes it there for `None` so that the default counts again;
-/// every window and core follows.
-#[tauri::command]
-#[specta::specta]
-pub fn set_user_setting(
-    shell: State<'_, Shell>,
-    key: String,
-    value: Option<api::SettingValueDto>,
-) -> Result<(), ErrorDto> {
-    shell
-        .settings
-        .set_value(&key, value)
-        .map_err(ErrorDto::from)
-}
-
 /// What the open dialog may choose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Choose {

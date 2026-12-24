@@ -58,21 +58,6 @@ export const commands = {
 	/**  Changes one of the settings the windows follow; every window and core follows. */
 	changeUiSetting: (change: UiSettingChange) => typedError<null, ErrorDto>(__TAURI_INVOKE("change_ui_setting", { change })),
 	/**
-	 *  Sets the option `key` in the user's settings, or removes it there for `None` so that the default counts again;
-	 *  every window and core follows.
-	 */
-	setUserSetting: (key: string, value: 
-/**  On or off. */
-{ type: "Bool"; value: boolean } | 
-/**  A whole number, also milliseconds. */
-{ type: "Int"; value: number } | 
-/**  A text, also the name of a choice. */
-{ type: "Text"; value: string } | 
-/**  Texts in their order. */
-{ type: "List"; value: string[] } | 
-/**  Texts by name, in their order. */
-{ type: "Map"; value: ([string, string])[] } | null) => typedError<null, ErrorDto>(__TAURI_INVOKE("set_user_setting", { key, value })),
-	/**
 	 *  Shows the native open dialog modal to this window and returns the chosen file or
 	 *  folder, or `None` if the user cancelled. Starts in the folder chosen last, else this window's project folder,
 	 *  else home; keeps the folder chosen.
@@ -276,6 +261,17 @@ doc: DocIdDto | null } | null, ErrorDto>(__TAURI_INVOKE("problem_group_of", { pa
 	 *  or empty gives the folder's name back. Returns the display name; the windows hear `ProjectRenamed`.
 	 */
 	renameProject: (name: string | null) => typedError<string, ErrorDto>(__TAURI_INVOKE("rename_project", { name })),
+	/**  Every option of the settings. */
+	settingsSchema: () => __TAURI_INVOKE<SettingSpecDto[]>("settings_schema"),
+	/**  The pages of the settings, each with its options. */
+	settingsPages: () => __TAURI_INVOKE<SettingsPageDto[]>("settings_pages"),
+	/**  What the settings files of the user and of the project of this window say. */
+	settingsState: () => typedError<SettingsStateDto, ErrorDto>(__TAURI_INVOKE("settings_state")),
+	/**
+	 *  Changes options of the user's and the project's settings, all or, if one is not valid, none; `project` is the folder
+	 *  of the project they were shown for. Every window and core follows.
+	 */
+	changeSettings: (project: string | null, changes: SettingChangeDto[]) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("change_settings", { project, changes })),
 	/**  Saves the documents `docs`; each that fails is in the report with the reason. */
 	save: (docs: DocIdDto[], request: SaveRequest) => typedError<SaveReport, ErrorDto>(__TAURI_INVOKE("save", { docs, request })),
 	/**  Saves every document with unsaved changes („Save All“). */
@@ -3379,6 +3375,98 @@ export type SectionOrder = {
 	groups: GroupOrder[],
 };
 
+/**  The value a layer gives an option. */
+export type SettingAtDto = {
+	/**  The layer. */
+	layer: SettingLayer,
+	/**  The value. */
+	value: SettingValueDto,
+};
+
+/**  A change of one option on one layer. */
+export type SettingChangeDto = {
+	/**  The layer. */
+	layer: SettingLayer,
+	/**  The option. */
+	key: string,
+	/**  Its value there; `None` removes it, so that the layer before decides again. */
+	value: SettingValueDto | null,
+};
+
+/**  A value to choose. */
+export type SettingChoiceDto = {
+	/**  The value, as the file has it. */
+	value: string,
+	/**  Its name. */
+	label: Message,
+};
+
+/**  Where a value is set; a later layer overrides an earlier one. */
+export type SettingLayer = 
+/**  The default of Noesis. */
+"Default" | 
+/**  The user's settings. */
+"User" | 
+/**  The project's settings. */
+"Project" | 
+/**  The project's settings on this machine. */
+"ProjectLocal" | 
+/**  One document's entry in the project's settings. */
+"Document";
+
+/**  What is wrong with an option in a file. */
+export type SettingProblemDto = {
+	/**  The layer of the file. */
+	layer: SettingLayer,
+	/**  What is wrong. */
+	message: Message,
+};
+
+/**  One option as the settings dialog and the website describe it. */
+export type SettingSpecDto = {
+	/**  The key, with `.` between its tables: `write.read_back`. */
+	key: string,
+	/**
+	 *  The form of its value: `bool`, `int`, `millis`, `choice`, `text`, `text-list`, `text-map`, `rules`, `flags`,
+	 *  `targets`.
+	 */
+	kind: string,
+	/**  The least and greatest valid number, for `int` and `millis`. */
+	range: [number, number] | null,
+	/**  What its number counts, for `int` and `millis`: „ms“, „days“. */
+	unit: Message | null,
+	/**  What to choose from, for `choice` and `theme`. */
+	choices: SettingChoiceDto[],
+	/**  The value without any setting; `None` for kinds with commands of their own. */
+	default: SettingValueDto | null,
+	/**  Its name. */
+	title: Message,
+	/**  What it does. */
+	description: Message,
+	/**  The value that risks something, and what. */
+	warning: SettingWarningDto | null,
+	/**  The layers it may be set on. */
+	levels: SettingLayer[],
+	/**  The key of the boolean option that must be on for this one to matter. */
+	when: string | null,
+	/**  How a change takes effect: `on-read`, `push`, `recheck`, `load-missing`, `reload`, `restart`. */
+	applies: string,
+};
+
+/**  What is set for one option. */
+export type SettingStateDto = {
+	/**  The option. */
+	key: string,
+	/**  Its value in effect; `None` for kinds with commands of their own. */
+	value: SettingValueDto | null,
+	/**  The layer that value comes from. */
+	origin: SettingLayer,
+	/**  The layers that set it, in their order, each with its value. */
+	set: SettingAtDto[],
+	/**  What is wrong with it in the files. */
+	problems: SettingProblemDto[],
+};
+
 /**  A value of an option, as the UI sends and shows it. */
 export type SettingValueDto = 
 /**  On or off. */
@@ -3392,6 +3480,14 @@ export type SettingValueDto =
 /**  Texts by name, in their order. */
 { type: "Map"; value: ([string, string])[] };
 
+/**  A value that risks something. */
+export type SettingWarningDto = {
+	/**  The value. */
+	value: SettingValueDto,
+	/**  What it risks. */
+	message: Message,
+};
+
 /**  Options that changed. */
 export type SettingsChanged = {
 	/**  The keys of those whose value in effect changed, in the order of the schema. */
@@ -3401,6 +3497,46 @@ export type SettingsChanged = {
 	 *  layer can be changed. A value a later layer overrides changes only here.
 	 */
 	layers: string[],
+};
+
+/**  A settings file. */
+export type SettingsFileDto = {
+	/**  The layer it is. */
+	layer: SettingLayer,
+	/**  Its path; `None` where there is none. */
+	path: string | null,
+	/**  Why nothing can be set on the layer; `None` if it can. */
+	locked: Message | null,
+};
+
+/**  A page of the settings. */
+export type SettingsPageDto = {
+	/**  Names the page, whatever the language. */
+	id: string,
+	/**  Its title. */
+	title: Message,
+	/**  The heading it stands under with the pages beside it. */
+	group: Message | null,
+	/**  Its sections. */
+	sections: SettingsSectionDto[],
+};
+
+/**  A section of a page. */
+export type SettingsSectionDto = {
+	/**  Its heading; `None` on a page of one section. */
+	title: Message | null,
+	/**  The keys of its options, in their order. */
+	options: string[],
+};
+
+/**  What the settings files say now. */
+export type SettingsStateDto = {
+	/**  The folder of the project whose settings these are; `None` without a project or for a single file. */
+	project: string | null,
+	/**  The files of the user and of the project. */
+	files: SettingsFileDto[],
+	/**  Every option, in the order of the schema. */
+	options: SettingStateDto[],
 };
 
 /**

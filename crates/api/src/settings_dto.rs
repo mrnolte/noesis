@@ -122,19 +122,46 @@ pub struct SettingSpecDto {
     pub kind: String,
     /// The least and greatest valid number, for `int` and `millis`.
     pub range: Option<(i32, i32)>,
-    /// The names to choose from, for `choice`.
-    pub choices: Vec<String>,
+    /// What its number counts, for `int` and `millis`: „ms“, „days“.
+    pub unit: Option<Message>,
+    /// What to choose from, for `choice` and `theme`.
+    pub choices: Vec<SettingChoiceDto>,
     /// The value without any setting; `None` for kinds with commands of their own.
     pub default: Option<SettingValueDto>,
+    /// Its name.
+    pub title: Message,
     /// What it does.
     pub description: Message,
+    /// The value that risks something, and what.
+    pub warning: Option<SettingWarningDto>,
     /// The layers it may be set on.
     pub levels: Vec<SettingLayer>,
     /// The key of the boolean option that must be on for this one to matter.
     pub when: Option<String>,
-    /// How a change takes effect: `on-read`, `push`, `reload`, `restart`.
+    /// How a change takes effect: `on-read`, `push`, `recheck`, `load-missing`, `reload`, `restart`.
     pub applies: String,
 }
+
+/// A value to choose.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct SettingChoiceDto {
+    /// The value, as the file has it.
+    pub value: String,
+    /// Its name.
+    pub label: Message,
+}
+
+/// A value that risks something.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct SettingWarningDto {
+    /// The value.
+    pub value: SettingValueDto,
+    /// What it risks.
+    pub message: Message,
+}
+
+/// The switches that risk something when off; the words are `option-…-warning`.
+const RISKY_OFF: &[&str] = &[settings::options::WRITE_READ_BACK.key()];
 
 /// What the settings files say now.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
@@ -283,9 +310,11 @@ pub fn settings_schema() -> Vec<SettingSpecDto> {
     settings::SCHEMA.iter().map(spec_dto).collect()
 }
 
-/// What `spec` does: the message `option-` and its key with `-` for `.` and `_`.
-fn description(spec: &Spec) -> Message {
-    Message::new(format!("option-{}", spec.key.replace(['.', '_'], "-")), [])
+/// Words about the option `spec`: the message `option-` and its key, then `part` if it is not empty, with `-` for `.`
+/// and `_`. Without a part, what the option does.
+fn words(spec: &Spec, part: &str) -> Message {
+    let id = format!("option-{}{part}", spec.key).replace(['.', '_'], "-");
+    Message::new(id, [])
 }
 
 fn spec_dto(spec: &Spec) -> SettingSpecDto {
@@ -295,9 +324,19 @@ fn spec_dto(spec: &Spec) -> SettingSpecDto {
         Kind::Int { min, max } => ("int", Some((clamp(min), clamp(max))), Vec::new()),
         Kind::Millis { min, max } => ("millis", Some((clamp(min), clamp(max))), Vec::new()),
         Kind::Choice(names) => (
-            "choice",
+            if spec.key == settings::options::APPEARANCE_THEME.key() {
+                "theme"
+            } else {
+                "choice"
+            },
             None,
-            names.iter().map(|name| (*name).to_owned()).collect(),
+            names
+                .iter()
+                .map(|name| SettingChoiceDto {
+                    value: (*name).to_owned(),
+                    label: words(spec, &format!("-value-{name}")),
+                })
+                .collect(),
         ),
         Kind::Text => ("text", None, Vec::new()),
         Kind::TextList => ("text-list", None, Vec::new()),
@@ -310,9 +349,19 @@ fn spec_dto(spec: &Spec) -> SettingSpecDto {
         key: spec.key.to_owned(),
         kind: kind.to_owned(),
         range,
+        unit: match spec.kind {
+            Kind::Millis { .. } => Some(msg!("setting-unit-millis")),
+            Kind::Int { .. } => Some(words(spec, "-unit")),
+            _ => None,
+        },
         choices,
         default: SettingValueDto::of(&(spec.default)()),
-        description: description(spec),
+        title: words(spec, "-title"),
+        description: words(spec, ""),
+        warning: RISKY_OFF.contains(&spec.key).then(|| SettingWarningDto {
+            value: SettingValueDto::Bool(false),
+            message: words(spec, "-warning"),
+        }),
         levels: spec
             .levels
             .layers()

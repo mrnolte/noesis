@@ -35,6 +35,7 @@ mod reload;
 mod save;
 mod settings_checks;
 mod settings_dto;
+mod settings_pages;
 pub mod source;
 mod stats;
 mod task;
@@ -92,9 +93,11 @@ pub use save::{
 };
 pub use settings::{Layer, USER_SETTINGS, UnsavedOnClose, options, user_settings_file};
 pub use settings_dto::{
-    SettingAtDto, SettingChangeDto, SettingLayer, SettingProblemDto, SettingSpecDto,
-    SettingStateDto, SettingValueDto, SettingsFileDto, SettingsStateDto, settings_schema,
+    SettingAtDto, SettingChangeDto, SettingChoiceDto, SettingLayer, SettingProblemDto,
+    SettingSpecDto, SettingStateDto, SettingValueDto, SettingWarningDto, SettingsFileDto,
+    SettingsStateDto, settings_schema,
 };
+pub use settings_pages::{SettingsPageDto, SettingsSectionDto, settings_pages};
 pub use stats::{Counts, DocumentStats, Stats};
 pub use user_settings::UserSettings;
 pub use view::{EntityView, LinkTarget, OntologyView};

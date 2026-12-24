@@ -601,6 +601,13 @@ fn schema_export_is_current() {
     insta::assert_snapshot!(schema);
 }
 
+#[test]
+fn pages_export_is_current() {
+    let pages =
+        serde_json::to_string_pretty(&api::settings_pages()).unwrap_or_else(|e| panic!("{e}"));
+    insta::assert_snapshot!(pages);
+}
+
 fn set_user(core: &Core, key: &str, value: Option<SettingValueDto>) {
     core.set_setting(Layer::User, key, value)
         .unwrap_or_else(|e| panic!("{key}: {e}"));

@@ -1,0 +1,199 @@
+---
+source: crates/api/tests/settings.rs
+expression: pages
+---
+[
+  {
+    "id": "appearance",
+    "title": {
+      "id": "settings-page-appearance",
+      "args": {}
+    },
+    "group": null,
+    "sections": [
+      {
+        "title": null,
+        "options": [
+          "appearance.theme"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "languages",
+    "title": {
+      "id": "settings-page-languages",
+      "args": {}
+    },
+    "group": null,
+    "sections": [
+      {
+        "title": null,
+        "options": [
+          "appearance.language"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "cache",
+    "title": {
+      "id": "settings-page-cache",
+      "args": {}
+    },
+    "group": null,
+    "sections": [
+      {
+        "title": null,
+        "options": [
+          "cache.offline",
+          "cache.max_age_days",
+          "cache.timeout",
+          "cache.folder"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "editor-general",
+    "title": {
+      "id": "settings-page-editor-general",
+      "args": {}
+    },
+    "group": {
+      "id": "settings-group-editor",
+      "args": {}
+    },
+    "sections": [
+      {
+        "title": {
+          "id": "settings-section-popups",
+          "args": {}
+        },
+        "options": [
+          "popups.hover_open",
+          "popups.hover_close",
+          "popups.tooltip",
+          "notifications.info_duration"
+        ]
+      },
+      {
+        "title": {
+          "id": "settings-section-views",
+          "args": {}
+        },
+        "options": [
+          "editor.preview_on_select",
+          "editor.compact_empty_sections",
+          "editor.mark_declared",
+          "editor.wide_tables"
+        ]
+      },
+      {
+        "title": {
+          "id": "settings-section-saving",
+          "args": {}
+        },
+        "options": [
+          "save.on_focus_loss",
+          "save.after_idle",
+          "save.idle_seconds",
+          "windows.unsaved_on_close"
+        ]
+      },
+      {
+        "title": {
+          "id": "settings-section-editing",
+          "args": {}
+        },
+        "options": [
+          "editor.undo_depth",
+          "editor.external_drop",
+          "tasks.idle"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "rendering",
+    "title": {
+      "id": "settings-page-rendering",
+      "args": {}
+    },
+    "group": {
+      "id": "settings-group-ontologies",
+      "args": {}
+    },
+    "sections": [
+      {
+        "title": null,
+        "options": [
+          "rendering.disambiguate",
+          "rendering.show_ambiguous"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "new-entities",
+    "title": {
+      "id": "settings-page-new-entities",
+      "args": {}
+    },
+    "group": {
+      "id": "settings-group-ontologies",
+      "args": {}
+    },
+    "sections": [
+      {
+        "title": null,
+        "options": [
+          "new_entities.namespace",
+          "new_entities.separator",
+          "new_entities.label_case",
+          "new_entities.iri_display"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "formatting",
+    "title": {
+      "id": "settings-page-formatting",
+      "args": {}
+    },
+    "group": {
+      "id": "settings-group-ontologies",
+      "args": {}
+    },
+    "sections": [
+      {
+        "title": null,
+        "options": [
+          "write.read_back",
+          "write.reads_differently",
+          "write.missing_declarations"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "imports",
+    "title": {
+      "id": "settings-page-imports",
+      "args": {}
+    },
+    "group": {
+      "id": "settings-group-ontologies",
+      "args": {}
+    },
+    "sections": [
+      {
+        "title": null,
+        "options": [
+          "load.map_read_only_on_demand"
+        ]
+      }
+    ]
+  }
+]

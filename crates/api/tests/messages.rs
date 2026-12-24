@@ -167,7 +167,7 @@ fn every_message_of_the_core_has_words_with_its_arguments() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// The messages whose id the code puts together: the words of the rules, their groups and the settings.
+/// The messages whose id the code puts together: the words of the rules, their groups, the settings and their pages.
 fn made_by_name() -> BTreeSet<String> {
     let rules = analysis::RULES.iter().flat_map(|rule| {
         let id = format!("rule-{}", rule.id.replace('.', "-"));
@@ -177,14 +177,31 @@ fn made_by_name() -> BTreeSet<String> {
     let groups = analysis::Group::ALL
         .iter()
         .map(|group| Some(format!("rule-group-{}", group.key())));
-    let options = api::settings_schema()
-        .into_iter()
-        .map(|spec| Some(spec.description.id.to_string()));
-    rules.chain(groups).chain(options).flatten().collect()
+    let options = api::settings_schema().into_iter().flat_map(|spec| {
+        let labels = spec.choices.into_iter().map(|choice| Some(choice.label));
+        labels
+            .chain([
+                Some(spec.title),
+                Some(spec.description),
+                spec.unit,
+                spec.warning.map(|warning| warning.message),
+            ])
+            .collect::<Vec<_>>()
+    });
+    let pages = api::settings_pages().into_iter().flat_map(|page| {
+        let sections = page.sections.into_iter().map(|section| section.title);
+        sections
+            .chain([Some(page.title), page.group])
+            .collect::<Vec<_>>()
+    });
+    let settings = options
+        .chain(pages)
+        .map(|message| message.map(|message| message.id.to_string()));
+    rules.chain(groups).chain(settings).flatten().collect()
 }
 
 #[test]
-fn every_rule_group_and_setting_has_words() {
+fn every_rule_group_setting_page_and_choice_has_words() {
     let words = core_words();
     let missing: Vec<String> = made_by_name()
         .into_iter()
