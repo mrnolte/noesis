@@ -450,8 +450,7 @@ button {
   font-size: var(--size-ui);
 }
 
-/* Skeletons: a grey bar where content will be, with a quiet shimmer running across; `still` where the system
-   asks for reduced motion. */
+/* Skeletons: a grey bar where content will be, with a quiet shimmer running across; `still` where animations are off. */
 .bone {
   display: block;
   border-radius: var(--radius-pill);

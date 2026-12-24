@@ -1,7 +1,7 @@
 <!--
   Loading placeholder: skeleton.ts supplies representative bars and shared row heights. `.bone` supplies the
-  shimmer; motion() chooses its initial reduced-motion state. The fade starts after `delay` ms (default 300); project
-  opening uses delay 0.
+  shimmer; motion() chooses its initial reduced-motion state. It shows after `delay` ms (default 300), also where nothing
+  is animated; project opening uses delay 0.
 -->
 <script lang="ts">
   import { motion } from "../shell/tabbar";
@@ -11,15 +11,22 @@
   let { shape, delay = 300 }: { shape: Shape; delay?: number } = $props();
 
   const still = motion() === 0;
+  let waited = $state(false);
+  const shown = $derived(waited || delay <= 0);
+  $effect(() => {
+    if (delay <= 0) return;
+    const timer = setTimeout(() => (waited = true), delay);
+    return () => clearTimeout(timer);
+  });
 </script>
 
 <div
   class="skeleton"
+  class:shown
   class:late={delay > 0}
   aria-busy="true"
   aria-label={t("loading")}
   style:padding-top="{top(shape)}px"
-  style:--delay="{delay}ms"
 >
   {#each bones(shape) as bone, i (i)}
     <div class="b {bone.type}" style:height="{bone.height}px" data-bone={bone.type}>
@@ -36,8 +43,11 @@
     overflow: hidden;
     opacity: 0.6;
   }
-  .skeleton.late {
-    animation: appear 0.2s ease-out var(--delay) both;
+  .skeleton:not(.shown) {
+    visibility: hidden;
+  }
+  .skeleton.late.shown {
+    animation: appear 0.2s ease-out;
   }
   @keyframes appear {
     from {

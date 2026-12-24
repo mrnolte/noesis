@@ -1,5 +1,5 @@
 import { flushSync } from "svelte";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { machineView, mfgView } from "../fixtures";
 import { LINE_HEIGHT } from "../source/theme";
 import { estimate, flatten, folding, type Item } from "./flatten";
@@ -56,18 +56,32 @@ describe("skeletons", () => {
   });
 
   it("skeleton_only_after_a_delay", async () => {
-    // A view that loads in milliseconds shows no skeleton: it fades in after 300 ms.
+    vi.useFakeTimers();
+    restore.push(() => vi.useRealTimers());
+    const shown = () => document.querySelector(".skeleton")?.classList.contains("shown");
+    // A view that loads in milliseconds shows no skeleton, also where nothing is animated.
     component = mountTest(Skeleton, { target: document.body, props: { shape: "entity" } });
     flushSync();
-    const late = document.querySelector<HTMLElement>(".skeleton");
-    expect(late?.classList.contains("late")).toBe(true);
-    expect(late?.style.getPropertyValue("--delay")).toBe("300ms");
+    expect(shown()).toBe(false);
+    vi.advanceTimersByTime(299);
+    flushSync();
+    expect(shown()).toBe(false);
+    vi.advanceTimersByTime(1);
+    flushSync();
+    expect(shown()).toBe(true);
     await unmountTest(component);
     // While a project opens it is there at once.
     component = mountTest(Skeleton, { target: document.body, props: { shape: "tree", delay: 0 } });
     flushSync();
-    expect(document.querySelector(".skeleton")?.classList.contains("late")).toBe(false);
+    expect(shown()).toBe(true);
     expect(document.querySelectorAll("[data-bone=node]").length).toBeGreaterThan(0);
+    await unmountTest(component);
+    // One gone before its time leaves no timer.
+    component = mountTest(Skeleton, { target: document.body, props: { shape: "entity" } });
+    flushSync();
+    expect(vi.getTimerCount()).toBe(1);
+    await unmountTest(component);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("no_shimmer_with_reduced_motion", async () => {
