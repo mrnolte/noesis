@@ -3,7 +3,7 @@
 
 use camino::Utf8Path;
 use serde::{Deserialize, Serialize};
-use settings::{Applies, Kind, Layer, Spec, Value};
+use settings::{Applies, Kind, Layer, Settings, Spec, Value};
 use specta::Type;
 
 use crate::error::ApiError;
@@ -134,6 +134,125 @@ pub struct SettingSpecDto {
     pub when: Option<String>,
     /// How a change takes effect: `on-read`, `push`, `reload`, `restart`.
     pub applies: String,
+}
+
+/// What the settings files say now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct SettingsStateDto {
+    /// The folder of the project whose settings these are; `None` without a project or for a single file.
+    pub project: Option<String>,
+    /// The files of the user and of the project.
+    pub files: Vec<SettingsFileDto>,
+    /// Every option, in the order of the schema.
+    pub options: Vec<SettingStateDto>,
+}
+
+/// A settings file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct SettingsFileDto {
+    /// The layer it is.
+    pub layer: SettingLayer,
+    /// Its path; `None` where there is none.
+    pub path: Option<String>,
+    /// Why nothing can be set on the layer; `None` if it can.
+    pub locked: Option<Message>,
+}
+
+/// What is set for one option.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct SettingStateDto {
+    /// The option.
+    pub key: String,
+    /// Its value in effect; `None` for kinds with commands of their own.
+    pub value: Option<SettingValueDto>,
+    /// The layer that value comes from.
+    pub origin: SettingLayer,
+    /// The layers that set it, in their order, each with its value.
+    pub set: Vec<SettingAtDto>,
+    /// What is wrong with it in the files.
+    pub problems: Vec<SettingProblemDto>,
+}
+
+/// The value a layer gives an option.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct SettingAtDto {
+    /// The layer.
+    pub layer: SettingLayer,
+    /// The value.
+    pub value: SettingValueDto,
+}
+
+/// What is wrong with an option in a file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct SettingProblemDto {
+    /// The layer of the file.
+    pub layer: SettingLayer,
+    /// What is wrong.
+    pub message: Message,
+}
+
+impl SettingsStateDto {
+    /// What `settings` say, with a project open if `project`: one of a single file has no settings of its own.
+    pub(crate) fn of(settings: &Settings, project: bool) -> SettingsStateDto {
+        let file = |layer: Layer, none: Message| {
+            let file = settings.file(layer);
+            SettingsFileDto {
+                layer: layer.into(),
+                path: file.map(|file| file.path().to_string()),
+                locked: match file {
+                    Some(file) => file.locked_by().map(crate::refusal::wrong_setting),
+                    None => Some(none),
+                },
+            }
+        };
+        let no_project = if project {
+            msg!("settings-of-single-file")
+        } else {
+            msg!("settings-without-project")
+        };
+        SettingsStateDto {
+            project: settings.project().map(|project| project.root().to_string()),
+            files: vec![
+                file(Layer::User, msg!("error-no-user-settings")),
+                file(Layer::Project, no_project),
+            ],
+            options: settings::SCHEMA
+                .iter()
+                .map(|spec| option_state(settings, spec))
+                .collect(),
+        }
+    }
+}
+
+fn option_state(settings: &Settings, spec: &Spec) -> SettingStateDto {
+    let (value, origin) = settings
+        .value(spec.key)
+        .unwrap_or_else(|| ((spec.default)(), Layer::Default));
+    SettingStateDto {
+        key: spec.key.to_owned(),
+        value: SettingValueDto::of(&value),
+        origin: origin.into(),
+        set: spec
+            .levels
+            .layers()
+            .into_iter()
+            .filter_map(|layer| {
+                let value = SettingValueDto::of(&settings.value_at(spec.key, layer)?)?;
+                let layer = layer.into();
+                Some(SettingAtDto { layer, value })
+            })
+            .collect(),
+        problems: settings
+            .files()
+            .into_iter()
+            .flat_map(|file| {
+                file.problems_of(spec.key).map(|wrong| SettingProblemDto {
+                    layer: file.layer().into(),
+                    message: crate::refusal::wrong_setting(wrong),
+                })
+            })
+            .collect(),
+    }
 }
 
 /// `value` for the option `key` on `layer`, checked as reading it from a file does; `None` removes it there.

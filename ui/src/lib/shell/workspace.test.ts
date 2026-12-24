@@ -541,7 +541,7 @@ describe("workspace", () => {
     expect(ws.undoState?.undo).toEqual(foreign("Edit"));
     // Undo turned off: the history goes without a change of the model.
     state = { revision: 7, undo: null, redo: null, undo_len: 0, redo_len: 0 };
-    await emitCore("SettingsChanged", { keys: ["editor.undo_depth"] });
+    await emitCore("SettingsChanged", { keys: ["editor.undo_depth"], layers: ["editor.undo_depth"] });
     const w = ws;
     await until(() => w.undoState?.undo === null);
   });

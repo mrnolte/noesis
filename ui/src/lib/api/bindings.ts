@@ -3392,10 +3392,15 @@ export type SettingValueDto =
 /**  Texts by name, in their order. */
 { type: "Map"; value: ([string, string])[] };
 
-/**  Options whose value changed. */
+/**  Options that changed. */
 export type SettingsChanged = {
-	/**  Their keys, in the order of the schema. */
+	/**  The keys of those whose value in effect changed, in the order of the schema. */
 	keys: string[],
+	/**
+	 *  The keys of those that differ on a layer: in the value set there, in what is wrong with it, or in whether the
+	 *  layer can be changed. A value a later layer overrides changes only here.
+	 */
+	layers: string[],
 };
 
 /**

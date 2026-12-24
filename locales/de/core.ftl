@@ -1104,6 +1104,8 @@ setting-relative-cache-folder = `cache.folder` muss ein absoluter Pfad sein; bis
 setting-no-name-source = { $entry } in `rendering.names` nennt keine Quelle: `fragment`, `prefixed`, `iri` oder eine Eigenschaft, auf Wunsch mit `@` und einem Sprachkürzel, `project`, `system` oder `*`.
 setting-no-rule = Noesis hat keine Regel { $rule }.
 setting-no-group = Noesis hat keine Regelgruppe { $group }.
+settings-without-project = Diese Optionen gehören zu einem Projekt; es ist keines offen.
+settings-of-single-file = Diese Optionen gehören zu einem Projektordner; ein als einzelne Datei geöffnetes Projekt hat keinen.
 form-bool = true oder false
 form-int = eine ganze Zahl von { $min } bis { $max }{ $unit ->
     [Millis] {" "}(Millisekunden)

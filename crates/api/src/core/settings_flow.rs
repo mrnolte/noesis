@@ -14,7 +14,7 @@ use crate::event::{Event, ProjectRenamed, SettingsChanged};
 use crate::message::msg;
 use crate::project::ProjectState;
 use crate::settings_checks::CHECKS;
-use crate::settings_dto::{SettingChangeDto, SettingValueDto, checked};
+use crate::settings_dto::{SettingChangeDto, SettingValueDto, SettingsStateDto, checked};
 
 /// An option by its key with its value in the shared form, checked; `None` removes it.
 type Checked = (&'static str, Option<Value>);
@@ -46,6 +46,16 @@ impl Core {
                 .clone()
                 .unwrap_or_else(|| Arc::new(self.inner.user_settings.settings())),
         }
+    }
+
+    /// The settings as the settings dialog shows them.
+    pub fn settings_state(&self) -> SettingsStateDto {
+        let state = self.project().ok();
+        let settings = match &state {
+            Some(state) => state.settings(),
+            None => self.settings(),
+        };
+        SettingsStateDto::of(&settings, state.is_some())
     }
 
     fn lock_in_effect(&self) -> MutexGuard<'_, Option<Arc<Settings>>> {
@@ -99,11 +109,14 @@ impl Core {
         if let Some(state) = &state {
             self.project_settings_changed(state, &before, &after, &changed);
         }
-        if !changed.is_empty() {
+        let layers = after.changed_on_layers(&before);
+        if !changed.is_empty() || !layers.is_empty() {
+            let owned = |keys: &[&str]| keys.iter().map(|key| (*key).to_owned()).collect();
             self.inner
                 .events
                 .send(&Event::SettingsChanged(SettingsChanged {
-                    keys: changed.iter().map(|key| (*key).to_owned()).collect(),
+                    keys: owned(&changed),
+                    layers: owned(&layers),
                 }));
         }
         changed

@@ -1376,6 +1376,8 @@ export interface Messages {
   "setting-second-file": "file" | "key";
   "setting-unreadable": "why";
   "setting-version": never;
+  "settings-of-single-file": never;
+  "settings-without-project": never;
   "shortcuts-filter": never;
   "shortcuts-none": never;
   "shortcuts-or": never;

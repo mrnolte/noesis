@@ -174,6 +174,27 @@ impl LayerFile {
         self.version.is_some_and(|v| v > CURRENT_VERSION)
     }
 
+    /// Why Noesis does not change the file: it does not read, or it is of a newer version.
+    pub fn locked_by(&self) -> Option<&Wrong> {
+        self.problems
+            .iter()
+            .map(|problem| &problem.wrong)
+            .find(|wrong| {
+                matches!(
+                    wrong,
+                    Wrong::Unreadable(_) | Wrong::NoUtf8 | Wrong::NoToml(_) | Wrong::Newer(_)
+                )
+            })
+    }
+
+    /// What is wrong with the option `key`, in the order of the file.
+    pub fn problems_of(&self, key: &str) -> impl Iterator<Item = &Wrong> {
+        self.problems
+            .iter()
+            .filter(move |problem| problem.key.as_deref() == Some(key))
+            .map(|problem| &problem.wrong)
+    }
+
     fn whole(&mut self, wrong: Wrong) {
         self.problems.push(Problem {
             file: self.path.clone(),
@@ -701,11 +722,38 @@ impl Settings {
 
     /// The value the layer `layer` gives the option `key`, if it sets one.
     pub fn value_at(&self, key: &str, layer: Layer) -> Option<Value> {
-        self.files()
-            .into_iter()
-            .find(|file| file.layer == layer)
+        self.file(layer)
             .and_then(|file| file.values.get(key))
             .map(|entry| entry.value.clone())
+    }
+
+    /// The file of the layer `layer`, if it has one.
+    pub fn file(&self, layer: Layer) -> Option<&LayerFile> {
+        self.files().into_iter().find(|file| file.layer == layer)
+    }
+
+    /// The keys of the options that differ from `before` on a layer they may be set on: in the value the layer gives,
+    /// in what is wrong with it, or in whether its file can be changed. The value in effect may be the same.
+    pub fn changed_on_layers(&self, before: &Settings) -> Vec<&'static str> {
+        let differs = |spec: &Spec, layer: Layer| {
+            let (now, then) = (self.file(layer), before.file(layer));
+            self.value_at(spec.key, layer) != before.value_at(spec.key, layer)
+                || now.and_then(LayerFile::locked_by) != then.and_then(LayerFile::locked_by)
+                || !now
+                    .into_iter()
+                    .flat_map(|file| file.problems_of(spec.key))
+                    .eq(then.into_iter().flat_map(|file| file.problems_of(spec.key)))
+        };
+        SCHEMA
+            .iter()
+            .filter(|spec| {
+                spec.levels
+                    .layers()
+                    .into_iter()
+                    .any(|layer| differs(spec, layer))
+            })
+            .map(|spec| spec.key)
+            .collect()
     }
 
     /// The keys of the options whose value differs from that in `before`, for the project or for one of its

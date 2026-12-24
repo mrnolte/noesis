@@ -92,7 +92,8 @@ pub use save::{
 };
 pub use settings::{Layer, USER_SETTINGS, UnsavedOnClose, options, user_settings_file};
 pub use settings_dto::{
-    SettingChangeDto, SettingLayer, SettingSpecDto, SettingValueDto, settings_schema,
+    SettingAtDto, SettingChangeDto, SettingLayer, SettingProblemDto, SettingSpecDto,
+    SettingStateDto, SettingValueDto, SettingsFileDto, SettingsStateDto, settings_schema,
 };
 pub use stats::{Counts, DocumentStats, Stats};
 pub use user_settings::UserSettings;

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use api::{
     Core, CoreOptions, Event, Layer, OpenOptions, SettingChangeDto, SettingLayer, SettingValueDto,
-    UserSettings, options,
+    SettingsChanged, SettingsStateDto, UserSettings, options,
 };
 use camino::{Utf8Path, Utf8PathBuf};
 #[path = "../../resolver/tests/common/mod.rs"]
@@ -86,15 +86,20 @@ fn open(core: &Core, target: &Utf8Path, watch: bool) {
     core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
 }
 
-/// The keys of the next `SettingsChanged`, or `None` if none comes within `wait`.
-fn changed_keys(events: &Receiver<Event>, wait: Duration) -> Option<Vec<String>> {
+/// The next `SettingsChanged`, or `None` if none comes within `wait`.
+fn settings_changed(events: &Receiver<Event>, wait: Duration) -> Option<SettingsChanged> {
     let end = Instant::now() + wait;
     while let Some(left) = end.checked_duration_since(Instant::now()) {
         if let Ok(Event::SettingsChanged(event)) = events.recv_timeout(left) {
-            return Some(event.keys);
+            return Some(event);
         }
     }
     None
+}
+
+/// The keys of the next `SettingsChanged`, or `None` if none comes within `wait`.
+fn changed_keys(events: &Receiver<Event>, wait: Duration) -> Option<Vec<String>> {
+    settings_changed(events, wait).map(|event| event.keys)
 }
 
 /// Forgets the events so far.
@@ -1494,4 +1499,187 @@ fn a_change_for_a_project_no_longer_open_is_refused() {
     )
     .unwrap_or_else(|e| panic!("{e}"));
     assert!(core.settings().get(&options::CACHE_OFFLINE));
+}
+
+/// What `state` says of the option `key`.
+fn option<'a>(state: &'a SettingsStateDto, key: &str) -> &'a api::SettingStateDto {
+    state
+        .options
+        .iter()
+        .find(|option| option.key == key)
+        .unwrap_or_else(|| panic!("{key}"))
+}
+
+/// Why nothing can be set on the layer `layer`, by the id of the message.
+fn locked(state: &SettingsStateDto, layer: SettingLayer) -> Option<String> {
+    state
+        .files
+        .iter()
+        .find(|file| file.layer == layer)
+        .unwrap_or_else(|| panic!("{layer:?}"))
+        .locked
+        .as_ref()
+        .map(|why| why.id.to_string())
+}
+
+#[test]
+fn the_state_names_the_origin_and_the_value_of_each_layer() {
+    let f = fixture();
+    write(
+        &f.user,
+        "[write]\nread_back = false\n[popups]\ntooltip = 700\n",
+    );
+    write(&project_settings(&f.project), "[write]\nread_back = true\n");
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    let state = core.settings_state();
+    assert_eq!(state.project, None);
+    assert_eq!(locked(&state, SettingLayer::User), None);
+    assert_eq!(
+        locked(&state, SettingLayer::Project),
+        Some("settings-without-project".to_owned())
+    );
+    let read_back = option(&state, "write.read_back");
+    assert_eq!(read_back.value, Some(SettingValueDto::Bool(false)));
+    assert_eq!(read_back.origin, SettingLayer::User);
+
+    open(&core, &f.project, false);
+    let state = core.settings_state();
+    assert_eq!(state.project.as_deref(), Some(f.project.as_str()));
+    assert_eq!(locked(&state, SettingLayer::Project), None);
+    assert_eq!(state.options.len(), api::settings_schema().len());
+    let read_back = option(&state, "write.read_back");
+    assert_eq!(read_back.value, Some(SettingValueDto::Bool(true)));
+    assert_eq!(read_back.origin, SettingLayer::Project);
+    let set: Vec<_> = read_back
+        .set
+        .iter()
+        .map(|at| (at.layer, at.value.clone()))
+        .collect();
+    assert_eq!(
+        set,
+        [
+            (SettingLayer::User, SettingValueDto::Bool(false)),
+            (SettingLayer::Project, SettingValueDto::Bool(true))
+        ]
+    );
+    let theme = option(&state, "appearance.theme");
+    assert_eq!(theme.origin, SettingLayer::Default);
+    assert!(theme.set.is_empty());
+    assert_eq!(option(&state, "diagnostics.rules").value, None);
+
+    // A single file has no settings of its own.
+    core.close_project(&api::CloseOptions {
+        discard_unsaved: true,
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    open(&core, &f.project.join("main.ttl"), false);
+    let state = core.settings_state();
+    assert_eq!(state.project, None);
+    assert_eq!(
+        locked(&state, SettingLayer::Project),
+        Some("settings-of-single-file".to_owned())
+    );
+}
+
+#[test]
+fn a_broken_file_blocks_its_layer_with_the_reason() {
+    let f = fixture();
+    write(&f.user, "version = 99\n[popups]\ntooltip = 700\n");
+    write(&project_settings(&f.project), "[write\n");
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    open(&core, &f.project, false);
+    let state = core.settings_state();
+    assert_eq!(
+        locked(&state, SettingLayer::User),
+        Some("setting-newer".to_owned())
+    );
+    assert_eq!(
+        locked(&state, SettingLayer::Project),
+        Some("setting-no-toml".to_owned())
+    );
+    // What a newer file says still counts.
+    assert_eq!(
+        option(&state, "popups.tooltip").value,
+        Some(SettingValueDto::Int(700))
+    );
+    for layer in [SettingLayer::User, SettingLayer::Project] {
+        let refused = core.change_settings(
+            Some(&f.project),
+            vec![change(
+                layer,
+                options::WRITE_READ_BACK.key(),
+                Some(SettingValueDto::Bool(false)),
+            )],
+        );
+        assert!(refused.is_err(), "{layer:?}");
+    }
+}
+
+#[test]
+fn an_invalid_value_shows_with_its_option() {
+    let f = fixture();
+    write(&f.user, "[write]\nread_back = false\n");
+    write(
+        &project_settings(&f.project),
+        "[write]\nread_back = \"no\"\n",
+    );
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    open(&core, &f.project, false);
+    let state = core.settings_state();
+    let read_back = option(&state, "write.read_back");
+    // The layer before counts.
+    assert_eq!(read_back.value, Some(SettingValueDto::Bool(false)));
+    assert_eq!(read_back.origin, SettingLayer::User);
+    let problems: Vec<_> = read_back
+        .problems
+        .iter()
+        .map(|problem| (problem.layer, problem.message.id.to_string()))
+        .collect();
+    assert_eq!(
+        problems,
+        [(SettingLayer::Project, "setting-form".to_owned())]
+    );
+    assert_eq!(locked(&state, SettingLayer::Project), None);
+    // Removing it takes the problem away.
+    core.change_settings(
+        Some(&f.project),
+        vec![change(
+            SettingLayer::Project,
+            options::WRITE_READ_BACK.key(),
+            None,
+        )],
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        option(&core.settings_state(), "write.read_back")
+            .problems
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_user_value_below_a_project_value_is_told() {
+    let f = fixture();
+    write(&project_settings(&f.project), "[write]\nread_back = true\n");
+    let user = UserSettings::at(f.user.clone());
+    user.watch();
+    let (core, events) = core_with(user);
+    open(&core, &f.project, false);
+    drain(&events);
+    let below = SettingsChanged {
+        keys: Vec::new(),
+        layers: vec!["write.read_back".to_owned()],
+    };
+    set_user(
+        &core,
+        options::WRITE_READ_BACK.key(),
+        Some(SettingValueDto::Bool(false)),
+    );
+    assert_eq!(settings_changed(&events, GUARD), Some(below));
+    // A file that cannot be changed any more is told for every option of its layer.
+    write(&f.user, "[write\n");
+    let broken = settings_changed(&events, GUARD).unwrap_or_else(|| panic!("nothing told"));
+    assert!(broken.keys.is_empty(), "{:?}", broken.keys);
+    assert!(broken.layers.contains(&"cache.offline".to_owned()));
+    assert!(!broken.layers.contains(&"project.name".to_owned()));
 }
