@@ -124,7 +124,7 @@ fn write_target(
             return Ok(doc.unchanged());
         }
         doc.prune(&TARGETS);
-        return Ok(doc.planned());
+        return doc.planned();
     }
     let list = doc.tables_mut(&LANGUAGE, TARGET)?;
     let mut first = None;
@@ -164,7 +164,7 @@ fn write_target(
             }
         }
     }
-    Ok(doc.planned())
+    doc.planned()
 }
 
 /// Moves the entries of the files `moves` (from, to) in `doc` to their new files, all at once, so that swapped or

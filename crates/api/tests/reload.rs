@@ -1446,6 +1446,208 @@ fn discarding_a_deleted_ontology_takes_it_out_of_the_project() {
     assert!(!is_loaded(&core, b));
 }
 
+#[test]
+fn a_deleted_ontology_outside_the_project_stays_when_its_import_goes() {
+    let outside = common::folder();
+    let ext = outside.write("x.owl", C_OWL);
+    let import = A_TTL.replace("http://example.org/b", resolver::file_iri(&ext).as_str());
+    let folder = project(&[("a.ttl", &import)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let x = doc(&info, "x.owl");
+    show(&core, &[x]);
+    let before = components(&core, x);
+    delete(&ext);
+    reload(&core, &[&ext]);
+    assert_eq!(marks(&core, x), (true, false));
+    // Nothing imports it any more, and only the tab still holds what it said.
+    let a = folder.write("a.ttl", A_TTL);
+    reload(&core, &[&a]);
+    assert_eq!(marks(&core, x), (true, false));
+    assert_eq!(components(&core, x), before);
+    show(&core, &[]);
+    assert!(!is_loaded(&core, x));
+}
+
+#[test]
+fn an_ontology_outside_the_project_goes_with_its_import_while_its_file_is_there() {
+    let outside = common::folder();
+    let ext = outside.write("x.owl", C_OWL);
+    let import = A_TTL.replace("http://example.org/b", resolver::file_iri(&ext).as_str());
+    let folder = project(&[("a.ttl", &import)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let x = doc(&info, "x.owl");
+    show(&core, &[x]);
+    let a = folder.write("a.ttl", A_TTL);
+    reload(&core, &[&a]);
+    assert!(!is_loaded(&core, x));
+}
+
+#[test]
+fn an_ontology_renamed_is_moved_when_its_new_name_is_reported_first() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    show(&core, &[b]);
+    let (path, renamed) = (folder.path.join("b.ttl"), folder.path.join("b2.ttl"));
+    fs::rename(&path, &renamed).unwrap_or_else(|e| panic!("{e}"));
+    for reported in [&renamed, &path] {
+        reload(&core, &[reported]);
+        let view = core.view_document(b).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(view.doc.path.path(), renamed, "after {reported}");
+        assert_eq!(marks(&core, b), (false, false));
+    }
+    let info = core.project_info().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(info.documents.len(), 2, "one document of the renamed file");
+}
+
+#[test]
+fn a_changed_ontology_whose_file_got_another_name_is_asked_about_in_either_order() {
+    for new_first in [true, false] {
+        let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+        let core = core();
+        let info = open(&core, &folder, false);
+        let b = doc(&info, "b.ttl");
+        show(&core, &[b]);
+        change(&core, b);
+        let (path, renamed) = (folder.path.join("b.ttl"), folder.path.join("b2.ttl"));
+        fs::rename(&path, &renamed).unwrap_or_else(|e| panic!("{e}"));
+        let mut order = [&renamed, &path];
+        if !new_first {
+            order.reverse();
+        }
+        for reported in order {
+            reload(&core, &[reported]);
+        }
+        let view = core.view_document(b).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(view.doc.path.path(), path, "new first: {new_first}");
+        assert_eq!(core.externally_changed(), vec![b], "new first: {new_first}");
+    }
+}
+
+/// Whether `doc` has changes of its own, as a step of the user made them.
+fn has_prefix(core: &Core, doc: DocId) -> bool {
+    core.snapshots()
+        .latest()
+        .document(doc)
+        .is_some_and(|d| d.prefixes().iter().any(|(prefix, _)| prefix == "ex"))
+}
+
+#[test]
+fn a_step_on_the_new_file_of_a_renamed_ontology_keeps_the_changes_of_the_old_one() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    show(&core, &[b]);
+    change(&core, b);
+    let (path, renamed) = (folder.path.join("b.ttl"), folder.path.join("b2.ttl"));
+    fs::rename(&path, &renamed).unwrap_or_else(|e| panic!("{e}"));
+    reload(&core, &[&path, &renamed]);
+    assert_eq!(core.externally_changed(), vec![b]);
+    let check = |step: &str, loaded: usize| {
+        let view = core.view_document(b).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(view.doc.path.path(), path, "{step}");
+        assert!(has_prefix(&core, b), "{step}");
+        assert_eq!(core.externally_changed(), vec![b], "{step}");
+        let info = core.project_info().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(info.documents.len(), loaded, "{step}");
+    };
+    let paths = ["b2.ttl".to_owned()];
+    let preview = core
+        .preview_delete_files(&paths)
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.delete_files(&paths, &preview.key)
+        .unwrap_or_else(|e| panic!("{e}"));
+    check("deleted", 2);
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    check("undone", 3);
+    core.redo().unwrap_or_else(|e| panic!("{e}"));
+    check("redone", 2);
+}
+
+#[test]
+fn what_is_discarded_or_done_to_files_elsewhere_keeps_a_deleted_ontology_and_unsaved_changes() {
+    let outside = common::folder();
+    let ext = outside.write("x.owl", C_OWL);
+    let import = A_TTL.replace("http://example.org/b", resolver::file_iri(&ext).as_str());
+    let folder = project(&[("a.ttl", &import), ("b.ttl", B_TTL), ("notes.md", "n")]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let [a, b, x] = ["a.ttl", "b.ttl", "x.owl"].map(|file| doc(&info, file));
+    show(&core, &[a, b, x]);
+    change(&core, b);
+    delete(&ext);
+    reload(&core, &[&ext]);
+    let path = folder.write("a.ttl", A_TTL);
+    reload(&core, &[&path]);
+    let check = |step: &str| {
+        assert!(is_loaded(&core, x), "{step}");
+        assert_eq!(marks(&core, x), (true, false), "{step}");
+        assert!(has_prefix(&core, b), "{step}");
+    };
+    check("before");
+    let paths = ["notes.md".to_owned()];
+    let preview = core
+        .preview_delete_files(&paths)
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.delete_files(&paths, &preview.key)
+        .unwrap_or_else(|e| panic!("{e}"));
+    check("a step on another file");
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    check("undone");
+    change(&core, a);
+    let discard = ReloadOptions {
+        discard_unsaved: true,
+    };
+    core.reload_documents(&[a], &discard)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!has_prefix(&core, a), "discarded");
+    check("changes of another document discarded");
+    // Asked about itself, neither is held.
+    core.reload_documents(&[b, x], &discard)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!has_prefix(&core, b) && !is_loaded(&core, x));
+}
+
+#[test]
+fn a_discard_takes_no_changes_made_to_another_document_meanwhile() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL), ("c.owl", C_OWL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let (a, c) = (doc(&info, "a.ttl"), doc(&info, "c.owl"));
+    show(&core, &[a, c]);
+    change(&core, a);
+    let path = folder.path.join("c.owl");
+    delete(&path);
+    reload(&core, &[&path]);
+    // It is there again in another format, which nothing has reported yet.
+    folder.write("c.owl", C_OWX);
+    let hold = tasks::pause::hold("reload.started");
+    let discarding = {
+        let core = core.clone();
+        thread::spawn(move || {
+            core.reload_documents(
+                &[a],
+                &ReloadOptions {
+                    discard_unsaved: true,
+                },
+            )
+        })
+    };
+    assert!(hold.reached(GUARD));
+    change(&core, c);
+    hold.release();
+    discarding
+        .join()
+        .unwrap_or_else(|_| panic!("reload panicked"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(is_loaded(&core, c) && has_prefix(&core, c));
+    assert!(core.externally_changed().contains(&c));
+}
+
 /// A folder renamed outside: what was in it moves along, but an ontology whose file was gone before stays where it was.
 #[test]
 fn renaming_a_folder_outside_keeps_an_ontology_whose_file_was_gone() {

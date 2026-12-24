@@ -1802,3 +1802,55 @@ fn a_folder_does_not_come_back_over_an_ontology_whose_file_is_gone() {
     open.core.undo().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some(A_TTL));
 }
+
+/// A changed ontology whose file another program renamed stays as it is through the steps on its old folder and on its
+/// old place.
+#[test]
+fn steps_on_the_old_place_of_a_renamed_changed_ontology_leave_it_alone() {
+    let open = open(&[
+        ("o.ttl", O_TTL),
+        ("sub/a.ttl", A_TTL),
+        ("sub/b.ttl", USER_TTL),
+    ]);
+    let a = loaded(&open, "sub/a.ttl").unwrap_or_else(|| panic!("not loaded"));
+    open.core
+        .execute(TransactionDto {
+            label: "Change".to_owned(),
+            commands: vec![CommandDto::SetPrefix {
+                doc: a.into(),
+                prefix: "mine".to_owned(),
+                namespace: "http://example.org/mine#".to_owned(),
+            }],
+            expected: open.core.snapshots().latest().revision().into(),
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    let (old, renamed) = (open.root.join("sub/a.ttl"), open.root.join("renamed.ttl"));
+    fs::rename(&old, &renamed).unwrap_or_else(|e| panic!("{e}"));
+    open.core
+        .reload(&[old.clone(), renamed], &api::ReloadOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let held = holds(&open, a).unwrap_or_else(|| panic!("did not stay"));
+    assert!(held.contains("mine"), "{held}");
+    let request = new(NewFileKind::Ontology, "sub", "a.ttl");
+    let preview = open
+        .core
+        .preview_new_file(&request)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(preview.checks.iter().any(|c| c.blocker), "{preview:?}");
+    let sub = ["sub".to_owned()];
+    let preview = open
+        .core
+        .preview_delete_files(&sub)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let notes = &preview.files[0].notes;
+    assert!(notes.iter().any(|n| n.starts_with("a.ttl: ")), "{notes:?}");
+    open.core
+        .delete_files(&sub, &preview.key)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(holds(&open, a).as_ref(), Some(&held), "deleted");
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(holds(&open, a).as_ref(), Some(&held), "undone");
+    open.core.redo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(holds(&open, a), Some(held), "redone");
+    assert!(!old.exists());
+}

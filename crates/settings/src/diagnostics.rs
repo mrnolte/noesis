@@ -93,7 +93,7 @@ fn changed(
             doc.prune(keys);
         }
     }
-    Ok(doc.planned())
+    doc.planned()
 }
 
 /// The settings file of the project in `root` with what it says about rule `rule`; `None` removes it (the default:

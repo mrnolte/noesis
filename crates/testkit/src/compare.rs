@@ -411,7 +411,7 @@ mod tests {
     }
 
     #[test]
-    fn nfr_ci_regression_fails() {
+    fn regression_fails() {
         let dir = Dir::new("regression");
         compared(&dir.0, "command/add/pizza.ttl", 0.25, 0.15, 0.35);
         let rows = collect(&dir.0, "base").unwrap();
@@ -422,7 +422,7 @@ mod tests {
     }
 
     #[test]
-    fn nfr_ci_noise_passes() {
+    fn noise_passes() {
         let dir = Dir::new("noise");
         // The median is 12 % slower, but the interval reaches below 10 %: noise of the shared runner.
         compared(&dir.0, "load/parse/ro.owl", 0.12, 0.04, 0.20);
@@ -435,7 +435,7 @@ mod tests {
     }
 
     #[test]
-    fn nfr_ci_new_benchmark_is_reported_not_compared() {
+    fn new_benchmark_is_reported_not_compared() {
         let dir = Dir::new("new");
         result(&dir.0, "input/keystroke/mfg.ttl", "new", 2.5e6);
         let rows = collect(&dir.0, "base").unwrap();
@@ -451,7 +451,7 @@ mod tests {
     }
 
     #[test]
-    fn nfr_ci_missing_benchmark_is_reported() {
+    fn missing_benchmark_is_reported() {
         let dir = Dir::new("missing");
         result(&dir.0, "open/go-closure", "base", 3.3e10);
         compared(&dir.0, "open/acme-mfg", 0.01, -0.02, 0.04);
@@ -540,7 +540,7 @@ mod tests {
     }
 
     #[test]
-    fn nfr_ci_unreadable_estimates_are_reported() {
+    fn unreadable_estimates_are_reported() {
         let dir = Dir::new("unreadable");
         compared(&dir.0, "diff/pizza", 0.0, -0.01, 0.01);
         fs::write(dir.0.join("diff/pizza/change/estimates.json"), "{").unwrap();
@@ -635,7 +635,7 @@ mod tests {
     }
 
     #[test]
-    fn nfr_ci_format_ns() {
+    fn times_have_a_readable_unit() {
         assert_eq!(format_ns(512.0), "512 ns");
         assert_eq!(format_ns(29_000.0), "29.00 µs");
         assert_eq!(format_ns(27e6), "27.00 ms");

@@ -1212,9 +1212,11 @@ pub(crate) fn plan_reparent(
         let store = snapshot.document(id.doc).map(|d| d.store());
         let there = if comp.ann.is_empty() {
             store.is_some_and(|s| s.logically_equal(&comp.component).next().is_some())
+                // The one without annotations comes first of those that say the same.
                 || added
-                    .iter()
-                    .any(|(doc, new)| *doc == id.doc && new.component == comp.component)
+                    .range((id.doc, comp.clone())..)
+                    .next()
+                    .is_some_and(|(doc, new)| *doc == id.doc && new.component == comp.component)
         } else {
             store.is_some_and(|s| s.find(&comp).is_some())
         };

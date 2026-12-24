@@ -43,7 +43,7 @@ pub fn with_excluded_project_file(
         push_entry(&mut array, file.as_str());
     }
     set(project, "exclude", value(array));
-    Ok(doc.planned())
+    doc.planned()
 }
 
 /// Adds `entry` at the end of `array`. In an array over several lines it gets one of its own; a comment after the last

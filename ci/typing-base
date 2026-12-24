@@ -1,5 +1,3 @@
-# Accepted starting point for the typing comparison. A newer green descendant takes precedence.
-fc46cfaf2323fa626e6a80cf70b049f63488fdec
-
-# Manchester parses a changed segment afresh so it gets the same tree as a fresh read.
-# This is the first branch revision with that parser behavior. Earlier typing times used incremental reuse.
+# Accepted starting point for the typing comparison: a commit whose times are the first that count, e.g. because the
+# edits of the test changed. A newer green descendant takes precedence; without an entry the last green run is the
+# baseline. Write the full commit id on a line of its own and the reason below it as a comment. None at the moment.

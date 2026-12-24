@@ -136,6 +136,9 @@ function main(basePath, baseSha) {
   if (old && [...old[0].values()].some(({ workload }) => !workload)) {
     lines.push("", "The baseline uses the legacy test with the same corpus manifest and fixed random seed. It does not report edit fingerprints.");
   }
+  if (basePath && report.every((row) => !row.base)) {
+    console.log(`${process.env.GITHUB_ACTIONS ? "::warning::" : ""}No typing measurement could be compared with ${baseSha}: its edits or files are others.`);
+  }
   const summary = `${lines.join("\n")}\n`;
   console.log(summary);
   if (process.env.GITHUB_ACTIONS && report.some(({ overBudget }) => overBudget)) {

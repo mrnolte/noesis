@@ -1,9 +1,10 @@
 //! The regression check of the nightly run: compares criterion's results of the current commit with
 //! the baseline of an older one and fails on a regression (see `testkit::compare`).
 //!
-//! `bench-compare <criterion-folder> [--baseline <name>] [--threshold <fraction>] [--regressed-filter | --confirm
-//! <folder>]`; the defaults are `base` and 0.10. Prints a Markdown table; exits with 1 on a regression or an
-//! unreadable result, with 2 on a usage error. `--regressed-filter` prints only the criterion filter that selects
+//! `bench-compare <criterion-folder> [--baseline <name>] [--threshold <fraction>] [--expect-comparison]
+//! [--regressed-filter | --confirm <folder>]`; the defaults are `base` and 0.10. Prints a Markdown table; exits with 1
+//! on a regression or an unreadable result, with 2 on a usage error. With `--expect-comparison` it also exits with 1 if
+//! not one benchmark was compared: then the baseline shows nothing. `--regressed-filter` prints only the criterion filter that selects
 //! the regressed benchmarks (nothing if none). `--confirm` reads the confirmation round from its folder (baseline
 //! `again`): a regression counts only if it holds there too.
 
@@ -21,6 +22,7 @@ fn main() -> ExitCode {
     let mut threshold = THRESHOLD;
     let mut filter = false;
     let mut confirm: Option<PathBuf> = None;
+    let mut expect_comparison = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -33,6 +35,7 @@ fn main() -> ExitCode {
                 _ => return usage("--threshold needs a fraction, e.g. 0.1"),
             },
             "--regressed-filter" => filter = true,
+            "--expect-comparison" => expect_comparison = true,
             "--confirm" => match args.next() {
                 Some(folder) => confirm = Some(PathBuf::from(folder)),
                 None => return usage("--confirm needs the folder of the confirmation round"),
@@ -95,7 +98,13 @@ fn main() -> ExitCode {
         rows.len(),
         threshold * 100.0
     );
-    if regressions + unreadable > 0 {
+    let nothing = expect_comparison && compared == 0;
+    if nothing {
+        println!(
+            "\nNothing was compared with `{baseline}`: this run shows no regression and rules none out."
+        );
+    }
+    if regressions + unreadable > 0 || nothing {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
@@ -105,7 +114,7 @@ fn main() -> ExitCode {
 fn usage(message: &str) -> ExitCode {
     eprintln!(
         "{message}\nusage: bench-compare <criterion-folder> [--baseline <name>] [--threshold <fraction>] \
-         [--regressed-filter | --confirm <folder>]"
+         [--expect-comparison] [--regressed-filter | --confirm <folder>]"
     );
     ExitCode::from(2)
 }

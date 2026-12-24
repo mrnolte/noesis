@@ -1,7 +1,8 @@
 # Nightly run: the release-build measurements that need GO (`#[ignore]` tests), the memory peak of the GO closure
 # (at most 2.25 GiB) and the criterion benchmarks, compared A/B with the commit of the last green nightly run on the
 # same runner, or with the accepted baseline in `ci/bench-base` if it is newer (a regression of more than 10 % that
-# holds when measured again in the other order fails). Typing is compared in alternating pairs; its absolute budget
+# holds when measured again in the other order fails). A run that compared nothing fails or warns, it does not pass
+# silently: an accepted baseline this repository does not have fails it. Typing is compared in alternating pairs; its absolute budget
 # is reported. GO with source texts runs alone and fails the run when it misses its limit.
 # Scheduled runs only happen on the default branch; a push that changes this workflow or the A/B
 # script runs it on any branch. `just nightly` does the same locally, without the memory peaks.
@@ -14,8 +15,10 @@ on:
   push:
     paths:
       - .github/workflows/nightly.yml
+      - ci/accepted-base.sh
       - ci/bench-ab.sh
       - ci/bench-base
+      - ci/go-closure.sh
       - ci/typing-ab.mjs
       - ci/typing-base
 
@@ -78,31 +81,27 @@ jobs:
         run: just nightly-build
       - name: Measurements
         run: just nightly-tests
-      # At most 2.25 GiB (2304 MiB) for the closure; GNU time reports the peak of the largest process (the test through the core,
-      # which maps the source texts after opening). Its time (15 s until usable) is only reported, since it depends on
-      # the load of the runner: the test says as its last line whether it kept it (`GO closure measured: …`). Without
-      # that line it did not get to the end, and its peak says nothing; that fails the run, as the memory peak does.
+      # At most 2.25 GiB (2304 MiB) for the closure; GNU time reports the peak of the largest process (the test through the
+      # core, which maps the source texts after opening). `ci/go-closure.sh` says what its time means. Without a whole
+      # measurement the peak says nothing; that fails the run, as the memory peak does.
       - name: GO closure and memory peak
         if: ${{ !cancelled() }}
         run: |
-          mkdir -p target/nightly
-          status=0
-          /usr/bin/time -v -o target/nightly/closure.time just nightly-closure | tee target/nightly/closure.log || status=$?
-          outcome=$(sed -nE 's/^GO closure measured: (within|over) 15 s.*/\1/p' target/nightly/closure.log)
-          kb=$(sed -n 's/.*Maximum resident set size (kbytes): //p' target/nightly/closure.time || true)
           failure=""
-          case "$status:$outcome" in
-            0:within) time="within 15 s" ;;
-            [1-9]*:over) time="**over 15 s**, reported only" ;;
-            *) time="**not measured**"; failure="the GO closure test failed before its measurement ended" ;;
+          bash ci/go-closure.sh /usr/bin/time -v -o target/nightly/closure.time just nightly-closure || failure="not measured"
+          kb=$(sed -n 's/.*Maximum resident set size (kbytes): //p' target/nightly/closure.time || true)
+          case "$(cat target/nightly/closure.outcome)" in
+            within) time="within 15 s" ;;
+            over) time="**over 15 s**, reported only" ;;
+            *) time="**not measured**" ;;
           esac
           if ! [[ "$kb" =~ ^[1-9][0-9]*$ ]]; then
             peak="unknown"
-            failure="${failure:-no memory peak of the GO closure}"
+            failure="${failure:-no memory peak}"
           else
             peak="$((kb / 1024)) MB"
             if [ -z "$failure" ] && [ "$kb" -gt $((2304 * 1024)) ]; then
-              failure="GO closure peak $kb KiB exceeds 2304 MiB"
+              failure="peak $kb KiB exceeds 2304 MiB"
             fi
           fi
           {
@@ -114,9 +113,8 @@ jobs:
             grep -E '^(closure|fetched/|GO closure)|usable after' target/nightly/closure.log || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-          [ "$outcome" != over ] || echo "::warning::GO closure not usable within 15 s (reported only)"
           if [ -n "$failure" ]; then
-            echo "::error::$failure"
+            echo "::error::GO closure: $failure"
             exit 1
           fi
       # Alone, so that the test has all cores its limit assumes.
@@ -134,22 +132,37 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+      # On a branch without a green run of its own the last one of master. A green run beside this commit measured changes
+      # that are not here: the commit both come from stands for it.
       - name: Commit of the last green run or the accepted baseline
         id: base
         if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha=$(gh run list --workflow nightly.yml --branch "$GITHUB_REF_NAME" --status success --limit 1 \
-            --json headSha --jq '.[0].headSha // ""')
-          echo "Last green run: ${sha:-none}"
+          sha=""
+          for branch in "$GITHUB_REF_NAME" master; do
+            green=$(gh run list --workflow nightly.yml --branch "$branch" --status success --limit 1 \
+              --json headSha --jq '.[0].headSha // ""')
+            echo "Last green run on $branch: ${green:-none}"
+            [ -n "$green" ] || continue
+            if ! git cat-file -e "$green^{commit}" 2>/dev/null; then
+              echo "::warning::The last green run on $branch measured $green, which this repository does not have"
+            elif ! sha=$(git merge-base HEAD "$green"); then
+              echo "::warning::The last green run on $branch measured $green, which shares no commit with this one"
+            else
+              [ "$sha" = "$green" ] || echo "It is not part of this commit; compared with where both parted: $sha"
+              break
+            fi
+          done
           echo "last_green=$sha" >> "$GITHUB_OUTPUT"
-          # `ci/bench-base`: an accepted regression; it wins if it is newer than the last green run.
-          accepted=$(grep -E '^[0-9a-f]{40}$' ci/bench-base | head -n 1 || true)
+          # An accepted regression; it wins if it is newer than the last green run.
+          accepted=$(bash ci/accepted-base.sh ci/bench-base)
           if [ -n "$accepted" ] && { [ -z "$sha" ] || git merge-base --is-ancestor "$sha" "$accepted"; }; then
             sha=$accepted
             echo "Accepted baseline: $sha"
           fi
+          [ -n "$sha" ] || echo "::warning::No commit to compare with: this run finds no regression"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - name: Benchmarks (A/B)
         if: ${{ !cancelled() }}

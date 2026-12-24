@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { type App, startApp } from "../support/app";
+import { type App, startApp, withApp } from "../support/app";
 import { leaveFocusMode, openFromProject } from "../support/project";
 import { byLabel, byText, choose, chooseIn, dialogClosed, fileHolds, Key, mainMenu, shortcut, switchTo, switchToShowing, textOf, type, until, windowsOf } from "../support/ui";
 
@@ -74,8 +74,7 @@ async function nothingClosed(b: WebdriverIO.Browser) {
 const file = (app: App, name: string) => join(app.project ?? "", "docs", name);
 
 test("closing_right_after_typing_keeps_input", async () => {
-  const app = await startApp({ project: "acme-mfg", recent: "acme-mfg", settings: "[save]\non_focus_loss = false\n" });
-  try {
+  await withApp({ project: "acme-mfg", recent: "acme-mfg", settings: "[save]\non_focus_loss = false\n" }, async (app) => {
     const b = app.browser;
     await switchTo(b, "main");
     await openFromProject(b, "mfg-de.ttl");
@@ -100,14 +99,11 @@ test("closing_right_after_typing_keeps_input", async () => {
     expect(await question(b, "main")).toContain("mfg-de.ttl");
     await answer(b, "Cancel");
     expect(await textOf(await source.getElement())).toContain("# unsaved");
-  } finally {
-    await app.close();
-  }
+  });
 });
 
 test("missing_settle_answer_keeps_the_window_open", async () => {
-  const app = await startApp({ project: "acme-mfg", settings: "[save]\non_focus_loss = false\n" });
-  try {
+  await withApp({ project: "acme-mfg", settings: "[save]\non_focus_loss = false\n" }, async (app) => {
     const b = app.browser;
     await switchTo(b, "main");
     await openFromProject(b, "glossary.md");
@@ -134,14 +130,11 @@ test("missing_settle_answer_keeps_the_window_open", async () => {
     await (await byLabel(b, "Close Window")).click();
     expect(await question(b, "main")).toContain("glossary.md");
     await answer(b, "Cancel");
-  } finally {
-    await app.close();
-  }
+  });
 });
 
 test("an_editor_window_saves_its_text_file_when_it_loses_the_focus", async () => {
-  const app = await startApp({ project: "acme-mfg", settings: "[save]\non_focus_loss = true\nafter_idle = false\n" });
-  try {
+  await withApp({ project: "acme-mfg", settings: "[save]\non_focus_loss = true\nafter_idle = false\n" }, async (app) => {
     const b = app.browser;
     await switchTo(b, "main");
     await openFromProject(b, "glossary.md");
@@ -158,14 +151,11 @@ test("an_editor_window_saves_its_text_file_when_it_loses_the_focus", async () =>
     });
     await until(b, () => b.execute(() => document.body.dataset.left === "yes"), "the editor window lost the focus");
     await fileHolds(b, file(app, "glossary.md"), (text) => text.includes(" Editor window."), "the editor window's text");
-  } finally {
-    await app.close();
-  }
+  });
 });
 
 test("a_rejected_editor_start_keeps_the_draft_for_another_move", async () => {
-  const app = await startApp({ project: "acme-mfg", settings: "[save]\non_focus_loss = false\n" });
-  try {
+  await withApp({ project: "acme-mfg", settings: "[save]\non_focus_loss = false\n" }, async (app) => {
     const b = app.browser;
     await switchTo(b, "main");
     await openFromProject(b, "glossary.md");
@@ -198,9 +188,7 @@ test("a_rejected_editor_start_keeps_the_draft_for_another_move", async () => {
     expect(await windowsOf(b, "editor")).toHaveLength(1);
     await switchTo(b, "main");
     await until(b, async () => !(await b.$(".cm-content").isExisting()), "origin released the file");
-  } finally {
-    await app.close();
-  }
+  });
 });
 
 describe("each window asks", () => {

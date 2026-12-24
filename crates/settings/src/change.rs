@@ -55,7 +55,7 @@ pub fn plan_value(
             doc.prune(tables);
         }
     }
-    Ok(doc.planned())
+    doc.planned()
 }
 
 /// Writes the plan `planned` of the file `path` atomically under `policy`, only over the bytes it was planned on:

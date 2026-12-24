@@ -12,10 +12,10 @@ impl Core {
     /// the documents read again go (`ModelChanged::undo_forgotten`); their source texts are mapped anew as
     /// tasks. Files whose bytes are as the core knows them change nothing.
     ///
-    /// Without `options.discard_unsaved`, documents with unsaved changes whose files changed are kept as they are
-    /// and reported ([`ReloadReport::externally_changed`], [`Event::ExternallyChanged`]). The watcher calls
-    /// it for each bundle of changes ([`OpenOptions::watch`](crate::OpenOptions::watch)); call it outside the task
-    /// pools.
+    /// Documents with unsaved changes whose files changed are kept as they are and reported
+    /// ([`ReloadReport::externally_changed`], [`Event::ExternallyChanged`]), unless `options.discard_unsaved` and
+    /// `paths` name them. The watcher calls it for each bundle of changes
+    /// ([`OpenOptions::watch`](crate::OpenOptions::watch)); call it outside the task pools.
     pub fn reload(
         &self,
         paths: &[Utf8PathBuf],
@@ -200,19 +200,30 @@ impl Core {
             .map(|path| resolver::absolute(path).unwrap_or_else(|_| path.clone()))
             .collect();
         let snapshot = self.inner.snapshots.latest();
-        // Files gone before are looked for each time: the new place of a renamed one may be reported later. A discard
-        // holds nothing.
-        let shown = if options.discard_unsaved {
-            BTreeSet::new()
-        } else {
-            changed.extend(
-                snapshot
-                    .documents()
-                    .filter(|doc| doc.gone() && !doc.edited())
-                    .map(|doc| doc.path().to_owned()),
-            );
-            state.session.lock_tabs().clone()
-        };
+        // What a discard is about: the documents of the files it names. The others are held as ever.
+        let discarded: BTreeSet<DocId> = state
+            .documents
+            .iter()
+            .filter(|info| {
+                options.discard_unsaved
+                    && (reread.contains(&info.path)
+                        || changed.iter().any(|path| info.path.starts_with(path)))
+            })
+            .map(|info| info.id)
+            .collect();
+        // Files gone before are looked for each time: the new place of a renamed one may be reported later.
+        changed.extend(
+            snapshot
+                .documents()
+                .filter(|doc| doc.gone() && !doc.edited())
+                .map(|doc| doc.path().to_owned()),
+        );
+        let shown: BTreeSet<DocId> = state
+            .session
+            .lock_tabs()
+            .difference(&discarded)
+            .copied()
+            .collect();
         // Files that saving is writing are its own: kept as they are, not reported.
         let own: BTreeSet<Utf8PathBuf> = self
             .inner
@@ -230,30 +241,34 @@ impl Core {
         // files cannot be read now, which decides nothing about them. A file back as last read or written leaves
         // nothing to decide.
         let mut kept = BTreeSet::new();
+        // Those whose files were not reported: one that got another name is asked about once it is.
+        let mut unreported = Vec::new();
         let mut seen = BTreeMap::new();
         // What is asked about files that are taken: a version found later is not settled by it.
         let asked = state.session.disk_versions().asked().clone();
-        if !options.discard_unsaved {
-            for info in &state.documents {
-                let Some(document) = snapshot.document(info.id) else {
-                    continue;
-                };
-                let affected = reread.contains(&info.path)
-                    || changed.iter().any(|path| info.path.starts_with(path));
-                if !affected || own.contains(&info.path) || !document.edited() {
-                    continue;
-                }
-                match Seen::read(&state.session, document) {
-                    Ok(found) => {
-                        if !found.is_base() {
-                            kept.insert(info.id);
-                        }
-                        seen.insert(info.id, found);
-                    }
-                    Err(err) => {
-                        tracing::warn!(path = %info.path, %err, "cannot read a changed file; kept");
+        for info in &state.documents {
+            let Some(document) = snapshot.document(info.id) else {
+                continue;
+            };
+            if !document.edited() || own.contains(&info.path) || discarded.contains(&info.id) {
+                continue;
+            }
+            let affected = reread.contains(&info.path)
+                || changed.iter().any(|path| info.path.starts_with(path));
+            if !affected {
+                unreported.push(info.path.clone());
+                continue;
+            }
+            match Seen::read(&state.session, document) {
+                Ok(found) => {
+                    if !found.is_base() {
                         kept.insert(info.id);
                     }
+                    seen.insert(info.id, found);
+                }
+                Err(err) => {
+                    tracing::warn!(path = %info.path, %err, "cannot read a changed file; kept");
+                    kept.insert(info.id);
                 }
             }
         }
@@ -262,6 +277,7 @@ impl Core {
             .iter()
             .filter(|info| kept.contains(&info.id))
             .map(|info| info.path.clone())
+            .chain(unreported)
             .chain(own)
             .collect();
         let open = state
@@ -304,27 +320,24 @@ impl Core {
                     return Err(ApiError::NoProject);
                 }
                 let snapshot = self.inner.snapshots.latest();
-                let unsaved = if options.discard_unsaved {
-                    Unsaved::Discard
-                } else {
-                    Unsaved::Keep
-                };
-                let mut attempt = plan.attempt(unsaved);
-                if !options.discard_unsaved {
-                    // Changed meanwhile: kept too.
-                    let dirty: BTreeSet<DocId> = attempt
-                        .touched()
-                        .filter(|doc| snapshot.document(*doc).is_some_and(|d| d.edited()))
-                        .collect();
-                    skipped.extend(&dirty);
-                    attempt = attempt.without(&dirty);
-                }
+                let edited = |doc: &DocId| snapshot.document(*doc).is_some_and(|d| d.edited());
+                let attempt = plan.attempt();
+                // Changed meanwhile: kept too.
+                let dirty: BTreeSet<DocId> = attempt
+                    .touched()
+                    .filter(|doc| edited(doc) && !discarded.contains(doc))
+                    .collect();
+                skipped.extend(&dirty);
+                let attempt = attempt.without(&dirty);
+                let agreed = discarded.clone();
                 let build: Box<dyn FnOnce(&model::Snapshot) -> ExternalChange + Send> =
                     if tries < STALE_TRIES {
                         let change = attempt.diffed(&snapshot, &group)?;
-                        Box::new(move |_| change)
+                        Box::new(move |snapshot| reload::discarding(change, snapshot, &agreed))
                     } else {
-                        Box::new(move |snapshot| attempt.on(snapshot))
+                        Box::new(move |snapshot| {
+                            reload::discarding(attempt.on(snapshot), snapshot, &agreed)
+                        })
                     };
                 match self.request(|reply| Request::External { build, reply })? {
                     Ok(applied) => break Ok((plan, applied)),

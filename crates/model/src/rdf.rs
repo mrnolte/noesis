@@ -632,7 +632,8 @@ const COLOR_ROUNDS: usize = 4;
 
 /// A number for each anonymous individual of `comps` that depends only on what they say about it, not on its name:
 /// on the components that mention it, refined [`COLOR_ROUNDS`] times by the numbers of the individuals beside it.
-/// Takes time in proportion to the mentions.
+/// Takes time in proportion to the size of each component times the individuals it mentions: for one
+/// `DifferentIndividuals` of n anonymous individuals, n².
 fn anonymous_colors(comps: &[&Comp]) -> HashMap<ArcStr, u64> {
     let mentions: Vec<(&Comp, Vec<ArcStr>)> = comps
         .iter()

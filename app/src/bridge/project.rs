@@ -60,8 +60,7 @@ pub async fn open_project(
     let current = prepared.current.clone();
     let cache = app
         .try_state::<crate::profile::Dirs>()
-        .and_then(|dirs| dirs.cache.clone())
-        .and_then(|dir| Utf8PathBuf::from_path_buf(dir).ok());
+        .and_then(|dirs| dirs.cache.clone());
     let mut result = if opening.given_up() {
         Err(ErrorDto::from(ApiError::Cancelled))
     } else {

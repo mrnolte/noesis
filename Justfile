@@ -193,10 +193,10 @@ nightly-source:
     cargo nextest run --release --profile nightly {{nightly_packages}} --run-ignored only --no-fail-fast --no-capture -E '{{nightly_source}}'
 
 # What the nightly run does, without the memory peaks (Linux, `.github/workflows/nightly.yml`): the measurements,
-# the GO closure through the core (reported only), the A/B benchmarks against commit `base` (empty: no comparison),
+# the GO closure through the core (its time reported only, `ci/go-closure.sh`), the A/B benchmarks against commit `base` (empty: no comparison),
 # then GO with source texts, so that its miss does not skip the benchmarks.
 nightly base="": nightly-tests
-    -{{just_executable()}} nightly-closure
+    {{bash}} ci/go-closure.sh '{{just_executable()}}' nightly-closure
     {{bash}} ci/bench-ab.sh --typing {{base}}
     {{just_executable()}} nightly-source
 
