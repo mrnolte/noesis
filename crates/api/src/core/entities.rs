@@ -146,25 +146,29 @@ impl Core {
         let Some(document) = snapshot.document(doc) else {
             return Ok(None);
         };
-        let keyed = match state.session.keys.get(doc, document) {
-            Some(keyed) => keyed,
-            None => {
-                let keyed = crate::task::done(
-                    self.inner
-                        .tasks
-                        .submit(keys::Keying {
-                            document: Arc::clone(document),
-                        })
-                        .wait(),
-                )?;
-                state.session.keys.put(doc, document, Arc::clone(&keyed));
-                keyed
-            }
-        };
+        let keyed = self.keyed(state, doc, document)?;
         Ok(keyed
             .get(&hash)
             .and_then(|found| found.get(n))
             .map(|key| model::AxiomId { doc, key: *key }.into()))
+    }
+
+    /// The components of `document`, which is `doc`, by key: computed once per version of it, on a task.
+    pub(super) fn keyed(
+        &self,
+        state: &ProjectState,
+        doc: DocId,
+        document: &Arc<model::Document>,
+    ) -> Result<Arc<keys::Keyed>, ApiError> {
+        if let Some(keyed) = state.session.keys.get(doc, document) {
+            return Ok(keyed);
+        }
+        let task = keys::Keying {
+            document: Arc::clone(document),
+        };
+        let keyed = crate::task::done(self.inner.tasks.submit(task).wait())?;
+        state.session.keys.put(doc, document, Arc::clone(&keyed));
+        Ok(keyed)
     }
 
     /// The name of `iri` as the entity index has it, told apart from others, if there is

@@ -4,14 +4,14 @@
 //! never see them.
 
 use camino::Utf8Path;
-use model::Snapshot;
+use model::{Comp, Document, Snapshot};
 use serde::{Deserialize, Serialize};
 use settings::{FileKey, Suppression};
 use specta::Type;
 
 use crate::diagnostic::{Anchor, Diagnostic, Location};
 use crate::error::ApiError;
-use crate::message::msg;
+use crate::message::{Message, msg};
 use crate::project::ProjectState;
 
 /// How much a suppression hides.
@@ -35,6 +35,11 @@ pub struct SuppressionDto {
     pub file: String,
     /// The place; `None`: the whole file.
     pub at: Option<String>,
+    /// The place in words.
+    pub place: Message,
+    /// Why it hides nothing whatever the settings say, as its rule, its file or its place is gone; `None` while they
+    /// are there or nothing can be said, as the file is not loaded or could not be read as a whole.
+    pub stale: Option<Message>,
 }
 
 impl SuppressionDto {
@@ -45,6 +50,91 @@ impl SuppressionDto {
             file: FileKey::of(root, Utf8Path::new(&self.file)),
             at: self.at.clone(),
         }
+    }
+}
+
+/// The entry `entry`, the one at `index`, in words. `document` is its file as it is loaded, if it is, and `whole` whether
+/// all of the file could be read; `axiom` is the axiom its place names there, if that is one and still there.
+pub(crate) fn shown(
+    index: usize,
+    entry: Suppression,
+    root: &Utf8Path,
+    document: Option<&Document>,
+    whole: bool,
+    axiom: Option<&Comp>,
+) -> SuppressionDto {
+    // What is not found may be in the part left out.
+    let there = |at: &str| !whole || document.is_none_or(|document| is_there(document, axiom, at));
+    // A file that cannot be looked at may be there.
+    let gone = |file: &FileKey| {
+        document.is_none() && file.path(root).try_exists().is_ok_and(|there| !there)
+    };
+    let stale = if analysis::rule_info(&entry.rule).is_none() {
+        Some(msg!("suppression-stale-rule"))
+    } else if gone(&entry.file) {
+        Some(msg!("suppression-stale-file"))
+    } else if entry.at.as_deref().is_some_and(|at| !there(at)) {
+        Some(msg!("suppression-stale-place"))
+    } else {
+        None
+    };
+    SuppressionDto {
+        index,
+        place: place(entry.at.as_deref(), document, axiom),
+        stale,
+        rule: entry.rule,
+        file: entry.file.to_string(),
+        at: entry.at,
+    }
+}
+
+/// Whether `document` has what the place `at` names; `axiom` is the axiom it names there. A kind of place Noesis does
+/// not know is taken to be there.
+fn is_there(document: &Document, axiom: Option<&Comp>, at: &str) -> bool {
+    let store = document.store();
+    match at.split_once(':') {
+        Some(("axiom", _)) => axiom.is_some(),
+        Some(("prefix", name)) => document.prefixes().get(name).is_some(),
+        Some(("import", iri)) => store.import_of(iri).is_some(),
+        Some(("entity", iri)) => store.mentions(&model::iri(iri)),
+        Some(("header", "ontology-iri")) => store.ontology_ids().any(|(_, id)| id.iri.is_some()),
+        Some(("header", "version-iri")) => store.ontology_ids().any(|(_, id)| id.viri.is_some()),
+        _ => true,
+    }
+}
+
+/// The place `at` in words: `None` is the whole file.
+fn place(at: Option<&str>, document: Option<&Document>, axiom: Option<&Comp>) -> Message {
+    let Some(at) = at else {
+        return msg!("suppression-place-file");
+    };
+    match at.split_once(':') {
+        Some(("axiom", _)) => {
+            let (Some(document), Some(axiom)) = (document, axiom) else {
+                return msg!("suppression-place-axiom");
+            };
+            let tokens = model::tokens::component(axiom, document.prefixes());
+            let axiom = model::tokens::plain(&tokens);
+            match axiom_of(at) {
+                Some((_, Some(iri))) => msg!(
+                    "suppression-place-in-axiom",
+                    entity = entity(iri.to_owned()),
+                    axiom = code(axiom)
+                ),
+                _ => msg!("suppression-place-this-axiom", axiom = code(axiom)),
+            }
+        }
+        Some(("prefix", "")) => msg!("suppression-place-default-prefix"),
+        Some(("prefix", name)) => msg!("suppression-place-prefix", prefix = code(name.to_owned())),
+        Some(("import", iri)) => msg!(
+            "suppression-place-import",
+            ontology = ontology(iri.to_owned())
+        ),
+        Some(("entity", iri)) => msg!("suppression-place-entity", entity = entity(iri.to_owned())),
+        Some(("header", "ontology-iri")) => msg!("suppression-place-ontology-iri"),
+        Some(("header", "version-iri")) => msg!("suppression-place-version-iri"),
+        None if at == "document" => msg!("suppression-place-ontology"),
+        _ => msg!("suppression-place-other", place = code(at.to_owned())),
     }
 }
 
@@ -83,10 +173,10 @@ pub(crate) fn at_key(
 
 /// The axiom the place `at` names in its file (its hash, and `~n` among equal ones), and the IRI it names at it;
 /// `None` for another place. The path in the key does not count: the entry names its file beside the place.
-fn axiom_of(at: &str) -> Option<(&str, Option<&str>)> {
+pub(crate) fn axiom_of(at: &str) -> Option<(&str, Option<&str>)> {
     let key = at.strip_prefix("axiom:")?;
     let (key, iri) = match key.rsplit_once(" <") {
-        Some((key, iri)) if iri.ends_with('>') => (key, Some(iri)),
+        Some((of, iri)) if iri.ends_with('>') => (of, iri.strip_suffix('>')),
         _ => (key, None),
     };
     Some((key.rsplit_once('#')?.1, iri))

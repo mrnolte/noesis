@@ -2371,6 +2371,155 @@ fn an_entry_that_does_not_fit_is_refused() {
     assert!(!f.project.join(".noesis").exists());
 }
 
+/// Writes `entries` to the suppressions, each a rule, a file and a place in it; without one it is the whole file.
+fn write_suppressions(f: &Fixture, entries: &[(&str, &str, Option<&str>)]) {
+    let mut text = "version = 1\n".to_owned();
+    for (rule, file, at) in entries {
+        text += &format!("\n[[suppress]]\nrule = '{rule}'\nfile = '{file}'\n");
+        if let Some(at) = at {
+            text += &format!("at = '{at}'\n");
+        }
+    }
+    fs::create_dir_all(f.project.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(suppressions_file(f), text).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// The place of each suppression in English, and why it is orphaned.
+fn places(core: &Core) -> Vec<(String, Option<String>)> {
+    suppressed(core)
+        .iter()
+        .map(|shown| {
+            let stale = shown.stale.as_ref().map(|why| why.id.to_string());
+            (shown.place.english(), stale)
+        })
+        .collect()
+}
+
+const PLACED: &str = "@prefix : <http://e/o#> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix prov: <http://www.w3.org/ns/prov#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n<http://e/o> a owl:Ontology ; owl:versionIRI <http://e/o/1> ; owl:imports <http://e/other> .\n:Pump a owl:Class ; rdfs:subClassOf :𝔐achine .\n";
+
+#[test]
+fn suppressions_name_their_place() {
+    use api::SuppressScope;
+    let f = fixture();
+    fs::write(f.project.join("main.ttl"), PLACED).unwrap_or_else(|e| panic!("{e}"));
+    let rule = rules::PREFIX_UNUSED;
+    let in_main = |at| (rule, "main.ttl", at);
+    write_suppressions(
+        &f,
+        &[
+            None,
+            Some("prefix:prov"),
+            Some("prefix:"),
+            Some("import:http://e/other"),
+            Some("header:ontology-iri"),
+            Some("header:version-iri"),
+            Some("entity:http://e/o#Pump"),
+            Some("document"),
+            Some("later:kind"),
+        ]
+        .map(in_main),
+    );
+    let (core, _) = open(&f.project);
+    let undeclared =
+        find(&core, rules::OWL_UNDECLARED_ENTITY).unwrap_or_else(|| panic!("undeclared"));
+    core.suppress_diagnostic(&undeclared.id, SuppressScope::Here)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let expected = [
+        "Whole file",
+        "Prefix `prov`",
+        "Default prefix",
+        "Import <http://e/other>",
+        "Ontology IRI",
+        "Version IRI",
+        "<http://e/o#Pump>",
+        "Ontology",
+        "`later:kind`",
+        "<http://e/o#𝔐achine> in `Pump SubClassOf 𝔐achine`",
+    ];
+    assert_eq!(
+        places(&core),
+        expected.map(|place| (place.to_owned(), None))
+    );
+}
+
+#[test]
+fn a_suppression_without_its_place_is_orphaned() {
+    let f = fixture();
+    let bare = "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n[] a owl:Ontology .\n";
+    fs::write(f.project.join("main.ttl"), bare).unwrap_or_else(|e| panic!("{e}"));
+    let rule = rules::PREFIX_UNUSED;
+    let axiom = format!("axiom:main.ttl#{}", "0".repeat(64));
+    let about = format!("{axiom}~2 <http://e/o#x>");
+    let gone = "suppression-stale-place";
+    let cases = [
+        ("no.such-rule", "main.ttl", None, "suppression-stale-rule"),
+        (rule, "gone.ttl", None, "suppression-stale-file"),
+        (rule, "gone.ttl", Some("prefix:a"), "suppression-stale-file"),
+        (rule, "main.ttl", Some("prefix:prov"), gone),
+        (rule, "main.ttl", Some("import:http://e/other"), gone),
+        (rule, "main.ttl", Some("header:ontology-iri"), gone),
+        (rule, "main.ttl", Some("header:version-iri"), gone),
+        (rule, "main.ttl", Some("entity:http://e/o#Pump"), gone),
+        (rule, "main.ttl", Some(axiom.as_str()), gone),
+        (rule, "main.ttl", Some(about.as_str()), gone),
+        (rule, "main.ttl", Some("axiom:"), gone),
+    ];
+    write_suppressions(&f, &cases.map(|(rule, file, at, _)| (rule, file, at)));
+    let (core, _) = open(&f.project);
+    let found: Vec<_> = places(&core).into_iter().map(|(_, stale)| stale).collect();
+    assert_eq!(found, cases.map(|(.., why)| Some(why.to_owned())));
+}
+
+#[test]
+fn a_suppression_of_a_disabled_rule_is_not_orphaned() {
+    use api::SuppressScope;
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    core.suppress_diagnostic(&unused_prefix(&core).id, SuppressScope::Here)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let off = Some(SettingValueDto::Bool(false));
+    change(&core, vec![entry(RULES, rules::PREFIX_UNUSED, off)], &[]);
+    assert_eq!(suppressed(&core)[0].stale, None);
+}
+
+#[test]
+fn a_file_not_loaded_is_not_judged() {
+    let f = fixture();
+    fs::write(f.project.join("apart.ttl"), PLACED).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        f.project.join("broken.ttl"),
+        "@prefix : <http://e/b#> .\n:a :b",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let rule = rules::PREFIX_UNUSED;
+    let at = format!("axiom:apart.ttl#{}", "0".repeat(64));
+    write_suppressions(
+        &f,
+        &[
+            (rule, "apart.ttl", Some("prefix:nothing")),
+            (rule, "apart.ttl", Some(at.as_str())),
+            (rule, "broken.ttl", Some("prefix:nothing")),
+            (rule, "broken.ttl", None),
+        ],
+    );
+    fs::write(
+        f.project.join(".noesis/settings.toml"),
+        "[project]\nexclude = [\"apart.ttl\"]\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let (core, _) = open(&f.project);
+    let expected = [
+        "Prefix `nothing`",
+        "An axiom",
+        "Prefix `nothing`",
+        "Whole file",
+    ];
+    assert_eq!(
+        places(&core),
+        expected.map(|place| (place.to_owned(), None))
+    );
+}
+
 #[test]
 fn suppress_here_needs_a_key() {
     use api::SuppressScope;

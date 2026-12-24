@@ -3796,6 +3796,13 @@ export type SuppressionDto = {
 	file: string,
 	/**  The place; `None`: the whole file. */
 	at: string | null,
+	/**  The place in words. */
+	place: Message,
+	/**
+	 *  Why it hides nothing whatever the settings say, as its rule, its file or its place is gone; `None` while they
+	 *  are there or nothing can be said, as the file is not loaded or could not be read as a whole.
+	 */
+	stale: Message | null,
 };
 
 /**  What a measurement reports about the system. */

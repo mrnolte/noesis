@@ -818,22 +818,66 @@ impl Core {
         )
     }
 
-    /// The entries of `.noesis/suppressions.toml`, for the settings page of the rules.
+    /// The entries of `.noesis/suppressions.toml`, for the settings page of the rules, each with its place in words and
+    /// whether that is gone. For those at axioms, the axioms of their documents are keyed first, on a task.
     pub fn suppressions(&self) -> Result<Vec<crate::SuppressionDto>, ApiError> {
         let state = self.project()?;
         let Some(root) = state.settings_root() else {
             return Ok(Vec::new());
         };
-        Ok(settings::read_suppressions(root)?
+        let entries = settings::read_suppressions(root)?;
+        if entries.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
+        let loaded: HashMap<settings::FileKey, DocId> = state
+            .documents
+            .iter()
+            .map(|record| (settings::FileKey::of(&state.root, &record.path), record.id))
+            .collect();
+        entries
             .into_iter()
             .enumerate()
-            .map(|(index, s)| crate::SuppressionDto {
-                index,
-                rule: s.rule,
-                file: s.file.to_string(),
-                at: s.at,
+            .map(|(index, entry)| {
+                let document = loaded
+                    .get(&entry.file)
+                    .and_then(|doc| Some((*doc, snapshot.document(*doc)?)));
+                let axiom = match (document, entry.at.as_deref()) {
+                    (Some((doc, document)), Some(at)) => {
+                        self.axiom_at(&state, doc, document, at)?
+                    }
+                    _ => None,
+                };
+                let whole = document.is_none_or(|(doc, _)| {
+                    !self.partial(&sources, [doc])
+                        && sources.get(doc).is_none_or(|text| text.broken().is_empty())
+                });
+                let document = document.map(|(_, document)| &**document);
+                Ok(crate::diagnostic::suppress::shown(
+                    index, entry, root, document, whole, axiom,
+                ))
             })
-            .collect())
+            .collect()
+    }
+
+    /// The axiom of `document`, which is `doc`, that the place `at` of a suppression names; `None` if it names none or
+    /// one that is gone.
+    fn axiom_at<'a>(
+        &self,
+        state: &ProjectState,
+        doc: DocId,
+        document: &'a Arc<model::Document>,
+        at: &str,
+    ) -> Result<Option<&'a model::Comp>, ApiError> {
+        let Some((axiom, _)) = crate::diagnostic::suppress::axiom_of(at) else {
+            return Ok(None);
+        };
+        let Some(key) = crate::keys::StableKey::parse(&format!("#{axiom}")) else {
+            return Ok(None);
+        };
+        let keyed = self.keyed(state, doc, document)?;
+        let found = keyed.get(&key.hash).and_then(|equal| equal.get(key.n));
+        Ok(found.and_then(|key| document.store().get(*key)))
     }
 
     /// Sets the targets of the ontology `doc` (`side` Ontology) or of its imports closure: profiles (`EL`) and at most

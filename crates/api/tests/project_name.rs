@@ -150,6 +150,8 @@ fn single_file_rejects_project_settings() {
         rule: diagnostic.rule.to_string(),
         file: "a.ttl".to_owned(),
         at: None,
+        place: api::message::foreign(""),
+        stale: None,
     };
     refused(
         "unsuppress",
