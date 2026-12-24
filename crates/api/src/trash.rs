@@ -50,9 +50,7 @@ impl TrashedItem {
             .into_iter()
             .map(|path| stamp(&path).map(|stamp| (path, stamp)))
             .collect::<std::io::Result<_>>()
-            .map_err(|err| {
-                TrashError::Untracked(format!("the trash does not show what it took ({err})"))
-            })?;
+            .map_err(|err| TrashError::Untracked(TrashProblem::NotShown(err.to_string())))?;
         Ok(TrashedItem { id, kept })
     }
 
@@ -69,18 +67,43 @@ impl TrashedItem {
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                     return Err(RestoreError::Gone);
                 }
-                Err(err) => return Err(RestoreError::Failed(err.to_string())),
+                Err(err) => {
+                    return Err(RestoreError::Failed(TrashProblem::System(err.to_string())));
+                }
                 Ok(now) if now != *before => {
-                    return Err(RestoreError::Failed(
-                        "the trash holds something else in its place, or it was changed there"
-                            .to_owned(),
-                    ));
+                    return Err(RestoreError::Failed(TrashProblem::Changed));
                 }
                 Ok(_) => {}
             }
         }
         Ok(())
     }
+}
+
+/// What is wrong with an item of a trash.
+#[derive(Debug, thiserror::Error)]
+pub enum TrashProblem {
+    /// What the system says.
+    #[error("{0}")]
+    System(String),
+    /// The trash does not show the files it keeps for the item, with what the system says.
+    #[error("the trash does not show what it took ({0})")]
+    NotShown(String),
+    /// The trash did not say where it put this path.
+    #[error("{0} went to the trash, which did not say where")]
+    NoPlace(String),
+    /// This path came into the trash more than once meanwhile.
+    #[error("{0} came into the trash more than once meanwhile")]
+    Several(String),
+    /// This path is not in the trash after deleting it.
+    #[error("{0} is not in the trash after deleting it")]
+    Missing(String),
+    /// The trash holds something else as the item.
+    #[error("the trash holds something else in its place, or it was changed there")]
+    Changed,
+    /// The item came from this path, not from the one it should go back to.
+    #[error("it came from {0}")]
+    FromElsewhere(String),
 }
 
 /// Why an item could not come back.
@@ -91,7 +114,7 @@ pub enum RestoreError {
     Gone,
     /// The trash refused.
     #[error("{0}")]
-    Failed(String),
+    Failed(TrashProblem),
 }
 
 /// Why an item did not go to the trash as one that can come back.
@@ -103,7 +126,7 @@ pub enum TrashError {
     /// It went to the trash, but the trash does not say as what, so it can only be taken back from the trash by
     /// hand.
     #[error("{0}")]
-    Untracked(String),
+    Untracked(TrashProblem),
 }
 
 /// A trash: moves files and folders there and back.
@@ -166,26 +189,29 @@ impl Trash for SystemTrash {
         let before: std::collections::HashSet<OsString> =
             ids(before).into_iter().map(|(id, _)| id).collect();
         trash::delete(path.as_std_path()).map_err(|e| TrashError::Refused(e.to_string()))?;
-        let after = trash::os_limited::list().map_err(|e| TrashError::Untracked(e.to_string()))?;
+        let after = trash::os_limited::list()
+            .map_err(|e| TrashError::Untracked(TrashProblem::System(e.to_string())))?;
         let id = new_item(&origin, &before, ids(after))?;
         let kept = kept_files(&id);
         TrashedItem::new(id, kept)
     }
 
     fn restore(&self, item: &TrashedItem, to: &Utf8Path) -> Result<(), RestoreError> {
-        let items = trash::os_limited::list().map_err(|e| RestoreError::Failed(e.to_string()))?;
+        let items = trash::os_limited::list()
+            .map_err(|e| RestoreError::Failed(TrashProblem::System(e.to_string())))?;
         let Some(found) = items.into_iter().find(|i| i.id == item.id) else {
             return Err(RestoreError::Gone);
         };
-        let origin = origin(to).map_err(|e| RestoreError::Failed(e.to_string()))?;
+        let origin =
+            origin(to).map_err(|e| RestoreError::Failed(TrashProblem::System(e.to_string())))?;
         if !same_origin(&found.original_path(), &origin) {
-            return Err(RestoreError::Failed(format!(
-                "it came from {}",
-                found.original_path().display()
+            return Err(RestoreError::Failed(TrashProblem::FromElsewhere(
+                found.original_path().display().to_string(),
             )));
         }
         item.check()?;
-        trash::os_limited::restore_all([found]).map_err(|e| RestoreError::Failed(e.to_string()))
+        trash::os_limited::restore_all([found])
+            .map_err(|e| RestoreError::Failed(TrashProblem::System(e.to_string())))
     }
 }
 
@@ -264,13 +290,11 @@ fn new_item(
         .filter(|(id, from)| same_origin(from, path) && !before.contains(id));
     match (new.next(), new.next()) {
         (Some((id, _)), None) => Ok(id),
-        (Some(_), Some(_)) => Err(TrashError::Untracked(format!(
-            "{} came into the trash more than once meanwhile",
-            path.display()
+        (Some(_), Some(_)) => Err(TrashError::Untracked(TrashProblem::Several(
+            path.display().to_string(),
         ))),
-        (None, _) => Err(TrashError::Untracked(format!(
-            "{} is not in the trash after deleting it",
-            path.display()
+        (None, _) => Err(TrashError::Untracked(TrashProblem::Missing(
+            path.display().to_string(),
         ))),
     }
 }
@@ -323,7 +347,7 @@ impl Trash for FolderTrash {
 /// Puts back an item made with [`TrashedItem::moved_to`], by renaming it to `to`.
 pub fn restore_moved(item: &TrashedItem, to: &Utf8Path) -> Result<(), RestoreError> {
     item.check()?;
-    fs::rename(&item.id, to).map_err(|e| RestoreError::Failed(e.to_string()))
+    fs::rename(&item.id, to).map_err(|e| RestoreError::Failed(TrashProblem::System(e.to_string())))
 }
 
 /// Makes `link` a link to the folder `target`: a junction on Windows.

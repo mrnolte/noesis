@@ -24,7 +24,7 @@ use tasks::{Outcome, Task, TaskCtx, TaskError, TaskGroup, TaskKind, Words};
 use crate::cache::{Bytes, Cache};
 use crate::catalogs::{CatalogFile, Catalogs};
 use crate::path::{CATALOG_FILE, absolute, file_path, is_catalog, is_project_path, project_files};
-use crate::problem::{Attempt, Problem, ProblemKind, WebSource};
+use crate::problem::{Attempt, LoadFailure, Problem, ProblemKind, WebSource};
 use crate::web::{Web, WebOptions};
 
 /// How to open a project.
@@ -248,11 +248,9 @@ pub(crate) enum State {
     /// Loaded before and unchanged: its ontology id, imports and declarations.
     Known(Arc<ParsedOntology>),
     Failed {
-        message: String,
+        why: LoadFailure,
         line: Option<usize>,
         column: Option<usize>,
-        /// The file could not be read at all (`project.unreadable`), not just not parsed.
-        unreadable: bool,
     },
 }
 
@@ -502,8 +500,7 @@ impl Loader {
             .collect();
         for (&unit, state) in pending.iter().zip(run_all(group, jobs)) {
             let state = state.unwrap_or_else(|message| State::Failed {
-                unreadable: false,
-                message,
+                why: LoadFailure::Task(message),
                 line: None,
                 column: None,
             });
@@ -756,8 +753,7 @@ impl Loader {
             }
             for (&unit, state) in ready.iter().zip(run_all(group, jobs)) {
                 let state = state.unwrap_or_else(|message| State::Failed {
-                    unreadable: false,
-                    message,
+                    why: LoadFailure::Task(message),
                     line: None,
                     column: None,
                 });
@@ -972,21 +968,12 @@ impl Loader {
                 (failed @ State::Failed { .. }, None) => failed,
                 _ => continue,
             };
-            let State::Failed {
-                message,
-                line,
-                column,
-                unreadable,
-            } = failed
-            else {
+            let State::Failed { why, line, column } = failed else {
                 continue;
             };
             if reached.contains(&unit) {
                 problems.push(Problem {
-                    kind: ProblemKind::LoadFailed {
-                        message: message.clone(),
-                        unreadable: *unreadable,
-                    },
+                    kind: ProblemKind::LoadFailed { why: why.clone() },
                     file: u.path.clone(),
                     line: *line,
                     column: *column,
@@ -1054,10 +1041,9 @@ fn scan(path: &Utf8Path, given: Option<&[u8]>, before: Option<Arc<ParsedOntology
         Ok(bytes) => bytes,
         Err(err) => {
             return State::Failed {
-                message: err.to_string(),
+                why: LoadFailure::Unreadable(err.to_string()),
                 line: None,
                 column: None,
-                unreadable: true,
             };
         }
     };
@@ -1087,8 +1073,7 @@ fn scan(path: &Utf8Path, given: Option<&[u8]>, before: Option<Arc<ParsedOntology
                 }
                 Ok(loading) => read(loading, format, &[]),
                 Err(err) => State::Failed {
-                    unreadable: false,
-                    message: err.to_string(),
+                    why: err.into(),
                     line: None,
                     column: None,
                 },
@@ -1120,8 +1105,7 @@ fn read(loading: LoadingTree, format: Format, imports: &[Arc<ParsedOntology>]) -
         }
         Err(ReadError::Load(err)) => failed(text.to_string().as_bytes(), err),
         Err(ReadError::Parse(err)) => State::Failed {
-            unreadable: false,
-            message: err.to_string(),
+            why: err.into(),
             line: None,
             column: None,
         },
@@ -1147,8 +1131,7 @@ fn failed(bytes: &[u8], err: LoadError) -> State {
         _ => (None, None),
     };
     State::Failed {
-        unreadable: false,
-        message: err.to_string(),
+        why: err.into(),
         line,
         column,
     }

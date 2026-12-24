@@ -8,14 +8,20 @@ use std::sync::Arc;
 use camino::Utf8Path;
 use commands::save::SaveError;
 use commands::{ConflictCause, InputError, Rejection, Touch, ViolationKind};
+use model::LoadError;
+use model::language::{NameProblem, TargetError};
 use model::manchester::EntryProblem;
 use model::wellformed::Malformed;
 use model::{Comp, ReadOnly, ReadOnlyReason, SerializeError};
-use resolver::OpenError;
-use settings::{Form, Layer, SettingsError, Wrong};
-use syntax::{NotWritable, WriteError};
+use resolver::{LoadFailure, OpenError};
+use settings::{Form, Layer, SettingsError, Unfit, Wrong};
+use syntax::{
+    CatalogError, CatalogProblem, EditError, EditsError, Mismatch, NoForm, NoPlace, NotWritable,
+    OnlyPart, ParseError, WriteError, XmlProblem,
+};
 
 use crate::message::{Arg, Message, foreign, msg};
+use crate::trash::TrashProblem;
 
 /// The messages `items` one after the other, with `; ` between them.
 pub(crate) fn joined(
@@ -66,18 +72,29 @@ pub(crate) fn open(err: &OpenError) -> Message {
 pub(crate) fn settings(err: &SettingsError) -> Message {
     match err {
         SettingsError::Io { path, source } => io(path, source),
-        SettingsError::Syntax { path, message } => {
-            msg!(
-                "error-io",
-                file = file(path.clone()),
-                why = text(message.clone())
-            )
-        }
+        SettingsError::Syntax { path, why } => msg!(
+            "error-io",
+            file = file(path.clone()),
+            why = message(unfit(why))
+        ),
         SettingsError::Newer { path, version } => msg!(
             "error-settings-newer",
             file = file(path.clone()),
             version = same(id(version))
         ),
+    }
+}
+
+fn unfit(why: &Unfit) -> Message {
+    match why {
+        Unfit::Toml(said) => foreign(said.clone()),
+        Unfit::Change(said) => msg!("unfit-change", why = text(said.clone())),
+        Unfit::Table(key) => msg!("unfit-table", key = code(key.clone())),
+        Unfit::Tables(key) => msg!("unfit-tables", key = code(key.clone())),
+        Unfit::Array(key) => msg!("unfit-array", key = code(key.clone())),
+        Unfit::LostEntry(key) => msg!("unfit-lost-entry", key = code(key.clone())),
+        Unfit::NoSuppression => msg!("unfit-no-suppression"),
+        Unfit::SuppressionGone => msg!("unfit-suppression-gone"),
     }
 }
 
@@ -230,10 +247,10 @@ pub(crate) fn serialize(err: &SerializeError) -> Message {
             format = same(id(format)),
             components = same(some(components.join(", "), *more))
         ),
-        SerializeError::Unreadable { format, message } => msg!(
+        SerializeError::Unreadable { format, why } => msg!(
             "save-unreadable",
             format = same(id(format)),
-            why = text(message.clone())
+            why = message(load(why))
         ),
     }
 }
@@ -376,7 +393,7 @@ pub(crate) fn violation(kind: &ViolationKind) -> Message {
         V::InvalidTextEdits { doc, reason } => msg!(
             "invalid-text-edits",
             doc = same(id(doc)),
-            why = text(reason.clone())
+            why = message(edits(reason))
         ),
         V::MissingDeclarations {
             doc,
@@ -436,8 +453,10 @@ pub(crate) fn not_writable(err: &NotWritable) -> Message {
     };
     match err {
         NotWritable::SyntaxError { line } => msg!("text-syntax", line = same(id(line))),
-        NotWritable::NotLocated(what) => msg!("text-not-located", why = text(what.clone())),
-        NotWritable::NoForm(what) => msg!("text-no-form", why = text(what.clone())),
+        NotWritable::NotLocated(what) => {
+            msg!("text-not-located", why = message(no_place(what)))
+        }
+        NotWritable::NoForm(what) => msg!("text-no-form", why = message(no_form(what))),
         NotWritable::NoOwnOrder(err) => msg!("text-no-order", format = same(id(err.format))),
         NotWritable::NeedsDeclaration(entity) => {
             msg!("text-needs-declaration", entity = text(entity.clone()))
@@ -445,8 +464,8 @@ pub(crate) fn not_writable(err: &NotWritable) -> Message {
         NotWritable::AmbiguousPrefix(prefix) => {
             msg!("text-ambiguous-prefix", prefix = code(format!("{prefix}:")))
         }
-        NotWritable::Partial(what) => msg!("text-partial", why = text(what.clone())),
-        NotWritable::Check(what) => msg!("text-check", why = text(what.clone())),
+        NotWritable::Partial(what) => msg!("text-partial", why = message(only_part(what))),
+        NotWritable::Check(what) => msg!("text-check", why = message(mismatch(what))),
         NotWritable::ReadsDifferently {
             components: held,
             reads_as,
@@ -471,6 +490,229 @@ pub(crate) fn not_writable(err: &NotWritable) -> Message {
     }
 }
 
+fn no_place(what: &NoPlace) -> Message {
+    match what {
+        NoPlace::Named(name) => foreign(name.clone()),
+        NoPlace::Block(line) => msg!("place-block", line = same(id(line))),
+        NoPlace::Header => msg!("place-header"),
+        NoPlace::Entry => msg!("place-entry"),
+    }
+}
+
+fn no_form(what: &NoForm) -> Message {
+    match what {
+        NoForm::Component(component) => foreign(component.clone()),
+        NoForm::Rejected { component, why } => msg!(
+            "form-rejected",
+            component = text(component.clone()),
+            why = text(why.clone())
+        ),
+        NoForm::Rdf(why) => msg!("form-rdf", why = text(why.clone())),
+        NoForm::NoSource => msg!("form-no-source"),
+        NoForm::NoSourceIn(format) => msg!("form-no-source-in", format = same(id(format))),
+        NoForm::NoHeader => msg!("form-no-header"),
+        NoForm::NTriplesPrefix => msg!("form-n-triples-prefix"),
+        NoForm::RdfXmlPrefix => msg!("form-rdf-xml-prefix"),
+        NoForm::NoRdfElement => msg!("form-no-rdf-element"),
+        NoForm::Character(character) => {
+            msg!("form-character", character = text(code_point(*character)))
+        }
+        NoForm::ElementName(iri) => msg!("form-element-name", iri = text(iri.clone())),
+    }
+}
+
+/// `character` as `U+0001`: one that has no place in a text may not show either.
+fn code_point(character: char) -> String {
+    format!("U+{:04X}", u32::from(character))
+}
+
+fn only_part(what: &OnlyPart) -> Message {
+    match what {
+        OnlyPart::Line(line) => msg!("part-line", line = same(id(line))),
+        OnlyPart::MoveWithInput => msg!("part-move-with-input"),
+        OnlyPart::OtherGroup => msg!("part-other-group"),
+        OnlyPart::OtherPlace => msg!("part-other-place"),
+        OnlyPart::NoEntry(item) => msg!("part-no-entry", item = text(item.clone())),
+        OnlyPart::NotInHeader(item) => msg!("part-not-in-header", item = text(item.clone())),
+        OnlyPart::EmptyEntry => msg!("part-empty-entry"),
+        OnlyPart::TextAfterObjects => msg!("part-text-after-objects"),
+    }
+}
+
+fn mismatch(what: &Mismatch) -> Message {
+    match what {
+        Mismatch::Edits(err) => edits(err),
+        Mismatch::Tree(err) => edit(err),
+        Mismatch::Parse(err) => parse(err),
+        Mismatch::Load(err) => load(err),
+        Mismatch::RdfXmlInput => msg!("mismatch-rdf-xml-input"),
+        Mismatch::NoRejectedStatement => msg!("mismatch-no-rejected-statement"),
+        Mismatch::NoStatement(line) => msg!("mismatch-no-statement", line = same(id(line))),
+        Mismatch::NotRdfXml => msg!("mismatch-not-rdf-xml"),
+        Mismatch::Xml(problem) => xml(problem),
+        Mismatch::Missing(component) => {
+            msg!("mismatch-missing", component = text(component.clone()))
+        }
+        Mismatch::Unknown(component) => {
+            msg!("mismatch-unknown", component = text(component.clone()))
+        }
+        Mismatch::StillThere(component) => {
+            msg!("mismatch-still-there", component = text(component.clone()))
+        }
+    }
+}
+
+/// Why several edits do not make one.
+pub(crate) fn edits(err: &EditsError) -> Message {
+    let span = |range: &std::ops::Range<usize>| format!("{}..{}", range.start, range.end);
+    match err {
+        EditsError::Outside(range) => msg!("edits-outside", range = text(span(range))),
+        EditsError::OutOfOrder(range) => msg!("edits-out-of-order", range = text(span(range))),
+        EditsError::NotComposed => msg!("edits-not-composed"),
+    }
+}
+
+fn edit(err: &EditError) -> Message {
+    match err {
+        EditError::OutOfBounds { start, end, .. } => {
+            msg!("edits-outside", range = text(format!("{start}..{end}")))
+        }
+        EditError::NotCharBoundary { offset } => {
+            msg!("edit-in-character", offset = same(id(offset)))
+        }
+        EditError::Parse(err) => parse(err),
+    }
+}
+
+fn parse(err: &ParseError) -> Message {
+    match err {
+        ParseError::IncompatibleGrammar { language, message } => msg!(
+            "parser-grammar",
+            language = same(id(language)),
+            why = text(message.clone())
+        ),
+        ParseError::NoTree { language } => msg!("parser-no-tree", language = same(id(language))),
+    }
+}
+
+fn load(err: &LoadError) -> Message {
+    match err {
+        LoadError::UnknownFormat => msg!("load-unknown-format"),
+        LoadError::Parse {
+            format, message, ..
+        } => msg!(
+            "load-parse",
+            format = same(id(format)),
+            why = text(message.clone())
+        ),
+        LoadError::ParserPanic { format, message } => msg!(
+            "load-panic",
+            format = same(id(format)),
+            why = text(message.clone())
+        ),
+    }
+}
+
+pub(crate) fn load_failure(err: &LoadFailure) -> Message {
+    match err {
+        LoadFailure::Unreadable(why) | LoadFailure::Task(why) => foreign(why.clone()),
+        LoadFailure::Load(err) => load(err),
+        LoadFailure::Parse(err) => parse(err),
+    }
+}
+
+fn xml(problem: &XmlProblem) -> Message {
+    match problem {
+        XmlProblem::NoRoot => msg!("xml-no-root"),
+        XmlProblem::BeforeRoot => msg!("xml-before-root"),
+        XmlProblem::AfterRoot => msg!("xml-after-root"),
+        XmlProblem::RootCut => msg!("xml-root-cut"),
+        XmlProblem::RootNotClosed => msg!("xml-root-not-closed"),
+        XmlProblem::NotClosed => msg!("xml-not-closed"),
+        XmlProblem::EndTag => msg!("xml-end-tag"),
+        XmlProblem::TextInRdf => msg!("xml-text-in-rdf"),
+        XmlProblem::Declaration => msg!("xml-declaration"),
+        XmlProblem::NoValue => msg!("xml-no-value"),
+        XmlProblem::NoQuotes => msg!("xml-no-quotes"),
+        XmlProblem::ValueNotClosed => msg!("xml-value-not-closed"),
+        XmlProblem::LessThan => msg!("xml-less-than", sign = code("<")),
+        XmlProblem::DuplicateAttribute => msg!("xml-duplicate-attribute"),
+        XmlProblem::Language(tag) => msg!("xml-language", tag = code(tag.clone())),
+        XmlProblem::UndeclaredPrefix(prefix) => {
+            msg!("xml-undeclared-prefix", prefix = code(prefix.clone()))
+        }
+        XmlProblem::Character(character) => {
+            msg!("xml-character", character = text(code_point(*character)))
+        }
+        XmlProblem::Ampersand => {
+            msg!("xml-ampersand", start = code("&"), end = code(";"))
+        }
+        XmlProblem::CharacterReference(name) => {
+            msg!(
+                "xml-character-reference",
+                reference = code(format!("&{name};"))
+            )
+        }
+        XmlProblem::Entity(name) => msg!("xml-entity", reference = code(format!("&{name};"))),
+        XmlProblem::Reader(said) => foreign(said.clone()),
+    }
+}
+
+pub(crate) fn catalog(problem: &CatalogProblem) -> Message {
+    match problem {
+        CatalogProblem::Xml(problem) => xml(problem),
+        CatalogProblem::Root { name, namespace } => msg!(
+            "catalog-root",
+            expected = code("catalog"),
+            name = code(name.clone()),
+            namespace = code(namespace.clone())
+        ),
+        CatalogProblem::NoAttribute { element, attribute } => msg!(
+            "catalog-no-attribute",
+            element = code(element.clone()),
+            attribute = code(attribute.clone())
+        ),
+        CatalogProblem::Reference(reference) => {
+            msg!("catalog-reference", reference = code(reference.clone()))
+        }
+        CatalogProblem::Stale => msg!("catalog-stale"),
+    }
+}
+
+pub(crate) fn catalog_error(err: &CatalogError) -> Message {
+    msg!(
+        "in-line",
+        line = same(id(err.line)),
+        why = message(catalog(&err.problem))
+    )
+}
+
+/// Why a text is no language target.
+pub(crate) fn target(err: &TargetError) -> Message {
+    let problem = match err.problem {
+        NameProblem::Empty => msg!("name-empty"),
+        NameProblem::Start => msg!("name-start"),
+        NameProblem::Parentheses => msg!("name-parentheses"),
+        NameProblem::Letter => msg!("name-letter"),
+        NameProblem::Twice => msg!("name-twice"),
+    };
+    msg!("name-at", problem = message(problem), at = same(id(err.at)))
+}
+
+pub(crate) fn trash(problem: &TrashProblem) -> Message {
+    match problem {
+        TrashProblem::System(said) => foreign(said.clone()),
+        TrashProblem::NotShown(why) => msg!("trash-not-shown", why = text(why.clone())),
+        TrashProblem::NoPlace(path) => msg!("trash-no-place", path = text(path.clone())),
+        TrashProblem::Several(path) => msg!("trash-several", path = text(path.clone())),
+        TrashProblem::Missing(path) => msg!("trash-missing", path = text(path.clone())),
+        TrashProblem::Changed => msg!("trash-changed"),
+        TrashProblem::FromElsewhere(path) => {
+            msg!("trash-from-elsewhere", path = text(path.clone()))
+        }
+    }
+}
+
 pub(crate) fn external(err: &commands::ExternalRejection) -> Message {
     match err {
         commands::ExternalRejection::Stale(doc) => {
@@ -488,9 +730,9 @@ pub(crate) fn input(err: &InputError) -> Message {
         ),
         InputError::UnknownDocument(doc) => msg!("invalid-no-document", doc = same(id(doc))),
         InputError::NoSourceText(doc) => msg!("invalid-no-source", doc = same(id(doc))),
-        InputError::InvalidTextEdits(why) => msg!("input-edits", why = text(why.clone())),
+        InputError::InvalidTextEdits(why) => msg!("input-edits", why = message(edits(why))),
         InputError::Reparse(err) => match err {
-            syntax::ReparseError::Edit(err) => foreign(err.to_string()),
+            syntax::ReparseError::Edit(err) => edit(err),
             syntax::ReparseError::Unreadable(why) => {
                 msg!("input-unreadable", why = text(why.clone()))
             }
@@ -522,5 +764,81 @@ pub(crate) fn entry(problem: &EntryProblem) -> Message {
             )
         }
         EntryProblem::Reader(said) => foreign(said.clone()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::message::Language;
+
+    /// The German words of `message`; not the English ones, none is missing.
+    fn german(message: &Message) -> String {
+        let german = message.plain(Language::German, |path| path.to_string());
+        assert_ne!(german, message.english(), "{message:?}");
+        german
+    }
+
+    #[test]
+    fn a_change_a_text_does_not_take_is_refused_in_one_language() {
+        let refused = |err: NotWritable| german(&not_writable(&err));
+        for (err, words) in [
+            (
+                NotWritable::NoForm(NoForm::NTriplesPrefix),
+                "N-Triples kennt keine Präfixe",
+            ),
+            (
+                NotWritable::Partial(OnlyPart::OtherGroup),
+                "die beiden Einträge gehören zu verschiedenen Gruppen",
+            ),
+            (
+                NotWritable::NotLocated(NoPlace::Block(3)),
+                "der Block in Zeile 3",
+            ),
+            (
+                NotWritable::Check(EditsError::OutOfOrder(1..4).into()),
+                "die Änderung 1..4 überlappt die vorige",
+            ),
+            (
+                NotWritable::Check(XmlProblem::Entity("x".to_owned()).into()),
+                "nicht definierte Entität `&x;`",
+            ),
+        ] {
+            let shown = refused(err);
+            assert!(shown.contains(words), "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_catalog_that_does_not_read_says_why_in_the_language() {
+        let shown = german(&catalog_error(&CatalogError {
+            line: 7,
+            problem: CatalogProblem::NoAttribute {
+                element: "uri".to_owned(),
+                attribute: "name".to_owned(),
+            },
+        }));
+        assert_eq!(shown, "Zeile 7: `uri` ohne das Attribut `name`");
+    }
+
+    #[test]
+    fn a_bad_language_target_says_why_in_the_language() {
+        let shown = german(&target(&TargetError {
+            at: 0,
+            problem: NameProblem::Start,
+        }));
+        assert_eq!(shown, "ein Name beginnt mit AL oder S (Stelle 0)");
+    }
+
+    #[test]
+    fn a_reader_keeps_its_own_words_within_the_message() {
+        let shown = german(&load(&LoadError::ParserPanic {
+            format: model::Format::Turtle,
+            message: "index out of bounds".to_owned(),
+        }));
+        assert!(
+            shown.ends_with("unerwartet ab: index out of bounds"),
+            "{shown}"
+        );
     }
 }

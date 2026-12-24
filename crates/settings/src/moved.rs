@@ -75,7 +75,7 @@ fn project_settings(
     {
         let array = item.as_array_mut().ok_or_else(|| SettingsError::Syntax {
             path: path.clone(),
-            message: "project.exclude must be an array".into(),
+            why: crate::wrong::Unfit::Array("project.exclude".to_owned()),
         })?;
         let old: Vec<Option<String>> = array
             .iter()

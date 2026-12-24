@@ -21,6 +21,7 @@ use crate::manchester::Reader;
 use crate::source::SourceText;
 use crate::text::Text;
 use crate::write::layout::{Asides, List, Piece, deletion_range, eol};
+use crate::write::{NoForm, NoPlace, OnlyPart};
 use crate::write::{NotWritable, Phase, TextEdit, describe};
 use crate::{SyntaxLanguage, SyntaxTree, parse};
 
@@ -159,7 +160,7 @@ pub(crate) fn plan(
         }
         let spans = source.spans(*key);
         if spans.is_empty() {
-            return Err(NotWritable::NotLocated(describe(comp)));
+            return Err(NotWritable::NotLocated(NoPlace::Named(describe(comp))));
         }
         for span in spans {
             removals
@@ -228,9 +229,7 @@ pub(crate) fn plan(
             Target::Head(head) => new_head = Some(head),
             Target::HeaderEntry(keyword, entry) => {
                 let Some(h) = header else {
-                    return Err(NotWritable::NoForm(
-                        "an import or ontology annotation without header".into(),
-                    ));
+                    return Err(NotWritable::NoForm(NoForm::NoHeader));
                 };
                 block_additions.entry(h).or_default().push((keyword, entry));
             }
@@ -257,10 +256,7 @@ pub(crate) fn plan(
     for b in touched {
         let block = &blocks[b];
         let node = nodes.node(block).ok_or_else(|| {
-            NotWritable::NotLocated(format!(
-                "the block in line {}",
-                text.line_number(block.range.start)
-            ))
+            NotWritable::NotLocated(NoPlace::Block(text.line_number(block.range.start)))
         })?;
         if let Some(error) = tree
             .errors()
@@ -280,9 +276,8 @@ pub(crate) fn plan(
                     || comps.is_empty()
                     || !comps.iter().all(|c| removed.contains(c))
                 {
-                    return Err(NotWritable::Partial(format!(
-                        "misc axiom in line {}",
-                        crate::tree::start_line(node)
+                    return Err(NotWritable::Partial(OnlyPart::Line(
+                        crate::tree::start_line(node),
                     )));
                 }
                 None
@@ -480,9 +475,8 @@ impl Frame<'_, '_> {
     ) -> Result<Option<String>, NotWritable> {
         let text = self.text;
         let Some(view) = view(self.node, self.block) else {
-            return Err(NotWritable::Partial(format!(
-                "frame in line {}",
-                crate::tree::start_line(self.node)
+            return Err(NotWritable::Partial(OnlyPart::Line(
+                crate::tree::start_line(self.node),
             )));
         };
         let head = &*text.slice(self.block.range.start..view.head_end);
@@ -513,9 +507,8 @@ impl Frame<'_, '_> {
                     keep.push(false);
                     found.extend(comps);
                 } else {
-                    return Err(NotWritable::Partial(format!(
-                        "entry in line {}",
-                        text.line_number(entry.start)
+                    return Err(NotWritable::Partial(OnlyPart::Line(
+                        text.line_number(entry.start),
                     )));
                 }
             }
@@ -525,7 +518,7 @@ impl Frame<'_, '_> {
             head_comps.iter().filter(|c| removed.contains(*c)).collect();
         found.extend(head_removed.iter().map(|c| Arc::clone(c)));
         if let Some(missing) = removed.iter().find(|c| !found.contains(*c)) {
-            return Err(NotWritable::NotLocated(describe(missing)));
+            return Err(NotWritable::NotLocated(NoPlace::Named(describe(missing))));
         }
         let all_gone = fates.iter().flatten().all(|keep| !keep);
         if !head_removed.is_empty() && !self.is_header() {
@@ -648,7 +641,7 @@ impl Frame<'_, '_> {
             }
             let (Some(first), Some(last)) = (section.entries.first(), section.entries.last())
             else {
-                return Err(NotWritable::Partial("a section without entries".to_owned()));
+                return Err(NotWritable::Partial(OnlyPart::EmptyEntry));
             };
             let entries = List::read(
                 text,
@@ -792,7 +785,7 @@ fn target(
     prefixes: &HashMap<String, String>,
     colon: bool,
 ) -> Result<Target, NotWritable> {
-    let no_form = || NotWritable::NoForm(describe(comp));
+    let no_form = || NotWritable::NoForm(NoForm::Component(describe(comp)));
     let output = match &comp.component {
         Component::Import(_) | Component::OntologyAnnotation(_) => {
             let mut comps = vec![Arc::clone(comp)];

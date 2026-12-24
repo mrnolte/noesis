@@ -27,14 +27,34 @@ pub enum Target {
     Name(Expressivity),
 }
 
+/// What is wrong in a description logic name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum NameProblem {
+    /// It is empty.
+    #[error("empty name")]
+    Empty,
+    /// It starts with neither `AL` nor `S`.
+    #[error("a name starts with AL or S")]
+    Start,
+    /// Something else than `(D)` follows in parentheses, or something follows them.
+    #[error("only (D) may follow in parentheses")]
+    Parentheses,
+    /// A letter that stands for no construct, or not in this place.
+    #[error("not a letter of a description logic name")]
+    Letter,
+    /// A construct twice.
+    #[error("a letter appears twice")]
+    Twice,
+}
+
 /// Why a text is not a target.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{reason} (at {at})")]
+#[error("{problem} (at {at})")]
 pub struct TargetError {
     /// The byte offset where it goes wrong.
     pub at: usize,
     /// What is wrong.
-    pub reason: &'static str,
+    pub problem: NameProblem,
 }
 
 impl std::str::FromStr for Target {
@@ -53,10 +73,23 @@ impl std::str::FromStr for Target {
                 text.parse()
                     .map_err(|e: ParseExpressivityError| TargetError {
                         at: e.at,
-                        reason: e.reason,
+                        problem: name_problem(text, e.at),
                     })?,
             ),
         })
+    }
+}
+
+/// What is wrong at byte `at` of `text`, where the parser of description logic names gave up: it says so in words only.
+fn name_problem(text: &str, at: usize) -> NameProblem {
+    let rest = text.get(at..).unwrap_or_default();
+    match rest.chars().next() {
+        _ if text.is_empty() => NameProblem::Empty,
+        _ if at == 0 => NameProblem::Start,
+        Some('(') => NameProblem::Parentheses,
+        Some('C' | 'U' | 'E' | 'R' | 'H' | 'O' | 'I' | 'N' | 'Q' | 'F' | '+') => NameProblem::Twice,
+        Some('D') if rest.len() == 1 => NameProblem::Twice,
+        _ => NameProblem::Letter,
     }
 }
 
@@ -579,5 +612,28 @@ mod tests {
             (DocId::from_raw(0), Arc::clone(&a)),
             (DocId::from_raw(1), a)
         ]));
+    }
+
+    #[test]
+    fn a_bad_name_says_what_the_parser_says() {
+        for (text, problem) in [
+            ("EL2", NameProblem::Start),
+            ("", NameProblem::Empty),
+            ("ALX", NameProblem::Letter),
+            ("ALDC", NameProblem::Letter),
+            ("ALCC", NameProblem::Twice),
+            ("S+", NameProblem::Twice),
+            ("SHIQ(E)", NameProblem::Parentheses),
+            ("SHIQ(D)O", NameProblem::Parentheses),
+        ] {
+            let parser = text.parse::<Expressivity>().err();
+            let ours = text.parse::<Target>().err();
+            assert_eq!(ours.as_ref().map(|e| e.problem), Some(problem), "{text}");
+            assert_eq!(
+                ours.map(|e| (e.problem.to_string(), e.at)),
+                parser.map(|e| (e.reason.to_owned(), e.at)),
+                "{text}"
+            );
+        }
     }
 }

@@ -14,6 +14,7 @@ use crate::blocks::{BlockKind, BlockNodes, children};
 use crate::source::SourceText;
 use crate::spans::RdfIndex;
 use crate::turtle::unescape_local;
+use crate::write::NoForm;
 use crate::write::layout::{deletion_range, eol};
 use crate::write::serialize::full_iri;
 use crate::write::{NotWritable, PrefixChange, TextEdit};
@@ -39,9 +40,7 @@ pub(crate) fn plan(
 ) -> Result<Vec<TextEdit>, NotWritable> {
     let tree = source.tree();
     if tree.language() == SyntaxLanguage::RdfXml {
-        return Err(NotWritable::NoForm(
-            "prefix changes in RDF/XML are not written yet".to_owned(),
-        ));
+        return Err(NotWritable::NoForm(NoForm::RdfXmlPrefix));
     }
     let text = tree.text();
     let declarations = declarations(tree);

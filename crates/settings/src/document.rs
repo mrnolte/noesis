@@ -11,6 +11,7 @@ use std::collections::HashSet;
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Key, Table, TableLike, Value};
 
 use crate::project::{SettingsError, read_text};
+use crate::wrong::Unfit;
 
 /// The version of the settings files this Noesis writes. A file without `version` is of version 1; one of a newer
 /// version is read as far as understood and never written.
@@ -203,7 +204,8 @@ impl SettingsDocument {
                 new.set_implicit(implicit || depth + 1 < keys.len());
                 table.insert(key, Item::Table(new));
             }
-            table = as_table(table, key).ok_or_else(|| not_a(&path, &keys[..=depth], "a table"))?;
+            table =
+                as_table(table, key).ok_or_else(|| not_a(&path, &keys[..=depth], Unfit::Table))?;
         }
         Ok(table)
     }
@@ -219,7 +221,8 @@ impl SettingsDocument {
             if !table.contains_key(key) {
                 return Ok(None);
             }
-            table = as_table(table, key).ok_or_else(|| not_a(&path, &keys[..=depth], "a table"))?;
+            table =
+                as_table(table, key).ok_or_else(|| not_a(&path, &keys[..=depth], Unfit::Table))?;
         }
         Ok(Some(table))
     }
@@ -235,8 +238,7 @@ impl SettingsDocument {
         if !table.contains_key(key) {
             table.insert(key, Item::ArrayOfTables(ArrayOfTables::new()));
         }
-        as_tables(table, key)
-            .ok_or_else(|| not_a(&path, &[parent, &[key]].concat(), "an array of tables"))
+        as_tables(table, key).ok_or_else(|| not_a(&path, &[parent, &[key]].concat(), Unfit::Tables))
     }
 
     /// The array of tables `key` in the table `parent` if it exists; nothing is created.
@@ -254,7 +256,7 @@ impl SettingsDocument {
         }
         as_tables(table, key)
             .map(Some)
-            .ok_or_else(|| not_a(&path, &[parent, &[key]].concat(), "an array of tables"))
+            .ok_or_else(|| not_a(&path, &[parent, &[key]].concat(), Unfit::Tables))
     }
 
     /// Removes the other spellings of the entry `parts` (the names of the tables down to it, then its own) that the
@@ -297,7 +299,7 @@ impl SettingsDocument {
                 .parse::<DocumentMut>()
                 .map_err(|err| SettingsError::Syntax {
                     path: self.path.clone(),
-                    message: format!("the change does not come out as TOML: {}", err.message()),
+                    why: Unfit::Change(err.message().to_owned()),
                 })?
         } else {
             self.doc.clone()
@@ -536,10 +538,10 @@ fn to_header_key(parent: &mut Table, key: &str) -> Option<String> {
     comment
 }
 
-fn not_a(path: &Utf8Path, keys: &[&str], what: &str) -> SettingsError {
+fn not_a(path: &Utf8Path, keys: &[&str], what: fn(String) -> Unfit) -> SettingsError {
     SettingsError::Syntax {
         path: path.to_owned(),
-        message: format!("{} must be {what}", keys.join(".")),
+        why: what(keys.join(".")),
     }
 }
 

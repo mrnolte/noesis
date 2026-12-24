@@ -42,4 +42,4 @@ pub use suppressions::{
     SUPPRESSIONS, Suppression, read_suppressions, with_suppression, without_suppression,
 };
 pub use value::{Choice, SettingValue, TargetEntry, Value};
-pub use wrong::{Form, Wrong};
+pub use wrong::{Form, Unfit, Wrong};

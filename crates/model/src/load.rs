@@ -137,7 +137,7 @@ impl Unmapped {
 }
 
 /// Why a document could not be loaded.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum LoadError {
     /// Neither the content nor the extension tells the format.
     #[error("cannot tell the ontology format from the content or the file extension")]

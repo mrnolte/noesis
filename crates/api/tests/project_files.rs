@@ -10,7 +10,7 @@ use std::time::Duration;
 use api::dto::{CommandDto, TransactionDto};
 use api::fileops::{NewFileApplied, NewFileDto, NewFileFormat, NewFileKind};
 use api::refactor::CheckCode;
-use api::trash::{FolderTrash, RestoreError, Trash, TrashError, TrashedItem};
+use api::trash::{FolderTrash, RestoreError, Trash, TrashError, TrashProblem, TrashedItem};
 use api::{Core, CoreOptions, OpenOptions};
 use camino::{Utf8Path, Utf8PathBuf};
 
@@ -1011,9 +1011,9 @@ impl Trash for LosingTrash {
     fn trash(&self, path: &Utf8Path) -> Result<TrashedItem, TrashError> {
         self.0.trash(path)?;
         fs::write(path, "someone else's").unwrap_or_else(|e| panic!("{e}"));
-        Err(TrashError::Untracked(
+        Err(TrashError::Untracked(TrashProblem::System(
             "the list of the trash failed".to_owned(),
-        ))
+        )))
     }
 
     fn restore(&self, item: &TrashedItem, to: &Utf8Path) -> Result<(), RestoreError> {

@@ -946,7 +946,7 @@ impl Core {
                     ApiError::Invalid(msg!(
                         "target-no-name",
                         text = text(t.to_string()),
-                        why = text(e.to_string())
+                        why = message(crate::refusal::target(&e))
                     ))
                 })
             })
@@ -963,7 +963,12 @@ impl Core {
     pub fn read_language_target(text: &str) -> Result<String, ApiError> {
         text.parse::<model::language::Target>()
             .map(|t| t.to_string())
-            .map_err(|e| ApiError::Invalid(msg!("error-no-target", why = text(e.to_string()))))
+            .map_err(|e| {
+                ApiError::Invalid(msg!(
+                    "error-no-target",
+                    why = message(crate::refusal::target(&e))
+                ))
+            })
     }
 
     /// The file of the project document `doc` as the targets name it; a file outside the project folder has none.

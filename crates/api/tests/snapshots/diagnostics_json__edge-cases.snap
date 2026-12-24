@@ -23408,8 +23408,20 @@ expression: problems(name)
     "message": {
       "args": {
         "why": {
-          "type": "Text",
-          "value": "OWL/XML: Parsing Error: ill-formed document: expected `</Class>`, but `</SubClassOf>` was found"
+          "type": "Message",
+          "value": {
+            "args": {
+              "format": {
+                "type": "Text",
+                "value": "OWL/XML"
+              },
+              "why": {
+                "type": "Text",
+                "value": "Parsing Error: ill-formed document: expected `</Class>`, but `</SubClassOf>` was found"
+              }
+            },
+            "id": "load-parse"
+          }
         }
       },
       "id": "problem-load-failed"
@@ -27903,8 +27915,20 @@ expression: problems(name)
     "message": {
       "args": {
         "why": {
-          "type": "Text",
-          "value": "RDF/XML: the XML is not well-formed in line 10"
+          "type": "Message",
+          "value": {
+            "args": {
+              "format": {
+                "type": "Text",
+                "value": "RDF/XML"
+              },
+              "why": {
+                "type": "Text",
+                "value": "the XML is not well-formed in line 10"
+              }
+            },
+            "id": "load-parse"
+          }
         }
       },
       "id": "problem-load-failed"

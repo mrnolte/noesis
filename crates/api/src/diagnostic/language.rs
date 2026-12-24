@@ -116,7 +116,7 @@ pub(crate) fn read_entry(
                     msg!(
                         "target-no-name",
                         text = text(t.clone()),
-                        why = text(e.to_string())
+                        why = message(crate::refusal::target(&e))
                     )
                 })
             })

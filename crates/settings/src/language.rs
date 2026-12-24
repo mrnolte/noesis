@@ -15,6 +15,7 @@ use toml_edit::{Item, Table, TableLike, Value, value};
 use crate::document::{Planned, SettingsDocument, set};
 use crate::key::FileKey;
 use crate::project::{PROJECT_SETTINGS, SettingsError};
+use crate::wrong::Unfit;
 
 /// The targets of one ontology, as written.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -149,7 +150,7 @@ fn write_target(
     };
     let table = list
         .get_mut(at)
-        .ok_or_else(|| syntax(root, "language.target lost an entry"))?;
+        .ok_or_else(|| syntax(root, Unfit::LostEntry("language.target".to_owned())))?;
     for (key, texts) in [("ontology", &target.ontology), ("closure", &target.closure)] {
         match texts.as_slice() {
             [] => {
@@ -216,10 +217,10 @@ pub(crate) fn move_targets(
     Ok(true)
 }
 
-fn syntax(root: &Utf8Path, message: &str) -> SettingsError {
+fn syntax(root: &Utf8Path, why: Unfit) -> SettingsError {
     SettingsError::Syntax {
         path: root.join(PROJECT_SETTINGS),
-        message: message.to_owned(),
+        why,
     }
 }
 

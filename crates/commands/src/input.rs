@@ -27,7 +27,7 @@ pub enum InputError {
     NoSourceText(DocId),
     /// The edits do not fit the text, are out of order or overlap.
     #[error("invalid text edits: {0}")]
-    InvalidTextEdits(String),
+    InvalidTextEdits(syntax::EditsError),
     /// The changed text could not be read.
     #[error(transparent)]
     Reparse(#[from] ReparseError),

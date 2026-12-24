@@ -662,7 +662,7 @@ fn put(
                         RestoreError::Failed(why) => ApiError::Invalid(msg!(
                             "error-not-restored",
                             file = file(path.to_owned()),
-                            why = text(why.to_string())
+                            why = message(crate::refusal::trash(&why))
                         )),
                     })
                 }
@@ -739,7 +739,7 @@ fn take(
                 return Err(ApiError::Invalid(msg!(
                     "error-trash-untracked",
                     file = file(path.to_owned()),
-                    why = text(err.to_string())
+                    why = message(crate::refusal::trash(&err))
                 )));
             }
         }
@@ -980,7 +980,7 @@ pub(crate) fn ontology_bytes(format: NewFileFormat, iri: &str) -> Result<Vec<u8>
         ApiError::Invalid(msg!(
             "error-new-file-not-written",
             format = text(format.to_string()),
-            why = text(err.to_string())
+            why = message(crate::refusal::write(&err))
         ))
     })
 }

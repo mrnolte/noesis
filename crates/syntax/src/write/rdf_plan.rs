@@ -11,6 +11,7 @@ use model::{Comp, ComponentKind, Kinded};
 use crate::source::SourceText;
 use crate::spans::RdfIndex;
 use crate::write::{FreshLabels, NotWritable, Phase, describe};
+use crate::write::{NoForm, NoPlace};
 
 /// Predicate and object pairs of a subject, each with the order key of its component.
 pub(crate) type Pairs<K> = Vec<(K, Arc<str>, Term)>;
@@ -46,7 +47,7 @@ pub(crate) fn new_triples<K: Clone>(
             continue;
         }
         let own = rdf::triples(comp, phase.ontology_new.as_ref())
-            .map_err(|_| NotWritable::NoForm(describe(comp)))?;
+            .map_err(|_| NotWritable::NoForm(NoForm::Component(describe(comp))))?;
         labels.reserve_anonymous(&own);
         owns.push((comp, own));
     }
@@ -115,7 +116,7 @@ pub(crate) fn deleted_triples(
         }
         let owned = index.find(comp, phase.ontology_old.as_ref());
         if !owned.complete {
-            return Err(NotWritable::NotLocated(describe(comp)));
+            return Err(NotWritable::NotLocated(NoPlace::Named(describe(comp))));
         }
         delete.extend(owned.triples);
     }

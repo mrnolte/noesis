@@ -1306,17 +1306,14 @@ fn write_sources(
             (sources.get(doc), base.document(doc), change.document(doc))
         else {
             if !doc_moves.is_empty() {
-                return Err((
-                    doc,
-                    syntax::NotWritable::NoForm("the document has no source text".to_owned()),
-                ));
+                return Err((doc, syntax::NotWritable::NoForm(syntax::NoForm::NoSource)));
             }
             continue;
         };
         if !doc_moves.is_empty() && inputs.contains_key(&doc) {
             return Err((
                 doc,
-                syntax::NotWritable::Partial("a move together with input".to_owned()),
+                syntax::NotWritable::Partial(syntax::OnlyPart::MoveWithInput),
             ));
         }
         let doc_change = doc_change(doc, before, after, changed);
@@ -1447,7 +1444,7 @@ fn then(
     let edit = first
         .edit
         .compose(&second.edit, source.text())
-        .ok_or_else(|| syntax::NotWritable::Check("the edits do not compose".to_owned()))?;
+        .ok_or_else(|| syntax::NotWritable::Check(syntax::EditsError::NotComposed.into()))?;
     let pieces =
         TextEdit::compose_all(&first.pieces, &second.pieces).unwrap_or_else(|| vec![edit.clone()]);
     Ok(Written {
@@ -1558,7 +1555,7 @@ fn check_inputs(tx: &Transaction, sources: &Sources) -> Result<BTreeMap<DocId, I
             });
             continue;
         }
-        let invalid = |reason: String| Violation {
+        let invalid = |reason: syntax::EditsError| Violation {
             command,
             kind: ViolationKind::InvalidTextEdits { doc: *doc, reason },
         };
@@ -1591,7 +1588,7 @@ fn check_inputs(tx: &Transaction, sources: &Sources) -> Result<BTreeMap<DocId, I
                 *text = next.apply_to(text);
                 match so_far.edit.compose(&next, source.text()) {
                     Some(edit) => so_far.edit = edit,
-                    None => violations.push(invalid("the edits do not compose".to_owned())),
+                    None => violations.push(invalid(syntax::EditsError::NotComposed)),
                 }
                 so_far.rejected.clone_from(rejected);
             }

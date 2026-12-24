@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use camino::Utf8Path;
 use model::{AxiomId, DocId};
-use resolver::{Attempt, Obtained, ProblemKind};
+use resolver::{Attempt, LoadFailure, Obtained, ProblemKind};
 use syntax::{Broken, SourceText};
 
 use crate::diagnostic::{Diagnostic, Location, Severity, rules};
@@ -215,11 +215,10 @@ impl ProjectState {
                 target,
             } => cx.iri_mismatch(iri, declared, target, snapshot, sources),
             ProblemKind::LoadFailed {
-                message,
-                unreadable: true,
-            } => cx.unreadable(message),
-            ProblemKind::LoadFailed { message, .. } => cx.load_failed(message),
-            ProblemKind::CatalogUnreadable { message } => cx.catalog_unreadable(message),
+                why: LoadFailure::Unreadable(why),
+            } => cx.unreadable(why),
+            ProblemKind::LoadFailed { why } => cx.load_failed(why),
+            ProblemKind::CatalogUnreadable { problem } => cx.catalog_unreadable(problem),
             ProblemKind::CatalogTargetMissing { name, target } => {
                 cx.target_missing(name.as_deref(), target)
             }
@@ -497,28 +496,45 @@ impl Problem<'_> {
         )
     }
 
-    fn load_failed(&self, message: &str) -> Diagnostic {
+    fn load_failed(&self, why: &LoadFailure) -> Diagnostic {
         // A reader's message may span lines (pest draws the place); the first is the message.
-        let (first, rest) = message.split_once('\n').unwrap_or((message, ""));
-        let rest = rest.trim_end();
+        let (why, rest) = match why {
+            LoadFailure::Load(model::LoadError::Parse {
+                format,
+                message,
+                offset,
+            }) => {
+                let (first, rest) = message.split_once('\n').unwrap_or((message, ""));
+                let first = model::LoadError::Parse {
+                    format: *format,
+                    message: first.trim_end().to_owned(),
+                    offset: *offset,
+                };
+                (LoadFailure::Load(first), rest.trim_end())
+            }
+            why => (why.clone(), ""),
+        };
         Diagnostic::new(
             rules::SYNTAX_PARSE_ERROR,
             Severity::Error,
             self.at(self.problem.line),
             msg!(
                 "problem-load-failed",
-                why = text(first.trim_end().to_owned())
+                why = message(crate::refusal::load_failure(&why))
             ),
             (!rest.is_empty()).then(|| msg!("foreign", text = code(rest.to_owned()))),
         )
     }
 
-    fn catalog_unreadable(&self, message: &str) -> Diagnostic {
+    fn catalog_unreadable(&self, problem: &syntax::CatalogProblem) -> Diagnostic {
         Diagnostic::new(
             rules::SYNTAX_PARSE_ERROR,
             Severity::Error,
             self.at(self.problem.line),
-            msg!("problem-catalog-unreadable", why = text(message.to_owned())),
+            msg!(
+                "problem-catalog-unreadable",
+                why = message(crate::refusal::catalog(problem))
+            ),
             None,
         )
     }

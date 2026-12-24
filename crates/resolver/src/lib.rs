@@ -22,7 +22,7 @@ pub use path::{
     CATALOG_FILE, FileKind, SKIPPED_FOLDERS, absolute, file_iri, file_kind, file_path, is_catalog,
     is_listed, is_project_path, project_files,
 };
-pub use problem::{Attempt, Obtained, Problem, ProblemKind, WebSource};
+pub use problem::{Attempt, LoadFailure, Obtained, Problem, ProblemKind, WebSource};
 pub use project::{
     Doing, Import, LoadedDocument, OpenError, Origin, Project, ProjectOptions, Resolution,
     editable, open,

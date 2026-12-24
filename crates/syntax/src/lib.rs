@@ -50,7 +50,8 @@ pub use block_table::Fingerprint;
 pub use blocks::{Block, BlockKind, FrameKind};
 pub use boundaries::{Boundaries, Provisional};
 pub use catalog::{
-    Catalog, CatalogEdit, CatalogEntry, CatalogEntryKind, CatalogError, edit_catalog, read_catalog,
+    Catalog, CatalogEdit, CatalogEntry, CatalogEntryKind, CatalogError, CatalogProblem,
+    edit_catalog, read_catalog,
 };
 pub use duplicates::DuplicateStatement;
 pub use file_format::{apply_file_format, load};
@@ -79,7 +80,9 @@ pub use tree::{
 pub use utf16::Utf16Index;
 pub use whole::{WriteError, write_whole};
 pub use write::{
-    DocChange, NoOwnOrder, NotWritable, Place, PrefixChange, TextEdit, TextGroup, TextItem,
-    Written, describe, group_items, group_of, move_before, move_in_text, position, reorder,
-    reorder_text, replay_document, write_document, write_new,
+    DocChange, EditsError, Mismatch, NoForm, NoOwnOrder, NoPlace, NotWritable, OnlyPart, Place,
+    PrefixChange, TextEdit, TextGroup, TextItem, Written, describe, group_items, group_of,
+    move_before, move_in_text, position, reorder, reorder_text, replay_document, write_document,
+    write_new,
 };
+pub use xml::XmlProblem;

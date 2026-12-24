@@ -9,6 +9,7 @@ use toml_edit::{DocumentMut, value};
 
 use crate::document::{Planned, SettingsDocument, set};
 use crate::key::FileKey;
+use crate::wrong::Unfit;
 
 /// The project settings file, relative to the project folder.
 pub const PROJECT_SETTINGS: &str = ".noesis/settings.toml";
@@ -31,7 +32,7 @@ pub fn with_excluded_project_file(
             .cloned()
             .ok_or_else(|| SettingsError::Syntax {
                 path: path.clone(),
-                message: "project.exclude must be an array".into(),
+                why: Unfit::Array("project.exclude".to_owned()),
             })?,
     };
     let excluded = |entry: &toml_edit::Value| {
@@ -88,13 +89,13 @@ pub enum SettingsError {
         /// Why.
         source: io::Error,
     },
-    /// The file is no valid TOML.
-    #[error("{path}: {message}")]
+    /// The file is no valid TOML, or holds something else where the change goes.
+    #[error("{path}: {why}")]
     Syntax {
         /// The file.
         path: Utf8PathBuf,
         /// What is wrong.
-        message: String,
+        why: Unfit,
     },
     /// The file is of a newer version than this Noesis writes; changing it could lose what it holds.
     #[error("{path} is of version {version}, written by a newer Noesis; it is not changed")]
@@ -126,7 +127,7 @@ pub(crate) fn read_text(path: &Utf8Path) -> Result<Option<(String, DocumentMut)>
         .parse::<DocumentMut>()
         .map_err(|err| SettingsError::Syntax {
             path: path.to_owned(),
-            message: err.to_string(),
+            why: Unfit::Toml(err.to_string()),
         })?;
     Ok(Some((text, doc)))
 }

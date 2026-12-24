@@ -22,6 +22,7 @@ use crate::text::Text;
 use crate::write::layout::{Asides, Item, List, column, deletion_range, eol, spaces};
 use crate::write::prefixes::declarations;
 use crate::write::{DocChange, NotWritable, TextEdit, Written, replay_document};
+use crate::write::{Mismatch, NoForm, NoPlace, OnlyPart};
 use crate::xml::parse_element;
 
 /// What can move in the text.
@@ -192,19 +193,18 @@ pub fn move_before(
     before: Option<&TextItem>,
 ) -> Result<(Written, Option<TextItem>), NotWritable> {
     reorder_text(source)?;
-    let group = group_of(doc, item).ok_or_else(|| NotWritable::NotLocated(format!("{item:?}")))?;
+    let group = group_of(doc, item)
+        .ok_or_else(|| NotWritable::NotLocated(NoPlace::Named(format!("{item:?}"))))?;
     if let Some(target) = before
         && group_of(doc, target) != Some(group)
     {
-        return Err(NotWritable::Partial(
-            "the two items belong to different groups".to_owned(),
-        ));
+        return Err(NotWritable::Partial(OnlyPart::OtherGroup));
     }
     let items = group_items(doc, source, group);
     let index = items
         .iter()
         .position(|i| i == item)
-        .ok_or_else(|| NotWritable::NotLocated(format!("{item:?}")))?;
+        .ok_or_else(|| NotWritable::NotLocated(NoPlace::Named(format!("{item:?}"))))?;
     let old_next = items.get(index + 1).cloned();
     let unchanged = || Written {
         source: source.clone(),
@@ -289,9 +289,7 @@ pub(crate) fn move_edits(
         ) if block == b2 => xml_children(source, block, child, c2, after, eol),
         (Slot::Block(from), Slot::Block(to)) => Ok(move_block(source, from, to, after, eol)),
         (Slot::Attr(from), Slot::Attr(to)) => xml_attrs(source, from, to, after, eol),
-        _ => Err(NotWritable::Partial(
-            "the two items stand in different places".to_owned(),
-        )),
+        _ => Err(NotWritable::Partial(OnlyPart::OtherPlace)),
     }
 }
 
@@ -320,7 +318,7 @@ fn header_start_edits(
             let mut nodes = BlockNodes::new(tree);
             let node = nodes
                 .node(&source.blocks()[block])
-                .ok_or_else(|| NotWritable::NotLocated("the ontology header".to_owned()))?;
+                .ok_or_else(|| NotWritable::NotLocated(NoPlace::Header))?;
             let typed = properties(node)
                 .iter()
                 .enumerate()
@@ -349,9 +347,9 @@ fn header_start_edits(
             }
             xml_children(source, block, child, 0, false, eol)
         }
-        _ => Err(NotWritable::Partial(format!(
-            "{item:?} is not in the ontology header"
-        ))),
+        _ => Err(NotWritable::Partial(OnlyPart::NotInHeader(format!(
+            "{item:?}"
+        )))),
     }
 }
 
@@ -438,7 +436,7 @@ struct Block {
 
 fn slot(source: &SourceText, doc: &Document, item: &TextItem) -> Result<Slot, NotWritable> {
     let tree = source.tree();
-    let not_found = || NotWritable::NotLocated(format!("{item:?}"));
+    let not_found = || NotWritable::NotLocated(NoPlace::Named(format!("{item:?}")));
     match item {
         TextItem::Prefix(name) => match tree.language() {
             SyntaxLanguage::RdfXml => {
@@ -544,9 +542,7 @@ fn slot(source: &SourceText, doc: &Document, item: &TextItem) -> Result<Slot, No
                     SyntaxLanguage::Manchester | SyntaxLanguage::Functional => {}
                 }
             }
-            Err(NotWritable::Partial(format!(
-                "{item:?} is not an entry of its own"
-            )))
+            Err(NotWritable::Partial(OnlyPart::NoEntry(format!("{item:?}"))))
         }
     }
 }
@@ -618,9 +614,9 @@ fn turtle_entries(
     let text = tree.text();
     let range = source.blocks()[block].range.clone();
     let mut nodes = BlockNodes::new(tree);
-    let node = nodes.node(&source.blocks()[block]).ok_or_else(|| {
-        NotWritable::Check(format!("no statement at {}..{}", range.start, range.end))
-    })?;
+    let node = nodes
+        .node(&source.blocks()[block])
+        .ok_or_else(|| NotWritable::Check(Mismatch::NoStatement(text.line_number(range.start))))?;
     if node.has_error() {
         return Err(NotWritable::SyntaxError {
             line: crate::tree::start_line(node),
@@ -631,19 +627,13 @@ fn turtle_entries(
     let multiline = slots.len() >= 2 && text.slice(slots[0].end..slots[1].start).contains('\n');
     let mut entries: Vec<Entry> = Vec::new();
     for (i, property) in nodes.iter().enumerate() {
-        let (predicate, objects) = parts(*property).ok_or_else(|| {
-            NotWritable::Partial(format!(
-                "statement in line {}",
-                crate::tree::start_line(node)
-            ))
-        })?;
+        let (predicate, objects) = parts(*property)
+            .ok_or_else(|| NotWritable::Partial(OnlyPart::Line(crate::tree::start_line(node))))?;
         let (Some(first), Some(last)) = (objects.first(), objects.last()) else {
-            return Err(NotWritable::Partial("an entry without objects".to_owned()));
+            return Err(NotWritable::Partial(OnlyPart::EmptyEntry));
         };
         if last.end_byte() != property.end_byte() {
-            return Err(NotWritable::Partial(
-                "an entry with text after its objects".to_owned(),
-            ));
+            return Err(NotWritable::Partial(OnlyPart::TextAfterObjects));
         }
         let gap = if objects.len() >= 2 {
             Asides::Hash.white(&text.slice(objects[0].end_byte()..objects[1].start_byte()))
@@ -685,8 +675,7 @@ fn turtle_entries(
         })
     };
     // Take the object out.
-    let (e, j) = find(&entries, from)
-        .ok_or_else(|| NotWritable::NotLocated("the moved entry".to_owned()))?;
+    let (e, j) = find(&entries, from).ok_or_else(|| NotWritable::NotLocated(NoPlace::Entry))?;
     let moved = entries[e].objects.remove(j);
     let predicate = entries[e].predicate.clone();
     // A comment between predicate and object stays with the old entry.
@@ -705,8 +694,7 @@ fn turtle_entries(
     };
     // Put it in at the target: into the target's list if the predicate is the same, else as an entry of its own,
     // splitting the target's list if the target is not at its edge.
-    let (t, k) =
-        find(&entries, to).ok_or_else(|| NotWritable::NotLocated("the target entry".to_owned()))?;
+    let (t, k) = find(&entries, to).ok_or_else(|| NotWritable::NotLocated(NoPlace::Entry))?;
     let at = if after { k + 1 } else { k };
     if entries[t].predicate == predicate {
         // The comments of an entry that goes stay with its object.
@@ -784,7 +772,8 @@ fn xml_children(
     let text = source.text();
     let range = source.blocks()[block].range.clone();
     let window = text.window(range.clone());
-    let element = parse_element(&window, range).map_err(|e| NotWritable::Check(e.message))?;
+    let element =
+        parse_element(&window, range).map_err(|e| NotWritable::Check(e.problem.into()))?;
     let slots: Vec<Range<usize>> = element.children().map(|c| c.range.clone()).collect();
     let gap = if slots.len() >= 2 {
         text.slice(slots[0].end..slots[1].start).into_owned()
@@ -808,7 +797,7 @@ fn xml_attrs(
     let root = tree
         .xml()
         .and_then(|x| x.root.as_ref())
-        .ok_or_else(|| NotWritable::NoForm("no root element".to_owned()))?;
+        .ok_or_else(|| NotWritable::NoForm(NoForm::NoRdfElement))?;
     let slots: Vec<Range<usize>> = root.attrs.iter().map(|a| a.range.clone()).collect();
     let text = tree.text();
     let gap = if slots.len() >= 2 {

@@ -16,6 +16,7 @@ use crate::functional::Reader;
 use crate::source::SourceText;
 use crate::text::Text;
 use crate::write::layout::{deletion_range, eol};
+use crate::write::{NoForm, NoPlace};
 use crate::write::{NotWritable, Phase, TextEdit, describe};
 
 /// The edits that write the change of `phase` into the Functional Syntax text of `source`.
@@ -28,8 +29,12 @@ pub(crate) fn plan(
     let blocks = source.blocks();
     let eol = eol(after);
     let render = |comp: &Comp| {
-        model::functional_text(comp, after.prefixes())
-            .map_err(|err| NotWritable::NoForm(format!("{}: {err}", describe(comp))))
+        model::functional_text(comp, after.prefixes()).map_err(|err| {
+            NotWritable::NoForm(NoForm::Rejected {
+                component: describe(comp),
+                why: err,
+            })
+        })
     };
     let header = blocks.iter().position(|b| b.kind == BlockKind::Header);
     // The header is taken apart only for a change of it, or for a first axiom, which goes after it: a broken header
@@ -87,7 +92,7 @@ pub(crate) fn plan(
         places.sort_by_key(|(_, range)| range.start);
         places.dedup();
         if places.is_empty() {
-            return Err(NotWritable::NotLocated(describe(comp)));
+            return Err(NotWritable::NotLocated(NoPlace::Named(describe(comp))));
         }
         let mut new = added.get(key);
         for (block, range) in places {
@@ -140,9 +145,7 @@ pub(crate) fn plan(
         match comp.kind() {
             ComponentKind::DocIRI | ComponentKind::OntologyID => continue,
             ComponentKind::Import | ComponentKind::OntologyAnnotation => {
-                let at = header_end.ok_or_else(|| {
-                    NotWritable::NoForm("an import or ontology annotation without header".into())
-                })?;
+                let at = header_end.ok_or_else(|| NotWritable::NoForm(NoForm::NoHeader))?;
                 inserted.entry(at).or_default().push(render(comp)?);
             }
             _ => {
@@ -154,7 +157,7 @@ pub(crate) fn plan(
                     .rfind(|&i| keyword_at(text, &blocks[i].range) == keyword)
                     .map(|i| blocks[i].range.end)
                     .or(last_block)
-                    .ok_or_else(|| NotWritable::NoForm("an axiom without `Ontology(`".into()))?;
+                    .ok_or_else(|| NotWritable::NoForm(NoForm::NoHeader))?;
                 inserted.entry(at).or_default().push(line);
             }
         }
@@ -166,7 +169,7 @@ pub(crate) fn plan(
         let range = parts
             .head
             .clone()
-            .ok_or_else(|| NotWritable::NoForm("an ontology IRI without `Ontology(`".into()))?;
+            .ok_or_else(|| NotWritable::NoForm(NoForm::NoHeader))?;
         edits.push(TextEdit { range, text: head });
     }
     for (at, lines) in inserted {
@@ -251,7 +254,7 @@ fn header_parts(source: &SourceText, h: usize) -> Result<HeaderParts, NotWritabl
     syntax_ok(source, &header.range)?;
     let paren = text
         .find_in(header.range.clone(), "(")
-        .ok_or_else(|| NotWritable::NoForm("a header without `Ontology(`".into()))?;
+        .ok_or_else(|| NotWritable::NoForm(NoForm::NoHeader))?;
     // The header is in the tree that starts the text: it comes before the first axiom.
     let nodes = tree.with_first_tree(|root| {
         let ontology = crate::blocks::children(root)
@@ -267,7 +270,7 @@ fn header_parts(source: &SourceText, h: usize) -> Result<HeaderParts, NotWritabl
     });
     let nodes = nodes
         .flatten()
-        .ok_or_else(|| NotWritable::NoForm("a header the grammar does not place".into()))?;
+        .ok_or_else(|| NotWritable::NoForm(NoForm::NoHeader))?;
     let mut head = paren + 1..paren + 1;
     let mut parts = Vec::new();
     let reader = Reader::new(tree.text(), blocks);

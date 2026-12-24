@@ -2249,7 +2249,7 @@ mod tests {
             "{:?}\n{:?}\n{:?}\n{:?}",
             index.blocks().iter().collect::<Vec<_>>(),
             index.end,
-            index.error.as_ref().map(|e| (e.offset, &e.message)),
+            index.error.as_ref().map(|e| (e.offset, &e.problem)),
             index.repeated_ids().collect::<Vec<_>>()
         )
     }

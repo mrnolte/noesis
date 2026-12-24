@@ -14,6 +14,7 @@ use toml_edit::{DocumentMut, Item, Table, value};
 use crate::document::{Planned, SettingsDocument, tables};
 use crate::key::FileKey;
 use crate::project::{SettingsError, read};
+use crate::wrong::Unfit;
 
 /// The file, relative to the project folder.
 pub const SUPPRESSIONS: &str = ".noesis/suppressions.toml";
@@ -29,10 +30,10 @@ pub struct Suppression {
     pub at: Option<String>,
 }
 
-fn syntax(root: &Utf8Path, message: &str) -> SettingsError {
+fn syntax(root: &Utf8Path, why: Unfit) -> SettingsError {
     SettingsError::Syntax {
         path: root.join(SUPPRESSIONS),
-        message: message.to_owned(),
+        why,
     }
 }
 
@@ -91,7 +92,7 @@ pub fn without_suppression(
     let mut doc = SettingsDocument::open(&root.join(SUPPRESSIONS))?;
     let entries = doc
         .existing_tables_mut(&[], "suppress")?
-        .ok_or_else(|| syntax(root, "there is no suppression to remove"))?;
+        .ok_or_else(|| syntax(root, Unfit::NoSuppression))?;
     // Entries `read_suppressions` leaves out do not count: the tables of those it keeps, in its order.
     let read: Vec<(usize, Suppression)> = (0..entries.len())
         .filter_map(|at| Some((at, suppression(root, entries.get(at)?)?)))
@@ -101,7 +102,7 @@ pub fn without_suppression(
         .filter(|(_, found)| found == expected)
         .or_else(|| read.iter().find(|(_, found)| found == expected))
         .map(|(at, _)| *at)
-        .ok_or_else(|| syntax(root, "the suppression is not there any more"))?;
+        .ok_or_else(|| syntax(root, Unfit::SuppressionGone))?;
     entries.remove(at);
     doc.prune(&["suppress"]);
     doc.planned()

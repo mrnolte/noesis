@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use model::{Format, LineEnd, LoadError, LoadOptions, ParsedOntology};
 use quick_xml::events::Event;
 
-use crate::xml::{dtd_entities, unescape};
+use crate::xml::{XmlProblem, dtd_entities, unescape};
 
 /// UTF-8 encoding of U+FEFF.
 const BOM: &[u8] = b"\xEF\xBB\xBF";
@@ -48,7 +48,7 @@ pub(crate) fn rdf_xml_prefixes(bytes: &[u8]) -> Vec<(String, String)> {
                         None => continue,
                     };
                     let value = std::str::from_utf8(&attr.value)
-                        .map_err(|err| err.to_string())
+                        .map_err(|err| XmlProblem::Reader(err.to_string()))
                         .and_then(|raw| unescape(raw, &entities));
                     match value {
                         Ok(namespace) => prefixes.push((name.to_owned(), namespace)),

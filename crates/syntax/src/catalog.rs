@@ -10,7 +10,7 @@ use std::ops::Range;
 
 use crate::iri_path::{Encoding, encode};
 use crate::text::{Src, line_number_in};
-use crate::xml::{self, Element, Scope};
+use crate::xml::{self, Element, Scope, XmlProblem};
 
 /// The namespace of OASIS XML catalogs.
 pub(crate) const CATALOG_NAMESPACE: &str = "urn:oasis:names:tc:entity:xmlns:xml:catalog";
@@ -48,7 +48,7 @@ pub fn edit_catalog(raw: &str, base: &str, edit: &CatalogEdit) -> Result<String,
     let catalog = read_catalog(raw, base)?;
     let fail = || CatalogError {
         line: 1,
-        message: "the catalog entry is stale".into(),
+        problem: CatalogProblem::Stale,
     };
     let mut out = raw.to_owned();
     match edit {
@@ -160,26 +160,56 @@ pub enum CatalogEntryKind {
     },
 }
 
+/// What is wrong in a catalog.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum CatalogProblem {
+    /// It is no well-formed XML.
+    #[error(transparent)]
+    Xml(#[from] XmlProblem),
+    /// The root element is another one.
+    #[error("the root element is not an OASIS `catalog` but `{name}` in namespace `{namespace}`")]
+    Root {
+        /// The local name of the root element.
+        name: String,
+        /// Its namespace.
+        namespace: String,
+    },
+    /// An entry lacks an attribute.
+    #[error("`{element}` without the attribute `{attribute}`")]
+    NoAttribute {
+        /// The tag of the entry.
+        element: String,
+        /// The missing attribute.
+        attribute: String,
+    },
+    /// A target or base is no IRI reference.
+    #[error("`{0}` is no valid IRI reference")]
+    Reference(String),
+    /// The entry to change is not there as it was.
+    #[error("the catalog entry is stale")]
+    Stale,
+}
+
 /// Why a catalog could not be read.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("line {line}: {message}")]
+#[error("line {line}: {problem}")]
 pub struct CatalogError {
     /// The line of the error, counted from 1.
     pub line: usize,
     /// What is wrong.
-    pub message: String,
+    pub problem: CatalogProblem,
 }
 
 /// Reads the catalog `text`; `base` is the absolute IRI of the catalog file, against which relative targets
 /// resolve.
 pub fn read_catalog(raw: &str, base: &str) -> Result<Catalog, CatalogError> {
-    let fail = |offset: usize, message: String| CatalogError {
+    let fail = |offset: usize, problem: CatalogProblem| CatalogError {
         line: line_number_in(raw, offset),
-        message,
+        problem,
     };
     let text = &Src::whole(raw);
     let (root, entities) =
-        xml::document_element(text).map_err(|err| fail(err.offset, err.message))?;
+        xml::document_element(text).map_err(|err| fail(err.offset, err.problem.into()))?;
     let mut reader = Reader {
         raw,
         text,
@@ -189,14 +219,17 @@ pub fn read_catalog(raw: &str, base: &str) -> Result<Catalog, CatalogError> {
     let mut scope = Scope::default();
     scope
         .push(text, &root.attrs, &entities)
-        .map_err(|err| fail(err.offset, err.message))?;
+        .map_err(|err| fail(err.offset, err.problem.into()))?;
     let (ns, local) = scope
         .resolve(text, root.name.clone(), true)
-        .map_err(|err| fail(err.offset, err.message))?;
+        .map_err(|err| fail(err.offset, err.problem.into()))?;
     if ns != CATALOG_NAMESPACE || local != "catalog" {
         return Err(fail(
             root.name.start,
-            format!("the root element is not an OASIS `catalog` but `{local}` in namespace `{ns}`"),
+            CatalogProblem::Root {
+                name: local.to_owned(),
+                namespace: ns.to_owned(),
+            },
         ));
     }
     let base = reader.base(&root, base.to_owned())?;
@@ -214,10 +247,10 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    fn fail(&self, offset: usize, message: String) -> CatalogError {
+    fn fail(&self, offset: usize, problem: CatalogProblem) -> CatalogError {
         CatalogError {
             line: line_number_in(self.raw, offset),
-            message,
+            problem,
         }
     }
 
@@ -231,10 +264,10 @@ impl Reader<'_> {
             let mut scope = outer.clone();
             scope
                 .push(self.text, &child.attrs, self.entities)
-                .map_err(|err| self.fail(err.offset, err.message))?;
+                .map_err(|err| self.fail(err.offset, err.problem.into()))?;
             let (ns, local) = scope
                 .resolve(self.text, child.name.clone(), true)
-                .map_err(|err| self.fail(err.offset, err.message))?;
+                .map_err(|err| self.fail(err.offset, err.problem.into()))?;
             if ns != CATALOG_NAMESPACE {
                 continue;
             }
@@ -291,7 +324,7 @@ impl Reader<'_> {
             return Ok(None);
         };
         let value = xml::unescape(&self.text[attr.value.clone()], self.entities)
-            .map_err(|message| self.fail(attr.value.start, message))?;
+            .map_err(|problem| self.fail(attr.value.start, problem.into()))?;
         Ok(Some((attr.value.clone(), value)))
     }
 
@@ -304,7 +337,10 @@ impl Reader<'_> {
             let tag = &self.text[element.name.clone()];
             self.fail(
                 element.range.start,
-                format!("`{tag}` without the attribute `{name}`"),
+                CatalogProblem::NoAttribute {
+                    element: tag.to_owned(),
+                    attribute: name.to_owned(),
+                },
             )
         })
     }
@@ -319,13 +355,13 @@ impl Reader<'_> {
             return Ok(outer);
         };
         let value = xml::unescape(&self.text[attr.value.clone()], self.entities)
-            .map_err(|message| self.fail(attr.value.start, message))?;
+            .map_err(|problem| self.fail(attr.value.start, problem.into()))?;
         self.resolve(&outer, &value, attr.value.start)
     }
 
     fn resolve(&self, base: &str, reference: &str, at: usize) -> Result<String, CatalogError> {
         resolve_reference(base, reference)
-            .ok_or_else(|| self.fail(at, format!("`{reference}` is no valid IRI reference")))
+            .ok_or_else(|| self.fail(at, CatalogProblem::Reference(reference.to_owned())))
     }
 }
 
@@ -419,7 +455,10 @@ mod tests {
         let text = "<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\n  <uri name=\"a\"/>\n</catalog>\n";
         let err = read_catalog(text, BASE).expect_err("no target");
         assert_eq!(err.line, 2);
-        assert!(err.message.contains("`uri`"), "{err}");
+        assert!(
+            matches!(&err.problem, CatalogProblem::NoAttribute { attribute, .. } if attribute == "uri"),
+            "{err}"
+        );
     }
 
     #[test]

@@ -184,13 +184,18 @@ impl Core {
             read.insert(path, (parsed, unread));
         }
         // Why a file that is there did not read.
-        let unread: HashMap<Utf8PathBuf, String> = found
+        let unread: HashMap<Utf8PathBuf, Message> = found
             .problems
             .iter()
             .filter_map(|problem| match &problem.kind {
-                resolver::ProblemKind::LoadFailed { message, .. } => {
-                    let line = problem.line.map(|line| format!("line {line}: "));
-                    let why = format!("{}{message}", line.unwrap_or_default());
+                resolver::ProblemKind::LoadFailed { why } => {
+                    let why = crate::refusal::load_failure(why);
+                    let why = match problem.line {
+                        Some(line) => {
+                            msg!("in-line", line = text(line.to_string()), why = message(why))
+                        }
+                        None => why,
+                    };
                     Some((problem.file.clone(), why))
                 }
                 _ => None,
@@ -203,7 +208,7 @@ impl Core {
                     Some(why) => ApiError::Reload(msg!(
                         "error-unreadable",
                         file = file(path.clone()),
-                        why = text(why.clone())
+                        why = message(why.clone())
                     )),
                     None => ApiError::Io {
                         path: path.clone(),

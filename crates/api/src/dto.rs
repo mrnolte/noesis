@@ -596,7 +596,7 @@ impl From<&ViolationKind> for ViolationKindDto {
             },
             ViolationKind::InvalidTextEdits { doc, reason } => D::InvalidTextEdits {
                 doc: (*doc).into(),
-                reason: crate::message::foreign(reason.clone()),
+                reason: crate::refusal::edits(reason),
             },
             ViolationKind::UnknownPrefix { doc, prefix } => D::UnknownPrefix {
                 doc: (*doc).into(),

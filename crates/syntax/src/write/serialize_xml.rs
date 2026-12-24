@@ -16,6 +16,7 @@ use model::owlapi::{generate_prefix, is_ncname, split_iri};
 use model::rdf::{Literal, Term};
 use model::vocab::{RDF_LANG_STRING, XSD_STRING};
 
+use crate::write::NoForm;
 use crate::write::NotWritable;
 use crate::write::layout::spaces;
 use crate::write::serialize::Graph;
@@ -137,10 +138,7 @@ pub(crate) fn text(value: &str, eol: &str) -> Result<String, NotWritable> {
 /// `c`, if XML 1.0 allows it.
 fn allowed(c: char) -> Result<char, NotWritable> {
     if (c < ' ' && !matches!(c, '\t' | '\n' | '\r')) || matches!(c, '\u{FFFE}' | '\u{FFFF}') {
-        return Err(NotWritable::NoForm(format!(
-            "the character U+{:04X} has no form in XML",
-            c as u32
-        )));
+        return Err(NotWritable::NoForm(NoForm::Character(c)));
     }
     Ok(c)
 }
@@ -202,9 +200,7 @@ impl Names {
     fn qname(&mut self, iri: &str, element: bool, scope: &Scope) -> Result<String, NotWritable> {
         let (namespace, local) = split_iri(iri);
         if local.is_empty() || !is_ncname(local) {
-            return Err(NotWritable::NoForm(format!(
-                "<{iri}> has no qualified name for an XML element"
-            )));
+            return Err(NotWritable::NoForm(NoForm::ElementName(iri.to_owned())));
         }
         if element && scope.namespace("") == Some(namespace) {
             return Ok(local.to_owned());

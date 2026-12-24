@@ -294,7 +294,7 @@ fn catalog_change(file: &Utf8Path, edit: &CatalogEdit) -> Result<Change, ApiErro
     )
     .map_err(|_| ApiError::NotUtf8(file.to_owned()))?;
     let after = syntax::edit_catalog(raw, &resolver::file_iri(file), edit)
-        .map_err(|e| ApiError::Invalid(crate::message::foreign(e.to_string())))?;
+        .map_err(|e| ApiError::Invalid(crate::refusal::catalog_error(&e)))?;
     Ok(Change {
         path: file.to_owned(),
         before: before.map(Node::File),
@@ -412,8 +412,7 @@ pub(crate) fn plan(
     })
 }
 
-/// The key of the preview of `step`, done by the fix `title`: every path with what it holds before and after, so that another state of a file
-/// is another preview.
+/// The key of the preview of `step`, done by the fix `title`: another state of a file is another preview.
 pub(crate) fn step_key(step: &FileStep, title: &Message) -> String {
     let digest = |node: &Option<Node>| node.as_ref().map(Node::digest);
     let changes: Vec<_> = step

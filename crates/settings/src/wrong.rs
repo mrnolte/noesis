@@ -2,6 +2,35 @@
 
 use crate::schema::Layer;
 
+/// Why a file of settings cannot be changed or read whole. Displayed in English; other languages word the variants.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum Unfit {
+    /// It is no TOML, as the parser says.
+    #[error("{0}")]
+    Toml(String),
+    /// The change does not come out as TOML, as the parser says.
+    #[error("the change does not come out as TOML: {0}")]
+    Change(String),
+    /// This entry is no table.
+    #[error("{0} must be a table")]
+    Table(String),
+    /// This entry is no array of tables.
+    #[error("{0} must be an array of tables")]
+    Tables(String),
+    /// This entry is no array.
+    #[error("{0} must be an array")]
+    Array(String),
+    /// An entry of this list to change is not there any more.
+    #[error("{0} lost an entry")]
+    LostEntry(String),
+    /// Nothing is suppressed.
+    #[error("there is no suppression to remove")]
+    NoSuppression,
+    /// The suppression to remove is not there any more.
+    #[error("the suppression is not there any more")]
+    SuppressionGone,
+}
+
 /// What is wrong at a place of a settings file. Displayed in English; other languages word the variants.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Wrong {
