@@ -61,7 +61,7 @@ function opened(): Workspace {
   w.project = project(4, "/a", [0, 1]);
   w.revision = 6;
   w.current = 0;
-  w.know([{ id: 0, name: "o0", path: shownAt("/a/o0.ttl"), editable: true, dirty: false }]);
+  w.know([{ id: 0, name: "o0", path: shownAt("/a/o0.ttl"), editable: true, dirty: false, gone: false }]);
   w.openTab({ type: "ontology", doc: 0 });
   w.openTab({ type: "entity", iri: "http://example.org/A" });
   w.undoState = undoState(6, "Edit");
@@ -373,7 +373,7 @@ describe("workspace", () => {
         if (cmd === "view_document") {
           const doc = (args as { doc: number }).doc;
           requested.push(doc);
-          return { revision: 7, doc: { id: doc, name: `o${doc}`, path: `/a/o${doc}.ttl`, editable: true, dirty: false } };
+          return { revision: 7, doc: { id: doc, name: `o${doc}`, path: `/a/o${doc}.ttl`, editable: true, dirty: false, gone: false } };
         }
         return cmd === "undo_state" ? undoState(7, "Edit") : null;
       },
@@ -393,7 +393,7 @@ describe("workspace", () => {
     mockIPC(
       (cmd) => {
         if (cmd === "execute") return new Promise((resolve) => (answer = resolve));
-        if (cmd === "view_document") return { revision: 8, doc: { id: 1, name: "o1", path: "/a/o1.ttl", editable: true, dirty: false } };
+        if (cmd === "view_document") return { revision: 8, doc: { id: 1, name: "o1", path: "/a/o1.ttl", editable: true, dirty: false, gone: false } };
         return cmd === "undo_state" ? undoState(8, "Edit") : null;
       },
       { shouldMockEvents: true },
@@ -568,7 +568,7 @@ describe("workspace", () => {
           const doc = (args as { doc: number }).doc;
           return {
             revision: 9,
-            doc: { id: doc, name: doc === 1 ? "renamed" : `o${doc}`, path: after.documents[doc].path, editable: true, dirty: false },
+            doc: { id: doc, name: doc === 1 ? "renamed" : `o${doc}`, path: after.documents[doc].path, editable: true, dirty: false, gone: false },
             ontology_iri: null,
             version_iri: null,
             format: "Turtle",

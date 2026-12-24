@@ -238,6 +238,8 @@ pub(crate) struct Applied {
 pub(crate) struct FileStep {
     pub(crate) label: String,
     pub(crate) changes: Vec<Change>,
+    /// The folders it made above its paths, outermost first: they go again with what they were made for.
+    pub(crate) folders: Vec<Utf8PathBuf>,
 }
 
 fn io_error(path: &Utf8Path) -> impl FnOnce(io::Error) -> ApiError + '_ {
@@ -563,6 +565,19 @@ impl FileStep {
                 }
             }
         }
+        // A folder someone put something else into stays, and stays known.
+        self.folders.retain(|dir| fs::symlink_metadata(dir).is_ok());
+        let empty = |dir: &Utf8PathBuf| {
+            dir.read_dir_utf8()
+                .is_ok_and(|mut entries| entries.next().is_none())
+        };
+        for at in (0..self.folders.len()).rev() {
+            if empty(&self.folders[at]) && remove_parents(&self.folders[at..=at]).is_empty() {
+                self.folders.remove(at);
+            }
+        }
+        self.folders
+            .extend(made.into_iter().flat_map(|put| put.parents));
         Ok(Applied {
             paths: self.changes.iter().map(|c| c.path.clone()).collect(),
             taken,
@@ -970,6 +985,7 @@ pub(crate) fn plan_new_file(
                 after: Some(node),
                 exact: false,
             }],
+            folders: Vec::new(),
         },
         preview.path,
     ))
@@ -1331,7 +1347,11 @@ pub(crate) fn plan_delete_files(
         [(rel, _)] => format!("Delete {}", rel.rsplit('/').next().unwrap_or(rel)),
         many => format!("Delete {} Files", many.len()),
     };
-    Ok(FileStep { label, changes })
+    Ok(FileStep {
+        label,
+        changes,
+        folders: Vec::new(),
+    })
 }
 
 #[cfg(test)]
@@ -1392,6 +1412,7 @@ mod tests {
                 )])),
                 exact: false,
             }],
+            folders: Vec::new(),
         };
         step.apply(false, None, true)
             .unwrap_or_else(|e| panic!("{e}"));
@@ -1419,6 +1440,7 @@ mod tests {
                     exact: false,
                 },
             ],
+            folders: Vec::new(),
         };
         assert!(step.apply(false, None, true).is_err());
         assert_eq!(
@@ -1540,6 +1562,7 @@ mod tests {
                     exact: false,
                 },
             ],
+            folders: Vec::new(),
         };
         assert!(step.apply(false, None, true).is_err());
         assert_eq!(entries(&root), Vec::<String>::new());

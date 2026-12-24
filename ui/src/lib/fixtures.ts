@@ -81,8 +81,8 @@ export function machineView(revision = 4): EntityView {
     imported_from: null,
     outside: [],
     documents: [
-      { id: 0, name: "bfo-2020", path: shownAt("/p/imports/bfo-2020.owl"), editable: false, dirty: false },
-      { id: 3, name: "mfg", path: shownAt("/p/ontologies/mfg.ttl"), editable: true, dirty: false },
+      { id: 0, name: "bfo-2020", path: shownAt("/p/imports/bfo-2020.owl"), editable: false, dirty: false, gone: false },
+      { id: 3, name: "mfg", path: shownAt("/p/ontologies/mfg.ttl"), editable: true, dirty: false, gone: false },
     ],
     sections: [
       {
@@ -176,7 +176,7 @@ export function mfgView(revision = 4): OntologyView {
   return {
     revision,
     partial: false,
-    doc: { id: 3, name: "mfg", path: shownAt("/p/ontologies/mfg.ttl"), editable: true, dirty: false },
+    doc: { id: 3, name: "mfg", path: shownAt("/p/ontologies/mfg.ttl"), editable: true, dirty: false, gone: false },
     format: "Turtle",
     reorder: { type: "Keeps" },
     source: null,
@@ -264,8 +264,8 @@ export function mfgView(revision = 4): OntologyView {
       ]),
     ],
     documents: [
-      { id: 0, name: "bfo-2020", path: shownAt("/p/imports/bfo-2020.owl"), editable: true, dirty: false },
-      { id: 3, name: "mfg", path: shownAt("/p/ontologies/mfg.ttl"), editable: true, dirty: false },
+      { id: 0, name: "bfo-2020", path: shownAt("/p/imports/bfo-2020.owl"), editable: true, dirty: false, gone: false },
+      { id: 3, name: "mfg", path: shownAt("/p/ontologies/mfg.ttl"), editable: true, dirty: false, gone: false },
     ],
   };
 }

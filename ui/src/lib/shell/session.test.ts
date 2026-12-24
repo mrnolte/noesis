@@ -63,7 +63,7 @@ describe("project session", () => {
     const w = opened();
     const pending = w.loadCurrent();
     await w.close();
-    answer.resolve({ revision: 1, doc: { id: 0, name: "Old", path: "/a/a.ttl", editable: true, dirty: true } });
+    answer.resolve({ revision: 1, doc: { id: 0, name: "Old", path: "/a/a.ttl", editable: true, dirty: true, gone: false } });
     await pending;
     expect(w.project).toBeNull();
     expect(w.documents.size).toBe(0);

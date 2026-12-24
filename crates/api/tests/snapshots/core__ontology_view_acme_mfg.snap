@@ -7,6 +7,7 @@ expression: json(&view)
   "doc": {
     "dirty": false,
     "editable": true,
+    "gone": false,
     "id": 3,
     "name": "mfg",
     "path": {
@@ -18,6 +19,7 @@ expression: json(&view)
     {
       "dirty": false,
       "editable": true,
+      "gone": false,
       "id": 0,
       "name": "bfo",
       "path": {
@@ -28,6 +30,7 @@ expression: json(&view)
     {
       "dirty": false,
       "editable": true,
+      "gone": false,
       "id": 3,
       "name": "mfg",
       "path": {

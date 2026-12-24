@@ -18,6 +18,9 @@
   const dialog = $derived(request.value);
   let text = $state(untrack(() => request.type === "quickfixInput" ? request.value.initial : ""));
   let field: HTMLInputElement | undefined = $state();
+  /** Why the fix did not take the text; gone with the next change of it. */
+  let refused = $state<{ text: string; why: string } | null>(null);
+  const why = $derived(refused?.text === text.trim() ? refused.why : null);
 
   onMount(() => field?.focus());
 
@@ -48,7 +51,11 @@
     const value = text.trim();
     const asked = dialog;
     if (asked.type !== "input" || value === "" || !current()) return;
-    void action.run(async () => asked.resolve(value), report);
+    refused = null;
+    void action.run(() => asked.resolve(value), (error) => {
+      refused = { text: value, why: error instanceof Error ? error.message : String(error) };
+      field?.focus();
+    });
   }
 </script>
 
@@ -88,9 +95,10 @@
     <div class="qi">
       <label for="fix-input">{dialog.prompt}</label>
       <div class="row">
-        <input id="fix-input" class="in lg" type="text" bind:this={field} bind:value={text} spellcheck="false" />
+        <input id="fix-input" class="in lg" type="text" bind:this={field} bind:value={text} spellcheck="false" aria-invalid={why !== null} aria-describedby={why === null ? undefined : "fix-refused"} />
         {#if dialog.kind === "FilePath"}<button type="button" class="btn" onclick={() => void browse()}>Browse…</button>{/if}
       </div>
+      {#if why !== null}<div class="refused" id="fix-refused" role="alert">{why}</div>{/if}
     </div>
     {#snippet footer()}
       <button type="button" class="btn" onclick={onclose}>Cancel</button>
@@ -173,6 +181,11 @@
   .qi .row {
     display: flex;
     gap: 6px;
+  }
+  .refused {
+    max-width: 640px;
+    font-size: var(--size-small);
+    color: var(--error-text);
   }
   .qi .in {
     flex: 1;

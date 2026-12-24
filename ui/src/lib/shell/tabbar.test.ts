@@ -653,7 +653,7 @@ describe("tab bar", () => {
   it("copy_iri_and_path", async () => {
     const copied = stubClipboard();
     let iri: string | null = "https://w3id.org/acme/mfg";
-    mockIPC((cmd) => (cmd === "view_document" ? { revision: 1, doc: { id: 0, name: "o0", path: "/p/o0.ttl", editable: true, dirty: false }, ontology_iri: iri, version_iri: null, format: "Turtle", components: 1 } : null));
+    mockIPC((cmd) => (cmd === "view_document" ? { revision: 1, doc: { id: 0, name: "o0", path: "/p/o0.ttl", editable: true, dirty: false, gone: false }, ontology_iri: iri, version_iri: null, format: "Turtle", components: 1 } : null));
     const ws = workspace(1);
     ws.openTab({ type: "entity", iri: "https://w3id.org/acme/mfg#Machine" }, "Machine", "Class");
     await ws.copyIri("iri:https://w3id.org/acme/mfg#Machine");

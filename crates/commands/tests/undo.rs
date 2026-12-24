@@ -1109,3 +1109,52 @@ fn a_new_history_ends_a_reservation() {
     writer.record_external("Delete b".to_owned(), 2, true);
     assert!(writer.reserve_external(Side::Undo).is_some());
 }
+
+/// Applies `step`, then undoes it, redoes it and undoes it again: each time the state is what it was.
+fn there_and_back(writer: &mut Writer, step: Command) {
+    let before = content(&writer.snapshot());
+    apply(writer, vec![step.clone()]);
+    let after = content(&writer.snapshot());
+    undo(writer);
+    assert_eq!(content(&writer.snapshot()), before, "{step:?}");
+    redo(writer);
+    assert_eq!(content(&writer.snapshot()), after, "{step:?}");
+    undo(writer);
+}
+
+#[test]
+fn undo_restores_a_loaded_prefix_no_one_could_enter() {
+    let text = format!(
+        "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" \
+         xmlns:owl=\"http://www.w3.org/2002/07/owl#\" xmlns:rel=\"onto#\">\n  \
+         <owl:Ontology rdf:about=\"{EX}o\"/>\n</rdf:RDF>\n"
+    );
+    let mut writer = Writer::new();
+    let doc = input::read_document(&mut writer, model::Format::RdfXml, &text);
+    assert_eq!(
+        content(&writer.snapshot()).docs[&doc]
+            .prefixes
+            .get("rel")
+            .map(String::as_str),
+        Some("onto#"),
+        "the relative namespace is loaded as it is"
+    );
+    let set = |namespace: &str| Command::SetPrefix {
+        doc,
+        prefix: "rel".to_owned(),
+        namespace: namespace.to_owned(),
+    };
+    let remove = Command::RemovePrefix {
+        doc,
+        prefix: "rel".to_owned(),
+    };
+    for step in [remove, set(&format!("{EX}rel#"))] {
+        there_and_back(&mut writer, step);
+        assert_eq!(input::text_of(&writer, doc), text);
+    }
+    // What is entered stays strict.
+    assert!(matches!(
+        reject(&mut writer, vec![set("other#")]),
+        commands::Rejection::Invalid(_)
+    ));
+}

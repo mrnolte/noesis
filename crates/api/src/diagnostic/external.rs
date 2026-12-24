@@ -93,7 +93,7 @@ pub(crate) fn choices(state: &ProjectState, snapshot: &Snapshot, d: &Diagnostic)
                     out.push(change(
                         format!(
                             "Remove Entry in {} (Line {line})",
-                            location.file.file_name().unwrap_or("Catalog")
+                            state.shown(&location.file).text()
                         ),
                         Operation::Catalog {
                             file: location.file.to_path_buf(),
@@ -408,6 +408,7 @@ pub(crate) fn plan(
     Ok(FileStep {
         label: title,
         changes,
+        folders: Vec::new(),
     })
 }
 

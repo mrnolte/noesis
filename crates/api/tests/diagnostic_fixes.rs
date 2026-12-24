@@ -44,10 +44,7 @@ fn state(core: &Core, root: &Utf8Path) -> Vec<String> {
                 .unwrap_or_else(|e| panic!("{folder}: {e}"))
                 .into_path();
             if path.is_dir() {
-                // The empty settings folder stays after undo of the first setting.
-                if path.file_name() != Some(".noesis") {
-                    all.push(format!("{path} is a folder"));
-                }
+                all.push(format!("{path} is a folder"));
                 folders.push(path);
             } else {
                 let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
@@ -64,9 +61,8 @@ fn catalogs(rule: &str) -> Option<(&'static str, Option<&'static str>)> {
     const WITH_NEXT: &str = "<uri name=\"http://e/o\" uri=\"main.ofn\"/>\n<nextCatalog catalog=\"sub/catalog-v001.xml\"/>\n";
     Some(match rule {
         "catalog.target-missing" => ("<uri name=\"http://e/gone\" uri=\"gone.ofn\"/>\n", None),
-        // One folder: undo of a nested one leaves its parent behind.
         "catalog.rewrite-target-missing" => (
-            "<rewriteURI uriStartString=\"http://e/\" rewritePrefix=\"imports/\"/>\n",
+            "<rewriteURI uriStartString=\"http://e/\" rewritePrefix=\"imports/obo/\"/>\n",
             None,
         ),
         "catalog.shadowed" => (

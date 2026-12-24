@@ -658,19 +658,23 @@ impl Workspaces {
     }
 
     /// Holds the state `prepared` for the window `label`: the core opened its project. The state held before for
-    /// another project is forgotten, also when the new one has none.
-    pub fn install(&self, label: &str, prepared: Prepared) {
+    /// another project is forgotten, also when the new one has none. A file that does not read and cannot be set aside
+    /// stays as it is, and the project has no state this time. Returns what the status bar says.
+    pub fn install(&self, label: &str, mut prepared: Prepared) -> Option<String> {
         if prepared.broken
             && let Some(held) = &prepared.held
             && let Err(err) = api::workspace::set_aside(&held.file)
         {
             tracing::warn!(%err, "cannot set the window layout aside");
+            prepared.held = None;
+            prepared.notice = Some(NOT_SAVED.to_owned());
         }
         let mut held = self.lock();
         match prepared.held {
             Some(state) => held.insert(label.to_owned(), state),
             None => held.remove(label),
         };
+        prepared.notice
     }
 
     /// The current ontology kept for the project of window `label`.
@@ -1135,10 +1139,7 @@ mod tests {
 
     /// Opens the project in `target` in the window `label`, as far as its state goes.
     fn open(workspaces: &Workspaces, label: &str, target: &Utf8Path) -> Option<String> {
-        let mut prepared = workspaces.prepare(target, None);
-        let notice = prepared.notice.take();
-        workspaces.install(label, prepared);
-        notice
+        workspaces.install(label, workspaces.prepare(target, None))
     }
 
     fn folder() -> (tempfile::TempDir, Utf8PathBuf) {
@@ -1258,6 +1259,24 @@ mod tests {
                 broken
             );
         }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_set_aside_is_not_written_over() {
+        let (_dir, root) = folder();
+        let file = root.join(".noesis/workspace.json");
+        // Nothing can take the place of a folder that holds something.
+        std::fs::create_dir_all(root.join(".noesis/workspace.json.bak/kept"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&file, "{ not json").unwrap_or_else(|e| panic!("{e}"));
+        let workspaces = Workspaces::new(None);
+        let notice = open(&workspaces, "main", &root);
+        assert!(
+            !workspaces.set_part("main", "main", focused()),
+            "a state is held and would be written over the file"
+        );
+        assert_eq!(notice.as_deref(), Some(NOT_SAVED));
+        assert!(file.exists());
     }
 
     #[test]

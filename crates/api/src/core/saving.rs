@@ -125,7 +125,12 @@ impl Core {
             .filter(|info| others.contains(&info.id) && !wanted.contains(&info.id))
             .map(|info| info.path.clone())
             .collect();
-        let previous = reload::previous(&state, &snapshot, paths.clone(), keep);
+        let open = snapshot
+            .documents()
+            .filter(|document| document.gone())
+            .map(|document| document.path().to_owned())
+            .collect();
+        let previous = reload::previous(&state, &snapshot, paths.clone(), keep, open);
         let name = self.display_name(&state);
         let group = self
             .inner
@@ -370,15 +375,26 @@ impl Core {
     }
 
     /// One round of saving by itself for the project opening `session`: its documents with unsaved changes that need
-    /// no question, not those whose files changed on disk, nor those that need a confirmation first. Reports other
-    /// failures as an event, while the project is still open.
+    /// no question, not those whose files changed on disk, nor those that need a confirmation first. One whose file is
+    /// gone waits for a save asked for: only that creates the file again. Reports other failures as an event, while the
+    /// project is still open.
     fn save_round(&self, session: &Arc<Session>) {
         let Ok(state) = self.project_of(session) else {
             return;
         };
-        let docs = unsaved_in(&state, &self.inner.snapshots.latest());
-        let skip: BTreeSet<DocId> = self.externally_changed().into_iter().collect();
-        let docs: Vec<DocId> = docs.into_iter().filter(|doc| !skip.contains(doc)).collect();
+        let snapshot = self.inner.snapshots.latest();
+        let docs: Vec<DocId> = {
+            let versions = session.disk_versions();
+            unsaved_in(&state, &snapshot)
+                .into_iter()
+                .filter(|doc| {
+                    let known = versions.known(*doc);
+                    known.asked.is_none()
+                        && known.overwrite != Some(FileVersion::Missing)
+                        && !snapshot.document(*doc).is_some_and(|d| d.gone())
+                })
+                .collect()
+        };
         if docs.is_empty() {
             return;
         }
@@ -410,6 +426,24 @@ impl Core {
     /// The documents of the open project with unsaved changes; none without a project.
     pub fn unsaved_documents(&self) -> Vec<DocId> {
         self.unsaved().unwrap_or_default()
+    }
+
+    /// Those of [`unsaved_documents`](Core::unsaved_documents) whose files are gone.
+    pub fn gone_documents(&self) -> Vec<DocId> {
+        let snapshot = self.inner.snapshots.latest();
+        let mut docs = self.unsaved_documents();
+        docs.retain(|doc| snapshot.document(*doc).is_some_and(|d| d.gone()));
+        docs
+    }
+
+    /// The documents whose files are gone and that cannot be saved, as they are read-only: closing loses them.
+    pub fn lost_documents(&self) -> Vec<DocId> {
+        let snapshot = self.inner.snapshots.latest();
+        snapshot
+            .documents()
+            .filter(|document| document.gone() && !document.dirty())
+            .map(|document| document.id())
+            .collect()
     }
 
     /// The documents of the project with unsaved changes.
@@ -533,9 +567,17 @@ impl Core {
         let state = self.project_of(session)?;
         let allow_rewrite = state.session.lock_choices().rewrite.contains(&doc);
         let known = state.session.disk_versions().known(doc);
+        // Without changes of its own there is nothing to decide about a file that is gone.
+        let creates = snapshot
+            .document(doc)
+            .is_some_and(|d| d.gone() && !d.edited());
         let options = SaveOptions {
             allow_rewrite,
-            overwrite: known.overwrite,
+            overwrite: if creates {
+                Some(FileVersion::Missing)
+            } else {
+                known.overwrite
+            },
             read_back: self.read_back_setting()?,
         };
         let imports = self.imports(&state, &snapshot, &sources, doc);

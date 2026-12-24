@@ -3,6 +3,8 @@ import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ErrorCode, ProjectInfo } from "../api/bindings";
 import { Opening } from "./opening.svelte";
+import { ToolLayout } from "../tools/layout.svelte";
+import { keptState } from "./persist.svelte";
 import { Workspace } from "./workspace.svelte";
 import { emitCore, until } from "../../test/helpers";
 
@@ -53,6 +55,42 @@ function withProject(): Workspace {
 }
 
 describe("opening", () => {
+  it("the_state_the_app_holds_is_shown_when_the_first_read_failed", async () => {
+    const part = {
+      focus_mode: false,
+      tabs: [{ id: "a", target: { type: "Entity", iri: "http://e/Kept" }, title: "Kept", kind: "Class", mode: "editor" }],
+      groups: { root: { type: "Group", id: "g1" }, groups: [{ id: "g1", tabs: ["a"], active: "a" }], focused: "g1" },
+    };
+    // Another program held the file for a moment.
+    let readable = false;
+    bridge({
+      open_project: () => {
+        readable = true;
+        return project("/a");
+      },
+      workspace_state: () => (readable ? part : null),
+      find_axioms: () => [],
+    });
+    ws = new Workspace();
+    ws.saved = keptState(ws, new ToolLayout());
+    expect(await ws.open("/a")).toEqual({ type: "opened" });
+    expect(ws.tabs.map((t) => t.title)).toEqual(["Kept"]);
+  });
+
+  it("what_was_shown_stays_when_the_app_holds_no_state", async () => {
+    const part = { focus_mode: false, tabs: [{ id: "a", target: { type: "Entity", iri: "http://e/Kept" }, title: "Kept", kind: "Class" }] };
+    const calls = bridge({
+      open_project: () => project("/a"),
+      workspace_state: (a) => (a.opening === null ? null : part),
+      find_axioms: () => [],
+    });
+    ws = new Workspace();
+    ws.saved = keptState(ws, new ToolLayout());
+    await ws.open("/a");
+    expect(names(calls)).toContain("workspace_state");
+    expect(ws.tabs.map((t) => t.title)).toEqual(["Kept"]);
+  });
+
   it("opening_a_project_asks_the_core_whether_it_is_open", async () => {
     // On a file system with case, /A is another project than the open /a; /a/./ is the same place.
     const calls = bridge({ shows_project: (a) => a.path === "/a/./" });

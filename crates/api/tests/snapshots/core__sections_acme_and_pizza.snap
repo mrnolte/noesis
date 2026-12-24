@@ -18833,6 +18833,7 @@ expression: "json(&Value::Object(views))"
     "doc": {
       "dirty": false,
       "editable": true,
+      "gone": false,
       "id": 3,
       "name": "mfg",
       "path": {
@@ -18844,6 +18845,7 @@ expression: "json(&Value::Object(views))"
       {
         "dirty": false,
         "editable": true,
+        "gone": false,
         "id": 0,
         "name": "bfo",
         "path": {
@@ -18854,6 +18856,7 @@ expression: "json(&Value::Object(views))"
       {
         "dirty": false,
         "editable": true,
+        "gone": false,
         "id": 3,
         "name": "mfg",
         "path": {
@@ -21321,6 +21324,7 @@ expression: "json(&Value::Object(views))"
     "doc": {
       "dirty": false,
       "editable": true,
+      "gone": false,
       "id": 0,
       "name": "pizza",
       "path": {
@@ -21332,6 +21336,7 @@ expression: "json(&Value::Object(views))"
       {
         "dirty": false,
         "editable": true,
+        "gone": false,
         "id": 0,
         "name": "pizza",
         "path": {

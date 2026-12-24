@@ -22,7 +22,7 @@ function source(partial: boolean): SourceView {
   return {
     version: partial ? 4 : 5,
     partial,
-    doc: { id: 3, name: "a.ttl", path: shownAt("/p/a.ttl"), editable: true, dirty: false, origin: { type: "Project" } } as SourceView["doc"],
+    doc: { id: 3, name: "a.ttl", path: shownAt("/p/a.ttl"), editable: true, dirty: false, gone: false, origin: { type: "Project" } } as SourceView["doc"],
     format: "Turtle",
     language: "turtle",
     text: TEXT,

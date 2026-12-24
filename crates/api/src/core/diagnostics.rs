@@ -998,6 +998,7 @@ impl Core {
             let step = crate::fileops::FileStep {
                 label: label.clone(),
                 changes: vec![crate::fileops::Change::planned(path.to_owned(), planned)],
+                folders: Vec::new(),
             };
             match self.run_file_step(step) {
                 Err(ApiError::Conflict(_)) if tries < TRIES => tries += 1,

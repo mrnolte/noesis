@@ -61,8 +61,8 @@ pub struct ChangeSet {
     pub documents_added: BTreeSet<DocId>,
     /// Documents removed from the workspace by closing a project or deleting files, not by a transaction.
     pub documents_removed: BTreeSet<DocId>,
-    /// Documents whose files were renamed: a new path, the same content. Not a change of their
-    /// content, so no part of [`documents`](ChangeSet::documents).
+    /// Documents whose files were renamed, are gone or are there again: another path or mark, the same content. Not a
+    /// change of their content, so no part of [`documents`](ChangeSet::documents).
     pub moved: BTreeSet<DocId>,
     /// Documents whose source text changed: by input, which may leave the model as it was (a comment, a
     /// syntax error), or by writing a model change into the text.

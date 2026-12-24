@@ -324,8 +324,11 @@ pub struct DocRef {
     pub path: crate::paths::ShownPath,
     /// Whether it may be changed.
     pub editable: bool,
-    /// Whether it has unsaved changes (the tab marker).
+    /// Whether it has unsaved changes, or its file is gone and only a save would keep it (the tab marker).
     pub dirty: bool,
+    /// Whether its file is gone: another program deleted it while a tab showed the document or it had changes of its
+    /// own.
+    pub gone: bool,
 }
 
 impl DocRef {
@@ -336,6 +339,7 @@ impl DocRef {
             path: state.shown(document.path()),
             editable: document.editable().is_editable(),
             dirty: document.dirty(),
+            gone: document.gone(),
         }
     }
 }

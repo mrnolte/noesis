@@ -23,6 +23,7 @@ pub struct Document {
     prefixes: Prefixes,
     file: FileState,
     dirty: bool,
+    gone: bool,
 }
 
 impl Document {
@@ -48,6 +49,7 @@ impl Document {
             prefixes: parsed.prefixes.into_iter().flatten().collect(),
             file: parsed.file,
             dirty: false,
+            gone: false,
         }
     }
 
@@ -66,8 +68,11 @@ impl Document {
         &self.path
     }
 
-    /// Updates the path after a file rename, preserving the document's identity.
+    /// Updates the path after a file rename, preserving the document's identity. Another path is a file that is there.
     pub fn set_path(&mut self, path: Utf8PathBuf) {
+        if *self.path != *path {
+            self.gone = false;
+        }
         self.path = path.into();
     }
 
@@ -116,17 +121,34 @@ impl Document {
         &self.file
     }
 
-    /// Records the file state after writing.
+    /// Records the state of the file after reading or writing it: it is there.
     pub fn set_file(&mut self, file: FileState) {
         self.file = file;
+        self.gone = false;
     }
 
-    /// Whether content differs from the last read or saved version; maintained by the writer.
-    pub fn dirty(&self) -> bool {
+    /// Whether the content differs from the last read or saved version; maintained by the writer.
+    pub fn edited(&self) -> bool {
         self.dirty
     }
 
-    /// Sets the dirty flag.
+    /// Whether closing the document would lose content that a save could write: it is edited, or its file is gone. A
+    /// read-only document without edits has nothing to save.
+    pub fn dirty(&self) -> bool {
+        self.dirty || (self.gone && self.editable.is_editable())
+    }
+
+    /// Whether another program deleted the file while the document stays open.
+    pub fn gone(&self) -> bool {
+        self.gone
+    }
+
+    /// Marks the file as gone, or as there again.
+    pub fn set_gone(&mut self, gone: bool) {
+        self.gone = gone;
+    }
+
+    /// Sets whether the document is [`edited`](Document::edited).
     pub fn set_dirty(&mut self, dirty: bool) {
         self.dirty = dirty;
     }

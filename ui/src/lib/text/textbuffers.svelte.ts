@@ -43,7 +43,8 @@ class TextBuffer {
   /** What the file holds after it changed on disk while the text had changes of its own: saving asks first. */
   external: FileVersionDto | null = $state(null);
   /** The write under way, and the one save waiting behind it that every save asked meanwhile shares, with the version
-   *  on disk the user agreed to overwrite. `quiet`: no one asked for the write under way; `asked`: for the waiting. */
+   *  on disk the user agreed to overwrite. `quiet`: no one asked for the write under way; `asked`: someone asked for
+   *  the waiting one. */
   writing = $state.raw<{
     running: Promise<boolean>;
     quiet: boolean;
@@ -91,6 +92,8 @@ interface TextHost {
   askConflict(path: string, disk: FileVersionDto): void;
   /** A buffer's unsaved state changed: tabs show their dot, the app knows whether closing must ask. */
   changed(): void;
+  /** Whether a tab or the focus mode shows the file `path`. */
+  shows(path: string): boolean;
 }
 
 /** The folder of `path` (relative with `/`) as `FilesChanged` names it; `null` outside the project. */
@@ -233,7 +236,10 @@ export class TextBuffers {
 
   private finishWrite(buffer: TextBuffer) {
     buffer.writing = null;
-    if (this.get(buffer.path) === buffer) this.host.changed();
+    if (this.get(buffer.path) !== buffer) return;
+    // Its last surface went while it had changes: those are saved now, nothing is left to keep it for.
+    if (!buffer.dirty && !this.host.shows(buffer.path)) this.release(buffer.path);
+    this.host.changed();
   }
 
   /** A transfer needs the hash of the last completed write as its save base. */
@@ -349,8 +355,8 @@ export class TextBuffers {
       this.host.changed();
     } catch (err) {
       if (!current()) return;
+      if (err instanceof CoreError && err.error.code === "NotFound") this.lost(buffer);
       if (buffer.reloadMark !== null) this.host.report(err);
-      else if (err instanceof CoreError && err.error.code === "NotFound") this.lost(buffer);
     } finally {
       if (current()) buffer.reloadMark = null;
     }

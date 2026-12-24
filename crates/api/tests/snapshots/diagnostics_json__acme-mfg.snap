@@ -8214,7 +8214,7 @@ expression: problems(name)
         "title": [
           {
             "type": "Text",
-            "value": "Remove Entry in catalog-v001.xml (Line 5)"
+            "value": "Remove Entry in imports/catalog-v001.xml (Line 5)"
           }
         ]
       }

@@ -29,7 +29,7 @@ function source(doc: number, text = "abcdef") {
   return {
     version: 5,
     partial: false,
-    doc: { id: doc, name: "a", path: "/p/a.ttl", editable: true, dirty: false },
+    doc: { id: doc, name: "a", path: "/p/a.ttl", editable: true, dirty: false, gone: false },
     format: "Turtle",
     language: "turtle",
     text,

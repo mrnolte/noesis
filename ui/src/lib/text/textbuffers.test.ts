@@ -200,7 +200,7 @@ describe("text tab", () => {
     // The window's question before closing names the text files too.
     await ws.openFile("docs/notes.md");
     ws.texts.edit("docs/notes.md", "five");
-    ws.saving.closeRequested({ attempt: 1, unsaved: [], texts: ["other.md"], ask: true });
+    ws.saving.closeRequested({ attempt: 1, unsaved: [], lost: [], texts: ["other.md"], ask: true });
     expect(ws.saving.dialog).toMatchObject({ type: "unsaved", attempt: 1, docs: [], files: ["docs/notes.md", "other.md"] });
   });
 
@@ -532,6 +532,40 @@ describe("text tab of a deleted file", () => {
     await until(() => ws.tabs.length > 0);
     expect(ws.tabs).toMatchObject([{ key: "file:n.md", dirty: true, gone: true }]);
     expect(ws.focusTab?.key).toBe("file:m.md");
+  });
+
+  it("a_saved_text_that_nothing_shows_any_more_is_let_go", async () => {
+    const disk = new Disk();
+    disk.files.set("n.md", "one");
+    disk.files.set("m.md", "two");
+    const ws = workspace(disk);
+    ws.enterFocus();
+    await ws.selectFile("n.md");
+    ws.texts.edit("n.md", "mine");
+    await ws.selectFile("m.md");
+    // Saved by itself: no one asked for it.
+    await ws.texts.save("n.md", null, true);
+    await until(() => ws.texts.get("n.md")?.writing == null);
+    expect(disk.files.get("n.md")).toBe("mine");
+    expect(ws.texts.paths()).toEqual(["m.md"]);
+    disk.files.delete("n.md");
+    ws.filesChanged([""], []);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(ws.tabs).toEqual([]);
+    expect(ws.texts.unsaved()).toEqual([]);
+  });
+
+  it("a_file_deleted_while_reload_reads_it_is_marked_at_once", async () => {
+    const disk = new Disk();
+    disk.files.set("n.md", "one");
+    const ws = workspace(disk);
+    await ws.openFile("n.md");
+    ws.texts.edit("n.md", "mine");
+    disk.files.delete("n.md");
+    await ws.texts.reload("n.md");
+    expect(ws.tab(ws.active)).toMatchObject({ dirty: true, gone: true });
+    expect(ws.texts.get("n.md")?.text).toBe("mine");
+    expect(ws.error).toBe("gone");
   });
 
   it("a_file_made_again_with_other_content_is_not_shown_as_deleted", async () => {

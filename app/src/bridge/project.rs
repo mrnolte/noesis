@@ -117,9 +117,7 @@ pub async fn open_project(
         }
     }
     if let Ok(info) = &result {
-        let notice = prepared.notice.clone();
-        workspaces.install(&label, prepared);
-        if let Some(notice) = notice {
+        if let Some(notice) = workspaces.install(&label, prepared) {
             crate::workspace::notice(&app, &label, notice);
         }
         // Where the window is now, if it moved while the project opened.
