@@ -91,7 +91,9 @@ pub use save::{
     SaveReport, SaveRequest,
 };
 pub use settings::{Layer, USER_SETTINGS, UnsavedOnClose, options, user_settings_file};
-pub use settings_dto::{SettingSpecDto, SettingValueDto, settings_schema};
+pub use settings_dto::{
+    SettingChangeDto, SettingLayer, SettingSpecDto, SettingValueDto, settings_schema,
+};
 pub use stats::{Counts, DocumentStats, Stats};
 pub use user_settings::UserSettings;
 pub use view::{EntityView, LinkTarget, OntologyView};

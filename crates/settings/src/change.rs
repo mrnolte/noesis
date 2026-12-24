@@ -1,4 +1,4 @@
-//! Changing one option in a settings file: [`plan`] gives the new bytes for an undoable step, [`write_planned`]
+//! Changing options in a settings file: [`plan`] and [`plan_values`] give the new bytes for an undoable step, [`write_planned`]
 //! writes them over the bytes they were planned on.
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -28,19 +28,36 @@ pub fn plan<T: SettingValue>(
     setting: &Setting<T>,
     value: Option<&T>,
 ) -> Result<Planned, SettingsError> {
-    plan_value(path, setting.key(), value.map(SettingValue::to_value))
+    plan_values(path, &[(setting.key(), value.map(SettingValue::to_value))])
 }
 
-/// As [`plan`], for the option `key` in the shared form; `value` must be of the option's kind.
-pub fn plan_value(
+/// As [`plan`], for several options at once: each by its key, with a value of its kind in the shared form. Of two
+/// changes of one option the later counts.
+pub fn plan_values(
     path: &Utf8Path,
-    key: &str,
-    value: Option<Value>,
+    changes: &[(&str, Option<Value>)],
 ) -> Result<Planned, SettingsError> {
     let mut doc = SettingsDocument::open(path)?;
+    let mut changed = false;
+    for (key, value) in changes {
+        changed |= change(&mut doc, key, value.clone())?;
+    }
+    if changed {
+        doc.planned()
+    } else {
+        Ok(doc.unchanged())
+    }
+}
+
+/// Sets the option `key` in `doc` to `value` or removes it; `false` if there was nothing to remove.
+fn change(
+    doc: &mut SettingsDocument,
+    key: &str,
+    value: Option<Value>,
+) -> Result<bool, SettingsError> {
     let parts: Vec<&str> = key.split('.').collect();
     let Some((last, tables)) = parts.split_last() else {
-        return Ok(doc.unchanged());
+        return Ok(false);
     };
     let other = doc.remove_other_spellings(&parts, false);
     match value.and_then(item) {
@@ -50,12 +67,12 @@ pub fn plan_value(
                 .existing_table_mut(tables)?
                 .and_then(|table| table.remove(last));
             if removed.is_none() && !other {
-                return Ok(doc.unchanged());
+                return Ok(false);
             }
             doc.prune(tables);
         }
     }
-    doc.planned()
+    Ok(true)
 }
 
 /// Writes the plan `planned` of the file `path` atomically under `policy`, only over the bytes it was planned on:

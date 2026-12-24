@@ -8,6 +8,57 @@ use specta::Type;
 
 use crate::error::ApiError;
 use crate::message::{Message, msg};
+use crate::settings_checks::CHECKS;
+
+/// Where a value is set; a later layer overrides an earlier one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum SettingLayer {
+    /// The default of Noesis.
+    Default,
+    /// The user's settings.
+    User,
+    /// The project's settings.
+    Project,
+    /// The project's settings on this machine.
+    ProjectLocal,
+    /// One document's entry in the project's settings.
+    Document,
+}
+
+impl From<Layer> for SettingLayer {
+    fn from(layer: Layer) -> SettingLayer {
+        match layer {
+            Layer::Default => SettingLayer::Default,
+            Layer::User => SettingLayer::User,
+            Layer::Project => SettingLayer::Project,
+            Layer::ProjectLocal => SettingLayer::ProjectLocal,
+            Layer::Document => SettingLayer::Document,
+        }
+    }
+}
+
+impl From<SettingLayer> for Layer {
+    fn from(layer: SettingLayer) -> Layer {
+        match layer {
+            SettingLayer::Default => Layer::Default,
+            SettingLayer::User => Layer::User,
+            SettingLayer::Project => Layer::Project,
+            SettingLayer::ProjectLocal => Layer::ProjectLocal,
+            SettingLayer::Document => Layer::Document,
+        }
+    }
+}
+
+/// A change of one option on one layer.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Type)]
+pub struct SettingChangeDto {
+    /// The layer.
+    pub layer: SettingLayer,
+    /// The option.
+    pub key: String,
+    /// Its value there; `None` removes it, so that the layer before decides again.
+    pub value: Option<SettingValueDto>,
+}
 
 /// A value of an option, as the UI sends and shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -77,20 +128,20 @@ pub struct SettingSpecDto {
     pub default: Option<SettingValueDto>,
     /// What it does.
     pub description: Message,
-    /// The layers it may be set on: `user`, `project`, `project-local`, `document`.
-    pub levels: Vec<String>,
+    /// The layers it may be set on.
+    pub levels: Vec<SettingLayer>,
     /// The key of the boolean option that must be on for this one to matter.
     pub when: Option<String>,
     /// How a change takes effect: `on-read`, `push`, `reload`, `restart`.
     pub applies: String,
 }
 
-/// `value` for the option `key` on `layer`, checked against the schema; `None` removes it there.
+/// `value` for the option `key` on `layer`, checked as reading it from a file does; `None` removes it there.
 pub(crate) fn checked(
     layer: Layer,
     key: &str,
     value: Option<SettingValueDto>,
-) -> Result<Option<Value>, ApiError> {
+) -> Result<(&'static str, Option<Value>), ApiError> {
     let spec = settings::options::spec(key)
         .ok_or_else(|| ApiError::Invalid(msg!("error-no-setting", key = code(key.to_owned()))))?;
     if !spec.levels.allows(layer) || layer == Layer::Default || layer == Layer::Document {
@@ -99,7 +150,13 @@ pub(crate) fn checked(
             key = code(key.to_owned())
         )));
     }
-    value.map(|value| value.into_value(spec)).transpose()
+    let value = value.map(|value| value.into_value(spec)).transpose()?;
+    if let Some(value) = &value
+        && let Some((_, wrong)) = CHECKS.of(spec.key, value).next()
+    {
+        return Err(ApiError::Invalid(crate::refusal::wrong_setting(&wrong)));
+    }
+    Ok((spec.key, value))
 }
 
 /// Every option, in the order of the schema.
@@ -141,8 +198,7 @@ fn spec_dto(spec: &Spec) -> SettingSpecDto {
             .levels
             .layers()
             .into_iter()
-            .map(layer_name)
-            .map(str::to_owned)
+            .map(SettingLayer::from)
             .collect(),
         when: spec.when.map(str::to_owned),
         applies: match spec.applies {
@@ -154,17 +210,6 @@ fn spec_dto(spec: &Spec) -> SettingSpecDto {
             Applies::Restart => "restart",
         }
         .to_owned(),
-    }
-}
-
-/// How the UI names a layer.
-fn layer_name(layer: Layer) -> &'static str {
-    match layer {
-        Layer::Default => "default",
-        Layer::User => "user",
-        Layer::Project => "project",
-        Layer::ProjectLocal => "project-local",
-        Layer::Document => "document",
     }
 }
 

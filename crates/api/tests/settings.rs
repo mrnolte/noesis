@@ -7,7 +7,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use api::{Core, CoreOptions, Event, Layer, OpenOptions, SettingValueDto, UserSettings, options};
+use api::{
+    Core, CoreOptions, Event, Layer, OpenOptions, SettingChangeDto, SettingLayer, SettingValueDto,
+    UserSettings, options,
+};
 use camino::{Utf8Path, Utf8PathBuf};
 #[path = "../../resolver/tests/common/mod.rs"]
 mod web_common;
@@ -1234,4 +1237,261 @@ fn problems_outside_catalogs_lead_to_their_file_by_its_name() {
     ] {
         assert_eq!(titles(rule), [title], "{rule}: {found:#?}");
     }
+}
+
+#[test]
+fn a_relative_cache_folder_is_refused_when_set() {
+    let f = fixture();
+    let user = UserSettings::at(f.user.clone());
+    let refused = user.set_value(
+        options::CACHE_FOLDER.key(),
+        Some(SettingValueDto::Text("cache".to_owned())),
+    );
+    assert_eq!(
+        refused.map_err(|e| e.message().id.to_string()),
+        Err("setting-relative-cache-folder".to_owned())
+    );
+    assert!(!f.user.exists());
+    // An empty one leaves the user's.
+    user.set_value(
+        options::CACHE_FOLDER.key(),
+        Some(SettingValueDto::Text(String::new())),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn a_name_source_that_names_nothing_is_refused_when_set() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::none());
+    open(&core, &f.project, false);
+    let names = |list: &[&str]| {
+        let list = list.iter().map(|name| (*name).to_owned()).collect();
+        core.set_setting(
+            Layer::Project,
+            options::RENDERING_NAMES.key(),
+            Some(SettingValueDto::List(list)),
+        )
+    };
+    assert_eq!(
+        names(&["fragment", "no source"]).map_err(|e| e.message().id.to_string()),
+        Err("setting-no-name-source".to_owned())
+    );
+    assert!(!project_settings(&f.project).exists());
+    names(&["fragment", "rdfs:label@en"]).unwrap_or_else(|e| panic!("{e}"));
+}
+
+fn change(layer: SettingLayer, key: &str, value: Option<SettingValueDto>) -> SettingChangeDto {
+    SettingChangeDto {
+        layer,
+        key: key.to_owned(),
+        value,
+    }
+}
+
+/// Two options of the project: one set, one removed.
+fn two_of_the_project() -> Vec<SettingChangeDto> {
+    vec![
+        change(
+            SettingLayer::Project,
+            options::WRITE_READ_BACK.key(),
+            Some(SettingValueDto::Bool(false)),
+        ),
+        change(
+            SettingLayer::Project,
+            options::WRITE_MISSING_DECLARATIONS.key(),
+            None,
+        ),
+    ]
+}
+
+const COMMENTED: &str = "# ours\r\n[project]\r\nname = \"Acme\" # shown\r\n\r\n[write]\r\n# asked too often\r\nmissing_declarations = \"add\"\r\n";
+
+#[test]
+fn several_options_change_a_file_in_one_step() {
+    let f = fixture();
+    let user = UserSettings::at(f.user.clone());
+    let (core, events) = core_with(user);
+    write(&project_settings(&f.project), COMMENTED);
+    open(&core, &f.project, false);
+    drain(&events);
+    let mut changes = two_of_the_project();
+    changes.extend([
+        change(
+            SettingLayer::User,
+            options::POPUPS_TOOLTIP.key(),
+            Some(SettingValueDto::Int(1234)),
+        ),
+        change(
+            SettingLayer::User,
+            options::CACHE_OFFLINE.key(),
+            Some(SettingValueDto::Bool(true)),
+        ),
+    ]);
+    let applied = core
+        .change_settings(Some(&f.project), changes)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        applied.label.map(|label| label.id.to_string()),
+        Some("undo-change-settings".to_owned())
+    );
+    assert_eq!(undo_len(&core), 1);
+    // One event for each file.
+    let changed = |wait| changed_keys(&events, wait);
+    assert_eq!(
+        changed(GUARD),
+        Some(vec![
+            "cache.offline".to_owned(),
+            "popups.tooltip".to_owned()
+        ])
+    );
+    assert_eq!(
+        changed(GUARD),
+        Some(vec![
+            "write.missing_declarations".to_owned(),
+            "write.read_back".to_owned()
+        ])
+    );
+    assert_eq!(changed(Duration::from_millis(300)), None);
+    let settings = core.settings();
+    assert!(!settings.get(&options::WRITE_READ_BACK));
+    assert!(settings.get(&options::CACHE_OFFLINE));
+}
+
+#[test]
+fn one_undo_takes_back_all_options_of_a_change() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::none());
+    let file = project_settings(&f.project);
+    write(&file, COMMENTED);
+    open(&core, &f.project, false);
+    core.change_settings(Some(&f.project), two_of_the_project())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let after = fs::read(&file).unwrap_or_default();
+    assert_ne!(after, COMMENTED.as_bytes());
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(fs::read(&file).unwrap_or_default(), COMMENTED.as_bytes());
+    assert!(core.settings().get(&options::WRITE_READ_BACK));
+    core.redo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(fs::read(&file).unwrap_or_default(), after);
+}
+
+#[test]
+fn comments_and_other_options_stay_when_several_change() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::none());
+    let file = project_settings(&f.project);
+    write(&file, COMMENTED);
+    open(&core, &f.project, false);
+    core.change_settings(Some(&f.project), two_of_the_project())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let text = fs::read_to_string(&file).unwrap_or_default();
+    for kept in [
+        "# ours\r\n",
+        "name = \"Acme\" # shown\r\n",
+        "# asked too often\r\n",
+        "read_back = false\r\n",
+    ] {
+        assert!(text.contains(kept), "{kept}: {text}");
+    }
+    assert!(!text.contains("missing_declarations"), "{text}");
+    assert!(!text.replace("\r\n", "").contains('\n'), "{text:?}");
+    // Read by another reader.
+    let read = settings::Settings::read(None, Some(&f.project), settings::Checks::default());
+    assert_eq!(read.problems().count(), 0);
+    assert_eq!(read.get(&options::PROJECT_NAME), Some("Acme".to_owned()));
+}
+
+#[test]
+fn one_invalid_option_writes_nothing() {
+    let f = fixture();
+    let (core, events) = core_with(UserSettings::at(f.user.clone()));
+    open(&core, &f.project, false);
+    drain(&events);
+    for (layer, key, value) in [
+        (
+            SettingLayer::User,
+            options::CACHE_FOLDER.key(),
+            SettingValueDto::Text("relative".to_owned()),
+        ),
+        (
+            SettingLayer::User,
+            options::POPUPS_TOOLTIP.key(),
+            SettingValueDto::Int(-1),
+        ),
+        (
+            SettingLayer::Project,
+            options::APPEARANCE_THEME.key(),
+            SettingValueDto::Text("dark".to_owned()),
+        ),
+        (
+            SettingLayer::Default,
+            options::WRITE_READ_BACK.key(),
+            SettingValueDto::Bool(true),
+        ),
+        (
+            SettingLayer::User,
+            "write.nothing",
+            SettingValueDto::Bool(true),
+        ),
+    ] {
+        let mut changes = two_of_the_project();
+        changes.push(change(
+            SettingLayer::User,
+            options::CACHE_OFFLINE.key(),
+            Some(SettingValueDto::Bool(true)),
+        ));
+        changes.push(change(layer, key, Some(value)));
+        assert!(
+            core.change_settings(Some(&f.project), changes).is_err(),
+            "{key}"
+        );
+    }
+    assert!(!f.user.exists());
+    assert!(!project_settings(&f.project).exists());
+    assert_eq!(changed_keys(&events, Duration::from_millis(300)), None);
+}
+
+#[test]
+fn a_change_for_a_project_no_longer_open_is_refused() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    let user_too = || {
+        let mut changes = two_of_the_project();
+        changes.push(change(
+            SettingLayer::User,
+            options::CACHE_OFFLINE.key(),
+            Some(SettingValueDto::Bool(true)),
+        ));
+        changes
+    };
+    assert!(matches!(
+        core.change_settings(Some(&f.project), user_too()),
+        Err(api::ApiError::NoProject)
+    ));
+    let other = f.project.with_file_name("other");
+    write(&other.join("main.ttl"), ONTOLOGY);
+    open(&core, &other, false);
+    for project in [Some(f.project.as_path()), None] {
+        let refused = core.change_settings(project, user_too());
+        assert_eq!(
+            refused.map(|_| ()).map_err(|e| e.message().id.to_string()),
+            Err("error-settings-other-project".to_owned())
+        );
+    }
+    // Nothing was written, not even for the user.
+    assert!(!f.user.exists());
+    assert!(!project_settings(&f.project).exists());
+    assert!(!project_settings(&other).exists());
+    // The user's options belong to no project.
+    core.change_settings(
+        Some(&f.project),
+        vec![change(
+            SettingLayer::User,
+            options::CACHE_OFFLINE.key(),
+            Some(SettingValueDto::Bool(true)),
+        )],
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(core.settings().get(&options::CACHE_OFFLINE));
 }

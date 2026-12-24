@@ -67,6 +67,16 @@ pub type Check = fn(&Value) -> Vec<(At, Wrong)>;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Checks(pub &'static [(&'static str, Check)]);
 
+impl Checks {
+    /// What does not fit in the value `value` of the option `key`, and where.
+    pub fn of(self, key: &str, value: &Value) -> impl Iterator<Item = (At, Wrong)> {
+        self.0
+            .iter()
+            .filter(move |(option, _)| *option == key)
+            .flat_map(|(_, check)| check(value))
+    }
+}
+
 /// One value of a file, with where it and its entries are written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Entry {
@@ -418,22 +428,17 @@ impl Reader<'_> {
             parts,
         });
         if let Some(entry) = &entry {
-            for (option, check) in self.checks.0 {
-                if *option != key {
-                    continue;
-                }
-                for (at, wrong) in check(&entry.value) {
-                    let range = match &at {
-                        At::Whole => entry.range.clone(),
-                        at => entry
-                            .parts
-                            .iter()
-                            .find(|(part, _)| part == at)
-                            .map(|(_, range)| range.clone())
-                            .or_else(|| entry.range.clone()),
-                    };
-                    bad.push((range, wrong));
-                }
+            for (at, wrong) in self.checks.of(key, &entry.value) {
+                let range = match &at {
+                    At::Whole => entry.range.clone(),
+                    at => entry
+                        .parts
+                        .iter()
+                        .find(|(part, _)| part == at)
+                        .map(|(_, range)| range.clone())
+                        .or_else(|| entry.range.clone()),
+                };
+                bad.push((range, wrong));
             }
         }
         for (range, wrong) in bad {

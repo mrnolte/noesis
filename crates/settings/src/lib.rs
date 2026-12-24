@@ -23,7 +23,7 @@ mod value;
 pub mod workspace;
 mod wrong;
 
-pub use change::{USER_SETTINGS, plan, plan_value, user_settings_file, write_planned};
+pub use change::{USER_SETTINGS, plan, plan_values, user_settings_file, write_planned};
 pub use diagnostics::{
     DiagnosticSettings, RuleSetting, SEVERITIES, with_project_group, with_project_rule,
 };

@@ -28,7 +28,7 @@ struct Inner {
     watcher: Mutex<Option<resolver::watch::Watcher>>,
     /// Serializes reading the file again, so that an older read never replaces a newer one.
     reread: Mutex<()>,
-    /// Serializes changes of the file: each reads it, changes one option and replaces it, so that one at a time keeps
+    /// Serializes changes of the file: each reads it, changes its options and replaces it, so that one at a time keeps
     /// every change and never meets another's replacement.
     writing: Mutex<()>,
 }
@@ -161,8 +161,16 @@ impl UserSettings {
         key: &str,
         value: Option<crate::SettingValueDto>,
     ) -> Result<(), ApiError> {
-        let value = crate::settings_dto::checked(Layer::User, key, value)?;
-        self.change(|path| settings::plan_value(path, key, value.clone()))
+        self.change_values(&[crate::settings_dto::checked(Layer::User, key, value)?])
+    }
+
+    /// Sets each option of `changes`, checked before, in one write of the user's file (`None` removes it), reads the
+    /// file again and tells the listeners.
+    pub(crate) fn change_values(
+        &self,
+        changes: &[(&'static str, Option<settings::Value>)],
+    ) -> Result<(), ApiError> {
+        self.change(|path| settings::plan_values(path, changes))
     }
 
     /// Sets `setting` in the user's file (`None` removes it, so the default counts again), reads the file again and

@@ -440,6 +440,7 @@ export interface Messages {
   "error-settings": "why";
   "error-settings-change-gone": never;
   "error-settings-newer": "file" | "version";
+  "error-settings-other-project": never;
   "error-several-problems": "id";
   "error-source-mapping": "doc" | "why";
   "error-source-not-taken": never;
@@ -1552,6 +1553,7 @@ export interface Messages {
   "undo-add-to": "entity" | "name";
   "undo-add-under": "parent" | "what";
   "undo-change-setting": "key";
+  "undo-change-settings": never;
   "undo-close": never;
   "undo-close-project": "name";
   "undo-copy-axioms": "count" | "file";

@@ -4,7 +4,8 @@
 
 use std::sync::{Arc, MutexGuard, PoisonError};
 
-use settings::{Applies, Layer, ProjectLayers, Settings, options};
+use camino::Utf8Path;
+use settings::{Applies, Layer, ProjectLayers, Settings, Value, options};
 
 use super::{Core, Request};
 use crate::dto::AppliedDto;
@@ -13,7 +14,10 @@ use crate::event::{Event, ProjectRenamed, SettingsChanged};
 use crate::message::msg;
 use crate::project::ProjectState;
 use crate::settings_checks::CHECKS;
-use crate::settings_dto::SettingValueDto;
+use crate::settings_dto::{SettingChangeDto, SettingValueDto, checked};
+
+/// An option by its key with its value in the shared form, checked; `None` removes it.
+type Checked = (&'static str, Option<Value>);
 
 /// Hands one option to its part with its value in `after`.
 type Push = fn(&Core, &Settings);
@@ -175,34 +179,89 @@ impl Core {
         key: &str,
         value: Option<SettingValueDto>,
     ) -> Result<AppliedDto, ApiError> {
-        match layer {
-            Layer::User => {
-                self.inner.user_settings.set_value(key, value)?;
-                Ok(AppliedDto::none(self.inner.snapshots.latest().revision()))
+        let change = checked(layer, key, value)?;
+        if layer == Layer::User {
+            self.inner.user_settings.change_values(&[change])?;
+            Ok(AppliedDto::none(self.inner.snapshots.latest().revision()))
+        } else {
+            let state = self.project()?;
+            self.change_project_file(state.settings_to_change()?, layer, &[change])
+        }
+    }
+
+    /// Makes `changes` as [`set_setting`](Core::set_setting) does, all or, if one is not valid, none; `project` is the
+    /// folder of the project those of project layers are for, refused if it is not the open one. Each file is written
+    /// once, the user's first, and the changes of a project file are one undoable step. If a file cannot be written,
+    /// the changes of the files before it stay.
+    pub fn change_settings(
+        &self,
+        project: Option<&Utf8Path>,
+        changes: Vec<SettingChangeDto>,
+    ) -> Result<AppliedDto, ApiError> {
+        let changes = changes
+            .into_iter()
+            .map(|change| {
+                let layer = Layer::from(change.layer);
+                Ok((layer, checked(layer, &change.key, change.value)?))
+            })
+            .collect::<Result<Vec<(Layer, Checked)>, ApiError>>()?;
+        let of = |wanted: Layer| -> Vec<Checked> {
+            changes
+                .iter()
+                .filter(|(layer, _)| *layer == wanted)
+                .map(|(_, change)| change.clone())
+                .collect()
+        };
+        let state = if changes.iter().any(|(layer, _)| *layer != Layer::User) {
+            let state = self.project()?;
+            if project != Some(state.settings_to_change()?) {
+                return Err(ApiError::Invalid(msg!("error-settings-other-project")));
             }
-            _ => {
-                let value = crate::settings_dto::checked(layer, key, value)?;
-                let state = self.project()?;
-                let root = state.settings_to_change()?;
-                let file = root.join(if layer == Layer::ProjectLocal {
-                    settings::LOCAL_SETTINGS
-                } else {
-                    settings::PROJECT_SETTINGS
-                });
-                let applied = self.settings_step(
-                    &file,
-                    msg!("undo-change-setting", key = text(key.to_owned())),
-                    || Ok(settings::plan_value(&file, key, value.clone())?),
-                )?;
-                // The change is made and undoable; keeping the file out of Git is a help on top that may fail.
-                if layer == Layer::ProjectLocal
-                    && let Err(err) = crate::settings_dto::ignore_local_settings(root)
-                {
-                    tracing::warn!(%err, "cannot keep the local settings out of Git");
+            Some(state)
+        } else {
+            None
+        };
+        let user = of(Layer::User);
+        if !user.is_empty() {
+            self.inner.user_settings.change_values(&user)?;
+        }
+        let mut applied = AppliedDto::none(self.inner.snapshots.latest().revision());
+        if let Some(state) = state {
+            for layer in [Layer::Project, Layer::ProjectLocal] {
+                let own = of(layer);
+                if !own.is_empty() {
+                    applied = self.change_project_file(state.settings_to_change()?, layer, &own)?;
                 }
-                Ok(applied)
             }
         }
+        Ok(applied)
+    }
+
+    /// Makes `changes` in the file of the project layer `layer` of the project in `root`, as one undoable step.
+    fn change_project_file(
+        &self,
+        root: &Utf8Path,
+        layer: Layer,
+        changes: &[Checked],
+    ) -> Result<AppliedDto, ApiError> {
+        let file = root.join(if layer == Layer::ProjectLocal {
+            settings::LOCAL_SETTINGS
+        } else {
+            settings::PROJECT_SETTINGS
+        });
+        let label = match changes {
+            [(key, _)] => msg!("undo-change-setting", key = text(*key)),
+            _ => msg!("undo-change-settings"),
+        };
+        let applied =
+            self.settings_step(&file, label, || Ok(settings::plan_values(&file, changes)?))?;
+        // The change is made and undoable; keeping the file out of Git is a help on top that may fail.
+        if layer == Layer::ProjectLocal
+            && let Err(err) = crate::settings_dto::ignore_local_settings(root)
+        {
+            tracing::warn!(%err, "cannot keep the local settings out of Git");
+        }
+        Ok(applied)
     }
 }
 

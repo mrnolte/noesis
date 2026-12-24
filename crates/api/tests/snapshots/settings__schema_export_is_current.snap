@@ -17,7 +17,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "project"
+      "Project"
     ],
     "when": null,
     "applies": "on-read"
@@ -36,7 +36,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "project"
+      "Project"
     ],
     "when": null,
     "applies": "reload"
@@ -55,7 +55,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "project"
+      "Project"
     ],
     "when": null,
     "applies": "reload"
@@ -74,8 +74,8 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "project",
-      "project-local"
+      "Project",
+      "ProjectLocal"
     ],
     "when": null,
     "applies": "reload"
@@ -105,8 +105,8 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user",
-      "project"
+      "User",
+      "Project"
     ],
     "when": null,
     "applies": "reload"
@@ -125,8 +125,8 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user",
-      "project"
+      "User",
+      "Project"
     ],
     "when": null,
     "applies": "reload"
@@ -145,8 +145,8 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user",
-      "project"
+      "User",
+      "Project"
     ],
     "when": "rendering.disambiguate",
     "applies": "reload"
@@ -168,7 +168,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "project"
+      "Project"
     ],
     "when": null,
     "applies": "on-read"
@@ -191,7 +191,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "project"
+      "Project"
     ],
     "when": null,
     "applies": "on-read"
@@ -213,7 +213,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "project"
+      "Project"
     ],
     "when": null,
     "applies": "on-read"
@@ -232,7 +232,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "project"
+      "Project"
     ],
     "when": null,
     "applies": "on-read"
@@ -251,7 +251,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "project"
+      "Project"
     ],
     "when": null,
     "applies": "on-read"
@@ -267,8 +267,8 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "project",
-      "project-local"
+      "Project",
+      "ProjectLocal"
     ],
     "when": null,
     "applies": "recheck"
@@ -284,8 +284,8 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "project",
-      "project-local"
+      "Project",
+      "ProjectLocal"
     ],
     "when": null,
     "applies": "recheck"
@@ -304,8 +304,8 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "project",
-      "project-local"
+      "Project",
+      "ProjectLocal"
     ],
     "when": null,
     "applies": "recheck"
@@ -321,7 +321,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "project"
+      "Project"
     ],
     "when": null,
     "applies": "recheck"
@@ -343,8 +343,8 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user",
-      "project"
+      "User",
+      "Project"
     ],
     "when": null,
     "applies": "on-read"
@@ -366,8 +366,8 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user",
-      "project"
+      "User",
+      "Project"
     ],
     "when": null,
     "applies": "on-read"
@@ -386,8 +386,8 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user",
-      "project"
+      "User",
+      "Project"
     ],
     "when": null,
     "applies": "on-read"
@@ -406,8 +406,8 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user",
-      "project"
+      "User",
+      "Project"
     ],
     "when": null,
     "applies": "on-read"
@@ -429,7 +429,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -452,7 +452,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -475,7 +475,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -497,7 +497,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "push"
@@ -516,7 +516,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -539,7 +539,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -558,7 +558,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -577,7 +577,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -599,7 +599,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "push"
@@ -618,7 +618,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "load-missing"
@@ -640,7 +640,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -662,7 +662,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -681,7 +681,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -700,7 +700,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -719,7 +719,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -741,7 +741,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user"
+      "User"
     ],
     "when": "save.after_idle",
     "applies": "on-read"
@@ -763,7 +763,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -785,7 +785,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -807,7 +807,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -829,7 +829,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
@@ -852,7 +852,7 @@ expression: schema
       "args": {}
     },
     "levels": [
-      "user"
+      "User"
     ],
     "when": null,
     "applies": "on-read"
