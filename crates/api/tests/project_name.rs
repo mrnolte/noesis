@@ -133,10 +133,6 @@ fn single_file_rejects_project_settings() {
         core.set_diagnostic_rule("meta.no-license", false, None)
             .map(drop),
     );
-    refused(
-        "group",
-        core.set_diagnostic_group("modeling", false).map(drop),
-    );
     let diagnostic = core
         .check()
         .unwrap_or_else(|e| panic!("check: {e}"))
@@ -155,7 +151,10 @@ fn single_file_rejects_project_settings() {
         file: "a.ttl".to_owned(),
         at: None,
     };
-    refused("unsuppress", core.unsuppress(&shown).map(drop));
+    refused(
+        "unsuppress",
+        core.change_settings(None, Vec::new(), &[shown]).map(drop),
+    );
     let doc = info.documents[0].id;
     refused(
         "targets",

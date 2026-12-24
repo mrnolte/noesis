@@ -402,7 +402,6 @@ export interface Messages {
   "error-no-cache-folder": never;
   "error-no-construct": "letter";
   "error-no-findings": never;
-  "error-no-group": "group";
   "error-no-hash": "hash";
   "error-no-hierarchy": "kind";
   "error-no-iri-nor-name": "value";
@@ -919,6 +918,8 @@ export interface Messages {
   "option-diagnostics-groups-title": never;
   "option-diagnostics-rules": never;
   "option-diagnostics-rules-title": never;
+  "option-diagnostics-user-rules": never;
+  "option-diagnostics-user-rules-title": never;
   "option-editor-compact-empty-sections": never;
   "option-editor-compact-empty-sections-title": never;
   "option-editor-external-drop": never;
@@ -1738,7 +1739,6 @@ export interface Messages {
   "undo-delete-prefixes": "count";
   "undo-delete-row": never;
   "undo-delete-rows": "count";
-  "undo-disable-group": "group";
   "undo-disable-rule": "rule";
   "undo-edit": "name";
   "undo-edit-annotation": never;
@@ -1746,7 +1746,6 @@ export interface Messages {
   "undo-edit-ontology-iri": never;
   "undo-edit-prefix": "prefix";
   "undo-edit-version-iri": never;
-  "undo-enable-group": "group";
   "undo-enable-rule": "rule";
   "undo-entities": "count";
   "undo-external-change": never;

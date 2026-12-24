@@ -28,9 +28,10 @@ function stateOf(mine: Values, shared: Values, broken: string | null): SettingsS
       set: ([["User", mine], ["Project", shared]] as [SettingLayer, Values][]).flatMap(([layer, values]) =>
         key in values ? [{ layer, value: values[key] }] : [],
       ),
+      entries: [],
       problems:
         key === broken
-          ? [{ layer: "Project", index: null, message: msg("setting-form", { key: { type: "Code", value: key }, form: msg("form-choice", { names: "`reject`", last: "`accept`" }) }) }]
+          ? [{ layer: "Project", index: null, entry: null, message: msg("setting-form", { key: { type: "Code", value: key }, form: msg("form-choice", { names: "`reject`", last: "`accept`" }) }) }]
           : [],
     })),
   };
@@ -142,7 +143,7 @@ for (const look of LOOKS) {
     const state = stateOf({}, { "rendering.names": names }, null);
     const key = { type: "Code" as const, value: "rendering.names" };
     const option = state.options.find((option) => option.key === "rendering.names");
-    option?.problems.push({ layer: "Project", index: 2, message: msg("setting-no-name-source", { entry: { type: "Code", value: "lable@en" }, key }) });
+    option?.problems.push({ layer: "Project", index: 2, entry: null, message: msg("setting-no-name-source", { entry: { type: "Code", value: "lable@en" }, key }) });
     await scene(look, "rendering", "sources", state);
   });
 

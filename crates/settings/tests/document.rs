@@ -66,7 +66,12 @@ fn set_project_group(
     group: &str,
     on: Option<bool>,
 ) -> Result<(), settings::SettingsError> {
-    write(root, settings::with_project_group(root, group, on))
+    let on = on.map(settings::Value::Bool);
+    let change = settings::Change::entry(options::DIAGNOSTICS_GROUPS.key(), group, on);
+    write(
+        root,
+        settings::plan_values(&root.join(PROJECT_SETTINGS), &[change]),
+    )
 }
 
 fn read(root: &Utf8Path) -> Settings {

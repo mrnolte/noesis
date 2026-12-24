@@ -1369,7 +1369,7 @@ fn names_and_lists_keep_their_order_and_characters_beyond_the_bmp() {
         .zip(&values)
         .map(|(key, value)| change(SettingLayer::Project, key, Some(value.clone())))
         .collect();
-    core.change_settings(Some(&f.project), changes)
+    core.change_settings(Some(&f.project), changes, &[])
         .unwrap_or_else(|e| panic!("{e}"));
     let state = core.settings_state();
     for (key, value) in keys.iter().zip(&values) {
@@ -1648,6 +1648,7 @@ fn change(layer: SettingLayer, key: &str, value: Option<SettingValueDto>) -> Set
     SettingChangeDto {
         layer,
         key: key.to_owned(),
+        entry: None,
         value,
     }
 }
@@ -1692,7 +1693,7 @@ fn several_options_change_a_file_in_one_step() {
         ),
     ]);
     let applied = core
-        .change_settings(Some(&f.project), changes)
+        .change_settings(Some(&f.project), changes, &[])
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
         applied.label.map(|label| label.id.to_string()),
@@ -1728,7 +1729,7 @@ fn one_undo_takes_back_all_options_of_a_change() {
     let file = project_settings(&f.project);
     write(&file, COMMENTED);
     open(&core, &f.project, false);
-    core.change_settings(Some(&f.project), two_of_the_project())
+    core.change_settings(Some(&f.project), two_of_the_project(), &[])
         .unwrap_or_else(|e| panic!("{e}"));
     let after = fs::read(&file).unwrap_or_default();
     assert_ne!(after, COMMENTED.as_bytes());
@@ -1746,7 +1747,7 @@ fn comments_and_other_options_stay_when_several_change() {
     let file = project_settings(&f.project);
     write(&file, COMMENTED);
     open(&core, &f.project, false);
-    core.change_settings(Some(&f.project), two_of_the_project())
+    core.change_settings(Some(&f.project), two_of_the_project(), &[])
         .unwrap_or_else(|e| panic!("{e}"));
     let text = fs::read_to_string(&file).unwrap_or_default();
     for kept in [
@@ -1790,7 +1791,7 @@ fn characters_beyond_the_bmp_stay_and_undo_brings_a_mark_at_the_start_back() {
         options::APPEARANCE_THEME.key(),
         Some(SettingValueDto::Text("light".to_owned())),
     ));
-    core.change_settings(Some(&f.project), changes)
+    core.change_settings(Some(&f.project), changes, &[])
         .unwrap_or_else(|e| panic!("{e}"));
     let read = |path: &Utf8Path| fs::read_to_string(path).unwrap_or_default();
     assert_eq!(
@@ -1826,7 +1827,7 @@ fn a_file_that_cannot_be_changed_keeps_the_others_as_they_are() {
     for text in ["version = 99\n", "[write\n", "write = 1\n"] {
         write(&file, text);
         assert!(
-            core.change_settings(Some(&f.project), on_both_layers())
+            core.change_settings(Some(&f.project), on_both_layers(), &[])
                 .is_err(),
             "{text}"
         );
@@ -1844,7 +1845,7 @@ fn what_was_written_before_a_file_failed_stays_and_counts() {
     let hold = tasks::pause::hold("user_settings.planned");
     let changing = {
         let (core, project) = (core.clone(), f.project.clone());
-        std::thread::spawn(move || core.change_settings(Some(&project), on_both_layers()))
+        std::thread::spawn(move || core.change_settings(Some(&project), on_both_layers(), &[]))
     };
     assert!(hold.reached(GUARD));
     // Broken after every file was looked at.
@@ -1864,7 +1865,7 @@ fn a_change_never_reaches_a_project_opened_meanwhile() {
     let other = f.project.with_file_name("other");
     write(&other.join("main.ttl"), ONTOLOGY);
     let several = |core: &Core, project: &Utf8Path| {
-        core.change_settings(Some(project), two_of_the_project())
+        core.change_settings(Some(project), two_of_the_project(), &[])
             .map(drop)
     };
     let one = |core: &Core, _: &Utf8Path| {
@@ -1949,7 +1950,8 @@ fn one_invalid_option_writes_nothing() {
         ));
         changes.push(change(layer, key, Some(value)));
         assert!(
-            core.change_settings(Some(&f.project), changes).is_err(),
+            core.change_settings(Some(&f.project), changes, &[])
+                .is_err(),
             "{key}"
         );
     }
@@ -1972,14 +1974,14 @@ fn a_change_for_a_project_no_longer_open_is_refused() {
         changes
     };
     assert!(matches!(
-        core.change_settings(Some(&f.project), user_too()),
+        core.change_settings(Some(&f.project), user_too(), &[]),
         Err(api::ApiError::NoProject)
     ));
     let other = f.project.with_file_name("other");
     write(&other.join("main.ttl"), ONTOLOGY);
     open(&core, &other, false);
     for project in [Some(f.project.as_path()), None] {
-        let refused = core.change_settings(project, user_too());
+        let refused = core.change_settings(project, user_too(), &[]);
         assert_eq!(
             refused.map(|_| ()).map_err(|e| e.message().id.to_string()),
             Err("error-other-project".to_owned())
@@ -1997,6 +1999,7 @@ fn a_change_for_a_project_no_longer_open_is_refused() {
             options::CACHE_OFFLINE.key(),
             Some(SettingValueDto::Bool(true)),
         )],
+        &[],
     )
     .unwrap_or_else(|e| panic!("{e}"));
     assert!(core.settings().get(&options::CACHE_OFFLINE));
@@ -2111,6 +2114,7 @@ fn a_broken_file_blocks_its_layer_with_the_reason() {
                 options::WRITE_READ_BACK.key(),
                 Some(SettingValueDto::Bool(false)),
             )],
+            &[],
         );
         assert!(refused.is_err(), "{layer:?}");
     }
@@ -2149,6 +2153,7 @@ fn an_invalid_value_shows_with_its_option() {
             options::WRITE_READ_BACK.key(),
             None,
         )],
+        &[],
     )
     .unwrap_or_else(|e| panic!("{e}"));
     assert!(

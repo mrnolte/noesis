@@ -193,6 +193,7 @@ mod tests {
         options::PROJECT_NAME.key(),
         options::PROJECT_EXCLUDE.key(),
         options::PROJECT_LOCKED.key(),
+        options::DIAGNOSTICS_USER_RULES.key(),
         options::DIAGNOSTICS_RULES.key(),
         options::DIAGNOSTICS_GROUPS.key(),
         options::DIAGNOSTICS_EXCLUDE.key(),

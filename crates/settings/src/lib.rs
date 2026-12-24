@@ -25,9 +25,7 @@ pub mod workspace;
 mod wrong;
 
 pub use change::{Change, USER_SETTINGS, plan, plan_values, user_settings_file, write_planned};
-pub use diagnostics::{
-    DiagnosticSettings, RuleSetting, SEVERITIES, with_project_group, with_project_rule,
-};
+pub use diagnostics::{DiagnosticSettings, RuleSetting, SEVERITIES, with_project_rule};
 pub use document::Planned;
 pub use key::FileKey;
 pub use language::{LanguageTarget, with_language_target, with_language_target_changed};

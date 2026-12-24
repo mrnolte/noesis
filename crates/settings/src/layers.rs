@@ -257,6 +257,9 @@ fn position(text: &str, offset: usize) -> (usize, usize) {
     (line, column)
 }
 
+/// What does not fit in a value, with its place in the text and in the value.
+type Bad = (Option<Range<usize>>, At, Wrong);
+
 /// Reads the values of one file.
 struct Reader<'a> {
     text: &'a str,
@@ -390,7 +393,7 @@ impl Reader<'_> {
     /// The value of `spec` in `item`, checked; `None` if it does not count (a problem says why).
     fn value(&self, file: &mut LayerFile, spec: &Spec, item: &Item) -> Option<Entry> {
         let mut parts = Vec::new();
-        let mut bad: Vec<(Option<Range<usize>>, Wrong)> = Vec::new();
+        let mut bad: Vec<Bad> = Vec::new();
         let mut checked = Vec::new();
         let key = spec.key;
         let form = |form| Wrong::Form {
@@ -399,21 +402,21 @@ impl Reader<'_> {
         };
         let value = match spec.kind {
             Kind::Bool => item.as_bool().map(Value::Bool).or_else(|| {
-                bad.push((item.span(), form(Form::Bool)));
+                bad.push((item.span(), At::Whole, form(Form::Bool)));
                 None
             }),
             Kind::Int { min, max } | Kind::Millis { min, max } => match item.as_integer() {
                 Some(n) if (min..=max).contains(&n) => Some(Value::Int(n)),
                 _ => {
                     let millis = matches!(spec.kind, Kind::Millis { .. });
-                    bad.push((item.span(), form(Form::Int { min, max, millis })));
+                    bad.push((item.span(), At::Whole, form(Form::Int { min, max, millis })));
                     None
                 }
             },
             Kind::Choice(names) => match item.as_str().map(str::trim) {
                 Some(name) if names.contains(&name) => Some(Value::Text(name.to_owned())),
                 _ => {
-                    bad.push((item.span(), form(Form::Choice(names))));
+                    bad.push((item.span(), At::Whole, form(Form::Choice(names))));
                     None
                 }
             },
@@ -423,7 +426,7 @@ impl Reader<'_> {
                     (!text.is_empty()).then(|| Value::Text(text.to_owned()))
                 }
                 None => {
-                    bad.push((item.span(), form(Form::Text)));
+                    bad.push((item.span(), At::Whole, form(Form::Text)));
                     None
                 }
             },
@@ -439,20 +442,24 @@ impl Reader<'_> {
                                 list.push(text.trim().to_owned());
                             }
                             Some(_) => {}
-                            None => bad.push((element.span(), Wrong::Entries(key.to_owned()))),
+                            None => bad.push((
+                                element.span(),
+                                At::Whole,
+                                Wrong::Entries(key.to_owned()),
+                            )),
                         }
                     }
                     Some(Value::List(list))
                 }
                 None => {
-                    bad.push((item.span(), form(Form::TextList)));
+                    bad.push((item.span(), At::Whole, form(Form::TextList)));
                     None
                 }
             },
             Kind::TextMap | Kind::Rules | Kind::Flags => match item.as_table_like() {
                 Some(table) => Some(self.table(spec, table, &mut parts, &mut bad)),
                 None => {
-                    bad.push((item.span(), form(Form::Table)));
+                    bad.push((item.span(), At::Whole, form(Form::Table)));
                     None
                 }
             },
@@ -477,8 +484,9 @@ impl Reader<'_> {
                 checked.push(((at, wrong), range));
             }
         }
-        for (range, wrong) in bad {
-            file.problem(self.text, ProblemKind::Invalid, Some(key), wrong, range);
+        for (range, at, wrong) in bad {
+            let found = (at, wrong);
+            file.problem_at(self.text, ProblemKind::Invalid, Some(key), found, range);
         }
         for (found, range) in checked {
             file.problem_at(self.text, ProblemKind::Invalid, Some(key), found, range);
@@ -492,7 +500,7 @@ impl Reader<'_> {
         spec: &Spec,
         table: &dyn TableLike,
         parts: &mut Vec<(At, Range<usize>)>,
-        bad: &mut Vec<(Option<Range<usize>>, Wrong)>,
+        bad: &mut Vec<Bad>,
     ) -> Value {
         let key = spec.key;
         let mut map = Vec::new();
@@ -539,7 +547,8 @@ impl Reader<'_> {
                         _ => Form::Bool,
                     };
                     let key = key.to_owned();
-                    bad.push((span, Wrong::Entry { key, name, form }));
+                    let at = At::Key(name.clone());
+                    bad.push((span, at, Wrong::Entry { key, name, form }));
                 }
             }
         }
@@ -556,7 +565,7 @@ impl Reader<'_> {
         key: &str,
         item: &Item,
         parts: &mut Vec<(At, Range<usize>)>,
-        bad: &mut Vec<(Option<Range<usize>>, Wrong)>,
+        bad: &mut Vec<Bad>,
     ) -> Value {
         let mut out: Vec<TargetEntry> = Vec::new();
         let mut files: Vec<FileKey> = Vec::new();
@@ -564,6 +573,7 @@ impl Reader<'_> {
         if entries.is_empty() && !is_empty_array(item) {
             bad.push((
                 item.span(),
+                At::Whole,
                 Wrong::Form {
                     key: key.to_owned(),
                     form: Form::Tables,
@@ -584,7 +594,7 @@ impl Reader<'_> {
                     .next()
                     .and_then(|(name, _)| table.get_key_value(name))
                     .and_then(|(key, _)| key.span());
-                bad.push((span.or(first), Wrong::NoFile(key.to_owned())));
+                bad.push((span.or(first), At::Whole, Wrong::NoFile(key.to_owned())));
                 continue;
             };
             let file_key = match self.root {
@@ -594,6 +604,7 @@ impl Reader<'_> {
             if files.contains(&file_key) {
                 bad.push((
                     span,
+                    At::Whole,
                     Wrong::SecondFile {
                         key: key.to_owned(),
                         file: file.to_owned(),
@@ -605,7 +616,7 @@ impl Reader<'_> {
                 crate::language::target_texts(table.get(name), |value| {
                     let (key, name) = (key.to_owned(), name.to_owned());
                     let form = Form::Texts;
-                    bad.push((value.span(), Wrong::Entry { key, name, form }));
+                    bad.push((value.span(), At::Whole, Wrong::Entry { key, name, form }));
                 })
             };
             let entry = TargetEntry {
@@ -796,6 +807,23 @@ impl Settings {
             .collect()
     }
 
+    /// Whether the user's settings say something of the rule `rule` that counts unless the project does.
+    pub fn of_the_user(&self, rule: &str) -> bool {
+        let key = options::DIAGNOSTICS_RULES.key();
+        self.counts(key, Layer::User)
+            && matches!(self.value_at(key, Layer::User), Some(Value::Rules(rules)) if rules.contains_key(rule))
+    }
+
+    /// Whether what `layer` says of the option `key` counts: the project may leave out what its user says of rules.
+    fn counts(&self, key: &str, layer: Layer) -> bool {
+        let of_rules = [
+            options::DIAGNOSTICS_RULES.key(),
+            options::DIAGNOSTICS_GROUPS.key(),
+        ]
+        .contains(&key);
+        layer != Layer::User || !of_rules || self.get(&options::DIAGNOSTICS_USER_RULES)
+    }
+
     fn effective(&self, spec: &Spec, document: Option<&FileKey>) -> (Value, Layer) {
         let mut value = (spec.default)();
         let mut origin = Layer::Default;
@@ -803,6 +831,7 @@ impl Settings {
             .files()
             .into_iter()
             .filter_map(|file| file.values.get(spec.key).map(|entry| (entry, file.layer)))
+            .filter(|(_, layer)| self.counts(spec.key, *layer))
             .collect();
         if let (Some(file), Some(project)) = (document, &self.project) {
             layers.extend(

@@ -1,7 +1,7 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync } from "svelte";
 import { afterEach, expect, it } from "vitest";
-import type { SettingChangeDto, SettingLayer, SettingSpecDto, SettingsPageDto, SettingsStateDto, SettingValueDto } from "../api/bindings";
+import type { SettingChangeDto, SettingLayer, SettingSpecDto, SettingsPageDto, SettingsStateDto, SettingValueDto, SuppressionDto } from "../api/bindings";
 import { foreign, msg, worded } from "../i18n/i18n.svelte";
 import { uiSettings } from "../settings.svelte";
 import { Workspace } from "../shell/workspace.svelte";
@@ -70,7 +70,7 @@ class Files {
   /** Why the settings cannot be read. */
   unreadable = false;
   /** What was asked to change, in order. */
-  sent: { project: string | null; changes: SettingChangeDto[] }[] = [];
+  sent: { project: string | null; changes: SettingChangeDto[]; unsuppress: SuppressionDto[] }[] = [];
   /** The layer whose file cannot be written. */
   failing: SettingLayer | null = null;
   /** Holds the answers of the state back; each call releases the oldest one. */
@@ -95,7 +95,8 @@ class Files {
           value: project ?? own ?? value,
           origin: project ? "Project" : own ? "User" : "Default",
           set: [...(own ? [{ layer: "User" as const, value: own }] : []), ...(project ? [{ layer: "Project" as const, value: project }] : [])],
-          problems: this.problems.filter((p) => p.key === key).map(({ layer, index = null }) => ({ layer, index, message: this.why })),
+          entries: [],
+          problems: this.problems.filter((p) => p.key === key).map(({ layer, index = null }) => ({ layer, index, entry: null, message: this.why })),
         };
       }),
     };
@@ -204,9 +205,10 @@ it("apply_sends_only_what_differs", async () => {
     {
       project: "/p",
       changes: [
-        { layer: "User", key: "cache.offline", value: bool(true) },
-        { layer: "User", key: "popups.tooltip", value: int(700) },
+        { layer: "User", key: "cache.offline", entry: null, value: bool(true) },
+        { layer: "User", key: "popups.tooltip", entry: null, value: int(700) },
       ],
+      unsuppress: [],
     },
   ]);
   expect(closed()).toBe(0);
@@ -240,7 +242,7 @@ it("an_emptied_text_removes_its_entry", async () => {
   expect(field().value).toBe("ontology");
   press("Apply");
   await saved(files, 1);
-  expect(files.sent[0].changes).toEqual([{ layer: "Project", key: "new_entities.namespace", value: null }]);
+  expect(files.sent[0].changes).toEqual([{ layer: "Project", key: "new_entities.namespace", entry: null, value: null }]);
   // Without an entry there is nothing to remove, whatever was typed before.
   write(field(), "x");
   write(field(), "  ");
@@ -273,7 +275,7 @@ it("a_change_whose_layer_is_locked_meanwhile_can_be_discarded", async () => {
   await until(() => document.activeElement === document.querySelector('[role="dialog"]'));
   press("Apply");
   await saved(files, 1);
-  expect(files.sent[0].changes).toEqual([{ layer: "User", key: "cache.offline", value: bool(true) }]);
+  expect(files.sent[0].changes).toEqual([{ layer: "User", key: "cache.offline", entry: null, value: bool(true) }]);
 });
 
 it("a_reading_that_works_again_takes_its_error_away", async () => {
@@ -438,7 +440,7 @@ it("what_was_written_leaves_the_draft", async () => {
   files.failing = null;
   press("Apply");
   await saved(files, 2);
-  expect(files.sent[1].changes).toEqual([{ layer: "Project", key: "new_entities.namespace", value: text("https://e.org/") }]);
+  expect(files.sent[1].changes).toEqual([{ layer: "Project", key: "new_entities.namespace", entry: null, value: text("https://e.org/") }]);
   expect(document.querySelector('[role="alert"]')).toBeNull();
 });
 
@@ -458,7 +460,7 @@ it("reset_removes_the_entry_of_the_chosen_layer", async () => {
   expect(input("write.read_back").checked).toBe(true);
   press("Apply");
   await saved(files, 1);
-  expect(files.sent[0].changes).toEqual([{ layer: "User", key: "write.read_back", value: null }]);
+  expect(files.sent[0].changes).toEqual([{ layer: "User", key: "write.read_back", entry: null, value: null }]);
   expect(files.inProject).toEqual({ "write.read_back": bool(true) });
 });
 
@@ -475,7 +477,7 @@ it("a_value_of_the_layer_before_shows_until_the_project_has_its_own", async () =
   expect(words(row("write.read_back"))).not.toContain("are not checked for losses");
   press("Apply");
   await saved(files, 1);
-  expect(files.sent[0].changes).toEqual([{ layer: "Project", key: "write.read_back", value: bool(true) }]);
+  expect(files.sent[0].changes).toEqual([{ layer: "Project", key: "write.read_back", entry: null, value: bool(true) }]);
 });
 
 it("an_option_shows_once_the_one_it_depends_on_is_on", async () => {
@@ -551,7 +553,7 @@ it("an_invalid_value_in_a_file_shows_and_can_be_removed", async () => {
   expect(words(row("cache.offline"))).not.toContain("does not fit");
   press("Apply");
   await saved(files, 1);
-  expect(files.sent[0].changes).toEqual([{ layer: "User", key: "cache.offline", value: null }]);
+  expect(files.sent[0].changes).toEqual([{ layer: "User", key: "cache.offline", entry: null, value: null }]);
 });
 
 it("a_change_elsewhere_updates_untouched_rows_and_marks_touched_ones", async () => {
@@ -596,7 +598,7 @@ it("a_project_change_drops_drafts_of_the_project", async () => {
   await until(() => input("new_entities.namespace").value === "");
   press("Apply");
   await until(() => files.sent.length === 1);
-  expect(files.sent).toEqual([{ project: "/other", changes: [{ layer: "User", key: "cache.offline", value: bool(true) }] }]);
+  expect(files.sent).toEqual([{ project: "/other", changes: [{ layer: "User", key: "cache.offline", entry: null, value: bool(true) }], unsuppress: [] }]);
 });
 
 it("search_finds_titles_descriptions_and_keys_in_the_language_shown", async () => {

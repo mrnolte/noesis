@@ -3,6 +3,7 @@
 //! the problems are filtered out after the rules have run, so `noesis check`, the pills and the Problems window
 //! never see them.
 
+use camino::Utf8Path;
 use model::Snapshot;
 use serde::{Deserialize, Serialize};
 use settings::{FileKey, Suppression};
@@ -22,8 +23,8 @@ pub enum SuppressScope {
     File,
 }
 
-/// One entry of `suppressions.toml`, for the settings page; [`Core::unsuppress`](crate::Core::unsuppress) takes it
-/// back as it was given.
+/// One entry of `suppressions.toml`, for the settings page;
+/// [`Core::change_settings`](crate::Core::change_settings) takes it back as it was given to remove it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
 pub struct SuppressionDto {
     /// Its place among the entries when it was read; the entry itself counts, should they have moved since.
@@ -34,6 +35,17 @@ pub struct SuppressionDto {
     pub file: String,
     /// The place; `None`: the whole file.
     pub at: Option<String>,
+}
+
+impl SuppressionDto {
+    /// The entry of the project in `root` it shows.
+    pub(crate) fn entry(&self, root: &Utf8Path) -> Suppression {
+        Suppression {
+            rule: self.rule.clone(),
+            file: FileKey::of(root, Utf8Path::new(&self.file)),
+            at: self.at.clone(),
+        }
+    }
 }
 
 /// The name of the place of `location` in the file (`prefix:prov`, `axiom:…`), stable over sessions; `None` for a

@@ -56,7 +56,8 @@ class Project {
           value: own ?? value,
           origin: own ? "Project" : "Default",
           set: own ? [{ layer: "Project", value: own }] : [],
-          problems: this.problems.filter((p) => p.key === key).map(({ index }) => ({ layer: "Project", index, message: foreign("does not fit") })),
+          entries: [],
+          problems: this.problems.filter((p) => p.key === key).map(({ index }) => ({ layer: "Project", index, entry: null, message: foreign("does not fit") })),
         };
       }),
     };
@@ -157,7 +158,7 @@ it("entries_are_added_changed_moved_and_removed", async () => {
   expect(texts(LANGUAGES)).toEqual([" x-𝔘 ", "en"]);
   expect(document.activeElement).toBe(fields(LANGUAGES)[1]);
   await apply(files, 1);
-  expect(files.sent).toEqual([{ layer: "Project", key: LANGUAGES, value: list("x-𝔘", "en") }]);
+  expect(files.sent).toEqual([{ layer: "Project", key: LANGUAGES, entry: null, value: list("x-𝔘", "en") }]);
 });
 
 it("alt_and_the_arrows_move_an_entry_and_keep_the_focus", async () => {
@@ -194,7 +195,7 @@ it("an_emptied_list_is_saved_as_empty_and_reset_removes_it", async () => {
   expect(words(row(NAMES))).toContain("No Entries");
   expect(document.activeElement).toBe(button("Add", row(NAMES)));
   await apply(files, 1);
-  expect(files.sent[0]).toEqual({ layer: "Project", key: NAMES, value: names() });
+  expect(files.sent[0]).toEqual({ layer: "Project", key: NAMES, entry: null, value: names() });
   await press("Reset Sources of Names");
   // The sources of the layer before show again.
   expect(entries(NAMES)).toHaveLength(10);

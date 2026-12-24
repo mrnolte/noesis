@@ -5,7 +5,10 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use api::dto::ErrorDto;
-use api::{Core, Diagnostic, Event, OpenOptions, QuickFixKind, Severity, rules};
+use api::{
+    Core, Diagnostic, Event, OpenOptions, QuickFixKind, SettingChangeDto, SettingLayer,
+    SettingValueDto, Severity, rules,
+};
 use camino::{Utf8Path, Utf8PathBuf};
 
 const ONTOLOGY: &str = "@prefix : <http://e/o#> .
@@ -290,8 +293,8 @@ fn rules_switched_in_the_settings() {
         find(&core, rules::LITERAL_NO_LANGUAGE).map(|d| d.severity),
         Some(Severity::Error)
     );
-    core.set_diagnostic_group("modeling", false)
-        .unwrap_or_else(|e| panic!("{e}"));
+    let off = Some(SettingValueDto::Bool(false));
+    change(&core, vec![entry(GROUPS, "modeling", off)], &[]);
     assert!(
         check(&core)
             .iter()
@@ -308,8 +311,7 @@ fn rules_switched_in_the_settings() {
         .unwrap_or_else(|e| panic!("{e}"));
     core.set_diagnostic_rule(rules::LITERAL_NO_LANGUAGE, true, None)
         .unwrap_or_else(|e| panic!("{e}"));
-    core.set_diagnostic_group("modeling", true)
-        .unwrap_or_else(|e| panic!("{e}"));
+    change(&core, vec![entry(GROUPS, "modeling", None)], &[]);
     let settings = fs::read_to_string(f.project.join(".noesis/settings.toml")).unwrap_or_default();
     assert!(!settings.contains("diagnostics"), "{settings}");
 }
@@ -1785,8 +1787,11 @@ fn disabling_a_rule_is_undoable() {
         .find(|r| r.id == rules::PREFIX_UNUSED)
         .map(|r| r.group)
         .unwrap_or_else(|| panic!("the rule's group"));
-    core.set_diagnostic_group(&group, false)
-        .unwrap_or_else(|e| panic!("{e}"));
+    change(
+        &core,
+        vec![entry(GROUPS, &group, Some(SettingValueDto::Bool(false)))],
+        &[],
+    );
     assert!(!shown(&core));
     core.undo().unwrap_or_else(|e| panic!("{e}"));
     assert!(shown(&core));
@@ -1905,29 +1910,465 @@ fn the_file_of_a_suppressed_axiom_is_the_one_its_entry_names() {
     assert!(find(&again, rules::OWL_UNDECLARED_ENTITY).is_none());
 }
 
+const RULES: &str = "diagnostics.rules";
+const GROUPS: &str = "diagnostics.groups";
+
+/// A change of the entry `name` of the project's table `key`.
+fn entry(key: &str, name: &str, value: Option<SettingValueDto>) -> SettingChangeDto {
+    SettingChangeDto {
+        layer: SettingLayer::Project,
+        key: key.to_owned(),
+        entry: Some(name.to_owned()),
+        value,
+    }
+}
+
+fn severity(name: &str) -> Option<SettingValueDto> {
+    Some(SettingValueDto::Text(name.to_owned()))
+}
+
+/// Makes `changes` and lifts `unsuppress` in the settings of the open project.
+fn change(
+    core: &Core,
+    changes: Vec<SettingChangeDto>,
+    unsuppress: &[api::SuppressionDto],
+) -> api::dto::AppliedDto {
+    let project = core.settings_state().project.unwrap_or_default();
+    core.change_settings(Some(Utf8Path::new(&project)), changes, unsuppress)
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn suppressed(core: &Core) -> Vec<api::SuppressionDto> {
+    core.suppressions().unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn label(applied: &api::dto::AppliedDto) -> Option<&str> {
+    applied.label.as_ref().map(|label| label.id.as_ref())
+}
+
 #[test]
-fn unsuppress() {
+fn an_unsuppressed_problem_shows_again() {
     use api::SuppressScope;
     let f = fixture();
     let (core, _) = open(&f.project);
     let unused = unused_prefix(&core);
     core.suppress_diagnostic(&unused.id, SuppressScope::Here)
         .unwrap_or_else(|e| panic!("{e}"));
-    let listed = core.suppressions().unwrap_or_else(|e| panic!("{e}"));
+    let listed = suppressed(&core);
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].rule, rules::PREFIX_UNUSED);
     assert_eq!(listed[0].file, "main.ttl");
-    core.unsuppress(&listed[0])
-        .unwrap_or_else(|e| panic!("{e}"));
+    let applied = change(&core, Vec::new(), &listed);
+    assert_eq!(label(&applied), Some("undo-unsuppress"));
     assert!(check(&core).iter().any(|d| d.id == unused.id));
-    assert!(core.suppressions().unwrap_or_default().is_empty());
-    // Gone already: no second step.
-    let again = core
-        .unsuppress(&listed[0])
-        .unwrap_or_else(|e| panic!("{e}"));
-    assert!(!again.effect);
+    assert!(suppressed(&core).is_empty());
     core.undo().unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(core.suppressions().unwrap_or_default().len(), 1);
+    assert_eq!(suppressed(&core), listed);
+    assert!(check(&core).iter().all(|d| d.id != unused.id));
+}
+
+#[test]
+fn a_suppression_already_gone_is_no_error() {
+    use api::SuppressScope;
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let unused = unused_prefix(&core);
+    core.suppress_diagnostic(&unused.id, SuppressScope::Here)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let listed = suppressed(&core);
+    fs::write(suppressions_file(&f), "version = 1\n").unwrap_or_else(|e| panic!("{e}"));
+    assert!(!change(&core, Vec::new(), &listed).effect);
+    // What is changed with it still is.
+    let off = Some(SettingValueDto::Bool(false));
+    let applied = change(
+        &core,
+        vec![entry(RULES, rules::PREFIX_UNUSED, off)],
+        &listed,
+    );
+    assert!(applied.effect);
+    assert!(find(&core, rules::PREFIX_UNUSED).is_none());
+}
+
+#[test]
+fn rules_groups_and_suppressions_change_in_one_undo_step() {
+    use api::SuppressScope;
+    let f = fixture();
+    let settings = f.project.join(".noesis/settings.toml");
+    let local = f.project.join(".noesis/settings.local.toml");
+    fs::create_dir_all(f.project.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        &settings,
+        "version = 1\r\n[diagnostics.rules] # ours\r\n# 🦉\r\n\"no.such-rule\" = false\r\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        &local,
+        "[diagnostics.rules]\n\"import.unused\" = \"Error\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let (core, _) = open(&f.project);
+    let unused = unused_prefix(&core);
+    core.suppress_diagnostic(&unused.id, SuppressScope::Here)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let files = [settings.clone(), local, suppressions_file(&f)];
+    let read = || files.each_ref().map(|file| fs::read(file).ok());
+    let steps = || core.undo_state().unwrap_or_else(|e| panic!("{e}")).undo_len;
+    let (before, count) = (read(), steps());
+    let reset = SettingChangeDto {
+        layer: SettingLayer::ProjectLocal,
+        ..entry(RULES, "import.unused", None)
+    };
+    let applied = change(
+        &core,
+        vec![
+            entry(RULES, rules::LITERAL_NO_LANGUAGE, severity("Error")),
+            entry(GROUPS, "modeling", Some(SettingValueDto::Bool(false))),
+            reset,
+        ],
+        &suppressed(&core),
+    );
+    assert_eq!(label(&applied), Some("undo-change-settings"));
+    assert_eq!(steps(), count + 1);
+    let after = read();
+    assert!(
+        before
+            .iter()
+            .zip(&after)
+            .all(|(before, after)| before != after)
+    );
+    let text = fs::read_to_string(&settings).unwrap_or_default();
+    assert!(
+        text.contains("[diagnostics.rules] # ours\r\n# 🦉\r\n\"no.such-rule\" = false\r\n"),
+        "{text}"
+    );
+    assert_eq!(
+        find(&core, rules::LITERAL_NO_LANGUAGE).map(|d| d.severity),
+        Some(Severity::Error)
+    );
+    assert!(find(&core, rules::PREFIX_UNUSED).is_some());
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(read(), before);
+    assert!(find(&core, rules::PREFIX_UNUSED).is_none());
+    core.redo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(read(), after);
+}
+
+#[test]
+fn a_broken_suppressions_file_leaves_the_settings_alone() {
+    use api::SuppressScope;
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let unused = unused_prefix(&core);
+    core.suppress_diagnostic(&unused.id, SuppressScope::Here)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let listed = suppressed(&core);
+    let off = || {
+        let off = Some(SettingValueDto::Bool(false));
+        vec![entry(RULES, rules::PREFIX_UNUSED, off)]
+    };
+    for broken in ["[[suppress\n", "version = 99\n"] {
+        fs::write(suppressions_file(&f), broken).unwrap_or_else(|e| panic!("{e}"));
+        let refused = core.change_settings(Some(&f.project), off(), &listed);
+        assert!(refused.is_err(), "{broken}: {refused:?}");
+        assert!(!f.project.join(".noesis/settings.toml").exists());
+        let left = fs::read_to_string(suppressions_file(&f)).unwrap_or_default();
+        assert_eq!(left, broken);
+    }
+    // Without that file to change, the rule does.
+    assert!(change(&core, off(), &[]).effect);
+}
+
+/// A core over `project` whose user has the settings `user`.
+fn open_as(project: &Utf8Path, user: &api::UserSettings) -> (Core, Receiver<Event>) {
+    let core = Core::with(api::CoreOptions {
+        user_settings: user.clone(),
+        ..api::CoreOptions::default()
+    })
+    .unwrap_or_else(|e| panic!("core: {e}"));
+    let events = core.subscribe();
+    let options = OpenOptions {
+        offline: true,
+        cache: Some(project.with_file_name("cache")),
+        ..OpenOptions::default()
+    };
+    core.open_project(project, &options)
+        .unwrap_or_else(|e| panic!("{project}: {e}"));
+    (core, events)
+}
+
+/// The settings of a user who turned a rule and a group off, beside the project of `f`, and their file.
+fn picky_user(f: &Fixture) -> (api::UserSettings, Utf8PathBuf) {
+    let file = f.project.with_file_name("user.toml");
+    let text = "version = 1\n[diagnostics.rules]\n\"prefix.unused\" = false\n\"import.unused\" = \"Error\"\n[diagnostics.groups]\nmodeling = false\n";
+    fs::write(&file, text).unwrap_or_else(|e| panic!("{e}"));
+    (api::UserSettings::at(file.clone()), file)
+}
+
+fn of_the_user(change: SettingChangeDto) -> SettingChangeDto {
+    SettingChangeDto {
+        layer: SettingLayer::User,
+        ..change
+    }
+}
+
+fn modeling(core: &Core) -> bool {
+    check(core).iter().any(|d| d.rule.starts_with("modeling."))
+}
+
+#[test]
+fn the_default_severity_removes_the_entry() {
+    let f = fixture();
+    let (user, file) = picky_user(&f);
+    let (core, _) = open_as(&f.project, &user);
+    let on = || Some(SettingValueDto::Bool(true));
+    let applied = change(
+        &core,
+        vec![
+            of_the_user(entry(
+                RULES,
+                "import.unused",
+                severity(default("import.unused")),
+            )),
+            of_the_user(entry(RULES, "prefix.unused", on())),
+            of_the_user(entry(GROUPS, "modeling", on())),
+        ],
+        &[],
+    );
+    // The user's file has no undo.
+    assert!(!applied.effect);
+    assert_eq!(
+        fs::read_to_string(&file).unwrap_or_default(),
+        "version = 1\n"
+    );
+    assert!(find(&core, rules::PREFIX_UNUSED).is_some() && modeling(&core));
+    assert!(!f.project.join(".noesis").exists());
+}
+
+#[test]
+fn the_project_keeps_the_default_against_its_user() {
+    let f = fixture();
+    let settings = f.project.join(".noesis/settings.toml");
+    let (user, _) = picky_user(&f);
+    let (core, _) = open_as(&f.project, &user);
+    assert!(find(&core, rules::PREFIX_UNUSED).is_none() && !modeling(&core));
+    let severity_now = || find(&core, rules::PREFIX_UNUSED).map(|d| d.severity.name());
+    let by_itself = Some(default("prefix.unused"));
+    change(
+        &core,
+        vec![
+            entry(RULES, "prefix.unused", severity(default("prefix.unused"))),
+            entry(GROUPS, "modeling", Some(SettingValueDto::Bool(true))),
+        ],
+        &[],
+    );
+    assert_eq!(severity_now(), by_itself);
+    assert!(modeling(&core));
+    let text = fs::read_to_string(&settings).unwrap_or_default();
+    assert!(text.contains("modeling = true"), "{text}");
+    // Only without the entries the user decides again.
+    let reset = [(RULES, "prefix.unused"), (GROUPS, "modeling")];
+    change(
+        &core,
+        reset.map(|(key, name)| entry(key, name, None)).to_vec(),
+        &[],
+    );
+    assert!(severity_now().is_none() && !modeling(&core));
+    // Turned off and on again as the menu of a problem does it.
+    let switch = |on| {
+        core.set_diagnostic_rule("prefix.unused", on, None)
+            .unwrap_or_else(|e| panic!("{e}"));
+    };
+    switch(true);
+    assert_eq!(severity_now(), by_itself);
+    switch(false);
+    assert!(severity_now().is_none());
+    // Where the user says nothing of it, no entry is left.
+    change(&core, vec![entry(RULES, "prefix.unused", None)], &[]);
+    change(
+        &core,
+        vec![of_the_user(entry(RULES, "prefix.unused", None))],
+        &[],
+    );
+    switch(false);
+    switch(true);
+    let text = fs::read_to_string(&settings).unwrap_or_default();
+    assert!(!text.contains("prefix.unused"), "{text}");
+}
+
+#[test]
+fn a_project_can_leave_out_what_its_user_says_of_rules() {
+    let f = fixture();
+    let (user, _) = picky_user(&f);
+    let (core, _) = open_as(&f.project, &user);
+    assert!(find(&core, rules::PREFIX_UNUSED).is_none());
+    let use_them = |on| SettingChangeDto {
+        layer: SettingLayer::Project,
+        key: "diagnostics.user_rules".to_owned(),
+        entry: None,
+        value: Some(SettingValueDto::Bool(on)),
+    };
+    change(&core, vec![use_them(false)], &[]);
+    assert!(find(&core, rules::PREFIX_UNUSED).is_some() && modeling(&core));
+    // What the user says is still told.
+    let state = core.settings_state();
+    let told = state
+        .options
+        .iter()
+        .filter(|option| [RULES, GROUPS].contains(&option.key.as_str()))
+        .flat_map(|option| &option.entries)
+        .filter(|entry| entry.layer == SettingLayer::User)
+        .count();
+    assert_eq!(told, 3);
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(find(&core, rules::PREFIX_UNUSED).is_none() && !modeling(&core));
+}
+
+#[test]
+fn a_rule_of_the_user_counts_in_every_open_project_at_once() {
+    let (one, two) = (fixture(), fixture());
+    let user = api::UserSettings::at(one.project.with_file_name("user.toml"));
+    let (first, _) = open_as(&one.project, &user);
+    let (second, events) = open_as(&two.project, &user);
+    for core in [&first, &second] {
+        assert!(find(core, rules::PREFIX_UNUSED).is_some());
+    }
+    while events.try_recv().is_ok() {}
+    let off = Some(SettingValueDto::Bool(false));
+    change(
+        &first,
+        vec![of_the_user(entry(RULES, "prefix.unused", off))],
+        &[],
+    );
+    let deadline = Instant::now() + GUARD;
+    let mut told = false;
+    while !told && Instant::now() < deadline {
+        told = matches!(
+            events.recv_timeout(Duration::from_millis(50)),
+            Ok(Event::DiagnosticsChanged(changed)) if changed.all
+        );
+    }
+    assert!(told, "the other window was not told");
+    for core in [&first, &second] {
+        assert!(find(core, rules::PREFIX_UNUSED).is_none());
+    }
+}
+
+/// The severity `rule` has by itself.
+fn default(rule: &str) -> &'static str {
+    analysis::rule_info(rule).map_or("", |rule| rule.severity.name())
+}
+
+#[test]
+fn a_local_value_is_listed_and_can_be_reset() {
+    let f = fixture();
+    let local = f.project.join(".noesis/settings.local.toml");
+    fs::create_dir_all(f.project.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        &local,
+        "version = 1\n[diagnostics.rules]\n\"prefix.unused\" = false\n\"no.such\" = \"Info\"\n\"import.unused\" = \"Nope\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        f.project.join(".noesis/settings.toml"),
+        "[diagnostics.rules]\n\"prefix.unused\" = \"Error\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let (core, _) = open(&f.project);
+    let state = || {
+        let state = core.settings_state();
+        let found = state.options.into_iter().find(|option| option.key == RULES);
+        found.unwrap_or_else(|| panic!("the rules"))
+    };
+    let listed = |layer: SettingLayer, name: &str, value| api::SettingEntryDto {
+        layer,
+        name: name.to_owned(),
+        value,
+    };
+    let text = |text: &str| SettingValueDto::Text(text.to_owned());
+    let (project, here) = (SettingLayer::Project, SettingLayer::ProjectLocal);
+    let now = state();
+    assert_eq!(
+        now.entries,
+        [
+            listed(project, "prefix.unused", text("Error")),
+            listed(here, "no.such", text("Info")),
+            listed(here, "prefix.unused", SettingValueDto::Bool(false)),
+        ]
+    );
+    let mut problems: Vec<_> = now
+        .problems
+        .iter()
+        .map(|problem| {
+            let id = problem.message.id.to_string();
+            (problem.layer, problem.entry.as_deref(), id)
+        })
+        .collect();
+    problems.sort_by_key(|(_, entry, _)| *entry);
+    assert_eq!(
+        problems,
+        [
+            (here, Some("import.unused"), "setting-entry".to_owned()),
+            (here, Some("no.such"), "setting-no-rule".to_owned()),
+        ]
+    );
+    assert!(find(&core, rules::PREFIX_UNUSED).is_none());
+    // Where the project says otherwise, the default is a value to write.
+    let local_entry = |name, value| SettingChangeDto {
+        layer: SettingLayer::ProjectLocal,
+        ..entry(RULES, name, value)
+    };
+    let by_itself = local_entry("prefix.unused", severity(default("prefix.unused")));
+    change(&core, vec![by_itself], &[]);
+    assert_eq!(
+        find(&core, rules::PREFIX_UNUSED).map(|d| d.severity.name()),
+        Some(default("prefix.unused"))
+    );
+    let all = ["prefix.unused", "no.such", "import.unused"].map(|name| local_entry(name, None));
+    change(&core, all.to_vec(), &[]);
+    assert_eq!(
+        find(&core, rules::PREFIX_UNUSED).map(|d| d.severity),
+        Some(Severity::Error)
+    );
+    assert_eq!(
+        fs::read_to_string(&local).unwrap_or_default(),
+        "version = 1\n"
+    );
+    let now = state();
+    assert_eq!((now.entries.len(), now.problems.len()), (1, 0));
+}
+
+#[test]
+fn an_entry_that_does_not_fit_is_refused() {
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    let off = || Some(SettingValueDto::Bool(false));
+    let of_a_document = SettingChangeDto {
+        layer: SettingLayer::Document,
+        ..entry(GROUPS, "modeling", off())
+    };
+    for (change, why) in [
+        (entry(RULES, "no.such", off()), "setting-no-rule"),
+        (entry(RULES, "", off()), "setting-no-rule"),
+        (
+            entry(RULES, "import.unused", severity("Nope")),
+            "error-setting-value",
+        ),
+        (entry(GROUPS, "nothing", off()), "setting-no-group"),
+        (
+            entry(GROUPS, "modeling", severity("Error")),
+            "error-setting-value",
+        ),
+        (entry("write.read_back", "x", off()), "error-setting-value"),
+        (of_a_document, "error-setting-layer"),
+    ] {
+        let refused = core.change_settings(Some(&f.project), vec![change.clone()], &[]);
+        assert_eq!(
+            refused.map_err(|e| e.message().id.to_string()).err(),
+            Some(why.to_owned()),
+            "{change:?}"
+        );
+    }
+    assert!(!f.project.join(".noesis").exists());
 }
 
 #[test]
@@ -2565,7 +3006,7 @@ fn unsuppress_preserves_other_rules_after_external_reordering() {
     assert_eq!(shown.len(), 2);
     assert_eq!(shown[0].rule, rules::PREFIX_UNUSED);
     fs::write(&path, format!("{b}{a}")).expect("reorder");
-    let result = core.unsuppress(&shown[0]);
+    change(&core, Vec::new(), &shown[..1]);
     let remaining = core.suppressions().expect("reread");
     assert!(
         remaining
@@ -2574,9 +3015,7 @@ fn unsuppress_preserves_other_rules_after_external_reordering() {
         "unsuppress removed the other rule: {:?}",
         remaining.iter().map(|s| &s.rule).collect::<Vec<_>>()
     );
-    if result.is_ok() {
-        assert_eq!(remaining.len(), 1);
-    }
+    assert_eq!(remaining.len(), 1);
 }
 
 #[test]

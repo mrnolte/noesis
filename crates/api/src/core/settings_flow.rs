@@ -8,13 +8,16 @@ use camino::{Utf8Path, Utf8PathBuf};
 use settings::{Applies, Change, Layer, ProjectLayers, Settings, Value, options};
 
 use super::{Core, Request};
+use crate::diagnostic::suppress::SuppressionDto;
 use crate::dto::AppliedDto;
 use crate::error::ApiError;
 use crate::event::{Event, ProjectRenamed, SettingsChanged};
 use crate::message::msg;
 use crate::project::ProjectState;
 use crate::settings_checks::CHECKS;
-use crate::settings_dto::{SettingChangeDto, SettingValueDto, SettingsStateDto, checked};
+use crate::settings_dto::{
+    SettingChangeDto, SettingValueDto, SettingsStateDto, checked, checked_entry,
+};
 
 /// Hands one option to its part with its value in `after`.
 type Push = fn(&Core, &Settings);
@@ -214,25 +217,31 @@ impl Core {
             Ok(AppliedDto::none(self.inner.snapshots.latest().revision()))
         } else {
             let state = self.project()?;
-            self.change_project_file(&state, layer, &change)
+            self.change_project_files(&state, &[(layer, change.to_vec())], &[])
         }
     }
 
-    /// Makes `changes` as [`set_setting`](Core::set_setting) does, all or, if one is not valid, none; `project` is the
-    /// folder of the project those of project layers are for, refused if it is not the open one. Each file is written
-    /// once, the user's first, and the changes of a project file are one undoable step. A file that cannot be changed
-    /// (broken, of a newer version) refuses them all before the first is written; if writing one fails all the same,
-    /// the changes of the files before it stay.
+    /// Makes `changes` as [`set_setting`](Core::set_setting) does and removes the entries `unsuppress` of the
+    /// suppressions (as [`suppressions`](Core::suppressions) gave them; one that is gone already is no error), all or,
+    /// if one is not valid, none. `project` is the folder of the project those of project layers and the suppressions
+    /// are for, refused if it is not the open one. The user's file is written first; those of the project change as one
+    /// undoable step, all or none. A file that cannot be changed (broken, of a newer version) refuses everything before
+    /// the first is written; if writing the project's fails all the same, the changes of the user's file stay.
     pub fn change_settings(
         &self,
         project: Option<&Utf8Path>,
         changes: Vec<SettingChangeDto>,
+        unsuppress: &[SuppressionDto],
     ) -> Result<AppliedDto, ApiError> {
         let changes = changes
             .into_iter()
             .map(|change| {
                 let layer = Layer::from(change.layer);
-                Ok((layer, checked(layer, &change.key, change.value)?))
+                let change = match &change.entry {
+                    Some(name) => checked_entry(layer, &change.key, name, change.value)?,
+                    None => checked(layer, &change.key, change.value)?,
+                };
+                Ok((layer, change))
             })
             .collect::<Result<Vec<(Layer, Change)>, ApiError>>()?;
         let of = |wanted: Layer| -> Vec<Change> {
@@ -244,7 +253,8 @@ impl Core {
             self.as_spelled(wanted, &mut own);
             own
         };
-        let state = if changes.iter().any(|(layer, _)| *layer != Layer::User) {
+        let of_a_project = |(layer, _): &(Layer, Change)| *layer != Layer::User;
+        let state = if !unsuppress.is_empty() || changes.iter().any(of_a_project) {
             let state = self.project()?;
             if project != Some(state.settings_to_change()?) {
                 return Err(ApiError::Invalid(msg!("error-other-project")));
@@ -264,47 +274,77 @@ impl Core {
             self.inner.user_settings.plan_values(&user)?;
         }
         if let Some(state) = &state {
-            for (layer, own) in &of_project {
-                settings::plan_values(&settings_file(state.settings_to_change()?, *layer), own)?;
-            }
+            project_plans(state.settings_to_change()?, &of_project, unsuppress)?;
         }
         if !user.is_empty() {
             self.inner.user_settings.change_values(&user)?;
         }
-        let mut applied = AppliedDto::none(self.inner.snapshots.latest().revision());
-        if let Some(state) = state {
-            for (layer, own) in &of_project {
-                applied = self.change_project_file(&state, *layer, own)?;
-            }
+        match state {
+            Some(state) => self.change_project_files(&state, &of_project, unsuppress),
+            None => Ok(AppliedDto::none(self.inner.snapshots.latest().revision())),
         }
-        Ok(applied)
     }
 
-    /// Makes `changes` in the file of the project layer `layer` of the project `state`, as one undoable step; refused
-    /// if that project is not open any more.
-    fn change_project_file(
+    /// Makes `changes`, those of each project layer, in the files of the project `state` and removes the entries
+    /// `unsuppress` of its suppressions, as one undoable step; refused if that project is not open any more.
+    fn change_project_files(
         &self,
         state: &ProjectState,
-        layer: Layer,
-        changes: &[Change],
+        changes: &[(Layer, Vec<Change>)],
+        unsuppress: &[SuppressionDto],
     ) -> Result<AppliedDto, ApiError> {
         let root = state.settings_to_change()?;
-        let file = settings_file(root, layer);
-        let label = match changes {
-            [change] => msg!("undo-change-setting", key = text(change.key)),
+        let mut each = changes.iter().flat_map(|(_, own)| own);
+        let label = match (each.next(), each.next(), unsuppress) {
+            (Some(change), None, []) => {
+                let key = match &change.entry {
+                    Some(name) => format!("{}.{name}", change.key),
+                    None => change.key.to_owned(),
+                };
+                msg!("undo-change-setting", key = text(key))
+            }
+            (None, None, [one]) => msg!("undo-unsuppress", rule = text(one.rule.clone())),
             _ => msg!("undo-change-settings"),
         };
-        let applied = self.settings_step(&state.session, &file, label, || {
-            Ok(settings::plan_values(&file, changes)?)
+        let applied = self.settings_files_step(&state.session, label, || {
+            project_plans(root, changes, unsuppress)
         })?;
         // The change is made and undoable; keeping the file out of Git is a help on top that may fail.
-        if layer == Layer::ProjectLocal
+        if changes
+            .iter()
+            .any(|(layer, _)| *layer == Layer::ProjectLocal)
             && let Err(err) = crate::settings_dto::ignore_local_settings(root)
         {
             tracing::warn!(%err, "cannot keep the local settings out of Git");
         }
         Ok(applied)
     }
+}
+
+/// Plans `changes`, those of each project layer, and the removal of the suppressions `unsuppress` on the files of the
+/// project in `root` as they are now, each file with its plan.
+fn project_plans(
+    root: &Utf8Path,
+    changes: &[(Layer, Vec<Change>)],
+    unsuppress: &[SuppressionDto],
+) -> Result<Vec<(Utf8PathBuf, settings::Planned)>, ApiError> {
+    let mut plans = changes
+        .iter()
+        .map(|(layer, own)| {
+            let file = settings_file(root, *layer);
+            let planned = settings::plan_values(&file, own)?;
+            Ok((file, planned))
+        })
+        .collect::<Result<Vec<_>, ApiError>>()?;
+    if !unsuppress.is_empty() {
+        let shown: Vec<_> = unsuppress
+            .iter()
+            .map(|shown| (shown.entry(root), shown.index))
+            .collect();
+        let planned = settings::without_suppressions(root, &shown)?;
+        plans.push((root.join(settings::SUPPRESSIONS), planned));
+    }
+    Ok(plans)
 }
 
 /// The file of the project layer `layer` of the project in `root`.

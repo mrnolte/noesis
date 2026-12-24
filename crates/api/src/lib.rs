@@ -94,9 +94,9 @@ pub use save::{
 pub use settings::{Layer, USER_SETTINGS, UnsavedOnClose, options, user_settings_file};
 pub use settings_dto::{
     NameLangDto, NameSourceDto, SettingAtDto, SettingChangeDto, SettingCheckDto, SettingChoiceDto,
-    SettingFaultDto, SettingLayer, SettingProblemDto, SettingSpecDto, SettingStateDto,
-    SettingValueDto, SettingWarningDto, SettingsFileDto, SettingsStateDto, check_setting,
-    settings_schema,
+    SettingEntryDto, SettingFaultDto, SettingLayer, SettingProblemDto, SettingSpecDto,
+    SettingStateDto, SettingValueDto, SettingWarningDto, SettingsFileDto, SettingsStateDto,
+    check_setting, settings_schema,
 };
 pub use settings_pages::{SettingsPageDto, SettingsSectionDto, settings_pages};
 pub use stats::{Counts, DocumentStats, Stats};

@@ -417,6 +417,31 @@ expression: schema
     "applies": "on-read"
   },
   {
+    "key": "diagnostics.user_rules",
+    "kind": "bool",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "default": {
+      "type": "Bool",
+      "value": true
+    },
+    "title": {
+      "id": "option-diagnostics-user-rules-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-diagnostics-user-rules",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "Project"
+    ],
+    "when": null,
+    "applies": "recheck"
+  },
+  {
     "key": "diagnostics.rules",
     "kind": "rules",
     "range": null,
@@ -433,6 +458,7 @@ expression: schema
     },
     "warning": null,
     "levels": [
+      "User",
       "Project",
       "ProjectLocal"
     ],
@@ -456,6 +482,7 @@ expression: schema
     },
     "warning": null,
     "levels": [
+      "User",
       "Project",
       "ProjectLocal"
     ],

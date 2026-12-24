@@ -273,10 +273,11 @@ doc: DocIdDto | null } | null, ErrorDto>(__TAURI_INVOKE("problem_group_of", { pa
 	/**  What the settings files of the user and of the project of this window say. */
 	settingsState: () => typedError<SettingsStateDto, ErrorDto>(__TAURI_INVOKE("settings_state")),
 	/**
-	 *  Changes options of the user's and the project's settings, all or, if one is not valid, none; `project` is the folder
-	 *  of the project they were shown for. Every window and core follows.
+	 *  Changes options of the user's and the project's settings and removes the entries `unsuppress` of the project's
+	 *  suppressions, all or, if one is not valid, none; `project` is the folder of the project they were shown for. Every
+	 *  window and core follows.
 	 */
-	changeSettings: (project: string | null, changes: SettingChangeDto[]) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("change_settings", { project, changes })),
+	changeSettings: (project: string | null, changes: SettingChangeDto[], unsuppress: SuppressionDto[]) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("change_settings", { project, changes, unsuppress })),
 	/**  Saves the documents `docs`; each that fails is in the report with the reason. */
 	save: (docs: DocIdDto[], request: SaveRequest) => typedError<SaveReport, ErrorDto>(__TAURI_INVOKE("save", { docs, request })),
 	/**  Saves every document with unsaved changes („Save All“). */
@@ -431,8 +432,6 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 	suppressDiagnostic: (id: string, scope: SuppressScope) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("suppress_diagnostic", { id, scope })),
 	/**  The entries of the project's suppressions. */
 	suppressions: () => typedError<SuppressionDto[], ErrorDto>(__TAURI_INVOKE("suppressions")),
-	/**  Removes an entry of the project's suppressions. */
-	unsuppress: (suppression: SuppressionDto) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("unsuppress", { suppression })),
 	/**  One page of a group of the Problems window. */
 	problemPage: (key: ProblemGroupKey, filter: ProblemFilter, offset: number, limit: number) => typedError<ProblemPage, ErrorDto>(__TAURI_INVOKE("problem_page", { key, filter, offset, limit })),
 	/**  The marks of the scroll bar of a source text. */
@@ -468,8 +467,6 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 "WeakWarning" | 
 /**  For information. */
 "Info" | null) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("set_diagnostic_rule", { rule, enabled, severity })),
-	/**  Switches a group of rules on or off; one undoable step. */
-	setDiagnosticGroup: (group: string, enabled: boolean) => typedError<AppliedDto, ErrorDto>(__TAURI_INVOKE("set_diagnostic_group", { group, enabled })),
 	/**  What the quick fix with the key `fix` would change. */
 	previewQuickFix: (id: string, fix: string, input: string | null) => typedError<QuickFixPreview, ErrorDto>(__TAURI_INVOKE("preview_quick_fix", { id, fix, input })),
 	/**
@@ -3423,13 +3420,18 @@ export type SettingAtDto = {
 	value: SettingValueDto,
 };
 
-/**  A change of one option on one layer. */
+/**  A change of one option on one layer, or of one entry of an option that is a table of rules or groups. */
 export type SettingChangeDto = {
 	/**  The layer. */
 	layer: SettingLayer,
 	/**  The option. */
 	key: string,
-	/**  Its value there; `None` removes it, so that the layer before decides again. */
+	/**  The name of the entry; `None` for the option as a whole. */
+	entry: string | null,
+	/**
+	 *  Its value there, for a rule a switch or the name of a severity; `None` removes it, so that the layer before
+	 *  decides again.
+	 */
 	value: SettingValueDto | null,
 };
 
@@ -3447,6 +3449,16 @@ export type SettingChoiceDto = {
 	value: string,
 	/**  Its name. */
 	label: Message,
+};
+
+/**  The value a layer gives an entry of a table. */
+export type SettingEntryDto = {
+	/**  The layer. */
+	layer: SettingLayer,
+	/**  The name of the entry: a rule or a group. */
+	name: string,
+	/**  The value: whether it is on, or for a rule the name of its severity. */
+	value: SettingValueDto,
 };
 
 /**  What does not fit in a value to be set. */
@@ -3476,6 +3488,8 @@ export type SettingProblemDto = {
 	layer: SettingLayer,
 	/**  The entry of the value of that layer it is about, counted from 0; `None` for the option as a whole. */
 	index: number | null,
+	/**  The name of the entry it is about in a table of rules or groups; `None` for the option as a whole. */
+	entry: string | null,
 	/**  What is wrong. */
 	message: Message,
 };
@@ -3521,6 +3535,8 @@ export type SettingStateDto = {
 	origin: SettingLayer,
 	/**  The layers that set it, in their order, each with its value. */
 	set: SettingAtDto[],
+	/**  The entries of a table of rules or groups on each layer, also those Noesis does not know. */
+	entries: SettingEntryDto[],
 	/**  What is wrong with it in the files. */
 	problems: SettingProblemDto[],
 };
@@ -3768,8 +3784,8 @@ export type SuppressScope =
 "File";
 
 /**
- *  One entry of `suppressions.toml`, for the settings page; [`Core::unsuppress`](crate::Core::unsuppress) takes it
- *  back as it was given.
+ *  One entry of `suppressions.toml`, for the settings page;
+ *  [`Core::change_settings`](crate::Core::change_settings) takes it back as it was given to remove it.
  */
 export type SuppressionDto = {
 	/**  Its place among the entries when it was read; the entry itself counts, should they have moved since. */

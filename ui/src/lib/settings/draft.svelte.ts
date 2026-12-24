@@ -375,9 +375,9 @@ export class SettingsDraft {
     if (!this.changed) return true;
     this.saving = true;
     const sent = this.pending;
-    const changes = sent.map(({ layer, key, value }) => ({ layer, key, value }));
+    const changes = sent.map(({ layer, key, value }) => ({ layer, key, entry: null, value }));
     try {
-      await call(commands.changeSettings(this.state.project, changes));
+      await call(commands.changeSettings(this.state.project, changes, []));
     } catch (err) {
       this.unsaved = messageOf(err);
     }

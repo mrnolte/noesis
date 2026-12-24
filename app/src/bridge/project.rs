@@ -385,8 +385,9 @@ pub async fn settings_state(
     blocking(&windows, &window, |core| Ok(core.settings_state())).await
 }
 
-/// Changes options of the user's and the project's settings, all or, if one is not valid, none; `project` is the folder
-/// of the project they were shown for. Every window and core follows.
+/// Changes options of the user's and the project's settings and removes the entries `unsuppress` of the project's
+/// suppressions, all or, if one is not valid, none; `project` is the folder of the project they were shown for. Every
+/// window and core follows.
 #[tauri::command]
 #[specta::specta]
 pub async fn change_settings(
@@ -394,9 +395,11 @@ pub async fn change_settings(
     windows: State<'_, Windows>,
     project: Option<String>,
     changes: Vec<api::SettingChangeDto>,
+    unsuppress: Vec<api::SuppressionDto>,
 ) -> Result<AppliedDto, ErrorDto> {
     blocking(&windows, &window, move |core| {
-        core.change_settings(project.as_deref().map(camino::Utf8Path::new), changes)
+        let project = project.as_deref().map(camino::Utf8Path::new);
+        core.change_settings(project, changes, &unsuppress)
     })
     .await
 }

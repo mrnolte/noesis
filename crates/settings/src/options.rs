@@ -46,6 +46,7 @@ const USER: Levels = Levels::USER;
 const PROJECT: Levels = Levels::PROJECT;
 const USER_AND_PROJECT: Levels = Levels::USER.and(Levels::PROJECT);
 const PROJECT_AND_LOCAL: Levels = Levels::PROJECT.and(Levels::PROJECT_LOCAL);
+const USER_PROJECT_AND_LOCAL: Levels = Levels::USER.and(PROJECT_AND_LOCAL);
 
 choice! {
     /// What to do when a document lacks declarations its format needs to keep what is written.
@@ -273,11 +274,19 @@ options! {
         applies: Applies::OnRead,
     };
 
+    /// Whether what the user says of rules and groups counts in the project.
+    pub const DIAGNOSTICS_USER_RULES: bool = true => {
+        key: "diagnostics.user_rules",
+        kind: Kind::Bool,
+        levels: PROJECT,
+        applies: Applies::Recheck,
+    };
+
     /// Rules on or off, or with another severity.
     pub const DIAGNOSTICS_RULES: BTreeMap<String, RuleSetting> = BTreeMap::new() => {
         key: "diagnostics.rules",
         kind: Kind::Rules,
-        levels: PROJECT_AND_LOCAL,
+        levels: USER_PROJECT_AND_LOCAL,
         applies: Applies::Recheck,
     };
 
@@ -285,7 +294,7 @@ options! {
     pub const DIAGNOSTICS_GROUPS: BTreeMap<String, bool> = BTreeMap::new() => {
         key: "diagnostics.groups",
         kind: Kind::Flags,
-        levels: PROJECT_AND_LOCAL,
+        levels: USER_PROJECT_AND_LOCAL,
         applies: Applies::Recheck,
     };
 

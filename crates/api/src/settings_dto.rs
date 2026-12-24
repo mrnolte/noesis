@@ -1,12 +1,14 @@
 //! The settings as the UI and the website see them: the schema of every option ([`settings_schema`]) and values in a
 //! form that crosses the bridge ([`SettingValueDto`]).
 
+use std::collections::BTreeMap;
+
 use camino::Utf8Path;
 use model::label::SKOS_PREF_LABEL;
 use model::vocab::RDFS_LABEL;
 use model::wellformed::is_full_iri;
 use serde::{Deserialize, Serialize};
-use settings::{Applies, At, Change, Kind, Layer, Settings, Spec, Value};
+use settings::{Applies, At, Change, Kind, Layer, RuleSetting, Settings, Spec, Value};
 use specta::Type;
 
 use crate::error::ApiError;
@@ -53,14 +55,17 @@ impl From<SettingLayer> for Layer {
     }
 }
 
-/// A change of one option on one layer.
+/// A change of one option on one layer, or of one entry of an option that is a table of rules or groups.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Type)]
 pub struct SettingChangeDto {
     /// The layer.
     pub layer: SettingLayer,
     /// The option.
     pub key: String,
-    /// Its value there; `None` removes it, so that the layer before decides again.
+    /// The name of the entry; `None` for the option as a whole.
+    pub entry: Option<String>,
+    /// Its value there, for a rule a switch or the name of a severity; `None` removes it, so that the layer before
+    /// decides again.
     pub value: Option<SettingValueDto>,
 }
 
@@ -464,6 +469,8 @@ pub struct SettingStateDto {
     pub origin: SettingLayer,
     /// The layers that set it, in their order, each with its value.
     pub set: Vec<SettingAtDto>,
+    /// The entries of a table of rules or groups on each layer, also those Noesis does not know.
+    pub entries: Vec<SettingEntryDto>,
     /// What is wrong with it in the files.
     pub problems: Vec<SettingProblemDto>,
 }
@@ -477,6 +484,17 @@ pub struct SettingAtDto {
     pub value: SettingValueDto,
 }
 
+/// The value a layer gives an entry of a table.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct SettingEntryDto {
+    /// The layer.
+    pub layer: SettingLayer,
+    /// The name of the entry: a rule or a group.
+    pub name: String,
+    /// The value: whether it is on, or for a rule the name of its severity.
+    pub value: SettingValueDto,
+}
+
 /// What is wrong with an option in a file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct SettingProblemDto {
@@ -484,6 +502,8 @@ pub struct SettingProblemDto {
     pub layer: SettingLayer,
     /// The entry of the value of that layer it is about, counted from 0; `None` for the option as a whole.
     pub index: Option<u32>,
+    /// The name of the entry it is about in a table of rules or groups; `None` for the option as a whole.
+    pub entry: Option<String>,
     /// What is wrong.
     pub message: Message,
 }
@@ -521,6 +541,27 @@ impl SettingsStateDto {
     }
 }
 
+/// The entries of the table of rules or groups `value`; none of another value.
+fn named_values(value: &Value) -> Vec<(String, SettingValueDto)> {
+    match value {
+        Value::Rules(rules) => rules
+            .iter()
+            .map(|(name, setting)| {
+                let value = match setting {
+                    RuleSetting::Enabled(on) => SettingValueDto::Bool(*on),
+                    RuleSetting::Severity(severity) => SettingValueDto::Text(severity.clone()),
+                };
+                (name.clone(), value)
+            })
+            .collect(),
+        Value::Flags(flags) => flags
+            .iter()
+            .map(|(name, on)| (name.clone(), SettingValueDto::Bool(*on)))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 fn option_state(settings: &Settings, spec: &Spec) -> SettingStateDto {
     let (value, origin) = settings
         .value(spec.key)
@@ -539,6 +580,20 @@ fn option_state(settings: &Settings, spec: &Spec) -> SettingStateDto {
                 Some(SettingAtDto { layer, value })
             })
             .collect(),
+        entries: spec
+            .levels
+            .layers()
+            .into_iter()
+            .filter_map(|layer| Some((layer, settings.value_at(spec.key, layer)?)))
+            .flat_map(|(layer, value)| {
+                let entry = move |(name, value)| SettingEntryDto {
+                    layer: layer.into(),
+                    name,
+                    value,
+                };
+                named_values(&value).into_iter().map(entry)
+            })
+            .collect(),
         problems: settings
             .files()
             .into_iter()
@@ -551,6 +606,10 @@ fn option_state(settings: &Settings, spec: &Spec) -> SettingStateDto {
                             .as_ref()
                             .and_then(|value| index_in(value, &problem.at))
                             .and_then(|at| u32::try_from(at).ok()),
+                        entry: match (&problem.at, spec.kind) {
+                            (At::Key(name), Kind::Rules | Kind::Flags) => Some(name.clone()),
+                            _ => None,
+                        },
                         message: crate::refusal::wrong_setting(&problem.wrong),
                     })
             })
@@ -558,12 +617,8 @@ fn option_state(settings: &Settings, spec: &Spec) -> SettingStateDto {
     }
 }
 
-/// `value` for the option `key` on `layer`, checked as reading it from a file does; `None` removes it there.
-pub(crate) fn checked(
-    layer: Layer,
-    key: &str,
-    value: Option<SettingValueDto>,
-) -> Result<Change, ApiError> {
+/// The option `key`, if it can be set on `layer`.
+fn settable(layer: Layer, key: &str) -> Result<&'static Spec, ApiError> {
     let spec = settings::options::spec(key)
         .ok_or_else(|| ApiError::Invalid(msg!("error-no-setting", key = code(key.to_owned()))))?;
     if !spec.levels.allows(layer) || layer == Layer::Default || layer == Layer::Document {
@@ -572,6 +627,16 @@ pub(crate) fn checked(
             key = code(key.to_owned())
         )));
     }
+    Ok(spec)
+}
+
+/// `value` for the option `key` on `layer`, checked as reading it from a file does; `None` removes it there.
+pub(crate) fn checked(
+    layer: Layer,
+    key: &str,
+    value: Option<SettingValueDto>,
+) -> Result<Change, ApiError> {
+    let spec = settable(layer, key)?;
     let value = value
         .map(|value| value.into_checked(spec))
         .transpose()
@@ -581,6 +646,53 @@ pub(crate) fn checked(
             ApiError::Invalid(first.unwrap_or_else(none))
         })?;
     Ok(Change::of(spec.key, value))
+}
+
+/// As [`checked`], for the entry `name` of a table of rules or groups. Any entry can be removed. On the first layer
+/// that can set it, a value that says no more than Noesis does by itself removes the entry.
+pub(crate) fn checked_entry(
+    layer: Layer,
+    key: &str,
+    name: &str,
+    value: Option<SettingValueDto>,
+) -> Result<Change, ApiError> {
+    let spec = settable(layer, key)?;
+    let name = name.trim();
+    let rule = |setting| Value::Rules(BTreeMap::from([(name.to_owned(), setting)]));
+    // The table with this entry alone, as reading it gives it; the value as it is written; whether it is the default.
+    let (table, value, default) = match (spec.kind, value) {
+        (Kind::Rules | Kind::Flags, None) => return Ok(Change::entry(spec.key, name, None)),
+        (Kind::Flags, Some(SettingValueDto::Bool(on))) => {
+            let table = Value::Flags(BTreeMap::from([(name.to_owned(), on)]));
+            (table, Value::Bool(on), on)
+        }
+        (Kind::Rules, Some(SettingValueDto::Bool(on))) => {
+            (rule(RuleSetting::Enabled(on)), Value::Bool(on), on)
+        }
+        (Kind::Rules, Some(SettingValueDto::Text(severity)))
+            if settings::SEVERITIES.contains(&severity.as_str()) =>
+        {
+            let default =
+                analysis::rule_info(name).is_some_and(|rule| rule.severity.name() == severity);
+            let table = rule(RuleSetting::Severity(severity.clone()));
+            (table, Value::Text(severity), default)
+        }
+        _ => {
+            return Err(ApiError::Invalid(msg!(
+                "error-setting-value",
+                key = code(spec.key)
+            )));
+        }
+    };
+    if let Some((_, wrong)) = CHECKS.of(spec.key, &table).next() {
+        return Err(ApiError::Invalid(crate::refusal::wrong_setting(&wrong)));
+    }
+    let says_nothing = default && spec.levels.layers().first() == Some(&layer);
+    Ok(Change::entry(
+        spec.key,
+        name,
+        (!says_nothing).then_some(value),
+    ))
 }
 
 /// What setting the option `key` to `value` would come to: the value as the settings then give it, or what does not

@@ -18,7 +18,7 @@ use camino::Utf8Path;
 
 use crate::change::{Change, plan_values};
 use crate::document::Planned;
-use crate::options::{DIAGNOSTICS_GROUPS, DIAGNOSTICS_RULES};
+use crate::options::DIAGNOSTICS_RULES;
 use crate::project::{PROJECT_SETTINGS, SettingsError};
 use crate::value::Value;
 
@@ -84,20 +84,10 @@ pub fn with_project_rule(
     plan_values(&root.join(PROJECT_SETTINGS), &[change])
 }
 
-/// The settings file of the project in `root` with group `group` on or off; `None` removes the setting (the default:
-/// on). Plans the change, writes nothing.
-pub fn with_project_group(
-    root: &Utf8Path,
-    group: &str,
-    on: Option<bool>,
-) -> Result<Planned, SettingsError> {
-    let change = Change::entry(DIAGNOSTICS_GROUPS.key(), group, on.map(Value::Bool));
-    plan_values(&root.join(PROJECT_SETTINGS), &[change])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::options::DIAGNOSTICS_GROUPS;
     use camino::Utf8PathBuf;
 
     /// Writes what `plan` gives for the project in `root`, as the core does: nothing if it is the file as it is.
@@ -125,7 +115,8 @@ mod tests {
         group: &str,
         on: Option<bool>,
     ) -> Result<(), SettingsError> {
-        write(root, with_project_group(root, group, on))
+        let change = Change::entry(DIAGNOSTICS_GROUPS.key(), group, on.map(Value::Bool));
+        write(root, plan_values(&root.join(PROJECT_SETTINGS), &[change]))
     }
 
     #[test]
