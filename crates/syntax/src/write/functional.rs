@@ -145,7 +145,7 @@ pub(crate) fn plan(
         match comp.kind() {
             ComponentKind::DocIRI | ComponentKind::OntologyID => continue,
             ComponentKind::Import | ComponentKind::OntologyAnnotation => {
-                let at = header_end.ok_or_else(|| NotWritable::NoForm(NoForm::NoHeader))?;
+                let at = header_end.ok_or(NotWritable::NoForm(NoForm::NoHeader))?;
                 inserted.entry(at).or_default().push(render(comp)?);
             }
             _ => {
@@ -157,7 +157,7 @@ pub(crate) fn plan(
                     .rfind(|&i| keyword_at(text, &blocks[i].range) == keyword)
                     .map(|i| blocks[i].range.end)
                     .or(last_block)
-                    .ok_or_else(|| NotWritable::NoForm(NoForm::NoHeader))?;
+                    .ok_or(NotWritable::NoForm(NoForm::NoHeader))?;
                 inserted.entry(at).or_default().push(line);
             }
         }
@@ -169,7 +169,7 @@ pub(crate) fn plan(
         let range = parts
             .head
             .clone()
-            .ok_or_else(|| NotWritable::NoForm(NoForm::NoHeader))?;
+            .ok_or(NotWritable::NoForm(NoForm::NoHeader))?;
         edits.push(TextEdit { range, text: head });
     }
     for (at, lines) in inserted {
@@ -254,7 +254,7 @@ fn header_parts(source: &SourceText, h: usize) -> Result<HeaderParts, NotWritabl
     syntax_ok(source, &header.range)?;
     let paren = text
         .find_in(header.range.clone(), "(")
-        .ok_or_else(|| NotWritable::NoForm(NoForm::NoHeader))?;
+        .ok_or(NotWritable::NoForm(NoForm::NoHeader))?;
     // The header is in the tree that starts the text: it comes before the first axiom.
     let nodes = tree.with_first_tree(|root| {
         let ontology = crate::blocks::children(root)
@@ -270,7 +270,7 @@ fn header_parts(source: &SourceText, h: usize) -> Result<HeaderParts, NotWritabl
     });
     let nodes = nodes
         .flatten()
-        .ok_or_else(|| NotWritable::NoForm(NoForm::NoHeader))?;
+        .ok_or(NotWritable::NoForm(NoForm::NoHeader))?;
     let mut head = paren + 1..paren + 1;
     let mut parts = Vec::new();
     let reader = Reader::new(tree.text(), blocks);

@@ -82,7 +82,7 @@ fn write_with(
     prefixes: &[(String, String)],
 ) -> Result<(String, Vec<(String, String)>), NotWritable> {
     let language = SyntaxLanguage::for_format(format)
-        .ok_or_else(|| NotWritable::NoForm(NoForm::NoSourceIn(format)))?;
+        .ok_or(NotWritable::NoForm(NoForm::NoSourceIn(format)))?;
     let tree = parse(
         language,
         skeleton(language, !prefixes.is_empty(), line_end.as_str()),

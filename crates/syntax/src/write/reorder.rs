@@ -318,7 +318,7 @@ fn header_start_edits(
             let mut nodes = BlockNodes::new(tree);
             let node = nodes
                 .node(&source.blocks()[block])
-                .ok_or_else(|| NotWritable::NotLocated(NoPlace::Header))?;
+                .ok_or(NotWritable::NotLocated(NoPlace::Header))?;
             let typed = properties(node)
                 .iter()
                 .enumerate()
@@ -675,7 +675,7 @@ fn turtle_entries(
         })
     };
     // Take the object out.
-    let (e, j) = find(&entries, from).ok_or_else(|| NotWritable::NotLocated(NoPlace::Entry))?;
+    let (e, j) = find(&entries, from).ok_or(NotWritable::NotLocated(NoPlace::Entry))?;
     let moved = entries[e].objects.remove(j);
     let predicate = entries[e].predicate.clone();
     // A comment between predicate and object stays with the old entry.
@@ -694,7 +694,7 @@ fn turtle_entries(
     };
     // Put it in at the target: into the target's list if the predicate is the same, else as an entry of its own,
     // splitting the target's list if the target is not at its edge.
-    let (t, k) = find(&entries, to).ok_or_else(|| NotWritable::NotLocated(NoPlace::Entry))?;
+    let (t, k) = find(&entries, to).ok_or(NotWritable::NotLocated(NoPlace::Entry))?;
     let at = if after { k + 1 } else { k };
     if entries[t].predicate == predicate {
         // The comments of an entry that goes stay with its object.
@@ -797,7 +797,7 @@ fn xml_attrs(
     let root = tree
         .xml()
         .and_then(|x| x.root.as_ref())
-        .ok_or_else(|| NotWritable::NoForm(NoForm::NoRdfElement))?;
+        .ok_or(NotWritable::NoForm(NoForm::NoRdfElement))?;
     let slots: Vec<Range<usize>> = root.attrs.iter().map(|a| a.range.clone()).collect();
     let text = tree.text();
     let gap = if slots.len() >= 2 {
