@@ -15,7 +15,7 @@ const TOKENS = "lib/theme/tokens.css";
 /** Values that keep their number, each with its reason. `value` absent: every value of that kind in the file. */
 const EXCEPTIONS = [
   {
-    file: "welcome/Welcome.svelte",
+    file: "lib/settings/ThemeCards.svelte",
     kind: "color",
     reason: "the previews of the theme choice show each theme whichever one is active",
   },

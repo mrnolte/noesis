@@ -501,6 +501,11 @@ export class Workspace {
   private languageListeners = new Set<(doc: number) => void>();
   private colorListeners = new Set<(doc: number) => void>();
   private rebuildListeners = new Set<() => void>();
+  private settingsListeners = new Set<() => void>();
+
+  /** Whether the settings dialog shows, and the page it showed last. */
+  settingsOpen = $state(false);
+  settingsPage: string | null = null;
 
   /** Counts the times the window took the state of the core again after it missed an event: its views show anew. */
   resyncs = $state(0);
@@ -575,6 +580,7 @@ export class Workspace {
         // What shows follows from the events the change brings (model, diagnostics, names); the undo depth trims the
         // history without one.
         void this.loadUndo();
+        for (const listener of this.settingsListeners) listener();
         return;
       case "EntityIndexReady":
         for (const listener of this.indexListeners) listener(event.payload.revision);
@@ -643,6 +649,12 @@ export class Workspace {
   onRebuild(listener: () => void): () => void {
     this.rebuildListeners.add(listener);
     return () => this.rebuildListeners.delete(listener);
+  }
+
+  /** Calls `listener` when a settings file says something else of an option; returns the unsubscribe function. */
+  onSettings(listener: () => void): () => void {
+    this.settingsListeners.add(listener);
+    return () => this.settingsListeners.delete(listener);
   }
 
   /** Calls `listener` with the folders of the project whose entries changed; returns the unsubscribe

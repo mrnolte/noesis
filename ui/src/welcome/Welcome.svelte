@@ -11,7 +11,7 @@
   import { onMount } from "svelte";
   import { commands, events, type Message, type RecentProject, type Theme } from "../lib/api/bindings";
   import { call, messageOf } from "../lib/api/core";
-  import { msg, t, worded } from "../lib/i18n/i18n.svelte";
+  import { t, worded } from "../lib/i18n/i18n.svelte";
   import { icons } from "../lib/icons";
   import { overlayScroll } from "../lib/scroll/overlay";
   import Avatar from "../lib/shell/Avatar.svelte";
@@ -21,6 +21,7 @@
   import { openDialogWords } from "../lib/shell/opendialog";
   import { firstOpenable, matching } from "../lib/shell/recent";
   import { ago } from "../lib/time";
+  import ThemeCards from "../lib/settings/ThemeCards.svelte";
   import { changeUiSetting, uiSettings } from "../lib/settings.svelte";
 
   type Page = "projects" | "customize";
@@ -34,11 +35,6 @@
   let error = $state<Message | null>(null);
   const shown = $derived(matching(recent, query));
   const mac = $derived(app.info.platform === "macos");
-
-  const themes: { theme: Theme; title: Message; light: boolean }[] = [
-    { theme: "Dark", title: msg("theme-dark"), light: false },
-    { theme: "Light", title: msg("theme-light"), light: true },
-  ];
 
   async function refresh() {
     recentHeard = false;
@@ -193,26 +189,7 @@
         {@render failure()}
         <div class="wpad">
           <div class="dhead">{t("welcome-color-theme")}</div>
-          <div class="thcs" role="radiogroup" aria-label={t("welcome-theme")}>
-            {#each themes as choice (choice.theme)}
-              <button
-                type="button"
-                class="thc"
-                class:on={theme === choice.theme}
-                role="radio"
-                aria-checked={theme === choice.theme}
-                title={t("welcome-use-theme", { theme: choice.title })}
-                onclick={() => void chooseTheme(choice.theme)}
-              >
-                <span class="thp" class:thp-l={choice.light} class:thp-d={!choice.light}><i></i><b></b><em></em><u></u></span>
-                <span class="tht">{worded(choice.title)}</span>
-              </button>
-            {/each}
-          </div>
-          <label class="sync">
-            <input type="checkbox" checked={theme === "System"} onchange={(e) => void chooseTheme(e.currentTarget.checked ? "System" : "Dark")} />
-            {t("theme-system")}
-          </label>
+          <ThemeCards value={theme} onchange={(chosen) => void chooseTheme(chosen)} />
         </div>
       {/if}
     </section>
@@ -447,109 +424,5 @@
     margin: 16px 0 8px;
     padding-bottom: 4px;
     border-bottom: 1px solid var(--border);
-  }
-  .thcs {
-    display: flex;
-    gap: 12px;
-    flex-wrap: wrap;
-  }
-  .thc {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: 6px;
-    border: 1px solid var(--border-field);
-    border-radius: var(--radius-popup);
-    background: none;
-    cursor: pointer;
-    color: var(--text);
-  }
-  .thc:hover {
-    border-color: var(--border-field-hover);
-  }
-  .thc.on {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 1px var(--accent);
-  }
-  .tht {
-    font-size: var(--size-mono);
-    text-align: left;
-    padding: 0 2px;
-  }
-  /* The theme previews show the other theme too: fixed colors, not tokens. */
-  .thp {
-    position: relative;
-    display: block;
-    width: 168px;
-    height: 100px;
-    border-radius: var(--radius-control);
-    overflow: hidden;
-  }
-  .thp i,
-  .thp b,
-  .thp em,
-  .thp u {
-    position: absolute;
-    border-radius: var(--radius-pill);
-  }
-  .thp i {
-    left: 6px;
-    top: 14px;
-    width: 42px;
-    bottom: 6px;
-  }
-  .thp b {
-    left: 52px;
-    top: 14px;
-    right: 6px;
-    bottom: 6px;
-  }
-  .thp em {
-    left: 60px;
-    top: 24px;
-    width: 70px;
-    height: 5px;
-    border-radius: 2px;
-  }
-  .thp u {
-    left: 60px;
-    top: 36px;
-    width: 90px;
-    height: 5px;
-    border-radius: 2px;
-  }
-  .thp-d {
-    background: #26282c;
-  }
-  .thp-d i,
-  .thp-d b {
-    background: #191a1c;
-  }
-  .thp-d em {
-    background: #d9a04a;
-  }
-  .thp-d u {
-    background: #6a6e76;
-  }
-  .thp-l {
-    background: #eceef1;
-    box-shadow: inset 0 0 0 1px #d3d5da;
-  }
-  .thp-l i,
-  .thp-l b {
-    background: #fff;
-  }
-  .thp-l em {
-    background: #a36d14;
-  }
-  .thp-l u {
-    background: #b9bcc2;
-  }
-  .sync {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-top: 14px;
-    color: var(--text-soft);
   }
 </style>

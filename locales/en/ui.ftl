@@ -58,7 +58,7 @@ action-close-project = Close Project
 action-save = Save
 action-save-all = Save All
 action-settings = Settings…
-tip-settings = Opens the file of your settings
+tip-settings = Finds and changes the settings of Noesis and of the project
 action-exit = Exit
 file-manager-linux = File Manager
 action-reveal = Reveal in { $manager }
@@ -1019,3 +1019,41 @@ open-dialog-ontologies = Ontologies
 open-dialog-all-files = All Files
 open-dialog-select-folder = Select Folder
 drop-file-next = { $files }, { $file } ({ $why })
+
+## The settings dialog
+
+settings-title = Settings
+settings-search = Search Settings
+settings-pages = Settings Pages
+settings-hits = { $count ->
+    [one] { $count } Setting Found
+   *[other] { $count } Settings Found
+    }
+settings-none = No Setting Matches the Search
+settings-open-file = Open Settings File
+settings-open-file-tip = Opens the file of your settings as text
+settings-open-file-why = Apply or discard the changes first
+settings-invalid = A value does not fit
+settings-layer = Where { $option } Is Set
+settings-for-me = For Me
+settings-for-me-tip = Kept in your settings; counts in every project that sets nothing else
+settings-for-project = This Project
+settings-for-project-tip = Kept in the project folder, for everyone who works on the project; Undo takes a change back
+settings-project-only = Project
+settings-set-by-user = Set in your settings
+settings-set-in-project = Set in the project
+settings-from-user = From your settings
+settings-project-uses = The project uses: { $value }
+settings-reset = Reset
+settings-reset-named = Reset { $option }
+settings-reset-tip = Removes the value set here
+settings-elsewhere = Changed elsewhere: { $value }
+settings-take-over = Take Over
+settings-wrong-user = In your settings: { $why }
+settings-wrong-project = In the project: { $why }
+settings-restart = Counts once Noesis was restarted
+settings-range = A whole number from { $min } to { $max }
+settings-number = { $number } { $unit }
+settings-on = On
+settings-off = Off
+settings-empty = Empty

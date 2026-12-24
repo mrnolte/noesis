@@ -18,6 +18,7 @@
   import MissingDeclarationsDialog from "./MissingDeclarations.svelte";
   import ActionDialog from "./ActionDialog.svelte";
   import SaveDialogs from "./SaveDialogs.svelte";
+  import SettingsDialog from "../settings/SettingsDialog.svelte";
   import type { ProjectWindow } from "../actions/context";
   import { windowKeydown } from "../actions/registry";
   import type { Workspace } from "./workspace.svelte";
@@ -72,6 +73,7 @@
 <ContextPopup {hover} {ws} revision={ws.revision} tagClass={(doc) => ws.tagClass(doc)} onerror={(error) => ws.report(error)} />
 <SaveDialogs {ws} />
 <MissingDeclarationsDialog declarations={ws.declarations} />
+{#if ws.settingsOpen}<SettingsDialog {ws} onclose={() => (ws.settingsOpen = false)} />{/if}
 {#if drops && ws.project !== null}<FileDrop {drops} />{/if}
 {#if ws.dialog.current}
   {@const request = ws.dialog.current}

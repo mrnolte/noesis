@@ -16,8 +16,9 @@ export default defineConfig(({ mode }) => ({
   // `buildInputs`: the files the build read, for `scripts/build-if-changed.mjs`.
   plugins: [svelte(), buildInputs()],
   // The logo comes from the app icons (`Logo.svelte`), the words from `locales/`.
-  // Vitest writes the images of a failed scene only to a folder allowed here.
-  server: { fs: { allow: [".", "../app/icons", "../locales", ...(mode === "test" ? [diffs(import.meta.dirname)] : [])] } },
+  // Vitest writes the images of a failed scene only to a folder allowed here; the scenes of the settings show the
+  // options as the core exports them.
+  server: { fs: { allow: [".", "../app/icons", "../locales", ...(mode === "test" ? [diffs(import.meta.dirname), "../crates/api/tests/snapshots"] : [])] } },
   // Five pages: project windows, the welcome window, the start window, tool
   // windows and editor windows in windows of their own; relative to the root.
   build: {

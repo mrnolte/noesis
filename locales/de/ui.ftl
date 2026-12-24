@@ -58,7 +58,7 @@ action-close-project = Projekt schließen
 action-save = Speichern
 action-save-all = Alles speichern
 action-settings = Einstellungen …
-tip-settings = Öffnet die Datei mit den Benutzereinstellungen
+tip-settings = Einstellungen von Noesis und des Projekts finden und ändern
 action-exit = Beenden
 file-manager-linux = Dateimanager
 action-reveal = Im { $manager } anzeigen
@@ -1048,3 +1048,41 @@ open-dialog-ontologies = Ontologien
 open-dialog-all-files = Alle Dateien
 open-dialog-select-folder = Ordner auswählen
 drop-file-next = { $files }, { $file } ({ $why })
+
+## Der Einstellungsdialog
+
+settings-title = Einstellungen
+settings-search = Einstellungen durchsuchen
+settings-pages = Seiten der Einstellungen
+settings-hits = { $count ->
+    [one] { $count } Einstellung gefunden
+   *[other] { $count } Einstellungen gefunden
+    }
+settings-none = Keine Einstellung passt zur Suche
+settings-open-file = Einstellungsdatei öffnen
+settings-open-file-tip = Öffnet die Datei der eigenen Einstellungen als Text
+settings-open-file-why = Erst die Änderungen anwenden oder verwerfen
+settings-invalid = Ein Wert passt nicht
+settings-layer = Wo { $option } festgelegt ist
+settings-for-me = Für mich
+settings-for-me-tip = Steht in den eigenen Einstellungen; gilt in jedem Projekt, das nichts anderes festlegt
+settings-for-project = Dieses Projekt
+settings-for-project-tip = Steht im Projektordner und gilt für alle, die am Projekt arbeiten; eine Änderung lässt sich rückgängig machen
+settings-project-only = Projekt
+settings-set-by-user = In den eigenen Einstellungen festgelegt
+settings-set-in-project = Im Projekt festgelegt
+settings-from-user = Aus den eigenen Einstellungen
+settings-project-uses = Das Projekt verwendet: { $value }
+settings-reset = Zurücksetzen
+settings-reset-named = { $option } zurücksetzen
+settings-reset-tip = Entfernt den hier festgelegten Wert
+settings-elsewhere = Anderswo geändert: { $value }
+settings-take-over = Übernehmen
+settings-wrong-user = In den eigenen Einstellungen: { $why }
+settings-wrong-project = Im Projekt: { $why }
+settings-restart = Gilt nach einem Neustart von Noesis
+settings-range = Eine ganze Zahl von { $min } bis { $max }
+settings-number = { $number } { $unit }
+settings-on = An
+settings-off = Aus
+settings-empty = Leer
