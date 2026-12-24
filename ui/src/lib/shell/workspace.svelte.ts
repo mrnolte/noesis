@@ -146,10 +146,9 @@ interface EditorShell {
   selectInEntities(iri: string): void;
 }
 
-/** How a window keeps its UI state: read before a project opens (`path`; `null` after it opened
- *  in place of another, then the state the app holds for it), built again once it is open; `false` if there was
- *  nothing to build. */
-interface SavedState {
+/** How a window keeps its UI state: read before a project opens (`path`) and again once it is open (`null`: the state
+ *  the app holds for it and will write), then built again; `false` if there was nothing to build. */
+export interface SavedState {
   before(path: string | null): Promise<void>;
   after(): Promise<boolean>;
 }
@@ -505,6 +504,11 @@ export class Workspace {
   /** The report of followed settings entries shown last: the state after a missed event brings it again. */
   private shownFollowed: number | null = null;
   private stream: EventStream | null = null;
+  /** The revision each document changed at last, in whichever window. */
+  private changedAt = new Map<number, number>();
+  /** The ontologies the app was told last that the tabs show, and when it has them. */
+  private shownDocs: { session: ProjectSession; key: string } | null = null;
+  private shownDocsUpdate: Promise<unknown> = Promise.resolve();
   private unlisten: (() => void)[] = [];
 
   /** Starts listening to the events of this window's core (each window has its own) and takes the state they start
@@ -531,6 +535,9 @@ export class Workspace {
       },
     });
     this.stream = stream;
+    this.unlisten.push($effect.root(() => {
+      $effect(() => this.tellShown());
+    }));
     await stream.start();
   }
 
@@ -589,6 +596,25 @@ export class Workspace {
     }
   }
 
+  /** Tells the app which ontologies the tabs show, one list after the other: while a tab shows one, it stays when
+   *  another program deletes its file. */
+  private tellShown() {
+    if (this.project === null) return;
+    const session = this.session;
+    const docs = [...new Set(this.shownTargets().flatMap((target) => (target.type === "ontology" ? [target.doc] : [])))].sort((a, b) => a - b);
+    const key = docs.join(" ");
+    if (this.shownDocs?.session === session && this.shownDocs.key === key) return;
+    this.shownDocs = { session, key };
+    this.shownDocsUpdate = this.shownDocsUpdate.then(async () => {
+      if (session.alive) await call(commands.setShownDocuments(docs)).catch((err) => session.alive && this.report(err));
+    });
+  }
+
+  /** What the tabs and the focus mode show. */
+  private shownTargets(): TabTarget[] {
+    return (this.focusTab ? [...this.tabs, this.focusTab] : this.tabs).map((tab) => tab.target);
+  }
+
   /** The window missed an event: what it shows of the project comes from the core again. */
   private resync() {
     if (this.project === null) return;
@@ -597,6 +623,7 @@ export class Workspace {
       if (session.alive) void this.loadCurrent();
     });
     void this.loadUndo();
+    for (const target of this.shownTargets()) if (target.type === "ontology") void this.loadDocument(target.doc);
     // Which files changed is lost: the texts of the whole project are read again.
     void session.texts.filesChanged([""]);
     this.resyncs++;
@@ -657,6 +684,7 @@ export class Workspace {
   private changed(event: ModelChanged) {
     if (this.rejected.length > 0) this.rejected = [];
     if (event.revision > this.revision) this.revision = event.revision;
+    for (const doc of [...event.changed_docs, ...event.texts]) this.changedAt.set(doc, event.revision);
     // The core closed the project this window replaces: everything of it goes now, the new one's layout and
     // skeletons show while it opens, as in a new window.
     if (this.replacing && this.project !== null && event.documents_removed.length > 0) {
@@ -698,7 +726,8 @@ export class Workspace {
       // One whose rights changed counts as moved too, but its file is where and what it was.
       const now = new Map(this.project?.documents.map((info) => [info.id, info.path.path]));
       const moved = event.documents_moved.filter((doc) => now.get(doc) !== paths.get(doc));
-      const docs = [...new Set([...event.changed_docs, ...event.documents_added, ...moved])];
+      // One that left the project meanwhile has no name any more, and nothing of it was applied.
+      const docs = [...new Set([...event.changed_docs, ...event.documents_added, ...moved])].filter((doc) => now.has(doc));
       if (docs.length === 0 && event.undo_forgotten.length === 0) return;
       // Taken over silently (no unsaved changes) and the undo steps that went: said in the status bar.
       const files = docs.map((doc) => this.fileName(doc));
@@ -732,7 +761,7 @@ export class Workspace {
     }
   }
 
-  /** Names and paths of `doc` anew, for its tab (after a rename on disk). */
+  /** Name, path and marks of `doc` anew, for its tab (after its file was saved, renamed, deleted or made again). */
   private async loadDocument(doc: number) {
     const session = this.session;
     try {
@@ -1041,7 +1070,8 @@ export class Workspace {
       } else {
         if (this.project !== null) this.reset(project.revision);
         this.adopt(project);
-        if (replaced) await this.saved?.before(null).catch(() => {});
+        // Reading ahead may have failed, or the file changed since: what the app holds counts.
+        await this.saved?.before(null).catch(() => {});
         const restored = (await this.saved?.after().catch(() => false)) ?? false;
         this.restoring = [];
         this.restoringFocus = false;
@@ -1176,6 +1206,7 @@ export class Workspace {
         this.session.rawNames.get(doc.id) !== doc.name ||
         old.path.path !== doc.path.path ||
         old.dirty !== doc.dirty ||
+        old.gone !== doc.gone ||
         old.editable !== doc.editable
       ) {
         this.session.rawNames.set(doc.id, doc.name);
@@ -1199,6 +1230,7 @@ export class Workspace {
           tab.title = doc.name;
           tab.readOnly = !doc.editable;
           tab.dirty = doc.dirty;
+          tab.gone = doc.gone;
         }
       }
     }
@@ -1282,6 +1314,7 @@ export class Workspace {
       kind: target.type === "file" ? "File" : (kind ?? (target.type === "ontology" ? "Ontology" : "Class")),
       readOnly: doc ? !doc.editable : false,
       dirty: doc?.dirty ?? false,
+      gone: doc?.gone ?? false,
       ...(target.type === "file" ? this.textState(target.path) : {}),
       folding: folding(),
       scrollTop: 0,
@@ -1400,7 +1433,50 @@ export class Workspace {
     this.textsChanged();
   }
 
-  /** Handles the text file's save decision before removing a tab. */
+  /** The ontology of `target` if its file is gone: with its last tab it leaves the project. */
+  private goneOntology(target: TabTarget): DocRef | null {
+    const doc = target.type === "ontology" ? this.documents.get(target.doc) : undefined;
+    return doc?.gone ? doc : null;
+  }
+
+  /** Closes `tab`, which shows the ontology `doc` whose file is gone: asks first, unless another window shows it too.
+   *  Closed without saving, the ontology goes with its changes; not if another window shows it by the time of the
+   *  answer, or changed it since the question: then the tab stays. */
+  private async closeGone(tab: Tab, doc: DocRef, close: () => void) {
+    const session = this.session;
+    const stays = () => session.alive && this.tab(tab.id) === tab && this.focusTab !== tab;
+    const elsewhere = () => commands.documentShownElsewhere(doc.id).catch(() => false);
+    const asked = this.changedAt.get(doc.id);
+    const unchanged = () => stays() && this.changedAt.get(doc.id) === asked;
+    const shown = await elsewhere();
+    if (!stays()) return;
+    if (shown) return close();
+    session.saving.show({
+      type: "closeText",
+      path: doc.path.path,
+      doc: doc.id,
+      proceed: async (save) => {
+        if (!stays()) return;
+        if (save && !(await session.saving.save([doc.id]))) return;
+        // Saved, or there again meanwhile: an ontology like any other.
+        if (this.goneOntology(tab.target) === null || save) return stays() ? close() : undefined;
+        const shownNow = await elsewhere();
+        if (!unchanged()) return;
+        if (shownNow) return close();
+        this.guardTabRemoval([tab], "Close", async (commit) => {
+          if (!commit()) return;
+          try {
+            await call(commands.reloadDocuments([doc.id], true));
+            if (stays()) this.removeTab(tab.id, false);
+          } catch (err) {
+            if (session.alive) this.report(err);
+          }
+        }, undefined, unchanged);
+      },
+    });
+  }
+
+  /** Handles the save decision about a text file, or an ontology whose file is gone, before removing a tab. */
   private closeTabNow(id: string, remember: boolean) {
     // The tab of the focus mode closes with it.
     if (this.focusTab?.id === id) return;
@@ -1410,7 +1486,9 @@ export class Workspace {
       if (commit()) this.removeTab(id, remember);
     }, undefined, valid);
     if (tab.target.type !== "file") {
-      close();
+      const gone = remember ? this.goneOntology(tab.target) : null;
+      if (gone === null || this.shows(tab.key, id)) close();
+      else void this.closeGone(tab, gone, close);
       return;
     }
     const session = this.session;
@@ -1463,7 +1541,11 @@ export class Workspace {
 
   /** Whether a tab other than `except` (or the focus mode) shows the file `path`. */
   showsFile(path: string, except: string | null = null): boolean {
-    const key = targetKey({ type: "file", path });
+    return this.shows(targetKey({ type: "file", path }), except);
+  }
+
+  /** Whether a tab other than `except` (or the focus mode) shows what has the key `key`. */
+  private shows(key: string, except: string | null = null): boolean {
     return this.tabs.some((t) => t.id !== except && t.key === key) || (this.focusTab?.key === key && this.focusTab.id !== except);
   }
 
@@ -1512,7 +1594,11 @@ export class Workspace {
       else this.closeTab(id);
     }
     if (held.length > 0) this.guardTabRemoval(held, "Close", (commit) => {
-      if (commit()) for (const tab of held) this.removeTab(tab.id, true);
+      if (!commit()) return;
+      for (const tab of held) {
+        if (this.goneOntology(tab.target)) this.closeTab(tab.id);
+        else this.removeTab(tab.id, true);
+      }
     });
   }
 
@@ -1798,6 +1884,7 @@ export class Workspace {
     preview.scrollTop = 0;
     preview.focus = null;
     if (before.type === "file") this.unshown(before.path);
+    else if (this.goneOntology(before) && !this.shows(targetKey(before))) this.openBehind(before);
   }
 
   /** The text of `path` left a surface. One that nothing shows any more goes, unless it has unsaved changes: those
@@ -1808,7 +1895,12 @@ export class Workspace {
     const buffer = this.texts.get(path);
     if (!buffer?.dirty) return this.texts.release(path);
     if (!buffer.gone && !buffer.deletedHere) return;
-    const tab = this.newTab({ type: "file", path });
+    this.openBehind({ type: "file", path });
+  }
+
+  /** A tab of `target` behind the others of the focused group; the active one stays. */
+  private openBehind(target: TabTarget) {
+    const tab = this.newTab(target);
     this.tabs = [...this.tabs, tab];
     const group = this.editors.group(this.editors.focused) ?? this.editors.groups[0];
     const active = group.active;

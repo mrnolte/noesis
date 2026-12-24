@@ -22,7 +22,7 @@ function deferred<T>() {
   return { resolve, reject, promise };
 }
 
-const host = () => ({ notify: vi.fn(), report: vi.fn(), askConflict: vi.fn(), changed: vi.fn() });
+const host = () => ({ notify: vi.fn(), report: vi.fn(), askConflict: vi.fn(), changed: vi.fn(), shows: () => true });
 
 /** Buffers over a disk whose writes answer when the test says; `written` holds what each write carried. */
 function buffers() {

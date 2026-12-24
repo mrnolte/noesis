@@ -126,6 +126,8 @@ pub fn builder() -> Builder<tauri::Wry> {
             crate::editors::drop_tab,
             crate::editors::claim_tab_drop,
             crate::editors::answer_tab_drop,
+            crate::editors::set_shown_documents,
+            crate::editors::document_shown_elsewhere,
             crate::screenshot::screenshot_project,
             crate::screenshot::screenshot_step,
             project::open_project,

@@ -20,6 +20,6 @@ export type FixDialog =
       prompt: string;
       kind: InputKind;
       initial: string;
-      /** The text, or `null` for Cancel. */
-      resolve: (text: string | null) => void;
+      /** The text, or `null` for Cancel. Fails if the fix does not take the text; the question then stays open. */
+      resolve: (text: string | null) => Promise<void>;
     };

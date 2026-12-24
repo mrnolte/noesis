@@ -81,6 +81,33 @@ impl Core {
         }
     }
 
+    /// The windows show the documents `docs` in tabs, for the open project: if another program deletes the file of one,
+    /// the document stays, marked gone ([`DocRef::gone`](crate::view::DocRef::gone)), until its last tab closes; one
+    /// with changes of its own stays as ever. `docs` is asked while the last answer is locked, so that of two calls at
+    /// the same time the later answer counts.
+    pub fn show_documents(&self, docs: impl FnOnce() -> BTreeSet<DocId>) -> Result<(), ApiError> {
+        let state = self.project()?;
+        *state.session.lock_tabs() = docs();
+        let left = self.left_gone(&state);
+        if !left.is_empty() {
+            let paths: Vec<Utf8PathBuf> = left.into_values().collect();
+            self.reload(&paths, &ReloadOptions::default())?;
+        }
+        Ok(())
+    }
+
+    /// The documents whose files are gone and that nothing keeps: no tab shows them and they have no changes of their
+    /// own. With their files.
+    fn left_gone(&self, state: &ProjectState) -> BTreeMap<DocId, Utf8PathBuf> {
+        let snapshot = self.inner.snapshots.latest();
+        let shown = state.session.lock_tabs();
+        snapshot
+            .documents()
+            .filter(|doc| doc.gone() && !doc.edited() && !shown.contains(&doc.id()))
+            .map(|doc| (doc.id(), doc.path().to_owned()))
+            .collect()
+    }
+
     /// The documents with unsaved changes whose files changed on disk and were not reloaded.
     pub fn externally_changed(&self) -> Vec<DocId> {
         self.session()
@@ -168,11 +195,24 @@ impl Core {
         {
             return Err(ApiError::NoProject);
         }
-        let changed: BTreeSet<Utf8PathBuf> = paths
+        let mut changed: BTreeSet<Utf8PathBuf> = paths
             .iter()
             .map(|path| resolver::absolute(path).unwrap_or_else(|_| path.clone()))
             .collect();
         let snapshot = self.inner.snapshots.latest();
+        // Files gone before are looked for each time: the new place of a renamed one may be reported later. A discard
+        // holds nothing.
+        let shown = if options.discard_unsaved {
+            BTreeSet::new()
+        } else {
+            changed.extend(
+                snapshot
+                    .documents()
+                    .filter(|doc| doc.gone() && !doc.edited())
+                    .map(|doc| doc.path().to_owned()),
+            );
+            state.session.lock_tabs().clone()
+        };
         // Files that saving is writing are its own: kept as they are, not reported.
         let own: BTreeSet<Utf8PathBuf> = self
             .inner
@@ -200,7 +240,7 @@ impl Core {
                 };
                 let affected = reread.contains(&info.path)
                     || changed.iter().any(|path| info.path.starts_with(path));
-                if !affected || own.contains(&info.path) || !document.dirty() {
+                if !affected || own.contains(&info.path) || !document.edited() {
                     continue;
                 }
                 match Seen::read(&state.session, document) {
@@ -224,7 +264,13 @@ impl Core {
             .map(|info| info.path.clone())
             .chain(own)
             .collect();
-        let mut previous = reload::previous(&state, &snapshot, reread, keep);
+        let open = state
+            .documents
+            .iter()
+            .filter(|info| shown.contains(&info.id))
+            .map(|info| info.path.clone())
+            .collect();
+        let mut previous = reload::previous(&state, &snapshot, reread, keep, open);
         if let Some(refreshed) = refreshed {
             previous
                 .refreshed
@@ -245,7 +291,10 @@ impl Core {
                 &group,
             )
             .map_err(project::open_error)?;
-            let plan = reload::Plan::new(&state, found, &snapshot);
+            let mut plan = reload::Plan::new(&state, found, &snapshot);
+            plan.follow_files(&state, &snapshot, &shown, |path| {
+                changed.iter().any(|c| path.starts_with(c))
+            });
             // Catalogs and resolver problems can change without changing any OWL component.
             // Still install the freshly resolved project state in that case.
             let mut tries = 0;
@@ -265,7 +314,7 @@ impl Core {
                     // Changed meanwhile: kept too.
                     let dirty: BTreeSet<DocId> = attempt
                         .touched()
-                        .filter(|doc| snapshot.document(*doc).is_some_and(|d| d.dirty()))
+                        .filter(|doc| snapshot.document(*doc).is_some_and(|d| d.edited()))
                         .collect();
                     skipped.extend(&dirty);
                     attempt = attempt.without(&dirty);
@@ -293,6 +342,8 @@ impl Core {
         skipped.extend(&applied.kept);
         let mut again = self.reloaded(&state, &mut plan, &applied, &after, &asked)?;
         again.extend(self.report_external(&state, &skipped, seen));
+        // Their last tabs closed meanwhile.
+        again.extend(self.left_gone(&state));
         let report = ReloadReport {
             revision: self.inner.snapshots.latest().revision().into(),
             externally_changed: skipped.into_iter().collect(),
@@ -501,6 +552,18 @@ impl Core {
                     again.insert(*doc, document.path().to_owned());
                 }
             }
+            // A tab says that the file is gone, so a save asked for creates it without a question. One that is there
+            // again is a file like any other.
+            for doc in changed.moved.iter().filter(|doc| !settled.contains(doc)) {
+                let Some(document) = snapshot.document(*doc) else {
+                    continue;
+                };
+                if !document.gone() {
+                    resolved.extend(versions.settle(*doc, |v| v == FileVersion::Missing));
+                } else if !document.edited() {
+                    versions.create(*doc);
+                }
+            }
             self.tell_disk_versions(&versions, Vec::new(), resolved);
         }
         if let Some(watcher) = state
@@ -602,6 +665,7 @@ impl Core {
         let mut step = crate::fileops::FileStep {
             label: "Settings Follow Moved Files".to_owned(),
             changes,
+            folders: Vec::new(),
         };
         let paths = step.apply(false, None, true)?.paths;
         Ok((step, paths))

@@ -42,9 +42,9 @@ function workspace(): Workspace {
   };
   w.current = 1;
   w.documents = new Map([
-    [1, { id: 1, name: "mfg", path: shownAt("/p/mfg.ttl"), editable: true, dirty: false }],
-    [2, { id: 2, name: "mfg-de", path: shownAt("/p/mfg-de.ttl"), editable: true, dirty: false }],
-    [3, { id: 3, name: "bfo", path: shownAt("/p/bfo.owl"), editable: false, dirty: false }],
+    [1, { id: 1, name: "mfg", path: shownAt("/p/mfg.ttl"), editable: true, dirty: false, gone: false }],
+    [2, { id: 2, name: "mfg-de", path: shownAt("/p/mfg-de.ttl"), editable: true, dirty: false, gone: false }],
+    [3, { id: 3, name: "bfo", path: shownAt("/p/bfo.owl"), editable: false, dirty: false, gone: false }],
   ]);
   return w;
 }

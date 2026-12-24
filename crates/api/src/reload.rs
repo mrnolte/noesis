@@ -40,6 +40,7 @@ pub(crate) fn previous(
     snapshot: &Snapshot,
     reread: BTreeSet<Utf8PathBuf>,
     keep: BTreeSet<Utf8PathBuf>,
+    open: BTreeSet<Utf8PathBuf>,
 ) -> resolver::Previous {
     let known = state
         .documents
@@ -80,6 +81,7 @@ pub(crate) fn previous(
             .collect(),
         reread,
         keep,
+        open,
     }
 }
 
@@ -149,6 +151,8 @@ pub(crate) struct Plan {
     pub(crate) imports: Vec<resolver::Import>,
     pub(crate) problems: Vec<resolver::Problem>,
     pub(crate) catalogs: Vec<resolver::CatalogFile>,
+    /// Which documents' files are gone or there again ([`Plan::follow_files`]).
+    gone: BTreeMap<DocId, bool>,
 }
 
 /// One attempt to apply a [`Plan`]: the documents it reads again, with the versions they are diffed against.
@@ -159,6 +163,8 @@ pub(crate) struct Attempt {
     removed: BTreeSet<DocId>,
     moved: Vec<MovedDocument>,
     unsaved: Unsaved,
+    /// Which documents' files are gone or there again.
+    gone: BTreeMap<DocId, bool>,
 }
 
 impl Plan {
@@ -199,6 +205,7 @@ impl Plan {
             imports: found.imports,
             problems: found.problems,
             catalogs: found.catalogs,
+            gone: BTreeMap::new(),
         };
         for loaded in found.changed {
             let parsed = with_prefixes(loaded.parsed, &loaded.source);
@@ -305,6 +312,37 @@ impl Plan {
             removed: self.removed.iter().copied().collect(),
             moved: self.moved.iter().map(|(moved, _)| moved.clone()).collect(),
             unsaved,
+            gone: self.gone.clone(),
+        }
+    }
+
+    /// Marks each document whose file is gone and that stays, because `shown` names it or it has changes of its own,
+    /// and takes the mark from one whose file is there again. Looks at the files of the documents `affected` and of
+    /// those marked before.
+    pub(crate) fn follow_files(
+        &mut self,
+        state: &ProjectState,
+        snapshot: &Snapshot,
+        shown: &BTreeSet<DocId>,
+        affected: impl Fn(&Utf8Path) -> bool,
+    ) {
+        for info in &state.documents {
+            let Some(document) = snapshot.document(info.id) else {
+                continue;
+            };
+            let goes = (self.removed.contains(&info.id) && !document.edited())
+                || self
+                    .moved
+                    .iter()
+                    .any(|(m, _)| m.doc == info.id && m.path != info.path);
+            if goes || !(document.gone() || affected(&info.path)) {
+                continue;
+            }
+            let missing = !info.path.is_file();
+            let stays = shown.contains(&info.id) || document.edited();
+            if missing != document.gone() && (stays || !missing) {
+                self.gone.insert(info.id, missing);
+            }
         }
     }
 
@@ -451,6 +489,7 @@ impl Attempt {
             removed: self.removed,
             moved: self.moved,
             unsaved: self.unsaved,
+            gone: self.gone,
         }
     }
 

@@ -1,7 +1,7 @@
 //! Changes of documents outside the writer: files changed, added, deleted or renamed on disk,
 //! read again on a snapshot and applied by the writer in one revision without an undo step.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use camino::Utf8PathBuf;
@@ -23,6 +23,8 @@ pub struct ExternalChange {
     pub moved: Vec<MovedDocument>,
     /// What happens to a reloaded or removed document with unsaved changes.
     pub unsaved: Unsaved,
+    /// Documents that stay although their file is gone (`true`), or whose file is there again (`false`).
+    pub gone: BTreeMap<DocId, bool>,
 }
 
 /// What happens to a reloaded or removed document with unsaved changes when the external change is applied:

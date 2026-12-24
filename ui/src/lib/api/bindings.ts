@@ -198,6 +198,13 @@ path: string } | null) => typedError<null, ErrorDto>(__TAURI_INVOKE("set_active_
 	claimTabDrop: (id: number) => __TAURI_INVOKE<number | null>("claim_tab_drop", { id }),
 	/**  Tells the origin whether this window adopted the tab; `false` if the origin no longer waited for the answer. */
 	answerTabDrop: (id: number, answer: TabDropAnswer) => __TAURI_INVOKE<boolean>("answer_tab_drop", { id, answer }),
+	/**
+	 *  Tells the app the documents `window` shows in tabs: while a tab shows one, it stays when another program deletes its
+	 *  file.
+	 */
+	setShownDocuments: (docs: DocIdDto[]) => typedError<null, ErrorDto>(__TAURI_INVOKE("set_shown_documents", { docs })),
+	/**  Whether another window of this window's project shows the document `doc` in a tab. */
+	documentShownElsewhere: (doc: DocIdDto) => __TAURI_INVOKE<boolean>("document_shown_elsewhere", { doc }),
 	/**  The project to show if the app plays the screenshot sequence; `None` otherwise. */
 	screenshotProject: () => __TAURI_INVOKE<string | null>("screenshot_project"),
 	/**  Tells the script that the step `name` shows: the picture can be taken. */
@@ -831,6 +838,8 @@ export type CloseRequestedEvent = {
 	attempt: number,
 	/**  The documents of the core with unsaved changes it asks about too. */
 	unsaved: DocIdDto[],
+	/**  The read-only documents whose files are gone: closing loses them, and no save keeps them. */
+	lost: DocIdDto[],
 	/**  The unsaved text of other windows of the project it names too; they save it on „Save“. */
 	texts: string[],
 	/**  Whether it asks; otherwise it saves its text and answers `Save`, or `Cancel` if that fails. */
@@ -1066,8 +1075,13 @@ export type DocRef = {
 	path: ShownPath,
 	/**  Whether it may be changed. */
 	editable: boolean,
-	/**  Whether it has unsaved changes (the tab marker). */
+	/**  Whether it has unsaved changes, or its file is gone and only a save would keep it (the tab marker). */
 	dirty: boolean,
+	/**
+	 *  Whether its file is gone: another program deleted it while a tab showed the document or it had changes of its
+	 *  own.
+	 */
+	gone: boolean,
 };
 
 /**  A loaded document as the UI gets it, from the project and the document as they are at the answer. */
@@ -1761,7 +1775,8 @@ export type FilesChanged = {
 	folders: string[],
 	/**
 	 *  The files a step of Noesis took away (a deletion, or undoing what made them), also those in folders, relative
-	 *  to the project folder with `/`: undoing the step brings them back, unlike what another program deleted.
+	 *  to the project folder with `/`: undoing the step, where it can still be undone, brings them back, unlike what
+	 *  another program deleted.
 	 */
 	removed: string[],
 };
@@ -2288,7 +2303,7 @@ export type ModelChanged = {
 	 *  are never used again.
 	 */
 	documents_removed: DocIdDto[],
-	/**  Documents with the same content whose files were renamed or whose lock changed. */
+	/**  Documents whose files were renamed, are gone or there again, or whose lock changed. */
 	documents_moved: DocIdDto[],
 	/**  Documents whose undo steps went because their files changed on disk: the UI shows it. */
 	undo_forgotten: DocIdDto[],

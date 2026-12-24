@@ -19,13 +19,15 @@ type SaveDialog =
   /** A merge kept the user's version where the file changed the same parts. */
   | { type: "merged"; conflicts: { doc: number; conflicts: number }[] }
   /** Unsaved changes before closing, of documents and text files (also of other windows of the project), asked for
-   *  the app's attempt to close `attempt`; dismissed, the answer is „Cancel“. */
-  | { type: "unsaved"; attempt: number; docs: number[]; files: string[]; subject: string }
+   *  the app's attempt to close `attempt`; dismissed, the answer is „Cancel“. `lost`: read-only ontologies whose files
+   *  are gone, which go with the window and cannot be saved. */
+  | { type: "unsaved"; attempt: number; docs: number[]; lost: number[]; files: string[]; subject: string }
   /** The text file changed on disk since it was read, to what `disk` holds, and the tab has changes of its own:
    *  „Overwrite“ (of that version) or „Reload“. */
   | { type: "textConflict"; path: string; disk: FileVersionDto }
-  /** The last tab of a text file with unsaved changes closes: save first, or not; Cancel keeps it open. */
-  | { type: "closeText"; path: string; proceed: (save: boolean) => Promise<void> }
+  /** The last tab of a text file with unsaved changes, or of the ontology `doc` whose file is gone, closes: save
+   *  first, or not; Cancel keeps it open. */
+  | { type: "closeText"; path: string; doc?: number; proceed: (save: boolean) => Promise<void> }
   /** Leaving one or more source editors would discard local input. */
   | { type: "closeUntaken"; docs: number[]; action: SourceLeaveAction; proceed: () => void; cancel: () => void };
 
@@ -171,7 +173,11 @@ export class Saving {
       this.run(() => call(commands.saveAll({ allowRewrite: false })), null),
       this.session.texts.saveAll(),
     ]);
-    if (!docs || !texts) return false;
+    return docs && texts && this.nothingTyped();
+  }
+
+  /** Whether no typed input is left that the core did not take; says so otherwise. */
+  private nothingTyped(): boolean {
     const inputs = [...this.session.inputs];
     return !this.warnUntaken(inputs.filter((input) => input.holdsUntaken())) &&
       !inputs.some((input) => input.hasPending());
@@ -309,7 +315,7 @@ export class Saving {
     dialog.proceed();
   }
 
-  /** Answers the question before the last tab of a text file closes. */
+  /** Answers the question before the last tab of a file closes. */
   async answerCloseText(save: boolean) {
     const dialog = this.dialog;
     if (dialog?.type !== "closeText") return;
@@ -317,12 +323,24 @@ export class Saving {
     await dialog.proceed(save);
   }
 
-  /** Answers the question about unsaved changes: save all first, or not. A failed save keeps the window open. */
+  /** Saves what the question before closing names: `docs`, the documents with typed input of this window, and its text
+   *  files; `true` if nothing of it is left unsaved. What else the project holds unsaved is not for this answer. */
+  private async saveNamed(docs: number[]): Promise<boolean> {
+    const typed = [...this.session.inputs].filter((input) => input.holdsUntaken() || input.hasPending());
+    const named = union(docs, typed.map((input) => input.doc));
+    const [saved, texts] = await Promise.all([
+      named.length === 0 || this.save(named),
+      this.session.texts.saveAll(),
+    ]);
+    return saved && texts && this.nothingTyped();
+  }
+
+  /** Answers the question about unsaved changes: save them first, or not. A failed save keeps the window open. */
   async answerUnsaved(save: boolean) {
     const dialog = this.dialog;
     if (dialog?.type !== "unsaved") return;
     this.next();
-    const saved = save && (await this.saveAll());
+    const saved = save && (await this.saveNamed(dialog.docs));
     answerClose(dialog.attempt, !save ? "Discard" : saved ? "Save" : "Cancel");
   }
 
@@ -345,6 +363,7 @@ export class Saving {
       type: "unsaved",
       attempt: request.attempt,
       docs: request.unsaved,
+      lost: request.lost,
       files: [...this.session.texts.unsaved(), ...this.ws.untakenPaths(), ...request.texts],
       subject: this.ws.projectName(),
     });

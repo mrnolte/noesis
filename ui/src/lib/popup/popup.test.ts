@@ -28,7 +28,7 @@ afterEach(() =>
   }),
 );
 
-const bfoDoc = { id: 0, name: "bfo", path: shownAt("/p/imports/bfo-2020.owl"), editable: false, dirty: false };
+const bfoDoc = { id: 0, name: "bfo", path: shownAt("/p/imports/bfo-2020.owl"), editable: false, dirty: false, gone: false };
 
 const entity: ReferenceView = {
   revision: 4,

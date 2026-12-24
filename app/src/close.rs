@@ -27,7 +27,7 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_specta::Event;
 
 use crate::bridge::{focus, internal};
-use crate::windows::{WELCOME, Windows};
+use crate::windows::{EDITOR_PREFIX, WELCOME, Windows};
 
 /// What an attempt closes once every window agreed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,8 +55,11 @@ impl Purpose {
 pub struct Step {
     /// The window.
     pub label: String,
-    /// The documents of the core with unsaved changes it asks about (a project window only).
+    /// The documents of the core with unsaved changes it asks about: a project window about all, an editor window
+    /// about those whose files are gone and that go with it.
     pub unsaved: Vec<DocId>,
+    /// The read-only documents whose files are gone and that go with the window: it names them, no save keeps them.
+    pub lost: Vec<DocId>,
     /// The unsaved text of other windows it names too; they save it on „Save“.
     pub texts: Vec<String>,
     /// Whether it asks; otherwise it saves its text and agrees, or does not if that fails.
@@ -70,6 +73,7 @@ impl Step {
         Step {
             label: label.to_owned(),
             unsaved: Vec::new(),
+            lost: Vec::new(),
             texts: Vec::new(),
             ask: true,
             then_save: Vec::new(),
@@ -84,6 +88,8 @@ pub struct Unsaved {
     pub owner: String,
     /// The documents of its core with unsaved changes.
     pub docs: Vec<DocId>,
+    /// Its read-only documents whose files are gone.
+    pub lost: Vec<DocId>,
     /// The files of its own text tabs with unsaved changes.
     pub owner_texts: Vec<String>,
     /// Its editor windows with unsaved text, and the files of that text.
@@ -92,7 +98,8 @@ pub struct Unsaved {
 
 /// The windows to ask, in order, before the project window of `unsaved` closes with its editor windows.
 pub fn steps(mode: UnsavedOnClose, unsaved: Unsaved) -> Vec<Step> {
-    let owner_asks = !unsaved.docs.is_empty() || !unsaved.owner_texts.is_empty();
+    let owner_asks =
+        !unsaved.docs.is_empty() || !unsaved.lost.is_empty() || !unsaved.owner_texts.is_empty();
     match mode {
         UnsavedOnClose::EachWindow => {
             let mut steps: Vec<Step> = unsaved
@@ -103,6 +110,7 @@ pub fn steps(mode: UnsavedOnClose, unsaved: Unsaved) -> Vec<Step> {
             if owner_asks {
                 steps.push(Step {
                     unsaved: unsaved.docs,
+                    lost: unsaved.lost,
                     ..Step::asking(&unsaved.owner)
                 });
             }
@@ -116,6 +124,7 @@ pub fn steps(mode: UnsavedOnClose, unsaved: Unsaved) -> Vec<Step> {
                 unsaved.editors.into_iter().unzip();
             vec![Step {
                 unsaved: unsaved.docs,
+                lost: unsaved.lost,
                 texts: texts.into_iter().flatten().collect(),
                 then_save,
                 ..Step::asking(&unsaved.owner)
@@ -127,8 +136,9 @@ pub fn steps(mode: UnsavedOnClose, unsaved: Unsaved) -> Vec<Step> {
 /// What the windows of an attempt hold unsaved: what their agreement is about.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Held {
-    /// Documents of a core with unsaved changes, by its project window, with the revision of that core: any edit
-    /// since makes them something new.
+    /// Documents of a core with unsaved changes, by the window that asks about them, with the revision of that core:
+    /// any edit since makes them something new. Read-only ones whose files are gone too, always with 0: nothing edits
+    /// them.
     pub docs: Vec<(String, DocId, u64)>,
     /// Files of unsaved text, by the window that holds it, with their mark (renewed on edits).
     pub texts: Vec<(String, String, u64)>,
@@ -148,6 +158,8 @@ impl Held {
             let now = revision(owner);
             held.docs
                 .extend(unsaved.docs.iter().map(|doc| (owner.clone(), *doc, now)));
+            held.docs
+                .extend(unsaved.lost.iter().map(|doc| (owner.clone(), *doc, 0)));
             let texts = std::iter::once((owner, &unsaved.owner_texts))
                 .chain(unsaved.editors.iter().map(|(label, files)| (label, files)));
             for (label, files) in texts {
@@ -184,9 +196,9 @@ pub fn again(agreed: &Held, now: &Held, fresh: Vec<Step>) -> Vec<Step> {
             texts
                 .iter()
                 .any(|label| **label == step.label || step.then_save.contains(label))
-                || docs
-                    .iter()
-                    .any(|(owner, doc)| **owner == step.label && step.unsaved.contains(doc))
+                || docs.iter().any(|(owner, doc)| {
+                    **owner == step.label && (step.unsaved.contains(doc) || step.lost.contains(doc))
+                })
         })
         .collect()
 }
@@ -593,6 +605,8 @@ pub struct CloseRequestedEvent {
     pub attempt: u64,
     /// The documents of the core with unsaved changes it asks about too.
     pub unsaved: Vec<DocIdDto>,
+    /// The read-only documents whose files are gone: closing loses them, and no save keeps them.
+    pub lost: Vec<DocIdDto>,
     /// The unsaved text of other windows of the project it names too; they save it on „Save“.
     pub texts: Vec<String>,
     /// Whether it asks; otherwise it saves its text and answers `Save`, or `Cancel` if that fails.
@@ -640,6 +654,10 @@ fn unsaved_of(app: &AppHandle, owner: &str) -> Unsaved {
             .core(owner)
             .map(|core| core.unsaved_documents())
             .unwrap_or_default(),
+        lost: windows
+            .core(owner)
+            .map(|core| core.lost_documents())
+            .unwrap_or_default(),
         owner_texts: windows.unsaved_texts(owner),
         editors: windows
             .editors_of(owner)
@@ -657,16 +675,39 @@ fn unsaved_of(app: &AppHandle, owner: &str) -> Unsaved {
 /// (every project window).
 fn scope(app: &AppHandle, purpose: &Purpose) -> (Vec<Step>, Held) {
     let windows = app.state::<Windows>();
+    let revision = |label: &str| {
+        windows
+            .core(label)
+            .and_then(|core| core.project_info().ok())
+            .map_or(0, |info| info.revision.0)
+    };
     let owners = match purpose {
         Purpose::Window(label) if !windows.is_project_window(label) => {
             let texts = windows.unsaved_text_marks(label);
-            let steps = if texts.is_empty() {
+            // The documents of the project stay with it, but not one whose file is gone and that only this window shows.
+            let own = windows.shown_only_by(label);
+            let (mut docs, mut lost) = windows
+                .core(label)
+                .map(|core| (core.gone_documents(), core.lost_documents()))
+                .unwrap_or_default();
+            docs.retain(|doc| own.contains(doc));
+            lost.retain(|doc| own.contains(doc));
+            let steps = if texts.is_empty() && docs.is_empty() && lost.is_empty() {
                 Vec::new()
             } else {
-                vec![Step::asking(label)]
+                vec![Step {
+                    unsaved: docs.clone(),
+                    lost: lost.clone(),
+                    ..Step::asking(label)
+                }]
             };
+            let now = revision(label);
             let held = Held {
-                docs: Vec::new(),
+                docs: docs
+                    .into_iter()
+                    .map(|doc| (label.clone(), doc, now))
+                    .chain(lost.into_iter().map(|doc| (label.clone(), doc, 0)))
+                    .collect(),
                 texts: texts
                     .into_iter()
                     .map(|(file, mark)| (label.clone(), file, mark))
@@ -679,12 +720,6 @@ fn scope(app: &AppHandle, purpose: &Purpose) -> (Vec<Step>, Held) {
     };
     let mode = mode(app);
     let all: Vec<Unsaved> = owners.iter().map(|owner| unsaved_of(app, owner)).collect();
-    let revision = |owner: &str| {
-        windows
-            .core(owner)
-            .and_then(|core| core.project_info().ok())
-            .map_or(0, |info| info.revision.0)
-    };
     let mark = |label: &str, file: &str| {
         windows
             .unsaved_text_marks(label)
@@ -707,8 +742,18 @@ fn start(app: &AppHandle, purpose: Purpose, reply: Option<mpsc::Sender<bool>>) {
     follow(app, next);
 }
 
+/// Whether the window `label` closes without an attempt: an editor window whose page never came up holds nothing and
+/// does not show yet. Its page closes it when nothing of what it showed is left, also while another attempt runs.
+fn goes_unasked(windows: &Windows, label: &str) -> bool {
+    label.starts_with(EDITOR_PREFIX) && !windows.is_ready(label)
+}
+
 /// The user wants to close the window `label` (its ×).
 pub(crate) fn window(app: &AppHandle, label: &str) {
+    if goes_unasked(&app.state::<Windows>(), label) {
+        destroy(app, label);
+        return;
+    }
     start(app, Purpose::Window(label.to_owned()), None);
 }
 
@@ -763,6 +808,7 @@ fn follow(app: &AppHandle, next: Next) {
             let event = CloseRequestedEvent {
                 attempt,
                 unsaved: step.unsaved.iter().copied().map(Into::into).collect(),
+                lost: step.lost.iter().copied().map(Into::into).collect(),
                 texts: step.texts.clone(),
                 ask: step.ask,
             };
@@ -910,6 +956,7 @@ mod tests {
         Unsaved {
             owner: "main".to_owned(),
             docs: vec![doc(1)],
+            lost: Vec::new(),
             owner_texts: Vec::new(),
             editors: vec![
                 ("editor-main-1".to_owned(), vec!["a.md".to_owned()]),
@@ -1193,6 +1240,7 @@ mod tests {
         let second = Unsaved {
             owner: "project-2".to_owned(),
             docs: vec![doc(7)],
+            lost: Vec::new(),
             owner_texts: Vec::new(),
             editors: Vec::new(),
         };
@@ -1443,6 +1491,51 @@ mod tests {
         let now = Held::of(&[unsaved()], |_| 8, |_, _| 0);
         let asked = again(&agreed, &now, steps(UnsavedOnClose::EachWindow, unsaved()));
         assert_eq!(labels(&asked), ["main"]);
+    }
+
+    #[test]
+    fn a_read_only_document_whose_file_is_gone_is_named_once() {
+        let all = [Unsaved {
+            owner: "main".to_owned(),
+            docs: vec![doc(1)],
+            lost: vec![doc(2)],
+            ..Unsaved::default()
+        }];
+        for mode in [UnsavedOnClose::EachWindow, UnsavedOnClose::ProjectWindow] {
+            let asked = steps(mode, all[0].clone());
+            assert_eq!(labels(&asked), ["main"]);
+            assert_eq!(
+                (&asked[0].unsaved, &asked[0].lost),
+                (&vec![doc(1)], &vec![doc(2)])
+            );
+        }
+        let agreed = Held::of(&all, |_| 1, |_, _| 0);
+        assert_eq!(
+            again(
+                &Held::default(),
+                &agreed,
+                steps(UnsavedOnClose::EachWindow, all[0].clone())
+            )
+            .len(),
+            1
+        );
+        // Saving the other one made a revision: nothing new about the one that is gone.
+        let now = [Unsaved {
+            docs: Vec::new(),
+            ..all[0].clone()
+        }];
+        let fresh = steps(UnsavedOnClose::EachWindow, now[0].clone());
+        assert!(again(&agreed, &Held::of(&now, |_| 2, |_, _| 0), fresh).is_empty());
+    }
+
+    #[test]
+    fn an_editor_window_that_never_came_up_closes_unasked() {
+        let windows = Windows::default();
+        let editor = windows.add_editor("main", Vec::new(), None);
+        assert!(goes_unasked(&windows, &editor));
+        assert!(!goes_unasked(&windows, "main"));
+        windows.set_ready(&editor);
+        assert!(!goes_unasked(&windows, &editor));
     }
 
     /// A window whose page never came up could not answer, and nothing would close any more.

@@ -246,6 +246,8 @@ pub(crate) struct Session {
     /// Documents with unsaved changes whose files changed on disk and were not reloaded, with what the files held
     /// when the change was seen. Read and changed through [`Session::disk_versions`].
     externally_changed: Mutex<BTreeMap<DocId, FileVersion>>,
+    /// The documents the windows show in tabs ([`Core::show_documents`]).
+    tabs: Mutex<BTreeSet<DocId>>,
     /// What the user decided about saving documents.
     choices: Mutex<Choices>,
     /// The last transaction refused for something the user decides about, until they do
@@ -332,6 +334,10 @@ impl Session {
 
     fn lock_editors(&self) -> std::sync::MutexGuard<'_, source_editors::SourceEditors> {
         self.editors.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn lock_tabs(&self) -> std::sync::MutexGuard<'_, BTreeSet<DocId>> {
+        self.tabs.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn lock_choices(&self) -> std::sync::MutexGuard<'_, Choices> {
