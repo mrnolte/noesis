@@ -18,6 +18,7 @@ use crate::diagnostic::view::{DiagnosticIndex, MAX_STRIPE_MARKS, ProblemMark, St
 use crate::dto::{DocIdDto, RevisionDto};
 use crate::edit::RangeDto;
 use crate::error::ApiError;
+use crate::message::{Message, msg};
 use crate::view::DocRef;
 
 /// A source editor, for its session: its input has a base of its own.
@@ -86,7 +87,7 @@ pub struct BrokenDto {
     /// The whole region, in editor positions.
     pub region: RangeDto,
     /// What is wrong.
-    pub message: String,
+    pub message: Message,
 }
 
 /// Highlighting, folding and broken regions of a part of a source text.
@@ -421,7 +422,7 @@ fn highlight(text: &Text, h: &Highlight) -> HighlightDto {
 }
 
 /// The range of the first syntax error in `broken` and what is wrong, as `noesis check` says it.
-pub(crate) fn broken_message(source: &SourceText, broken: &Broken) -> (Range<usize>, String) {
+pub(crate) fn broken_message(source: &SourceText, broken: &Broken) -> (Range<usize>, Message) {
     let errors = source.tree().errors();
     let first = errors
         .iter()
@@ -430,18 +431,16 @@ pub(crate) fn broken_message(source: &SourceText, broken: &Broken) -> (Range<usi
         Some(error) => {
             let message = match &error.kind {
                 syntax::SyntaxErrorKind::Missing(kind) => {
-                    format!("Syntax error: `{kind}` expected")
+                    msg!(
+                        "problem-syntax-expected",
+                        expected = code((*kind).to_owned())
+                    )
                 }
-                syntax::SyntaxErrorKind::Error => {
-                    "Syntax error: the text cannot be parsed here".to_owned()
-                }
+                syntax::SyntaxErrorKind::Error => msg!("problem-syntax"),
             };
             (error.range.clone(), message)
         }
-        None => (
-            broken.range.clone(),
-            "The statement does not read as OWL; Horned-OWL rejects it".to_owned(),
-        ),
+        None => (broken.range.clone(), msg!("problem-not-owl")),
     }
 }
 

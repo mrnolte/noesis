@@ -3,6 +3,7 @@ import { tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import { quickFixes } from "../actions/edit";
 import type { Diagnostic } from "../api/bindings";
+import { foreign, worded } from "../i18n/i18n.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import { ToolLayout } from "./layout.svelte";
 import ProblemsTool from "./ProblemsTool.svelte";
@@ -19,8 +20,8 @@ const place = (file: string, line: number) => ({ file, line, column: 1, range: n
 
 function diagnostic(n: number, severity: Diagnostic["severity"] = "Warning"): Diagnostic {
   // Problem 1 has a quick fix, the others none.
-  const fixes = n === 1 ? [{ title: [{ type: "Text" as const, value: "Fix It" }], kind: { type: "Change" as const, components: 1 }, key: "k" }] : [];
-  return { id: `d${n}`, rule: "r", severity, locations: [place("/p/a.ttl", n)], message: [{ type: "Text", value: `Problem ${n}` }], detail: [], related: [], fixes, suppressible: true };
+  const fixes = n === 1 ? [{ title: foreign("Fix It"), kind: { type: "Change" as const, components: 1 }, key: "k" }] : [];
+  return { id: `d${n}`, rule: "r", severity, locations: [place("/p/a.ttl", n)], message: foreign(`Problem ${n}`), detail: null, related: [], fixes, suppressible: true };
 }
 
 /** Groups beyond the one of a.ttl: file, document, warnings. */
@@ -51,7 +52,7 @@ async function mountTool(partial: boolean, calls: string[] = []) {
         const filter = (args as { filter: { text?: string | null } }).filter;
         tabAsked.push(filter);
         const needle = filter.text?.toLowerCase() ?? "";
-        const items = [6, 5].map((n) => diagnostic(n)).filter((d) => d.message.some((s) => s.value.toLowerCase().includes(needle)));
+        const items = [6, 5].map((n) => diagnostic(n)).filter((d) => worded(d.message).toLowerCase().includes(needle));
         return { revision: 4, partial: false, counts: { error: 0, warning: items.length, weak_warning: 0, info: 0 }, items };
       }
       if (cmd === "problem_summary") {
@@ -376,7 +377,7 @@ describe("pages of the problems as the content changes", () => {
 
   const shown = () => [...document.querySelectorAll('[data-tool="problems"] .pr > .msg')].map((m) => m.textContent);
   const at = (file: string) => ({ ...place(file, 1), doc: null });
-  const problem = (id: string, text: string, file = "/p/a.ttl"): Diagnostic => ({ ...diagnostic(1), id, message: [{ type: "Text", value: text }], locations: [at(file)] });
+  const problem = (id: string, text: string, file = "/p/a.ttl"): Diagnostic => ({ ...diagnostic(1), id, message: foreign(text), locations: [at(file)] });
 
   it("another_search_with_the_same_counts_shows_its_own_problems", async () => {
     const later = deferred<unknown>();

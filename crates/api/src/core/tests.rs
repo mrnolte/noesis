@@ -569,12 +569,7 @@ fn fixes_shown_and_applied_come_from_one_place() {
                 }
                 _ => {
                     let fixed = applied.unwrap_or_else(|e| panic!("{}: {index}: {e}", d.rule));
-                    assert_eq!(
-                        fixed.title,
-                        fix.title.plain(|p| p.to_string()),
-                        "{}",
-                        d.rule
-                    );
+                    assert_eq!(fixed.title, fix.title, "{}", d.rule);
                     planned += 1;
                 }
             }

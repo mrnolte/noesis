@@ -5,6 +5,7 @@ import { RangeSet, StateEffect, StateField, type ChangeDesc, type Extension, typ
 import { Decoration, EditorView, hoverTooltip, type DecorationSet, type Tooltip } from "@codemirror/view";
 import { foldService } from "@codemirror/language";
 import type { BrokenDto, HighlightDto, ProblemMark, RangeDto } from "../api/bindings";
+import { worded } from "../i18n/i18n.svelte";
 import { classOf } from "../problems/anchors";
 
 /** The CSS class of a tree-sitter capture: the theme knows a few families. */
@@ -117,7 +118,7 @@ export function build(doc: Text, part: Part): DecorationSet {
     if (to <= from) to = Math.min(length, from + 1);
     if (from >= length) from = Math.max(0, length - 1);
     if (from < to && to <= length) {
-      marks.push(Decoration.mark({ class: "cm-broken", attributes: { "data-message": b.message } }).range(from, to));
+      marks.push(Decoration.mark({ class: "cm-broken", attributes: { "data-message": worded(b.message) } }).range(from, to));
     }
   }
   for (const m of part.problems ?? []) {
@@ -190,7 +191,7 @@ export function brokenTooltip(view: EditorView, pos: number): Tooltip | null {
       // Of the text as it is now: lines may have come or gone since the core's answer.
       const { doc } = view.state;
       const line = doc.lineAt(Math.min(broken.range.from, doc.length)).number;
-      dom.textContent = `${broken.message} (line ${line})`;
+      dom.textContent = `${worded(broken.message)} (line ${line})`;
       return { dom };
     },
   };

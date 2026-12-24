@@ -11,6 +11,7 @@
   import { icons } from "../icons";
   import VirtualList from "../list/VirtualList.svelte";
   import type { MenuEntry } from "../shell/menu";
+  import { speech, worded } from "../i18n/i18n.svelte";
   import Message from "../problems/Message.svelte";
   import { openLocation } from "../problems/navigate";
   import TagPill from "../row/TagPill.svelte";
@@ -99,6 +100,7 @@
     views: ws.languageUi.foreground ? foreground.map(viewOf).filter((v): v is ViewRef => v !== null) : null,
     scope: entityScope(setting, ws.current),
     text: search === "" ? null : search,
+    language: speech(),
   });
 
   /** What the window is asked now. While the details answer another question, the rows stay but lead nowhere. */
@@ -544,8 +546,8 @@
                 >
                   <span class="car" class:rot={r.open} class:hide={r.group.count === 0}>{@html icons.caretRight}</span>
                   <span class="gl"><DlName name={letter} /></span>
-                  <span class="gt">{r.group.title.replace(/^.*? · /, "")}</span>
-                  {#if r.group.detail}<span class="gd">{r.group.detail}</span>{/if}
+                  <span class="gt">{worded(r.group.title)}</span>
+                  {#if r.group.detail}<span class="gd">{worded(r.group.detail)}</span>{/if}
                   <span class="cnt">{r.group.count === r.group.total ? r.group.count : `${r.group.count} / ${r.group.total}`}</span>
                 </button>
               {:else if r.type === "item"}
@@ -561,13 +563,13 @@
                   ondblclick={() => void openRow(r)}
                 >
                   <!-- One line as in the Problems window: what it is, where, and its kind small and grey at the end. -->
-                  {#if r.item.message.length > 0}
+                  {#if r.item.message}
                     <span class="msg"><Message text={r.item.message} /></span>
                     {#if r.item.row}<span class="where ax"><Tokens tokens={r.item.row.tokens} /></span>{/if}
                   {:else if r.item.row}
                     <span class="msg ax"><Tokens tokens={r.item.row.tokens} /></span>
                   {/if}
-                  {#if r.item.category}<span class="rule">{r.item.category}</span>{/if}
+                  {#if r.item.category}<span class="rule">{worded(r.item.category)}</span>{/if}
                 </div>
               {:else}
                 <div class="it" class:flat={profileGroup !== null} aria-busy="true"><span class="bone"></span></div>

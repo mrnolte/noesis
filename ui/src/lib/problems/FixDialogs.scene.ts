@@ -5,6 +5,7 @@ import { createRawSnippet, tick } from "svelte";
 import { expect, test } from "vitest";
 import { page } from "vitest/browser";
 import type { QuickFixPreview, TokenDto } from "../api/bindings";
+import { foreign } from "../i18n/i18n.svelte";
 import { entity } from "../fixtures";
 import { Workspace } from "../shell/workspace.svelte";
 import ViewHost from "../shell/ViewHost.svelte";
@@ -15,13 +16,13 @@ const keyword = (text: string): TokenDto[] => [space, { type: "Keyword", text },
 const preview: QuickFixPreview = {
   files: ["/p/acme-mfg/ontologies/mfg.ttl", "/p/acme-mfg/ontologies/mfg-de.ttl"],
   key: "k",
-  label: "Create Inverse",
+  label: foreign("Create Inverse"),
   added: [
     [entity("controlledBy", `${MFG}controlledBy`), ...keyword("Type"), { type: "Keyword", text: "ObjectProperty" }],
     [entity("controls", `${MFG}controls`), ...keyword("InverseOf"), entity("controlledBy", `${MFG}controlledBy`)],
   ],
   removed: [[entity("controls", `${MFG}controls`), ...keyword("Range"), entity("Machine", `${MFG}Machine`)]],
-  other: ["Prefix prov: removed"],
+  other: [foreign("Prefix prov: removed")],
   confirm: true,
 };
 
@@ -77,15 +78,15 @@ for (const theme of THEMES) {
     const ws = new Workspace();
     ws.project = projectInfo();
     ws.current = 3;
-    ws.dialog.replace({ type: "quickfixPreview", value: { type: "preview", title: "Create Inverse", preview, changed: false, resolve: () => {} } });
+    ws.dialog.replace({ type: "quickfixPreview", value: { type: "preview", title: foreign("Create Inverse"), preview, changed: false, resolve: () => {} } });
     await mounted(ViewHost, { ws, children: createRawSnippet(() => ({ render: () => "<main></main>" })) }, async () => {
       await settled();
       await shoot(page.getByRole("dialog"), `fix-preview-${theme}`);
-      ws.dialog.replace({ type: "quickfixInput", value: { type: "input", title: "Add Comment…", prompt: "Comment", kind: "Text", initial: "", resolve: async () => {} } });
+      ws.dialog.replace({ type: "quickfixInput", value: { type: "input", title: foreign("Add Comment…"), prompt: foreign("Comment"), kind: "Text", initial: "", resolve: async () => {} } });
       await tick();
       await settled();
       await shoot(page.getByRole("dialog"), `fix-input-${theme}`);
-      ws.dialog.replace({ type: "quickfixInput", value: { type: "input", title: "Map to Local File…", prompt: "File", kind: "FilePath", initial: "imports/acme-qa-1.4.0.owl", resolve: async () => {} } });
+      ws.dialog.replace({ type: "quickfixInput", value: { type: "input", title: foreign("Map to Local File…"), prompt: foreign("File"), kind: "FilePath", initial: "imports/acme-qa-1.4.0.owl", resolve: async () => {} } });
       await tick();
       await settled();
       await shoot(page.getByRole("dialog"), `fix-input-file-${theme}`);

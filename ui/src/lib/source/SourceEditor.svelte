@@ -36,7 +36,8 @@
   import "./highlight.css";
   import { popupContext } from "../popup/side.svelte";
   import { problemMenu } from "../actions/problem";
-  import { NO_PROBLEMS_HERE, applyFirstFixAt, plain, problemIds, problemsNow, showFixesAt } from "../problems/quickfix";
+  import { worded } from "../i18n/i18n.svelte";
+  import { NO_PROBLEMS_HERE, applyFirstFixAt, problemIds, problemsNow, showFixesAt } from "../problems/quickfix";
   import ContextMenu, { menuAt, type OpenMenu } from "../shell/ContextMenu.svelte";
   import Skeleton from "../view/Skeleton.svelte";
 
@@ -359,7 +360,7 @@
   /** Why the core did not take an input: its first diagnostic, else its message. */
   function reasonOf(result: InputResult): string {
     const first = result.diagnostics[0];
-    return first ? plain(first.message) : (result.message ?? "Refused");
+    return first ? worded(first.message) : (result.message ?? "Refused");
   }
 
   /** Selects what the core did not take of `of`, while this editor still shows it. */

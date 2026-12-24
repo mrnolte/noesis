@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use model::Snapshot;
 use tasks::{Task, TaskCtx, TaskError, TaskKind};
 
-use super::{Diagnostic, RichText, Severity, locate::Locator, rules};
+use super::{Diagnostic, Severity, locate::Locator, rules};
+use crate::message::msg;
 use crate::project::ProjectState;
 
 /// How long the answer of a probe stands. Not the validity of cached imports: a short one would probe at every check.
@@ -110,13 +111,19 @@ impl Probes {
                 doc,
                 part: analysis::HeaderPart::OntologyIri,
             });
-            let mut d = Diagnostic::new(rules::MODELING_NOT_ON_WEB, Severity::Warning, location.clone(), RichText::new().ontology(iri.to_string()).text(" serves neither RDF nor HTML"), RichText::new().text("The ontology IRI should identify a web page or an RDF representation. OOPS! P37. Offline cache misses and transport failures are not reported."));
+            let mut d = Diagnostic::new(
+                rules::MODELING_NOT_ON_WEB,
+                Severity::Warning,
+                location.clone(),
+                msg!("problem-not-on-web", iri = ontology(iri)),
+                Some(msg!("detail-not-on-web")),
+            );
             d.id = format!(
                 "{:016x}",
                 analysis::FindingId::of(d.rule, &format!("{doc:?}|{iri}")).0
             );
             d.origin = super::Origin::Fixed(vec![super::fixes::Planned::go(
-                "Go to Ontology IRI",
+                msg!("fix-go-to-ontology-iri"),
                 location,
             )]);
             out.push(d);

@@ -5,6 +5,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync, tick } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Diagnostic, QuickFixPreview, ViewProblem } from "../api/bindings";
+import { foreign } from "../i18n/i18n.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import ProblemArea from "./ProblemArea.svelte";
 import ProblemPills from "./ProblemPills.svelte";
@@ -41,7 +42,7 @@ function setup(handler: (cmd: string, args: unknown) => unknown): Workspace {
   return ws;
 }
 
-const preview = (): QuickFixPreview => ({ key: "p", files: [], label: "Fix", added: [], removed: [], other: [], confirm: false });
+const preview = (): QuickFixPreview => ({ key: "p", files: [], label: foreign("Fix"), added: [], removed: [], other: [], confirm: false });
 
 function diagnostic(id: string, severity: Diagnostic["severity"] = "Warning"): Diagnostic {
   return {
@@ -49,11 +50,11 @@ function diagnostic(id: string, severity: Diagnostic["severity"] = "Warning"): D
     rule: "r",
     severity,
     locations: [],
-    message: [{ type: "Text", value: id }],
-    detail: [],
+    message: foreign(id),
+    detail: null,
     related: [],
     suppressible: true,
-    fixes: [{ title: [{ type: "Text", value: "Fix" }], kind: { type: "Change", components: 1 }, key: "k" }],
+    fixes: [{ title: foreign("Fix"), kind: { type: "Change", components: 1 }, key: "k" }],
   };
 }
 

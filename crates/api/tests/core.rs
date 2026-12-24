@@ -1621,16 +1621,12 @@ fn same_problem_from_two_documents_is_listed_once() {
             .map(|l| format!("{}:{:?}", l.file, l.range))
             .collect();
         places.sort();
-        let key = format!(
-            "{}|{}|{places:?}",
-            d.rule,
-            d.message.plain(|p| p.to_string())
-        );
+        let key = format!("{}|{}|{places:?}", d.rule, d.message.english());
         assert!(
             seen.insert(key),
             "twice: {} {}",
             d.rule,
-            d.message.plain(|p| p.to_string())
+            d.message.english()
         );
     }
 }

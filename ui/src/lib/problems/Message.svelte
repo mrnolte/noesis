@@ -1,11 +1,13 @@
 <!--
-  Render diagnostic segments as text and delegated reference attributes, without interpreting HTML.
+  Render a message of the core, or its pieces, as text and delegated reference attributes, without interpreting HTML.
 -->
 <script lang="ts">
-  import type { RichText } from "../api/bindings";
+  import type { Message } from "../api/bindings";
+  import { segments, type Segment } from "../i18n/i18n.svelte";
   import { fileName } from "../paths";
 
-  let { text }: { text: RichText } = $props();
+  let { text }: { text: Message | Segment[] } = $props();
+  const pieces = $derived(Array.isArray(text) ? text : segments(text));
 
   /** The short form of an IRI: its last segment. */
   function short(iri: string): string {
@@ -15,7 +17,7 @@
 </script>
 
 <span class="msg"
-  >{#each text as segment, i (i)}{#if segment.type === "Text"}{segment.value}{:else if segment.type === "Entity"}<span
+  >{#each pieces as segment, i (i)}{#if segment.type === "Text"}{segment.value}{:else if segment.type === "Entity"}<span
         class="ref k-Iri"
         data-ref={segment.value}
         title={segment.value}>{short(segment.value)}</span

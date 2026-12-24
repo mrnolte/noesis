@@ -204,7 +204,7 @@ impl Core {
                     let token = self.keep(Waiting::read_back(tx, shown))?;
                     // Without a place to offer it, nobody can decide: the change does not wait.
                     if !refused.offer(crate::diagnostic::QuickFix::new(
-                        crate::diagnostic::RichText::new().text("Keep What RDF Reads"),
+                        crate::message::msg!("fix-keep-what-rdf-reads"),
                         crate::diagnostic::QuickFixKind::AcceptReadBack { token },
                     )) {
                         self.discard_declarations(token);

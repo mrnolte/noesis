@@ -3,33 +3,33 @@
 
 import { expect, test } from "vitest";
 import { page } from "vitest/browser";
-import type { Diagnostic, QuickFix, Segment } from "../api/bindings";
+import type { Arg, Diagnostic, Message, QuickFix } from "../api/bindings";
+import { msg, oneOf } from "../i18n/i18n.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import ProblemArea from "./ProblemArea.svelte";
 import { coreMock, MFG, mockApp, mounted, projectInfo, setTheme, settled, shoot, THEMES } from "../scene";
 
-const text = (value: string): Segment => ({ type: "Text", value });
-const entity = (value: string): Segment => ({ type: "Entity", value });
+const entity = (value: string): Arg => ({ type: "Entity", value });
 const location = { file: "/p/acme-mfg/ontologies/mfg.ttl", line: 27, column: 5, range: null, doc: 3, axiom: null, anchor: null, view: null };
 
-function diagnostic(id: string, rule: string, severity: Diagnostic["severity"], message: Segment[], fixes: Omit<QuickFix, "key">[]): Diagnostic {
-  return { id, rule, severity, locations: [location], message, detail: [], related: [], fixes: fixes.map((fix, i) => ({ ...fix, key: `${id}-${i}` })), suppressible: true };
+function diagnostic(id: string, rule: string, severity: Diagnostic["severity"], message: Message, fixes: Omit<QuickFix, "key">[]): Diagnostic {
+  return { id, rule, severity, locations: [location], message, detail: null, related: [], fixes: fixes.map((fix, i) => ({ ...fix, key: `${id}-${i}` })), suppressible: true };
 }
 
 const DIAGNOSTICS: Diagnostic[] = [
-  diagnostic("d1", "import.unresolved", "Error", [text("Import "), entity("https://w3id.org/acme/qa/1.4.0"), text(" cannot be resolved")], [
-    { title: [text("Map to Local File…")], kind: { type: "Input", input: "FilePath", initial: "", prompt: "File" } },
-    { title: [text("Remove Import")], kind: { type: "Change", components: 1 } },
+  diagnostic("d1", "import.unresolved", "Error", msg("problem-import-unresolved", { import: entity("https://w3id.org/acme/qa/1.4.0") }), [
+    { title: msg("fix-map-to-local-file"), kind: { type: "Input", input: "FilePath", initial: "", prompt: msg("prompt-local-file") } },
+    { title: msg("fix-remove-import"), kind: { type: "Change", components: 1 } },
   ]),
-  diagnostic("d2", "literal.no-language", "Warning", [text("Text without language tag in comment")], [
-    { title: [text("Tag as @en")], kind: { type: "Change", components: 1 } },
-    { title: [text("Tag as @de")], kind: { type: "Change", components: 1 } },
+  diagnostic("d2", "literal.no-language", "Warning", msg("problem-no-language", { property: "comment" }), [
+    { title: msg("fix-tag-as", { language: "en" }), kind: { type: "Change", components: 1 } },
+    { title: msg("fix-tag-as", { language: "de" }), kind: { type: "Change", components: 1 } },
   ]),
-  diagnostic("d3", "prefix.unused", "WeakWarning", [text("Prefix "), { type: "Code", value: "prov:" }, text(" is declared but never used")], [
-    { title: [text("Remove Prefix")], kind: { type: "Change", components: 1 } },
+  diagnostic("d3", "prefix.unused", "WeakWarning", msg("problem-prefix-unused", { prefix: { type: "Code", value: "prov:" } }), [
+    { title: msg("fix-remove-prefix", { prefix: { type: "Code", value: "prov:" } }), kind: { type: "Change", components: 1 } },
   ]),
-  diagnostic("d4", "annotation.missing-comment", "Info", [entity(`${MFG}Machine`), text(" has no comment")], [
-    { title: [text("Add Comment…")], kind: { type: "Input", input: "Text", initial: "", prompt: "Comment" } },
+  diagnostic("d4", "annotation.missing-comment", "Info", msg("problem-missing-comment", { kind: oneOf("Class"), entity: entity(`${MFG}Machine`) }), [
+    { title: msg("fix-add-comment"), kind: { type: "Input", input: "Text", initial: "", prompt: msg("prompt-comment") } },
   ]),
 ];
 
@@ -45,7 +45,7 @@ for (const theme of THEMES) {
       // As wide as the context popup it sits in.
       (document.getElementById("app") as HTMLElement).style.width = "440px";
       // The fourth problem waits behind „+1 More“; the first three show with their fixes.
-      await expect.element(page.getByText("Remove Prefix")).toBeVisible();
+      await expect.element(page.getByText("Remove Prefix prov:")).toBeVisible();
       await settled();
       await shoot(page.getByRole("group", { name: "Problems" }), `problem-area-${theme}`);
     });

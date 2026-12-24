@@ -46,7 +46,7 @@ fn apply(core: &Core, rule: &str, title: &str) -> bool {
     let Some(index) = diagnostic
         .fixes
         .iter()
-        .position(|f| f.title.plain(|p| p.to_string()).contains(title))
+        .position(|f| f.title.english().contains(title))
     else {
         return false;
     };

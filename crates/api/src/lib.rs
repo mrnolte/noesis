@@ -41,6 +41,7 @@ mod task_docs;
 pub mod trash;
 mod user_settings;
 pub mod view;
+mod violation;
 
 /// Where the UI state of a project lives and how it is read and written: for the app, which has no other way
 /// to `settings`.
@@ -62,8 +63,8 @@ pub use diagnostic::view::{
     SeverityCounts, StripeMark, ViewProblem, ViewProblemGroup, ViewProblems,
 };
 pub use diagnostic::{
-    Anchor, Diagnostic, InputKind, Location, QuickFix, QuickFixKind, QuickFixPreview, RichText,
-    Segment, Severity, SuppressScope, SuppressionDto, position, rules,
+    Anchor, Diagnostic, InputKind, Location, QuickFix, QuickFixKind, QuickFixPreview, Severity,
+    SuppressScope, SuppressionDto, position, rules,
 };
 pub use diff::{ChangedComponent, DiffReport, DiffVerdict, UnreadRegion, diff};
 pub use error::{ApiError, Refused};
@@ -75,7 +76,7 @@ pub use event::{
 pub use format::{FormatOutcome, FormatRequest};
 #[cfg(any(test, feature = "test-hooks"))]
 pub use mapping::MappingHold;
-pub use message::{Arg, Language, Message};
+pub use message::{Arg, Language, Message, Segment};
 pub use model::{AxiomId, DocId, Format, MissingDeclarations, ReadBack};
 pub use names::{default_project_name, project_display_name};
 pub use project::{CloseOptions, DocumentInfo, DocumentRecord, OpenOptions, Origin, Project};

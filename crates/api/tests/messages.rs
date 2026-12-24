@@ -167,8 +167,32 @@ fn every_message_of_the_core_has_words_with_its_arguments() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// The messages whose id the code puts together: the words of the rules and their groups.
+fn made_by_name() -> BTreeSet<String> {
+    let rules = analysis::RULES.iter().flat_map(|rule| {
+        let id = format!("rule-{}", rule.id.replace('.', "-"));
+        let why = rule.reason.then(|| format!("{id}-why"));
+        [Some(format!("{id}-description")), Some(id), why]
+    });
+    let groups = analysis::Group::ALL
+        .iter()
+        .map(|group| Some(format!("rule-group-{}", group.key())));
+    rules.chain(groups).flatten().collect()
+}
+
+#[test]
+fn every_rule_and_group_has_words() {
+    let words = core_words();
+    let missing: Vec<String> = made_by_name()
+        .into_iter()
+        .filter(|id| words.get(id).is_none_or(|names| !names.is_empty()))
+        .collect();
+    assert!(missing.is_empty(), "{missing:?}");
+}
+
 #[test]
 fn no_words_of_the_core_are_unused() {
+    let by_name = made_by_name();
     let english = read(&root().join("locales/en/core.ftl"));
     let mut code = Vec::new();
     sources(&root().join("crates/api/src"), &[".rs"], &mut code);
@@ -179,7 +203,9 @@ fn no_words_of_the_core_are_unused() {
         .filter(|id| {
             let quoted = format!("\"{id}\"");
             let referred = format!("{{ {id} }}");
-            !code.iter().any(|(_, text)| text.contains(&quoted)) && !english.contains(&referred)
+            !by_name.contains(id)
+                && !code.iter().any(|(_, text)| text.contains(&quoted))
+                && !english.contains(&referred)
         })
         .collect();
     assert!(unused.is_empty(), "{unused:?}");

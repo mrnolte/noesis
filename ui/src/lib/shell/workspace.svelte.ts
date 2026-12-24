@@ -30,7 +30,8 @@ import type { EditorGroups, Side } from "./groups.svelte";
 import { Notifications, type Notification, type NotificationAction } from "./notifications.svelte";
 import type { DialogRequest } from "./dialogs.svelte";
 import { openLocation } from "../problems/navigate";
-import { plain, runFix } from "../problems/quickfix";
+import { worded } from "../i18n/i18n.svelte";
+import { runFix } from "../problems/quickfix";
 import type { Reveal } from "../problems/navigate";
 import type { Saving, SourceLeaveAction } from "./saving.svelte";
 import type { MissingDeclarations } from "./declarations.svelte";
@@ -823,7 +824,7 @@ export class Workspace {
     if (err instanceof CoreError && this.declarations.ask(err.error)) return;
     const diagnostics = err instanceof CoreError ? (err.error.diagnostics ?? []) : [];
     const first = diagnostics[0];
-    const message = first ? plain(first.message) : err instanceof CoreError ? err.error.message : err instanceof Error ? err.message : String(err);
+    const message = first ? worded(first.message) : err instanceof CoreError ? err.error.message : err instanceof Error ? err.message : String(err);
     const shown = this.rejectedWith(diagnostics, message);
     const path = err instanceof CoreError ? (err.error.path ?? null) : null;
     if (path !== null) void this.fileFixes(shown, path);
@@ -840,7 +841,7 @@ export class Workspace {
     // A refusal offers jumps and what the user may decide about the refused change; it has no fixes to preview.
     const navigate: NotificationAction[] = first
       ? first.fixes.flatMap((fix, i) =>
-          fix.kind.type === "Navigate" || fix.kind.type === "AcceptReadBack" ? [{ label: plain(fix.title), run: () => void runFix(this, first, i) }] : [],
+          fix.kind.type === "Navigate" || fix.kind.type === "AcceptReadBack" ? [{ label: worded(fix.title), run: () => void runFix(this, first, i) }] : [],
         )
       : [];
     const place: NotificationAction[] = show

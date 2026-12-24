@@ -12,6 +12,7 @@ use specta::Type;
 use crate::diagnostic::{Anchor, Diagnostic, Severity};
 use crate::dto::{DocIdDto, RevisionDto, SharedStr};
 use crate::edit::HeaderField;
+use crate::message::{Language, Message, msg};
 
 /// One place of one diagnostic in a view.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
@@ -52,6 +53,9 @@ pub struct ProblemFilter {
     /// `None` or empty: all.
     #[serde(default)]
     pub text: Option<String>,
+    /// The language the window words the problems in, which `text` is looked for in.
+    #[serde(default)]
+    pub language: Language,
 }
 
 impl ProblemFilter {
@@ -69,12 +73,13 @@ impl ProblemFilter {
     }
 }
 
-/// What the search of the Problems window looks in for a diagnostic, in lower case: message, rule, the file names and
-/// the places in the model of its places.
-fn searchable(d: &Diagnostic) -> String {
+/// What the search of the Problems window looks in for a diagnostic, in lower case: the message in `language`, the
+/// rule, the file names and the places in the model of its places.
+fn searchable(d: &Diagnostic, language: Language) -> String {
+    let place = |message: Message| message.plain(language, |path| path.to_string());
     let mut out = d
         .message
-        .plain(|p| p.file_name().unwrap_or_default().to_owned());
+        .plain(language, |p| p.file_name().unwrap_or_default().to_owned());
     out.push(' ');
     out.push_str(d.rule);
     for l in &d.locations {
@@ -82,14 +87,19 @@ fn searchable(d: &Diagnostic) -> String {
         out.push_str(l.file.file_name().unwrap_or_default());
         match &l.anchor {
             Some(Anchor::Prefix { name, .. }) => {
-                out.push_str(" prefix ");
-                out.push_str(name);
-                out.push(':');
+                out.push(' ');
+                out.push_str(&place(msg!(
+                    "place-prefix",
+                    prefix = text(format!("{name}:"))
+                )));
             }
-            Some(Anchor::Header { field, .. }) => out.push_str(match field {
-                crate::edit::HeaderField::OntologyIri => " ontology iri",
-                crate::edit::HeaderField::VersionIri => " version iri",
-            }),
+            Some(Anchor::Header { field, .. }) => {
+                out.push(' ');
+                out.push_str(&place(match field {
+                    crate::edit::HeaderField::OntologyIri => msg!("prompt-ontology-iri"),
+                    crate::edit::HeaderField::VersionIri => msg!("prompt-version-iri"),
+                }));
+            }
             Some(Anchor::Entity { iri, .. }) => {
                 out.push(' ');
                 out.push_str(iri);
@@ -104,7 +114,10 @@ fn searchable(d: &Diagnostic) -> String {
                     out.push_str(iri);
                 }
             }
-            Some(Anchor::Document { .. }) => out.push_str(" ontology"),
+            Some(Anchor::Document { .. }) => {
+                out.push(' ');
+                out.push_str(&place(msg!("place-ontology")));
+            }
             None => {}
         }
     }
@@ -288,8 +301,8 @@ pub(crate) struct DiagnosticIndex {
     groups: Vec<Group>,
     /// The source texts the places were found in, `None` without them.
     texts: Option<TextsKey>,
-    /// What the search looks in, per diagnostic; made at the first search.
-    search: std::sync::OnceLock<Vec<String>>,
+    /// What the search looks in, per diagnostic; made at the first search in each language.
+    search: [std::sync::OnceLock<Vec<String>>; Language::ALL.len()],
     /// The stand of the lists: see [`ProblemPage::stand`].
     stand: u64,
 }
@@ -477,8 +490,13 @@ impl DiagnosticIndex {
     fn passes(&self, i: usize, filter: &ProblemFilter, needle: Option<&str>) -> bool {
         filter.allows(self.diagnostics[i].severity)
             && needle.is_none_or(|needle| {
-                self.search
-                    .get_or_init(|| self.diagnostics.iter().map(searchable).collect())
+                self.search[filter.language as usize]
+                    .get_or_init(|| {
+                        self.diagnostics
+                            .iter()
+                            .map(|d| searchable(d, filter.language))
+                            .collect()
+                    })
                     .get(i)
                     .is_some_and(|text| text.contains(needle))
             })

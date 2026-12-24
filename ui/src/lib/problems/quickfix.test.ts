@@ -2,6 +2,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { createRawSnippet, flushSync } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Diagnostic, QuickFix, QuickFixPreview } from "../api/bindings";
+import { foreign } from "../i18n/i18n.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import { problemMenu } from "../actions/problem";
 import { applyFirstFixAt, FIX_GONE, switchRuleOff, problemIds, runFix, showFixesAt } from "./quickfix";
@@ -23,12 +24,12 @@ afterEach(() =>
 const location = { file: "/p/a.ttl", line: 1, column: 1, range: null, doc: 3, axiom: null, anchor: null, view: null };
 
 function diagnostic(fix: Omit<QuickFix, "key">, key = "k"): Diagnostic {
-  return { id: "d1", rule: "r", severity: "Warning", locations: [location], message: [], detail: [], related: [], fixes: [{ ...fix, key }], suppressible: true };
+  return { id: "d1", rule: "r", severity: "Warning", locations: [location], message: foreign(""), detail: null, related: [], fixes: [{ ...fix, key }], suppressible: true };
 }
 
-const preview = (over: Partial<QuickFixPreview> = {}): QuickFixPreview => ({ key: "p", files: [], label: "Fix", added: [], removed: [], other: [], confirm: false, ...over });
+const preview = (over: Partial<QuickFixPreview> = {}): QuickFixPreview => ({ key: "p", files: [], label: foreign("Fix"), added: [], removed: [], other: [], confirm: false, ...over });
 const changedError = { diagnostics: [], code: "PreviewChanged", message: "changed", rejection: null, field: null, unsaved: null, path: null };
-const title = (text: string) => [{ type: "Text" as const, value: text }];
+const title = foreign;
 const question = () => ws?.dialog.find("quickfixInput")?.value ?? ws?.dialog.find("quickfixPreview")?.value ?? null;
 
 function setup(handler: (cmd: string, args: unknown) => unknown) {
@@ -68,7 +69,7 @@ describe("quick fixes", () => {
 
   it("input_fix_asks_first", async () => {
     const calls = setup((cmd) => (cmd === "preview_quick_fix" ? preview() : undefined));
-    const running = runFix(ws!, diagnostic({ title: title("Map to Local File…"), kind: { type: "Input", input: "FilePath", initial: "", prompt: "Local Ontology File" } }), 0);
+    const running = runFix(ws!, diagnostic({ title: title("Map to Local File…"), kind: { type: "Input", input: "FilePath", initial: "", prompt: foreign("Local Ontology File") } }), 0);
     for (let i = 0; i < 50 && question() === null; i++) await new Promise((r) => setTimeout(r, 5));
     expect(question()?.type).toBe("input");
     expect(calls).not.toContain("preview_quick_fix");
@@ -88,7 +89,7 @@ describe("quick fixes", () => {
     });
     const w = ws!;
     mountTest(ViewHost, { target: document.body, props: { ws: w, children: createRawSnippet(() => ({ render: () => "<main></main>" })) } });
-    const running = runFix(w, diagnostic({ title: title("Set Version IRI…"), kind: { type: "Input", input: "Text", initial: "", prompt: "Version IRI" } }), 0);
+    const running = runFix(w, diagnostic({ title: title("Set Version IRI…"), kind: { type: "Input", input: "Text", initial: "", prompt: foreign("Version IRI") } }), 0);
     await until(() => document.querySelector("#fix-input") !== null);
     const field = () => document.querySelector<HTMLInputElement>("#fix-input");
     const enter = (text: string) => {
@@ -116,7 +117,7 @@ describe("quick fixes", () => {
 
   it("a_second_question_answers_the_first_with_nothing_and_the_first_cannot_close_it", async () => {
     const calls = setup((cmd) => (cmd === "preview_quick_fix" ? preview() : undefined));
-    const fix = diagnostic({ title: title("Add Comment…"), kind: { type: "Input", input: "Text", initial: "", prompt: "Comment" } });
+    const fix = diagnostic({ title: title("Add Comment…"), kind: { type: "Input", input: "Text", initial: "", prompt: foreign("Comment") } });
     const first = runFix(ws!, fix, 0);
     for (let i = 0; i < 50 && question() === null; i++) await new Promise((r) => setTimeout(r, 5));
     const asked = question();
@@ -135,7 +136,7 @@ describe("quick fixes", () => {
 
   it("an_open_question_ends_with_its_project", async () => {
     setup(() => undefined);
-    const fix = diagnostic({ title: title("Add Comment…"), kind: { type: "Input", input: "Text", initial: "", prompt: "Comment" } });
+    const fix = diagnostic({ title: title("Add Comment…"), kind: { type: "Input", input: "Text", initial: "", prompt: foreign("Comment") } });
     const running = runFix(ws!, fix, 0);
     for (let i = 0; i < 50 && question() === null; i++) await new Promise((r) => setTimeout(r, 5));
     expect(question()).not.toBeNull();

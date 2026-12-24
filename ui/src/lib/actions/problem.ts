@@ -3,7 +3,8 @@
 // shows the same fixes and suppressions in its own form.
 
 import type { Diagnostic } from "../api/bindings";
-import { NO_QUICK_FIXES, plain, runFix, suppress, switchRuleOff } from "../problems/quickfix";
+import { worded } from "../i18n/i18n.svelte";
+import { NO_QUICK_FIXES, runFix, suppress, switchRuleOff } from "../problems/quickfix";
 import type { MenuEntry } from "../shell/menu";
 import type { Workspace } from "../shell/workspace.svelte";
 import { defineAction } from "./action";
@@ -28,7 +29,7 @@ export const fixesList = defineAction<ProblemContext>({
   items: (c) =>
     c.d.fixes.length === 0
       ? [{ kind: "item", label: NO_QUICK_FIXES, disabled: true, run: () => {} }]
-      : c.d.fixes.map((fix, i): MenuEntry => ({ kind: "item", label: plain(fix.title), run: () => void runFix(c.ws, c.d, i) })),
+      : c.d.fixes.map((fix, i): MenuEntry => ({ kind: "item", label: worded(fix.title), run: () => void runFix(c.ws, c.d, i) })),
 });
 
 export const suppressHere = defineAction<ProblemContext>({
@@ -65,7 +66,7 @@ export const copyMessage = defineAction<ProblemContext>({
   name: "Copy Message",
   group: "Problems",
   scope: "app",
-  run: (c) => void c.ws.copyText(plain(c.d.message)),
+  run: (c) => void c.ws.copyText(worded(c.d.message)),
 });
 
 /** The menu of one problem. */
@@ -77,5 +78,5 @@ export const PROBLEM_MENU: MenuLayout<ProblemContext> = {
 /** The context menu of problems `diagnostics`: the menu of each, under a heading of its message where there are
  *  several. */
 export function problemMenu(ws: Workspace, diagnostics: Diagnostic[]): MenuEntry[] {
-  return sectionsOf(diagnostics.map((d) => ({ heading: plain(d.message), entries: entries(PROBLEM_MENU, { ws, d }) })));
+  return sectionsOf(diagnostics.map((d) => ({ heading: worded(d.message), entries: entries(PROBLEM_MENU, { ws, d }) })));
 }

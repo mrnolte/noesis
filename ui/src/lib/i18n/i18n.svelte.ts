@@ -6,7 +6,7 @@ import deCore from "../../../../locales/de/core.ftl?raw";
 import deUi from "../../../../locales/de/ui.ftl?raw";
 import enCore from "../../../../locales/en/core.ftl?raw";
 import enUi from "../../../../locales/en/ui.ftl?raw";
-import type { Arg, LanguageChoice, Message } from "../api/bindings";
+import type { Arg, Language as Speech, LanguageChoice, Message } from "../api/bindings";
 import { uiSettings } from "../settings.svelte";
 import type { Messages } from "./messages";
 
@@ -50,6 +50,20 @@ export function language(): Language {
   return languageOf(uiSettings.current?.language ?? "System", navigator.languages);
 }
 
+/** The language of this page as the core names it, for a search in words. */
+export function speech(): Speech {
+  return language() === "de" ? "German" : "English";
+}
+
+/** Whether `a` and `b` say the same, whatever the language. */
+export function sameMessage(a: Message, b: Message): boolean {
+  const key = ({ id, args }: Message) =>
+    JSON.stringify([id, Object.entries(args).sort(([x], [y]) => (x < y ? -1 : 1))], (_, value) =>
+      value !== null && typeof value === "object" && "id" in value && "args" in value ? key(value as Message) : value,
+    );
+  return key(a) === key(b);
+}
+
 /** An argument that chooses among the cases of the words, e.g. the kind of an entity. */
 export const oneOf = (value: string): Arg => ({ type: "Case", value });
 
@@ -67,6 +81,9 @@ export function msg<K extends keyof Messages>(id: K, ...[args]: Args<K>): Messag
     ),
   };
 }
+
+/** The words of someone else (the system, a parser) as a message: the same in every language. */
+export const foreign = (text: string): Message => msg("foreign", { text });
 
 /** Around the number of an argument in what Fluent formats: arguments are put in afterwards, so that nothing in them
  *  is taken for a part of the message, and references stay references. */

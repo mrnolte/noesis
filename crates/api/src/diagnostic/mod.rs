@@ -3,7 +3,8 @@
 //!
 //! They come from the syntax layer (broken regions), from loading and the resolver (imports, catalogs) and from the
 //! rules of `analysis`: `analysis` finds problems on the level of the model, this module
-//! places them in the source texts ([`locate`]), words them ([`render`]) and plans their quick fixes ([`fixes`]).
+//! places them in the source texts ([`locate`]), says what they mean and how to fix them, rule by rule ([`telling`]),
+//! and plans the quick fixes ([`fixes`]).
 
 pub(crate) mod cache;
 pub(crate) mod context;
@@ -15,8 +16,10 @@ pub(crate) mod project;
 pub(crate) mod rejection;
 pub(crate) mod render;
 pub(crate) mod residual;
+pub(crate) mod rule_words;
 pub mod settings;
 pub(crate) mod suppress;
+mod telling;
 pub mod view;
 pub(crate) mod web;
 
@@ -31,6 +34,9 @@ use syntax::Text;
 
 use crate::dto::{AxiomIdDto, DocIdDto, SharedStr};
 use crate::edit::HeaderField;
+use crate::message::Message;
+#[cfg(test)]
+use crate::message::msg;
 use crate::view::ViewRef;
 
 /// The rule ids.
@@ -204,99 +210,9 @@ pub fn position(text: &str, offset: usize) -> (usize, usize) {
     (line, before[start..].chars().count() + 1)
 }
 
-/// A message as typed segments: the UI renders entities and ontologies as references, files as links.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Type)]
-pub struct RichText(pub Vec<Segment>);
-
-/// One segment of a [`RichText`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
-#[serde(tag = "type", content = "value")]
-pub enum Segment {
-    /// Plain text.
-    Text(SharedStr),
-    /// An entity, by IRI.
-    Entity(SharedStr),
-    /// An ontology, by IRI.
-    Ontology(SharedStr),
-    /// A file.
-    File(Utf8PathBuf),
-    /// Code: a keyword, a prefix, an IRI start.
-    Code(SharedStr),
-}
-
-impl RichText {
-    /// An empty text.
-    pub fn new() -> RichText {
-        RichText::default()
-    }
-
-    /// Whether there is nothing.
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// Appends plain text.
-    pub fn text(mut self, text: impl Into<SharedStr>) -> RichText {
-        self.0.push(Segment::Text(text.into()));
-        self
-    }
-
-    /// Appends an entity reference.
-    pub fn entity(mut self, iri: impl Into<SharedStr>) -> RichText {
-        self.0.push(Segment::Entity(iri.into()));
-        self
-    }
-
-    /// Appends an ontology reference.
-    pub fn ontology(mut self, iri: impl Into<SharedStr>) -> RichText {
-        self.0.push(Segment::Ontology(iri.into()));
-        self
-    }
-
-    /// Appends a file reference.
-    pub fn file(mut self, path: impl Into<Utf8PathBuf>) -> RichText {
-        self.0.push(Segment::File(path.into()));
-        self
-    }
-
-    /// Appends code.
-    pub fn code(mut self, code: impl Into<SharedStr>) -> RichText {
-        self.0.push(Segment::Code(code.into()));
-        self
-    }
-
-    /// Appends all segments of `other`.
-    pub fn append(mut self, other: RichText) -> RichText {
-        self.0.extend(other.0);
-        self
-    }
-
-    /// The text without markup: IRIs in angle brackets, code in backticks, files as `file` writes them.
-    pub fn plain(&self, file: impl Fn(&Utf8Path) -> String) -> String {
-        let mut out = String::new();
-        for segment in &self.0 {
-            match segment {
-                Segment::Text(text) => out.push_str(text),
-                Segment::Entity(iri) | Segment::Ontology(iri) => {
-                    out.push('<');
-                    out.push_str(iri);
-                    out.push('>');
-                }
-                Segment::File(path) => out.push_str(&file(path)),
-                Segment::Code(code) => {
-                    out.push('`');
-                    out.push_str(code);
-                    out.push('`');
-                }
-            }
-        }
-        out
-    }
-}
-
 /// Sorts problems by the file, line and column of their main place, then rule and id.
 pub(crate) fn sort(out: &mut [Diagnostic]) {
-    // Computed once per problem: the plain message and the id are built, not borrowed.
+    // Computed once per problem: the message and the id are copied, not borrowed.
     out.sort_by_cached_key(|d| {
         let l = d.location();
         (
@@ -305,7 +221,7 @@ pub(crate) fn sort(out: &mut [Diagnostic]) {
             l.and_then(|l| l.column).unwrap_or(0),
             d.rule,
             // Before the id, which holds the path: the order is the same wherever the project lies.
-            d.message.plain(|p| p.to_string()),
+            d.message.clone(),
             d.id.clone(),
         )
     });
@@ -323,9 +239,9 @@ pub struct Diagnostic {
     /// Where it is shown: the first is the main place, every one is marked. Never empty.
     pub locations: Vec<Location>,
     /// What is wrong, in one sentence.
-    pub message: RichText,
-    /// More about it; may be empty.
-    pub detail: RichText,
+    pub message: Message,
+    /// More about it.
+    pub detail: Option<Message>,
     /// Other places that belong to the problem, named but not marked.
     pub related: Vec<Location>,
     /// The quick fixes, the most relevant first: the first is the default (Alt+Shift+Enter).
@@ -356,18 +272,14 @@ impl Diagnostic {
         rule: &'static str,
         severity: Severity,
         location: Location,
-        message: RichText,
-        detail: RichText,
+        message: Message,
+        detail: Option<Message>,
     ) -> Diagnostic {
         let place = location
             .axiom
             .map(|id| format!("{id:?}"))
             .unwrap_or_else(|| format!("{:?}|{:?}", location.line, location.column));
-        let key = format!(
-            "{}|{place}|{}",
-            location.file,
-            message.plain(|p| p.to_string())
-        );
+        let key = format!("{}|{place}|{}", location.file, message.key());
         Diagnostic {
             id: format!("{:016x}", analysis::FindingId::of(rule, &key).0),
             rule,
@@ -422,11 +334,7 @@ pub(crate) fn dedupe(diagnostics: &mut Vec<Diagnostic>) {
     diagnostics.retain(|d| {
         let mut places: Vec<String> = d.locations.iter().map(place).collect();
         places.sort();
-        seen.insert(format!(
-            "{}|{}|{places:?}",
-            d.rule,
-            d.message.plain(|p| p.to_string())
-        ))
+        seen.insert(format!("{}|{}|{places:?}", d.rule, d.message.key()))
     });
 }
 
@@ -448,8 +356,8 @@ mod tests {
             "literal.no-language",
             Severity::WeakWarning,
             location,
-            RichText::new().text("The text has no language tag"),
-            RichText::new(),
+            msg!("problem-no-language", property = entity("http://e/p")),
+            None,
         )
     }
 
@@ -479,8 +387,8 @@ mod tests {
                 "syntax.parse-error",
                 Severity::Error,
                 Location::file(Utf8Path::new(file)),
-                RichText::new().text("x"),
-                RichText::new(),
+                msg!("problem-not-owl"),
+                None,
             )
         };
         // By components `a` comes before `a.owl`; byte by byte `.` comes before `/`.
@@ -509,20 +417,5 @@ mod tests {
                 "{offset}"
             );
         }
-    }
-
-    #[test]
-    fn plain_text_marks_references() {
-        let text = RichText::new()
-            .text("The import ")
-            .ontology("http://e/o")
-            .text(" of ")
-            .file("/p/a.ttl")
-            .text(" uses ")
-            .code("qa:");
-        assert_eq!(
-            text.plain(|p| p.file_name().unwrap_or_default().to_owned()),
-            "The import <http://e/o> of a.ttl uses `qa:`"
-        );
     }
 }

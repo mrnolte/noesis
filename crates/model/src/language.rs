@@ -108,170 +108,16 @@ pub fn breach(target: Target, comp: &Comp) -> Option<Breach> {
     }
 }
 
-/// A violation in words: `text` with one `{}` per IRI of `iris`, in order, for the UI to make references of.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Described {
-    /// The sentence, starting with a verb („Uses …“), with `{}` where an IRI goes.
-    pub text: String,
-    /// The IRIs, in the order of the `{}`.
-    pub iris: Vec<crate::Iri>,
-    /// What kind of violation, in a few words („Inverse Property“), as a list shows it beside the sentence.
-    pub category: &'static str,
-}
-
-impl Described {
-    fn plain(text: &str) -> Described {
-        Described {
-            text: text.to_owned(),
-            iris: Vec::new(),
-            category: "",
-        }
-    }
-
-    fn with(text: &str, iri: &crate::Iri) -> Described {
-        Described {
-            text: text.to_owned(),
-            iris: vec![iri.clone()],
-            category: "",
-        }
-    }
-}
-
-/// What kind of violation `violation` is, in a few words in Title Case.
-pub fn violation_category(violation: &Violation) -> &'static str {
-    use horned_profile::Violation as V;
-    match violation {
-        V::UseOfNonAtomicClassExpression { .. } | V::UseOfIllegalClassExpression { .. } => {
-            "Class Expression"
-        }
-        V::UseOfNonSubClassExpression { .. } => "Left of SubClassOf",
-        V::UseOfNonSuperClassExpression { .. } => "Right of SubClassOf",
-        V::UseOfClassExpressionWithTooFewOperands { .. }
-        | V::UseOfDataRangeWithTooFewOperands { .. } => "Too Few Operands",
-        V::UseOfBuiltinDatatypeInDatatypeDefinition { .. } => "Datatype Definition",
-        V::UseOfNonSimplePropertyInObjectHasSelf { .. }
-        | V::UseOfNonSimplePropertyInCardinalityRestriction { .. }
-        | V::UseOfNonSimplePropertyInDisjointPropertiesAxiom { .. }
-        | V::UseOfNonSimplePropertyInIrreflexivePropertyAxiom { .. }
-        | V::UseOfNonSimplePropertyInAsymmetricPropertyAxiom { .. }
-        | V::UseOfNonSimplePropertyInFunctionalPropertyAxiom { .. }
-        | V::UseOfNonSimplePropertyInInverseFunctionalPropertyAxiom { .. } => "Non-Simple Property",
-        V::UseOfPropertyInChainCausingCycle { .. } => "Property Chain Cycle",
-        V::UseOfUndeclaredClass { .. }
-        | V::UseOfUndeclaredObjectProperty { .. }
-        | V::UseOfUndeclaredDataProperty { .. }
-        | V::UseOfUndeclaredAnnotationProperty { .. }
-        | V::UseOfUndeclaredDatatype { .. } => "Undeclared Entity",
-        V::UseOfIllegalPunning { .. } => "Punning",
-        V::UseOfReservedVocabulary { .. } => "Reserved Vocabulary",
-        V::UseOfDataOneOfWithMultipleLiterals { .. } => "Data Enumeration",
-        V::UseOfObjectPropertyInverse { .. } => "Inverse Property",
-        V::UseOfAnonymousIndividual { .. } => "Anonymous Individual",
-        V::UseOfPropertyChainWithoutRangeOnLastProperty { .. } => "Property Chain Range",
-        V::UseOfIllegalAxiomKind { .. } => "Axiom Kind",
-    }
-}
-
-/// What a violation says, in words.
-pub fn describe(violation: &Violation) -> Described {
-    Described {
-        category: violation_category(violation),
-        ..sentence(violation)
-    }
-}
-
-/// The sentence of `violation`, without its category.
-fn sentence(violation: &Violation) -> Described {
+/// The property a violation names, if the axiom has it in a class expression.
+pub fn violation_property(violation: &Violation) -> Option<&crate::Iri> {
     use horned_owl::model::ObjectPropertyExpression as Ope;
     use horned_profile::Violation as V;
-    let property = |ope: &Ope<ArcStr>| match ope {
-        Ope::ObjectProperty(p) | Ope::InverseObjectProperty(p) => p.0.clone(),
-    };
     match violation {
-        V::UseOfNonAtomicClassExpression { .. } => {
-            Described::plain("Uses a class expression where only a class is allowed")
-        }
-        V::UseOfNonSubClassExpression { .. } => Described::plain(
-            "Uses a class expression the profile does not allow on the left of a subclass axiom",
-        ),
-        V::UseOfNonSuperClassExpression { .. } => Described::plain(
-            "Uses a class expression the profile does not allow on the right of a subclass axiom",
-        ),
-        V::UseOfIllegalClassExpression { .. } => {
-            Described::plain("Uses a class expression the profile does not allow")
-        }
-        V::UseOfClassExpressionWithTooFewOperands { .. } => {
-            Described::plain("Uses an intersection or union with fewer than two classes")
-        }
-        V::UseOfDataRangeWithTooFewOperands { .. } => {
-            Described::plain("Uses a data intersection or union with fewer than two ranges")
-        }
-        V::UseOfBuiltinDatatypeInDatatypeDefinition { .. } => {
-            Described::plain("Defines a built-in datatype anew")
-        }
-        V::UseOfNonSimplePropertyInObjectHasSelf { ope, .. } => Described::with(
-            "Uses the non-simple property {} in a self restriction",
-            &property(ope),
-        ),
-        V::UseOfNonSimplePropertyInCardinalityRestriction { ope, .. } => Described::with(
-            "Uses the non-simple property {} in a cardinality restriction",
-            &property(ope),
-        ),
-        V::UseOfNonSimplePropertyInDisjointPropertiesAxiom { .. } => {
-            Described::plain("Makes a non-simple property disjoint")
-        }
-        V::UseOfNonSimplePropertyInIrreflexivePropertyAxiom { .. } => {
-            Described::plain("Makes a non-simple property irreflexive")
-        }
-        V::UseOfNonSimplePropertyInAsymmetricPropertyAxiom { .. } => {
-            Described::plain("Makes a non-simple property asymmetric")
-        }
-        V::UseOfNonSimplePropertyInFunctionalPropertyAxiom { .. } => {
-            Described::plain("Makes a non-simple property functional")
-        }
-        V::UseOfNonSimplePropertyInInverseFunctionalPropertyAxiom { .. } => {
-            Described::plain("Makes a non-simple property inverse functional")
-        }
-        V::UseOfPropertyInChainCausingCycle { cycle } => Described {
-            text: format!(
-                "Makes the property chains cyclic: {}",
-                vec!["{}"; cycle.len()].join(" → ")
-            ),
-            iris: cycle.iter().map(|p| p.0.clone()).collect(),
-            category: "",
+        V::UseOfNonSimplePropertyInObjectHasSelf { ope, .. }
+        | V::UseOfNonSimplePropertyInCardinalityRestriction { ope, .. } => match ope {
+            Ope::ObjectProperty(p) | Ope::InverseObjectProperty(p) => Some(&p.0),
         },
-        V::UseOfUndeclaredClass { iri } => Described::with("Uses the undeclared class {}", iri),
-        V::UseOfUndeclaredObjectProperty { iri } => {
-            Described::with("Uses the undeclared object property {}", iri)
-        }
-        V::UseOfUndeclaredDataProperty { iri } => {
-            Described::with("Uses the undeclared data property {}", iri)
-        }
-        V::UseOfUndeclaredAnnotationProperty { iri } => {
-            Described::with("Uses the undeclared annotation property {}", iri)
-        }
-        V::UseOfUndeclaredDatatype { iri } => {
-            Described::with("Uses the undeclared datatype {}", iri)
-        }
-        V::UseOfIllegalPunning { iri, kinds } => Described {
-            text: format!("Declares {{}} as {}", kinds.join(" and ")),
-            iris: vec![iri.clone()],
-            category: "",
-        },
-        V::UseOfReservedVocabulary { iri } => Described::with("Declares the reserved IRI {}", iri),
-        V::UseOfDataOneOfWithMultipleLiterals { .. } => {
-            Described::plain("Uses an enumeration of more than one literal")
-        }
-        V::UseOfObjectPropertyInverse { .. } => Described::plain("Uses an inverse property"),
-        V::UseOfAnonymousIndividual { .. } => Described::plain("Uses an anonymous individual"),
-        V::UseOfPropertyChainWithoutRangeOnLastProperty { .. } => Described::plain(
-            "Uses a property chain whose super-property has a range the last property lacks",
-        ),
-        V::UseOfIllegalAxiomKind { reason, .. } => Described {
-            text: format!("Is an axiom the profile does not allow ({reason})"),
-            iris: Vec::new(),
-            category: "",
-        },
+        _ => None,
     }
 }
 
@@ -302,26 +148,6 @@ pub fn violation_iri(violation: &Violation) -> Option<&crate::Iri> {
         | V::UseOfReservedVocabulary { iri } => Some(iri),
         V::UseOfPropertyInChainCausingCycle { cycle } => cycle.first().map(|p| &p.0),
         _ => None,
-    }
-}
-
-/// What a construct of a description logic name means, e.g. „complex concept negation“ for `C`.
-pub fn construct_title(construct: Construct) -> &'static str {
-    match construct {
-        Construct::S => "ALC with transitive roles",
-        Construct::AL => "attributive language",
-        Construct::C => "complex concept negation",
-        Construct::U => "concept union",
-        Construct::E => "full existential restrictions",
-        Construct::R => "complex role inclusions and role properties",
-        Construct::H => "role hierarchy",
-        Construct::O => "nominals",
-        Construct::I => "inverse roles",
-        Construct::N => "unqualified cardinality restrictions",
-        Construct::Q => "qualified cardinality restrictions",
-        Construct::F => "functional roles",
-        Construct::Transitive => "transitive roles",
-        Construct::D => "datatypes",
     }
 }
 

@@ -7,6 +7,7 @@ use settings::{DiagnosticSettings, RuleSetting};
 use specta::Type;
 
 use crate::diagnostic::Severity;
+use crate::message::{Message, msg};
 
 /// The effective severity of `rule` under `settings`; `None` if it is off. Rules the catalog does not know are on
 /// with `default`.
@@ -36,19 +37,17 @@ pub(crate) fn effective(
 
 /// The problems of the settings files in `settings`, as problems of their files.
 pub(crate) fn problems(settings: &settings::Settings) -> Vec<crate::diagnostic::Diagnostic> {
-    use crate::diagnostic::{Diagnostic, Location, RichText, rules};
+    use crate::diagnostic::{Diagnostic, Location, rules};
     settings
         .problems()
         .map(|problem| {
             let (rule, detail) = match problem.kind {
-                settings::ProblemKind::Invalid => (
-                    rules::SETTINGS_INVALID,
-                    "The value does not count: the one of the layer before, or the default, does.",
-                ),
-                settings::ProblemKind::Unknown => (
-                    rules::SETTINGS_UNKNOWN,
-                    "Noesis leaves it as it is and does not use it.",
-                ),
+                settings::ProblemKind::Invalid => {
+                    (rules::SETTINGS_INVALID, msg!("detail-setting-invalid"))
+                }
+                settings::ProblemKind::Unknown => {
+                    (rules::SETTINGS_UNKNOWN, msg!("detail-setting-unknown"))
+                }
             };
             let severity =
                 analysis::rule_info(rule).map_or(Severity::Warning, |r| r.severity.into());
@@ -66,8 +65,8 @@ pub(crate) fn problems(settings: &settings::Settings) -> Vec<crate::diagnostic::
                 rule,
                 severity,
                 location,
-                RichText::new().text(problem.message.clone()),
-                RichText::new().text(detail),
+                msg!("foreign", text = text(problem.message.clone())),
+                Some(detail),
             )
         })
         .collect()
@@ -81,13 +80,13 @@ pub struct RuleDto {
     /// The group key, e.g. `imports`.
     pub group: String,
     /// The title of the group.
-    pub group_title: String,
+    pub group_title: Message,
     /// Whether the group is on.
     pub group_enabled: bool,
     /// A short title.
-    pub title: String,
+    pub title: Message,
     /// What the rule finds.
-    pub description: String,
+    pub description: Message,
     /// The pitfall of the OOPS! catalog, e.g. `P06`.
     pub pitfall: Option<String>,
     /// The severity without settings.
@@ -118,10 +117,10 @@ fn dto(rule: &RuleInfo, settings: &DiagnosticSettings) -> RuleDto {
     RuleDto {
         id: rule.id.to_owned(),
         group: rule.group.key().to_owned(),
-        group_title: rule.group.title().to_owned(),
+        group_title: Message::new(format!("rule-group-{}", rule.group.key()), []),
         group_enabled: settings.groups.get(rule.group.key()) != Some(&false),
-        title: rule.title.to_owned(),
-        description: rule.description.to_owned(),
+        title: super::rule_words::title(rule.id),
+        description: super::rule_words::description(rule.id),
         pitfall: rule.pitfall.map(str::to_owned),
         default_severity: default,
         enabled,

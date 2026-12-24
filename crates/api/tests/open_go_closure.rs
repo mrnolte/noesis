@@ -949,13 +949,7 @@ fn go_language_first_runs() {
                 .iter()
                 .filter(|d| d.rule == "project.profile-exceeded")
                 .take(5)
-                .map(|d| {
-                    format!(
-                        "{} at {:?}",
-                        d.message.plain(|p| p.to_string()),
-                        d.locations[0].file
-                    )
-                })
+                .map(|d| format!("{} at {:?}", d.message.english(), d.locations[0].file))
                 .collect();
             println!(
                 "check: {} exceeded, e.g. {mine:#?}",

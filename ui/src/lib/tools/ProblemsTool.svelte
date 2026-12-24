@@ -19,6 +19,7 @@
   import { entityScope, everything, filters, scopeLabel, scopeMenu } from "../shell/scope";
   import { icons } from "../icons";
   import VirtualList from "../list/VirtualList.svelte";
+  import { speech } from "../i18n/i18n.svelte";
   import Message from "../problems/Message.svelte";
   import { openLocation } from "../problems/navigate";
   import { alsoAt, placeOf } from "../problems/place";
@@ -92,7 +93,7 @@
       text.trim() === "" ? 0 : 150,
     );
   }
-  const filter = $derived({ severities: ws.problemsUi.severities, scope: entityScope(setting, ws.current), text: search === "" ? null : search });
+  const filter = $derived({ severities: ws.problemsUi.severities, scope: entityScope(setting, ws.current), text: search === "" ? null : search, language: speech() });
   /** The question the window asks the core now. */
   const query = $derived(JSON.stringify(filter));
   const scopeEntries = $derived(

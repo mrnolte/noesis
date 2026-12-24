@@ -6,18 +6,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use model::language::{
-    Construct, Expressivity, Language, Profile, Scope, Violation, construct_title, constructs_of,
-    describe, is_undeclared, violation_axiom, violation_iri,
+    Construct, Expressivity, Language, Profile, Scope, Violation, constructs_of, is_undeclared,
+    violation_axiom, violation_iri,
 };
 use model::{AxiomId, DocId, Snapshot};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::diagnostic::{Location, RichText};
+use crate::diagnostic::Location;
 use crate::dto::{DocIdDto, RevisionDto};
 use crate::language::key::{ModelKey, Place};
 use crate::language::{ProfileDto, TargetDto, TargetSide};
+use crate::message::{Language as Speech, Message, msg};
 use crate::view::{EntityScope, Row, ViewRef};
+use crate::violation::{Told, construct_title, told};
 
 /// A group of the Language window.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
@@ -40,11 +42,11 @@ pub enum LanguageGroupKey {
 pub struct LanguageGroup {
     /// What it is.
     pub key: LanguageGroupKey,
-    /// The title: „C · Complex Concept Negation“, „OWL 2 EL“.
-    pub title: String,
+    /// The title: „Complex Concept Negation“, „OWL 2 EL“.
+    pub title: Message,
     /// What it says: for a construct the letter it is shown under in the name, if another
     /// („Shown as C in the name“); for a profile whether it is met.
-    pub detail: String,
+    pub detail: Option<Message>,
     /// For a profile, whether the axioms conform to it; `None` for a construct.
     pub met: Option<bool>,
     /// The axioms (or violations) under the filter.
@@ -66,6 +68,9 @@ pub struct LanguageFilter {
     /// empty: all.
     #[serde(default)]
     pub text: Option<String>,
+    /// The language the window words the sentences in, which `text` is looked for in.
+    #[serde(default)]
+    pub language: Speech,
 }
 
 /// The groups of the Language window for one ontology and side.
@@ -92,14 +97,14 @@ pub struct LanguageDetails {
 /// One item of a group: an axiom (with its row) or an IRI, and what it says.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct LanguageItem {
-    /// For a violation, what it says; empty for a construct.
-    pub message: RichText,
+    /// For a violation, what it says; `None` for a construct.
+    pub message: Option<Message>,
     /// The axiom's row; `None` for a violation about an IRI.
     pub row: Option<Row>,
     /// Where to go (the axiom, or the IRI in its document).
     pub location: Option<Location>,
-    /// For a violation, what kind it is („Inverse Property“); empty for a construct.
-    pub category: String,
+    /// For a violation, what kind it is („Inverse Property“); `None` for a construct.
+    pub category: Option<Message>,
 }
 
 /// A page of items.
@@ -116,7 +121,7 @@ pub struct LanguagePage {
 }
 
 /// A violation with where it is.
-pub(crate) type Item = (Place, model::language::Described);
+pub(crate) type Item = (Place, Told);
 
 /// What was computed for one ontology and side.
 pub(crate) struct Details {
@@ -146,7 +151,7 @@ pub(crate) fn compute(language: &mut Language, snapshot: &Snapshot) -> Details {
         }
         for (i, profile) in order.iter().enumerate() {
             for violation in model::language::local_violations(*profile, comp) {
-                local[i].push((Place::Axiom(id), describe(&violation)));
+                local[i].push((Place::Axiom(id), told(&violation)));
             }
         }
     }
@@ -164,7 +169,7 @@ pub(crate) fn compute(language: &mut Language, snapshot: &Snapshot) -> Details {
                 if let Some(place) =
                     place_in(snapshot, language.scope(), &docs, &violation, Some(&find))
                 {
-                    items.push((place, describe(&violation)));
+                    items.push((place, told(&violation)));
                 }
             }
             (*profile, met.contains(profile), items)
@@ -230,7 +235,7 @@ pub(crate) fn place_in(
 /// counted under `pass`; and whether `pass` left any item out.
 pub(crate) fn groups(
     details: &Details,
-    pass: &dyn Fn(&Place, Option<&model::language::Described>) -> bool,
+    pass: &dyn Fn(&Place, Option<&Told>) -> bool,
 ) -> (Vec<LanguageGroup>, bool) {
     let mut groups = Vec::new();
     let mut filtered = false;
@@ -244,10 +249,9 @@ pub(crate) fn groups(
             key: LanguageGroupKey::Construct {
                 letter: construct.as_str().to_owned(),
             },
-            title: construct_group_title(*construct),
+            title: construct_title(*construct),
             detail: shown_as(*construct, details.expressivity)
-                .map(|c| format!("Shown as {c} in the name"))
-                .unwrap_or_default(),
+                .map(|c| msg!("construct-shown-as", letter = text(c.as_str()))),
             met: None,
             count,
             total: ids.len(),
@@ -263,8 +267,15 @@ pub(crate) fn groups(
             key: LanguageGroupKey::Profile {
                 profile: (*profile).into(),
             },
-            title: format!("OWL 2 {}", model::language::profile_name(*profile)),
-            detail: if *met { "Met" } else { "Not Met" }.to_owned(),
+            title: msg!(
+                "profile-group",
+                profile = text(model::language::profile_name(*profile))
+            ),
+            detail: Some(if *met {
+                msg!("profile-met")
+            } else {
+                msg!("profile-not-met")
+            }),
             met: Some(*met),
             count,
             total: items.len(),
@@ -289,25 +300,6 @@ fn shown_as(construct: Construct, name: Expressivity) -> Option<Construct> {
         Construct::H => Some(Construct::R),
         _ => None,
     }
-}
-
-/// The title of a construct's group: „C · Complex Concept Negation“.
-fn construct_group_title(construct: Construct) -> String {
-    let title = construct_title(construct);
-    // Title Case: short connecting words stay small.
-    let title: Vec<String> = title
-        .split(' ')
-        .map(|w| {
-            if matches!(w, "and" | "or" | "of" | "with" | "the") {
-                return w.to_owned();
-            }
-            let mut c = w.chars();
-            c.next()
-                .map(|f| f.to_uppercase().chain(c).collect())
-                .unwrap_or_default()
-        })
-        .collect();
-    format!("{construct} · {}", title.join(" "))
 }
 
 /// The details kept, one per ontology and scope, and which builds are reserved, each under its own ticket.

@@ -3,15 +3,15 @@
 //! properties, declarations, punning) is not part of them.
 
 use model::frame::{Characteristic, characteristic_axiom};
-use model::language::{Profile, local_violations, violation_category, violation_iri};
+use model::language::{Profile, local_violations, violation_iri};
 use model::{Comp, EntityKind, LoadOptions, Prefixes, load, tokens};
 use testkit::entry;
 
 const NS: &str = "http://example.org/noesis/edge-cases/ofn/all-constructs#";
 
-/// The name of the shape of `facts`, without its fields.
-fn shape_name(shape: &model::facts::Shape) -> String {
-    format!("{shape:?}")
+/// The name of the variant `shown` is, without its fields.
+fn variant_name(shown: &impl std::fmt::Debug) -> String {
+    format!("{shown:?}")
         .chars()
         .take_while(char::is_ascii_alphanumeric)
         .collect()
@@ -41,7 +41,7 @@ fn every_owl2_construct_maps_through_tokens_facts_frame_language() {
             let mut line = format!(
                 "{} | {} | uses {}",
                 tokens::plain(&tokens::component(comp, &prefixes)),
-                shape_name(&facts.shape),
+                variant_name(&facts.shape),
                 uses.join(" "),
             );
             for profile in profiles {
@@ -50,7 +50,7 @@ fn every_owl2_construct_maps_through_tokens_facts_frame_language() {
                     line.push_str(&format!(
                         " | {}: {}{}",
                         model::language::profile_name(profile),
-                        violation_category(&violation),
+                        variant_name(&violation),
                         iri.map(|iri| format!(" {iri}")).unwrap_or_default(),
                     ));
                 }

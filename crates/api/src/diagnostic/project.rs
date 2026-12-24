@@ -9,7 +9,8 @@ use model::{AxiomId, DocId};
 use resolver::{Attempt, Obtained, ProblemKind};
 use syntax::{Broken, SourceText};
 
-use crate::diagnostic::{Diagnostic, Location, RichText, Severity, rules};
+use crate::diagnostic::{Diagnostic, Location, Severity, rules};
+use crate::message::{Arg, Message, msg};
 use crate::project::{DocumentRecord, ProjectState};
 
 impl ProjectState {
@@ -230,10 +231,7 @@ impl ProjectState {
                 rules::IMPORT_UNRESOLVED,
                 Severity::Error,
                 self.import_location(&problem.file, iri, snapshot, sources),
-                RichText::new()
-                    .text("The import ")
-                    .ontology(iri.clone())
-                    .text(" does not resolve"),
+                msg!("problem-import-unresolved", import = ontology(iri.clone())),
                 describe_attempts(attempts),
             ),
             ProblemKind::NoLocalCopy {
@@ -364,12 +362,12 @@ impl Problem<'_> {
             rules::PROJECT_CATALOG_REPEATED,
             Severity::Warning,
             self.at(problem.line),
-            RichText::new().ontology(iri.to_owned()).text(format!(
-                " is mapped again to the same file as in line {other_line}"
-            )),
-            RichText::new().text(
-                "Within one catalog the first entry wins; this one has no effect and can go.",
+            msg!(
+                "problem-catalog-repeated",
+                iri = ontology(iri.to_owned()),
+                line = text(other_line.to_string())
             ),
+            Some(msg!("detail-catalog-repeated")),
         );
         // The entry and how many equal ones come before it: repetitions on one line are distinct problems, and a
         // line added above keeps the id.
@@ -403,11 +401,11 @@ impl Problem<'_> {
             },
             Severity::Error,
             self.at(problem.line),
-            RichText::new()
-                .ontology(iri.to_owned())
-                .text(" is mapped to different targets"),
-            RichText::new()
-                .text("The nearest catalog wins; within one catalog the first entry wins."),
+            msg!(
+                "problem-catalog-mapped-twice",
+                iri = ontology(iri.to_owned())
+            ),
+            Some(msg!("detail-catalog-mapped-twice")),
         );
         let mut mappings = [
             format!("{}|{}", problem.file, targets[0]),
@@ -447,31 +445,33 @@ impl Problem<'_> {
             rules::PROJECT_CATALOG_IRI_MISMATCH,
             Severity::Error,
             self.at(self.problem.line),
-            RichText::new()
-                .text("The catalog maps ")
-                .ontology(iri.to_owned())
-                .text(" to ")
-                .file(target.to_owned())
-                .text(", which declares ")
-                .ontology(declared),
-            RichText::new().text("The target is loaded despite the mismatch."),
+            msg!(
+                "problem-catalog-iri-mismatch",
+                iri = ontology(iri.to_owned()),
+                file = file(target.to_owned()),
+                declared = ontology(declared)
+            ),
+            Some(msg!("detail-catalog-iri-mismatch")),
         );
         if let Some(doc) = doc {
-            let (input, prompt) = (crate::diagnostic::InputKind::Iri, "Ontology IRI");
+            let (input, prompt) = (
+                crate::diagnostic::InputKind::Iri,
+                msg!("prompt-ontology-iri"),
+            );
             diagnostic.origin =
                 crate::diagnostic::Origin::Fixed(vec![crate::diagnostic::fixes::Planned {
                     fix: crate::diagnostic::QuickFix::new(
-                        RichText::new().text("Change Ontology IRI…"),
+                        msg!("fix-change-ontology-iri"),
                         crate::diagnostic::QuickFixKind::Input {
                             input,
                             initial: iri.to_owned(),
-                            prompt: prompt.to_owned(),
+                            prompt: prompt.clone(),
                         },
                     ),
                     action: crate::diagnostic::fixes::Action::Input {
                         input,
                         initial: iri.to_owned(),
-                        prompt: prompt.to_owned(),
+                        prompt,
                         then: crate::diagnostic::fixes::Then::OntologyIri(doc),
                     },
                 }]);
@@ -492,10 +492,8 @@ impl Problem<'_> {
             rules::PROJECT_UNREADABLE,
             Severity::Error,
             self.at(self.problem.line),
-            RichText::new()
-                .text("The file cannot be read: ")
-                .text(message.to_owned()),
-            RichText::new().text("The last version that loaded stays loaded."),
+            msg!("problem-unreadable", why = text(message.to_owned())),
+            Some(msg!("detail-unreadable")),
         )
     }
 
@@ -507,14 +505,11 @@ impl Problem<'_> {
             rules::SYNTAX_PARSE_ERROR,
             Severity::Error,
             self.at(self.problem.line),
-            RichText::new()
-                .text("The file does not load: ")
-                .text(first.trim_end().to_owned()),
-            if rest.is_empty() {
-                RichText::new()
-            } else {
-                RichText::new().code(rest.to_owned())
-            },
+            msg!(
+                "problem-load-failed",
+                why = text(first.trim_end().to_owned())
+            ),
+            (!rest.is_empty()).then(|| msg!("foreign", text = code(rest.to_owned()))),
         )
     }
 
@@ -523,33 +518,30 @@ impl Problem<'_> {
             rules::SYNTAX_PARSE_ERROR,
             Severity::Error,
             self.at(self.problem.line),
-            RichText::new()
-                .text("The catalog is not a well-formed XML catalog: ")
-                .text(message.to_owned()),
-            RichText::new(),
+            msg!("problem-catalog-unreadable", why = text(message.to_owned())),
+            None,
         )
     }
 
     /// An entry whose target does not exist: `name` mapped to `target`, or without a name the next catalog `target`.
     fn target_missing(&self, name: Option<&str>, target: &Utf8Path) -> Diagnostic {
         let message = match name {
-            Some(iri) => RichText::new()
-                .text("The catalog maps ")
-                .ontology(iri.to_owned())
-                .text(" to ")
-                .file(target.to_owned())
-                .text(", which does not exist"),
-            None => RichText::new()
-                .text("The next catalog ")
-                .file(target.to_owned())
-                .text(" does not exist"),
+            Some(iri) => msg!(
+                "problem-catalog-target-missing",
+                iri = ontology(iri.to_owned()),
+                file = file(target.to_owned())
+            ),
+            None => msg!(
+                "problem-next-catalog-missing",
+                file = file(target.to_owned())
+            ),
         };
         let mut diagnostic = Diagnostic::new(
             rules::CATALOG_TARGET_MISSING,
             Severity::Error,
             self.at(self.problem.line),
             message,
-            RichText::new(),
+            None,
         );
         diagnostic.set_stable_key(
             &self
@@ -564,13 +556,12 @@ impl Problem<'_> {
             rules::CATALOG_REWRITE_TARGET_MISSING,
             Severity::Warning,
             self.at(self.problem.line),
-            RichText::new()
-                .text("IRIs starting with ")
-                .code(start.to_owned())
-                .text(" are rewritten to the folder ")
-                .file(folder.to_owned())
-                .text(", which does not exist"),
-            RichText::new(),
+            msg!(
+                "problem-catalog-rewrite-target-missing",
+                start = code(start.to_owned()),
+                folder = file(folder.to_owned())
+            ),
+            None,
         );
         diagnostic.set_stable_key(
             &self
@@ -589,12 +580,13 @@ impl Problem<'_> {
                 rules::CATALOG_SHADOWED,
                 Severity::WeakWarning,
                 self.at(self.problem.line),
-                RichText::new()
-                    .ontology(iri.to_owned())
-                    .text(" is mapped to the same file before, in ")
-                    .file(by.to_owned())
-                    .text(format!(" line {by_line}; this entry is never used")),
-                RichText::new(),
+                msg!(
+                    "problem-catalog-shadowed",
+                    iri = ontology(iri.to_owned()),
+                    file = file(by.to_owned()),
+                    line = text(by_line.to_string())
+                ),
+                None,
             )
         };
         diagnostic.set_stable_key(
@@ -611,88 +603,80 @@ impl Problem<'_> {
         importers: &[camino::Utf8PathBuf],
         source: &resolver::WebSource,
     ) -> Diagnostic {
-        let mut message = RichText::new()
-            .text("The import ")
-            .ontology(iri.to_owned())
-            .text(" of ");
-        for (i, importer) in importers.iter().enumerate() {
-            if i > 0 {
-                message = message.text(", ");
-            }
-            message = message.file(importer.clone());
-        }
-        let how = how(source, SystemTime::now());
         Diagnostic::new(
             rules::CATALOG_NO_LOCAL_COPY,
             Severity::WeakWarning,
             self.at(self.problem.line),
-            message.text(" resolves only from the web"),
-            RichText::new().text(format!("Resolved from the web, {how}.")),
+            msg!(
+                "problem-no-local-copy",
+                import = ontology(iri.to_owned()),
+                importers = list(importers.iter().cloned().map(Arg::file))
+            ),
+            Some(obtained(source, SystemTime::now())),
         )
     }
 }
 
-fn describe_attempts(attempts: &[Attempt]) -> RichText {
-    let mut text = RichText::new();
-    for (i, attempt) in attempts.iter().enumerate() {
-        let first = i == 0;
-        if !first {
-            text = text.text("; ");
-        }
-        let start = |capital: &str, lower: &str| if first { capital } else { lower }.to_owned();
-        text = match attempt {
+/// Why an import does not resolve: what was tried, one after the other.
+fn describe_attempts(attempts: &[Attempt]) -> Option<Message> {
+    let told = attempts.iter().enumerate().map(|(at, attempt)| {
+        let place = if at == 0 { "first" } else { "later" };
+        match attempt {
             Attempt::CatalogTargetMissing {
                 catalog,
                 line,
                 target,
-            } => text
-                .text(start("The catalog ", "the catalog "))
-                .file(catalog.clone())
-                .text(format!(" line {line} maps it to "))
-                .file(target.clone())
-                .text(", which does not exist"),
-            Attempt::NotHttp => text.text(start("It", "it") + " is neither a file nor a web IRI"),
-            Attempt::Offline => {
-                text.text(start("Offline", "offline") + ", and the cache has no copy")
-            }
-            Attempt::Http { status } => {
-                text.text(start("The", "the") + &format!(" web returns HTTP {status}"))
-            }
-            Attempt::Network { message } => {
-                text.text(start("The", "the") + &format!(" request fails: {message}"))
-            }
-        };
-    }
-    if text.is_empty() {
-        text
-    } else {
-        text.text(".")
-    }
-}
-
-/// How the content of `source` was obtained, in words, seen at `now`. A cached version past its validity says only
-/// that: the source does not tell whether the server was asked in vain or not at all.
-fn how(source: &resolver::WebSource, now: SystemTime) -> String {
-    let age = age(now.duration_since(source.fetched).unwrap_or_default());
-    match source.how {
-        Obtained::Fetched => "fetched now".to_owned(),
-        Obtained::Revalidated => format!("cached {age}, confirmed by the server"),
-        Obtained::Cached { stale: false } => format!("cached {age}"),
-        Obtained::Cached { stale: true } => {
-            format!("cached {age}, which may be out of date")
+            } => msg!(
+                "attempt-catalog",
+                place = case(place),
+                catalog = file(catalog.clone()),
+                line = text(line.to_string()),
+                file = file(target.clone())
+            ),
+            Attempt::NotHttp => msg!("attempt-not-http", place = case(place)),
+            Attempt::Offline => msg!("attempt-offline", place = case(place)),
+            Attempt::Http { status } => msg!(
+                "attempt-http",
+                place = case(place),
+                status = text(status.to_string())
+            ),
+            Attempt::Network { message } => msg!(
+                "attempt-network",
+                place = case(place),
+                why = text(message.clone())
+            ),
         }
+    });
+    let all = told.reduce(|first, rest| {
+        msg!(
+            "attempts-more",
+            first = message(first),
+            rest = message(rest)
+        )
+    })?;
+    Some(msg!("attempts", attempts = message(all)))
+}
+
+/// How the content of `source` was obtained, seen at `now`. A cached version past its validity says only that: the
+/// source does not tell whether the server was asked in vain or not at all.
+fn obtained(source: &resolver::WebSource, now: SystemTime) -> Message {
+    let age = || age(now.duration_since(source.fetched).unwrap_or_default());
+    match source.how {
+        Obtained::Fetched => msg!("detail-web-fetched"),
+        Obtained::Revalidated => msg!("detail-web-confirmed", age = message(age())),
+        Obtained::Cached { stale: false } => msg!("detail-web-cached", age = message(age())),
+        Obtained::Cached { stale: true } => msg!("detail-web-stale", age = message(age())),
     }
 }
 
-/// How long ago something `age` old was, coarsely („cached 2 h ago“).
-fn age(age: Duration) -> String {
+/// How long ago something `age` old was, coarsely („2 h ago“).
+fn age(age: Duration) -> Message {
     let seconds = age.as_secs();
     match seconds {
-        0..60 => "less than a minute ago".to_owned(),
-        60..3600 => format!("{} min ago", seconds / 60),
-        3600..86_400 => format!("{} h ago", seconds / 3600),
-        86_400..172_800 => "1 day ago".to_owned(),
-        _ => format!("{} days ago", seconds / 86_400),
+        0..60 => msg!("age-moments"),
+        60..3600 => msg!("age-minutes", count = number(seconds / 60)),
+        3600..86_400 => msg!("age-hours", count = number(seconds / 3600)),
+        _ => msg!("age-days", count = number(seconds / 86_400)),
     }
 }
 
@@ -713,14 +697,11 @@ fn duplicate_statement(
         rules::SYNTAX_DUPLICATE_STATEMENT,
         Severity::Warning,
         at(duplicate.range.clone()),
-        RichText::new().text(format!(
-            "This statement is the same as the one in line {}",
-            text.line_number(duplicate.first.start)
-        )),
-        RichText::new().text(
-            "Both read as the same triples, except that a blank node without a label is a fresh one in each: the \
-             second may make another anonymous individual.",
+        msg!(
+            "problem-duplicate-statement",
+            line = text(text.line_number(duplicate.first.start).to_string())
         ),
+        Some(msg!("detail-duplicate-statement")),
     );
     // Block ids survive moving an unchanged block, unlike line and column.
     let block = |range: std::ops::Range<usize>| {
@@ -738,7 +719,7 @@ fn duplicate_statement(
     diagnostic.related.push(first.clone());
     diagnostic.origin =
         crate::diagnostic::Origin::Fixed(vec![crate::diagnostic::fixes::Planned::go(
-            "Go to First Statement",
+            msg!("fix-go-to-first-statement"),
             first,
         )]);
     diagnostic
@@ -757,10 +738,10 @@ fn parse_error(
         rules::SYNTAX_PARSE_ERROR,
         Severity::Error,
         location,
-        RichText::new().text(message),
-        RichText::new().text(format!(
-            "Only the block from line {} is left out; the rest of the document is loaded.",
-            broken.line(source.text())
+        message,
+        Some(msg!(
+            "detail-block-left-out",
+            line = text(broken.line(source.text()).to_string())
         )),
     );
     // Block ids survive moving an unchanged block, unlike line and column. Keep the text as a fallback for regions
@@ -781,14 +762,14 @@ mod tests {
     use super::*;
 
     /// The text for content fetched `seconds` ago.
-    fn text(seconds: u64, obtained: Obtained) -> String {
+    fn text(seconds: u64, how: Obtained) -> String {
         let fetched = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
         let source = resolver::WebSource {
             iri: "http://e/o".to_owned(),
             fetched,
-            how: obtained,
+            how,
         };
-        how(&source, fetched + Duration::from_secs(seconds))
+        obtained(&source, fetched + Duration::from_secs(seconds)).english()
     }
 
     #[test]
@@ -807,15 +788,15 @@ mod tests {
         ] {
             assert_eq!(
                 text(seconds, Obtained::Cached { stale: false }),
-                format!("cached {expected}")
+                format!("Resolved from the web, cached {expected}.")
             );
             assert_eq!(
                 text(seconds, Obtained::Revalidated),
-                format!("cached {expected}, confirmed by the server")
+                format!("Resolved from the web, cached {expected}, confirmed by the server.")
             );
             assert_eq!(
                 text(seconds, Obtained::Cached { stale: true }),
-                format!("cached {expected}, which may be out of date")
+                format!("Resolved from the web, cached {expected}, which may be out of date.")
             );
         }
     }

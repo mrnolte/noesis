@@ -405,12 +405,7 @@ fn quick_fixes_roundtrip(cases: &[(&str, &str)]) {
         };
         let diagnostic = problem();
         if *rule == "modeling.is-relationship" && text.contains("ObjectSomeValuesFrom") {
-            assert!(
-                diagnostic.fixes[0]
-                    .title
-                    .plain(|p| p.to_string())
-                    .contains("SubClassOf")
-            );
+            assert!(diagnostic.fixes[0].title.english().contains("SubClassOf"));
         }
         let before = state(&core, &root);
         let mut count = 0;
@@ -531,7 +526,7 @@ fn a_fix_that_asks_for_an_iri_reads_it_like_a_field() {
         let fix = problem
             .fixes
             .iter()
-            .find(|f| f.title.plain(|p| p.to_string()) == title)
+            .find(|f| f.title.english() == title)
             .unwrap_or_else(|| panic!("no {title}: {:?}", problem.fixes));
         let preview = core.preview_quick_fix(&problem.id, &fix.key, Some(input));
         let Some(written) = written else {
@@ -590,7 +585,7 @@ fn a_fix_that_asks_for_the_ontology_iri_reads_it_like_the_header() {
         .diagnostics
         .iter()
         .flat_map(|d| d.fixes.iter().map(move |f| (d, f)))
-        .find(|(_, f)| f.title.plain(|p| p.to_string()).contains("Ontology IRI"))
+        .find(|(_, f)| f.title.english().contains("Ontology IRI"))
         .unwrap_or_else(|| panic!("{:#?}", found.diagnostics));
     let refused = core.preview_quick_fix(&problem.id, &fix.key, Some("not an iri"));
     assert!(refused.is_err(), "{refused:?}");

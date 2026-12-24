@@ -6,6 +6,7 @@
   import { onMount, untrack } from "svelte";
   import { commands } from "../api/bindings";
   import { call } from "../api/core";
+  import { worded } from "../i18n/i18n.svelte";
   import Dialog from "../shell/Dialog.svelte";
   import { DialogAction, type QuickfixRequest } from "../shell/dialogs.svelte";
   import Tokens from "../row/Tokens.svelte";
@@ -40,7 +41,7 @@
   async function browse() {
     if (dialog.type !== "input" || !current()) return;
     try {
-      const chosen = await call(commands.chooseFile(dialog.prompt));
+      const chosen = await call(commands.chooseFile(worded(dialog.prompt)));
       if (chosen !== null && current()) text = chosen;
     } catch (error) {
       report(error);
@@ -60,7 +61,7 @@
 </script>
 
 {#if dialog.type === "preview" && preview}
-  <Dialog onsubmit={apply} busy={action.busy} title={dialog.title} {onclose}>
+  <Dialog onsubmit={apply} busy={action.busy} title={worded(dialog.title)} {onclose}>
     <div class="qp">
       {#if dialog.changed}<div class="note">The Project Changed; This Is What the Fix Does Now.</div>{/if}
       {#each preview.removed as tokens, i (i)}
@@ -71,7 +72,7 @@
       {/each}
       {#if preview.other.length > 0}
         <ul class="other">
-          {#each preview.other as line, i (i)}<li>{line}</li>{/each}
+          {#each preview.other as line, i (i)}<li>{worded(line)}</li>{/each}
         </ul>
       {/if}
       {#if preview.removed.length === 0 && preview.added.length === 0 && preview.other.length === 0}
@@ -91,9 +92,9 @@
     {/snippet}
   </Dialog>
 {:else if dialog.type === "input"}
-  <Dialog onsubmit={submit} busy={action.busy} submitReady={text.trim() !== ""} title={dialog.title} {onclose}>
+  <Dialog onsubmit={submit} busy={action.busy} submitReady={text.trim() !== ""} title={worded(dialog.title)} {onclose}>
     <div class="qi">
-      <label for="fix-input">{dialog.prompt}</label>
+      <label for="fix-input">{worded(dialog.prompt)}</label>
       <div class="row">
         <input id="fix-input" class="in lg" type="text" bind:this={field} bind:value={text} spellcheck="false" aria-invalid={why !== null} aria-describedby={why === null ? undefined : "fix-refused"} />
         {#if dialog.kind === "FilePath"}<button type="button" class="btn" onclick={() => void browse()}>Browse…</button>{/if}

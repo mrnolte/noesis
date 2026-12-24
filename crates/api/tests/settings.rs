@@ -824,7 +824,8 @@ fn cached_import_after_server_error_reports_the_request_accurately() {
             .find(|d| d.rule == api::rules::CATALOG_NO_LOCAL_COPY)
             .expect("web import diagnostic")
             .detail
-            .plain(|p| p.to_string())
+            .map(|detail| detail.english())
+            .unwrap_or_default()
     };
     assert!(detail(false).contains("fetched now"));
     assert_eq!(requests(&server, "/a"), 1);
@@ -1223,7 +1224,7 @@ fn problems_outside_catalogs_lead_to_their_file_by_its_name() {
             .iter()
             .filter(|d| d.rule == rule)
             .flat_map(|d| &d.fixes)
-            .map(|fix| fix.title.plain(ToString::to_string))
+            .map(|fix| fix.title.english())
             .collect()
     };
     for (rule, title) in [

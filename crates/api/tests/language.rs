@@ -244,7 +244,7 @@ fn problems(open: &Open, rule: &str) -> Vec<String> {
         .diagnostics
         .iter()
         .filter(|d| d.rule == rule)
-        .map(|d| d.message.plain(|p| p.to_string()))
+        .map(|d| d.message.english())
         .collect()
 }
 
@@ -756,7 +756,7 @@ fn details_paged_and_filtered() {
     assert!(
         page.items
             .iter()
-            .all(|i| i.row.is_some() && !i.message.is_empty() && !i.category.is_empty())
+            .all(|i| i.row.is_some() && i.message.is_some() && i.category.is_some())
     );
     // Searched: only the items whose axiom or sentence has the text, counted and paged alike.
     let inverse_text = LanguageFilter {
@@ -783,7 +783,10 @@ fn details_paged_and_filtered() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(page.total, el_searched.count);
     assert!(
-        page.items.iter().any(|i| i.category == "Inverse Property"),
+        page.items.iter().any(|i| i
+            .category
+            .as_ref()
+            .is_some_and(|c| c.english() == "Inverse Property")),
         "{page:?}"
     );
     // The view of an entity no axiom mentions: nothing passes, and it says so.
@@ -835,12 +838,12 @@ fn shown_where_they_lead(open: &Open, rule: Option<&str>) -> Vec<String> {
                         .diagnostics_by_id(&ids)
                         .unwrap()
                         .iter()
-                        .map(|t| format!("{} {}", t.id, t.message.plain(|p| p.to_string())))
+                        .map(|t| format!("{} {}", t.id, t.message.english()))
                         .collect();
                     missing.push(format!(
                         "{} ({}) not in {view:?}: {there:?}",
                         d.id,
-                        d.message.plain(|p| p.to_string()),
+                        d.message.english(),
                     ));
                     break;
                 }

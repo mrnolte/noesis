@@ -306,11 +306,7 @@ fn catalog_conflicts_mark_both_entries_and_header() {
     let conflict = find(&core, rules::PROJECT_CATALOG_CONFLICT).expect("conflict");
     assert_eq!(conflict.locations.len(), 2);
     assert_ne!(conflict.locations[0].file, conflict.locations[1].file);
-    let titles: Vec<String> = conflict
-        .fixes
-        .iter()
-        .map(|f| f.title.plain(ToString::to_string))
-        .collect();
+    let titles: Vec<String> = conflict.fixes.iter().map(|f| f.title.english()).collect();
     assert_eq!(
         titles,
         [
@@ -365,7 +361,7 @@ fn rejections_are_response_diagnostics_only() {
     assert_eq!(diagnostic.rule, rules::COMMAND_INVALID);
     assert_eq!(diagnostic.location().and_then(|l| l.axiom), Some(axiom));
     assert!(diagnostic.location().is_some_and(|l| l.range.is_some()));
-    assert!(!diagnostic.detail.is_empty());
+    assert!(diagnostic.detail.is_some());
     let conflict = core.refuse(Rejection::Conflict {
         expected: snapshot.revision(),
         current: snapshot.revision(),
@@ -423,18 +419,14 @@ fn undeclared_iris_in_unmapped_rdf_are_located_and_fixable() {
         diagnostics
             .iter()
             .any(|d| d.rule == rules::OWL_UNDECLARED_ENTITY
-                && d.message
-                    .plain(|p| p.to_string())
-                    .contains("unknownProperty")),
+                && d.message.english().contains("unknownProperty")),
         "{diagnostics:#?}"
     );
     let diagnostic = diagnostics
         .iter()
         .find(|d| {
             d.rule == rules::OWL_UNDECLARED_ENTITY
-                && d.message
-                    .plain(|p| p.to_string())
-                    .contains("unknownProperty")
+                && d.message.english().contains("unknownProperty")
         })
         .expect("diagnostic");
     let preview = core
@@ -456,7 +448,7 @@ fn exclude_duplicate_file_and_undo_restores_project() {
     let index = d
         .fixes
         .iter()
-        .position(|f| f.title.plain(|p| p.to_string()).starts_with("Exclude"))
+        .position(|f| f.title.english().starts_with("Exclude"))
         .expect("exclude fix");
     let p = core
         .preview_quick_fix(&d.id, &d.fixes[index].key, None)
@@ -613,8 +605,7 @@ fn every_occurrence_of_an_iri_is_marked() {
     let diagnostic = check(&core)
         .into_iter()
         .find(|d| {
-            d.rule == rules::OWL_UNDECLARED_ENTITY
-                && d.message.plain(|p| p.to_string()).contains("Repeated")
+            d.rule == rules::OWL_UNDECLARED_ENTITY && d.message.english().contains("Repeated")
         })
         .expect("undeclared");
     assert!(diagnostic.locations.len() >= 2, "{diagnostic:#?}");
@@ -796,11 +787,7 @@ fn repeated_catalog_entry_warns_and_its_fix_removes_the_repetition() {
     assert_eq!(d.locations[0].line, Some(3));
     assert_eq!(d.related[0].line, Some(2));
     assert!(find(&core, rules::PROJECT_CATALOG_DUPLICATE).is_none());
-    let titles: Vec<_> = d
-        .fixes
-        .iter()
-        .map(|f| f.title.plain(|p| p.to_string()))
-        .collect();
+    let titles: Vec<_> = d.fixes.iter().map(|f| f.title.english()).collect();
     assert_eq!(
         titles[0], "Remove Entry in catalog-v001.xml (Line 3)",
         "{titles:?}"
@@ -835,7 +822,7 @@ fn keeping_a_value_keeps_it_also_in_a_read_only_import() {
     fs::write(f.project.join("catalog-v001.xml"), format!("<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\"><uri name=\"http://e/lib\" uri=\"{}\"/></catalog>", resolver::file_iri(&lib))).expect("catalog");
     let (core, _) = open(&f.project);
     let d = find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).expect("conflict");
-    assert!(d.message.plain(|p| p.to_string()).contains("2 values"));
+    assert!(d.message.english().contains("2 values"));
     let keep = fix_titled(&d, "Keep “A”");
     let labels = |value: &str| {
         let snapshot = core.snapshots().latest();
@@ -878,11 +865,7 @@ fn functional_annotation_fixes_respect_read_only_imports() {
     fs::write(f.project.join("catalog-v001.xml"), format!("<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\"><uri name=\"http://e/lib\" uri=\"{}\"/></catalog>", resolver::file_iri(&lib))).expect("catalog");
     let (core, _) = open(&f.project);
     let d = find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).expect("conflict");
-    let titles: Vec<_> = d
-        .fixes
-        .iter()
-        .map(|f| f.title.plain(|p| p.to_string()))
-        .collect();
+    let titles: Vec<_> = d.fixes.iter().map(|f| f.title.english()).collect();
     assert!(titles.iter().any(|t| t.contains("Imported")), "{titles:?}");
     assert!(titles.iter().all(|t| !t.contains("Local")), "{titles:?}");
     let p = core
@@ -1471,11 +1454,7 @@ fn problem_search_finds_message_rule_and_place() {
                 + group.counts.info
         );
         assert!(page.items.iter().all(|d| {
-            d.rule == some.rule
-                || d.message
-                    .plain(|p| p.to_string())
-                    .to_lowercase()
-                    .contains(some.rule)
+            d.rule == some.rule || d.message.english().to_lowercase().contains(some.rule)
         }));
     }
     // Nothing matches: no groups; blank text: everything.
@@ -1497,6 +1476,76 @@ fn problem_search_finds_message_rule_and_place() {
         count(&summary_of(&core, &blank).unwrap_or_else(|e| panic!("{e}"))),
         total
     );
+}
+
+/// The search looks in the words the window shows: the same problem is found by its German words in a German window
+/// and by its English ones in an English one, and not the other way round.
+#[test]
+fn the_search_looks_in_the_words_of_the_language_shown() {
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    wait_positioned(&core);
+    let found = |text: &str, language| {
+        let filter = api::ProblemFilter {
+            text: Some(text.to_owned()),
+            language,
+            ..api::ProblemFilter::default()
+        };
+        !summary_of(&core, &filter)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .groups
+            .is_empty()
+    };
+    let (english, german) = ("is never used", "wird nie verwendet");
+    assert!(found(english, api::Language::English) && !found(english, api::Language::German));
+    assert!(found(german, api::Language::German) && !found(german, api::Language::English));
+}
+
+/// Two windows of the same project, one in English and one in German: the same problems with the same fixes in the same
+/// order, told by the same messages, while the words differ.
+#[test]
+fn problem_ids_do_not_depend_on_the_language() {
+    let f = fixture();
+    let listed = |choice: &str, language| {
+        let user = f.project.with_file_name("user.toml");
+        fs::write(&user, format!("[appearance]\nlanguage = \"{choice}\"\n")).expect("settings");
+        let core = Core::with(api::CoreOptions {
+            user_settings: api::UserSettings::at(user),
+            ..api::CoreOptions::default()
+        })
+        .unwrap_or_else(|e| panic!("core: {e}"));
+        let options = OpenOptions {
+            offline: true,
+            cache: Some(f.project.with_file_name("cache")),
+            ..OpenOptions::default()
+        };
+        core.open_project(&f.project, &options)
+            .unwrap_or_else(|e| panic!("open: {e}"));
+        wait_positioned(&core);
+        let found = check(&core);
+        let words: Vec<String> = found
+            .iter()
+            .flat_map(|d| std::iter::once(&d.message).chain(d.fixes.iter().map(|fix| &fix.title)))
+            .map(|message| message.plain(language, ToString::to_string))
+            .collect();
+        let same: Vec<_> = found
+            .into_iter()
+            .map(|d| {
+                let titles: Vec<api::Message> = d.fixes.into_iter().map(|fix| fix.title).collect();
+                // An axiom gets its number anew each time a project opens, and the id has it.
+                let id = d.locations[0].axiom.is_none().then_some(d.id);
+                (id, d.message.id, titles)
+            })
+            .collect();
+        (same, words)
+    };
+    let (english, english_words) = listed("en", api::Language::English);
+    let (german, german_words) = listed("de", api::Language::German);
+    assert!(english.iter().any(|(id, ..)| id.is_some()));
+    assert_eq!(english, german);
+    for (a, b) in english_words.iter().zip(&german_words) {
+        assert_ne!(a, b, "the same words in both languages");
+    }
 }
 
 fn utf16_slice(text: &str, from: usize, to: usize) -> String {
@@ -2068,7 +2117,7 @@ fn duplicate_statement_is_warned_at_the_second_and_can_be_turned_off() {
         .unwrap_or_else(|| panic!("no warning about the duplicate statement"));
     assert_eq!(duplicate.severity, Severity::Warning);
     assert_eq!(
-        duplicate.message.plain(|p| p.to_string()),
+        duplicate.message.english(),
         format!("This statement is the same as the one in line {first}")
     );
     assert_eq!(duplicate.location().and_then(|l| l.line), Some(second));
@@ -2077,7 +2126,7 @@ fn duplicate_statement_is_warned_at_the_second_and_can_be_turned_off() {
         .fixes
         .first()
         .unwrap_or_else(|| panic!("no quick fix"));
-    assert_eq!(fix.title.plain(|p| p.to_string()), "Go to First Statement");
+    assert_eq!(fix.title.english(), "Go to First Statement");
     match &fix.kind {
         QuickFixKind::Navigate { location } => assert_eq!(location.line, Some(first)),
         other => panic!("{other:?}"),
@@ -2115,11 +2164,7 @@ fn version_after_fix(iri: &str) -> String {
     let index = d
         .fixes
         .iter()
-        .position(|fix| {
-            fix.title
-                .plain(|p| p.to_string())
-                .starts_with("Set the version IRI")
-        })
+        .position(|fix| fix.title.english().starts_with("Set the version IRI"))
         .unwrap_or_else(|| panic!("missing IRI fix"));
     let preview = core
         .preview_quick_fix(&d.id, &d.fixes[index].key, None)
@@ -2172,7 +2217,7 @@ fn removing_unused_prefixes_keeps_obo_and_urn_bindings() {
     let index = d
         .fixes
         .iter()
-        .position(|fix| fix.title.plain(|p| p.to_string()).starts_with("Remove All"))
+        .position(|fix| fix.title.english().starts_with("Remove All"))
         .expect("bulk fix");
     let preview = core
         .preview_quick_fix(&d.id, &d.fixes[index].key, None)
@@ -2215,7 +2260,11 @@ fn duplicate_detail_distinguishes_fresh_blank_nodes() {
         &format!("{ONTOLOGY}\n:i :p [ a :A ] .\n:i :p [ a :A ] .\n"),
         2,
     );
-    let detail = d.detail.plain(|p| p.to_string());
+    let detail = d
+        .detail
+        .as_ref()
+        .map(api::Message::english)
+        .unwrap_or_default();
     assert!(
         !detail.contains("one anonymous individual, not two"),
         "detail merges the two anonymous individuals: {detail}"
@@ -2297,11 +2346,12 @@ fn duplicate_rule_help_allows_distinct_blank_nodes() {
     assert!(
         !rule
             .description
+            .english()
             .contains("one anonymous individual, not two"),
         "rule help merges fresh blank nodes: {}",
         rule.description
     );
-    assert!(rule.description.contains("fresh one in each"));
+    assert!(rule.description.english().contains("fresh one in each"));
 }
 
 #[test]
@@ -2421,7 +2471,7 @@ fn functional_annotation_counts_distinct_values() {
     imported_labels(&f);
     let (core, _) = open(&f.project);
     let d = find(&core, rules::PROJECT_FUNCTIONAL_ANNOTATION).expect("conflict");
-    let message = d.message.plain(|p| p.to_string());
+    let message = d.message.english();
     assert_eq!(d.locations.len(), 3);
     assert!(
         message.contains("2 values"),
@@ -2452,7 +2502,7 @@ fn keeping_a_label_preserves_matching_imported_assertions() {
     let keep = d
         .fixes
         .iter()
-        .position(|fix| fix.title.plain(|p| p.to_string()) == "Keep “A”")
+        .position(|fix| fix.title.english() == "Keep “A”")
         .expect("keep A");
     let ids: Vec<_> = d
         .locations
@@ -2500,7 +2550,7 @@ fn three_labels() -> (Fixture, Core, Diagnostic) {
 fn fix_titled<'a>(d: &'a Diagnostic, title: &str) -> &'a api::QuickFix {
     d.fixes
         .iter()
-        .find(|fix| fix.title.plain(|p| p.to_string()) == title)
+        .find(|fix| fix.title.english() == title)
         .unwrap_or_else(|| panic!("no {title}: {:?}", d.fixes))
 }
 
@@ -2804,8 +2854,7 @@ fn residual_object_location_skips_a_literal_in_the_same_statement() {
     let d = check(&core)
         .into_iter()
         .find(|d| {
-            d.rule == rules::OWL_UNDECLARED_ENTITY
-                && d.message.plain(|p| p.to_string()).contains("#Missing")
+            d.rule == rules::OWL_UNDECLARED_ENTITY && d.message.english().contains("#Missing")
         })
         .expect("missing");
     let range = d.locations[0].range.clone().expect("range");

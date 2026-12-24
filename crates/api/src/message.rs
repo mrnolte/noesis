@@ -14,7 +14,7 @@ use specta::Type;
 use crate::dto::SharedStr;
 
 /// A language the app speaks.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
 pub enum Language {
     /// English, also where a text of another language is missing.
     #[default]
@@ -177,6 +177,11 @@ impl Arg {
         Arg::Code(code.into())
     }
 
+    /// An argument made before.
+    pub fn same(arg: Arg) -> Arg {
+        arg
+    }
+
     pub fn list(items: impl IntoIterator<Item = Arg>) -> Arg {
         Arg::List(items.into_iter().collect())
     }
@@ -193,6 +198,7 @@ macro_rules! msg {
         $crate::message::Message::new($id, [$((stringify!($name), $crate::message::Arg::$kind($value))),*])
     };
 }
+pub(crate) use msg;
 
 /// A piece of a worded message.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -224,6 +230,11 @@ impl Message {
             id: id.into(),
             args: Args::of(args.into_iter().map(|(name, arg)| (name.into(), arg))),
         }
+    }
+
+    /// Id and arguments as text: equal for equal messages only, whatever the language.
+    pub fn key(&self) -> String {
+        format!("{self:?}")
     }
 
     /// The words in `language`; where it has none, in English; for an id without words, the id.
@@ -389,6 +400,22 @@ mod tests {
                 Segment::Text(format!("{odd} and ")),
                 Segment::Code(odd.into())
             ]
+        );
+    }
+
+    #[test]
+    fn plain_text_marks_references() {
+        let segments = [
+            Segment::Text("The import ".to_owned()),
+            Segment::Ontology("http://e/o".into()),
+            Segment::Text(" of ".to_owned()),
+            Segment::File("/p/a.ttl".into()),
+            Segment::Text(" uses ".to_owned()),
+            Segment::Code("qa:".into()),
+        ];
+        assert_eq!(
+            plain(&segments, |p| p.file_name().unwrap_or_default().to_owned()),
+            "The import <http://e/o> of a.ttl uses `qa:`"
         );
     }
 

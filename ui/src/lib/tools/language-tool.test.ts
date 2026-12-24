@@ -2,6 +2,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync, tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import type { LanguageDetails, LanguagePage } from "../api/bindings";
+import { foreign } from "../i18n/i18n.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import LanguageTool from "./LanguageTool.svelte";
 import { ToolLayout } from "./layout.svelte";
@@ -30,9 +31,9 @@ function details(doc: number, filtered: boolean): LanguageDetails {
     expressivity: "ALI",
     targets: [{ text: "ALC", exceeded: true }],
     groups: [
-      { key: { type: "Construct", letter: "I" }, title: "I · Inverse Roles", detail: "", met: null, count: filtered ? 0 : 1, total: 1 },
-      { key: { type: "Profile", profile: "DL" }, title: "OWL 2 DL", detail: "Met", met: true, count: 0, total: 0 },
-      { key: { type: "Profile", profile: "EL" }, title: "OWL 2 EL", detail: "Not Met", met: false, count: filtered ? 0 : 2, total: 2 },
+      { key: { type: "Construct", letter: "I" }, title: foreign("Inverse Roles"), detail: null, met: null, count: filtered ? 0 : 1, total: 1 },
+      { key: { type: "Profile", profile: "DL" }, title: foreign("OWL 2 DL"), detail: foreign("Met"), met: true, count: 0, total: 0 },
+      { key: { type: "Profile", profile: "EL" }, title: foreign("OWL 2 EL"), detail: foreign("Not Met"), met: false, count: filtered ? 0 : 2, total: 2 },
     ],
     filtered,
   };
@@ -43,8 +44,8 @@ const PAGE: LanguagePage = {
   pending: false,
   total: 2,
   items: [
-    { message: [{ type: "Text", value: "Uses an inverse property" }], row: null, location: LOCATION, category: "Inverse Property" },
-    { message: [{ type: "Text", value: "Is an axiom the profile does not allow" }], row: null, location: LOCATION, category: "Axiom Kind" },
+    { message: foreign("Uses an inverse property"), row: null, location: LOCATION, category: foreign("Inverse Property") },
+    { message: foreign("Is an axiom the profile does not allow"), row: null, location: LOCATION, category: foreign("Axiom Kind") },
   ],
 };
 
@@ -227,17 +228,17 @@ describe("pages of the language window as the model changes", () => {
   }
 
   const item = (text: string, line = 5) => ({
-    message: [{ type: "Text" as const, value: text }],
+    message: foreign(text),
     row: null,
     location: { ...LOCATION, line },
-    category: "Axiom Kind",
+    category: foreign("Axiom Kind"),
   });
 
   /** The EL tab of a document with one violation; `core` says what the core answers now. */
   function mountLanguage(core: { revision: number; pending?: boolean; page: () => unknown }) {
     mockIPC((cmd, args) => {
       const a = args as Record<string, unknown>;
-      if (cmd === "language_details") return { ...details(a.doc as number, false), revision: core.revision, pending: core.pending ?? false, groups: [{ key: { type: "Profile", profile: "EL" }, title: "OWL 2 EL", detail: "Not Met", met: false, count: 1, total: 1 }] };
+      if (cmd === "language_details") return { ...details(a.doc as number, false), revision: core.revision, pending: core.pending ?? false, groups: [{ key: { type: "Profile", profile: "EL" }, title: foreign("OWL 2 EL"), detail: foreign("Not Met"), met: false, count: 1, total: 1 }] };
       if (cmd === "language_page") return core.page();
       return null;
     }, { shouldMockEvents: true });

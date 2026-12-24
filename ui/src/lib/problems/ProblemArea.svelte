@@ -154,7 +154,7 @@
           <span class="ip-sev sev-{d.severity}">{LABEL[d.severity]}</span>
           <Message text={d.message} />
         </div>
-        {#if d.detail.length > 0}<div class="pdet"><Message text={d.detail} /></div>{/if}
+        {#if d.detail}<div class="pdet"><Message text={d.detail} /></div>{/if}
         {#if d.fixes.length > 0}
           <ul class="fixes">
             {#each d.fixes as fix, fi (fi)}

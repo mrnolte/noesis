@@ -1,6 +1,7 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Diagnostic, ErrorDto } from "../api/bindings";
+import { foreign } from "../i18n/i18n.svelte";
 import { CoreError } from "../api/core";
 import { Workspace } from "./workspace.svelte";
 import { cleanUp, until } from "../../test/helpers";
@@ -24,12 +25,12 @@ function refused(token: number): CoreError {
     rule: "command.invalid",
     severity: "Error",
     locations: [location],
-    message: [{ type: "Text", value: "The command was rejected" }],
-    detail: [],
+    message: foreign("The command was rejected"),
+    detail: null,
     related: [],
     fixes: [
-      { title: [{ type: "Text", value: "Keep What RDF Reads" }], kind: { type: "AcceptReadBack", token }, key: "keep" },
-      { title: [{ type: "Text", value: "Go to Command Target" }], kind: { type: "Navigate", location }, key: "go" },
+      { title: foreign("Keep What RDF Reads"), kind: { type: "AcceptReadBack", token }, key: "keep" },
+      { title: foreign("Go to Command Target"), kind: { type: "Navigate", location }, key: "go" },
     ],
     suppressible: false,
   };

@@ -1216,7 +1216,10 @@ fn broken_ranges_in_decorations() {
     assert_eq!(decorations.broken.len(), 1, "{decorations:?}");
     let broken = &decorations.broken[0];
     assert!(broken.region.from <= broken.range.from && broken.range.to <= broken.region.to);
-    assert!(broken.message.starts_with("Syntax error"), "{broken:?}");
+    assert!(
+        broken.message.english().starts_with("Syntax error"),
+        "{broken:?}"
+    );
     assert!(!decorations.highlights.is_empty() && !decorations.folds.is_empty());
     // Only the visible part.
     let part = open

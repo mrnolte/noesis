@@ -789,7 +789,7 @@ export type BrokenDto = {
 	/**  The whole region, in editor positions. */
 	region: RangeDto,
 	/**  What is wrong. */
-	message: string,
+	message: Message,
 };
 
 /**
@@ -1036,9 +1036,9 @@ export type Diagnostic = {
 	/**  Where it is shown: the first is the main place, every one is marked. Never empty. */
 	locations: Location[],
 	/**  What is wrong, in one sentence. */
-	message: RichText,
-	/**  More about it; may be empty. */
-	detail: RichText,
+	message: Message,
+	/**  More about it. */
+	detail: Message | null,
 	/**  Other places that belong to the problem, named but not marked. */
 	related: Location[],
 	/**  The quick fixes, the most relevant first: the first is the default (Alt+Shift+Enter). */
@@ -2071,6 +2071,13 @@ export type InspectedPaths = {
 	paths: PathInfo[],
 };
 
+/**  A language the app speaks. */
+export type Language = 
+/**  English, also where a text of another language is missing. */
+"English" | 
+/**  German. */
+"German";
+
 /**  The expressivity and profiles of `doc` were computed. */
 export type LanguageChanged = {
 	/**  The ontology document. */
@@ -2141,19 +2148,21 @@ export type LanguageFilter = {
 	 *  empty: all.
 	 */
 	text?: string | null,
+	/**  The language the window words the sentences in, which `text` is looked for in. */
+	language?: Language,
 };
 
 /**  One group with its counts. */
 export type LanguageGroup = {
 	/**  What it is. */
 	key: LanguageGroupKey,
-	/**  The title: „C · Complex Concept Negation“, „OWL 2 EL“. */
-	title: string,
+	/**  The title: „Complex Concept Negation“, „OWL 2 EL“. */
+	title: Message,
 	/**
 	 *  What it says: for a construct the letter it is shown under in the name, if another
 	 *  („Shown as C in the name“); for a profile whether it is met.
 	 */
-	detail: string,
+	detail: Message | null,
 	/**  For a profile, whether the axioms conform to it; `None` for a construct. */
 	met: boolean | null,
 	/**  The axioms (or violations) under the filter. */
@@ -2175,14 +2184,14 @@ profile: ProfileDto };
 
 /**  One item of a group: an axiom (with its row) or an IRI, and what it says. */
 export type LanguageItem = {
-	/**  For a violation, what it says; empty for a construct. */
-	message: RichText,
+	/**  For a violation, what it says; `None` for a construct. */
+	message: Message | null,
 	/**  The axiom's row; `None` for a violation about an IRI. */
 	row: Row | null,
 	/**  Where to go (the axiom, or the IRI in its document). */
 	location: Location | null,
-	/**  For a violation, what kind it is („Inverse Property“); empty for a construct. */
-	category: string,
+	/**  For a violation, what kind it is („Inverse Property“); `None` for a construct. */
+	category: Message | null,
 };
 
 /**  A page of items. */
@@ -2806,6 +2815,8 @@ export type ProblemFilter = {
 	 *  `None` or empty: all.
 	 */
 	text?: string | null,
+	/**  The language the window words the problems in, which `text` is looked for in. */
+	language?: Language,
 };
 
 /**  A group of the Problems window with its counts. */
@@ -2948,7 +2959,7 @@ export type ProvisionalColors = {
 /**  A quick fix as the UI offers it. */
 export type QuickFix = {
 	/**  What it does, e.g. „Remove Import“. */
-	title: RichText,
+	title: Message,
 	/**  How. */
 	kind: QuickFixKind,
 	/**
@@ -2975,7 +2986,7 @@ input: InputKind;
 /**  What the field starts with. */
 initial: string; 
 /**  The label of the field. */
-prompt: string } | 
+prompt: Message } | 
 /**
  *  Applies the refused change the core keeps under `token`, with the components RDF reads back
  *  (`Core::accept_read_back`). Only at the diagnostics of a refusal.
@@ -2991,13 +3002,13 @@ export type QuickFixPreview = {
 	/**  Absolute paths of all affected files. */
 	files: string[],
 	/**  The label of the transaction (the undo menu). */
-	label: string,
+	label: Message,
 	/**  Components it adds or that replace others, as the rows show them. */
 	added: TokenDto[][],
 	/**  Components it removes or replaces. */
 	removed: TokenDto[][],
 	/**  Other changes in words: prefixes, ontology and version IRI. */
-	other: string[],
+	other: Message[],
 	/**  Whether the UI asks before applying: more than one component changes. */
 	confirm: boolean,
 };
@@ -3161,9 +3172,6 @@ export type ReparentDto = {
 /**  A revision of the workspace ([`Revision`]); newer ones are greater. */
 export type RevisionDto = number;
 
-/**  A message as typed segments: the UI renders entities and ontologies as references, files as links. */
-export type RichText = Segment[];
-
 /**  One axiom as a view shows it. */
 export type Row = {
 	/**  The axiom. */
@@ -3205,13 +3213,13 @@ export type RuleDto = {
 	/**  The group key, e.g. `imports`. */
 	group: string,
 	/**  The title of the group. */
-	group_title: string,
+	group_title: Message,
 	/**  Whether the group is on. */
 	group_enabled: boolean,
 	/**  A short title. */
-	title: string,
+	title: Message,
 	/**  What the rule finds. */
-	description: string,
+	description: Message,
 	/**  The pitfall of the OOPS! catalog, e.g. `P06`. */
 	pitfall: string | null,
 	/**  The severity without settings. */
@@ -3344,19 +3352,6 @@ export type SectionOrder = {
 	/**  The groups. */
 	groups: GroupOrder[],
 };
-
-/**  One segment of a [`RichText`]. */
-export type Segment = 
-/**  Plain text. */
-{ type: "Text"; value: string } | 
-/**  An entity, by IRI. */
-{ type: "Entity"; value: string } | 
-/**  An ontology, by IRI. */
-{ type: "Ontology"; value: string } | 
-/**  A file. */
-{ type: "File"; value: string } | 
-/**  Code: a keyword, a prefix, an IRI start. */
-{ type: "Code"; value: string };
 
 /**  A value of an option, as the UI sends and shows it. */
 export type SettingValueDto = 

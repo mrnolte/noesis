@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { EditorView } from "@codemirror/view";
 import { applyFirstFix, quickFixes } from "../actions/edit";
 import type { ModelChanged, SourceView } from "../api/bindings";
+import { foreign } from "../i18n/i18n.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import SourceEditor from "./SourceEditor.svelte";
 import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
@@ -208,10 +209,10 @@ describe("source editor", () => {
     rule: "owl.undeclared-entity",
     severity: "Warning",
     locations: [],
-    message: [{ type: "Text", value: "A is not declared" }],
-    detail: [],
+    message: foreign("A is not declared"),
+    detail: null,
     related: [],
-    fixes: [{ title: [{ type: "Text", value: fix }], kind: { type: "Change", components: 1 }, key: "k" }],
+    fixes: [{ title: foreign(fix), kind: { type: "Change", components: 1 }, key: "k" }],
     suppressible: true,
   });
 
@@ -238,7 +239,7 @@ describe("source editor", () => {
     await markedSource(
       () => [declare("Declare A")],
       (cmd, args) => {
-        if (cmd === "preview_quick_fix") return { files: [], revision: 5, label: "Fix", added: [], removed: [], other: [], confirm: false };
+        if (cmd === "preview_quick_fix") return { files: [], revision: 5, label: foreign("Fix"), added: [], removed: [], other: [], confirm: false };
         if (cmd === "apply_quick_fix") applied.push(args);
         return null;
       },

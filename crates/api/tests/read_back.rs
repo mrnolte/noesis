@@ -130,7 +130,7 @@ fn offered(error: &ErrorDto) -> u64 {
         .first()
         .and_then(|d| d.fixes.first())
         .unwrap_or_else(|| panic!("no quick fix: {error:?}"));
-    assert_eq!(fix.title.plain(|p| p.to_string()), "Keep What RDF Reads");
+    assert_eq!(fix.title.english(), "Keep What RDF Reads");
     match fix.kind {
         QuickFixKind::AcceptReadBack { token } => token,
         _ => panic!("{fix:?}"),

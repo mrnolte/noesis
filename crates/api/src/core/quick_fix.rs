@@ -1,6 +1,7 @@
 //! Quick fixes: planning, preview and applying them.
 
 use super::*;
+use crate::message::Message;
 
 /// How often applying a fix plans it again after a change that came in between planning and the writer: each time
 /// the change must still be the one previewed.
@@ -8,7 +9,7 @@ const APPLY_ATTEMPTS: usize = 3;
 
 /// A quick fix planned on one revision.
 pub(super) struct PlannedFix {
-    pub(super) title: String,
+    pub(super) title: Message,
     snapshot: model::Snapshot,
     change: Change,
 }
@@ -26,7 +27,7 @@ impl PlannedFix {
             Change::Model(commands) => {
                 crate::diagnostic::fixes::change_key(&self.snapshot, &self.title, commands)
             }
-            Change::Files(step) => crate::diagnostic::external::step_key(step),
+            Change::Files(step) => crate::diagnostic::external::step_key(step, &self.title),
         }
     }
 }
@@ -81,13 +82,13 @@ impl Core {
             .plan(&diagnostic)
             .into_iter()
             .find(|p| p.fix.key == fix)
-            .map(|p| (p.fix.title.plain(|p| p.to_string()), p.action)))
+            .map(|p| (p.fix.title, p.action)))
         })??;
         let (title, action) = planned.ok_or(ApiError::PreviewChanged)?;
         let commands = match action {
             crate::diagnostic::fixes::Action::External(operation) => {
                 let step =
-                    crate::diagnostic::external::plan(&state, &operation, input, title.clone())?;
+                    crate::diagnostic::external::plan(&state, &operation, input, title.english())?;
                 return Ok(PlannedFix {
                     title,
                     snapshot,
@@ -126,7 +127,7 @@ impl Core {
     ) -> Result<crate::diagnostic::QuickFixPreview, ApiError> {
         let planned = self.plan_quick_fix(id, fix, input)?;
         Ok(match &planned.change {
-            Change::Files(step) => crate::diagnostic::external::preview(step),
+            Change::Files(step) => crate::diagnostic::external::preview(step, planned.title),
             Change::Model(commands) => {
                 crate::diagnostic::fixes::preview(&planned.snapshot, planned.title, commands)
             }
@@ -161,7 +162,7 @@ impl Core {
                     self.diagnostics_reset();
                     return Ok(AppliedDto {
                         revision: self.inner.snapshots.latest().revision().into(),
-                        label: planned.title,
+                        label: planned.title.english(),
                         effect: true,
                         changed_docs: Vec::new(),
                         created: Vec::new(),
@@ -171,7 +172,7 @@ impl Core {
             };
             // Planned on this revision: a change since that touches what the commands touch is a conflict.
             let result = self.apply(Transaction {
-                label: planned.title,
+                label: planned.title.english(),
                 commands,
                 expected: planned.snapshot.revision(),
             });
@@ -196,8 +197,8 @@ mod tests {
             "r",
             crate::diagnostic::Severity::Warning,
             location,
-            crate::diagnostic::RichText::new(),
-            crate::diagnostic::RichText::new(),
+            crate::message::msg!("problem-not-owl"),
+            None,
         );
         d.id = id.to_owned();
         d

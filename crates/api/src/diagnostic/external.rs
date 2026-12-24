@@ -5,10 +5,10 @@ use model::Snapshot;
 use syntax::{CatalogEdit, CatalogEntryKind};
 
 use super::{InputKind, rules};
-use crate::dto::SharedStr;
 use crate::fileops::{Change, FileStep, Node};
+use crate::message::{Arg, Message, msg};
 use crate::project::ProjectState;
-use crate::{ApiError, Diagnostic, QuickFix, QuickFixKind, RichText};
+use crate::{ApiError, Diagnostic, QuickFix, QuickFixKind};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Operation {
@@ -46,12 +46,9 @@ pub(crate) struct Choice {
     pub(crate) operation: Operation,
 }
 
-fn change(title: impl Into<SharedStr>, operation: Operation) -> Choice {
+fn change(title: Message, operation: Operation) -> Choice {
     Choice {
-        fix: QuickFix::new(
-            RichText::new().text(title),
-            QuickFixKind::Change { components: 0 },
-        ),
+        fix: QuickFix::new(title, QuickFixKind::Change { components: 0 }),
         operation,
     }
 }
@@ -77,7 +74,7 @@ pub(crate) fn choices(state: &ProjectState, snapshot: &Snapshot, d: &Diagnostic)
                 && let CatalogEntryKind::RewriteUri { prefix, .. } = &entry.kind
                 && let Some(folder) = resolver::file_path(prefix)
             {
-                out.push(change("Create Folder", Operation::Folder(folder)));
+                out.push(change(msg!("fix-create-folder"), Operation::Folder(folder)));
             }
             // A repeated entry: only the repetition goes, the first entry stays.
             let only = if d.rule == rules::PROJECT_CATALOG_REPEATED {
@@ -91,9 +88,10 @@ pub(crate) fn choices(state: &ProjectState, snapshot: &Snapshot, d: &Diagnostic)
                     && let Some(range) = &location.range
                 {
                     out.push(change(
-                        format!(
-                            "Remove Entry in {} (Line {line})",
-                            state.shown(&location.file).text()
+                        msg!(
+                            "fix-remove-catalog-entry",
+                            file = text(state.shown(&location.file).text().to_owned()),
+                            line = text(line.to_string())
                         ),
                         Operation::Catalog {
                             file: location.file.to_path_buf(),
@@ -117,7 +115,7 @@ pub(crate) fn choices(state: &ProjectState, snapshot: &Snapshot, d: &Diagnostic)
                 && let Some(range) = &location.range
             {
                 out.push(change(
-                    "Correct Catalog Mapping",
+                    msg!("fix-correct-catalog-mapping"),
                     Operation::Catalog {
                         file: location.file.to_path_buf(),
                         edit: CatalogEdit::Rename {
@@ -139,11 +137,11 @@ pub(crate) fn choices(state: &ProjectState, snapshot: &Snapshot, d: &Diagnostic)
             {
                 out.push(Choice {
                     fix: QuickFix::new(
-                        RichText::new().text("Map to Local File…"),
+                        msg!("fix-map-to-local-file"),
                         QuickFixKind::Input {
                             input: InputKind::FilePath,
                             initial: String::new(),
-                            prompt: "Local ontology file".into(),
+                            prompt: msg!("prompt-local-file"),
                         },
                     ),
                     operation: Operation::Map { iri, catalog },
@@ -153,19 +151,14 @@ pub(crate) fn choices(state: &ProjectState, snapshot: &Snapshot, d: &Diagnostic)
         rules::CATALOG_NO_LOCAL_COPY => {
             for import in state.imports.iter() {
                 if let resolver::Resolution::Web { file, source, .. } = &import.resolution
-                    && d.message
-                        .0
-                        .iter()
-                        .any(|s| matches!(s, super::Segment::Ontology(iri) if **iri == *import.iri))
+                    && matches!(d.message.args.get("import"), Some(Arg::Ontology(iri)) if **iri == *import.iri)
                     // Catalogs may send the same IRI elsewhere for other importers.
-                    && d.message
-                        .0
-                        .iter()
-                        .any(|s| matches!(s, super::Segment::File(from) if *from == import.from))
+                    && matches!(d.message.args.get("importers"), Some(Arg::List(files))
+                        if files.contains(&Arg::file(import.from.clone())))
                 {
                     if let Some(catalog) = mapping_catalog(state, Some(import)) {
                         out.push(change(
-                            "Create Local Copy and Mapping",
+                            msg!("fix-create-local-copy"),
                             Operation::LocalCopy {
                                 iri: import.iri.clone(),
                                 address: source.iri.clone(),
@@ -191,7 +184,10 @@ pub(crate) fn choices(state: &ProjectState, snapshot: &Snapshot, d: &Diagnostic)
                     .find_map(|(_, id)| id.iri.as_ref())
                 {
                     out.push(change(
-                        format!("Resolve Imports from {}", crate::names::file_label(doc)),
+                        msg!(
+                            "fix-resolve-imports-from",
+                            file = text(crate::names::file_label(doc))
+                        ),
                         Operation::MapKnown {
                             iri: iri.to_string(),
                             target: doc.path().to_owned(),
@@ -201,7 +197,10 @@ pub(crate) fn choices(state: &ProjectState, snapshot: &Snapshot, d: &Diagnostic)
                 }
                 if let Some(root) = state.settings_root() {
                     out.push(change(
-                        format!("Exclude {} from Project", crate::names::file_label(doc)),
+                        msg!(
+                            "fix-exclude-named",
+                            file = text(crate::names::file_label(doc))
+                        ),
                         Operation::Exclude {
                             root: root.to_owned(),
                             path: doc.path().to_owned(),
@@ -215,7 +214,7 @@ pub(crate) fn choices(state: &ProjectState, snapshot: &Snapshot, d: &Diagnostic)
                 && let Some(root) = state.settings_root()
             {
                 out.push(change(
-                    "Exclude File from Project",
+                    msg!("fix-exclude"),
                     Operation::Exclude {
                         root: root.to_owned(),
                         path: location.file.to_path_buf(),
@@ -413,20 +412,20 @@ pub(crate) fn plan(
     })
 }
 
-/// The key of the preview of `step`: every path with what it holds before and after, so that another state of a file
+/// The key of the preview of `step`, done by the fix `title`: every path with what it holds before and after, so that another state of a file
 /// is another preview.
-pub(crate) fn step_key(step: &FileStep) -> String {
+pub(crate) fn step_key(step: &FileStep, title: &Message) -> String {
     let digest = |node: &Option<Node>| node.as_ref().map(Node::digest);
     let changes: Vec<_> = step
         .changes
         .iter()
         .map(|change| (&change.path, digest(&change.before), digest(&change.after)))
         .collect();
-    super::fixes::key_of(&RichText::new().text(step.label.clone()), &changes)
+    super::fixes::key_of(title, &changes)
 }
 
 /// A file fix always requires confirmation and lists all affected paths.
-pub(crate) fn preview(step: &FileStep) -> super::QuickFixPreview {
+pub(crate) fn preview(step: &FileStep, title: Message) -> super::QuickFixPreview {
     let mut added = Vec::new();
     let mut removed = Vec::new();
     let mut other = Vec::new();
@@ -450,12 +449,15 @@ pub(crate) fn preview(step: &FileStep) -> super::QuickFixPreview {
                 text: line.value().to_owned(),
             }]);
         }
-        other.push(format!("Update {}", change.path));
+        other.push(msg!(
+            "change-update-file",
+            file = text(change.path.to_string())
+        ));
     }
     super::QuickFixPreview {
-        key: step_key(step),
+        key: step_key(step, &title),
         files: step.changes.iter().map(|c| c.path.clone()).collect(),
-        label: step.label.clone(),
+        label: title,
         added,
         removed,
         other,

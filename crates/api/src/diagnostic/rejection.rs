@@ -5,7 +5,8 @@ use commands::{ConflictCause, Rejection, Touch, ViolationKind};
 use model::{DocId, Snapshot};
 use syntax::Sources;
 
-use super::{Diagnostic, QuickFix, QuickFixKind, RichText, Severity, locate::Locator, rules};
+use super::{Diagnostic, QuickFix, QuickFixKind, Severity, locate::Locator, rules};
+use crate::message::msg;
 
 /// Where `t` is. A changed header does not say which field changed: it is the one the rejected `commands` set, the
 /// ontology as a whole if they set both or none.
@@ -101,17 +102,17 @@ pub(crate) fn diagnostics(
             rule,
             Severity::Error,
             locations[0].clone(),
-            RichText::new().text(match rule {
-                rules::COMMAND_READ_ONLY => "The command changes read-only documents",
-                rules::COMMAND_CONFLICT => "The command conflicts with newer changes",
-                _ => "The command was rejected",
-            }),
-            RichText::new().code(detail),
+            match rule {
+                rules::COMMAND_READ_ONLY => msg!("problem-command-read-only"),
+                rules::COMMAND_CONFLICT => msg!("problem-command-conflict"),
+                _ => msg!("problem-command-invalid"),
+            },
+            Some(msg!("foreign", text = code(detail))),
         );
         d.id = format!("{:016x}", analysis::FindingId::of(rule, &key).0);
         d.locations = locations;
         d.fixes.push(QuickFix::new(
-            RichText::new().text("Go to Command Target"),
+            msg!("fix-go-to-command-target"),
             QuickFixKind::Navigate {
                 location: d.locations[0].clone(),
             },
