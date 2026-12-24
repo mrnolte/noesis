@@ -4,8 +4,8 @@
 //! project files and files that failed before are read, and catalogs are read again; then every import is resolved
 //! anew, which costs no parse. Ontologies an import now reaches are loaded, those nothing reaches any more go. A
 //! file whose bytes are as before is not read again; a deleted file and a new one with its bytes are a
-//! move. A file loaded before that fails to read again keeps its document and is reported; a deleted one the user has
-//! open keeps it too.
+//! move, also when only the new one was reported. A file loaded before that fails to read again keeps its document and is
+//! reported; a deleted one the user has open keeps it too, whether or not an import still leads to it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -58,8 +58,8 @@ pub struct Previous {
     /// Files of documents read again even if their bytes are as before: their unsaved changes are discarded
     /// (the user took the external changes).
     pub reread: BTreeSet<Utf8PathBuf>,
-    /// Files of documents kept as they are although they changed: documents with unsaved changes. Their
-    /// imports resolve as before.
+    /// Files of documents kept as they are although they changed, or are gone under another name: documents with unsaved
+    /// changes. Their imports resolve as before.
     pub keep: BTreeSet<Utf8PathBuf>,
     /// Files of documents kept as they are when their files are gone: documents the user has open. One whose bytes are
     /// in a new file moved there all the same.
@@ -149,13 +149,42 @@ pub fn reload(
         &catalog_files,
     )?;
 
+    // A renamed file may be reported under its new name first. The old one is gone then, whether reported or not. Only
+    // files of the project's folder are looked for: elsewhere a missing one may be out of reach (a network folder).
+    let renamed: BTreeSet<Utf8PathBuf> = {
+        let known: BTreeSet<&Utf8Path> = previous.known.iter().map(|k| k.path.as_path()).collect();
+        let new = || {
+            candidates
+                .iter()
+                .filter(|path| !known.contains(path.as_path()) && loader.admits(path))
+        };
+        let unreported: Vec<&Known> = match new().next() {
+            None => Vec::new(),
+            Some(_) => previous
+                .known
+                .iter()
+                .filter(|k| !matches!(k.origin, Origin::Web(_)) && k.path.starts_with(&loader.root))
+                .filter(|k| !affected(&k.path) && !keep.contains(&k.path) && !k.path.is_file())
+                .collect(),
+        };
+        let hashes = match unreported[..] {
+            [] => HashMap::new(),
+            _ => by_hash(new()),
+        };
+        unreported
+            .into_iter()
+            .filter(|known| hashes.contains_key(&known.parsed.file.hash))
+            .map(|known| known.path.clone())
+            .collect()
+    };
+
     // The documents loaded before: those under a changed path are read again, unless they are gone.
     let mut gone: Vec<Known> = Vec::new();
     let mut pending = Vec::new();
     let mut resolve = Vec::new();
     let mut moved = Vec::new();
     for mut known in previous.known {
-        if affected(&known.path) && !known.path.is_file() {
+        if (affected(&known.path) || renamed.contains(&known.path)) && !known.path.is_file() {
             gone.push(known);
             continue;
         }
@@ -189,14 +218,7 @@ pub fn reload(
 
     // A gone file whose bytes are in a new one moved there.
     if !gone.is_empty() {
-        let mut hashes: HashMap<ContentHash, Utf8PathBuf> = HashMap::new();
-        for path in &candidates {
-            if let Ok(bytes) = fs::read(path) {
-                hashes
-                    .entry(ContentHash::of(&bytes))
-                    .or_insert_with(|| path.clone());
-            }
-        }
+        let mut hashes = by_hash(&candidates);
         gone.retain(|known| match hashes.remove(&known.parsed.file.hash) {
             Some(path) => {
                 candidates.remove(&path);
@@ -225,11 +247,15 @@ pub fn reload(
             None => true,
         });
     }
-    // What is open stays, and imports still lead to it.
+    // What is open stays, and imports still lead to it; without one its tab holds the only copy.
     let (stay, gone): (Vec<Known>, Vec<Known>) = gone
         .into_iter()
         .partition(|known| open.contains(&known.path));
-    resolve.extend(stay.into_iter().map(|known| loader.known(known)));
+    for known in stay {
+        let unit = loader.known(known);
+        loader.kept.insert(unit);
+        resolve.push(unit);
+    }
     for path in candidates {
         let (unit, new) = loader.unit(path, Origin::Project);
         if new {
@@ -305,6 +331,21 @@ pub fn reload(
     sort_problems(&mut problems);
     out.problems = problems;
     Ok(out)
+}
+
+/// The files `paths` that can be read by their bytes, the first of those alike.
+fn by_hash<'a>(
+    paths: impl IntoIterator<Item = &'a Utf8PathBuf>,
+) -> HashMap<ContentHash, Utf8PathBuf> {
+    let mut hashes = HashMap::new();
+    for path in paths {
+        if let Ok(bytes) = fs::read(path) {
+            hashes
+                .entry(ContentHash::of(&bytes))
+                .or_insert_with(|| path.clone());
+        }
+    }
+    hashes
 }
 
 impl Loader {

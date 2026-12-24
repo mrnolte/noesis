@@ -612,9 +612,10 @@ pub(crate) fn write_document_with(
             )
             .filter(|item| reorder::group_of(after, item).is_some())
             .collect();
+        let mut new = reorder::NewItems::new(&new_items);
         for item in &new_items {
             let base = current.as_ref().map_or(source, |(text, _, _)| text);
-            let Some(place) = reorder::place_of_new(base, after, item, &new_items) else {
+            let Some(place) = reorder::place_of_new(base, after, item, &mut new) else {
                 continue;
             };
             let edits = match reorder::move_edits(base, after, item, &place) {

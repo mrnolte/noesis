@@ -20,8 +20,9 @@ pub(crate) const LABEL: &str = "External Change";
 /// How to reload.
 #[derive(Clone, Debug, Default)]
 pub struct ReloadOptions {
-    /// Reload documents with unsaved changes too, discarding them („take the external changes and discard
-    /// mine“); else they are kept and reported ([`ReloadReport::externally_changed`]).
+    /// Reload the documents of the files reloaded also if they have unsaved changes, discarding them („take the
+    /// external changes and discard mine“), and hold none of them open; else they are kept and reported
+    /// ([`ReloadReport::externally_changed`]). It says nothing about other documents.
     pub discard_unsaved: bool,
 }
 
@@ -162,7 +163,6 @@ pub(crate) struct Attempt {
     added: Vec<AddedDocument>,
     removed: BTreeSet<DocId>,
     moved: Vec<MovedDocument>,
-    unsaved: Unsaved,
     /// Which documents' files are gone or there again.
     gone: BTreeMap<DocId, bool>,
 }
@@ -290,8 +290,8 @@ impl Plan {
         }
     }
 
-    /// The next attempt to apply the plan; `unsaved` says what happens to documents with unsaved changes.
-    pub(crate) fn attempt(&self, unsaved: Unsaved) -> Attempt {
+    /// The next attempt to apply the plan.
+    pub(crate) fn attempt(&self) -> Attempt {
         Attempt {
             read: self
                 .read
@@ -311,7 +311,6 @@ impl Plan {
                 .collect(),
             removed: self.removed.iter().copied().collect(),
             moved: self.moved.iter().map(|(moved, _)| moved.clone()).collect(),
-            unsaved,
             gone: self.gone.clone(),
         }
     }
@@ -488,7 +487,7 @@ impl Attempt {
             added: self.added,
             removed: self.removed,
             moved: self.moved,
-            unsaved: self.unsaved,
+            unsaved: Unsaved::Keep,
             gone: self.gone,
         }
     }
@@ -509,6 +508,28 @@ impl Attempt {
             .chain(self.removed.iter().copied())
             .chain(self.added.iter().filter_map(|new| new.replaces))
     }
+}
+
+/// `change`, discarding the unsaved changes of the documents `agreed` if it meets no others in `snapshot`, the one it
+/// is applied on. The writer discards all or none: with others, made meanwhile, all are kept and asked about.
+pub(crate) fn discarding(
+    mut change: ExternalChange,
+    snapshot: &Snapshot,
+    agreed: &BTreeSet<DocId>,
+) -> ExternalChange {
+    let others = change
+        .reloaded
+        .iter()
+        .map(|r| r.doc)
+        .chain(change.removed.iter().copied())
+        .chain(change.added.iter().filter_map(|new| new.replaces))
+        .filter(|doc| !agreed.contains(doc))
+        .any(|doc| snapshot.document(doc).is_some_and(|d| d.edited()));
+    change.unsaved = match others {
+        true => Unsaved::Keep,
+        false => Unsaved::Discard,
+    };
+    change
 }
 
 /// Work that may fail, done as a task of a group: an error ends the task as failed, with its message, and the error

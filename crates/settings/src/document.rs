@@ -176,12 +176,13 @@ impl SettingsDocument {
         }
     }
 
-    /// The change as planned so far, on the file as read.
-    pub(crate) fn planned(&self) -> Planned {
-        Planned {
+    /// The change as planned so far, on the file as read. Fails if the change does not come out as TOML: the file then
+    /// stays as it is.
+    pub(crate) fn planned(&self) -> Result<Planned, SettingsError> {
+        Ok(Planned {
             before: self.original.clone().map(String::into_bytes),
-            after: self.bytes(),
-        }
+            after: self.bytes()?,
+        })
     }
 
     /// The table at `keys`, created where missing (tables above it implicit, so that only the innermost gets a
@@ -288,14 +289,18 @@ impl SettingsDocument {
 
     /// The text of the file with the changes, with CRLF line ends if the file had them. A changed file without
     /// `version` gets one, first. Comments on lines of their own stay when the entry below them goes.
-    fn bytes(&self) -> Vec<u8> {
-        let restored = self.anchored.then(|| {
+    fn bytes(&self) -> Result<Vec<u8>, SettingsError> {
+        let doc = if self.anchored {
             let original = self.original.as_deref().unwrap_or_default();
+            // Never `self.doc` instead: its anchors are not for the user's file.
             without_anchors(&self.doc, &original.replace("\r\n", "\n"))
-        });
-        let doc = match restored.map(|text| text.parse::<DocumentMut>()) {
-            Some(Ok(doc)) => doc,
-            _ => self.doc.clone(),
+                .parse::<DocumentMut>()
+                .map_err(|err| SettingsError::Syntax {
+                    path: self.path.clone(),
+                    message: format!("the change does not come out as TOML: {}", err.message()),
+                })?
+        } else {
+            self.doc.clone()
         };
         let bytes = self.text_of(&doc);
         let unchanged = match &self.original {
@@ -303,9 +308,9 @@ impl SettingsDocument {
             None => bytes.is_empty(),
         };
         if unchanged || doc.contains_key("version") {
-            return bytes;
+            return Ok(bytes);
         }
-        self.text_of(&versioned(&doc))
+        Ok(self.text_of(&versioned(&doc)))
     }
 
     fn text_of(&self, doc: &DocumentMut) -> Vec<u8> {
@@ -478,8 +483,11 @@ fn as_table<'a>(parent: &'a mut Table, key: &str) -> Option<&'a mut Table> {
         }
         _ => return None,
     };
-    if converted {
-        to_header_key(parent, key);
+    if converted
+        && let Some(comment) = to_header_key(parent, key)
+        && let Some(mut key) = parent.key_mut(key)
+    {
+        key.leaf_decor_mut().set_prefix(comment);
     }
     parent.get_mut(key)?.as_table_mut()
 }
@@ -497,17 +505,27 @@ fn as_tables<'a>(parent: &'a mut Table, key: &str) -> Option<&'a mut ArrayOfTabl
             // An empty array.
             Err(_) => Item::ArrayOfTables(ArrayOfTables::new()),
         };
-        to_header_key(parent, key);
+        if let Some(comment) = to_header_key(parent, key) {
+            // The key is written in the header of each table; the comment belongs before the first alone.
+            if let Some(first) = parent
+                .get_mut(key)
+                .and_then(Item::as_array_of_tables_mut)
+                .and_then(|tables| tables.iter_mut().next())
+            {
+                first.decor_mut().set_prefix(comment);
+            } else if let Some(mut key) = parent.key_mut(key) {
+                // An empty array: the table that joins it is the only one.
+                key.leaf_decor_mut().set_prefix(comment);
+            }
+        }
     }
     parent.get_mut(key)?.as_array_of_tables_mut()
 }
 
-/// The key `key` of `parent`, written as `key = …` before, made fit for a header: a comment line before it stays
-/// before the header, the spaces around it go (they would land inside the brackets).
-fn to_header_key(parent: &mut Table, key: &str) {
-    let Some(mut key) = parent.key_mut(key) else {
-        return;
-    };
+/// The key `key` of `parent`, written as `key = …` before, made fit for a header: the spaces around it go (they would
+/// land inside the brackets). Returns the comment lines before it, which go before the header.
+fn to_header_key(parent: &mut Table, key: &str) -> Option<String> {
+    let mut key = parent.key_mut(key)?;
     let decor = key.leaf_decor_mut();
     let comment = decor
         .prefix()
@@ -515,14 +533,33 @@ fn to_header_key(parent: &mut Table, key: &str) {
         .filter(|prefix| prefix.contains('\n'))
         .map(str::to_owned);
     decor.clear();
-    if let Some(comment) = comment {
-        decor.set_prefix(comment);
-    }
+    comment
 }
 
 fn not_a(path: &Utf8Path, keys: &[&str], what: &str) -> SettingsError {
     SettingsError::Syntax {
         path: path.to_owned(),
         message: format!("{} must be {what}", keys.join(".")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_change_that_is_no_toml_is_refused_and_shows_no_anchor() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let path = Utf8PathBuf::from_path_buf(dir.path().join("settings.toml"))
+            .unwrap_or_else(|_| panic!("UTF-8"));
+        std::fs::write(&path, "[project]\nname = \"n\"\n").unwrap_or_else(|e| panic!("{e}"));
+        let mut doc = SettingsDocument::open(&path).unwrap_or_else(|e| panic!("{e}"));
+        assert!(doc.anchored);
+        doc.doc.set_trailing("no toml\n");
+        let planned = doc.planned();
+        assert!(
+            matches!(&planned, Err(SettingsError::Syntax { path: at, .. }) if *at == path),
+            "{planned:?}"
+        );
     }
 }

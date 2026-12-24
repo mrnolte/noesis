@@ -335,6 +335,8 @@ pub(crate) struct Loader {
     pub(crate) root: Utf8PathBuf,
     pub(crate) units: Vec<Unit>,
     pub(crate) by_path: HashMap<Utf8PathBuf, usize>,
+    /// The units that stay whether or not an import leads to them.
+    pub(crate) kept: BTreeSet<usize>,
     edges: Vec<Edge>,
     /// The unit each web IRI asked for resolved to, under the IRI asked for (not the one after redirects): the one
     /// map from an import to what it loaded.
@@ -353,6 +355,7 @@ impl Loader {
             root,
             units: Vec::new(),
             by_path: HashMap::new(),
+            kept: BTreeSet::new(),
             edges: Vec::new(),
             fetched: HashMap::new(),
             catalogs: Catalogs::default(),
@@ -799,7 +802,7 @@ impl Loader {
         let graph = self.imports_graph();
         let mut seen = BTreeSet::new();
         for (unit, u) in self.units.iter().enumerate() {
-            if u.origin == Origin::Project && seen.insert(unit) {
+            if (u.origin == Origin::Project || self.kept.contains(&unit)) && seen.insert(unit) {
                 seen.extend(Loader::closure(&graph, unit));
             }
         }

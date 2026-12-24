@@ -3,15 +3,16 @@
 //! of them into one folder, so that a test run leaves the user's state alone and brings its own settings.
 //! `--window-size=<w>x<h>` gives the project windows a fixed size.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
+use camino::{Utf8Path, Utf8PathBuf};
 use tauri::{AppHandle, Manager, WebviewWindowBuilder};
 
 /// The options of a start that only the shell needs: the UI never sees them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Launch {
     /// `--profile=<dir>`: everything the app writes goes into this folder.
-    pub profile: Option<PathBuf>,
+    pub profile: Option<Utf8PathBuf>,
     /// `--window-size=<w>x<h>`: the inner size of the project windows, in logical pixels.
     pub window_size: Option<WindowSize>,
 }
@@ -48,23 +49,23 @@ pub struct Dirs {
     /// The WebView's data (its cache among it); `None` leaves it where Tauri puts it.
     pub webview: Option<PathBuf>,
     /// The cache of ontologies loaded from the web; `None` leaves it to the user's settings and the system.
-    pub cache: Option<PathBuf>,
+    pub cache: Option<Utf8PathBuf>,
     /// The user settings file (`settings.toml`).
-    pub settings: Option<PathBuf>,
+    pub settings: Option<Utf8PathBuf>,
 }
 
 impl Dirs {
     /// The folders for the profile `profile`, else those `system` gives (data, log, user settings). The only place
     /// that asks the system for the app's folders.
     pub fn resolve(
-        profile: Option<&Path>,
-        system: impl FnOnce() -> (Option<PathBuf>, Option<PathBuf>, Option<PathBuf>),
+        profile: Option<&Utf8Path>,
+        system: impl FnOnce() -> (Option<PathBuf>, Option<PathBuf>, Option<Utf8PathBuf>),
     ) -> Dirs {
         match profile {
             Some(profile) => Dirs {
-                data: Some(profile.join("data")),
-                log: Some(profile.join("log")),
-                webview: Some(profile.join("webview")),
+                data: Some(profile.join("data").into()),
+                log: Some(profile.join("log").into()),
+                webview: Some(profile.join("webview").into()),
                 cache: Some(profile.join("cache")),
                 settings: Some(profile.join(api::USER_SETTINGS)),
             },
@@ -83,11 +84,7 @@ impl Dirs {
 
     /// The user's settings, read from their file and watched; none without a file.
     pub fn user_settings(&self) -> api::UserSettings {
-        let Some(file) = self
-            .settings
-            .clone()
-            .and_then(|file| camino::Utf8PathBuf::from_path_buf(file).ok())
-        else {
+        let Some(file) = self.settings.clone() else {
             return api::UserSettings::none();
         };
         let settings = api::UserSettings::at(file);
@@ -99,11 +96,10 @@ impl Dirs {
     pub fn of(app: &AppHandle, launch: &Launch) -> Dirs {
         Dirs::resolve(launch.profile.as_deref(), || {
             let paths = app.path();
-            let settings = api::user_settings_file().map(camino::Utf8PathBuf::into_std_path_buf);
             (
                 paths.app_data_dir().ok(),
                 paths.app_log_dir().ok(),
-                settings,
+                api::user_settings_file(),
             )
         })
     }
@@ -141,7 +137,7 @@ mod tests {
             (
                 Some(PathBuf::from("/sys/data")),
                 Some(PathBuf::from("/sys/log")),
-                Some(PathBuf::from("/sys/config/settings.toml")),
+                Some(Utf8PathBuf::from("/sys/config/settings.toml")),
             )
         });
         assert_eq!(
@@ -151,14 +147,14 @@ mod tests {
                 log: Some(PathBuf::from("/sys/log")),
                 webview: None,
                 cache: None,
-                settings: Some(PathBuf::from("/sys/config/settings.toml")),
+                settings: Some(Utf8PathBuf::from("/sys/config/settings.toml")),
             }
         );
     }
 
     #[test]
     fn profile_holds_every_folder() {
-        let profile = Path::new("/tmp/p");
+        let profile = Utf8Path::new("/tmp/p");
         let dirs = Dirs::resolve(Some(profile), || panic!("the system is not asked"));
         let Dirs {
             data,
@@ -167,9 +163,13 @@ mod tests {
             cache,
             settings,
         } = &dirs;
-        for folder in [data, log, webview, cache, settings] {
+        for folder in [data, log, webview] {
             let folder = folder.as_deref().unwrap_or_else(|| panic!("a folder"));
             assert!(folder.starts_with(profile), "{}", folder.display());
+        }
+        for path in [cache, settings] {
+            let path = path.as_deref().unwrap_or_else(|| panic!("a path"));
+            assert!(path.starts_with(profile), "{path}");
         }
     }
 

@@ -3,7 +3,7 @@
 // everything again. Rust caches are saved only on master, and the UI tests read the one of the Rust job.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -327,6 +327,21 @@ test("the UI tests fail for a scene without a reference and name the scenes not 
   assert.match(last, /if: \$\{\{ !cancelled\(\) && steps\.scenes\.outcome != 'skipped' \}\}/);
 });
 
+// A flow that fails compares no picture, so it must not cost the references a run was started for; a part of them must
+// not become the references either.
+test("the accepted references are kept when all scenes ran through, whatever the flows did", () => {
+  const steps = readFileSync(join(workflows, "ui-tests.yml"), "utf8").split(/^ {6}- /m);
+  const upload = steps.find((s) => s.includes("name: ui-references-") && s.includes("uses: actions/upload-artifact"));
+  const condition = /^ {8}if: \$\{\{ (.*) \}\}$/m.exec(upload)[1].split(" && ").sort();
+  assert.deepEqual(condition, [
+    "!cancelled()",
+    "steps.components.outcome == 'success'",
+    "steps.references.outputs.accept == '1'",
+    "steps.scenes.outcome == 'success'",
+  ]);
+  for (const id of ["components", "references", "scenes"]) assert.ok(steps.some((s) => s.includes(`\n        id: ${id}\n`)), id);
+});
+
 test("workflows build ahead through the Justfile", () => {
   const offenders = readdirSync(workflows)
     .filter((name) => name.endsWith(".yml"))
@@ -342,15 +357,17 @@ test("workflows build ahead through the Justfile", () => {
  */
 function closureStep({ log = "", status = 0, kb }) {
   const script = stepScript(readFileSync(join(workflows, "nightly.yml"), "utf8"), "GO closure and memory peak");
-  assert.match(script, /\/usr\/bin\/time -v -o target\/nightly\/closure\.time just nightly-closure/);
+  assert.match(script, /bash ci\/go-closure\.sh \/usr\/bin\/time -v -o target\/nightly\/closure\.time just nightly-closure/);
   const dir = mkdtempSync(join(tmpdir(), "noesis-closure-"));
   try {
+    mkdirSync(join(dir, "ci"));
+    copyFileSync(join(root, "ci/go-closure.sh"), join(dir, "ci/go-closure.sh"));
     writeFileSync(join(dir, "log"), log);
     const peak = kb === undefined ? "Command terminated by signal 9" : `Maximum resident set size (kbytes): ${kb}`;
-    const stub = `measured() { echo '${peak}' > "$3"; cat log; return ${status}; }`;
-    const run = spawnSync(bash(), ["-eo", "pipefail", "-c", `${stub}\n${script.replace("/usr/bin/time", "measured")}`], {
+    writeFileSync(join(dir, "measured"), `echo '${peak}' > "$3"; cat log; exit ${status}\n`);
+    const run = spawnSync(bash(), ["-eo", "pipefail", "-c", script.replace("/usr/bin/time", "bash measured")], {
       cwd: dir,
-      env: { ...process.env, GITHUB_STEP_SUMMARY: "summary.md" },
+      env: { ...process.env, GITHUB_ACTIONS: "true", GITHUB_STEP_SUMMARY: "summary.md" },
       encoding: "utf8",
     });
     assert.ifError(run.error);
@@ -374,7 +391,7 @@ test("the memory check of the GO closure holds its limit exactly", () => {
   assert.doesNotMatch(at.out, /::/);
   const above = closureStep({ log: WITHIN, kb: PEAK + 1 });
   assert.equal(above.status, 1, above.out);
-  assert.match(above.out, /::error::GO closure peak/);
+  assert.match(above.out, /::error::GO closure: peak/);
 });
 
 test("a GO closure that opens slowly is a warning, and its memory limit holds", () => {
@@ -398,6 +415,26 @@ test("a GO closure without a whole measurement fails the memory check", () => {
     const { status, out } = closureStep(run);
     assert.equal(status, 1, `${what}: ${out}`);
     assert.match(out, /::error::/, what);
+  }
+});
+
+test("the local nightly run passes over a slow GO closure only", () => {
+  const recipe = /^nightly base=.*\r?\n((?: {4}.*\r?\n)+)/m.exec(readFileSync(join(root, "Justfile"), "utf8"))[1].split(/\r?\n/);
+  assert.deepEqual(recipe.filter((line) => /^\s+-/.test(line)), [], "no line's failure is ignored");
+  assert.ok(recipe.some((line) => /ci\/go-closure\.sh '\{\{just_executable\(\)\}\}' nightly-closure$/.test(line)));
+  const dir = mkdtempSync(join(tmpdir(), "noesis-closure-"));
+  try {
+    const run = (log, status) => {
+      writeFileSync(join(dir, "log"), log);
+      return spawnSync(bash(), [join(root, "ci/go-closure.sh"), "bash", "-c", `cat log; exit ${status}`], { cwd: dir, encoding: "utf8" }).status;
+    };
+    assert.equal(run(WITHIN, 0), 0);
+    assert.equal(run(OVER, 100), 0);
+    assert.equal(run("error: could not compile\n", 101), 1);
+    assert.equal(run(WITHIN, 100), 1);
+    assert.equal(run("", 0), 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

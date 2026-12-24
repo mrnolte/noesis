@@ -77,7 +77,7 @@ pub fn with_suppression(
         table.insert("at", value(at.as_str()));
     }
     doc.tables_mut(&[], "suppress")?.push(table);
-    Ok(doc.planned())
+    doc.planned()
 }
 
 /// The file without the entry `expected`, which [`read_suppressions`] gave as its `index`-th; comments kept; plans
@@ -104,7 +104,7 @@ pub fn without_suppression(
         .ok_or_else(|| syntax(root, "the suppression is not there any more"))?;
     entries.remove(at);
     doc.prune(&["suppress"]);
-    Ok(doc.planned())
+    doc.planned()
 }
 
 #[cfg(test)]

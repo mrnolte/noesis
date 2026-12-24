@@ -535,6 +535,36 @@ fn rename_with_same_hash_is_a_move() {
 }
 
 #[test]
+fn a_rename_reported_under_the_new_name_alone_is_a_move() {
+    let s = Setup::new();
+    let a = s.project.write("a.ttl", &ontology("http://e/a", &[]));
+    let copied = s.project.write("b.ttl", &ontology("http://e/b", &[]));
+    let project = s.open();
+    let renamed = s.project.path.join("renamed.ttl");
+    std::fs::rename(&a, &renamed).unwrap_or_else(|e| panic!("{e}"));
+    let copy = s.project.write("copy.ttl", &ontology("http://e/b", &[]));
+    let reload = s.reload(&project, &[&renamed, &copy]);
+    let moved: Vec<_> = reload.moved.iter().map(|m| (&m.from, &m.to)).collect();
+    assert_eq!(moved, vec![(&a, &renamed)]);
+    // The file of a copy is still there.
+    assert!(copied.is_file());
+    assert_eq!(paths(&reload.added), vec![copy.as_path()]);
+    assert!(reload.removed.is_empty() && reload.changed.is_empty());
+}
+
+#[test]
+fn a_file_that_is_gone_and_not_reported_stays_without_a_new_one_of_its_bytes() {
+    let s = Setup::new();
+    let a = s.project.write("a.ttl", &ontology("http://e/a", &[]));
+    let project = s.open();
+    std::fs::remove_file(&a).unwrap_or_else(|e| panic!("{e}"));
+    let other = s.project.write("b.ttl", &ontology("http://e/b", &[]));
+    let reload = s.reload(&project, &[&other]);
+    assert!(reload.removed.is_empty() && reload.moved.is_empty());
+    assert_eq!(paths(&reload.added), vec![other.as_path()]);
+}
+
+#[test]
 fn file_that_no_longer_loads_keeps_its_document() {
     let s = Setup::new();
     let a = s.project.write("a.owl", "<?xml version=\"1.0\"?>\n<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"/>\n");
