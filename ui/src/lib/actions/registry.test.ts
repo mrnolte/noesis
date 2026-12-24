@@ -101,7 +101,7 @@ const TARGETS: MenuTarget[] = [
   { type: "title", id: "s", open: true, add: "Annotations" },
   { type: "reference", target: { type: "entity", iri: "http://e/A" }, iri: "http://e/A", name: "e:A", kind: "Class" },
   { type: "pill", doc: 0, current: false },
-  { type: "selection", keys: ["r"], count: 2, editable: 1, text: "t", noun: NOUNS.axiom },
+  { type: "selection", keys: ["r"], count: 2, editable: 1, noun: NOUNS.axiom },
   { type: "prefixSelection", count: 2, editable: true, text: "t" },
   { type: "empty" },
 ];
@@ -402,7 +402,7 @@ describe("one register for every place", () => {
     expect(view({ type: "path", path: "/p/o0.ttl", relative: "o0.ttl", doc: 0 })).toContain("Select in Project Window");
     const canMove = { canEdit: true, canAnnotate: false, canDelete: false, canCopyTo: false, canMove: true, text: "t", value: null, canChangeType: false };
     expect(view({ type: "row", key: "r", info: canMove, order: null, noun: NOUNS.axiom })).toContain("Move Axiom to Ontology…");
-    expect(view({ type: "selection", keys: ["a", "b"], count: 2, editable: 2, text: "t", noun: NOUNS.annotation })).toContain("Move 2 Annotations to Ontology…");
+    expect(view({ type: "selection", keys: ["a", "b"], count: 2, editable: 2, noun: NOUNS.annotation })).toContain("Move 2 Annotations to Ontology…");
     // One move, three counts.
     const move = (count: number) => labels(menu(ws, own, "Refactor", { ...none, count }))[0];
     expect([move(0), move(1), move(3)]).toEqual(["Move Axioms to Ontology…", "Move Axiom to Ontology…", "Move 3 Axioms to Ontology…"]);

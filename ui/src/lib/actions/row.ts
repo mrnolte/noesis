@@ -104,14 +104,12 @@ export const valueType = onTargets(["row"], {
 });
 
 /** The text Copy (Ctrl+C) copies from `t`, `null` where there is none, and what the entry is called there. */
-function copied(t: Target<"row" | "iri" | "selection" | "prefixSelection">): { title: string; text: string | null } {
+function copied(t: Target<"row" | "iri" | "prefixSelection">): { title: string; text: string | null } {
   switch (t.type) {
     case "row":
       return { title: "Copy", text: t.info.text };
     case "iri":
       return { title: "Copy", text: t.value };
-    case "selection":
-      return { title: `Copy Selected ${t.count} ${t.noun.many}`, text: t.text };
     case "prefixSelection":
       return { title: `Copy Selected ${t.count} Prefixes`, text: t.text };
   }
@@ -123,9 +121,10 @@ export const copy = onTargets(["row", "iri", "selection", "prefixSelection"], {
   name: "Copy",
   group: "Editor",
   keys: ["Mod+C"],
-  title: (t) => copied(t).title,
-  enabled: (t) => (copied(t).text !== null ? true : `No ${t.type === "iri" ? t.which : "Text"}`),
+  title: (t) => (t.type === "selection" ? `Copy Selected ${t.count} ${t.noun.many}` : copied(t).title),
+  enabled: (t) => (t.type === "selection" || copied(t).text !== null ? true : `No ${t.type === "iri" ? t.which : "Text"}`),
   run: (t, c) => {
+    if (t.type === "selection") return c.act({ type: "copySelected" });
     const { text } = copied(t);
     if (text !== null) c.act({ type: "copy", text });
   },

@@ -357,3 +357,37 @@ export class InputQueue {
     return now;
   }
 }
+
+/** What an editor held that the core did not take, while its page is built anew: the next editor of the tab takes it
+ *  as drafts. Until then it counts as the tab's input, so that saving and closing see it. */
+export class HeldInput {
+  readonly inputMark: object = {};
+
+  constructor(
+    /** The ontology document the input is for. */
+    readonly doc: number,
+    /** The editor's text with its drafts. */
+    readonly state: EditorState,
+    /** Whether the text had input in it that the core did not answer or take. */
+    readonly open: boolean,
+  ) {}
+
+  holdsUntaken(): boolean {
+    return true;
+  }
+
+  hasPending(): boolean {
+    return false;
+  }
+
+  drained(): boolean {
+    return false;
+  }
+
+  /** Only the user can send it again. */
+  async settle(): Promise<void> {
+    throw new NotTaken();
+  }
+
+  end() {}
+}

@@ -2,6 +2,7 @@
 // change takes it along.
 
 import { shownAt } from "../fixtures";
+import { emit } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import type { EditorView } from "@codemirror/view";
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -11,8 +12,8 @@ import EditorArea from "../shell/EditorArea.svelte";
 import { Workspace, type Tab } from "../shell/workspace.svelte";
 import SourceEditor from "./SourceEditor.svelte";
 import { untakenRanges } from "./untaken";
-import { draftsOf } from "./drafts";
-import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
+import { draftsOf, removeDraft } from "./drafts";
+import { cleanUp, emitCore, mountTest, unmountTest, until } from "../../test/helpers";
 
 // The editor measures text when it scrolls to a selection; jsdom lays nothing out.
 beforeAll(() => {
@@ -32,6 +33,7 @@ afterEach(() =>
       editorId = 1;
       lock = null;
       openSource = null;
+      streamAt = null;
     },
   }),
 );
@@ -44,6 +46,8 @@ let editorId = 1;
 let lock: string | null = null;
 /** Answers `open_source` in place of the text above, if a test sets it. */
 let openSource: (() => unknown) | null = null;
+/** The number of the core's last event, if a test sets it. */
+let streamAt: number | null = null;
 
 function source(doc: number) {
   return {
@@ -93,6 +97,8 @@ async function editor(input: (input: InputDto) => unknown, area = false, readFil
       if (cmd === "open_editor_window" || cmd === "drop_tab") windowCommands.push(cmd);
       if (cmd === "set_unsaved_text") unsaved.push(a.files as string[]);
       if (cmd === "open_source") return openSource ? openSource() : { editor: editorId, view: source(3) };
+      if (cmd === "stream_state") return streamAt === null ? null : { seq: streamAt, tasks: { revision: 5, tasks: [] }, followed: null };
+      if (cmd === "project_info") return ws?.project;
       if (cmd === "read_file" && readFile) return readFile();
       if (cmd === "save_all") return { revision: 6, saved: [], failed: [] };
       if (cmd === "input_text") {
@@ -706,6 +712,98 @@ describe("drafts of the source editor", () => {
     expect(document.querySelector(".cm-draft-label")?.textContent).toBe("Your Input: X");
     expect(w.untakenPaths()).toEqual(["/p/a.omn"]);
     expect(w.notifications.balloons.map((b) => b.text)).toEqual([]);
+  });
+
+  it("a_late_text_does_not_take_back_input_the_core_took_since", async () => {
+    const { w, view, sent } = await editor(taken);
+    w.listen();
+    let answer: (opened: unknown) => void = () => undefined;
+    openSource = () => new Promise((resolve) => (answer = resolve));
+    await emitCore("ModelChanged", relocked(7));
+    const older = { editor: editorId, view: source(3) };
+    view.dispatch({ changes: { from: 8, insert: " X" }, userEvent: "input.type" });
+    await until(() => sent.length === 1);
+    await until(() => w.sourceInputs.get(w.active ?? "")?.hasPending() === false);
+    answer(older);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(view.state.doc.toString()).toBe("Class: A X\n");
+  });
+
+  describe("built anew after a missed event", () => {
+    /** Event 6 does not arrive: the window takes the state of the core again, and its page drops its views. */
+    async function miss(w: Workspace, mounted: Record<string, unknown>) {
+      streamAt = 5;
+      await w.listen();
+      streamAt = 7;
+      await emit("core-event", { seq: 7, event: { type: "ProjectRenamed", payload: { name: "p" } } });
+      await until(() => w.resyncs === 1);
+      await unmountTest(mounted);
+    }
+
+    /** `miss`, and the page builds the editor of `tab` anew. */
+    async function rebuild(w: Workspace, tab: Tab, mounted: Record<string, unknown>) {
+      await miss(w, mounted);
+      // Until its text is there, closing asks about what it held.
+      expect(w.untakenPaths()).toEqual(["/p/a.omn"]);
+      expect(tab.untaken).toBe(true);
+      mountTest(SourceEditor, { target: document.body, props: { ws: w, tab } });
+      await until(() => w.sources.has(tab.id));
+      return w.sources.get(tab.id) as EditorView;
+    }
+    const discarded = (w: Workspace) => w.notifications.balloons.map((b) => b.text).filter((t) => t.includes("Discarded"));
+
+    it("drafts_come_along", async () => {
+      const { w, tab, view, mounted } = await editor((input) => ({ ...refused(input, "The text changed where you typed"), resync: TEXT, drafts: [{ at: 8, text: "X", deleted: "" }] }));
+      view.dispatch({ changes: { from: 8, insert: "X" } });
+      await until(() => document.querySelectorAll(".cm-draft").length === 1);
+      const next = await rebuild(w, tab, mounted);
+      await until(() => document.querySelectorAll(".cm-draft").length === 1);
+      expect(next.state.doc.toString()).toBe(TEXT);
+      expect(document.querySelector(".cm-draft-label")?.textContent).toBe("Your Input: X");
+      expect(w.untakenPaths()).toEqual(["/p/a.omn"]);
+      expect(discarded(w)).toEqual([]);
+      // The draft is the new editor's alone.
+      next.dispatch({ effects: removeDraft.of(draftsOf(next.state)[0].id) });
+      await until(() => w.untakenPaths().length === 0);
+      expect(tab.untaken).toBe(false);
+    });
+
+    it("refused_input_becomes_a_draft", async () => {
+      const { w, tab, view, sent, mounted } = await editor((input) => refused(input, "Unknown class"));
+      view.dispatch({ changes: { from: 8, insert: " X" } });
+      await until(() => untakenRanges(view.state).length === 1);
+      await rebuild(w, tab, mounted);
+      await until(() => document.querySelectorAll(".cm-draft").length === 1);
+      expect(document.querySelector(".cm-draft-label")?.textContent).toBe("Your Input: X");
+      expect(sent.length).toBe(1);
+      expect(discarded(w)).toEqual([]);
+    });
+
+    it("input_the_core_took_meanwhile_is_no_draft", async () => {
+      let typed = false;
+      openSource = () => ({ editor: editorId, view: typed ? { ...source(3), text: "Class: A X\n", version: 6 } : source(3) });
+      const { w, tab, view, sent, mounted } = await editor(() => new Promise(() => undefined));
+      view.dispatch({ changes: { from: 8, insert: " X" } });
+      await until(() => sent.length === 1);
+      typed = true;
+      const next = await rebuild(w, tab, mounted);
+      expect(next.state.doc.toString()).toBe("Class: A X\n");
+      expect(draftsOf(next.state)).toEqual([]);
+      expect(w.untakenPaths()).toEqual([]);
+      expect(tab.untaken).toBe(false);
+    });
+
+    it("a_tab_discarded_meanwhile_brings_nothing_back", async () => {
+      const { w, tab, view, mounted } = await editor((input) => refused(input, "Unknown class"), true);
+      view.dispatch({ changes: { from: 8, insert: " X" } });
+      await until(() => untakenRanges(view.state).length === 1);
+      await miss(w, mounted);
+      w.closeTab(tab.id);
+      await until(() => w.saving.dialog?.type === "closeUntaken");
+      w.saving.answerCloseUntaken();
+      await until(() => w.tabs.length === 0);
+      expect(w.untakenPaths()).toEqual([]);
+    });
   });
 
   it("a_late_answer_about_a_lock_does_not_undo_a_newer_one", async () => {

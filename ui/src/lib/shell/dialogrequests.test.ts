@@ -280,17 +280,32 @@ describe("dialogs and their requests", () => {
   });
 
   it("a_late_close_of_a_replaced_new_file_dialog_leaves_the_new_request_open", async () => {
-    mockIPC((cmd) => (cmd === "new_file_formats" ? [{ format: "Turtle", name: "Turtle" }] : null));
+    const made = deferred<unknown>();
+    const create = vi.fn(() => made.promise);
+    mockIPC((cmd) => {
+      if (cmd === "preview_new_file") return { path: "notes.txt", suggested_iri: null, checks: [], key: "k" };
+      return cmd === "new_file" ? create() : null;
+    });
     const w = workspace();
+    const undo = vi.spyOn(w, "loadUndo");
     host(w);
-    w.dialog.replace({ type: "newFile", value: { kind: "Ontology", folder: "" } });
+    w.dialog.replace({ type: "newFile", value: { kind: "Text", folder: "" } });
     flushSync();
+    await until(() => document.querySelector(".dlg") !== null && !primary().disabled);
+    primary().click();
+    await until(() => create.mock.calls.length === 1);
     const first = document.querySelector<HTMLElement>(".dlg");
-    w.dialog.replace({ type: "newFile", value: { kind: "Text", folder: "docs" } });
+    const second = w.dialog.replace({ type: "newFile", value: { kind: "Text", folder: "docs" } });
     flushSync();
     // A dialog of its own, not the old one with new props.
     expect(document.querySelector(".dlg")).not.toBe(first);
     expect(first?.isConnected).toBe(false);
+    // The first one is done now and closes what it was opened for only.
+    made.resolve({ path: "notes.txt", doc: null, label: "New File notes.txt" });
+    await until(() => undo.mock.calls.length > 0);
+    await tick();
+    expect(w.dialog.current).toBe(second);
+    expect(document.querySelector(".dlg")).not.toBeNull();
   });
 
   it("creating_a_file_does_not_open_it_in_the_next_project_after_refreshing_undo", async () => {

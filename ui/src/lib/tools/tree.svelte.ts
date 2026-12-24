@@ -386,6 +386,7 @@ export class TreeModel<N> {
       if (!waited && fresh.size > 0) this.levels = levels;
     }
     if (fresh.size === 0) return false;
+    this.followLoaded();
     this.settle();
     return true;
   }
@@ -415,7 +416,8 @@ export class TreeModel<N> {
   /** The selection and the focus keep to the rows that show: a row folded or filtered away leaves them; the focus goes
    *  to the nearest row above it that shows. */
   private settle() {
-    const keys = this.nodeKeys();
+    // A row still loading shows too.
+    const keys = this.rows.map((r) => r.key);
     this.selection.retain(keys);
     const there = new Set(keys);
     if (this.selected !== null && !there.has(this.selected)) {
@@ -446,6 +448,24 @@ export class TreeModel<N> {
       node = row.node;
     }
     return parent;
+  }
+
+  /** The focus and the selection of a row that was loading go on to the row of the node now in its place. */
+  private followLoaded() {
+    const now = (key: string): string => {
+      const skeleton = key.lastIndexOf(`${SEP}${SEP}`);
+      if (skeleton < 0) return key;
+      const parent = skeleton === 0 ? null : key.slice(0, skeleton);
+      const node = this.levels.get(parent)?.nodes[Number(key.slice(skeleton + 2))];
+      return node === undefined ? key : this.key(parent, node);
+    };
+    const { selection } = this;
+    const at = (key: string | null) => (key === null ? null : now(key));
+    this.selected = at(this.selected);
+    selection.anchor = at(selection.anchor);
+    selection.focus = at(selection.focus);
+    const keys = selection.keys.map(now);
+    if (keys.some((key, i) => key !== selection.keys[i])) selection.keys = [...new Set(keys)];
   }
 
   /** Where the row `key` is among its siblings, if its level knows; a skeleton row's key says it. */
@@ -547,6 +567,7 @@ export class TreeModel<N> {
       return true;
     });
     this.levels = levels;
+    this.followLoaded();
     if (below.length > 0) await this.loadPages(below);
     return came;
   }

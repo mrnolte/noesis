@@ -29,8 +29,9 @@
 
   let editingPart: string | null = $state(null);
   /** The draft of a new prefix: its name shows while the namespace is typed; an error of the name
-   *  from the core opens the name again. */
+   *  from the core opens the name again, and the namespace stays. */
   let newName = $state("");
+  let newNamespace = $state("");
   let nameProblem: FieldError | null = $state(null);
 
   function bind(part: string) {
@@ -199,7 +200,8 @@ Cached ${ago(info.cached_ms)}` : file;
     </span>
     <span class="cellf">
       <FieldBox
-        text=""
+        text={newNamespace}
+        fresh={newNamespace !== ""}
         editable
         mono
         label="Prefix Namespace"
@@ -210,8 +212,10 @@ Cached ${ago(info.cached_ms)}` : file;
           if (error === null) {
             if (moved()) return null;
             newName = "";
+            newNamespace = "";
             ctx.adding("prefixes", false);
           } else if (error.part === "Name") {
+            newNamespace = text;
             nameProblem = error;
             editingPart = "name";
             return null;

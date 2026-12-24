@@ -1,6 +1,6 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { createRawSnippet, flushSync, mount } from "svelte";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EntityNode } from "../api/bindings";
 import { Workspace } from "../shell/workspace.svelte";
 import EntitiesTool from "./EntitiesTool.svelte";
@@ -9,7 +9,7 @@ import ProjectTool from "./ProjectTool.svelte";
 import ToolArea from "./ToolArea.svelte";
 import ToolWindow from "./ToolWindow.svelte";
 import { uiSettings } from "../settings.svelte";
-import { cleanUp, mountTest, pressAt, uiSettingsOf, unmountTest, until, windowKeys } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, pressAt, uiSettingsOf, unmountTest, until, windowKeys } from "../../test/helpers";
 
 let component: ReturnType<typeof mount> | null = null;
 
@@ -79,6 +79,27 @@ describe("tool windows", () => {
     flushSync();
     expect(document.querySelector(".fchip")).toBeNull();
     expect(ws.treeScope("entities").mode).toBe("All");
+  });
+
+  it("other_rules_for_names_bring_the_tree_anew", async () => {
+    let name = "Machine";
+    mockIPC(
+      (cmd, args) => {
+        if (cmd === "entity_kinds") return { revision: 1, kinds: [{ kind: "Class", count: 1 }] };
+        if (cmd === "entity_children") return { revision: 1, total: 1, offset: 0, nodes: [(args as { parent: string | null }).parent === null ? { ...entity(name), iri: "http://e/Machine" } : entity("x")] };
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("main");
+    const { ws } = mountEntities();
+    ws.listen();
+    await until(() => rows().length === 1);
+    document.querySelector<HTMLButtonElement>('[data-tool="entities"] .tchev')?.click();
+    await until(() => rows().some((r) => r.includes("Machine")));
+    name = "machine tool";
+    await emitCore("NamesChanged", { revision: 1 });
+    await until(() => rows().some((r) => r.includes("machinetool")));
   });
 
   it("menu_has_modes_slots_hide", async () => {
@@ -162,6 +183,75 @@ describe("tool windows", () => {
     const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
     button?.dispatchEvent(down);
     expect(down.defaultPrevented).toBe(true);
+  });
+
+  describe("a floating tool window", () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    /** Entities floating at `x`/`y`, in a window whose size `resize` sets. */
+    function float(x: number, y: number) {
+      let measured: (entries: { contentRect: { width: number; height: number } }[]) => void = () => undefined;
+      vi.stubGlobal("ResizeObserver", class {
+        constructor(callback: typeof measured) { measured = callback; }
+        observe() {}
+        disconnect() {}
+      });
+      const layout = new ToolLayout();
+      layout.setMode("entities", "float");
+      layout.setFloat("entities", { x, y, w: 340, h: 440 });
+      mountTest(ToolArea, {
+        target: document.body,
+        props: {
+          layout,
+          editor: createRawSnippet(() => ({ render: () => "<main></main>" })),
+          tool: createRawSnippet((id: () => string) => ({ render: () => `<section data-tool="${id()}"><div class="pane-h"><b>Title</b><input /></div></section>` })),
+        },
+      });
+      const resize = (width: number, height: number) => {
+        measured([{ contentRect: { width, height } }]);
+        flushSync();
+      };
+      const place = () => {
+        const { left, top } = document.querySelector<HTMLElement>(".float")!.style;
+        return [left, top];
+      };
+      return { layout, resize, place };
+    }
+
+    function pull(selector: string, dx: number, dy: number): PointerEvent {
+      const at = (type: string, x: number, y: number) => new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: type === "pointerup" ? 0 : 1, clientX: x, clientY: y });
+      const down = at("pointerdown", 500, 500);
+      document.querySelector(`.float ${selector}`)?.dispatchEvent(down);
+      window.dispatchEvent(at("pointermove", 500 + dx, 500 + dy));
+      window.dispatchEvent(at("pointerup", 500 + dx, 500 + dy));
+      flushSync();
+      return down;
+    }
+
+    it("stays_in_reach_in_a_smaller_window", () => {
+      const { layout, resize, place } = float(1500, 900);
+      resize(1920, 1000);
+      expect(place()).toEqual(["1500px", "900px"]);
+      resize(1000, 600);
+      expect(place()).toEqual(["920px", "564px"]);
+      // Only shown there: with the room back it is where it was.
+      expect(layout.floats.entities).toMatchObject({ x: 1500, y: 900 });
+      resize(1920, 1000);
+      expect(place()).toEqual(["1500px", "900px"]);
+      // Moved, it starts where it shows.
+      resize(1000, 600);
+      pull("b", -100, -50);
+      expect(layout.floats.entities).toMatchObject({ x: 820, y: 514 });
+    });
+
+    it("moves_by_its_head_but_not_by_the_field_in_it", () => {
+      const { layout } = float(100, 50);
+      const down = pull("input", 30, 30);
+      expect(down.defaultPrevented).toBe(false);
+      expect(layout.floats.entities).toMatchObject({ x: 100, y: 50 });
+      pull("b", 30, 30);
+      expect(layout.floats.entities).toMatchObject({ x: 130, y: 80 });
+    });
   });
 
   it("tools_only_on_hover_or_focus", () => {

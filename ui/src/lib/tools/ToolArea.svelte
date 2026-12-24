@@ -2,7 +2,7 @@
 <script lang="ts">
   import { focusedElement } from "../focus.svelte";
   import type { Snippet } from "svelte";
-  import { tick } from "svelte";
+  import { onMount, tick } from "svelte";
   import { icons } from "../icons";
   import { followPress, startDrag } from "../drag/drag.svelte";
   import { applyToolDrop, toolTarget, type WorkGeometry } from "./drop";
@@ -40,6 +40,30 @@
 
   let center: HTMLDivElement | undefined = $state();
   let work: HTMLDivElement | undefined = $state();
+  /** The size of `center` as laid out; `null` before the first measurement. */
+  let room = $state.raw<{ width: number; height: number } | null>(null);
+  onMount(() => {
+    if (!center || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => (room = { width: entry.contentRect.width, height: entry.contentRect.height }));
+    observer.observe(center);
+    return () => observer.disconnect();
+  });
+
+  /** The part of a floating tool window's head that stays in view, to take hold of it. */
+  const HOLD = { width: 80, height: 36 };
+
+  /** `box` where its head can be taken hold of: the window may be smaller than when it was put there. */
+  function inReach(box: Box): Box {
+    if (!room) return box;
+    return {
+      ...box,
+      x: Math.max(0, Math.min(room.width - HOLD.width, box.x)),
+      y: Math.max(0, Math.min(room.height - HOLD.height, box.y)),
+    };
+  }
+
+  /** Whether a press on `target` takes hold of the head of a tool window, not of a button or a field in it. */
+  const onHead = (target: HTMLElement) => target.closest(".pane-h") !== null && target.closest("button, input") === null;
   /** The tool window with the keyboard focus: its stripe button alone is in the accent color. */
   const focused = $derived(((focusedElement()?.closest("[data-tool]") as HTMLElement | null)?.dataset.tool as ToolId | undefined) ?? null);
 
@@ -118,11 +142,11 @@
     );
   }
 
-  /** A press on the head of a docked or undocked tool window, not on its buttons, may become a drag; a floating one
+  /** A press on the head of a docked or undocked tool window may become a drag; a floating one
    *  moves by its head instead (`floatDrag`). */
   function head(event: PointerEvent) {
     const target = event.target as HTMLElement;
-    if (!target.closest(".pane-h") || target.closest("button, input")) return;
+    if (!onHead(target)) return;
     const id = target.closest<HTMLElement>("[data-tool]")?.dataset.tool as ToolId | undefined;
     if (!id || !layout.tools[id] || layout.tools[id].mode === "float") return;
     dragTool(event, id);
@@ -155,15 +179,15 @@
   /** Moving a floating tool window by its head, resizing it by its corner. */
   function floatDrag(event: PointerEvent, id: ToolId, resize: boolean) {
     const target = event.target as HTMLElement;
-    if (!resize && (!target.closest(".pane-h") || target.closest("button"))) return;
-    const box = layout.floats[id];
-    if (!box) return;
+    if (!resize && !onHead(target)) return;
+    const stored = layout.floats[id];
+    if (!stored) return;
+    const box = inReach(stored);
     drag(event, (dx, dy) => {
-      const bounds = center?.getBoundingClientRect();
-      const next: Box = resize
-        ? { ...box, w: Math.max(220, box.w + dx), h: Math.max(160, box.h + dy) }
-        : { ...box, x: Math.max(0, Math.min((bounds?.width ?? 2000) - 80, box.x + dx)), y: Math.max(0, Math.min((bounds?.height ?? 2000) - 36, box.y + dy)) };
-      layout.setFloat(id, next);
+      layout.setFloat(
+        id,
+        resize ? { ...box, w: Math.max(220, box.w + dx), h: Math.max(160, box.h + dy) } : inReach({ ...box, x: box.x + dx, y: box.y + dy }),
+      );
     });
   }
 </script>
@@ -276,8 +300,9 @@
       </div>
     {/each}
     {#each layout.floating() as id (id)}
-      {@const box = layout.floats[id]}
-      {#if box}
+      {@const stored = layout.floats[id]}
+      {#if stored}
+        {@const box = inReach(stored)}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
           class="float"

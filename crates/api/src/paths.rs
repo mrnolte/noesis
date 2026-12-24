@@ -363,13 +363,13 @@ mod tests {
         let drive = ShownPath::new(Utf8Path::new(r"C:\"), Utf8Path::new(r"C:\onto\a.ttl"));
         assert_eq!(drive.relative(), Some("onto/a.ttl"));
         let share = ShownPath::new(
-            Utf8Path::new(r"\noesis-test-server\share"),
-            Utf8Path::new(r"\noesis-test-server\share\a.ttl"),
+            Utf8Path::new(r"\\noesis-test-server\share"),
+            Utf8Path::new(r"\\noesis-test-server\share\a.ttl"),
         );
         assert_eq!(share.relative(), Some("a.ttl"));
         let other = ShownPath::new(
-            Utf8Path::new(r"\noesis-test-server\share"),
-            Utf8Path::new(r"\noesis-test-server\other\a.ttl"),
+            Utf8Path::new(r"\\noesis-test-server\share"),
+            Utf8Path::new(r"\\noesis-test-server\other\a.ttl"),
         );
         assert_eq!(other.relative(), None);
     }

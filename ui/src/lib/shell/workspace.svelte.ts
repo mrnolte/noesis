@@ -495,9 +495,11 @@ export class Workspace {
   private listeners = new Set<Listener>();
   private fileListeners = new Set<(folders: string[]) => void>();
   private indexListeners = new Set<(revision: number) => void>();
+  private nameListeners = new Set<() => void>();
   private diagnosticListeners = new Set<(event: DiagnosticsChanged) => void>();
   private languageListeners = new Set<(doc: number) => void>();
   private colorListeners = new Set<(doc: number) => void>();
+  private rebuildListeners = new Set<() => void>();
 
   /** Counts the times the window took the state of the core again after it missed an event: its views show anew. */
   resyncs = $state(0);
@@ -567,12 +569,15 @@ export class Workspace {
       case "EntriesFollowed":
         return this.followed(event.payload);
       case "SettingsChanged":
-        // What shows follows from the events the change brings (model, diagnostics, name); the undo depth trims the
+        // What shows follows from the events the change brings (model, diagnostics, names); the undo depth trims the
         // history without one.
         void this.loadUndo();
         return;
       case "EntityIndexReady":
         for (const listener of this.indexListeners) listener(event.payload.revision);
+        return;
+      case "NamesChanged":
+        for (const listener of this.nameListeners) listener();
         return;
       case "DiagnosticsChanged":
         for (const listener of this.diagnosticListeners) listener(event.payload);
@@ -626,7 +631,15 @@ export class Workspace {
     for (const target of this.shownTargets()) if (target.type === "ontology") void this.loadDocument(target.doc);
     // Which files changed is lost: the texts of the whole project are read again.
     void session.texts.filesChanged([""]);
+    for (const listener of this.rebuildListeners) listener();
     this.resyncs++;
+  }
+
+  /** Calls `listener` before the window builds its views anew (`resyncs`): what only a view holds is to be kept now.
+   *  Returns the unsubscribe function. */
+  onRebuild(listener: () => void): () => void {
+    this.rebuildListeners.add(listener);
+    return () => this.rebuildListeners.delete(listener);
   }
 
   /** Calls `listener` with the folders of the project whose entries changed; returns the unsubscribe
@@ -653,6 +666,12 @@ export class Workspace {
   onIndexReady(listener: (revision: number) => void): () => void {
     this.indexListeners.add(listener);
     return () => this.indexListeners.delete(listener);
+  }
+
+  /** Calls `listener` when the settings name entities in another way; returns the unsubscribe function. */
+  onNames(listener: () => void): () => void {
+    this.nameListeners.add(listener);
+    return () => this.nameListeners.delete(listener);
   }
 
   /** Calls `listener` when diagnostics changed; returns the unsubscribe function. */

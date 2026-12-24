@@ -457,6 +457,17 @@ describe("ontology view polish", () => {
     await until(() => calls.edits.length === 1);
     // A name the core refuses opens the name again with its error.
     await until(() => document.querySelector('[aria-label="Prefix Name"][contenteditable].err') !== null);
+    // With another name the namespace is still there, and goes out with it.
+    const again = document.querySelector<HTMLElement>('[aria-label="Prefix Name"][contenteditable]');
+    if (again) again.textContent = "bla";
+    again?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await until(() => document.querySelector('[aria-label="Prefix Namespace"][contenteditable]') !== null);
+    const kept = document.querySelector<HTMLElement>('[aria-label="Prefix Namespace"][contenteditable]');
+    expect(kept?.textContent).toBe("http://bla.example/");
+    kept?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await until(() => calls.edits.length === 2);
+    expect(calls.edits[1].value).toEqual({ type: "Prefix", name: "bla", namespace: "http://bla.example/" });
+    await until(() => document.querySelector(".tr.add") === null);
   });
 
   it("list_tail_room", async () => {

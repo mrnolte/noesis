@@ -92,7 +92,7 @@ export type MenuTarget =
   | { type: "reference"; target: HoverTarget; iri: string | null; name: string; kind?: EntityKindDto | null }
   | { type: "pill"; doc: number; current: boolean }
   /** Several selected rows: `editable` of them in editable documents. */
-  | { type: "selection"; keys: string[]; count: number; editable: number; text: string; noun: RowNoun }
+  | { type: "selection"; keys: string[]; count: number; editable: number; noun: RowNoun }
   | { type: "prefixSelection"; count: number; editable: boolean; text: string }
   | { type: "empty" };
 
@@ -117,4 +117,6 @@ export type MenuAction =
   | { type: "makeCurrent"; doc: number }
   | { type: "deleteRows" }
   | { type: "copyRows" }
+  /** The selected rows as text. */
+  | { type: "copySelected" }
   | { type: "moveRows"; keys: string[] };

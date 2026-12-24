@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
   import { commands, type AxiomIdDto } from "../api/bindings";
-  import { call } from "../api/core";
+  import { call, conflicting } from "../api/core";
   import Tokens from "../row/Tokens.svelte";
   import { checkedInput } from "./checked.svelte";
   import { DialogAction } from "./dialogs.svelte";
@@ -71,7 +71,10 @@
       await call(commands.moveAxioms(ids, destination, addImports && (preview?.imports.length ?? 0) > 0, preview?.revision ?? ws.revision));
       if (session.alive) onclose();
     }, (err) => {
-      if (session.alive) ws.report(err);
+      if (!session.alive) return;
+      // Nothing was moved: the user looks at what moving means now.
+      if (conflicting(err)) checked.renew();
+      else ws.report(err);
     });
   }
 
@@ -119,6 +122,7 @@
     {/if}
     {#if preview}
       <div class="sum">{summary}</div>
+      {#if checked.renewed}<div class="chk">Changed since the preview; this is what moving means now.</div>{/if}
       {#each preview.checks as check, i (i)}
         <div class="chk" class:block={check.blocker}>{check.message}</div>
       {/each}

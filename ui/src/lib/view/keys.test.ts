@@ -79,7 +79,7 @@ describe("keys of a view", () => {
   it("a_selection_that_cannot_go_keeps_delete_from_the_row_in_focus", () => {
     const info = { canEdit: true, canAnnotate: false, canDelete: true, canCopyTo: false, canMove: true, text: "t", value: null, canChangeType: false };
     const row: MenuTarget = { type: "row", key: "r", info, order: { up: true, down: true, reason: null }, noun: NOUNS.axiom };
-    const mixed: MenuTarget = { type: "selection", keys: ["r", "s"], count: 2, editable: 1, text: "t", noun: NOUNS.axiom };
+    const mixed: MenuTarget = { type: "selection", keys: ["r", "s"], count: 2, editable: 1, noun: NOUNS.axiom };
     const { done, press } = keysAt((items) => items.find(prefixSelectable)?.key ?? "", [mixed, row]);
     expect(press("Delete")).toBe(true);
     expect(done).toEqual([]);

@@ -1,5 +1,5 @@
 // Tool windows in windows of their own (mode „Window“): Classes and Project with their title bar, in both themes.
-// Problems and Language in this mode do not work yet (flow `tool-window`).
+// That Problems and Language show their content there, the flow `tool-window` checks.
 
 import { test } from "vitest";
 import { page } from "vitest/browser";

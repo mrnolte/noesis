@@ -8,8 +8,8 @@ use common::Folder;
 use std::fs;
 
 use api::dto::{CommandDto, TransactionDto};
-use api::view::{EntityKindDto, EntityNode, NameDto, OWL_THING};
-use api::{Core, OpenOptions};
+use api::view::{EntityKindDto, EntityNode, EntityScope, NameDto, OWL_THING, ScopeMode};
+use api::{Core, OpenOptions, SettingValueDto};
 use camino::Utf8Path;
 
 const MAIN_TTL: &str = r#"@prefix : <http://e/main#> .
@@ -333,6 +333,72 @@ fn rendering_from_settings() {
         name("a SOMA state", "From <http://e/p>")
     );
     assert_eq!(state(&core, "dul"), name("State", "From the IRI Fragment"));
+}
+
+fn change_setting(core: &Core, key: &str, value: SettingValueDto) {
+    core.set_setting(api::Layer::Project, key, Some(value))
+        .unwrap_or_else(|e| panic!("{key}: {e}"));
+}
+
+/// Changed rules for names reach the trees and the filter, over all documents and over chosen ones, though no
+/// document changed.
+#[test]
+fn changed_naming_rules_reach_the_trees_and_the_filter() {
+    let f = folder_with(STATES_TTL, None);
+    let core = open(&f.path, &[]);
+    let doc = core
+        .project_info()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .documents[0]
+        .id;
+    let current = EntityScope {
+        mode: ScopeMode::Current,
+        current: Some(doc.into()),
+        ..EntityScope::default()
+    };
+    let names = |scope: &EntityScope| {
+        let page = core
+            .entity_children_in(scope, EntityKindDto::Class, Some(OWL_THING), 0, 50)
+            .unwrap_or_else(|e| panic!("{e}"));
+        page.nodes
+            .iter()
+            .map(|n| n.shown.text.clone())
+            .collect::<Vec<_>>()
+    };
+    let scopes = [EntityScope::default(), current];
+    for scope in &scopes {
+        assert_eq!(
+            names(scope),
+            vec!["dul:State (State)", "Event", "soma:State (State)"]
+        );
+    }
+    let events = core.subscribe();
+    let told = |what: &str| {
+        let named = |event: &api::Event| matches!(event, api::Event::NamesChanged(_));
+        assert_eq!(events.try_iter().filter(named).count(), 1, "{what}");
+    };
+    change_setting(
+        &core,
+        "rendering.disambiguate",
+        SettingValueDto::Bool(false),
+    );
+    told("names not told apart");
+    for scope in &scopes {
+        assert_eq!(names(scope), vec!["Event", "State", "State"], "{scope:?}");
+    }
+    change_setting(
+        &core,
+        "rendering.names",
+        SettingValueDto::List(vec!["<http://e/p>@*".to_owned(), "fragment".to_owned()]),
+    );
+    told("other names");
+    for scope in &scopes {
+        assert_eq!(names(scope), vec!["a SOMA state", "Event", "State"]);
+        let found = core
+            .entity_filter_in(scope, "SOMA state", 10, None)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(found.total, 1, "{scope:?}");
+    }
 }
 
 /// Once the entity index is built, the core says so; a view opened before it gets the name

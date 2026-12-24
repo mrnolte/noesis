@@ -205,6 +205,7 @@ fn open_project_reports_progress() {
             | Event::FilesChanged(_)
             | Event::ProjectRenamed(_)
             | Event::EntityIndexReady(_)
+            | Event::NamesChanged(_)
             | Event::DiagnosticsChanged(_)
             | Event::LanguageChanged(_)
             | Event::ProvisionalColors(_)
