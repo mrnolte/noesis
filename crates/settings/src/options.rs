@@ -449,6 +449,14 @@ options! {
         applies: Applies::OnRead,
     };
 
+    /// Whether the file tree shows the cache folder where it lies in the project folder.
+    pub const FILES_SHOW_CACHE_FOLDER: bool = true => {
+        key: "files.show_cache_folder",
+        kind: Kind::Bool,
+        levels: USER,
+        applies: Applies::OnRead,
+    };
+
     /// Whether a document is saved when the window loses the focus.
     pub const SAVE_ON_FOCUS_LOSS: bool = true => {
         key: "save.on_focus_loss",
@@ -612,6 +620,7 @@ mod tests {
             CACHE_MAX_AGE_DAYS.key(),
             CACHE_TIMEOUT.key(),
             CACHE_FOLDER.key(),
+            FILES_SHOW_CACHE_FOLDER.key(),
         ];
         for option in SCHEMA {
             if matches!(option.applies, Applies::Push | Applies::LoadMissing)

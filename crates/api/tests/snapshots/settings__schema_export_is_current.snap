@@ -1109,6 +1109,31 @@ expression: schema
     "applies": "on-read"
   },
   {
+    "key": "files.show_cache_folder",
+    "kind": "bool",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "default": {
+      "type": "Bool",
+      "value": true
+    },
+    "title": {
+      "id": "option-files-show-cache-folder-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-files-show-cache-folder",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "User"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
     "key": "save.on_focus_loss",
     "kind": "bool",
     "range": null,

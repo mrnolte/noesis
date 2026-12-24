@@ -77,6 +77,7 @@ const PAGES: &[Page] = &[
             options::CACHE_MAX_AGE_DAYS.key(),
             options::CACHE_TIMEOUT.key(),
             options::CACHE_FOLDER.key(),
+            options::FILES_SHOW_CACHE_FOLDER.key(),
         ])],
     },
     Page {

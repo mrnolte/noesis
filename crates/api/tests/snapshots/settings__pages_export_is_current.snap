@@ -51,7 +51,8 @@ expression: pages
           "cache.offline",
           "cache.max_age_days",
           "cache.timeout",
-          "cache.folder"
+          "cache.folder",
+          "files.show_cache_folder"
         ]
       }
     ]

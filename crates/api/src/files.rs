@@ -239,6 +239,7 @@ pub enum SkipReason {
 /// The documents of the project's own files by path.
 struct Docs<'a> {
     snapshot: &'a Snapshot,
+    listed: Listed,
     by_path: HashMap<&'a Utf8Path, model::DocId>,
 }
 
@@ -250,7 +251,11 @@ impl<'a> Docs<'a> {
             .filter(|info| info.origin == Origin::Project)
             .map(|info| (info.path.as_path(), info.id))
             .collect();
-        Docs { snapshot, by_path }
+        Docs {
+            snapshot,
+            listed: Listed::of(state),
+            by_path,
+        }
     }
 
     fn entry(&self, root: &Utf8Path, path: &Utf8Path, folder: bool) -> FileEntry {
@@ -284,7 +289,7 @@ impl<'a> Docs<'a> {
                 .and_then(|doc| self.snapshot.document(doc))
                 .is_some_and(|document| document.editable().is_editable()),
             current: doc.is_some() && doc == self.snapshot.current_ontology(),
-            has_children: folder && has_children(path),
+            has_children: folder && self.listed.has_children(path),
         }
     }
 }
@@ -380,18 +385,89 @@ pub(crate) fn external(state: &ProjectState, snapshot: &Snapshot) -> ExternalFil
     }
 }
 
-/// Whether the folder `dir` has an entry the tree shows: a file, or a folder that is not skipped.
-fn has_children(dir: &Utf8Path) -> bool {
-    dir.read_dir_utf8().is_ok_and(|mut read| {
-        read.any(|entry| {
-            entry.is_ok_and(|entry| {
-                let is_dir = entry.file_type().is_ok_and(|kind| {
-                    kind.is_dir() || (kind.is_symlink() && entry.path().is_dir())
-                });
-                !(is_dir && SKIPPED_FOLDERS.contains(&entry.file_name()))
+/// The cache folder that the file tree of the project in `root` leaves out as `settings` say, as a path in `root`:
+/// `None` where it shows, lies outside the project folder or holds it.
+pub(crate) fn hidden_cache(
+    root: &Utf8Path,
+    options: &crate::project::OpenOptions,
+    settings: &settings::Settings,
+) -> Option<Utf8PathBuf> {
+    if settings.get(&settings::options::FILES_SHOW_CACHE_FOLDER) {
+        return None;
+    }
+    let cache = crate::project::web_options(options, settings).cache?;
+    crate::paths::below(root, &cache)
+        .filter(|inside| !inside.is_empty())
+        .map(|inside| root.join(inside))
+}
+
+/// Which folders the file tree lists: the one rule for listing, opening, filtering and finding files in it.
+struct Listed {
+    hidden: Option<HiddenFolder>,
+}
+
+/// A folder left out, wherever the tree meets it.
+struct HiddenFolder {
+    place: crate::paths::Located,
+    /// The names it may have in the tree, in lower case: as spelt, and its own where that is a link or a short name.
+    /// Only for folders of these names the file system is asked.
+    names: Vec<String>,
+}
+
+impl Listed {
+    fn of(state: &ProjectState) -> Listed {
+        let hidden = hidden_cache(&state.root, &state.options, &state.settings()).map(|folder| {
+            let own = folder.canonicalize_utf8().ok();
+            HiddenFolder {
+                names: [Some(&folder), own.as_ref()]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|path| path.file_name())
+                    .map(str::to_lowercase)
+                    .collect(),
+                place: crate::paths::Located::of(&folder),
+            }
+        });
+        Listed { hidden }
+    }
+
+    /// Whether the tree lists the folder `path`.
+    fn folder(&self, path: &Utf8Path) -> bool {
+        let name = path.file_name().unwrap_or_default();
+        !SKIPPED_FOLDERS.contains(&name)
+            && self.hidden.as_ref().is_none_or(|hidden| {
+                !(hidden.names.contains(&name.to_lowercase()) && hidden.place.same_as(path))
+            })
+    }
+
+    /// Whether the folder `dir` has an entry the tree shows.
+    fn has_children(&self, dir: &Utf8Path) -> bool {
+        dir.read_dir_utf8().is_ok_and(|read| {
+            read.flatten().any(|entry| {
+                EntryKind::of(&entry).is_some_and(|kind| !kind.is_dir || self.folder(entry.path()))
             })
         })
-    })
+    }
+
+    /// Calls `each` with every file below `folder`, folders the tree does not list left out. Links to folders are
+    /// neither files nor entered: what they lead to may be outside the project, or the project again.
+    fn walk(&self, folder: &Utf8Path, each: &mut impl FnMut(&Utf8Path)) {
+        let Ok(read) = folder.read_dir_utf8() else {
+            return;
+        };
+        for entry in read.flatten() {
+            let Some(kind) = EntryKind::of(&entry) else {
+                continue;
+            };
+            if kind.is_dir {
+                if !kind.link && self.folder(entry.path()) {
+                    self.walk(entry.path(), each);
+                }
+            } else {
+                each(entry.path());
+            }
+        }
+    }
 }
 
 /// The entries of `folder` (relative, with `/`) of the project.
@@ -409,7 +485,7 @@ pub(crate) fn list(
                 let Some(EntryKind { is_dir, .. }) = EntryKind::of(&entry) else {
                     continue;
                 };
-                if is_dir && SKIPPED_FOLDERS.contains(&entry.file_name()) {
+                if is_dir && !docs.listed.folder(entry.path()) {
                     continue;
                 }
                 entries.push(docs.entry(&state.root, entry.path(), is_dir));
@@ -501,7 +577,7 @@ pub(crate) fn filter(
     let needle = text.trim().to_lowercase();
     let docs = Docs::new(state, snapshot);
     let mut found = Vec::new();
-    walk(&state.root, &mut |path| {
+    docs.listed.walk(&state.root, &mut |path| {
         if path
             .file_name()
             .is_some_and(|name| name.to_lowercase().contains(&needle))
@@ -540,26 +616,6 @@ impl EntryKind {
     }
 }
 
-/// Calls `each` with every file below `folder`, skipped folders left out. Links to folders are neither files nor
-/// entered: what they lead to may be outside the project, or the project again.
-fn walk(folder: &Utf8Path, each: &mut impl FnMut(&Utf8Path)) {
-    let Ok(read) = folder.read_dir_utf8() else {
-        return;
-    };
-    for entry in read.flatten() {
-        let Some(kind) = EntryKind::of(&entry) else {
-            continue;
-        };
-        if kind.is_dir {
-            if !kind.link && !SKIPPED_FOLDERS.contains(&entry.file_name()) {
-                walk(entry.path(), each);
-            }
-        } else {
-            each(entry.path());
-        }
-    }
-}
-
 /// The folders whose entries `changed` paths (absolute) may have changed: their parents and the folders above
 /// those, relative with `/`. The root itself stands for every folder below it: after lost events any may have
 /// changed.
@@ -572,7 +628,7 @@ pub(crate) fn changed_folders<'a>(
     for path in changed {
         if path == root {
             folders.push(String::new());
-            walk(root, &mut |file| {
+            Listed { hidden: None }.walk(root, &mut |file| {
                 let above = file.ancestors().skip(1);
                 folders.extend(
                     above

@@ -938,6 +938,8 @@ export interface Messages {
   "option-editor-wide-tables-value-scroll": never;
   "option-editor-wide-tables-value-whole": never;
   "option-editor-wide-tables-value-wrap": never;
+  "option-files-show-cache-folder": never;
+  "option-files-show-cache-folder-title": never;
   "option-language-target": never;
   "option-language-target-title": never;
   "option-load-map-read-only-on-demand": never;

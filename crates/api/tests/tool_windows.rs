@@ -778,3 +778,187 @@ fn files_changed_event_on_create_and_delete() {
     fs::remove_file(&new).unwrap_or_else(|e| panic!("{e}"));
     assert!(wait("docs"), "a deleted file");
 }
+
+/// The fixture opened by a user whose settings file holds `user`, with the cache folder `cache` (relative to the
+/// project folder) of the settings unless `user` names one.
+fn open_as(f: &Fixture, user: &str) -> (Core, Receiver<Event>) {
+    let file = f.project.with_file_name("user.toml");
+    fs::write(&file, user).unwrap_or_else(|e| panic!("{e}"));
+    let core = Core::with(api::CoreOptions {
+        user_settings: api::UserSettings::at(file),
+        ..api::CoreOptions::default()
+    })
+    .unwrap_or_else(|e| panic!("core: {e}"));
+    let options = OpenOptions {
+        offline: true,
+        ..OpenOptions::default()
+    };
+    core.open_project(&f.project, &options)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let events = core.subscribe();
+    (core, events)
+}
+
+/// The settings with the cache folder `folder` that the tree shows or not.
+fn with_cache(folder: &Utf8Path, show: bool) -> String {
+    format!("cache.folder = '{folder}'\nfiles.show_cache_folder = {show}\n")
+}
+
+fn set(core: &Core, key: &str, value: Option<api::SettingValueDto>) {
+    core.set_setting(api::Layer::User, key, value)
+        .unwrap_or_else(|e| panic!("{key}: {e}"));
+}
+
+/// Makes a cache with a file in `folder`.
+fn cached(folder: &Utf8Path) {
+    fs::create_dir_all(folder.join("web")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(folder.join("web/cached.ttl"), OTHER_TTL).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// The paths of the tree: its folders level by level, as opening every folder shows them.
+fn tree(core: &Core) -> Vec<String> {
+    let mut open = vec![String::new()];
+    let mut paths = Vec::new();
+    while let Some(folder) = open.pop() {
+        let list = core
+            .project_files(&folder)
+            .unwrap_or_else(|e| panic!("{folder}: {e}"));
+        for entry in list.entries {
+            if entry.has_children {
+                open.push(entry.path.clone());
+            }
+            paths.push(entry.path);
+        }
+    }
+    paths.sort();
+    paths
+}
+
+fn filtered(core: &Core, text: &str) -> Vec<String> {
+    let found = core
+        .project_files_filter(text, 100)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(found.total as usize, found.entries.len());
+    found.entries.into_iter().map(|e| e.path).collect()
+}
+
+fn located(core: &Core, path: &str) -> bool {
+    core.project_file_path(path)
+        .unwrap_or_else(|e| panic!("{path}: {e}"))
+        .is_some()
+}
+
+const CACHED: &str = "docs/caché 𝔘/web/cached.ttl";
+
+#[test]
+fn the_cache_folder_shows_by_default() {
+    let f = fixture();
+    let cache = f.project.join("docs/caché 𝔘");
+    cached(&cache);
+    let (core, _) = open_as(&f, &format!("cache.folder = '{cache}'\n"));
+    assert!(tree(&core).iter().any(|path| path == CACHED));
+    assert_eq!(filtered(&core, "cached"), [CACHED]);
+    assert!(located(&core, CACHED));
+}
+
+#[test]
+fn the_tree_leaves_out_the_cache_folder_in_every_way_when_it_is_off() {
+    let f = fixture();
+    let cache = f.project.join("docs/caché 𝔘");
+    cached(&cache);
+    // A folder of the same name elsewhere is no cache.
+    cached(&f.project.join("sub/caché 𝔘"));
+    let (core, _) = open_as(&f, &with_cache(&cache, false));
+    let shown = tree(&core);
+    assert!(
+        !shown.iter().any(|p| p.starts_with("docs/caché 𝔘")),
+        "{shown:?}"
+    );
+    assert!(shown.iter().any(|p| p == "docs/Notes.md"), "{shown:?}");
+    assert_eq!(filtered(&core, "cached"), ["sub/caché 𝔘/web/cached.ttl"]);
+    assert!(!located(&core, CACHED));
+    assert!(!located(&core, "docs/caché 𝔘"));
+    assert!(located(&core, "sub/caché 𝔘/web/cached.ttl"));
+    // The folder is all there is in `docs`: it does not open.
+    fs::remove_file(f.project.join("docs/Notes.md")).unwrap_or_else(|e| panic!("{e}"));
+    let list = core.project_files("").unwrap_or_else(|e| panic!("{e}"));
+    assert!(!entry(&list.entries, "docs").has_children);
+}
+
+#[cfg(windows)]
+#[test]
+fn the_cache_folder_is_left_out_however_the_settings_spell_it() {
+    let f = fixture();
+    cached(&f.project.join("Cache"));
+    let spelt = f.project.join("docs/../CACHE");
+    let (core, _) = open_as(&f, &with_cache(&spelt, false));
+    assert!(!tree(&core).iter().any(|p| p.starts_with("Cache")));
+    assert!(filtered(&core, "cached").is_empty());
+    assert!(!located(&core, "Cache/web/cached.ttl"));
+}
+
+#[test]
+fn a_cache_folder_outside_or_around_the_project_hides_nothing() {
+    let f = fixture();
+    let beside = f.project.with_file_name("cache");
+    cached(&beside);
+    cached(&f.project.join("cache"));
+    let around = f.project.parent().unwrap_or(&f.project).to_owned();
+    let (core, _) = open_as(&f, &with_cache(&beside, true));
+    let all = tree(&core);
+    assert!(all.iter().any(|p| p == "cache/web/cached.ttl"), "{all:?}");
+    for folder in [beside, around, f.project.clone()] {
+        let text = api::SettingValueDto::Text(folder.to_string());
+        set(&core, "cache.folder", Some(text));
+        set(
+            &core,
+            "files.show_cache_folder",
+            Some(api::SettingValueDto::Bool(false)),
+        );
+        assert_eq!(tree(&core), all, "with the cache folder {folder}");
+        assert_eq!(filtered(&core, "cached"), ["cache/web/cached.ttl"]);
+        assert!(located(&core, "cache/web/cached.ttl"));
+    }
+}
+
+/// The folders told by the events so far.
+fn told(events: &Receiver<Event>) -> Vec<Vec<String>> {
+    events
+        .try_iter()
+        .filter_map(|event| match event {
+            Event::FilesChanged(changed) => Some(changed.folders),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_tree_hears_when_the_cache_folder_comes_or_goes() {
+    let f = fixture();
+    let cache = f.project.join("docs/web/cache");
+    cached(&cache);
+    let (core, events) = open_as(&f, &with_cache(&cache, true));
+    told(&events);
+    let show = |on| Some(api::SettingValueDto::Bool(on));
+    let folder = |path: &Utf8Path| Some(api::SettingValueDto::Text(path.to_string()));
+    set(&core, "files.show_cache_folder", show(false));
+    // The level above the parent shows whether the parent opens.
+    assert_eq!(told(&events), [["docs", "docs/web"]]);
+    // Another folder is the cache: the one before comes back, the new one goes.
+    set(&core, "cache.folder", folder(&f.project.join("sub/c")));
+    assert_eq!(told(&events), [["", "docs", "docs/web", "sub"]]);
+    set(
+        &core,
+        "cache.folder",
+        folder(&f.project.with_file_name("c")),
+    );
+    assert_eq!(told(&events), [["", "sub"]]);
+    // A cache outside the project folder changes nothing in the tree, neither does one that shows.
+    set(&core, "files.show_cache_folder", show(true));
+    set(&core, "cache.folder", folder(&cache));
+    assert!(told(&events).is_empty());
+    set(&core, "files.show_cache_folder", show(false));
+    assert_eq!(told(&events), [["docs", "docs/web"]]);
+    set(&core, "files.show_cache_folder", None);
+    assert_eq!(told(&events), [["docs", "docs/web"]]);
+}

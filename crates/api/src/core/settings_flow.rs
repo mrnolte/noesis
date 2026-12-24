@@ -132,7 +132,7 @@ impl Core {
         }
     }
 
-    /// What a change of the open project's settings does to it: its name, its documents, its problems.
+    /// What a change of the open project's settings does to it: its name, its file tree, its documents, its problems.
     fn project_settings_changed(
         &self,
         state: &Arc<ProjectState>,
@@ -146,6 +146,12 @@ impl Core {
                 .send(&Event::ProjectRenamed(ProjectRenamed {
                     name: self.display_name(state),
                 }));
+        }
+        // The cache folder the tree leaves out: the one before comes back, the one now goes.
+        let hidden = |settings| crate::files::hidden_cache(&state.root, &state.options, settings);
+        let (was, is) = (hidden(before), hidden(after));
+        if was != is {
+            self.files_changed(&was.into_iter().chain(is).collect());
         }
         let applies = |how: Applies| {
             changed
