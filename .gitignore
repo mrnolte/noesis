@@ -33,6 +33,8 @@ Thumbs.db
 ui/e2e/references/
 # Attachments of Vitest (images of failed scenes before they go to target/).
 ui/.vitest/
+# The copy of the UI that `ui/scripts/shown.mjs` checks.
+ui/.shown/
 
 # Local instructions and settings of coding agents and run configurations: kept outside this repository.
 /AGENTS.md

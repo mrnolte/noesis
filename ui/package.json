@@ -16,7 +16,7 @@
     "dev": "vite",
     "build": "vite build",
     "build:changed": "node scripts/build-if-changed.mjs",
-    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && tsc -p e2e/tsconfig.json",
+    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && node scripts/shown.mjs && tsc -p e2e/tsconfig.json",
     "test": "vitest run --project unit --project components",
     "test:flows": "vitest run --project flows",
     "messages": "node scripts/messages.mjs",
