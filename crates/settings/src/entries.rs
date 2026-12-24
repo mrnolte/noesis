@@ -1,10 +1,10 @@
 //! Changing the entries of a list or a table of a settings file in place: an entry that stays keeps how it is written,
 //! its line and its comments, also where it changes places; one that takes the place of another takes its comments
-//! over; the comments of one that goes stay.
+//! over; the comments of one that goes stay. What is no text is not among the entries shown, so it stays where it is.
 
 use toml_edit::{Array, Item, RawString, Table, Value};
 
-use crate::document::ANCHOR;
+use crate::document::{ANCHOR, line_of};
 
 /// An entry of an array with what belongs to it.
 struct Entry {
@@ -35,9 +35,29 @@ fn first_line(text: &str) -> (&str, &str) {
     text.split_at(end)
 }
 
-/// Where each entry of `new` comes from in `old`: the same entry, the first of several alike first, or, for one that
-/// `old` does not have, the entry that went from its place.
-fn origins(old: &[Option<&str>], new: &[&str]) -> Vec<Option<usize>> {
+/// An entry of the changed list or table.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// The new entry at the index `new`, which was the old one at `from`.
+    New { new: usize, from: Option<usize> },
+    /// The old entry at this index, which is no text.
+    Kept(usize),
+}
+
+impl Place {
+    /// The index of the old entry it is.
+    fn from(self) -> Option<usize> {
+        match self {
+            Place::New { from, .. } => from,
+            Place::Kept(at) => Some(at),
+        }
+    }
+}
+
+/// The entries in their order: those of `new`, each the same entry of `old`, the first of several alike first, or,
+/// for one that `old` does not have, the entry that went from its place; and behind the entry they followed those of
+/// `kept`, unless a new one has their name.
+fn places(old: &[Option<&str>], kept: &[bool], new: &[&str]) -> Vec<Place> {
     let mut free: Vec<bool> = old.iter().map(|_| true).collect();
     let mut from: Vec<Option<usize>> = new
         .iter()
@@ -49,6 +69,9 @@ fn origins(old: &[Option<&str>], new: &[&str]) -> Vec<Option<usize>> {
         .collect();
     let mut place = 0;
     for from in &mut from {
+        while kept.get(place) == Some(&true) {
+            place += 1;
+        }
         if from.is_none() && free.get(place) == Some(&true) {
             free[place] = false;
             *from = Some(place);
@@ -57,18 +80,30 @@ fn origins(old: &[Option<&str>], new: &[&str]) -> Vec<Option<usize>> {
             place = *at + 1;
         }
     }
-    from
+    let mut places: Vec<Place> = from
+        .into_iter()
+        .enumerate()
+        .map(|(new, from)| Place::New { new, from })
+        .collect();
+    for at in (0..old.len()).filter(|at| kept[*at] && free[*at]) {
+        let before = (0..at)
+            .rev()
+            .find_map(|before| places.iter().position(|of| of.from() == Some(before)));
+        places.insert(before.map_or(0, |before| before + 1), Place::Kept(at));
+    }
+    places
 }
 
 /// Makes `new` the entries of `array`, in their order.
 pub(crate) fn set_list(array: &mut Array, new: &[String]) {
-    let (mut old, mut end) = taken_apart(array);
+    let (head, mut old, mut end) = taken_apart(array);
     let known: Vec<Option<&str>> = old
         .iter()
         .map(|entry| entry.as_ref()?.value.as_str().map(str::trim))
         .collect();
     let wanted: Vec<&str> = new.iter().map(|entry| entry.trim()).collect();
-    let from = origins(&known, &wanted);
+    let kept: Vec<bool> = known.iter().map(Option::is_none).collect();
+    let places = places(&known, &kept, &wanted);
     // How an entry of its own line starts, if the last one has such a line, or the end where there is none.
     let own_line = match old.last() {
         Some(last) => last
@@ -79,27 +114,36 @@ pub(crate) fn set_list(array: &mut Array, new: &[String]) {
     };
     let on_line = |lead: &str| lead.contains('\n');
     let break_line = own_line.clone().unwrap_or_else(|| "\n    ".to_owned());
-    let first = old
-        .first()
-        .and_then(Option::as_ref)
-        .map(|first| first.lead.clone());
+    // How the first entry starts, without the comments above it, which go with it.
+    let first = old.first().and_then(Option::as_ref).map(|first| {
+        let lead = first.lead.as_str();
+        lead[lead.rfind('\n').unwrap_or(0)..].to_owned()
+    });
 
     let mut entries: Vec<Entry> = Vec::with_capacity(new.len());
     // The comments of entries that go, each before the entry that follows it.
     let mut left: Vec<(usize, String)> = Vec::new();
     for (at, entry) in old.iter().enumerate() {
         if let Some(entry) = entry
-            && !from.contains(&Some(at))
+            && !places.iter().any(|of| of.from() == Some(at))
         {
             left.push((at, comments(entry, &break_line)));
         }
     }
-    for (from, wanted) in from.iter().zip(&wanted) {
-        let taken = from.and_then(|at| Some((at, old.get_mut(at)?.take()?)));
+    for place in places {
+        let wanted = match place {
+            Place::New { new, .. } => wanted.get(new).copied(),
+            Place::Kept(_) => None,
+        };
+        let taken = place
+            .from()
+            .and_then(|at| Some((at, old.get_mut(at)?.take()?)));
         let entry = match taken {
             Some((at, mut entry)) => {
-                if entry.value.as_str().map(str::trim) != Some(*wanted) {
-                    entry.value = Value::from(*wanted);
+                if let Some(wanted) = wanted
+                    && entry.value.as_str().map(str::trim) != Some(wanted)
+                {
+                    entry.value = Value::from(wanted);
                 }
                 let lost: String = left
                     .extract_if(.., |(before, _)| *before < at)
@@ -117,7 +161,7 @@ pub(crate) fn set_list(array: &mut Array, new: &[String]) {
             }
             None => Entry {
                 lead: own_line.clone().unwrap_or_else(|| " ".to_owned()),
-                value: Value::from(*wanted),
+                value: Value::from(wanted.unwrap_or_default()),
                 trail: String::new(),
             },
         };
@@ -139,7 +183,7 @@ pub(crate) fn set_list(array: &mut Array, new: &[String]) {
     }
 
     // What is on one line starts as its first entry did, and the others after a space.
-    let mut before = String::new();
+    let mut before = head;
     array.clear();
     for (at, mut entry) in entries.into_iter().enumerate() {
         if !on_line(&entry.lead) {
@@ -161,18 +205,23 @@ pub(crate) fn set_list(array: &mut Array, new: &[String]) {
     }
     let end = match (before.contains('#') && !on_line(&end), array.is_empty()) {
         (true, _) => format!("{before}\n{end}"),
-        (false, true) if !holds_comment(&end) => String::new(),
+        (false, true) if before.is_empty() && !holds_comment(&end) => String::new(),
         _ => before + &end,
     };
     array.set_trailing(end);
 }
 
-/// The entries of `array`, each with what belongs to it, and what stands between the last and the bracket.
-fn taken_apart(array: &Array) -> (Vec<Option<Entry>>, String) {
+/// The comment behind the opening bracket of `array`, which is about the list, its entries, each with what belongs to
+/// it, and what stands between the last and the closing bracket.
+fn taken_apart(array: &Array) -> (String, Vec<Option<Entry>>, String) {
+    let mut head = String::new();
     let mut entries: Vec<Option<Entry>> = Vec::with_capacity(array.len());
     let mut after = String::new();
     for value in array {
         after.push_str(text(value.decor().prefix()));
+        if entries.is_empty() {
+            (head, after) = headed(&after);
+        }
         let lead = pass_on(&mut entries, &after);
         after = text(value.decor().suffix()).to_owned();
         entries.push(Some(Entry {
@@ -182,8 +231,19 @@ fn taken_apart(array: &Array) -> (Vec<Option<Entry>>, String) {
         }));
     }
     after.push_str(text(Some(array.trailing())));
+    if entries.is_empty() {
+        (head, after) = headed(&after);
+    }
     let end = pass_on(&mut entries, &after);
-    (entries, end)
+    (head, entries, end)
+}
+
+/// The comment on the first line of `after`, which follows the opening bracket, and the rest.
+fn headed(after: &str) -> (String, String) {
+    match first_line(after) {
+        (line, rest) if line.contains('#') => (line.trim_end().to_owned(), rest.to_owned()),
+        _ => (String::new(), after.to_owned()),
+    }
 }
 
 /// Gives the last of `entries` what of `after` stands on its line; returns the rest.
@@ -215,19 +275,32 @@ fn comments(entry: &Entry, break_line: &str) -> String {
     lines
 }
 
-/// Makes `new` the entries of `table`, in their order. The comments above an entry that goes are left to the document.
-pub(crate) fn set_table(table: &mut Table, new: &[(String, String)]) {
+/// Makes `new` the entries of `table`, in their order. Gives the comments behind the entries that go, each with the
+/// number of its line; those above them are left to the document.
+pub(crate) fn set_table(table: &mut Table, new: &[(String, String)]) -> Vec<(usize, String)> {
     let names: Vec<String> = table.iter().map(|(name, _)| name.to_owned()).collect();
     let known: Vec<Option<&str>> = names.iter().map(|name| Some(name.trim())).collect();
+    let kept: Vec<bool> = table.iter().map(|(_, item)| !item.is_str()).collect();
     let wanted: Vec<&str> = new.iter().map(|(name, _)| name.trim()).collect();
-    let from = origins(&known, &wanted);
+    let places = places(&known, &kept, &wanted);
     let mut old: Vec<_> = names
         .iter()
         .map(|name| table.remove_entry(name.as_str()))
         .collect();
-    for ((name, value), from) in new.iter().zip(from) {
+    for place in places {
+        let was = place.from().and_then(|at| old.get_mut(at)?.take());
+        let wanted = match place {
+            Place::New { new: at, .. } => new.get(at),
+            Place::Kept(_) => None,
+        };
+        let Some((name, value)) = wanted else {
+            if let Some((key, item)) = was {
+                table.insert_formatted(&key, item);
+            }
+            continue;
+        };
         let mut item = toml_edit::value(value);
-        match from.and_then(|at| old.get_mut(at)?.take()) {
+        match was {
             Some((key, was)) => {
                 if was.as_str().map(str::trim) == Some(value.trim()) {
                     item = was;
@@ -248,4 +321,12 @@ pub(crate) fn set_table(table: &mut Table, new: &[(String, String)]) {
             }
         }
     }
+    old.into_iter()
+        .flatten()
+        .filter_map(|(key, item)| {
+            let comment = text(item.as_value()?.decor().suffix()).trim();
+            let line = line_of(text(key.leaf_decor().prefix()))?;
+            comment.starts_with('#').then(|| (line, comment.to_owned()))
+        })
+        .collect()
 }

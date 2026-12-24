@@ -787,6 +787,26 @@ fn entries_that_change_places_take_their_comments_along() {
         "version = 1\n[rendering]\nnames = ['prefixed', \"fragment\", \"iri\"]\n",
         names(&["prefixed", "fragment", "iri"]),
     );
+    // A comment behind the bracket is about the list and stays there.
+    assert_changed(
+        PROJECT_SETTINGS,
+        "version = 1\n[rendering]\nnames = [ # in this order\n    \"fragment\", # short\n    \"iri\", # long\n]\n",
+        "version = 1\n[rendering]\nnames = [ # in this order\n    \"iri\", # long\n    \"fragment\", # short\n]\n",
+        names(&["iri", "fragment"]),
+    );
+    assert_changed(
+        PROJECT_SETTINGS,
+        "version = 1\n[rendering]\nnames = [ # in this order\n    \"fragment\", # short\n    \"iri\", # long\n]\n",
+        "version = 1\n[rendering]\nnames = [ # in this order\n    # short\n    \"iri\", # long\n]\n",
+        names(&["iri"]),
+    );
+    // The comment above the first entry goes with it only.
+    assert_changed(
+        PROJECT_SETTINGS,
+        "version = 1\n[rendering]\nnames = [\n    # short\n    \"fragment\", \"iri\"\n]\n",
+        "version = 1\n[rendering]\nnames = [\n    \"iri\",\n    # short\n    \"fragment\"\n]\n",
+        names(&["iri", "fragment"]),
+    );
     // The same entry twice: each keeps its own comment.
     assert_changed(
         PROJECT_SETTINGS,
@@ -817,6 +837,18 @@ fn an_emptied_list_stays_as_an_empty_one() {
         "version = 1\n[project]\nexclude = [\n    # drafts\n    \"a.ttl\", # old\n]\n",
         "version = 1\n[project]\nexclude = [\n    # drafts\n    # old\n]\n",
         &none,
+    );
+    assert_changed(
+        PROJECT_SETTINGS,
+        "version = 1\n[project]\nexclude = [ # drafts\n    \"a.ttl\",\n]\n",
+        "version = 1\n[project]\nexclude = [ # drafts\n]\n",
+        &none,
+    );
+    assert_changed(
+        PROJECT_SETTINGS,
+        "version = 1\n[project]\nexclude = [ # drafts\n]\n",
+        "version = 1\n[project]\nexclude = [ # drafts\n    \"b.ttl\"\n]\n",
+        list_of(&options::PROJECT_EXCLUDE, &["b.ttl"]),
     );
     // And takes entries again.
     assert_changed(
@@ -863,6 +895,65 @@ fn a_table_changed_keeps_its_comments_and_takes_the_new_order() {
 }
 
 #[test]
+fn an_entry_that_goes_from_a_table_leaves_its_comments() {
+    let before = "version = 1\n[new_entities.namespaces]\n# parts\n\"a.ttl\" = \"http://e/a#\" # own\n\"b.ttl\" = \"http://e/b#\" # other\n\n[project]\nname = \"n\"\n";
+    assert_changed(
+        PROJECT_SETTINGS,
+        before,
+        "version = 1\n[new_entities.namespaces]\n# parts\n# own\n\n\"b.ttl\" = \"http://e/b#\" # other\n\n[project]\nname = \"n\"\n",
+        namespaces(&[("b.ttl", "http://e/b#")]),
+    );
+    assert_changed(
+        PROJECT_SETTINGS,
+        before,
+        "version = 1\n# parts\n# own\n# other\n\n[project]\nname = \"n\"\n",
+        namespaces(&[]),
+    );
+}
+
+#[test]
+fn entries_that_are_no_text_stay_at_their_place() {
+    let names = |list| list_of(&options::RENDERING_NAMES, list);
+    let before = "version = 1\n[rendering]\nnames = [\n    5, # five\n    \"fragment\",\n    { ns = \"x\" }, # table\n    \"iri\", # long\n]\n";
+    let after = |list: &str| format!("version = 1\n[rendering]\nnames = [\n{list}]\n");
+    assert_changed(
+        PROJECT_SETTINGS,
+        before,
+        &after(
+            "    5, # five\n    \"iri\", # long\n    \"fragment\",\n    { ns = \"x\" }, # table\n    \"prefixed\",\n",
+        ),
+        names(&["iri", "fragment", "prefixed"]),
+    );
+    // A new entry never takes their place, and they stay in a list emptied.
+    assert_changed(
+        PROJECT_SETTINGS,
+        before,
+        &after("    5, # five\n    { ns = \"x\" }, # table\n    # long\n"),
+        names(&[]),
+    );
+    let before = "version = 1\n[new_entities.namespaces]\nport = 5 # five\n\"a.ttl\" = \"http://e/a#\"\nmore = { ns = \"x\" }\n";
+    assert_changed(
+        PROJECT_SETTINGS,
+        before,
+        "version = 1\n[new_entities.namespaces]\nport = 5 # five\n\"b.ttl\" = \"http://e/b#\"\nmore = { ns = \"x\" }\n\"c.ttl\" = \"http://e/c#\"\n",
+        namespaces(&[("b.ttl", "http://e/b#"), ("c.ttl", "http://e/c#")]),
+    );
+    assert_changed(
+        PROJECT_SETTINGS,
+        before,
+        "version = 1\n[new_entities.namespaces]\nport = 5 # five\nmore = { ns = \"x\" }\n",
+        namespaces(&[]),
+    );
+    // Only a text under the same name replaces one.
+    assert_changed(
+        PROJECT_SETTINGS,
+        before,
+        "version = 1\n[new_entities.namespaces]\nport = \"http://e/p#\" # five\nmore = { ns = \"x\" }\n",
+        namespaces(&[("port", "http://e/p#")]),
+    );
+}
+
+#[test]
 fn an_emptied_table_goes() {
     // An empty one says nothing: the entries of the layers before count beside its own.
     assert_changed(
@@ -876,27 +967,47 @@ fn an_emptied_table_goes() {
 proptest::proptest! {
     #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
 
-    /// Whatever a list held and holds then, in whatever layout: it reads back as it was set, and no comment is lost.
+    /// Whatever a list held and holds then, in whatever layout: it reads back as it was set, no comment is lost, the
+    /// one behind the bracket stays there and each other one with its entry, and what is no text stays in its order.
     #[test]
     fn any_list_reads_back_as_it_was_written(
-        before in proptest::collection::vec(("[a-c𝔘🦉\"\\\\#]{1,3}", 0..4u8), 0..5),
+        before in proptest::collection::vec(("[a-c𝔘🦉\"\\\\#]{1,3}", 0..5u8), 0..5),
         after in proptest::collection::vec("[a-c𝔘🦉\"\\\\#]{1,3}", 0..5),
+        head in proptest::bool::ANY,
+        crlf in proptest::bool::ANY,
     ) {
         let (_dir, root) = folder();
         let mut text = "version = 1\n[project]\nexclude = [".to_owned();
-        let mut comments = 0;
+        let mut comments = Vec::new();
+        // The comment on the line of an entry, with the entry as written.
+        let mut own: Vec<(String, String)> = Vec::new();
+        if head {
+            text += " # head\n";
+            comments.push("# head".to_owned());
+        }
         for (at, (entry, layout)) in before.iter().enumerate() {
-            let written = toml_edit::Value::from(entry.as_str());
-            let written = written.to_string();
+            let written = toml_edit::Value::from(entry.as_str()).to_string();
             match layout {
                 0 => text += &format!("{written}, "),
                 1 => text += &format!("\n  {written},"),
                 2 => text += &format!("\n  # c{at}\n  {written} , # d{at}\n"),
-                _ => text += &format!("{written} # c{at}\n  ,"),
+                3 => text += &format!("{written} # c{at}\n  ,"),
+                _ => text += &format!("10{at}, "),
             }
-            comments += match layout { 2 => 2, 3 => 1, _ => 0 };
+            comments.extend(match layout {
+                2 => vec![format!("# c{at}"), format!("# d{at}")],
+                3 => vec![format!("# c{at}")],
+                _ => Vec::new(),
+            });
+            let alone = before.iter().filter(|(other, _)| other == entry).count() == 1;
+            if alone && matches!(layout, 2 | 3) && after.contains(entry) {
+                own.push((comments.last().unwrap().clone(), written));
+            }
         }
         text += "]\n";
+        if crlf {
+            text = text.replace('\n', "\r\n");
+        }
         project_file(&root, &text);
         let path = root.join(PROJECT_SETTINGS);
         let planned = settings::plan(&path, &options::PROJECT_EXCLUDE, Some(&after)).unwrap();
@@ -904,10 +1015,27 @@ proptest::proptest! {
         fs::write(&path, &new).unwrap();
         let read = read(&root).get(&options::PROJECT_EXCLUDE);
         proptest::prop_assert_eq!(&read, &after, "{}\n{}", text, new);
-        let kept = (0..before.len())
-            .flat_map(|at| [format!("# c{at}"), format!("# d{at}")])
-            .filter(|comment| new.contains(comment.as_str()))
-            .count();
-        proptest::prop_assert_eq!(kept, comments, "{}\n{}", text, new);
+        for comment in &comments {
+            proptest::prop_assert_eq!(new.matches(comment.as_str()).count(), 1, "{}: {}\n{}", comment, text, new);
+        }
+        let line_of = |comment: &str| new.lines().find(|line| line.contains(comment)).unwrap_or_default();
+        proptest::prop_assert!(!head || line_of("# head").starts_with("exclude = ["), "{}\n{}", text, new);
+        for (comment, entry) in &own {
+            proptest::prop_assert!(line_of(comment).contains(entry.as_str()), "{}: {}\n{}", comment, text, new);
+        }
+        let doc: toml_edit::DocumentMut = new.parse().unwrap();
+        let numbers: Vec<i64> = doc["project"]["exclude"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(toml_edit::Value::as_integer)
+            .collect();
+        let had: Vec<i64> = (0i64..)
+            .zip(&before)
+            .filter(|(_, (_, layout))| *layout == 4)
+            .map(|(at, _)| 100 + at)
+            .collect();
+        proptest::prop_assert_eq!(numbers, had, "{}\n{}", text, new);
+        proptest::prop_assert!(!crlf || !new.replace("\r\n", "").contains('\n'), "{:?}", new);
     }
 }

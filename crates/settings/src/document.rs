@@ -6,10 +6,11 @@
 //! its values; another type where a table belongs is an error, never replaced.
 
 use camino::{Utf8Path, Utf8PathBuf};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Key, Table, TableLike, Value};
 
+use crate::entries::set_table;
 use crate::project::{SettingsError, read_text};
 use crate::wrong::Unfit;
 
@@ -45,6 +46,8 @@ pub(crate) struct SettingsDocument {
     original: Option<String>,
     /// Whether `doc` holds an [`ANCHOR`] for each line of the text.
     anchored: bool,
+    /// Comments behind entries that went, by the number of their line: they stay on a line of their own.
+    left: BTreeMap<usize, String>,
 }
 
 /// Starts the comment put before each line of a file read for a change, followed by the number of the line. An entry
@@ -70,21 +73,29 @@ fn anchored(text: &str) -> Option<DocumentMut> {
     out.parse().ok()
 }
 
-/// The text of `doc` without its anchors, with the comment lines of `original` that went with a removed entry: before
-/// what followed them and is still there, or at the end.
-fn without_anchors(doc: &DocumentMut, original: &str) -> String {
+/// The number of the line whose [`ANCHOR`] stands last in `before`, what stands before an entry.
+pub(crate) fn line_of(before: &str) -> Option<usize> {
+    before.lines().rev().find_map(anchor)
+}
+
+/// The number in the [`ANCHOR`] that is `line`.
+fn anchor(line: &str) -> Option<usize> {
+    line.trim().strip_prefix(ANCHOR)?.parse().ok()
+}
+
+/// The text of `doc` without its anchors, with the comment lines of `original` that went with a removed entry and the
+/// comments `left` of such entries: before what followed them and is still there, or at the end.
+fn without_anchors(doc: &DocumentMut, original: &str, left: &BTreeMap<usize, String>) -> String {
     let text = doc.to_string();
-    let anchor = |line: &str| {
-        let number = line.trim().strip_prefix(ANCHOR)?;
-        number.parse::<usize>().ok()
-    };
     let there: HashSet<usize> = text.lines().filter_map(anchor).collect();
     let before: Vec<&str> = original.trim_start_matches('\u{FEFF}').lines().collect();
     // The lost comments, each with the number of the line it goes before.
     let mut lost: Vec<(usize, usize)> = before
         .iter()
         .enumerate()
-        .filter(|(at, line)| line.trim_start().starts_with('#') && !there.contains(at))
+        .filter(|(at, line)| {
+            (line.trim_start().starts_with('#') || left.contains_key(at)) && !there.contains(at)
+        })
         .map(|(at, _)| {
             let next = (at..before.len()).find(|at| there.contains(at));
             (next.unwrap_or(usize::MAX), at)
@@ -106,7 +117,8 @@ fn without_anchors(doc: &DocumentMut, original: &str) -> String {
             if parted && out.last().is_some_and(|line| !line.trim().is_empty()) {
                 out.push(String::new());
             }
-            out.push(before[at].trim_end().to_owned());
+            let comment = left.get(&at).map_or(before[at], String::as_str);
+            out.push(comment.trim_end().to_owned());
         }
         if rest.is_empty() && next != usize::MAX {
             rest.push(String::new());
@@ -159,6 +171,7 @@ impl SettingsDocument {
             anchored: with_anchors.is_some(),
             doc: with_anchors.unwrap_or(doc),
             original,
+            left: BTreeMap::new(),
         })
     }
 
@@ -225,6 +238,17 @@ impl SettingsDocument {
                 as_table(table, key).ok_or_else(|| not_a(&path, &keys[..=depth], Unfit::Table))?;
         }
         Ok(Some(table))
+    }
+
+    /// Makes `entries` the entries of the table at `keys`, which is created where missing.
+    pub(crate) fn set_table(
+        &mut self,
+        keys: &[&str],
+        entries: &[(String, String)],
+    ) -> Result<(), SettingsError> {
+        let left = set_table(self.table_mut(keys)?, entries);
+        self.left.extend(left);
+        Ok(())
     }
 
     /// The array of tables `key` in the table `parent`, created where missing.
@@ -295,7 +319,7 @@ impl SettingsDocument {
         let doc = if self.anchored {
             let original = self.original.as_deref().unwrap_or_default();
             // Never `self.doc` instead: its anchors are not for the user's file.
-            without_anchors(&self.doc, &original.replace("\r\n", "\n"))
+            without_anchors(&self.doc, &original.replace("\r\n", "\n"), &self.left)
                 .parse::<DocumentMut>()
                 .map_err(|err| SettingsError::Syntax {
                     path: self.path.clone(),

@@ -6,7 +6,7 @@ use toml_edit::{Array, ArrayOfTables, Item, Table, value};
 
 use crate::SettingsError;
 use crate::document::{Planned, SettingsDocument, set};
-use crate::entries::{set_list, set_table};
+use crate::entries::set_list;
 use crate::schema::Setting;
 use crate::value::{SettingValue, Value};
 
@@ -106,12 +106,16 @@ fn change(
                 set_list(array, &list);
             }
         }
-        Some(Value::Map(map)) if !map.is_empty() => {
+        Some(Value::Map(map)) => {
             let table = doc.table_mut(tables)?;
             if table.get(last).is_some_and(|item| !item.is_table_like()) {
                 table.remove(last);
             }
-            set_table(doc.table_mut(&parts)?, &map);
+            doc.set_table(&parts, &map)?;
+            // A table without entries says nothing: those of the layers before count beside its own.
+            if map.is_empty() {
+                doc.prune(&parts);
+            }
         }
         value => match value.and_then(item) {
             Some(item) => set(doc.table_mut(tables)?, last, item),
@@ -184,8 +188,8 @@ pub fn write_planned(
     }
 }
 
-/// How `value` is written; `None` for a value that is written as no entry: an empty text, and an empty table, as its
-/// entries only add to those of the layers before. A list and the entries of a table change in place instead.
+/// How `value` is written; `None` for an empty text, which is written as no entry. A list and the entries of a table
+/// change in place instead.
 fn item(written: Value) -> Option<Item> {
     Some(match written {
         Value::Bool(on) => value(on),
