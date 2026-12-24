@@ -93,8 +93,6 @@ fn unfit(why: &Unfit) -> Message {
         Unfit::Tables(key) => msg!("unfit-tables", key = code(key.clone())),
         Unfit::Array(key) => msg!("unfit-array", key = code(key.clone())),
         Unfit::LostEntry(key) => msg!("unfit-lost-entry", key = code(key.clone())),
-        Unfit::NoSuppression => msg!("unfit-no-suppression"),
-        Unfit::SuppressionGone => msg!("unfit-suppression-gone"),
     }
 }
 

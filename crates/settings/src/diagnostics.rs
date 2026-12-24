@@ -15,10 +15,12 @@
 use std::collections::BTreeMap;
 
 use camino::Utf8Path;
-use toml_edit::{Value, value};
 
-use crate::document::{Planned, SettingsDocument, set};
+use crate::change::{Change, plan_values};
+use crate::document::Planned;
+use crate::options::{DIAGNOSTICS_GROUPS, DIAGNOSTICS_RULES};
 use crate::project::{PROJECT_SETTINGS, SettingsError};
+use crate::value::Value;
 
 /// What the settings say about one rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,35 +69,6 @@ pub(crate) fn matches_any(patterns: &[String], relative: &str) -> bool {
     })
 }
 
-/// The settings file of the project in `root` with `key` set in the table `keys`, or removed for `None` (a table left
-/// empty goes); plans the change, writes nothing. Removing what is not there gives the file as it is.
-fn changed(
-    root: &Utf8Path,
-    keys: &[&str],
-    key: &str,
-    item: Option<Value>,
-) -> Result<Planned, SettingsError> {
-    let mut doc = SettingsDocument::open(&root.join(PROJECT_SETTINGS))?;
-    let parts: Vec<&str> = keys.iter().copied().chain([key]).collect();
-    // The names of rules and groups are read without spaces around.
-    let other = doc.remove_other_spellings(&parts, true);
-    match item {
-        Some(item) => {
-            set(doc.table_mut(keys)?, key, value(item));
-        }
-        None => {
-            let removed = doc
-                .existing_table_mut(keys)?
-                .and_then(|table| table.remove(key));
-            if removed.is_none() && !other {
-                return Ok(doc.unchanged());
-            }
-            doc.prune(keys);
-        }
-    }
-    doc.planned()
-}
-
 /// The settings file of the project in `root` with what it says about rule `rule`; `None` removes it (the default:
 /// on). Plans the change, writes nothing.
 pub fn with_project_rule(
@@ -103,13 +76,12 @@ pub fn with_project_rule(
     rule: &str,
     setting: Option<&RuleSetting>,
 ) -> Result<Planned, SettingsError> {
-    let item = setting.map(|setting| -> Value {
-        match setting {
-            RuleSetting::Enabled(on) => (*on).into(),
-            RuleSetting::Severity(severity) => severity.as_str().into(),
-        }
+    let value = setting.map(|setting| match setting {
+        RuleSetting::Enabled(on) => Value::Bool(*on),
+        RuleSetting::Severity(severity) => Value::Text(severity.clone()),
     });
-    changed(root, &["diagnostics", "rules"], rule, item)
+    let change = Change::entry(DIAGNOSTICS_RULES.key(), rule, value);
+    plan_values(&root.join(PROJECT_SETTINGS), &[change])
 }
 
 /// The settings file of the project in `root` with group `group` on or off; `None` removes the setting (the default:
@@ -119,7 +91,8 @@ pub fn with_project_group(
     group: &str,
     on: Option<bool>,
 ) -> Result<Planned, SettingsError> {
-    changed(root, &["diagnostics", "groups"], group, on.map(Value::from))
+    let change = Change::entry(DIAGNOSTICS_GROUPS.key(), group, on.map(Value::Bool));
+    plan_values(&root.join(PROJECT_SETTINGS), &[change])
 }
 
 #[cfg(test)]

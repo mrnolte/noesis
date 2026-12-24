@@ -29,19 +29,54 @@ pub fn plan<T: SettingValue>(
     setting: &Setting<T>,
     value: Option<&T>,
 ) -> Result<Planned, SettingsError> {
-    plan_values(path, &[(setting.key(), value.map(SettingValue::to_value))])
+    plan_values(
+        path,
+        &[Change::of(setting.key(), value.map(SettingValue::to_value))],
+    )
 }
 
-/// As [`plan`], for several options at once: each by its key, with a value of its kind in the shared form. Of two
-/// changes of one option the later counts.
-pub fn plan_values(
-    path: &Utf8Path,
-    changes: &[(&str, Option<Value>)],
-) -> Result<Planned, SettingsError> {
+/// A change of an option in a settings file, or of one entry of an option that is a table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    /// The option.
+    pub key: &'static str,
+    /// The name of the entry; `None` for the option as a whole.
+    pub entry: Option<String>,
+    /// The value in the shared form, for an entry a [`Value::Bool`] or a [`Value::Text`]; `None` removes it.
+    pub value: Option<Value>,
+}
+
+impl Change {
+    /// A change of the option `key` as a whole.
+    pub fn of(key: &'static str, value: Option<Value>) -> Change {
+        Change {
+            key,
+            entry: None,
+            value,
+        }
+    }
+
+    /// A change of the entry `name` of the option `key`.
+    pub fn entry(key: &'static str, name: &str, value: Option<Value>) -> Change {
+        Change {
+            entry: Some(name.to_owned()),
+            ..Change::of(key, value)
+        }
+    }
+}
+
+/// As [`plan`], for several options and entries at once. Of two changes of the same the later counts; an option
+/// changes as a whole before its entries do.
+pub fn plan_values(path: &Utf8Path, changes: &[Change]) -> Result<Planned, SettingsError> {
     let mut doc = SettingsDocument::open(path)?;
     let mut changed = false;
-    for (key, value) in changes {
+    for Change { key, value, .. } in changes.iter().filter(|change| change.entry.is_none()) {
         changed |= change(&mut doc, key, value.clone())?;
+    }
+    for Change { key, entry, value } in changes {
+        if let Some(name) = entry {
+            changed |= change_entry(&mut doc, key, name, value.clone())?;
+        }
     }
     if changed {
         doc.planned()
@@ -91,6 +126,32 @@ fn change(
             }
         },
     }
+    Ok(true)
+}
+
+/// Sets the entry `name` of the table that is the option `key` in `doc` to `value` or removes it, with a table left
+/// empty; `false` if there was nothing to remove.
+fn change_entry(
+    doc: &mut SettingsDocument,
+    key: &str,
+    name: &str,
+    value: Option<Value>,
+) -> Result<bool, SettingsError> {
+    let table: Vec<&str> = key.split('.').collect();
+    let parts: Vec<&str> = table.iter().copied().chain([name]).collect();
+    // The names of entries are read without spaces around.
+    let other = doc.remove_other_spellings(&parts, true);
+    if let Some(item) = value.and_then(item) {
+        set(doc.table_mut(&table)?, name, item);
+        return Ok(true);
+    }
+    let removed = doc
+        .existing_table_mut(&table)?
+        .and_then(|table| table.remove(name));
+    if removed.is_none() && !other {
+        return Ok(false);
+    }
+    doc.prune(&table);
     Ok(true)
 }
 

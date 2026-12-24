@@ -8,8 +8,8 @@ use std::fs;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use settings::{
-    Checks, DiagnosticSettings, FileKey, LanguageTarget, MissingDeclarations, PROJECT_SETTINGS,
-    RuleSetting, SUPPRESSIONS, Settings, Suppression, options,
+    Change, Checks, DiagnosticSettings, FileKey, LanguageTarget, MissingDeclarations,
+    PROJECT_SETTINGS, RuleSetting, SUPPRESSIONS, Settings, Suppression, Value, options,
 };
 
 /// Sets `setting` in the file `path` as the app does: planned, then written over the bytes it was planned on.
@@ -176,6 +176,132 @@ fn moving_a_file_preserves_unrelated_duplicate_exclusions() {
     assert!(plan.is_empty(), "unrelated exclusions must stay intact");
 }
 
+/// Entries of rules and groups with an option beside them, all in one file.
+fn entries_and_an_option() -> [Change; 4] {
+    let entry = |name: &str, value| Change::entry("diagnostics.rules", name, value);
+    [
+        entry("import.unused", Some(Value::Bool(false))),
+        entry("prefix.unused", Some(Value::Text("Error".to_owned()))),
+        Change::entry("diagnostics.groups", "modeling", Some(Value::Bool(false))),
+        Change::of("project.name", Some(Value::Text("New".to_owned()))),
+    ]
+}
+
+#[test]
+fn several_entries_and_options_change_in_one_plan() {
+    let (_dir, root) = folder();
+    let path = root.join(PROJECT_SETTINGS);
+    let planned = settings::plan_values(&path, &entries_and_an_option()).unwrap();
+    assert_eq!(planned.before, None);
+    apply(&root, PROJECT_SETTINGS, planned);
+    assert_eq!(name(&root).as_deref(), Some("New"));
+    let found = diagnostics(&root);
+    assert_eq!(
+        found.rules.into_iter().collect::<Vec<_>>(),
+        [
+            ("import.unused".to_owned(), RuleSetting::Enabled(false)),
+            (
+                "prefix.unused".to_owned(),
+                RuleSetting::Severity("Error".to_owned())
+            ),
+        ]
+    );
+    assert_eq!(found.groups.get("modeling"), Some(&false));
+    // Removed again in one plan: only the version is left.
+    let gone = entries_and_an_option().map(|change| Change {
+        value: None,
+        ..change
+    });
+    apply(
+        &root,
+        PROJECT_SETTINGS,
+        settings::plan_values(&path, &gone).unwrap(),
+    );
+    assert_eq!(project_text(&root), "version = 1\n");
+    assert!(
+        settings::plan_values(&path, &gone)
+            .unwrap()
+            .changes_nothing()
+    );
+    // The entries set beside a reset of the whole option stay, in whatever order they come.
+    let reset = [
+        Change::entry("diagnostics.groups", "modeling", Some(Value::Bool(false))),
+        Change::of("diagnostics.groups", None),
+    ];
+    project_file(&root, "[diagnostics]\ngroups = 3\n");
+    apply(
+        &root,
+        PROJECT_SETTINGS,
+        settings::plan_values(&path, &reset).unwrap(),
+    );
+    assert_eq!(diagnostics(&root).groups.get("modeling"), Some(&false));
+}
+
+#[test]
+fn entries_changed_elsewhere_and_comments_stay() {
+    assert_changed(
+        PROJECT_SETTINGS,
+        "version = 1\n\n# Rules of the team\n[diagnostics.rules]\n# noisy\n\"prefix.unused\" = \"Info\" # for now\n\"owl.punning\" = false # theirs\n",
+        "version = 1\n\n# Rules of the team\n[diagnostics.rules]\n# noisy\n\"prefix.unused\" = \"Error\" # for now\n\"owl.punning\" = false # theirs\n\"import.unused\" = false\n\n[diagnostics.groups]\nmodeling = false\n",
+        |root| {
+            settings::plan_values(&root.join(PROJECT_SETTINGS), &entries_and_an_option()[..3])
+                .unwrap()
+        },
+    );
+}
+
+#[test]
+fn an_unknown_entry_can_be_removed() {
+    let (_dir, root) = folder();
+    project_file(
+        &root,
+        "[diagnostics.rules]\n\"no.rule\" = 7\n\"import.unused\" = false\n\n[diagnostics.groups]\n\" nothing \" = \"x\"\n",
+    );
+    let changes = [
+        Change::entry("diagnostics.rules", "no.rule", None),
+        Change::entry("diagnostics.groups", "nothing", None),
+    ];
+    let planned = settings::plan_values(&root.join(PROJECT_SETTINGS), &changes).unwrap();
+    apply(&root, PROJECT_SETTINGS, planned);
+    assert_eq!(
+        project_text(&root),
+        "version = 1\n[diagnostics.rules]\n\"import.unused\" = false\n"
+    );
+}
+
+#[test]
+fn several_suppressions_go_in_one_plan() {
+    let (_dir, root) = folder();
+    let entry = |rule: &str| format!("[[suppress]]\nrule = \"{rule}\"\nfile = \"a.ttl\"\n");
+    let text = format!(
+        "version = 1\n{}why = \"one\"\n{}{}why = \"two\"\n",
+        entry("r"),
+        entry("s"),
+        entry("r")
+    );
+    fs::write(root.join(SUPPRESSIONS), &text).unwrap();
+    let old = settings::read_suppressions(&root).unwrap();
+    let gone = Suppression {
+        rule: "gone".to_owned(),
+        ..old[0].clone()
+    };
+    // Of two that are alike the one shown goes; one that is not there any more is no error.
+    let shown = [(old[2].clone(), 2), (old[1].clone(), 0), (gone.clone(), 1)];
+    let planned = settings::without_suppressions(&root, &shown).unwrap();
+    assert_eq!(
+        String::from_utf8(planned.after).unwrap(),
+        format!("version = 1\n{}why = \"one\"\n", entry("r"))
+    );
+    let alike = [(old[0].clone(), 0), (old[2].clone(), 2)];
+    let planned = settings::without_suppressions(&root, &alike).unwrap();
+    assert_eq!(
+        String::from_utf8(planned.after).unwrap(),
+        format!("version = 1\n{}", entry("s"))
+    );
+    let nothing = settings::without_suppressions(&root, &[(gone, 0)]).unwrap();
+    assert!(nothing.changes_nothing());
+}
+
 #[test]
 fn resetting_a_group_reaches_it_under_a_dotted_table_name_with_spaces() {
     let (_dir, root) = folder();
@@ -279,7 +405,7 @@ fn suppressing_keeps_the_entries_of_an_inline_array_of_tables() {
         settings::read_suppressions(&root).unwrap(),
         [old.clone(), new.clone()]
     );
-    let bytes = settings::without_suppression(&root, &old, 0).unwrap();
+    let bytes = settings::without_suppressions(&root, &[(old.clone(), 0)]).unwrap();
     apply(&root, SUPPRESSIONS, bytes);
     assert_eq!(settings::read_suppressions(&root).unwrap(), [new]);
 }
@@ -549,7 +675,7 @@ fn removing_an_entry_keeps_the_comments_above_it() {
         "# Hidden findings\nversion = 1\n\n# why\n[[suppress]]\nrule = \"s\"\nfile = \"a.ttl\"\n",
         |root| {
             let old = settings::read_suppressions(root).unwrap();
-            settings::without_suppression(root, &old[0], 0).unwrap()
+            settings::without_suppressions(root, &[(old[0].clone(), 0)]).unwrap()
         },
     );
 }

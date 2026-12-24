@@ -866,8 +866,7 @@ impl Core {
     }
 
     /// Removes the entry `shown` of `.noesis/suppressions.toml`, as [`suppressions`](Self::suppressions) gave it;
-    /// one undoable step on files. Entries moved since do not matter; one gone since fails, and the list is to be
-    /// read again.
+    /// one undoable step on files. Entries moved since do not matter; one gone since makes no step.
     pub fn unsuppress(&self, shown: &crate::SuppressionDto) -> Result<AppliedDto, ApiError> {
         self.inner.tasks.user_input();
         let state = self.project()?;
@@ -881,7 +880,12 @@ impl Core {
             &state.session,
             &root.join(settings::SUPPRESSIONS),
             msg!("undo-unsuppress", rule = text(shown.rule.clone())),
-            || Ok(settings::without_suppression(root, &expected, shown.index)?),
+            || {
+                Ok(settings::without_suppressions(
+                    root,
+                    &[(expected.clone(), shown.index)],
+                )?)
+            },
         )
     }
 

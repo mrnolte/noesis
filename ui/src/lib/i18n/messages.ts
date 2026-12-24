@@ -1776,8 +1776,6 @@ export interface Messages {
   "unfit-array": "key";
   "unfit-change": "why";
   "unfit-lost-entry": "key";
-  "unfit-no-suppression": never;
-  "unfit-suppression-gone": never;
   "unfit-table": "key";
   "unfit-tables": "key";
   "unresolved-catalog-target": "file" | "line";

@@ -1856,8 +1856,11 @@ fn unsuppress() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(check(&core).iter().any(|d| d.id == unused.id));
     assert!(core.suppressions().unwrap_or_default().is_empty());
-    // Gone: the entry shown before is not there to remove.
-    assert!(core.unsuppress(&listed[0]).is_err());
+    // Gone already: no second step.
+    let again = core
+        .unsuppress(&listed[0])
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!again.effect);
     core.undo().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(core.suppressions().unwrap_or_default().len(), 1);
 }

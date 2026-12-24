@@ -1391,8 +1391,6 @@ unfit-table = { $key } must be a table
 unfit-tables = { $key } must be an array of tables
 unfit-array = { $key } must be an array
 unfit-lost-entry = { $key } lost an entry
-unfit-no-suppression = there is no suppression to remove
-unfit-suppression-gone = the suppression is not there any more
 
 ## What the app says: the start, its windows and the system
 

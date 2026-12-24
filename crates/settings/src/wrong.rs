@@ -23,12 +23,6 @@ pub enum Unfit {
     /// An entry of this list to change is not there any more.
     #[error("{0} lost an entry")]
     LostEntry(String),
-    /// Nothing is suppressed.
-    #[error("there is no suppression to remove")]
-    NoSuppression,
-    /// The suppression to remove is not there any more.
-    #[error("the suppression is not there any more")]
-    SuppressionGone,
 }
 
 /// What is wrong at a place of a settings file. Displayed in English; other languages word the variants.

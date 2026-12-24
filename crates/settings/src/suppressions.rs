@@ -8,13 +8,14 @@
 //! at = "prefix:prov"        # missing: the whole file for this rule
 //! ```
 
+use std::collections::BTreeSet;
+
 use camino::Utf8Path;
 use toml_edit::{DocumentMut, Item, Table, value};
 
 use crate::document::{Planned, SettingsDocument, tables};
 use crate::key::FileKey;
 use crate::project::{SettingsError, read};
-use crate::wrong::Unfit;
 
 /// The file, relative to the project folder.
 pub const SUPPRESSIONS: &str = ".noesis/suppressions.toml";
@@ -28,13 +29,6 @@ pub struct Suppression {
     pub file: FileKey,
     /// The place in the file, as the API names it (`prefix:prov`, `axiom:…`); `None`: every place.
     pub at: Option<String>,
-}
-
-fn syntax(root: &Utf8Path, why: Unfit) -> SettingsError {
-    SettingsError::Syntax {
-        path: root.join(SUPPRESSIONS),
-        why,
-    }
 }
 
 /// The suppressions of the project in `root`, in the order of the file; none without the file. Entries without
@@ -81,29 +75,41 @@ pub fn with_suppression(
     doc.planned()
 }
 
-/// The file without the entry `expected`, which [`read_suppressions`] gave as its `index`-th; comments kept; plans
-/// the change. If the entries moved since, the one that is `expected` goes, the first if it is there more than once;
-/// fails if none is.
-pub fn without_suppression(
+/// The file without the entries `shown`, each with its index in what [`read_suppressions`] gave; comments kept; plans
+/// the change. If the entries moved since, those that are alike go, the first where there are several; one that is
+/// not there any more is gone already.
+pub fn without_suppressions(
     root: &Utf8Path,
-    expected: &Suppression,
-    index: usize,
+    shown: &[(Suppression, usize)],
 ) -> Result<Planned, SettingsError> {
     let mut doc = SettingsDocument::open(&root.join(SUPPRESSIONS))?;
-    let entries = doc
-        .existing_tables_mut(&[], "suppress")?
-        .ok_or_else(|| syntax(root, Unfit::NoSuppression))?;
+    let Some(entries) = doc.existing_tables_mut(&[], "suppress")? else {
+        return Ok(doc.unchanged());
+    };
     // Entries `read_suppressions` leaves out do not count: the tables of those it keeps, in its order.
     let read: Vec<(usize, Suppression)> = (0..entries.len())
         .filter_map(|at| Some((at, suppression(root, entries.get(at)?)?)))
         .collect();
-    let at = read
-        .get(index)
-        .filter(|(_, found)| found == expected)
-        .or_else(|| read.iter().find(|(_, found)| found == expected))
-        .map(|(at, _)| *at)
-        .ok_or_else(|| syntax(root, Unfit::SuppressionGone))?;
-    entries.remove(at);
+    let mut gone: BTreeSet<usize> = BTreeSet::new();
+    // Those still at their place first, so that none of them goes in place of one that is alike.
+    let (there, moved): (Vec<_>, Vec<_>) = shown
+        .iter()
+        .partition(|(entry, index)| read.get(*index).is_some_and(|(_, found)| found == entry));
+    for (_, index) in there {
+        gone.extend(read.get(*index).map(|(at, _)| *at));
+    }
+    for (entry, _) in moved {
+        let at = read
+            .iter()
+            .find(|(at, found)| found == entry && !gone.contains(at));
+        gone.extend(at.map(|(at, _)| *at));
+    }
+    if gone.is_empty() {
+        return Ok(doc.unchanged());
+    }
+    for at in gone.into_iter().rev() {
+        entries.remove(at);
+    }
     doc.prune(&["suppress"]);
     doc.planned()
 }
@@ -159,7 +165,7 @@ mod tests {
         let again = with_suppression(&root, &first).unwrap_or_else(|e| panic!("{e}"));
         assert!(again.changes_nothing());
         assert_eq!(again.after, text.as_bytes());
-        let bytes = without_suppression(&root, &first, 0)
+        let bytes = without_suppressions(&root, &[(first.clone(), 0)])
             .unwrap_or_else(|e| panic!("{e}"))
             .after;
         fs::write(&path, &bytes).unwrap_or_else(|e| panic!("{e}"));
@@ -167,12 +173,13 @@ mod tests {
             read_suppressions(&root).unwrap_or_default(),
             std::slice::from_ref(&second)
         );
-        let bytes = without_suppression(&root, &second, 0)
+        let bytes = without_suppressions(&root, &[(second.clone(), 0)])
             .unwrap_or_else(|e| panic!("{e}"))
             .after;
         let text = String::from_utf8(bytes).unwrap_or_default();
         assert!(!text.contains("suppress"), "{text}");
-        assert!(without_suppression(&root, &first, 0).is_err());
+        let gone = without_suppressions(&root, &[(first, 0)]).unwrap_or_else(|e| panic!("{e}"));
+        assert!(gone.changes_nothing());
     }
 
     #[test]
@@ -185,7 +192,8 @@ mod tests {
         fs::write(&path, format!("{}{}", entry_text("b"), entry_text("a")))
             .unwrap_or_else(|e| panic!("{e}"));
         // Shown as the first before the entries were swapped.
-        let planned = without_suppression(&root, &a, 0).unwrap_or_else(|e| panic!("{e}"));
+        let planned =
+            without_suppressions(&root, &[(a.clone(), 0)]).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(planned.before, Some(fs::read(&path).unwrap_or_default()));
         fs::write(&path, &planned.after).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(read_suppressions(&root).unwrap_or_default(), [b]);

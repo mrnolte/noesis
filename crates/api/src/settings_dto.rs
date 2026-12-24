@@ -5,7 +5,7 @@ use camino::Utf8Path;
 use model::label::SKOS_PREF_LABEL;
 use model::vocab::RDFS_LABEL;
 use serde::{Deserialize, Serialize};
-use settings::{Applies, At, Kind, Layer, Settings, Spec, Value};
+use settings::{Applies, At, Change, Kind, Layer, Settings, Spec, Value};
 use specta::Type;
 
 use crate::error::ApiError;
@@ -547,7 +547,7 @@ pub(crate) fn checked(
     layer: Layer,
     key: &str,
     value: Option<SettingValueDto>,
-) -> Result<(&'static str, Option<Value>), ApiError> {
+) -> Result<Change, ApiError> {
     let spec = settings::options::spec(key)
         .ok_or_else(|| ApiError::Invalid(msg!("error-no-setting", key = code(key.to_owned()))))?;
     if !spec.levels.allows(layer) || layer == Layer::Default || layer == Layer::Document {
@@ -564,7 +564,7 @@ pub(crate) fn checked(
             let none = || msg!("error-setting-value", key = code(spec.key));
             ApiError::Invalid(first.unwrap_or_else(none))
         })?;
-    Ok((spec.key, value))
+    Ok(Change::of(spec.key, value))
 }
 
 /// What does not fit in `value` for the option `key`: what setting it would refuse, for every entry.

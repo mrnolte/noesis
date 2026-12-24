@@ -5,7 +5,7 @@
 use std::sync::{Arc, MutexGuard, PoisonError};
 
 use camino::{Utf8Path, Utf8PathBuf};
-use settings::{Applies, Layer, ProjectLayers, Settings, Value, options};
+use settings::{Applies, Change, Layer, ProjectLayers, Settings, Value, options};
 
 use super::{Core, Request};
 use crate::dto::AppliedDto;
@@ -15,9 +15,6 @@ use crate::message::msg;
 use crate::project::ProjectState;
 use crate::settings_checks::CHECKS;
 use crate::settings_dto::{SettingChangeDto, SettingValueDto, SettingsStateDto, checked};
-
-/// An option by its key with its value in the shared form, checked; `None` removes it.
-type Checked = (&'static str, Option<Value>);
 
 /// Hands one option to its part with its value in `after`.
 type Push = fn(&Core, &Settings);
@@ -190,9 +187,9 @@ impl Core {
     }
 
     /// `changes` of `layer` with the entries of `rendering.names` that the file has already as it spells them.
-    fn as_spelled(&self, layer: Layer, changes: &mut [Checked]) {
+    fn as_spelled(&self, layer: Layer, changes: &mut [Change]) {
         let names = options::RENDERING_NAMES.key();
-        for (_, value) in changes.iter_mut().filter(|(key, _)| *key == names) {
+        for Change { value, .. } in changes.iter_mut().filter(|change| change.key == names) {
             if let Some(Value::List(new)) = value
                 && let Some(Value::List(old)) = self.settings().value_at(names, layer)
             {
@@ -237,9 +234,9 @@ impl Core {
                 let layer = Layer::from(change.layer);
                 Ok((layer, checked(layer, &change.key, change.value)?))
             })
-            .collect::<Result<Vec<(Layer, Checked)>, ApiError>>()?;
-        let of = |wanted: Layer| -> Vec<Checked> {
-            let mut own: Vec<Checked> = changes
+            .collect::<Result<Vec<(Layer, Change)>, ApiError>>()?;
+        let of = |wanted: Layer| -> Vec<Change> {
+            let mut own: Vec<Change> = changes
                 .iter()
                 .filter(|(layer, _)| *layer == wanted)
                 .map(|(_, change)| change.clone())
@@ -257,7 +254,7 @@ impl Core {
             None
         };
         let user = of(Layer::User);
-        let of_project: Vec<(Layer, Vec<Checked>)> = [Layer::Project, Layer::ProjectLocal]
+        let of_project: Vec<(Layer, Vec<Change>)> = [Layer::Project, Layer::ProjectLocal]
             .map(|layer| (layer, of(layer)))
             .into_iter()
             .filter(|(_, own)| !own.is_empty())
@@ -289,12 +286,12 @@ impl Core {
         &self,
         state: &ProjectState,
         layer: Layer,
-        changes: &[Checked],
+        changes: &[Change],
     ) -> Result<AppliedDto, ApiError> {
         let root = state.settings_to_change()?;
         let file = settings_file(root, layer);
         let label = match changes {
-            [(key, _)] => msg!("undo-change-setting", key = text(*key)),
+            [change] => msg!("undo-change-setting", key = text(change.key)),
             _ => msg!("undo-change-settings"),
         };
         let applied = self.settings_step(&state.session, &file, label, || {
