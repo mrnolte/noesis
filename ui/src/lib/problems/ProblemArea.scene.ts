@@ -1,13 +1,13 @@
 // The problem part of the context popup: pinned by F2 („Problem 2 of 7“), four
-// problems of every severity with their fixes, one more than it shows at once („+1 More“), in both themes.
+// problems of every severity with their fixes, one more than it shows at once („+1 More“), in both themes and languages.
 
 import { expect, test } from "vitest";
 import { page } from "vitest/browser";
 import type { Arg, Diagnostic, Message, QuickFix } from "../api/bindings";
-import { msg, oneOf } from "../i18n/i18n.svelte";
+import { msg, oneOf, t } from "../i18n/i18n.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import ProblemArea from "./ProblemArea.svelte";
-import { coreMock, MFG, mockApp, mounted, projectInfo, setTheme, settled, shoot, THEMES } from "../scene";
+import { coreMock, LOOKS, MFG, mockApp, mounted, projectInfo, settled, shoot } from "../scene";
 
 const entity = (value: string): Arg => ({ type: "Entity", value });
 const location = { file: "/p/acme-mfg/ontologies/mfg.ttl", line: 27, column: 5, range: null, doc: 3, axiom: null, anchor: null, view: null };
@@ -33,10 +33,9 @@ const DIAGNOSTICS: Diagnostic[] = [
   ]),
 ];
 
-for (const theme of THEMES) {
-  test(`scene_problem_area_${theme}`, async () => {
-    setTheme(theme);
-    mockApp(theme, (cmd, args) => (cmd === "diagnostics_by_id" ? DIAGNOSTICS.filter((d) => (args.ids as string[]).includes(d.id)) : coreMock(cmd, args)));
+for (const look of LOOKS) {
+  test(`scene_problem_area_${look.name}`, async () => {
+    mockApp(look, (cmd, args) => (cmd === "diagnostics_by_id" ? DIAGNOSTICS.filter((d) => (args.ids as string[]).includes(d.id)) : coreMock(cmd, args)));
     const ws = new Workspace();
     ws.project = projectInfo();
     ws.current = 3;
@@ -45,9 +44,9 @@ for (const theme of THEMES) {
       // As wide as the context popup it sits in.
       (document.getElementById("app") as HTMLElement).style.width = "440px";
       // The fourth problem waits behind „+1 More“; the first three show with their fixes.
-      await expect.element(page.getByText("Remove Prefix prov:")).toBeVisible();
+      await expect.element(page.getByText("prov:").last()).toBeVisible();
       await settled();
-      await shoot(page.getByRole("group", { name: "Problems" }), `problem-area-${theme}`);
+      await shoot(page.getByRole("group", { name: t("menu-problems") }), `problem-area-${look.name}`);
     });
     ws.stop();
   });

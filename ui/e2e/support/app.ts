@@ -13,6 +13,7 @@ import { outputDir } from "./compare";
 import { recordFailure } from "./failure-record";
 import { newestLog } from "./startlog";
 import { idle, switchTo } from "./ui";
+import { say, speaks } from "./words";
 import { elevated, POLICY_SWITCH, webviewDelivery, writePolicy } from "./webview";
 
 /** The root of the repository. */
@@ -177,7 +178,7 @@ export async function recordApp(app: Pick<App, "browser" | "dir">, name: string)
   const missing = await recordFailure(outputDir("failures"), name.replace(/[^\w-]+/g, "_"), {
     screenshot: () => within(10_000, app.browser.takeScreenshot()),
     url: () => within(10_000, app.browser.getUrl()),
-    tasks: async () => String((await within(10_000, app.browser.$('button[title="Running Tasks"]').getProperty("innerText"))) ?? ""),
+    tasks: async () => String((await within(10_000, app.browser.$(`button[title="${say("status-running")}"]`).getProperty("innerText"))) ?? ""),
     local: () => `${processes()}${appLog(app.dir)}`,
   }).catch((err: unknown) => [`all (${String(err).split("\n")[0]})`]);
   if (missing.length > 0) console.log(`failure recorded without ${missing.join("; ")}`);
@@ -241,6 +242,8 @@ export async function startApp(options: StartOptions): Promise<App> {
   }
   mkdirSync(join(dir, "profile"), { recursive: true });
   writeFileSync(join(dir, "profile", "settings.toml"), settingsOf(options));
+  // The system speaks German (`driverEnv`).
+  speaks(options.language === undefined || options.language === "en" ? "en" : "de");
   try {
     fillWebCache(dir);
   } catch (err) {
@@ -353,7 +356,7 @@ export async function withApp(options: StartOptions, use: (app: App) => Promise<
  *  first checks), else the welcome window. */
 async function ready(browser: WebdriverIO.Browser, withProject: boolean) {
   await switchTo(browser, withProject ? "main" : "welcome", { ms: 60_000 });
-  const marker = withProject ? '[role="tree"]' : '[role="dialog"][aria-label="Welcome"]';
+  const marker = withProject ? '[role="tree"]' : `[role="dialog"][aria-label="${say("welcome")}"]`;
   await browser.$(marker).waitForDisplayed({ timeout: 60_000, timeoutMsg: `the first window shows no ${marker}` });
   if (withProject) await idle(browser);
 }

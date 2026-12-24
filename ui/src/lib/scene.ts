@@ -9,11 +9,11 @@ import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { type Component, mount, tick, unmount } from "svelte";
 import { expect } from "vitest";
 import { commands, type Locator, page } from "vitest/browser";
-import type { EntityNode, ProjectInfo, Theme } from "./api/bindings";
+import type { EntityNode, LanguageChoice, ProjectInfo, Theme } from "./api/bindings";
 import { machineView, mfgView, shownAt } from "./fixtures";
 import { uiSettings } from "./settings.svelte";
 import { uiSettingsOf } from "../test/helpers";
-import { msg } from "./i18n/i18n.svelte";
+import { language, msg } from "./i18n/i18n.svelte";
 
 declare module "vitest/browser" {
   interface BrowserCommands {
@@ -24,6 +24,26 @@ declare module "vitest/browser" {
 
 export const THEMES = ["dark", "light"] as const;
 export type SceneTheme = (typeof THEMES)[number];
+
+/** A theme and a language: a scene with words of the app is taken in each. `name` ends the name of its pictures. */
+export interface Look {
+  theme: SceneTheme;
+  language: LanguageChoice;
+  name: string;
+}
+export const LOOKS: readonly Look[] = THEMES.flatMap((theme): Look[] => [
+  { theme, language: "English", name: theme },
+  { theme, language: "German", name: `${theme}-de` },
+]);
+
+/** Sets theme and language as the app does. */
+export function setLook({ theme, language }: Look) {
+  setTheme(theme);
+  uiSettings.current = uiSettingsOf({ theme: themeOf(theme), language });
+}
+
+/** Words a scene makes up, in the language of the page. */
+export const made = (en: string, de: string): string => (language() === "de" ? de : en);
 
 /** Fixed conditions: no transitions, animations or caret; the body as the pages have it. */
 function fix() {
@@ -86,8 +106,8 @@ export async function mounted<P extends Record<string, any>>(component: Componen
   }
 }
 
-/** `mockIPC` with `handler`, and the user's settings of the page with the theme `theme`; unknown commands answer `null`. */
-export function mockApp(theme: SceneTheme, handler: (cmd: string, args: Record<string, unknown>) => unknown, window = "main") {
+/** `mockIPC` with `handler`, and the user's settings of the page with `look`; unknown commands answer `null`. */
+export function mockApp(look: Look, handler: (cmd: string, args: Record<string, unknown>) => unknown, window = "main") {
   mockIPC(
     (cmd, args) => {
       const answer = handler(cmd, (args ?? {}) as Record<string, unknown>);
@@ -96,7 +116,7 @@ export function mockApp(theme: SceneTheme, handler: (cmd: string, args: Record<s
     { shouldMockEvents: true },
   );
   mockWindows(window);
-  uiSettings.current = uiSettingsOf({ theme: themeOf(theme) });
+  setLook(look);
 }
 
 /** The project of the page scenes: acme-mfg with its current ontology `mfg`. */

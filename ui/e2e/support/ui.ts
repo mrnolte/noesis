@@ -2,6 +2,7 @@
 // shortcuts and drags over the WebDriver actions, files on disk.
 
 import { existsSync, readFileSync } from "node:fs";
+import { say } from "./words";
 
 type Browser = WebdriverIO.Browser;
 
@@ -131,7 +132,7 @@ export async function textOf(element: WebdriverIO.Element): Promise<string> {
  *  that still shows after `ms` hangs, or the status bar kept one that ended: that fails, naming the task. */
 export async function idle(browser: Browser, ms = 60_000) {
   const start = Date.now();
-  const button = browser.$('button[title="Running Tasks"]');
+  const button = browser.$(`button[title="${say("status-running")}"]`);
   try {
     await until(browser, async () => !(await button.isExisting()), "no running tasks", ms);
   } catch (cause) {
@@ -173,9 +174,9 @@ export async function chooseIn(browser: Browser, id: string, label: string) {
 }
 
 /** Opens the menu `menu` of the main menu and follows the actions `ids`, e.g. `("File", "file.saveAll")`. The menus of
- *  the main menu are no actions: they go by their name. */
+ *  the main menu are no actions: they go by their name in the language of the app. */
 export async function mainMenu(browser: Browser, menu: string, ...ids: string[]) {
-  await (await byLabel(browser, "Main Menu")).click();
+  await (await byLabel(browser, say("menu-main"))).click();
   await (await menuItem(browser, menu)).click();
   await choose(browser, ...ids);
 }

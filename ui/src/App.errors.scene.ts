@@ -7,7 +7,7 @@ import { expect, test } from "vitest";
 import { page } from "vitest/browser";
 import { flushSync } from "svelte";
 import App from "./App.svelte";
-import { coreMock, mockApp, mounted, settled, until } from "./lib/scene";
+import { coreMock, LOOKS, mockApp, mounted, settled, until } from "./lib/scene";
 
 /** The errors the page reports while `run` runs: uncaught ones and those Svelte logs. */
 async function errorsDuring(run: () => Promise<void>): Promise<string[]> {
@@ -32,7 +32,7 @@ async function errorsDuring(run: () => Promise<void>): Promise<string[]> {
 }
 
 test("hiding_a_focused_tool_window_logs_no_state_error", async () => {
-  mockApp("dark", coreMock);
+  mockApp(LOOKS[0], coreMock);
   await mounted(App, {}, async () => {
     const tree = () => document.querySelector<HTMLElement>('[role="tree"][aria-label="Entities"]');
     await until(() => (tree()?.querySelectorAll('[role="treeitem"]').length ?? 0) > 1, "the entity tree");
@@ -71,7 +71,7 @@ const LANGUAGE_BOTTOM_RIGHT = {
 
 test("window_opening_tiny_then_large_has_no_resize_loop", async () => {
   await page.viewport(320, 240);
-  mockApp("dark", (cmd, args) => (cmd === "workspace_state" ? { layout: LANGUAGE_BOTTOM_RIGHT } : coreMock(cmd, args)));
+  mockApp(LOOKS[0], (cmd, args) => (cmd === "workspace_state" ? { layout: LANGUAGE_BOTTOM_RIGHT } : coreMock(cmd, args)));
   const errors = await errorsDuring(async () => {
     await mounted(App, {}, async () => {
       await until(() => document.querySelector('section[aria-label="Language"]') !== null, "the Language tool window");

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import { compare, describe } from "./compare";
 import { idle } from "./ui";
+import type { Language } from "./words";
 
 type Browser = WebdriverIO.Browser;
 
@@ -15,7 +16,7 @@ export const THEMES = ["dark", "light"] as const;
 export type SceneTheme = (typeof THEMES)[number];
 
 /** The app's name of `theme` (`user.json` of the profile). */
-export const themeOf = (theme: SceneTheme) => (theme === "dark" ? "Dark" : "Light");
+const themeOf = (theme: SceneTheme): "Dark" | "Light" => (theme === "dark" ? "Dark" : "Light");
 
 /** Arguments of the WebView for the scenes (WebView2 only; Linux sets `GDK_SCALE=1`): scale 1, grey-scale text, and
  *  no throttling or occlusion handling of a window the user may cover while working on the same screen. WebView2
@@ -23,11 +24,26 @@ export const themeOf = (theme: SceneTheme) => (theme === "dark" ? "Dark" : "Ligh
  *  system are those of its screen. */
 const SCENE_ARGS = ["--force-device-scale-factor=1", "--disable-lcd-text", "--disable-features=CalculateNativeWinOcclusion"];
 
-/** How the scenes start the app in `theme`: the WebView arguments and a fixed folder per theme, so that the paths in
+/** A theme and a language: every scene is taken in each. `name` ends the name of its pictures. */
+export interface Look {
+  theme: SceneTheme;
+  language: Language;
+  name: string;
+}
+export const LOOKS: readonly Look[] = (["en", "de"] as const).flatMap((language) =>
+  THEMES.map((theme) => ({ theme, language, name: language === "en" ? theme : `${theme}-${language}` })),
+);
+
+/** How the scenes start the app in `look`: the WebView arguments and a fixed folder per look, so that the paths in
  *  the pictures (the Project tool window, the recent projects of the welcome window) are the same in every run. One
- *  folder for both themes, emptied and filled again for the second start, left that start waiting for its checks on
+ *  folder for all, emptied and filled again for the next start, left that start waiting for its checks on
  *  Linux. */
-export const sceneStart = (theme: SceneTheme) => ({ browserArgs: SCENE_ARGS, dir: join(tmpdir(), `noesis-ui-scenes-${theme}`) });
+export const sceneStart = ({ theme, language, name }: Look) => ({
+  theme: themeOf(theme),
+  language,
+  browserArgs: SCENE_ARGS,
+  dir: join(tmpdir(), `noesis-ui-scenes-${name}`),
+});
 
 const FIXED = `
   *, *::before, *::after { transition: none !important; animation: none !important; caret-color: transparent !important; }
