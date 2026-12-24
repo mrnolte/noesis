@@ -30,6 +30,7 @@ mod names;
 pub mod paths;
 mod project;
 pub mod refactor;
+mod refusal;
 mod reload;
 mod save;
 mod settings_checks;
@@ -76,7 +77,7 @@ pub use event::{
 pub use format::{FormatOutcome, FormatRequest};
 #[cfg(any(test, feature = "test-hooks"))]
 pub use mapping::MappingHold;
-pub use message::{Arg, Language, Message, Segment};
+pub use message::{Arg, Language, Message, Segment, foreign};
 pub use model::{AxiomId, DocId, Format, MissingDeclarations, ReadBack};
 pub use names::{default_project_name, project_display_name};
 pub use project::{CloseOptions, DocumentInfo, DocumentRecord, OpenOptions, Origin, Project};

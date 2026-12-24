@@ -21,6 +21,7 @@ use super::{
 use crate::dto::{AxiomIdDto, DocIdDto, RevisionDto};
 use crate::error::ApiError;
 use crate::literal::Literals;
+use crate::message::{Message, msg};
 use crate::project::ProjectState;
 
 /// The view of an entity, as its editor tab shows it.
@@ -186,9 +187,17 @@ fn characteristic_name(characteristic: Characteristic) -> (&'static str, &'stati
     }
 }
 
-/// The name of `kind` in titles: „Class“, „Object Property“ …
-pub(crate) fn kind_label(kind: EntityKind) -> &'static str {
-    kind_name(kind).1
+/// The name of `characteristic` in titles.
+pub(crate) fn characteristic_title(characteristic: Characteristic) -> Message {
+    match characteristic {
+        Characteristic::Functional => msg!("characteristic-functional"),
+        Characteristic::InverseFunctional => msg!("characteristic-inverse-functional"),
+        Characteristic::Transitive => msg!("characteristic-transitive"),
+        Characteristic::Symmetric => msg!("characteristic-symmetric"),
+        Characteristic::Asymmetric => msg!("characteristic-asymmetric"),
+        Characteristic::Reflexive => msg!("characteristic-reflexive"),
+        Characteristic::Irreflexive => msg!("characteristic-irreflexive"),
+    }
 }
 
 /// The id prefix and title suffix of a kind's groups.

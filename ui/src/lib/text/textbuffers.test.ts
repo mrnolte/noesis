@@ -7,6 +7,7 @@ import SaveDialogs from "../shell/SaveDialogs.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import { folderOf } from "./textbuffers.svelte";
 import { cleanUp, mountTest, until } from "../../test/helpers";
+import { foreign } from "../i18n/i18n.svelte";
 
 
 // jsdom has no Web Animations; Svelte asks an element for its running ones when it goes.
@@ -37,12 +38,12 @@ class Disk {
         switch (cmd) {
           case "read_file": {
             const text = this.files.get(a.path);
-            if (text === undefined) throw { code: "NotFound", message: "gone", rejection: null, field: null, unsaved: null };
+            if (text === undefined) throw { code: "NotFound", message: foreign("gone"), rejection: null, field: null, unsaved: null };
             return { path: a.path, text, hash: this.hash(a.path) };
           }
           case "write_file": {
             if (a.expected.hash !== this.version(a.path).hash) {
-              throw { code: "Conflict", message: "changed", rejection: null, field: null, unsaved: null, disk: this.version(a.path) };
+              throw { code: "Conflict", message: foreign("changed"), rejection: null, field: null, unsaved: null, disk: this.version(a.path) };
             }
             this.writes.push({ path: a.path, text: a.text, expected: a.expected.hash });
             this.files.set(a.path, a.text);

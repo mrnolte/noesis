@@ -22,6 +22,7 @@ use commands::{Command, Transaction};
 
 use crate::dto::{AxiomIdDto, DocIdDto, RevisionDto};
 use crate::error::ApiError;
+use crate::message::{Message, msg};
 use crate::project::ProjectState;
 use crate::view::{ValueTypeDto, entity_scope_of, group_slot};
 
@@ -162,7 +163,7 @@ pub enum FieldPart {
 #[error("{message}")]
 pub struct FieldError {
     /// What is wrong, in one sentence.
-    pub message: String,
+    pub message: Message,
     /// Where in the text of the part, in UTF-16 code units.
     pub range: Option<RangeDto>,
     /// Which part of the field.
@@ -190,9 +191,9 @@ impl RangeDto {
 }
 
 impl FieldError {
-    fn new(part: FieldPart, message: impl Into<String>) -> FieldError {
+    fn new(part: FieldPart, message: Message) -> FieldError {
         FieldError {
-            message: message.into(),
+            message,
             range: None,
             part,
         }
@@ -241,32 +242,32 @@ pub(crate) fn plan_edit(
         FieldTarget::Prefix { doc, name } => prefix(snapshot, (*doc).into(), name, &edit.value)?,
     };
     Ok(planned.map(|(label, commands)| Transaction {
-        label,
+        label: label.into(),
         commands,
         expected: edit.expected.into(),
     }))
 }
 
 /// A label and the commands of a planned edit.
-type Planned = Option<(String, Vec<Command>)>;
+type Planned = Option<(Message, Vec<Command>)>;
 
 fn document(snapshot: &Snapshot, doc: DocId) -> Result<&Document, FieldError> {
     snapshot
         .document(doc)
         .map(|d| &**d)
-        .ok_or_else(|| FieldError::new(FieldPart::Field, "The document is no longer loaded"))
+        .ok_or_else(|| FieldError::new(FieldPart::Field, msg!("field-document-gone")))
 }
 
 fn component(snapshot: &Snapshot, id: AxiomId) -> Result<&Comp, FieldError> {
     snapshot
         .component(id)
-        .ok_or_else(|| FieldError::new(FieldPart::Field, "The row no longer exists"))
+        .ok_or_else(|| FieldError::new(FieldPart::Field, msg!("field-row-gone")))
 }
 
 fn text_of(value: &FieldValueDto) -> Result<&str, FieldError> {
     match value {
         FieldValueDto::Text { text } => Ok(text),
-        _ => Err(FieldError::new(FieldPart::Field, "This field takes a text")),
+        _ => Err(FieldError::new(FieldPart::Field, msg!("field-takes-text"))),
     }
 }
 
@@ -328,7 +329,7 @@ fn read(
     };
     read_entry(kind, &model::iri(subject), slot, text, &context).map_err(|err| FieldError {
         range: err.range.map(|range| utf16_range(text, range)),
-        message: err.message,
+        message: crate::refusal::entry(&err.problem),
         part: FieldPart::Text,
     })
 }
@@ -387,33 +388,32 @@ fn annotation_of(
     else {
         return Err(FieldError::new(
             FieldPart::Field,
-            "This field takes an annotation",
+            msg!("field-takes-annotation"),
         ));
     };
-    let iri = iri_text(property, document.prefixes()).ok_or_else(|| {
-        FieldError::new(
-            FieldPart::Property,
-            "Type the property as prefixed name or <IRI>; the prefix is not known",
-        )
-    })?;
+    let iri = iri_text(property, document.prefixes())
+        .ok_or_else(|| FieldError::new(FieldPart::Property, msg!("field-property-unknown")))?;
     let value_type = ValueType::from(value_type);
     match &value_type {
         ValueType::Language(tag) if !ann::is_language_tag(tag) => {
             return Err(FieldError::new(
                 FieldPart::ValueType,
-                format!("`{tag}` is no language tag (BCP 47)"),
+                msg!("field-no-language-tag", tag = code(tag.clone())),
             ));
         }
         ValueType::Datatype(datatype) if !is_absolute_iri(datatype) => {
             return Err(FieldError::new(
                 FieldPart::ValueType,
-                format!("`{datatype}` is no absolute IRI"),
+                msg!(
+                    "field-datatype-not-absolute",
+                    datatype = code(datatype.clone())
+                ),
             ));
         }
         ValueType::Anonymous => {
             return Err(FieldError::new(
                 FieldPart::ValueType,
-                "Anonymous individuals cannot be typed in",
+                msg!("field-anonymous"),
             ));
         }
         _ => {}
@@ -424,15 +424,11 @@ fn annotation_of(
         ValueType::Iri if is_bare_name(value) => {
             return Err(FieldError::new(
                 FieldPart::Text,
-                format!(
-                    "`{}` is no valid IRI; type it as <IRI> or as prefixed name",
-                    value.trim()
-                ),
+                msg!("field-iri-invalid", text = code(value.trim().to_owned())),
             ));
         }
-        ValueType::Iri => iri_text(value, document.prefixes()).ok_or_else(|| {
-            FieldError::new(FieldPart::Text, "Type the IRI as prefixed name or <IRI>")
-        })?,
+        ValueType::Iri => iri_text(value, document.prefixes())
+            .ok_or_else(|| FieldError::new(FieldPart::Text, msg!("field-type-iri")))?,
         _ => value.clone(),
     };
     Ok(ann::with_nested(
@@ -453,29 +449,34 @@ fn edit_row(
     let comp = component(snapshot, id)?;
     if matches!(value, FieldValueDto::Delete) {
         return Ok(Some((
-            "Delete".to_owned(),
+            msg!("undo-delete-row"),
             vec![Command::RemoveComponent { id }],
         )));
     }
     let new = if let Some(annotation) = ann::of_component(&comp.component) {
         let annotation = annotation_of(document, value, ann::nested(annotation).clone())?;
-        let label = format!(
-            "Edit {}",
-            tokens::short_name(&ann::parts(&annotation).property, document.prefixes())
+        let label = msg!(
+            "undo-edit",
+            name = text(tokens::short_name(
+                &ann::parts(&annotation).property,
+                document.prefixes()
+            ))
         );
         ann::with_annotation(&comp.component, annotation).map(|new| (label, new))
     } else if ann::imported(&comp.component).is_some() {
         let iri = import_iri(text_of(value)?)?;
-        Some((format!("Edit Import <{iri}>"), ann::import(&iri)))
+        Some((
+            msg!("undo-edit-import", iri = ontology(iri.clone())),
+            ann::import(&iri),
+        ))
     } else {
         let text = text_of(value)?;
-        let subject = subject.ok_or_else(|| {
-            FieldError::new(FieldPart::Field, "This row cannot be edited in place")
-        })?;
+        let subject =
+            subject.ok_or_else(|| FieldError::new(FieldPart::Field, msg!("field-not-in-place")))?;
         let placed = place(comp, &model::iri(subject), document.prefixes());
-        let kind = placed.kind.ok_or_else(|| {
-            FieldError::new(FieldPart::Field, "This row cannot be edited in place")
-        })?;
+        let kind = placed
+            .kind
+            .ok_or_else(|| FieldError::new(FieldPart::Field, msg!("field-not-in-place")))?;
         let entry = Entry {
             subject,
             kind,
@@ -483,10 +484,10 @@ fn edit_row(
             text,
         };
         let new = read(state, snapshot, sources, document, &entry)?;
-        Some((format!("Edit {}", text.trim()), new))
+        Some((msg!("undo-edit", name = text(text.trim().to_owned())), new))
     };
     let Some((label, new)) = new else {
-        return Err(FieldError::new(FieldPart::Field, "This row cannot be edited in place").into());
+        return Err(FieldError::new(FieldPart::Field, msg!("field-not-in-place")).into());
     };
     if model::frame::same_axiom(&new, &comp.component) {
         return Ok(None);
@@ -509,7 +510,10 @@ pub(crate) fn import_iri(text: &str) -> Result<String, FieldError> {
     if is_absolute_iri(iri) {
         Ok(iri.to_owned())
     } else {
-        Err(FieldError::new(FieldPart::Text, "Type an absolute IRI"))
+        Err(FieldError::new(
+            FieldPart::Text,
+            msg!("field-type-absolute-iri"),
+        ))
     }
 }
 
@@ -527,7 +531,7 @@ fn apply_nested(
     path: &[u32],
     op: &NestedOp,
 ) -> Result<model::Annotations, FieldError> {
-    let gone = || FieldError::new(FieldPart::Field, "The annotation no longer exists");
+    let gone = || FieldError::new(FieldPart::Field, msg!("field-annotation-gone"));
     let Some((first, rest)) = path.split_first() else {
         let NestedOp::Add(value) = op else {
             return Err(gone());
@@ -565,12 +569,10 @@ fn set_annotations(
     id: AxiomId,
     path: &[u32],
     op: NestedOp,
-    label: &str,
+    label: Message,
 ) -> Result<Planned, ApiError> {
     if path.len() > crate::view::MAX_ANNOTATION_DEPTH {
-        return Err(
-            FieldError::new(FieldPart::Field, "Annotations nest at most three deep").into(),
-        );
+        return Err(FieldError::new(FieldPart::Field, msg!("field-nesting")).into());
     }
     let document = document(snapshot, id.doc)?;
     let comp = component(snapshot, id)?;
@@ -587,7 +589,7 @@ fn set_annotations(
         },
         None => Command::SetAxiomAnnotations { id, annotations },
     };
-    Ok(Some((label.to_owned(), vec![command])))
+    Ok(Some((label, vec![command])))
 }
 
 fn edit_nested(
@@ -601,9 +603,9 @@ fn edit_nested(
         other => NestedOp::Replace(other.clone()),
     };
     let label = if matches!(op, NestedOp::Remove) {
-        "Delete Annotation"
+        msg!("undo-delete-annotation")
     } else {
-        "Edit Annotation"
+        msg!("undo-edit-annotation")
     };
     set_annotations(snapshot, id, path, op, label)
 }
@@ -615,16 +617,14 @@ fn add_annotation(
     value: &FieldValueDto,
 ) -> Result<Planned, ApiError> {
     if path.len() >= crate::view::MAX_ANNOTATION_DEPTH {
-        return Err(
-            FieldError::new(FieldPart::Field, "Annotations nest at most three deep").into(),
-        );
+        return Err(FieldError::new(FieldPart::Field, msg!("field-nesting")).into());
     }
     set_annotations(
         snapshot,
         id,
         path,
         NestedOp::Add(value.clone()),
-        "Add Annotation",
+        msg!("undo-add-annotation"),
     )
 }
 
@@ -634,12 +634,7 @@ fn current(snapshot: &Snapshot) -> Result<&Document, FieldError> {
         .current_ontology()
         .and_then(|doc| snapshot.document(doc))
         .map(|d| &**d)
-        .ok_or_else(|| {
-            FieldError::new(
-                FieldPart::Field,
-                "No current ontology; choose one in the status bar",
-            )
-        })
+        .ok_or_else(|| FieldError::new(FieldPart::Field, msg!("check-no-current-ontology")))
 }
 
 fn add_to_entity(
@@ -651,23 +646,28 @@ fn add_to_entity(
     value: &FieldValueDto,
 ) -> Result<Planned, ApiError> {
     let (kind, slot) = group_slot(group)
-        .ok_or_else(|| FieldError::new(FieldPart::Field, "Nothing can be added to this group"))?;
+        .ok_or_else(|| FieldError::new(FieldPart::Field, msg!("field-group-closed")))?;
     let target = current(snapshot)?;
     let doc = target.id();
     let name = tokens::short_name(iri, target.prefixes());
     match (slot, value) {
         (Slot::Annotation, value) => {
             let annotation = annotation_of(target, value, model::Annotations::new())?;
-            let label = format!(
-                "Add {} to {name}",
-                tokens::short_name(&ann::parts(&annotation).property, target.prefixes())
+            let label = msg!(
+                "undo-add-to",
+                name = text(tokens::short_name(
+                    &ann::parts(&annotation).property,
+                    target.prefixes()
+                )),
+                entity = text(name)
             );
             let component = ann::assertion(iri, annotation);
             Ok(Some((label, vec![add(doc, component)])))
         }
         (Slot::Characteristic(characteristic), FieldValueDto::Toggle { on }) => {
-            let kind =
-                kind.ok_or_else(|| FieldError::new(FieldPart::Field, "Not a characteristic"))?;
+            let kind = kind.ok_or_else(|| {
+                FieldError::new(FieldPart::Field, msg!("field-no-characteristic"))
+            })?;
             let entity = model::iri(iri);
             let present: Vec<AxiomId> = entity_scope_of(state, snapshot, sources, &entity)
                 .into_iter()
@@ -685,22 +685,32 @@ fn add_to_entity(
                         .collect::<Vec<_>>()
                 })
                 .collect();
-            let title = format!("{characteristic:?}");
+            let title = crate::view::characteristic_title(characteristic);
             if *on {
                 if !present.is_empty() {
                     return Ok(None);
                 }
-                let component = characteristic_axiom(kind, &entity, characteristic)
-                    .ok_or_else(|| FieldError::new(FieldPart::Field, "Not a characteristic"))?;
+                let component =
+                    characteristic_axiom(kind, &entity, characteristic).ok_or_else(|| {
+                        FieldError::new(FieldPart::Field, msg!("field-no-characteristic"))
+                    })?;
                 Ok(Some((
-                    format!("Make {name} {title}"),
+                    msg!(
+                        "undo-make-characteristic",
+                        entity = text(name),
+                        characteristic = message(title)
+                    ),
                     vec![add(doc, component)],
                 )))
             } else if present.is_empty() {
                 Ok(None)
             } else {
                 Ok(Some((
-                    format!("Make {name} Not {title}"),
+                    msg!(
+                        "undo-unmake-characteristic",
+                        entity = text(name),
+                        characteristic = message(title)
+                    ),
                     present
                         .into_iter()
                         .map(|id| Command::RemoveComponent { id })
@@ -709,8 +719,8 @@ fn add_to_entity(
             }
         }
         (slot, value) => {
-            let kind =
-                kind.ok_or_else(|| FieldError::new(FieldPart::Field, "Nothing can be added here"))?;
+            let kind = kind
+                .ok_or_else(|| FieldError::new(FieldPart::Field, msg!("field-nothing-to-add")))?;
             let text = text_of(value)?;
             let entry = Entry {
                 subject: iri,
@@ -720,7 +730,7 @@ fn add_to_entity(
             };
             let component = read(state, snapshot, sources, target, &entry)?;
             Ok(Some((
-                format!("Add {}", text.trim()),
+                msg!("undo-add", name = text(text.trim().to_owned())),
                 vec![add(doc, component)],
             )))
         }
@@ -746,9 +756,12 @@ fn add_to_ontology(
     match group {
         OntologyGroup::Annotations => {
             let annotation = annotation_of(document, value, model::Annotations::new())?;
-            let label = format!(
-                "Add {}",
-                tokens::short_name(&ann::parts(&annotation).property, document.prefixes())
+            let label = msg!(
+                "undo-add",
+                name = text(tokens::short_name(
+                    &ann::parts(&annotation).property,
+                    document.prefixes()
+                ))
             );
             Ok(Some((
                 label,
@@ -758,7 +771,7 @@ fn add_to_ontology(
         OntologyGroup::Imports => {
             let iri = import_iri(text_of(value)?)?;
             Ok(Some((
-                format!("Add Import <{iri}>"),
+                msg!("undo-add-import", iri = ontology(iri.clone())),
                 vec![add(doc, ann::import(&iri))],
             )))
         }
@@ -773,11 +786,11 @@ fn add_to_ontology(
             };
             let component = read_general_class_axiom(text, &context).map_err(|err| FieldError {
                 range: err.range.map(|range| utf16_range(text, range)),
-                message: err.message,
+                message: crate::refusal::entry(&err.problem),
                 part: FieldPart::Text,
             })?;
             Ok(Some((
-                "Add General Class Axiom".to_owned(),
+                msg!("undo-add-general-class-axiom"),
                 vec![add(doc, component)],
             )))
         }
@@ -811,7 +824,7 @@ fn header(
     let (old, label, command) = match field {
         HeaderField::OntologyIri => (
             old_iri,
-            "Edit Ontology IRI",
+            msg!("undo-edit-ontology-iri"),
             Command::SetOntologyIri {
                 doc,
                 iri: iri.as_deref().map(model::iri),
@@ -819,7 +832,7 @@ fn header(
         ),
         HeaderField::VersionIri => (
             old_version,
-            "Edit Version IRI",
+            msg!("undo-edit-version-iri"),
             Command::SetVersionIri {
                 doc,
                 iri: iri.as_deref().map(model::iri),
@@ -829,7 +842,7 @@ fn header(
     if old == iri {
         return Ok(None);
     }
-    Ok(Some((label.to_owned(), vec![command])))
+    Ok(Some((label, vec![command])))
 }
 
 fn prefix(
@@ -845,7 +858,7 @@ fn prefix(
                 return Ok(None);
             };
             Ok(Some((
-                format!("Delete Prefix {name}:"),
+                msg!("undo-delete-prefix", prefix = text(format!("{name}:"))),
                 vec![Command::RemovePrefix {
                     doc,
                     prefix: name.clone(),
@@ -861,12 +874,12 @@ fn prefix(
                 .to_owned();
             // A new prefix needs a name of its own; the default prefix changes only in its row.
             if old.is_none() && name.is_empty() {
-                return Err(FieldError::new(FieldPart::Name, "Type a prefix name").into());
+                return Err(FieldError::new(FieldPart::Name, msg!("field-type-prefix")).into());
             }
             if old.as_deref() != Some(name.as_str()) && document.prefixes().get(&name).is_some() {
                 return Err(FieldError::new(
                     FieldPart::Name,
-                    format!("Prefix `{name}:` already exists; edit its row"),
+                    msg!("field-prefix-exists", prefix = code(format!("{name}:"))),
                 )
                 .into());
             }
@@ -874,17 +887,19 @@ fn prefix(
             if !model::prefixes::name_fits(format, &name, &namespace) {
                 return Err(FieldError::new(
                     FieldPart::Name,
-                    format!("`{name}` is no prefix name"),
+                    msg!("field-prefix-invalid", name = code(name.clone())),
                 )
                 .into());
             }
             if !is_absolute_iri(&namespace) {
-                return Err(FieldError::new(FieldPart::Namespace, "Type an absolute IRI").into());
+                return Err(
+                    FieldError::new(FieldPart::Namespace, msg!("field-type-absolute-iri")).into(),
+                );
             }
             if !model::prefixes::namespace_fits(format, &name, &namespace) {
                 return Err(FieldError::new(
                     FieldPart::Namespace,
-                    "XML reserves this namespace for its own prefix",
+                    msg!("field-namespace-reserved"),
                 )
                 .into());
             }
@@ -908,12 +923,12 @@ fn prefix(
                 namespace,
             });
             let label = match old {
-                Some(_) => format!("Edit Prefix {name}:"),
-                None => format!("Add Prefix {name}:"),
+                Some(_) => msg!("undo-edit-prefix", prefix = text(format!("{name}:"))),
+                None => msg!("undo-add-prefix", prefix = text(format!("{name}:"))),
             };
             Ok(Some((label, commands)))
         }
-        _ => Err(FieldError::new(FieldPart::Field, "This field takes a prefix").into()),
+        _ => Err(FieldError::new(FieldPart::Field, msg!("field-takes-prefix")).into()),
     }
 }
 
@@ -940,26 +955,19 @@ pub(crate) fn plan_copy(
         copied.push(id);
     }
     if copied.is_empty() {
-        return Err(ApiError::Invalid(format!(
-            "{} has {} already",
-            crate::view::document_name(target),
-            if ids.len() == 1 {
-                "the axiom"
-            } else {
-                "these axioms"
-            }
+        return Err(ApiError::Invalid(msg!(
+            "error-axioms-there",
+            file = text(crate::view::document_name(target)),
+            count = number(ids.len())
         )));
     }
     Ok(Transaction {
-        label: format!(
-            "Copy {} to {}",
-            if copied.len() == 1 {
-                "Axiom".to_owned()
-            } else {
-                format!("{} Axioms", copied.len())
-            },
-            crate::view::document_name(target)
-        ),
+        label: msg!(
+            "undo-copy-axioms",
+            count = number(copied.len()),
+            file = text(crate::view::document_name(target))
+        )
+        .into(),
         commands: vec![Command::CopyComponents {
             ids: copied,
             to: target.id(),
@@ -1015,15 +1023,15 @@ pub(crate) fn plan_move(
     let moved = item.item(doc)?;
     let target = before.map(|b| b.item(doc)).transpose()?;
     let label = match syntax::group_of(document, &moved) {
-        Some(syntax::TextGroup::OntologyAnnotations) => "Move Annotation",
-        Some(syntax::TextGroup::Imports) => "Move Import",
-        Some(syntax::TextGroup::GeneralClassAxioms) => "Move General Class Axiom",
-        Some(syntax::TextGroup::Prefixes) => "Move Prefix",
+        Some(syntax::TextGroup::OntologyAnnotations) => msg!("undo-move-annotation"),
+        Some(syntax::TextGroup::Imports) => msg!("undo-move-import"),
+        Some(syntax::TextGroup::GeneralClassAxioms) => msg!("undo-move-general-class-axiom"),
+        Some(syntax::TextGroup::Prefixes) => msg!("undo-move-prefix"),
         // The writer rejects it with its reason.
-        None => "Move",
+        None => msg!("undo-move"),
     };
     Ok(Transaction {
-        label: label.to_owned(),
+        label: label.into(),
         commands: vec![Command::MoveInText {
             doc,
             item: moved,

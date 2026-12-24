@@ -21,6 +21,7 @@
   import Dialog from "./Dialog.svelte";
   import PickPopup from "./PickPopup.svelte";
   import type { NewEntityContext, Workspace } from "./workspace.svelte";
+  import { worded } from "../i18n/i18n.svelte";
 
   let { ws, context, onclose }: { ws: Workspace; context: NewEntityContext; onclose: () => void } = $props();
 
@@ -211,8 +212,8 @@
       </div>
     {/if}
     {#if checked.renewed}<div class="chk">Changed since the preview; this is what it makes now.</div>{/if}
-    {#each shownBlockers as check, i (i)}<div class="chk block">{check.message}</div>{/each}
-    {#each warnings as check, i (i)}<div class="chk">{check.message}</div>{/each}
+    {#each shownBlockers as check, i (i)}<div class="chk block">{worded(check.message)}</div>{/each}
+    {#each warnings as check, i (i)}<div class="chk">{worded(check.message)}</div>{/each}
   </div>
   {#snippet footer()}
     <button type="button" class="btn" onclick={onclose}>Cancel</button>

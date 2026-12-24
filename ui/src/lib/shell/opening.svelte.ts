@@ -1,7 +1,7 @@
 // A project window ends when opening fails or is cancelled, or its project closes.
 // The opening origin decides whether cancellation returns to the welcome window.
 
-import { commands, type StartupInfo, type WelcomeAfter, type WindowOrigin } from "../api/bindings";
+import { commands, type Message, type StartupInfo, type WelcomeAfter, type WindowOrigin } from "../api/bindings";
 import { call, CoreError } from "../api/core";
 import { fileName } from "../paths";
 import type { OpenOutcome, Workspace } from "./workspace.svelte";
@@ -138,7 +138,7 @@ export class Opening {
     }
   }
 
-  private async closeWindow(welcome: WelcomeAfter, error: string | null) {
+  private async closeWindow(welcome: WelcomeAfter, error: Message | null) {
     try {
       await call(commands.closeProjectWindow(welcome, error));
     } catch (err) {

@@ -11,6 +11,7 @@ use commands::ChangeSet;
 use model::{Revision, Snapshot};
 use tasks::{Task, TaskCtx, TaskError, TaskKind};
 
+use crate::message::msg;
 use crate::project::ProjectState;
 
 /// The findings and what they were computed for.
@@ -114,8 +115,8 @@ const CHECKED: f32 = 0.8;
 impl Task for Checking {
     type Output = Mutex<Option<Analysis>>;
 
-    fn title(&self) -> String {
-        "Check Ontologies for Problems".to_owned()
+    fn title(&self) -> tasks::Words {
+        msg!("task-check-problems").into()
     }
 
     fn kind(&self) -> TaskKind {
@@ -143,8 +144,8 @@ impl Task for Checking {
             if phase != Some(now) {
                 phase = Some(now);
                 ctx.step(match now {
-                    analysis::Phase::Index => "Index the Model",
-                    analysis::Phase::Check => "Check the Model",
+                    analysis::Phase::Index => msg!("task-index-model"),
+                    analysis::Phase::Check => msg!("task-check-model"),
                 });
             }
             let fraction = if total == 0 {
@@ -181,7 +182,7 @@ impl Task for Checking {
             "diagnostics built"
         );
         if let Some(collect) = collect {
-            ctx.step("Collect the Problems");
+            ctx.step(msg!("task-collect-problems"));
             ctx.progress(CHECKED);
             collect(&analysis);
         }

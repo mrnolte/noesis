@@ -44,11 +44,14 @@ impl Language {
     }
 
     fn bundle(self) -> &'static FluentBundle<FluentResource> {
-        static BUNDLES: LazyLock<[FluentBundle<FluentResource>; 2]> =
-            LazyLock::new(|| Language::ALL.map(bundle));
+        // Each on its first use: most of the time only one of them words anything here.
+        static ENGLISH: LazyLock<FluentBundle<FluentResource>> =
+            LazyLock::new(|| bundle(Language::English));
+        static GERMAN: LazyLock<FluentBundle<FluentResource>> =
+            LazyLock::new(|| bundle(Language::German));
         match self {
-            Language::English => &BUNDLES[0],
-            Language::German => &BUNDLES[1],
+            Language::English => &ENGLISH,
+            Language::German => &GERMAN,
         }
     }
 }
@@ -199,6 +202,59 @@ macro_rules! msg {
     };
 }
 pub(crate) use msg;
+
+/// The words of someone else (the system, a parser, a test) as a message: the same in every language.
+pub fn foreign(text: impl Into<SharedStr>) -> Message {
+    msg!("foreign", text = text(text))
+}
+
+/// The case by which words tell the kinds of entities apart.
+pub(crate) fn kind_case(kind: model::EntityKind) -> &'static str {
+    use model::EntityKind;
+    match kind {
+        EntityKind::Class => "Class",
+        EntityKind::ObjectProperty => "ObjectProperty",
+        EntityKind::DataProperty => "DataProperty",
+        EntityKind::AnnotationProperty => "AnnotationProperty",
+        EntityKind::NamedIndividual => "NamedIndividual",
+        EntityKind::Datatype => "Datatype",
+    }
+}
+
+impl From<Message> for tasks::Words {
+    fn from(message: Message) -> tasks::Words {
+        tasks::Words::with_origin(message.english(), message)
+    }
+}
+
+impl From<Message> for commands::Label {
+    fn from(message: Message) -> commands::Label {
+        commands::Label::with_origin(message.english(), message)
+    }
+}
+
+impl From<&tasks::Words> for Message {
+    fn from(words: &tasks::Words) -> Message {
+        if let Some(message) = words.origin::<Message>() {
+            return message.clone();
+        }
+        match words.origin::<resolver::Doing>() {
+            Some(resolver::Doing::Load(name)) => msg!("task-load", file = text(name.clone())),
+            Some(resolver::Doing::Fetch(iri)) => msg!("task-fetch", iri = text(iri.clone())),
+            None => foreign(words.to_string()),
+        }
+    }
+}
+
+impl From<&commands::Label> for Message {
+    fn from(label: &commands::Label) -> Message {
+        match label.origin::<Message>() {
+            Some(message) => message.clone(),
+            None if *label == commands::merge::LABEL => msg!("undo-merge"),
+            None => foreign(label.to_string()),
+        }
+    }
+}
 
 /// A piece of a worded message.
 #[derive(Clone, Debug, PartialEq, Eq)]

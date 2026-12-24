@@ -142,8 +142,8 @@ pub(crate) struct Probing {
 
 impl Task for Probing {
     type Output = ();
-    fn title(&self) -> String {
-        "Check Ontology IRIs on the Web".into()
+    fn title(&self) -> tasks::Words {
+        msg!("task-check-web").into()
     }
     fn kind(&self) -> TaskKind {
         TaskKind::Network
@@ -173,11 +173,11 @@ pub(crate) struct Checking {
 
 impl Task for Checking {
     type Output = ();
-    fn title(&self) -> String {
+    fn title(&self) -> tasks::Words {
         match (self.probes, self.residual) {
-            (true, false) => "Check Ontology IRIs on the Web".into(),
-            (false, _) => "Locate Problems in Source Texts".into(),
-            (true, true) => "Find RDF Statements Without an Axiom".into(),
+            (true, false) => msg!("task-check-web").into(),
+            (false, _) => msg!("task-locate-problems").into(),
+            (true, true) => msg!("task-find-residual").into(),
         }
     }
     fn kind(&self) -> TaskKind {
@@ -207,7 +207,10 @@ impl Task for Checking {
             if let (Some(document), Some(source)) =
                 (self.snapshot.document(doc), self.sources.get(doc))
             {
-                ctx.step(format!("Read {}", crate::names::file_label(document)));
+                ctx.step(msg!(
+                    "task-read",
+                    file = text(crate::names::file_label(document))
+                ));
                 source.residual_triples(document);
             }
         }

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { EditorView } from "@codemirror/view";
 import { applyFirstFix, quickFixes } from "../actions/edit";
 import type { ModelChanged, SourceView } from "../api/bindings";
-import { foreign } from "../i18n/i18n.svelte";
+import { foreign, msg } from "../i18n/i18n.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import SourceEditor from "./SourceEditor.svelte";
 import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
@@ -28,14 +28,14 @@ function source(partial: boolean): SourceView {
     language: "turtle",
     text: TEXT,
     editable: !partial,
-    reason: partial ? "The source text is being mapped; you can edit it once that is done" : null,
+    reason: partial ? msg("source-mapping") : null,
   };
 }
 
 function mapped(): ModelChanged {
   return {
     revision: 5,
-    label: "Map Source Text",
+    label: foreign("Map Source Text"),
     changed_docs: [],
     changed_iris: [],
     headers: [],

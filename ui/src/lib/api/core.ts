@@ -1,15 +1,22 @@
 // Small helpers around the generated bindings (./bindings.ts, `just bindings`); no ontology logic here.
 
-import type { ErrorDto } from "./bindings";
+import type { ErrorDto, Message } from "./bindings";
+import { foreign, worded } from "../i18n/i18n.svelte";
 
 /** An error of the core, as the bindings deliver it. */
 export class CoreError extends Error {
   readonly error: ErrorDto;
 
   constructor(error: ErrorDto) {
-    super(error.message);
+    super(worded(error.message));
     this.error = error;
   }
+}
+
+/** What `err` says, for places that keep it and word it when they show it. */
+export function messageOf(err: unknown): Message {
+  if (err instanceof CoreError) return err.error.message;
+  return foreign(err instanceof Error ? err.message : String(err));
 }
 
 type Result<T> = { status: "ok"; data: T } | { status: "error"; error: ErrorDto };

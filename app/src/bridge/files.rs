@@ -55,7 +55,7 @@ pub async fn delete_files(
     windows: State<'_, Windows>,
     paths: Vec<String>,
     key: String,
-) -> Result<String, ErrorDto> {
+) -> Result<api::Message, ErrorDto> {
     blocking(&windows, &window, move |core| {
         core.delete_files(&paths, &key)
     })

@@ -3,9 +3,9 @@
 use analysis::{FindingKind, Target, ids, names};
 use model::{EntityKind, Iri};
 
-use super::{Telling, components, entities, kind_case, main_doc, reason};
+use super::{Telling, components, entities, main_doc, reason};
 use crate::diagnostic::fixes::{Action, add, remove};
-use crate::message::{Arg, msg};
+use crate::message::{Arg, kind_case, msg};
 
 pub(super) const TELLINGS: &[Telling] = &[
     Telling {

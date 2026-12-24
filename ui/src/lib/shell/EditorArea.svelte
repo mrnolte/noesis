@@ -227,7 +227,7 @@
         }
         edgeScroll(point);
         const target = tabTarget(point, geometry(), ws.editors, ROW, { width: window.innerWidth, height: window.innerHeight }, false);
-        return target && target.label === "Move Here" ? { ...target, label: "Open Here" } : target;
+        return target?.value.type === "move" && !target.value.bar ? { ...target, label: "Open Here" } : target;
       },
       drop: (value, rows) => {
         quiet = true;

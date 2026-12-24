@@ -268,6 +268,7 @@ fn new_file_kinds_undo_redo() {
             .undo_state()
             .unwrap_or_else(|e| panic!("{e}"))
             .undo
+            .map(|m| m.english())
             .as_deref(),
         Some("New Ontology nowx.owx")
     );
@@ -366,7 +367,7 @@ fn set_current(open: &Open, file: &str) {
         .map(|d| d.id);
     open.core
         .execute(TransactionDto {
-            label: "Set Current Ontology".to_owned(),
+            label: api::foreign("Set Current Ontology"),
             commands: vec![CommandDto::SetCurrentOntology {
                 doc: doc.map(Into::into),
             }],
@@ -484,22 +485,31 @@ fn delete_files_consequences() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(preview.checks.is_empty(), "{preview:?}");
     let o = &preview.files[0];
-    let all = o.notes.join("\n");
+    let all = o
+        .notes
+        .iter()
+        .map(|n| n.english())
+        .collect::<Vec<_>>()
+        .join("\n");
     // From its role: the entity user.ttl uses, the import that resolves to it.
     assert!(all.contains("declares 2 entities"), "{all}");
     assert!(all.contains("undeclared") && all.contains("A"), "{all}");
     assert!(all.contains("user.ttl imports it"), "{all}");
-    assert_eq!(
-        preview.files[1].notes,
-        vec!["No other file depends on it.".to_owned()]
-    );
+    let alone: Vec<_> = preview.files[1].notes.iter().map(|n| n.english()).collect();
+    assert_eq!(alone, ["No other file depends on it."]);
     // Deleting user.ttl too: o's entities are no longer used elsewhere.
     let both = open
         .core
         .preview_delete_files(&["o.ttl".to_owned(), "user.ttl".to_owned()])
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(
-        !both.files[0].notes.join("\n").contains("undeclared"),
+        !both.files[0]
+            .notes
+            .iter()
+            .map(|n| n.english())
+            .collect::<Vec<_>>()
+            .join("\n")
+            .contains("undeclared"),
         "{both:?}"
     );
     // Not in the project.
@@ -514,7 +524,7 @@ fn delete_files_consequences() {
 fn delete_ontology_file_undo_restores_document() {
     let open = open(&[("o.ttl", O_TTL), ("user.ttl", USER_TTL)]);
     let label = delete_shown(&open.core, &["o.ttl".to_owned()]).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(label, "Delete o.ttl");
+    assert_eq!(label.english(), "Delete o.ttl");
     assert!(!open.root.join("o.ttl").exists());
     assert_eq!(files(&open), vec!["user.ttl"]);
     open.core.undo().unwrap_or_else(|e| panic!("{e}"));
@@ -535,7 +545,7 @@ fn file_steps_keep_their_place_among_model_steps() {
     let prefix = |name: &str| {
         open.core
             .execute(TransactionDto {
-                label: format!("Prefix {name}"),
+                label: api::foreign(format!("Prefix {name}")),
                 commands: vec![CommandDto::SetPrefix {
                     doc: doc.into(),
                     prefix: name.to_owned(),
@@ -554,6 +564,7 @@ fn file_steps_keep_their_place_among_model_steps() {
                 .undo_state()
                 .unwrap_or_else(|e| panic!("{e}"))
                 .undo
+                .map(|m| m.english())
                 .as_deref(),
             Some(expected)
         );
@@ -578,6 +589,7 @@ fn file_steps_keep_their_place_among_model_steps() {
             .undo_state()
             .unwrap_or_else(|e| panic!("{e}"))
             .undo
+            .map(|m| m.english())
             .as_deref(),
         Some("Delete p")
     );
@@ -598,7 +610,12 @@ fn delete_catalog_undo_redo() {
         .preview_delete_files(&["catalog-v001.xml".to_owned()])
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(preview.files[0].kind, api::files::FileEntryKind::Catalog);
-    let notes = preview.files[0].notes.join("\n");
+    let notes = preview.files[0]
+        .notes
+        .iter()
+        .map(|n| n.english())
+        .collect::<Vec<_>>()
+        .join("\n");
     assert!(
         notes.contains("http://example.org/o in user.ttl resolves through it"),
         "{notes}"
@@ -718,7 +735,7 @@ fn a_step_on_files_does_not_claim_what_was_gone_before_it() {
 }
 
 /// Deletes `paths` as the preview the user saw says.
-fn delete_shown(core: &Core, paths: &[String]) -> Result<String, api::ApiError> {
+fn delete_shown(core: &Core, paths: &[String]) -> Result<api::Message, api::ApiError> {
     let preview = core.preview_delete_files(paths)?;
     core.delete_files(paths, &preview.key)
 }
@@ -834,7 +851,7 @@ fn a_model_step_made_while_files_are_put_back_stays_on_top() {
     assert!(hold.reached(GUARD));
     open.core
         .execute(TransactionDto {
-            label: "Prefix x".to_owned(),
+            label: api::foreign("Prefix x"),
             commands: vec![CommandDto::SetPrefix {
                 doc: doc.into(),
                 prefix: "x".to_owned(),
@@ -850,7 +867,7 @@ fn a_model_step_made_while_files_are_put_back_stays_on_top() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(open.root.join("a.md").exists());
     let state = open.core.undo_state().unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(state.undo.as_deref(), Some("Prefix x"));
+    assert_eq!(state.undo.map(|m| m.english()).as_deref(), Some("Prefix x"));
     assert_eq!((state.undo_len, state.redo_len), (1, 0));
     assert_eq!(kept(&open), 0);
 }
@@ -896,7 +913,7 @@ fn deleting_is_for_the_preview_the_user_saw() {
     // Meanwhile the ontology gets unsaved changes in another window, and the folder another file.
     open.core
         .execute(TransactionDto {
-            label: "Prefix x".to_owned(),
+            label: api::foreign("Prefix x"),
             commands: vec![CommandDto::SetPrefix {
                 doc: doc.into(),
                 prefix: "x".to_owned(),
@@ -1323,7 +1340,7 @@ fn failed_reload_after_undo_keeps_the_stack() {
         .tasks()
         .tasks
         .into_iter()
-        .find(|t| t.title.starts_with("Reload "))
+        .find(|t| t.title.english().starts_with("Reload "))
         .unwrap_or_else(|| panic!("a reload runs"));
     a.core
         .cancel_task(reload.id.into())
@@ -1334,7 +1351,10 @@ fn failed_reload_after_undo_keeps_the_stack() {
     // The file is back and the step is where the file says: on the redo side.
     assert!(a.root.join("o.ttl").exists());
     let state = a.core.undo_state().unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(state.redo.as_deref(), Some("Delete o.ttl"));
+    assert_eq!(
+        state.redo.map(|m| m.english()).as_deref(),
+        Some("Delete o.ttl")
+    );
     assert_eq!(state.undo, None);
     a.core.redo().unwrap_or_else(|e| panic!("{e}"));
     assert!(!a.root.join("o.ttl").exists());
@@ -1597,7 +1617,7 @@ fn with_a_gone(edited: bool, others: &[(&str, &str)]) -> (Open, api::DocId, Stri
     if edited {
         open.core
             .execute(TransactionDto {
-                label: "Change".to_owned(),
+                label: api::foreign("Change"),
                 commands: vec![CommandDto::SetPrefix {
                     doc: a.into(),
                     prefix: "mine".to_owned(),
@@ -1643,7 +1663,7 @@ fn deleting_a_folder_keeps_an_ontology_whose_file_was_gone() {
             .core
             .preview_delete_files(&sub)
             .unwrap_or_else(|e| panic!("{e}"));
-        let notes = &preview.files[0].notes;
+        let notes: Vec<_> = preview.files[0].notes.iter().map(|n| n.english()).collect();
         assert!(notes[0].contains("1 file"), "{notes:?}");
         assert!(
             notes
@@ -1697,7 +1717,7 @@ fn a_new_file_does_not_replace_an_ontology_whose_file_is_gone() {
                 preview
                     .checks
                     .iter()
-                    .any(|c| c.blocker && c.message.contains("still open")),
+                    .any(|c| c.blocker && c.message.english().contains("still open")),
                 "edited {edited}: {preview:?}"
             );
             assert!(open.core.new_file(&request, &preview.key).is_err());
@@ -1815,7 +1835,7 @@ fn steps_on_the_old_place_of_a_renamed_changed_ontology_leave_it_alone() {
     let a = loaded(&open, "sub/a.ttl").unwrap_or_else(|| panic!("not loaded"));
     open.core
         .execute(TransactionDto {
-            label: "Change".to_owned(),
+            label: api::foreign("Change"),
             commands: vec![CommandDto::SetPrefix {
                 doc: a.into(),
                 prefix: "mine".to_owned(),
@@ -1842,7 +1862,7 @@ fn steps_on_the_old_place_of_a_renamed_changed_ontology_leave_it_alone() {
         .core
         .preview_delete_files(&sub)
         .unwrap_or_else(|e| panic!("{e}"));
-    let notes = &preview.files[0].notes;
+    let notes: Vec<_> = preview.files[0].notes.iter().map(|n| n.english()).collect();
     assert!(notes.iter().any(|n| n.starts_with("a.ttl: ")), "{notes:?}");
     open.core
         .delete_files(&sub, &preview.key)

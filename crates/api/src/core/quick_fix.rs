@@ -38,7 +38,10 @@ fn only(found: Vec<Diagnostic>, id: &str) -> Result<Option<Diagnostic>, ApiError
     let mut found = found.into_iter().filter(|d| d.id == id);
     let first = found.next();
     if found.next().is_some() {
-        return Err(ApiError::Invalid(format!("{id} names several problems")));
+        return Err(ApiError::Invalid(msg!(
+            "error-several-problems",
+            id = text(id.to_owned())
+        )));
     }
     Ok(first)
 }
@@ -88,7 +91,7 @@ impl Core {
         let commands = match action {
             crate::diagnostic::fixes::Action::External(operation) => {
                 let step =
-                    crate::diagnostic::external::plan(&state, &operation, input, title.english())?;
+                    crate::diagnostic::external::plan(&state, &operation, input, title.clone())?;
                 return Ok(PlannedFix {
                     title,
                     snapshot,
@@ -101,15 +104,11 @@ impl Core {
             }
             crate::diagnostic::fixes::Action::Navigate(_)
             | crate::diagnostic::fixes::Action::Go(_) => {
-                return Err(ApiError::Invalid(
-                    "the quick fix only jumps to a place".to_owned(),
-                ));
+                return Err(ApiError::Invalid(msg!("error-fix-only-jumps")));
             }
         };
         if commands.is_empty() {
-            return Err(ApiError::Invalid(
-                "the quick fix changes nothing".to_owned(),
-            ));
+            return Err(ApiError::Invalid(msg!("error-fix-changes-nothing")));
         }
         Ok(PlannedFix {
             title,
@@ -162,7 +161,7 @@ impl Core {
                     self.diagnostics_reset();
                     return Ok(AppliedDto {
                         revision: self.inner.snapshots.latest().revision().into(),
-                        label: planned.title.english(),
+                        label: Some(planned.title),
                         effect: true,
                         changed_docs: Vec::new(),
                         created: Vec::new(),
@@ -172,7 +171,7 @@ impl Core {
             };
             // Planned on this revision: a change since that touches what the commands touch is a conflict.
             let result = self.apply(Transaction {
-                label: planned.title.english(),
+                label: planned.title.into(),
                 commands,
                 expected: planned.snapshot.revision(),
             });

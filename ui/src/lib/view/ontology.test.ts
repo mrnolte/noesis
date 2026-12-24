@@ -13,6 +13,7 @@ import { flatten, folding } from "./flatten";
 import { arrangeOntology, typeColumn } from "./model";
 import ViewTab from "./ViewTab.svelte";
 import { cleanUp, mountTest, unmountTest, until } from "../../test/helpers";
+import { foreign } from "../i18n/i18n.svelte";
 
 let component: ReturnType<typeof mount> | null = null;
 let ws: Workspace | null = null;
@@ -68,7 +69,7 @@ async function mountMfg(view: OntologyView = annotated(), edit?: (edit: FieldEdi
           calls.edits.push(value);
           const answer = edit?.(value);
           if (answer !== undefined) return answer;
-          return { revision: view.revision, label: "", effect: false, changed_docs: [], created: [] };
+          return { revision: view.revision, label: foreign(""), effect: false, changed_docs: [], created: [] };
         }
         case "value_types":
           return { revision: view.revision, languages: ["de", "en", "x-unknown"], datatypes: [] };

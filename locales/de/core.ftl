@@ -620,3 +620,442 @@ rule-modeling-not-on-web-why = Andere können die Ontologie nicht unter ihrer IR
 rule-modeling-namespace-hijacking = Begriff in fremdem Namensraum
 rule-modeling-namespace-hijacking-description = Ein Begriff im Namensraum einer anderen Ontologie, den diese nicht definiert.
 rule-modeling-namespace-hijacking-why = Ein Begriff im Namensraum einer anderen Ontologie sieht aus, als gehöre er zu ihr, obwohl sie ihn nicht definiert; andere verlassen sich womöglich auf eine Bedeutung, die er nie hatte.
+
+## Felder: warum eine Eingabe nicht übernommen wird
+
+field-document-gone = Das Dokument ist nicht mehr geladen
+field-row-gone = Die Zeile gibt es nicht mehr
+field-takes-text = Dieses Feld nimmt einen Text
+field-takes-annotation = Dieses Feld nimmt eine Annotation
+field-takes-prefix = Dieses Feld nimmt ein Präfix
+field-property-unknown = Die Eigenschaft als Namen mit Präfix oder als <IRI> eingeben; das Präfix ist nicht bekannt
+field-no-language-tag = { $tag } ist kein Sprachkürzel (BCP 47)
+field-datatype-not-absolute = { $datatype } ist keine absolute IRI
+field-anonymous = Anonyme Individuen lassen sich nicht eintippen
+field-iri-invalid = { $text } ist keine gültige IRI; als <IRI> oder als Namen mit Präfix eingeben
+field-type-iri = Die IRI als Namen mit Präfix oder als <IRI> eingeben
+field-not-in-place = Diese Zeile lässt sich nicht hier bearbeiten
+field-type-absolute-iri = Eine absolute IRI eingeben
+field-annotation-gone = Die Annotation gibt es nicht mehr
+field-nesting = Annotationen lassen sich höchstens drei Ebenen tief schachteln
+check-no-current-ontology = Keine aktuelle Ontologie; in der Statusleiste eine wählen
+field-group-closed = Dieser Gruppe lässt sich nichts hinzufügen
+field-no-characteristic = Keine Eigenart der Eigenschaft
+field-nothing-to-add = Hier lässt sich nichts hinzufügen
+field-type-prefix = Einen Präfixnamen eingeben
+field-prefix-exists = Das Präfix { $prefix } gibt es schon; in seiner Zeile bearbeiten
+field-prefix-invalid = { $name } ist kein Präfixname
+field-namespace-reserved = XML hält diesen Namensraum für ein eigenes Präfix frei
+
+## Rückgängig-Schritte: was sie taten
+
+undo-delete-row = Löschen
+undo-edit = { $name } bearbeiten
+undo-edit-import = Import { $iri } bearbeiten
+undo-delete-annotation = Annotation löschen
+undo-edit-annotation = Annotation bearbeiten
+undo-add-annotation = Annotation hinzufügen
+undo-add-to = { $name } zu { $entity } hinzufügen
+undo-make-characteristic = { $entity }: { $characteristic } setzen
+undo-unmake-characteristic = { $entity }: { $characteristic } aufheben
+undo-add = { $name } hinzufügen
+undo-add-import = Import { $iri } hinzufügen
+undo-add-general-class-axiom = Allgemeines Klassenaxiom hinzufügen
+undo-edit-ontology-iri = Ontologie-IRI bearbeiten
+undo-edit-version-iri = Versions-IRI bearbeiten
+undo-delete-prefix = Präfix { $prefix } löschen
+undo-edit-prefix = Präfix { $prefix } bearbeiten
+undo-add-prefix = Präfix { $prefix } hinzufügen
+error-axioms-there = { $file } hat { $count ->
+    [one] das Axiom
+   *[other] diese Axiome
+    } schon
+undo-copy-axioms = { $count ->
+    [one] Axiom
+   *[other] { $count } Axiome
+    } nach { $file } kopieren
+undo-move-annotation = Annotation verschieben
+undo-move-import = Import verschieben
+undo-move-general-class-axiom = Allgemeines Klassenaxiom verschieben
+undo-move-prefix = Präfix verschieben
+undo-move = Verschieben
+
+## Prüfungen vor einer Änderung
+
+check-settings-namespace = Der Namensraum { $namespace } der Einstellungen nennt kein bekanntes Präfix
+check-read-only = { $file } ist schreibgeschützt
+check-no-namespace = { $file } hat weder IRI noch Standardpräfix; die vollständige IRI angeben
+check-name-missing = Einen Namen eingeben
+check-entity-exists = { $entity } gibt es schon in { $file }
+check-punning = { $entity } gibt es in { $file } schon als { kind-title } (Punning)
+error-parent-kind = { $parent } kann nicht übergeordnet sein (verlangt: { kind-title })
+check-iri-not-absolute = Die IRI ist keine absolute IRI
+check-namespace-not-absolute = Der Namensraum { $namespace } ist keine absolute IRI
+check-name-characters = Der Name hat Zeichen, die eine IRI nicht nimmt
+error-nothing-to-make = Nichts anzulegen
+undo-new-entity = { kind-title } { $entity } anlegen
+error-ontology-not-editable = Die Ontologie lässt sich nicht ändern
+error-declared-already = Die Ontologie deklariert sie schon
+undo-declare = { $entity } in { $file } deklarieren
+error-axiom-gone = Ein Axiom gibt es nicht mehr
+check-ontology-iri-stays = Die Ontologie-IRI gehört zu ihrem Dokument und lässt sich nicht verschieben
+check-import-cycle = Der Import von { $name } in { $file } schließt einen Importzyklus
+check-not-importable = { $name } hat keine Ontologie-IRI und lässt sich nicht importieren; Entitäten, die es deklariert, bleiben in { $file } undeklariert
+check-nothing-to-move = Nichts zu verschieben: die Axiome sind schon in { $file }
+undo-move-axioms = { $count ->
+    [one] Axiom
+   *[other] { $count } Axiome
+    } nach { $file } verschieben
+check-read-only-stays = { $file } ist schreibgeschützt; { $count ->
+    [one] das Axiom darin bleibt
+   *[other] die { $count } Axiome darin bleiben
+    }
+check-nothing-to-delete-entities = In keiner bearbeitbaren Ontologie etwas zu löschen
+undo-delete-entity = { kind-title } { $entity } löschen
+undo-delete = { $name } löschen
+undo-delete-entities = { $count } Entitäten löschen
+error-no-hierarchy = { kind-title }: ohne Hierarchie
+error-below-itself = { $entity } kann nicht unter sich selbst oder einen Nachfahren
+error-other-kind = { $entity } ist von anderer Art (verlangt: { kind-title })
+error-below-in-read-only = { $entity } steht im schreibgeschützten { $file } unter { $parent }
+error-below-by-other-axiom = { $entity } steht durch ein anderes Axiom (eine Äquivalenz oder Schnittmenge) unter { $parent }; in der Ansicht bearbeiten
+error-below-already = { $entity } steht schon unter { $parent }
+error-current-read-only = Die aktuelle Ontologie { $file } ist schreibgeschützt
+error-nothing-changes = Es ändert sich nichts
+undo-one = { $name }
+undo-entities = { $count } Entitäten
+undo-add-under = { $what } unter { $parent } hinzufügen
+undo-move-under = { $what } unter { $parent } verschieben
+undo-move-to-top = { $what } auf die oberste Ebene verschieben
+check-name-separator = Ein Name enthält weder / noch \
+check-folder-outside = Der Ordner liegt nicht im Projekt
+check-file-exists = { $file } gibt es schon
+check-still-open = { $file } ist noch offen, obwohl die Datei weg ist; speichern oder den Tab schließen
+check-ontology-iri-not-absolute = Die Ontologie-IRI ist keine absolute IRI
+error-new-file-not-written = Die neue { $format }-Datei lässt sich nicht schreiben: { $why }
+undo-new-file = { $what ->
+    [Ontology] Ontologie
+    [Folder] Ordner
+    [Catalog] Katalog
+   *[File] Datei
+    } { $name } anlegen
+check-gone = { $file } ist nicht mehr da
+check-outside = { $file } liegt nicht im Projekt
+check-nothing-to-delete = Nichts zu löschen
+names-and-more = { $names } und { $count } weitere
+
+## Was das Löschen von Dateien bedeutet
+
+note-unsaved-lost = Die ungespeicherten Änderungen gehen verloren.
+note-current-ontology = Es ist die aktuelle Ontologie; danach gibt es keine.
+note-declares = Sie deklariert { $count ->
+    [one] { $count } Entität
+   *[other] { $count } Entitäten
+    }.
+note-become-undeclared = { $count ->
+    [one] { $count } nur hier deklarierte Entität wird in anderen Dateien noch verwendet und ist
+   *[other] { $count } nur hier deklarierte Entitäten werden in anderen Dateien noch verwendet und sind
+    } danach undeklariert: { $names }.
+note-imported = { $files } { $count ->
+    [one] importiert
+   *[other] importieren
+    } sie ({ $iri }); der Import wird neu aufgelöst, aus dem Web oder gar nicht.
+note-catalog-unused = Derzeit löst kein Import des Projekts darüber auf.
+note-catalog-used = Der Import von { $iri } in { $files } löst darüber auf; er wird neu aufgelöst, aus einem anderen Katalog, dem Web oder gar nicht.
+note-project-settings = Das sind die Projekteinstellungen: Name, Inhaltssprachen, Darstellung und die Regeln für neue Entitäten gehen auf ihre Standardwerte zurück.
+note-holds = Er enthält { $count ->
+    [one] { $count } Datei
+   *[other] { $count } Dateien
+    }.
+note-of-file = { $file }: { $note }
+note-gone-stays-open = { $file }: Die Datei ist schon weg; sie bleibt ungespeichert offen.
+note-nothing-depends = Keine andere Datei hängt davon ab.
+check-cannot-keep = Enthält einen Link oder einen Namen, der kein UTF-8 ist und sich nicht fürs Rückgängigmachen aufheben lässt; außerhalb von Noesis löschen
+check-too-large = Mehr als 64 MB: zu groß zum Aufheben fürs Rückgängigmachen; außerhalb von Noesis löschen
+undo-delete-files = { $count } Dateien löschen
+
+## Schritte an Dateien, die scheitern
+
+error-link-not-kept = { $file } ist ein Link, der sich nicht fürs Rückgängigmachen aufheben lässt
+error-name-not-kept = { $file } enthält { $name }, dessen Name sich nicht fürs Rückgängigmachen aufheben lässt
+error-in-trash = { $file } liegt im Papierkorb und kommt nur als Ganzes zurück
+error-trash-missing = { $file } liegt im Papierkorb, der nicht erreichbar ist
+error-gone-from-trash = { $file } liegt nicht mehr im Papierkorb
+error-not-restored = { $file } lässt sich nicht aus dem Papierkorb zurückholen: { $why }
+error-trash-refused = Der Papierkorb hat { $file } abgelehnt, und ohne Rückgängig wäre sie endgültig weg; sie bleibt ({ $why })
+error-trash-untracked = { $file } liegt im Papierkorb, der aber nicht sagen kann, wo; die anderen Dateien wurden zurückgelegt, diese bitte selbst aus dem Papierkorb holen ({ $why })
+error-trash-refused-too-large = { $file }: vom Papierkorb abgelehnt und zu groß zum Aufheben fürs Rückgängigmachen
+error-too-large-to-keep = { $file } ist zu groß zum Aufheben fürs Rückgängigmachen
+undo-merge = Externe Änderungen zusammenführen
+
+## Aufgaben: Titel, Schritte und Fehler
+
+task-load = { $file } laden
+task-fetch = { $iri } abrufen
+task-step-of = { $step } · { $ended } von { $count }
+
+## Fehler
+
+error-tasks = Die Aufgabenverwaltung lässt sich nicht starten: { $why }
+error-stopped = Der Kern läuft nicht mehr
+error-cancelled = Abgebrochen
+error-source-mapping = Der Quelltext von { $doc } ließ sich nicht vorbereiten: { $why }
+error-reload = Neu laden ist gescheitert: { $why }
+error-no-project = Es ist kein Projekt offen
+error-no-project-settings = Ein als einzelne Datei geöffnetes Projekt hat keine Projekteinstellungen
+error-settings = Projekteinstellungen: { $why }
+error-already-open = Es ist schon ein Projekt offen
+error-unsaved-changes = { $count ->
+    [one] { $count } Dokument hat
+   *[other] { $count } Dokumente haben
+    } ungespeicherte Änderungen
+error-not-loaded = { $file } ist nicht geladen
+error-unknown-entity = Kein geladenes Dokument nennt <{ $iri }>
+error-unknown-task = Die Aufgabe { $id } gibt es nicht, oder sie lässt sich nicht abbrechen
+error-syntax = { $file } hat einen Syntaxfehler in Zeile { $line }; erst beheben
+error-not-writable = { $file } lässt sich nicht als { $format } schreiben: { $why }
+error-encoding = { $file } ist als { $encoding } gespeichert; Noesis schreibt nur UTF-8 und US-ASCII
+error-read-only = { $file } ist schreibgeschützt
+error-io = { $file }: { $why }
+error-outside-project = { $file } liegt nicht im Projektordner
+error-not-found = { $file } gibt es nicht
+error-not-utf8 = { $file } ist kein UTF-8-Text
+error-binary = { $file } ist eine Binärdatei
+error-too-large = { $file } hat { $size } Bytes, mehr als der Text-Tab öffnet
+error-rollback = { $why }; nicht zurückgelegt: { $files }
+error-changed-on-disk = { $file } hat sich auf der Platte geändert
+error-exists = { $file } gibt es schon
+error-preview-changed = Seit der Vorschau geändert; bitte noch einmal ansehen
+error-missing-declarations = { $format } braucht Deklarationen von { $iris }
+error-open = { $file } lässt sich nicht öffnen: { $why }
+error-no-cache-folder = Es gibt keinen Cache-Ordner; bitte einen angeben
+error-settings-newer = { $file } hat Version { $version } und stammt von einem neueren Noesis; die Datei wird nicht geändert
+
+## Warum eine Datei nicht gespeichert wird
+
+save-unknown = { $doc } gibt es nicht
+save-rewrite = Speichern schreibt die { $format }-Datei von { $doc } in neuem Layout; das braucht eine Bestätigung
+save-encoding = { $doc } ist als { $encoding } gespeichert; Noesis speichert nur UTF-8 und US-ASCII
+save-character = { $file } deklariert { $encoding }, das „{ $character }“ nicht darstellen kann; UTF-8 deklarieren oder das Zeichen weglassen
+save-changed = { $file } wurde von einem anderen Programm geändert
+save-deleted = { $file } wurde von einem anderen Programm gelöscht oder verschoben
+save-io = { $file } lässt sich nicht speichern: { $why }
+save-no-writer = { $format }-Dokumente werden aus ihrem Quelltext gespeichert, nicht neu geschrieben
+save-writer-failed = Horned-OWL kann das Dokument nicht als { $format } schreiben: { $why }
+save-malformed = { $component } lässt sich nicht als { $format } speichern ({ $why }); berichtigen oder löschen
+save-lost = { $format } kann nicht darstellen: { $components }
+save-unreadable = Das geschriebene { $format } liest sich nicht zurück: { $why }
+
+## Warum der Kern eine Änderung ablehnt
+
+refused-invalid = Ungültig: { $why }
+refused-read-only = { $doc } ist schreibgeschützt ({ $reasons })
+refused-read-only-documents = Schreibgeschützt: { $documents }
+read-only-reason = { $reason ->
+    [OutsideProject] außerhalb des Projekts
+    [WriteProtected] Schreibschutz der Datei
+   *[LockedBySetting] durch eine Einstellung gesperrt
+    }
+refused-conflict = Konflikt: geplant auf { $expected }, jetzt { $current }: { $why }
+refused-overlap = inzwischen geändert: { $parts }
+refused-history = der Verlauf reicht nicht so weit zurück
+refused-revision = Die erwartete Revision { $expected } gibt es noch nicht (jetzt { $current })
+refused-source-pending = Der Quelltext von { $doc } wird noch zugeordnet
+touch-header = Kopf von { $doc }
+touch-prefix = Präfix { $prefix } von { $doc }
+touch-text = Text von { $doc }
+invalid-no-document = Es gibt kein Dokument { $doc }
+invalid-no-component = Es gibt keine Komponente { $id }
+invalid-key-in-use = { $id } hat schon eine Komponente
+invalid-key-not-issued = { $id } wurde nie vergeben
+invalid-duplicate = Eine gleiche Komponente gibt es schon als { $id }
+invalid-several-ontology-ids = Das Dokument hat schon eine Ontologie-ID ({ $id })
+invalid-ontology-id-stays = { $id } ist eine Ontologie-ID und lässt sich nicht verschieben
+invalid-same-document = { $id } ist schon im Zieldokument
+invalid-prefix-name = { $prefix } ist kein gültiger Präfixname
+invalid-iri = <{ $iri }> ist keine absolute IRI
+invalid-not-writable = Die Änderung lässt sich nicht in den Text von { $doc } schreiben: { $why }
+invalid-no-source = { $doc } hat keinen Quelltext
+invalid-input-language = Eingaben im { $language }-Quelltext von { $doc } werden nicht unterstützt
+invalid-text-edits = Ungültige Textänderungen für { $doc }: { $why }
+invalid-missing-declarations = { $format } braucht Deklarationen von { $iris } in { $doc }
+invalid-declaration-used = { $format } braucht in { $doc } die Deklarationen von { $iris }, die die Änderung entfernt
+invalid-unknown-prefix = { $doc } deklariert kein Präfix { $prefix }
+malformed-operands = { $construct } braucht mindestens { $min } Operanden, gefunden: { $found }
+malformed-version = Eine Versions-IRI braucht eine Ontologie-IRI
+malformed-annotated = { $construct } kann keine eigenen Annotationen tragen
+text-syntax = der Text hat einen Syntaxfehler in Zeile { $line }
+text-not-located = die Komponente ist im Text nicht zu finden: { $why }
+text-no-form = die Komponente lässt sich in dieser Syntax nicht schreiben: { $why }
+text-no-order = Umordnen braucht Turtle oder RDF/XML: { $format } schreibt in kanonischer Reihenfolge
+text-needs-declaration = der Frame von { $entity } braucht seine Deklaration
+text-ambiguous-prefix = das Präfix { $prefix } ist mehrfach deklariert
+text-partial = die Änderung betrifft nur einen Teil einer verschachtelten Struktur: { $why }
+text-check = der geschriebene Text passt nicht zum Modell: { $why }
+text-reads-differently = RDF kann diese Axiome nicht unverändert darstellen: { $components }; der Text würde gelesen als: { $read }. Die Axiome ändern oder in einem Format halten, das sie darstellt (Functional Syntax, OWL/XML)
+text-reads-nothing = nichts
+text-changes-elsewhere = die Änderung ließe Zeile { $line } anders lesen
+text-used-elsewhere = { $entity } dient im Frame in Zeile { $line } als { $kind ->
+    [Class] Klasse
+    [Datatype] Datentyp
+    [ObjectProperty] Objekteigenschaft
+   *[DataProperty] Dateneigenschaft
+    }; erst diese Verwendung ändern
+input-revisions = die Quelltexte sind bei { $sources }, das Modell bei { $model }
+input-edits = ungültige Textänderungen: { $why }
+input-unreadable = der Text ist nicht lesbar: { $why }
+input-language = Eingaben im { $language }-Quelltext werden nicht unterstützt
+list-semicolon = { $first }; { $rest }
+undo-map-source = Quelltext zuordnen
+undo-external-change = Änderung von außen
+undo-save = Speichern
+task-read-input = Eingabe in { $file } lesen
+undo-typing = Tippen
+error-decision-gone = Die Änderung, die auf eine Entscheidung wartet, gibt es nicht mehr
+error-no-web-import = { $address } ist kein Import aus dem Web
+error-file-step-gone = Den Schritt an den Dateien gibt es nicht mehr
+error-still-open = { $file } ist noch offen, obwohl die Datei weg ist; erst den Tab schließen
+error-done-not-undoable = „{ $step }“ ist erledigt, aber das Projekt wurde inzwischen geschlossen: Rückgängig ist nicht möglich
+undo-set-current = Aktuelle Ontologie festlegen
+error-copy-only-web = Kopieren lässt sich nur eine Ontologie aus dem Web
+error-catalog-outside = Ein Katalog außerhalb des Projekts leitet den Import ins Web
+undo-copy-to-project = { $name } ins Projekt kopieren
+task-refresh = { $address } neu abrufen
+error-offline-cached = Offline; die Kopie im Cache bleibt
+task-copy = { $what ->
+    [Items] { $count ->
+        [one] 1 Eintrag
+       *[other] { $count } Einträge
+    }
+   *[Files] { $count ->
+        [one] 1 Datei
+       *[other] { $count } Dateien
+    }
+    } kopieren
+undo-close-project = { $name } schließen
+task-add-loaded = Geladene Ontologien ins Modell übernehmen
+task-open = { $name } öffnen
+task-reload = { $name } neu laden
+undo-close = Schließen
+undo-settings-follow = Einstellungen folgen verschobenen Dateien
+error-settings-change-gone = Die Änderung der Einstellungen gibt es nicht mehr
+error-merge-no-base = Zu { $file } gibt es keine gelesene oder geschriebene Fassung zum Zusammenführen
+task-merge = { $name } zusammenführen
+task-check = { $file } prüfen
+error-unreadable = { $file } ist nicht lesbar: { $why }
+error-merge-other-format = { $file } hat jetzt ein anderes Format; die Datei übernehmen oder die eigene Fassung behalten
+task-compare = { $file } vergleichen
+error-merge-stale = { $file } wurde beim Zusammenführen gespeichert oder neu gelesen; noch einmal zusammenführen
+error-merge-malformed = { $file } wurde nicht zusammengeführt: die Datei enthält { $component }, das fehlerhaft ist ({ $why }); dort berichtigen oder die Datei übernehmen
+error-not-merged = Nicht zusammengeführt: { $files }
+task-save = { $file } speichern
+task-save-documents = { $count } Dokumente speichern
+error-no-hash = { $hash } ist kein Hash einer Datei
+error-no-findings = Keine Befunde
+error-no-rule = Es gibt keine Regel { $rule }
+error-no-group = Es gibt keine Gruppe { $group }
+error-no-problem = Es gibt kein Problem { $id }
+undo-enable-rule = Regel { $rule } einschalten
+undo-disable-rule = Regel { $rule } ausschalten
+undo-enable-group = Gruppe { $group } einschalten
+undo-disable-group = Gruppe { $group } ausschalten
+undo-suppress = { $rule } unterdrücken
+undo-unsuppress = { $rule } nicht mehr unterdrücken
+undo-remove-targets = Sprachziele entfernen
+undo-set-targets = Sprachziele { $targets } festlegen
+error-targets-with = Sprachziele: { $why }
+error-no-target = Kein Profil und kein Name einer Beschreibungslogik: { $why }
+undo-change-setting = { $key } ändern
+error-several-problems = { $id } bezeichnet mehrere Probleme
+error-fix-only-jumps = Der Quickfix springt nur an eine Stelle
+error-fix-changes-nothing = Der Quickfix ändert nichts
+error-no-construct = Es gibt kein Konstrukt { $letter }
+error-window-closed = Das Fenster ist geschlossen
+source-rdf-xml = RDF/XML ist in der Quelltextansicht schreibgeschützt; im strukturierten Editor bearbeiten, der Text folgt
+source-preparing = Der Quelltext wird vorbereitet
+error-editor-closed = Der Quelltexteditor ist geschlossen
+source-stale = Der Text im Editor ist älter als der des Kerns
+source-edits-misfit = Die Eingaben passen nicht zum Text
+source-none = Das Dokument hat keinen Quelltext
+source-collision = Der Text hat sich dort geändert, wo getippt wurde
+source-keeps-changing = Der Text ändert sich ständig
+source-read-only = Das Dokument ist schreibgeschützt
+source-mapping = Der Quelltext wird zugeordnet; danach lässt er sich bearbeiten
+source-no-text = { $format }-Dateien haben in Noesis keinen Quelltext; beim Speichern werden sie neu geschrieben
+
+## Die Quelltextansicht
+
+task-index-entities = Entitäten indizieren
+task-check-problems = Ontologien auf Probleme prüfen
+task-index-model = Modell indizieren
+task-check-model = Modell prüfen
+task-collect-problems = Probleme zusammenstellen
+task-check-targets = Sprachziele prüfen
+task-check-simple = Einfache Eigenschaften und Deklarationen prüfen
+task-check-web = Ontologie-IRIs im Web prüfen
+task-locate-problems = Probleme in Quelltexten verorten
+task-find-residual = RDF-Aussagen ohne Axiom suchen
+task-read = { $file } lesen
+task-index-axioms = Axiome von { $file } indizieren, um offene Zeilen wiederherzustellen
+task-expressivity = Ausdrucksstärke von { $name } bestimmen
+task-expressivity-imports = Ausdrucksstärke der Importe von { $name } bestimmen
+task-explain-language = Sprache von { $name } erklären
+task-map-sources = Quelltexte zuordnen
+task-find-blocks = Blöcke für die Farben suchen
+error-core-shut-down = Der Kern wurde beendet
+error-source-not-taken = Der Schreiber hat den Quelltext nicht übernommen
+error-source-unparsed = Der Quelltext ist nicht lesbar
+error-mapping-panicked = Die Zuordnung ist abgestürzt
+task-map-source = { $file } zuordnen
+error-task-not-ended = Die Aufgabe endete nicht
+error-task-no-result = Die Aufgabe lieferte kein Ergebnis
+error-task-result-taken = Das Ergebnis der Aufgabe wurde schon abgeholt
+error-no-user-settings = Es gibt keine Benutzereinstellungen
+error-no-user-settings-to-change = Es gibt keine Benutzereinstellungen zu ändern
+error-setting-value = Das ist kein Wert für { $key }
+error-no-setting = Noesis hat keine Einstellung { $key }
+error-setting-layer = { $key } lässt sich auf dieser Ebene nicht setzen
+error-choose-local-file = Eine lokale Ontologiedatei wählen
+error-fix-needs-value = Der Quickfix braucht einen Wert
+error-no-iri-nor-name = { $value } ist weder eine IRI noch ein Name mit bekanntem Präfix
+error-problem-no-place = Das Problem hat keine Stelle
+error-problem-unnamed-place = Die Stelle dieses Problems lässt sich nicht benennen; in der Datei unterdrücken
+detail-command = Befehl { $command }: { $why }
+refused-stale = { $doc } hat sich geändert, seit die Datei neu gelesen wurde
+
+## Eigenschaften von Eigenschaften
+
+characteristic-functional = Funktional
+characteristic-inverse-functional = Invers funktional
+characteristic-transitive = Transitiv
+characteristic-symmetric = Symmetrisch
+characteristic-asymmetric = Asymmetrisch
+characteristic-reflexive = Reflexiv
+characteristic-irreflexive = Irreflexiv
+undo-delete-prefixes = { $count } Präfixe löschen
+undo-delete-rows = { $count ->
+    [one] Zeile löschen
+   *[other] { $count } Zeilen löschen
+    }
+undo-remove-declaration = Deklaration aus { $name } entfernen
+undo-delete-import = Import <{ $iri }> löschen
+
+## Felder mit einem Ausdruck: warum er sich nicht lesen lässt
+
+entry-no-form = Diese Gruppe hat keine Manchester-Form zum Bearbeiten
+entry-empty = Ausdruck eingeben
+entry-annotations = Annotationen gehören nicht zum Ausdruck; am Axiom hinzufügen
+entry-other-frames = Ausdruck ohne Rahmen anderer Entitäten eingeben
+entry-nothing = Der Text ergibt kein Axiom
+entry-several = Einen einzelnen Ausdruck eingeben; eine Liste ergibt mehrere Axiome
+entry-other-group = Der Text ergibt ein Axiom einer anderen Gruppe
+entry-no-class-expression = Klassenausdruck erwartet
+entry-no-operator = Zwischen Klassenausdrücken 'SubClassOf' oder 'EquivalentTo' verwenden
+entry-not-compound = Ein allgemeines Klassenaxiom braucht zusammengesetzte Klassenausdrücke
+entry-syntax = Syntaxfehler bei { $token }
+entry-incomplete = Syntaxfehler: der Ausdruck ist unvollständig
+entry-undefined-prefix = Nicht definiertes Präfix { $prefix }
+
+## Axiome aus einem schreibgeschützten Dokument verschieben
+
+check-read-only-move = { $name } ist schreibgeschützt; die Axiome lassen sich nicht verschieben (stattdessen kopieren)

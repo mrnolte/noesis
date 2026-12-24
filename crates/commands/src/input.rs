@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use syntax::{InputPlan, ReparseError, SourceText, Sources, TextEdit};
 
+use crate::Label;
 use crate::{Command, Transaction};
 
 /// Why an input could not be planned.
@@ -54,7 +55,7 @@ pub fn plan_input(
     doc: DocId,
     edits: Vec<TextEdit>,
     imports: &[&ParsedOntology],
-    label: impl Into<String>,
+    label: impl Into<Label>,
 ) -> Result<Transaction, InputError> {
     plan_input_planned(snapshot, sources, doc, edits, imports, label).map(|p| p.transaction)
 }
@@ -83,7 +84,7 @@ pub fn plan_input_planned(
     doc: DocId,
     edits: Vec<TextEdit>,
     imports: &[&ParsedOntology],
-    label: impl Into<String>,
+    label: impl Into<Label>,
 ) -> Result<PlannedInput, InputError> {
     if sources.revision() != snapshot.revision() {
         return Err(InputError::Revisions {

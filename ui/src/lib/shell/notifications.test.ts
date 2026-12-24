@@ -12,6 +12,7 @@ import { Notifications } from "./notifications.svelte";
 import { Workspace } from "./workspace.svelte";
 import { cleanUp, mountTest, uiSettingsOf, unmountTest } from "../../test/helpers";
 import { uiSettings } from "../settings.svelte";
+import { foreign } from "../i18n/i18n.svelte";
 
 /** The user's settings of these tests, with times of their own. */
 const INFO_SHOWS_MS = 7000;
@@ -172,7 +173,7 @@ describe("notifications", () => {
       selectInEntities: () => {},
     };
     ws.report(
-      new CoreError({ diagnostics: [], code: "SyntaxError", message: "/p/mfg.ttl has a syntax error in line 3; fix it first", rejection: null, field: null, unsaved: null, path: "/p/mfg.ttl", declarations: null, disk: null }),
+      new CoreError({ diagnostics: [], code: "SyntaxError", message: foreign("/p/mfg.ttl has a syntax error in line 3; fix it first"), rejection: null, field: null, unsaved: null, path: "/p/mfg.ttl", declarations: null, disk: null }),
     );
     const error = ws.notifications.balloons[0];
     expect(error.kind).toBe("error");

@@ -111,7 +111,7 @@ pub fn writer() -> (Writer, DocId, DocId, DocId) {
 /// A transaction based on the writer's latest revision.
 pub fn tx(writer: &Writer, commands: Vec<Command>) -> Transaction {
     Transaction {
-        label: "test".to_owned(),
+        label: "test".into(),
         commands,
         expected: writer.revision(),
     }

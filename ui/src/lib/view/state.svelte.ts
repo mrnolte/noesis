@@ -367,7 +367,7 @@ export class ViewState {
     if (this.shown !== key) return;
     // The row being edited changed on disk: the field keeps its text; the view catches up after editing.
     if (this.editing.outside) return;
-    const edited = event.label === EXTERNAL_CHANGE ? axiomOfKey(this.editing.key) : null;
+    const edited = event.label.id === EXTERNAL_CHANGE ? axiomOfKey(this.editing.key) : null;
     if (edited !== null && event.axioms.removed.some((id) => axiomKey(id) === edited)) {
       this.editing.outside = true;
       return;

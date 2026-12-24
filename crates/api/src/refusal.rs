@@ -1,0 +1,446 @@
+//! What the errors of the crates below say to the user: one message for each of their variants. What the system, a
+//! parser or a writer says stays in its own words.
+
+use std::fmt::Display;
+use std::io;
+use std::sync::Arc;
+
+use camino::Utf8Path;
+use commands::save::SaveError;
+use commands::{ConflictCause, InputError, Rejection, Touch, ViolationKind};
+use model::manchester::EntryProblem;
+use model::wellformed::Malformed;
+use model::{Comp, ReadOnly, ReadOnlyReason, SerializeError};
+use resolver::OpenError;
+use settings::SettingsError;
+use syntax::{NotWritable, WriteError};
+
+use crate::message::{Arg, Message, foreign, msg};
+
+/// The messages `items` one after the other, with `; ` between them.
+fn joined(items: impl IntoIterator<Item = Arg>) -> Arg {
+    let mut items: Vec<Arg> = items.into_iter().collect();
+    let Some(mut all) = items.pop() else {
+        return Arg::text("");
+    };
+    while let Some(first) = items.pop() {
+        all = Arg::message(msg!(
+            "list-semicolon",
+            first = same(first),
+            rest = same(all)
+        ));
+    }
+    all
+}
+
+/// The IRIs of `entities` in angle brackets, separated by `, `.
+fn iris(entities: &[(model::EntityKind, model::Iri)]) -> Arg {
+    let iris: Vec<String> = entities.iter().map(|(_, iri)| format!("<{iri}>")).collect();
+    Arg::text(iris.join(", "))
+}
+
+/// `shown` as it displays itself: ids and revisions.
+fn id(shown: impl Display) -> Arg {
+    Arg::text(shown.to_string())
+}
+
+pub(crate) fn io(path: &Utf8Path, err: &io::Error) -> Message {
+    msg!("error-io", file = file(path), why = same(id(err)))
+}
+
+pub(crate) fn open(err: &OpenError) -> Message {
+    match err {
+        OpenError::Io { path, source } => {
+            msg!(
+                "error-open",
+                file = file(path.clone()),
+                why = same(id(source))
+            )
+        }
+        OpenError::NoCacheFolder => msg!("error-no-cache-folder"),
+        OpenError::Cancelled => msg!("error-cancelled"),
+    }
+}
+
+pub(crate) fn settings(err: &SettingsError) -> Message {
+    match err {
+        SettingsError::Io { path, source } => io(path, source),
+        SettingsError::Syntax { path, message } => {
+            msg!(
+                "error-io",
+                file = file(path.clone()),
+                why = text(message.clone())
+            )
+        }
+        SettingsError::Newer { path, version } => msg!(
+            "error-settings-newer",
+            file = file(path.clone()),
+            version = same(id(version))
+        ),
+    }
+}
+
+pub(crate) fn save(err: &SaveError) -> Message {
+    match err {
+        SaveError::UnknownDocument(doc) => msg!("save-unknown", doc = same(id(doc))),
+        SaveError::ReadOnly(err) => read_only(err),
+        SaveError::RewriteNeedsConfirmation { doc, format } => {
+            msg!(
+                "save-rewrite",
+                doc = same(id(doc)),
+                format = same(id(format))
+            )
+        }
+        SaveError::UnsupportedEncoding { doc, encoding } => {
+            msg!(
+                "save-encoding",
+                doc = same(id(doc)),
+                encoding = same(id(encoding))
+            )
+        }
+        SaveError::NotInEncoding {
+            path,
+            encoding,
+            character,
+        } => msg!(
+            "save-character",
+            file = file(path.clone()),
+            encoding = same(id(encoding)),
+            character = same(id(character))
+        ),
+        SaveError::Serialize(err) => serialize(err),
+        SaveError::MissingDeclarations(err) => write(err),
+        SaveError::NotWritable(err) => not_writable(err),
+        SaveError::ExternallyChanged { path, .. } => {
+            msg!("save-changed", file = file(path.clone()))
+        }
+        SaveError::ExternallyDeleted { path } => msg!("save-deleted", file = file(path.clone())),
+        SaveError::Io { path, source } => {
+            msg!("save-io", file = file(path.clone()), why = same(id(source)))
+        }
+    }
+}
+
+pub(crate) fn serialize(err: &SerializeError) -> Message {
+    match err {
+        SerializeError::NoWriter(format) => msg!("save-no-writer", format = same(id(format))),
+        SerializeError::Write { format, message } => msg!(
+            "save-writer-failed",
+            format = same(id(format)),
+            why = text(message.clone())
+        ),
+        SerializeError::NotWritable {
+            format,
+            component,
+            reason,
+        } => msg!(
+            "save-malformed",
+            component = text(component.clone()),
+            format = same(id(format)),
+            why = message(malformed(reason))
+        ),
+        SerializeError::Lost {
+            format,
+            components,
+            more,
+        } => msg!(
+            "save-lost",
+            format = same(id(format)),
+            components = same(some(components.join(", "), *more))
+        ),
+        SerializeError::Unreadable { format, message } => msg!(
+            "save-unreadable",
+            format = same(id(format)),
+            why = text(message.clone())
+        ),
+    }
+}
+
+/// `names`, and how many `more` there are.
+pub(crate) fn some(names: String, more: usize) -> Arg {
+    match more {
+        0 => Arg::text(names),
+        more => Arg::message(msg!(
+            "names-and-more",
+            names = text(names),
+            count = number(more)
+        )),
+    }
+}
+
+pub(crate) fn write(err: &WriteError) -> Message {
+    match err {
+        WriteError::NotWritable(err) => not_writable(err),
+        WriteError::Serialize(err) => serialize(err),
+        WriteError::MissingDeclarations { format, entities } => {
+            const NAMED: usize = 3;
+            let named: Vec<String> = entities
+                .iter()
+                .take(NAMED)
+                .map(|(_, iri)| format!("<{iri}>"))
+                .collect();
+            msg!(
+                "error-missing-declarations",
+                format = same(id(format)),
+                iris = same(some(named.join(", "), entities.len().saturating_sub(NAMED)))
+            )
+        }
+    }
+}
+
+fn read_only(err: &ReadOnly) -> Message {
+    let reasons = err.reasons.iter().map(|reason| {
+        let reason = match reason {
+            ReadOnlyReason::OutsideProject => "OutsideProject",
+            ReadOnlyReason::WriteProtected => "WriteProtected",
+            ReadOnlyReason::LockedBySetting => "LockedBySetting",
+        };
+        Arg::message(msg!("read-only-reason", reason = case(reason)))
+    });
+    msg!(
+        "refused-read-only",
+        doc = same(id(err.doc)),
+        reasons = list(reasons)
+    )
+}
+
+pub(crate) fn rejection(err: &Rejection) -> Message {
+    match err {
+        Rejection::ReadOnly(documents) => msg!(
+            "refused-read-only-documents",
+            documents = same(joined(documents.iter().map(|d| Arg::message(read_only(d)))))
+        ),
+        Rejection::Conflict {
+            expected,
+            current,
+            cause,
+        } => msg!(
+            "refused-conflict",
+            expected = same(id(expected)),
+            current = same(id(current)),
+            why = message(conflict(cause))
+        ),
+        Rejection::UnknownRevision { expected, current } => msg!(
+            "refused-revision",
+            expected = same(id(expected)),
+            current = same(id(current))
+        ),
+        Rejection::SourcePending(doc) => msg!("refused-source-pending", doc = same(id(doc))),
+        Rejection::Invalid(violations) => msg!(
+            "refused-invalid",
+            why = same(joined(
+                violations.iter().map(|v| Arg::message(violation(&v.kind)))
+            ))
+        ),
+    }
+}
+
+pub(crate) fn conflict(cause: &ConflictCause) -> Message {
+    match cause {
+        ConflictCause::Overlap(touches) => msg!(
+            "refused-overlap",
+            parts = same(joined(touches.iter().map(|t| Arg::message(touch(t)))))
+        ),
+        ConflictCause::HistoryExpired => msg!("refused-history"),
+    }
+}
+
+fn touch(touch: &Touch) -> Message {
+    match touch {
+        Touch::Component(at) => foreign(format!("{at:?}")),
+        Touch::Header(doc) => msg!("touch-header", doc = same(id(doc))),
+        Touch::Prefix(doc, prefix) => msg!(
+            "touch-prefix",
+            prefix = code(format!("{prefix}:")),
+            doc = same(id(doc))
+        ),
+        Touch::Text(doc) => msg!("touch-text", doc = same(id(doc))),
+    }
+}
+
+pub(crate) fn violation(kind: &ViolationKind) -> Message {
+    use ViolationKind as V;
+    let component = |at: &model::AxiomId| Arg::text(format!("{at:?}"));
+    match kind {
+        V::UnknownDocument(doc) => msg!("invalid-no-document", doc = same(id(doc))),
+        V::UnknownComponent(at) => msg!("invalid-no-component", id = same(component(at))),
+        V::KeyInUse(at) => msg!("invalid-key-in-use", id = same(component(at))),
+        V::KeyNotIssued(at) => msg!("invalid-key-not-issued", id = same(component(at))),
+        V::Duplicate { existing } => msg!("invalid-duplicate", id = same(component(existing))),
+        V::Malformed(rule) => malformed(rule),
+        V::SeveralOntologyIds { existing } => {
+            msg!(
+                "invalid-several-ontology-ids",
+                id = same(component(existing))
+            )
+        }
+        V::OntologyIdNotMovable(at) => {
+            msg!("invalid-ontology-id-stays", id = same(component(at)))
+        }
+        V::SameDocument(at) => msg!("invalid-same-document", id = same(component(at))),
+        V::InvalidPrefixName(prefix) => {
+            msg!("invalid-prefix-name", prefix = code(prefix.clone()))
+        }
+        V::InvalidNamespace(namespace) => msg!("invalid-iri", iri = text(namespace.clone())),
+        V::NotWritable { doc, reason } => msg!(
+            "invalid-not-writable",
+            doc = same(id(doc)),
+            why = message(not_writable(reason))
+        ),
+        V::NoSourceText(doc) => msg!("invalid-no-source", doc = same(id(doc))),
+        V::InputNotSupported { doc, language } => msg!(
+            "invalid-input-language",
+            language = same(id(language)),
+            doc = same(id(doc))
+        ),
+        V::InvalidTextEdits { doc, reason } => msg!(
+            "invalid-text-edits",
+            doc = same(id(doc)),
+            why = text(reason.clone())
+        ),
+        V::MissingDeclarations {
+            doc,
+            format,
+            entities,
+        } => msg!(
+            "invalid-missing-declarations",
+            format = same(id(format)),
+            iris = same(iris(entities)),
+            doc = same(id(doc))
+        ),
+        V::DeclarationStillUsed {
+            doc,
+            format,
+            entities,
+        } => msg!(
+            "invalid-declaration-used",
+            format = same(id(format)),
+            iris = same(iris(entities)),
+            doc = same(id(doc))
+        ),
+        V::UnknownPrefix { doc, prefix } => msg!(
+            "invalid-unknown-prefix",
+            doc = same(id(doc)),
+            prefix = code(format!("{prefix}:"))
+        ),
+    }
+}
+
+pub(crate) fn malformed(rule: &Malformed) -> Message {
+    match rule {
+        Malformed::TooFewOperands {
+            construct,
+            min,
+            found,
+        } => msg!(
+            "malformed-operands",
+            construct = text(*construct),
+            min = same(id(min)),
+            found = same(id(found))
+        ),
+        Malformed::NotAbsoluteIri(iri) => msg!("invalid-iri", iri = same(id(iri))),
+        Malformed::VersionWithoutOntologyIri => msg!("malformed-version"),
+        Malformed::NotAnnotatable(construct) => {
+            msg!("malformed-annotated", construct = text(*construct))
+        }
+    }
+}
+
+pub(crate) fn not_writable(err: &NotWritable) -> Message {
+    let components = |comps: &[Arc<Comp>]| match comps {
+        [] => Arg::message(msg!("text-reads-nothing")),
+        comps => {
+            let shown: Vec<String> = comps.iter().map(|comp| syntax::describe(comp)).collect();
+            Arg::text(shown.join("; "))
+        }
+    };
+    match err {
+        NotWritable::SyntaxError { line } => msg!("text-syntax", line = same(id(line))),
+        NotWritable::NotLocated(what) => msg!("text-not-located", why = text(what.clone())),
+        NotWritable::NoForm(what) => msg!("text-no-form", why = text(what.clone())),
+        NotWritable::NoOwnOrder(err) => msg!("text-no-order", format = same(id(err.format))),
+        NotWritable::NeedsDeclaration(entity) => {
+            msg!("text-needs-declaration", entity = text(entity.clone()))
+        }
+        NotWritable::AmbiguousPrefix(prefix) => {
+            msg!("text-ambiguous-prefix", prefix = code(format!("{prefix}:")))
+        }
+        NotWritable::Partial(what) => msg!("text-partial", why = text(what.clone())),
+        NotWritable::Check(what) => msg!("text-check", why = text(what.clone())),
+        NotWritable::ReadsDifferently {
+            components: held,
+            reads_as,
+        } => msg!(
+            "text-reads-differently",
+            components = same(components(held)),
+            read = same(components(reads_as))
+        ),
+        NotWritable::ChangesElsewhere { line } => {
+            msg!("text-changes-elsewhere", line = same(id(line)))
+        }
+        NotWritable::UsedElsewhere {
+            entity,
+            used_as,
+            line,
+        } => msg!(
+            "text-used-elsewhere",
+            entity = code(entity.clone()),
+            kind = case(crate::message::kind_case(*used_as)),
+            line = same(id(line))
+        ),
+    }
+}
+
+pub(crate) fn external(err: &commands::ExternalRejection) -> Message {
+    match err {
+        commands::ExternalRejection::Stale(doc) => {
+            msg!("refused-stale", doc = same(id(doc)))
+        }
+    }
+}
+
+pub(crate) fn input(err: &InputError) -> Message {
+    match err {
+        InputError::Revisions { model, sources } => msg!(
+            "input-revisions",
+            sources = same(id(sources)),
+            model = same(id(model))
+        ),
+        InputError::UnknownDocument(doc) => msg!("invalid-no-document", doc = same(id(doc))),
+        InputError::NoSourceText(doc) => msg!("invalid-no-source", doc = same(id(doc))),
+        InputError::InvalidTextEdits(why) => msg!("input-edits", why = text(why.clone())),
+        InputError::Reparse(err) => match err {
+            syntax::ReparseError::Edit(err) => foreign(err.to_string()),
+            syntax::ReparseError::Unreadable(why) => {
+                msg!("input-unreadable", why = text(why.clone()))
+            }
+            syntax::ReparseError::Unsupported(language) => {
+                msg!("input-language", language = same(id(language)))
+            }
+        },
+    }
+}
+
+pub(crate) fn entry(problem: &EntryProblem) -> Message {
+    match problem {
+        EntryProblem::NoForm => msg!("entry-no-form"),
+        EntryProblem::Empty => msg!("entry-empty"),
+        EntryProblem::Annotations => msg!("entry-annotations"),
+        EntryProblem::OtherFrames => msg!("entry-other-frames"),
+        EntryProblem::Nothing => msg!("entry-nothing"),
+        EntryProblem::Several => msg!("entry-several"),
+        EntryProblem::OtherGroup => msg!("entry-other-group"),
+        EntryProblem::NoClassExpression => msg!("entry-no-class-expression"),
+        EntryProblem::NoOperator => msg!("entry-no-operator"),
+        EntryProblem::NotCompound => msg!("entry-not-compound"),
+        EntryProblem::Token(token) => msg!("entry-syntax", token = code(token.clone())),
+        EntryProblem::Incomplete => msg!("entry-incomplete"),
+        EntryProblem::UndefinedPrefix(prefix) => {
+            msg!(
+                "entry-undefined-prefix",
+                prefix = code(format!("{prefix}:"))
+            )
+        }
+        EntryProblem::Reader(said) => foreign(said.clone()),
+    }
+}

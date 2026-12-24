@@ -1124,7 +1124,7 @@ pub async fn restore_windows(
     }) {
         if let Err(err) = crate::editors::reopen(&app, owner, &label, geometry) {
             tracing::warn!(
-                message = err.message,
+                message = %err.message,
                 label,
                 "cannot open the editor window again"
             );

@@ -28,7 +28,7 @@ function diagnostic(fix: Omit<QuickFix, "key">, key = "k"): Diagnostic {
 }
 
 const preview = (over: Partial<QuickFixPreview> = {}): QuickFixPreview => ({ key: "p", files: [], label: foreign("Fix"), added: [], removed: [], other: [], confirm: false, ...over });
-const changedError = { diagnostics: [], code: "PreviewChanged", message: "changed", rejection: null, field: null, unsaved: null, path: null };
+const changedError = { diagnostics: [], code: "PreviewChanged", message: foreign("changed"), rejection: null, field: null, unsaved: null, path: null };
 const title = foreign;
 const question = () => ws?.dialog.find("quickfixInput")?.value ?? ws?.dialog.find("quickfixPreview")?.value ?? null;
 
@@ -84,7 +84,7 @@ describe("quick fixes", () => {
       if (cmd !== "preview_quick_fix") return undefined;
       const { input } = args as { input: string };
       asked.push(input);
-      if (input === "not an IRI") throw { ...changedError, code: "Invalid", message: "Not an absolute IRI" };
+      if (input === "not an IRI") throw { ...changedError, code: "Invalid", message: foreign("Not an absolute IRI") };
       return preview();
     });
     const w = ws!;
@@ -265,7 +265,7 @@ describe("quick fixes", () => {
   it("a_refused_fix_is_reported_once_and_not_planned_again", async () => {
     const calls = setup((cmd) => {
       if (cmd === "preview_quick_fix") return preview();
-      if (cmd === "apply_quick_fix") throw { diagnostics: [], code: "Rejected", message: "refused", rejection: null, field: null, unsaved: null, path: null };
+      if (cmd === "apply_quick_fix") throw { diagnostics: [], code: "Rejected", message: foreign("refused"), rejection: null, field: null, unsaved: null, path: null };
       return undefined;
     });
     const done = await runFix(ws!, diagnostic({ title: title("Remove Import"), kind: { type: "Change", components: 1 } }), 0);

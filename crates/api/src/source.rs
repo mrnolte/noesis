@@ -65,7 +65,7 @@ pub struct SourceView {
     /// Whether input is taken.
     pub editable: bool,
     /// Why not, for the bar at the top of the tab.
-    pub reason: Option<String>,
+    pub reason: Option<Message>,
 }
 
 /// One highlighted range.
@@ -156,7 +156,7 @@ pub struct InputResult {
     /// text after the input, ascending, at each of which the editor has one line break the core has not.
     pub joined: Vec<usize>,
     /// Why the input was not taken.
-    pub message: Option<String>,
+    pub message: Option<Message>,
 }
 
 /// Typed input the core did not place in its text: it stays with the editor until applied again, copied or
@@ -209,19 +209,15 @@ pub(crate) fn language_name(language: SyntaxLanguage) -> &'static str {
     }
 }
 
-/// Why an RDF/XML text cannot be edited, for the bar at the top of the tab.
-const RDF_XML_READ_ONLY: &str = "RDF/XML is read-only in the source view; edit it in the structured editor, and \
-     the text follows";
-
 /// Why the source text of `document`, in `language`, takes no input now; `None` if it does.
 pub(crate) fn input_blocked(
     document: &model::Document,
     language: SyntaxLanguage,
-) -> Option<&'static str> {
+) -> Option<Message> {
     if language == SyntaxLanguage::RdfXml {
-        Some(RDF_XML_READ_ONLY)
+        Some(msg!("source-rdf-xml"))
     } else if !document.editable().is_editable() {
-        Some("The document is read-only")
+        Some(msg!("source-read-only"))
     } else {
         None
     }
@@ -249,9 +245,9 @@ pub(crate) fn view_source(
             partial: true,
             doc: doc_ref,
             reason: Some(if language == SyntaxLanguage::RdfXml {
-                RDF_XML_READ_ONLY.to_owned()
+                msg!("source-rdf-xml")
             } else {
-                "The source text is being mapped; you can edit it once that is done".to_owned()
+                msg!("source-mapping")
             }),
             format,
             language: Some(language_name(language).to_owned()),
@@ -264,9 +260,7 @@ pub(crate) fn view_source(
             version: snapshot.revision().into(),
             partial: false,
             doc: doc_ref,
-            reason: Some(format!(
-                "{format} files have no source text in Noesis; they are written anew when saved"
-            )),
+            reason: Some(msg!("source-no-text", format = text(format.clone()))),
             format,
             language: None,
             text: String::new(),
@@ -274,7 +268,7 @@ pub(crate) fn view_source(
         });
     };
     let language = source.tree().language();
-    let reason = input_blocked(document, language).map(str::to_owned);
+    let reason = input_blocked(document, language);
     Ok(SourceView {
         version: snapshot.revision().into(),
         partial: false,

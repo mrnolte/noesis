@@ -8,6 +8,7 @@ import { Workspace } from "./workspace.svelte";
 import { cleanUp, mountTest, uiSettingsOf, until } from "../../test/helpers";
 import { ProjectSession } from "./session.svelte";
 import { uiSettings } from "../settings.svelte";
+import { foreign, msg } from "../i18n/i18n.svelte";
 
 afterEach(() => cleanUp());
 
@@ -15,7 +16,7 @@ function task(id: number, title: string, parent: number | null, progress: number
   return {
     id,
     parent,
-    title,
+    title: foreign(title),
     kind: "Load",
     priority: "High",
     cancellable,
@@ -106,9 +107,9 @@ describe("status bar", () => {
     mockWindows("main");
     const ws = new Workspace();
     mountTest(StatusBar, { target: document.body, props: { ws, format: null } });
-    ws.tasks = [{ ...task(1, "Open go", null, 0.4), step: "Load go-base.owl, chebi_import.owl +3 · 7 of 17" }];
+    ws.tasks = [{ ...task(1, "Open go", null, 0.4), step: msg("task-step-of", { step: { type: "Message", value: msg("task-load", { file: "go-base.owl" }) }, ended: 7, count: 17 }) }];
     flushSync();
-    expect(document.querySelector(".task .tt")?.textContent).toBe("Open go · Load go-base.owl, chebi_import.owl +3 · 7 of 17");
+    expect(document.querySelector(".task .tt")?.textContent).toBe("Open go · Load go-base.owl · 7 of 17");
     expect(document.querySelector(".task .more")).toBeNull();
   });
 

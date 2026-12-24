@@ -21,7 +21,12 @@ export const commands = {
 	/**  The page of the start window has drawn its content: the window shows, unless the first window was ready before. */
 	splashReady: () => __TAURI_INVOKE<void>("splash_ready"),
 	/**  Why the welcome window shows again, once: a failed opening, or `None`. */
-	welcomeError: () => __TAURI_INVOKE<string | null>("welcome_error"),
+	welcomeError: () => __TAURI_INVOKE<{
+	/**  The id of its words. */
+	id: string,
+	/**  What the words name, by the name the words use. */
+	args: { [key in string]: Arg },
+} | null>("welcome_error"),
 	/**  The version of the app, its system and its build. */
 	appInfo: () => __TAURI_INVOKE<AppInfo>("app_info"),
 	/**  The user's settings file, created empty if it is not there yet, to open as text. */
@@ -88,7 +93,12 @@ export const commands = {
 	 *  Closes this project window, whose project is closed or never opened, and shows the
 	 *  welcome window as `welcome` says, with `error` if the opening failed.
 	 */
-	closeProjectWindow: (welcome: WelcomeAfter, error: string | null) => typedError<null, ErrorDto>(__TAURI_INVOKE("close_project_window", { welcome, error })),
+	closeProjectWindow: (welcome: WelcomeAfter, error: {
+	/**  The id of its words. */
+	id: string,
+	/**  What the words name, by the name the words use. */
+	args: { [key in string]: Arg },
+} | null) => typedError<null, ErrorDto>(__TAURI_INVOKE("close_project_window", { welcome, error })),
 	/**
 	 *  „Exit“: closes every project window once every one agreed (each asks about its unsaved changes); the app ends
 	 *  when the last one is gone.
@@ -383,7 +393,7 @@ doc: DocIdDto | null } | null, ErrorDto>(__TAURI_INVOKE("problem_group_of", { pa
 	/**  What deleting files would mean. */
 	previewDeleteFiles: (paths: string[]) => typedError<DeleteFilesPreview, ErrorDto>(__TAURI_INVOKE("preview_delete_files", { paths })),
 	/**  Deletes files and folders as one undo step; returns its label. */
-	deleteFiles: (paths: string[], key: string) => typedError<string, ErrorDto>(__TAURI_INVOKE("delete_files", { paths, key })),
+	deleteFiles: (paths: string[], key: string) => typedError<Message, ErrorDto>(__TAURI_INVOKE("delete_files", { paths, key })),
 	/**  Moves a row in the source text. */
 	moveInText: (doc: DocIdDto, item: TextItemDto, before: 
 /**  A component of the document. */
@@ -710,8 +720,8 @@ export type AppInfo = {
 export type AppliedDto = {
 	/**  The revision after it; the current one if it had no effect. */
 	revision: RevisionDto,
-	/**  Its label. */
-	label: string,
+	/**  Its label; `None` if there was nothing to do. */
+	label: Message | null,
 	/**  Whether it changed anything; one without effect sends no event. */
 	effect: boolean,
 	/**  The documents with changed content. */
@@ -802,7 +812,7 @@ export type Check = {
 	/**  Whether it blocks. */
 	blocker: boolean,
 	/**  What is wrong, in one sentence. */
-	message: string,
+	message: Message,
 };
 
 /**  What kind of finding a [`Check`] is. */
@@ -1413,7 +1423,7 @@ export type EntriesFollowed = {
 	/**  The moves. */
 	moves: MovedFile[],
 	/**  Why the entries could not follow; they name the old places then. */
-	error: string | null,
+	error: Message | null,
 };
 
 /**  The kind of an [`ApiError`]. */
@@ -1485,7 +1495,7 @@ export type ErrorDto = {
 	/**  What kind of error. */
 	code: ErrorCode,
 	/**  What went wrong, in one sentence. */
-	message: string,
+	message: Message,
 	/**  Why the writer refused, for [`ErrorCode::Rejected`]. */
 	rejection: RejectionDto | null,
 	/**  What is wrong with the field, for [`ErrorCode::Field`]. */
@@ -1578,7 +1588,7 @@ export type FieldEditDto = {
 /**  Why a field edit cannot be planned: shown at the field. */
 export type FieldError = {
 	/**  What is wrong, in one sentence. */
-	message: string,
+	message: Message,
 	/**  Where in the text of the part, in UTF-16 code units. */
 	range: RangeDto | null,
 	/**  Which part of the field. */
@@ -1688,7 +1698,7 @@ export type FileConsequences = {
 	/**  What it is. */
 	kind: FileEntryKind,
 	/**  What follows from deleting it, from its role in the project, one sentence each. */
-	notes: string[],
+	notes: Message[],
 };
 
 /**  One file or folder. */
@@ -2060,7 +2070,7 @@ export type InputResult = {
 	 */
 	joined: number[],
 	/**  Why the input was not taken. */
-	message: string | null,
+	message: Message | null,
 };
 
 /**  What [`Core::inspect_paths`](crate::Core::inspect_paths) found. */
@@ -2330,7 +2340,7 @@ export type ModelChanged = {
 	 *  The label of the transaction or undo step; „Open <folder>“ for loading, „Close <folder>“ for closing,
 	 *  „External Change“ for files changed on disk.
 	 */
-	label: string,
+	label: Message,
 	/**  The documents with changed content. */
 	changed_docs: DocIdDto[],
 	/**
@@ -2512,7 +2522,7 @@ export type NewFileApplied = {
 	/**  The document of a new ontology, once loaded. */
 	doc: DocIdDto | null,
 	/**  The label of the undo step. */
-	label: string,
+	label: Message,
 };
 
 /**  What „New …“ in the Project tool window asks for. */
@@ -3258,7 +3268,7 @@ export type SaveErrorDto = {
 	/**  What kind of error. */
 	code: SaveErrorCode,
 	/**  What went wrong, in one sentence. */
-	message: string,
+	message: Message,
 	/**
 	 *  What the file holds now, for [`SaveErrorCode::ExternallyChanged`] and [`SaveErrorCode::ExternallyDeleted`]:
 	 *  the version a „Keep Mine“ is for.
@@ -3480,7 +3490,7 @@ export type SourceView = {
 	/**  Whether input is taken. */
 	editable: boolean,
 	/**  Why not, for the bar at the top of the tab. */
-	reason: string | null,
+	reason: Message | null,
 };
 
 /**  What the start window shows. */
@@ -3676,7 +3686,7 @@ export type TaskEndDto =
 /**  Failed. */
 { type: "Failed"; 
 /**  Why. */
-message: string };
+message: Message };
 
 /**  What happened to a task ([`TaskEvent`]). */
 export type TaskEventDto = 
@@ -3746,7 +3756,7 @@ export type TaskStatusDto = {
 	 */
 	parent: TaskIdDto | null,
 	/**  Its title, e.g. „Load bfo-core.owl“. */
-	title: string,
+	title: Message,
 	/**  Its kind. */
 	kind: TaskKindDto,
 	/**  Its priority. */
@@ -3758,7 +3768,7 @@ export type TaskStatusDto = {
 	/**  The fraction done, from 0 to 1; `None` if the task cannot tell. */
 	progress: number | null,
 	/**  The current step. */
-	step: string | null,
+	step: Message | null,
 	/**  The estimated remaining time in milliseconds. */
 	eta_ms: number | null,
 	/**
@@ -4030,7 +4040,7 @@ doc: DocIdDto };
 /**  A transaction from the UI ([`Transaction`]). */
 export type TransactionDto = {
 	/**  What it does, for the undo menu. */
-	label: string,
+	label: Message,
 	/**  The commands, applied in order. */
 	commands: CommandDto[],
 	/**  The revision the UI planned it on. */
@@ -4123,9 +4133,9 @@ export type UndoStateDto = {
 	/**  The revision it describes. */
 	revision: RevisionDto,
 	/**  The label of the next undo step. */
-	undo: string | null,
+	undo: Message | null,
 	/**  The label of the next redo step. */
-	redo: string | null,
+	redo: Message | null,
 	/**  Steps on the undo stack. */
 	undo_len: number,
 	/**  Steps on the redo stack. */
@@ -4241,7 +4251,7 @@ export type ViolationDto = {
 	/**  What is wrong. */
 	kind: ViolationKindDto,
 	/**  What is wrong, in one sentence. */
-	message: string,
+	message: Message,
 };
 
 /**  What is wrong with a command ([`ViolationKind`]); response-only diagnostics can add locations and rule ids. */
@@ -4269,7 +4279,7 @@ existing: AxiomIdDto } |
 /**  An OWL 2 structural rule is violated. */
 { type: "Malformed"; 
 /**  Which and how. */
-reason: string } | 
+reason: Message } | 
 /**  The document would get a second ontology id. */
 { type: "SeveralOntologyIds"; 
 /**  The ontology id it has. */
@@ -4295,7 +4305,7 @@ namespace: string } |
 /**  The document. */
 doc: DocIdDto; 
 /**  Why. */
-reason: string } | 
+reason: Message } | 
 /**  The document has no source text. */
 { type: "NoSourceText"; 
 /**  The document. */
@@ -4311,7 +4321,7 @@ language: string } |
 /**  The document. */
 doc: DocIdDto; 
 /**  Why. */
-reason: string } | 
+reason: Message } | 
 /**  The document declares no such prefix. */
 { type: "UnknownPrefix"; 
 /**  The document. */

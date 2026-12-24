@@ -16,11 +16,13 @@ mod handle;
 mod manager;
 pub mod pause;
 mod task;
+mod words;
 
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use context::TaskCtx;
-pub use event::{Progress, TaskEnd, TaskEvent, TaskState, TaskStatus};
+pub use event::{Children, Progress, TaskEnd, TaskEvent, TaskState, TaskStatus};
 pub use group::TaskGroup;
 pub use handle::{Outcome, TaskHandle};
 pub use manager::{Config, DEFAULT_IDLE, DEFAULT_IO_THREADS, PROGRESS_INTERVAL, TaskManager};
 pub use task::{Pool, Priority, Task, TaskError, TaskId, TaskKind};
+pub use words::Words;

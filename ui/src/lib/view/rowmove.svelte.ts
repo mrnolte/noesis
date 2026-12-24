@@ -1,6 +1,7 @@
 // Moving rows of a view tab: in the text of the ontology (Move Up/Down, the grip) and to another ontology (the pill).
 
 import { commands, type AxiomIdDto, type MovePreview, type Row, type TextItemDto } from "../api/bindings";
+import { worded } from "../i18n/i18n.svelte";
 import { call } from "../api/core";
 import { startDrag } from "../drag/drag.svelte";
 import { icons } from "../icons";
@@ -156,7 +157,7 @@ export class RowMoves {
           item.pending = false;
           const blocker = preview?.checks.find((c) => c.blocker)?.message;
           if (preview === null) item.blocked = "Cannot Be Planned";
-          else if (blocker !== undefined) item.blocked = blocker;
+          else if (blocker !== undefined) item.blocked = worded(blocker);
           else if (preview.imports.length > 0) item.sign = `Needs an Import (${preview.imports.map((p) => p.name).join(", ")}): Opens Move Axioms`;
         });
     });

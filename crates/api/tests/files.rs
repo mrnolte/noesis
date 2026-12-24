@@ -428,7 +428,7 @@ fn copying_task(events: &Receiver<Event>) -> TaskIdDto {
     while Instant::now() < end {
         if let Ok(Event::TaskProgress(TaskEventDto::Queued { status })) =
             events.recv_timeout(Duration::from_millis(100))
-            && status.title.starts_with("Copy ")
+            && status.title.english().starts_with("Copy ")
         {
             return status.id;
         }

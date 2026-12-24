@@ -387,7 +387,7 @@ fn rejections_are_response_diagnostics_only() {
         rules::COMMAND_INVALID
     );
     assert!(
-        ErrorDto::from(&api::ApiError::Invalid("test".into()))
+        ErrorDto::from(&api::ApiError::Invalid(api::foreign("test")))
             .diagnostics
             .is_empty()
     );
@@ -518,7 +518,7 @@ fn rejection_carries_diagnostics_without_error_dto() {
     let snapshot = core.snapshots().latest();
     let doc = snapshot.documents().next().expect("document").id();
     let set = |namespace: &str, expected| TransactionDto {
-        label: "Set prefix".into(),
+        label: api::foreign("Set prefix"),
         expected,
         commands: vec![CommandDto::SetPrefix {
             doc: doc.into(),
@@ -558,7 +558,7 @@ fn rejected_payload_uses_its_command_document() {
         .id();
     let error = core
         .execute(TransactionDto {
-            label: "Invalid namespace".into(),
+            label: api::foreign("Invalid namespace"),
             expected: snapshot.revision().into(),
             commands: vec![CommandDto::SetPrefix {
                 doc: target.into(),
@@ -894,7 +894,7 @@ fn resolver_diagnostic_id_survives_a_source_shift() {
     let before = find(&core, rules::IMPORT_UNRESOLVED).expect("import");
     let doc = before.location().and_then(|l| l.doc).expect("document");
     core.execute(TransactionDto {
-        label: "Add prefix".into(),
+        label: api::foreign("Add prefix"),
         expected: revision(&core),
         commands: vec![CommandDto::SetPrefix {
             doc: doc.into(),
@@ -982,7 +982,7 @@ fn syntax_and_catalog_diagnostic_ids_survive_a_source_shift() {
         .and_then(|l| l.doc)
         .expect("document");
     core.execute(TransactionDto {
-        label: "Add prefix before the syntax error".into(),
+        label: api::foreign("Add prefix before the syntax error"),
         expected: revision(&core),
         commands: vec![CommandDto::SetPrefix {
             doc: doc.into(),
@@ -2586,7 +2586,7 @@ fn keep_does_not_change_value_after_an_intervening_removal() {
         label_axiom(&core, &d, "C"),
     );
     core.execute(TransactionDto {
-        label: "Remove A".into(),
+        label: api::foreign("Remove A"),
         expected: revision(&core),
         commands: vec![CommandDto::RemoveComponent { id: a.into() }],
     })
@@ -2670,7 +2670,7 @@ fn a_change_elsewhere_between_planning_and_the_writer_lets_the_fix_apply() {
         let applying = scope.spawn(|| core.apply_quick_fix(&d.id, &keep.key, None, &preview.key));
         assert!(hold.reached(GUARD));
         core.execute(TransactionDto {
-            label: "Prefix x".into(),
+            label: api::foreign("Prefix x"),
             expected: revision(&core),
             commands: vec![CommandDto::SetPrefix {
                 doc: doc.into(),
@@ -2728,7 +2728,7 @@ fn a_change_between_planning_and_the_writer_is_not_taken_as_previewed() {
         assert!(hold.reached(GUARD));
         // C goes while the fix, planned to remove A and C, is on its way to the writer.
         core.execute(TransactionDto {
-            label: "Remove C".into(),
+            label: api::foreign("Remove C"),
             expected: revision(&core),
             commands: vec![CommandDto::RemoveComponent { id: c.into() }],
         })
@@ -2820,7 +2820,7 @@ fn a_header_conflict_of_both_iris_points_at_the_ontology() {
     let doc = doc_of(&core);
     let expected = revision(&core);
     let set = |s: &str| TransactionDto {
-        label: "Header".into(),
+        label: api::foreign("Header"),
         expected,
         commands: vec![
             CommandDto::SetOntologyIri {
@@ -2874,7 +2874,7 @@ fn version_conflict_points_at_the_version_iri() {
     let doc = doc_of(&core);
     let expected = revision(&core);
     let set = |s: &str| TransactionDto {
-        label: "Version".into(),
+        label: api::foreign("Version"),
         expected,
         commands: vec![CommandDto::SetVersionIri {
             doc: doc.into(),
@@ -2921,7 +2921,7 @@ fn unknown_revision_keeps_the_command_document() {
         .id();
     let err = core
         .execute(TransactionDto {
-            label: "Prefix".into(),
+            label: api::foreign("Prefix"),
             expected: RevisionDto(revision(&core).0 + 100),
             commands: vec![CommandDto::SetPrefix {
                 doc: target.into(),

@@ -10,6 +10,7 @@ import ToolArea from "./ToolArea.svelte";
 import ToolWindow from "./ToolWindow.svelte";
 import { uiSettings } from "../settings.svelte";
 import { cleanUp, emitCore, mountTest, pressAt, uiSettingsOf, unmountTest, until, windowKeys } from "../../test/helpers";
+import { foreign } from "../i18n/i18n.svelte";
 
 let component: ReturnType<typeof mount> | null = null;
 
@@ -604,7 +605,7 @@ describe("tool windows", () => {
         };
       if (cmd === "read_file") {
         const path = (args as { path: string }).path;
-        if (path === "logo.png") throw { code: "Binary", message: "binary", rejection: null, field: null, unsaved: null };
+        if (path === "logo.png") throw { code: "Binary", message: foreign("binary"), rejection: null, field: null, unsaved: null };
         return { path, text: `text of ${path}`, hash: "h" };
       }
       return null;

@@ -4,6 +4,7 @@
 import { ChangeSet, type EditorState, type Text } from "@codemirror/state";
 import type { DraftDto, InputDto, InputResult, TextEditDto } from "../api/bindings";
 import { editorText } from "../text/lineBreaks";
+import { worded } from "../i18n/i18n.svelte";
 
 const DEBOUNCE = 150;
 
@@ -264,8 +265,9 @@ export class InputQueue {
             : this.resync(result.resync, result.version, kept);
           if (this.released && keeps) this.lost = true;
           if (result.applied) this.hooks.taken?.();
-          if (keeps) this.hooks.kept?.(result.message ?? "");
-          else this.hooks.reset?.(result.message ?? "");
+          const said = result.message ? worded(result.message) : "";
+          if (keeps) this.hooks.kept?.(said);
+          else this.hooks.reset?.(said);
         } else if (!result.applied) {
           // Refused for what it says: the base stays, the text stays the editor's.
           this.notTaken = changes;

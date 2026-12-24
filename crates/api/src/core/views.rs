@@ -211,7 +211,7 @@ impl Core {
         let mut editors = state.session.lock_editors();
         let editor = editors
             .open(owner, doc, editor)
-            .ok_or_else(|| ApiError::SourceReadOnly("The window is closed".to_owned()))?;
+            .ok_or_else(|| ApiError::SourceReadOnly(msg!("error-window-closed")))?;
         if let Some(source) = source {
             editors.set_base(editor, view.version.into(), source);
         }
@@ -245,7 +245,7 @@ impl Core {
         let mut view = view_source(state, &snapshot, &sources, doc, pending)?;
         view.partial = self.partial(&sources, [doc]);
         if view.partial && view.text.is_empty() {
-            view.reason = Some("The source text is being prepared".to_owned());
+            view.reason = Some(msg!("source-preparing"));
         }
         let source = sources.get(doc).cloned();
         let mut editors = state.session.lock_editors();
@@ -372,9 +372,7 @@ impl Core {
             .lock_editors()
             .get(editor, owner, input.base.into());
         let Some((doc, base)) = found else {
-            return Err(ApiError::SourceReadOnly(
-                "The source editor is closed".to_owned(),
-            ));
+            return Err(ApiError::SourceReadOnly(msg!("error-editor-closed")));
         };
         let this = InputRef {
             editor,
@@ -385,7 +383,7 @@ impl Core {
         let take = |source: Option<Arc<SourceText>>,
                     revision: model::Revision,
                     applied: bool,
-                    message: &str,
+                    message: Message,
                     drafts: Option<&[Draft]>| {
             let mut version = revision;
             if let Some(source) = &source {
@@ -411,10 +409,10 @@ impl Core {
                 resync: Some(source.map(|s| s.text().to_string()).unwrap_or_default()),
                 joined: Vec::new(),
                 drafts,
-                message: Some(message.to_owned()),
+                message: Some(message),
             }
         };
-        let latest_take = |core: &Core, message: &str| {
+        let latest_take = |core: &Core, message: Message| {
             let (snapshot, sources) = core.inner.snapshots.latest_with_sources();
             Ok(take(
                 sources.get(doc).cloned(),
@@ -426,7 +424,7 @@ impl Core {
         };
         // Refused for what it says: the editor keeps its text and sends it again with its next change, on the same
         // base, which stays as it was.
-        let not_taken = |message: String, diagnostics: Vec<Diagnostic>| InputResult {
+        let not_taken = |message: Message, diagnostics: Vec<Diagnostic>| InputResult {
             diagnostics,
             seq: input.seq,
             version: input.base,
@@ -437,11 +435,11 @@ impl Core {
             message: Some(message),
         };
         let Some(mut old) = base else {
-            return latest_take(self, "The editor text is older than the core's");
+            return latest_take(self, msg!("source-stale"));
         };
         let edits = input.edits.iter().map(|e| (e.from, e.to, e.text.as_str()));
         let Some(mut edits) = old.text().editor_edits(edits) else {
-            return latest_take(self, "The edits do not fit the text");
+            return latest_take(self, msg!("source-edits-misfit"));
         };
         // What collided with a change of the core, in the text of `old`: it stays with the editor as a draft.
         let mut drafts: Vec<Draft> = Vec::new();
@@ -449,9 +447,7 @@ impl Core {
         for _ in 0..5 {
             let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
             let Some(latest) = sources.get(doc).cloned() else {
-                return Err(ApiError::SourceReadOnly(
-                    "The document has no source text".to_owned(),
-                ));
+                return Err(ApiError::SourceReadOnly(msg!("source-none")));
             };
             // The editor typed on the latest text, as a rule; else its edits and drafts move onto it, and those
             // that touch the change become drafts.
@@ -475,7 +471,7 @@ impl Core {
                 ));
             }
             if edits.is_empty() && !drafts.is_empty() {
-                let message = "The text changed where you typed";
+                let message = msg!("source-collision");
                 return Ok(take(
                     Some(latest),
                     snapshot.revision(),
@@ -522,7 +518,7 @@ impl Core {
                             })
                             .unwrap_or_else(|| Arc::clone(&latest));
                         let drafts = moved_by(&drafts, &edits);
-                        let message = "The text changed where you typed";
+                        let message = msg!("source-collision");
                         return Ok(take(
                             Some(new),
                             applied.revision,
@@ -567,7 +563,10 @@ impl Core {
                         &sources,
                         &[vec![analysis::Target::Document(doc)]],
                     );
-                    return Ok(not_taken(rejection.to_string(), diagnostics));
+                    return Ok(not_taken(
+                        crate::refusal::rejection(&rejection),
+                        diagnostics,
+                    ));
                 }
             }
         }
@@ -579,7 +578,7 @@ impl Core {
             Some(latest),
             revision,
             false,
-            "The text keeps changing",
+            msg!("source-keeps-changing"),
             Some(&drafts),
         ))
     }

@@ -7,6 +7,7 @@ import type { FieldError, ValueTypes } from "../api/bindings";
 import FieldBox from "./FieldBox.svelte";
 import ValueTypeTag from "./ValueTypeTag.svelte";
 import { cleanUp, mountTest, unmountTest } from "../../test/helpers";
+import { foreign } from "../i18n/i18n.svelte";
 
 afterEach(() => cleanUp());
 
@@ -65,7 +66,7 @@ describe("answers to row fields", () => {
     await tick();
     box.textContent = "corrected";
     box.dispatchEvent(new Event("input", { bubbles: true }));
-    pending.resolve({ message: "Invalid first value", part: "Text", range: null });
+    pending.resolve({ message: foreign("Invalid first value"), part: "Text", range: null });
     await settle();
     expect(editor()?.textContent).toBe("corrected");
     expect(editor()?.getAttribute("aria-invalid")).toBe("false");
@@ -149,7 +150,7 @@ describe("answers to row fields", () => {
     await settle();
     document.querySelector<HTMLElement>(".fb")!.click();
     await settle();
-    pending.resolve({ message: "Not a value", range: null, part: "Text" });
+    pending.resolve({ message: foreign("Not a value"), range: null, part: "Text" });
     await settle();
     expect(editor()?.getAttribute("aria-invalid")).toBe("false");
     // The new session commits on its own, not held up by the commit of the old one.

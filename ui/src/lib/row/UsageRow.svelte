@@ -11,6 +11,7 @@
   import TableRow from "./TableRow.svelte";
   import Tokens from "./Tokens.svelte";
   import { classes, ids, marksForRow } from "../problems/anchors";
+  import { msg } from "../i18n/i18n.svelte";
 
   let { row }: { row: Row } = $props();
   const ctx = tab();
@@ -36,7 +37,7 @@
 
   function remove() {
     const text = row.tokens.map((t) => t.text).join("");
-    void ctx.run(`Delete ${text}`, [{ type: "RemoveComponent", id: row.id }]);
+    void ctx.run(msg("undo-delete", { name: text }), [{ type: "RemoveComponent", id: row.id }]);
   }
 
   /** Called by the list for Enter and Delete. */

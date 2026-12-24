@@ -10,6 +10,7 @@ import MoveAxioms from "./MoveAxioms.svelte";
 import NewEntity from "./NewEntity.svelte";
 import { Workspace, type NewEntityContext } from "./workspace.svelte";
 import { cleanUp, mountTest, unmountTest, until as untilEvery } from "../../test/helpers";
+import { foreign } from "../i18n/i18n.svelte";
 
 const until10 = (check: () => boolean) => untilEvery(check, 10);
 
@@ -58,7 +59,7 @@ function input(element: HTMLInputElement | null, value: string) {
 }
 
 /** The refusal of a change whose preview is out of date, as the bridge sends it. */
-const previewChanged = { diagnostics: [], code: "PreviewChanged", message: "changed", rejection: null, field: null, unsaved: null, path: null, declarations: null, disk: null };
+const previewChanged = { diagnostics: [], code: "PreviewChanged", message: foreign("changed"), rejection: null, field: null, unsaved: null, path: null, declarations: null, disk: null };
 
 describe("New Entity", () => {
   function mountNew(context: NewEntityContext) {
@@ -82,7 +83,7 @@ describe("New Entity", () => {
           generated_shown: generated.replace("http://e/mfg#", "mfg:"),
           iri: request.iri?.replace("mfg:", "http://e/mfg#") ?? generated,
           axioms: [[{ type: "Keyword", text: "Declaration" }]],
-          checks: request.name.trim() === "" ? [{ code: "NameMissing", blocker: true, message: "Enter a name" }] : [],
+          checks: request.name.trim() === "" ? [{ code: "NameMissing", blocker: true, message: foreign("Enter a name") }] : [],
           key: keyOf(request),
         };
         return preview;
@@ -92,7 +93,7 @@ describe("New Entity", () => {
         sent.push({ key, expected });
         if (key !== keyOf(request) || expected !== now.revision) throw previewChanged;
         made.push(request);
-        return { applied: { revision: 5, label: "New Class", effect: true, created: [] }, iri: request.iri ?? "http://e/mfg#CuttingTool" };
+        return { applied: { revision: 5, label: foreign("New Class"), effect: true, created: [] }, iri: request.iri ?? "http://e/mfg#CuttingTool" };
       }
       return null;
     });
@@ -141,7 +142,7 @@ describe("New Entity", () => {
       const iri = doc === 1 ? "http://e/mfg#Drill" : null;
       return {
         revision: 4, doc, generated: iri, generated_shown: iri, iri, axioms: [],
-        checks: iri ? [] : [{ code: "NoNamespace", blocker: true, message: "No namespace" }], key: `key:${doc}`,
+        checks: iri ? [] : [{ code: "NoNamespace", blocker: true, message: foreign("No namespace") }], key: `key:${doc}`,
       };
     });
     component = mountTest(NewEntity, {
@@ -366,7 +367,7 @@ describe("Move Axioms", () => {
       unchanged: [],
       axioms: [],
       imports: [],
-      checks: [{ code: "ImportCycle", blocker: false, message }],
+      checks: [{ code: "ImportCycle", blocker: false, message: foreign(message) }],
     });
     pending[2].reply(preview(6, "latest"));
     await until10(() => document.querySelector(".chk")?.textContent === "latest");
@@ -381,7 +382,7 @@ describe("Move Axioms", () => {
 
   /** The writer's refusal: the model changed since the preview. */
   const conflict = () => {
-    throw { code: "Rejected", message: "changed since", diagnostics: [], rejection: { type: "Conflict", expected: 4, current: 5, cause: { type: "HistoryExpired" } } };
+    throw { code: "Rejected", message: foreign("changed since"), diagnostics: [], rejection: { type: "Conflict", expected: 4, current: 5, cause: { type: "HistoryExpired" } } };
   };
 
   it("moving_axioms_changed_since_the_preview_shows_what_it_means_now", async () => {
@@ -389,11 +390,11 @@ describe("Move Axioms", () => {
     const expected: number[] = [];
     mockIPC((cmd, args) => {
       if (cmd === "preview_move") {
-        return { revision, moved: [{ doc: 3, key: 7 }], removed: [], unchanged: [], axioms: [], imports: [], checks: [{ code: "ImportCycle", blocker: false, message: `at ${revision}` }] } satisfies MovePreview;
+        return { revision, moved: [{ doc: 3, key: 7 }], removed: [], unchanged: [], axioms: [], imports: [], checks: [{ code: "ImportCycle", blocker: false, message: foreign(`at ${revision}`) }] } satisfies MovePreview;
       }
       if (cmd !== "move_axioms") return null;
       expected.push((args as { expected: number }).expected);
-      if (expected.length > 1) return { revision: 6, label: "Move Axiom to mfg", effect: true, created: [] };
+      if (expected.length > 1) return { revision: 6, label: foreign("Move Axiom to mfg"), effect: true, created: [] };
       revision = 5;
       return conflict();
     });
@@ -420,7 +421,7 @@ describe("Move Axioms", () => {
       if (cmd === "preview_delete_entities") return { revision, removed: [{ doc: 1, key: 7 }], per_document: [[1, "mfg", revision]], checks: [] };
       if (cmd !== "delete_entities") return null;
       expected.push((args as { expected: number }).expected);
-      if (expected.length > 1) return { revision: 6, label: "Delete Class A", effect: true, created: [] };
+      if (expected.length > 1) return { revision: 6, label: foreign("Delete Class A"), effect: true, created: [] };
       revision = 5;
       return conflict();
     });
@@ -454,7 +455,7 @@ describe("Move Axioms", () => {
       }
       if (cmd === "move_axioms") {
         moved.push(args);
-        return { revision: 5, label: "Move 2 Axioms to mfg-de", effect: true, created: [] };
+        return { revision: 5, label: foreign("Move 2 Axioms to mfg-de"), effect: true, created: [] };
       }
       return null;
     });
@@ -504,7 +505,7 @@ describe("files of the Project tool window", () => {
         return {
           path: `mods/${request.name}.${request.format === "RdfXml" ? "owl" : "ttl"}`,
           suggested_iri: `http://e/${request.name}`,
-          checks: request.name === "" ? [{ code: "NameMissing", blocker: true, message: "Enter a name" }] : [],
+          checks: request.name === "" ? [{ code: "NameMissing", blocker: true, message: foreign("Enter a name") }] : [],
           key: "k",
         };
       }
@@ -512,7 +513,7 @@ describe("files of the Project tool window", () => {
         made.push((args as { request: unknown }).request);
         return { path: "mods/tools.owl", doc: 7, label: "New Ontology tools.owl" };
       }
-      if (cmd === "undo_state") return { revision: 4, undo: "New Ontology tools.owl", redo: null, undo_len: 1, redo_len: 0 };
+      if (cmd === "undo_state") return { revision: 4, undo: foreign("New Ontology tools.owl"), redo: null, undo_len: 1, redo_len: 0 };
       return null;
     });
     const w = workspace();
@@ -618,7 +619,7 @@ describe("files of the Project tool window", () => {
         return {
           path: `mods/${request.name}`,
           suggested_iri: null,
-          checks: taken ? [{ code: "Exists", blocker: true, message: "mods/taken.md exists already" }] : [],
+          checks: taken ? [{ code: "Exists", blocker: true, message: foreign("mods/taken.md exists already") }] : [],
           key: request.name,
         };
       }
@@ -647,7 +648,7 @@ describe("files of the Project tool window", () => {
       mockIPC((cmd) => {
         if (cmd === "preview_new_file") return { path: "mods/x", suggested_iri: null, checks: [], key: "k" };
         if (cmd === "new_file") return { path: "mods/x", doc: null, label: `New ${kind} x` };
-        if (cmd === "undo_state") return { revision: 4, undo: `New ${kind} x`, redo: null, undo_len: 1, redo_len: 0 };
+        if (cmd === "undo_state") return { revision: 4, undo: foreign(`New ${kind} x`), redo: null, undo_len: 1, redo_len: 0 };
         if (cmd === "read_file") return { path: "mods/x", text: "", hash: "h" };
         return null;
       });
@@ -696,7 +697,7 @@ describe("files of the Project tool window", () => {
       if (cmd === "preview_delete_files")
         return {
           revision: 4,
-          files: [{ path: "mfg.ttl", kind: "Ontology", notes: ["mfg-de.ttl imports it (http://e/mfg); the import will be resolved anew."] }],
+          files: [{ path: "mfg.ttl", kind: "Ontology", notes: [foreign("mfg-de.ttl imports it (http://e/mfg); the import will be resolved anew.")] }],
           checks: [],
           trash: true,
           undoable: true,
@@ -706,7 +707,7 @@ describe("files of the Project tool window", () => {
         deleted.push((args as { paths: string[] }).paths);
         return "Delete mfg.ttl";
       }
-      if (cmd === "undo_state") return { revision: 4, undo: "Delete mfg.ttl", redo: null, undo_len: 1, redo_len: 0 };
+      if (cmd === "undo_state") return { revision: 4, undo: foreign("Delete mfg.ttl"), redo: null, undo_len: 1, redo_len: 0 };
       return null;
     });
     const w = workspace();
@@ -719,7 +720,7 @@ describe("files of the Project tool window", () => {
     [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Delete")?.click();
     await until10(() => closed);
     expect(deleted).toEqual([["mfg.ttl"]]);
-    expect(w.undoState?.undo).toBe("Delete mfg.ttl");
+    expect(w.undoState?.undo).toEqual(foreign("Delete mfg.ttl"));
   });
 
   it("delete_files_dialog_shows_the_preview_again_when_it_changed", async () => {
@@ -729,7 +730,7 @@ describe("files of the Project tool window", () => {
       calls.push([cmd, args]);
       if (cmd === "preview_delete_files") {
         previews++;
-        const notes = previews === 1 ? [] : ["Its unsaved changes are lost."];
+        const notes = previews === 1 ? [] : [foreign("Its unsaved changes are lost.")];
         return { revision: 4, files: [{ path: "a.ttl", kind: "Ontology", notes }], checks: [], trash: true, undoable: true, key: `k${previews}` };
       }
       if (cmd === "delete_files")

@@ -102,7 +102,7 @@ fn patch_of_a_long_list_has_the_rows_asked_for() {
     let far = view.general_class_axiom_ids[900];
     let gone = view.general_class_axiom_ids[901];
     core.execute(TransactionDto {
-        label: "Delete".to_owned(),
+        label: api::foreign("Delete"),
         commands: vec![CommandDto::RemoveComponent { id: gone }],
         expected: view.revision,
     })

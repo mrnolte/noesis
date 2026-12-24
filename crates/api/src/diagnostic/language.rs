@@ -651,7 +651,10 @@ impl Checking {
         let mut batch: Vec<(AxiomId, Vec<Hit>)> = Vec::new();
         let mut told_at = Instant::now();
         for (doc, ids) in visit {
-            ctx.step(format!("Check {}", crate::names::doc_label(snapshot, doc)));
+            ctx.step(msg!(
+                "task-check",
+                file = text(crate::names::doc_label(snapshot, doc))
+            ));
             for id in ids {
                 done += 1;
                 if done % 1024 == 0 {
@@ -674,7 +677,7 @@ impl Checking {
         findings.add(batch);
         (self.announce)();
         // What needs the other components: OWL 2 DL and the profile targets of each project document.
-        ctx.step("Check Simple Properties and Declarations");
+        ctx.step(msg!("task-check-simple"));
         let mut global = Vec::new();
         let mut failed = Vec::new();
         for doc in &frame.project {
@@ -749,8 +752,8 @@ impl Checking {
 impl Task for Checking {
     type Output = ();
 
-    fn title(&self) -> String {
-        "Check Language Targets".to_owned()
+    fn title(&self) -> tasks::Words {
+        msg!("task-check-targets").into()
     }
 
     fn kind(&self) -> TaskKind {

@@ -156,8 +156,12 @@ impl Core {
         let pass = self.language_filter(&snapshot, filter)?;
         let items: Vec<(Place, Option<&crate::violation::Told>)> = match key {
             LanguageGroupKey::Construct { letter } => {
-                let construct = model::language::construct(letter)
-                    .ok_or_else(|| ApiError::Invalid(format!("no construct {letter}")))?;
+                let construct = model::language::construct(letter).ok_or_else(|| {
+                    ApiError::Invalid(msg!(
+                        "error-no-construct",
+                        letter = text(letter.to_string())
+                    ))
+                })?;
                 details
                     .constructs
                     .get(&construct)

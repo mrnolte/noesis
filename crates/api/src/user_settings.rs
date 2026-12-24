@@ -7,6 +7,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use settings::{Layer, LayerFile, Setting, SettingValue};
 
 use crate::error::ApiError;
+use crate::message::msg;
 
 /// Is told that the user's settings changed.
 type Listener = dyn Fn() + Send + Sync;
@@ -209,7 +210,7 @@ impl UserSettings {
     pub fn file(&self) -> Result<Utf8PathBuf, ApiError> {
         let path = self
             .path()
-            .ok_or_else(|| ApiError::Invalid("There are no user settings".to_owned()))?;
+            .ok_or_else(|| ApiError::Invalid(msg!("error-no-user-settings")))?;
         if !path.exists() {
             let _one = self
                 .inner
@@ -241,7 +242,7 @@ impl UserSettings {
         const TRIES: usize = 3;
         let path = self
             .path()
-            .ok_or_else(|| ApiError::Invalid("There are no user settings to change".to_owned()))?;
+            .ok_or_else(|| ApiError::Invalid(msg!("error-no-user-settings-to-change")))?;
         {
             // One change of this process at a time; other programs are caught by the checked write.
             let _one = self

@@ -10,6 +10,7 @@ use model::{
 };
 use tasks::{Task, TaskCtx, TaskError, TaskKind};
 
+use crate::message::msg;
 use crate::project::ProjectState;
 
 /// The components of a document by key, equal ones in the order of [`order`].
@@ -128,11 +129,12 @@ pub(crate) struct Keying {
 impl Task for Keying {
     type Output = Keyed;
 
-    fn title(&self) -> String {
-        format!(
-            "Index Axioms of {} to Restore Open Rows",
-            crate::names::file_label(&self.document)
+    fn title(&self) -> tasks::Words {
+        msg!(
+            "task-index-axioms",
+            file = text(crate::names::file_label(&self.document))
         )
+        .into()
     }
 
     fn kind(&self) -> TaskKind {

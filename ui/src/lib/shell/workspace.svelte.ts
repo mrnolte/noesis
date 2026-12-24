@@ -22,15 +22,15 @@ import {
 } from "../api/bindings";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
-import { call, CoreError, newer } from "../api/core";
+import { call, CoreError, messageOf, newer } from "../api/core";
 import { EventStream } from "../api/stream";
 import { copyFolding, folding, type Folding } from "../view/flatten";
-import type { AxiomIdDto, EntityKindDto, TabTransfer, WideTables } from "../api/bindings";
+import type { AxiomIdDto, EntityKindDto, Message, TabTransfer, WideTables } from "../api/bindings";
 import type { EditorGroups, Side } from "./groups.svelte";
 import { Notifications, type Notification, type NotificationAction } from "./notifications.svelte";
 import type { DialogRequest } from "./dialogs.svelte";
 import { openLocation } from "../problems/navigate";
-import { worded } from "../i18n/i18n.svelte";
+import { msg, worded } from "../i18n/i18n.svelte";
 import { runFix } from "../problems/quickfix";
 import type { Reveal } from "../problems/navigate";
 import type { Saving, SourceLeaveAction } from "./saving.svelte";
@@ -52,8 +52,8 @@ import type { MenuEntry } from "./menu";
 import { applyTabDrop, type TabDrop } from "./tabdrop";
 import { pointer, scopeMenu, type ScopeSetting } from "./scope";
 
-/** The label of the change the core makes when files changed on disk. */
-export const EXTERNAL_CHANGE = "External Change";
+/** The id of the label of the change the core makes when files changed on disk. */
+export const EXTERNAL_CHANGE = "undo-external-change";
 
 /** How opening a project in this window ended. */
 export type OpenOutcome =
@@ -61,11 +61,11 @@ export type OpenOutcome =
   /** Another window shows the project and came to the front. */
   | { type: "elsewhere" }
   /** The core refused to replace the project of this window; it stays. */
-  | { type: "kept"; message: string }
+  | { type: "kept" }
   /** The user kept the project of this window: „Cancel“ in the question about unsaved changes. */
   | { type: "stayed" }
   | { type: "cancelled" }
-  | { type: "failed"; message: string };
+  | { type: "failed"; message: Message };
 
 /** A message in the status bar; `action` runs on a click. */
 interface Notice {
@@ -720,7 +720,7 @@ export class Workspace {
       }
     }
     if (event.documents_removed.length > 0) this.forget(event.documents_removed);
-    if (event.label === EXTERNAL_CHANGE) this.external(event);
+    if (event.label.id === EXTERNAL_CHANGE) this.external(event);
     // Written to their files: the dirty marks go.
     for (const doc of event.saved) void this.loadDocument(doc);
     for (const listener of this.listeners) listener(event);
@@ -824,7 +824,7 @@ export class Workspace {
     if (err instanceof CoreError && this.declarations.ask(err.error)) return;
     const diagnostics = err instanceof CoreError ? (err.error.diagnostics ?? []) : [];
     const first = diagnostics[0];
-    const message = first ? worded(first.message) : err instanceof CoreError ? err.error.message : err instanceof Error ? err.message : String(err);
+    const message = first ? worded(first.message) : err instanceof Error ? err.message : String(err);
     const shown = this.rejectedWith(diagnostics, message);
     const path = err instanceof CoreError ? (err.error.path ?? null) : null;
     if (path !== null) void this.fileFixes(shown, path);
@@ -947,7 +947,7 @@ export class Workspace {
     const files = event.moves.length === 1 ? "File" : "Files";
     const token = event.token;
     if (token === null) {
-      this.notifications.add("warning", `Settings Could Not Follow Moved ${files}: ${moves}${event.error ? ` (${event.error})` : ""}`);
+      this.notifications.add("warning", `Settings Could Not Follow Moved ${files}: ${moves}${event.error ? ` (${worded(event.error)})` : ""}`);
       return;
     }
     this.notifications.add("info", `Settings Follow Moved ${files}: ${moves}`, [
@@ -1066,8 +1066,8 @@ export class Workspace {
     const agreed = this.opening || !replace || this.project === null || (await this.mayClose());
     // Asked last: one can have started while the windows were asked.
     if (this.opening) {
-      const outcome: OpenOutcome = { type: "kept", message: `This Window Is Still Opening ${fileName(this.openingPath ?? "")}` };
-      this.notify({ kind: "warning", text: outcome.message });
+      const outcome: OpenOutcome = { type: "kept" };
+      this.notify({ kind: "warning", text: `This Window Is Still Opening ${fileName(this.openingPath ?? "")}` });
       ended?.(outcome);
       return outcome;
     }
@@ -1108,8 +1108,7 @@ export class Workspace {
       // Replacing closed the project before, unless the core stopped ahead of that.
       const kept = code === "AlreadyOpen" || code === "UnsavedChanges" || (replaced && !cancelled && (await this.stillOpen()));
       if (replace && !kept) this.reset(this.revision);
-      const message = err instanceof Error ? err.message : String(err);
-      outcome = cancelled ? { type: "cancelled" } : kept ? { type: "kept", message } : { type: "failed", message };
+      outcome = cancelled ? { type: "cancelled" } : kept ? { type: "kept" } : { type: "failed", message: messageOf(err) };
       if (!ended || outcome.type === "kept") this.report(err);
     } finally {
       this.opening = false;
@@ -2312,7 +2311,7 @@ export class Workspace {
     try {
       await call(
         commands.execute({
-          label: "Set Current Ontology",
+          label: msg("undo-set-current"),
           commands: [{ type: "SetCurrentOntology", doc }],
           expected: this.revision,
         }),

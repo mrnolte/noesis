@@ -5,6 +5,7 @@
   import type { FieldError } from "../api/bindings";
   import { Requests, type Ticket } from "../async/requests";
   import { icons } from "../icons";
+  import { worded } from "../i18n/i18n.svelte";
 
   let {
     editing = $bindable(false),
@@ -283,7 +284,7 @@
     {/if}
     <span class="ovl edhint" class:bad={error !== null || changedElsewhere || outside}>
       {#if error}
-        {error.message}
+        {worded(error.message)}
       {:else if outside}
         Changed on Disk · Esc Takes the File
       {:else if changedElsewhere}

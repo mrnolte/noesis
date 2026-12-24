@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use model::DocId;
 use syntax::{StaleMarks, TextEdit};
 
+use crate::Label;
 use crate::{Command, Transaction};
 
 /// How many steps undo reaches back unless set otherwise.
@@ -36,9 +37,9 @@ pub struct Coalesce {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UndoState {
     /// The label of the step undo would undo next.
-    pub undo: Option<String>,
+    pub undo: Option<Label>,
     /// The label of the step redo would redo next.
-    pub redo: Option<String>,
+    pub redo: Option<Label>,
     /// How many steps are on the undo stack, including steps without effect that undo will skip.
     pub undo_len: usize,
     /// How many steps are on the redo stack.
@@ -125,7 +126,7 @@ impl Entry {
     }
 
     /// An external step named `label`.
-    pub(crate) fn external(label: String, token: u64) -> Entry {
+    pub(crate) fn external(label: Label, token: u64) -> Entry {
         Entry {
             inverse: Transaction {
                 label,
@@ -261,7 +262,7 @@ impl UndoStack {
     }
 
     /// Reserves the top entry of `side` if it is an external step and none is reserved: its token and label.
-    pub(crate) fn reserve_external(&mut self, side: Side) -> Option<(u64, String)> {
+    pub(crate) fn reserve_external(&mut self, side: Side) -> Option<(u64, Label)> {
         if self.reserved.is_some() {
             return None;
         }
@@ -281,7 +282,7 @@ impl UndoStack {
     /// the other side, only from the top: below a newer step it goes, for that step came after its work. Gone from
     /// the redo side (a new step cleared it while its work was redone), it goes onto the undo side as `label`: its
     /// work is done and can be undone. Not done, it stays where it is; dropped meanwhile, it goes now.
-    pub(crate) fn finish_external(&mut self, side: Side, token: u64, label: &str, done: bool) {
+    pub(crate) fn finish_external(&mut self, side: Side, token: u64, label: &Label, done: bool) {
         // A history started anew meanwhile has nothing of it.
         if self.reserved != Some(token) {
             self.dropped.push(token);
@@ -311,7 +312,7 @@ impl UndoStack {
                 }
             }
             None if side == Side::Redo => {
-                self.push(Side::Undo, Entry::external(label.to_owned(), token));
+                self.push(Side::Undo, Entry::external(label.clone(), token));
             }
             None => self.dropped.push(token),
         }

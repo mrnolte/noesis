@@ -147,9 +147,9 @@ fn plain(row: &Row) -> String {
         .collect()
 }
 
-fn tx(label: &str, expected: RevisionDto, commands: Vec<CommandDto>) -> TransactionDto {
+fn tx(label: &'static str, expected: RevisionDto, commands: Vec<CommandDto>) -> TransactionDto {
     TransactionDto {
-        label: label.to_owned(),
+        label: api::foreign(label),
         commands,
         expected,
     }
@@ -194,7 +194,7 @@ fn open_project_reports_progress() {
         match event {
             Event::TaskProgress(TaskEventDto::Queued { status }) => {
                 queued.insert(status.id);
-                titles.insert(status.title);
+                titles.insert(status.title.english());
             }
             Event::TaskProgress(TaskEventDto::Finished { id, .. }) => {
                 finished.insert(id);
@@ -221,7 +221,7 @@ fn open_project_reports_progress() {
     assert!(titles.contains("Load bfo-core.owl"), "{titles:?}");
     assert_eq!(finished, queued, "every file task ends");
     let loaded = loaded.unwrap_or_else(|| panic!("no ModelChanged after loading"));
-    assert_eq!(loaded.label, "Open acme-mfg");
+    assert_eq!(loaded.label.english(), "Open acme-mfg");
     assert_eq!(loaded.revision, open.info.revision);
     let docs: Vec<DocIdDto> = open.info.documents.iter().map(|d| d.id.into()).collect();
     assert_eq!(loaded.documents_added, docs);
@@ -239,7 +239,7 @@ fn model_changed_names_revision_docs_iris_label() {
         panic!("one event: {events:?}");
     };
     assert_eq!(changed.revision, applied.revision);
-    assert_eq!(changed.label, "Delete B SubClassOf A");
+    assert_eq!(changed.label.english(), "Delete B SubClassOf A");
     assert_eq!(changed.changed_docs, vec![DocIdDto::from(main)]);
     assert_eq!(
         changed.texts,
@@ -389,7 +389,10 @@ fn undo_redo_and_undo_state_through_core() {
     assert_eq!((empty.undo_len, empty.redo_len), (0, 0));
     let (id, applied) = remove_b_sub_a(&open);
     let state = open.core.undo_state().unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(state.undo.as_deref(), Some("Delete B SubClassOf A"));
+    assert_eq!(
+        state.undo.map(|m| m.english()).as_deref(),
+        Some("Delete B SubClassOf A")
+    );
     assert_eq!((state.undo_len, state.redo_len), (1, 0));
     assert_eq!(state.revision, applied.revision);
 
@@ -405,7 +408,10 @@ fn undo_redo_and_undo_state_through_core() {
         "undo keeps the id"
     );
     let state = open.core.undo_state().unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(state.redo.as_deref(), Some("Delete B SubClassOf A"));
+    assert_eq!(
+        state.redo.map(|m| m.english()).as_deref(),
+        Some("Delete B SubClassOf A")
+    );
     assert_eq!((state.undo_len, state.redo_len), (0, 1));
 
     let redone = open.core.redo().unwrap_or_else(|e| panic!("{e}"));
@@ -421,6 +427,32 @@ fn undo_redo_and_undo_state_through_core() {
         .find(|g| g.id == "class.subClassOf")
         .unwrap_or_else(|| panic!("group"));
     assert!(group.rows.is_empty(), "{group:?}");
+}
+
+/// The history keeps the message of a step, not its words: the same step is told in the language asked for, after undo
+/// as before.
+#[test]
+fn undo_label_follows_the_language() {
+    let (_dir, open) = with_bfo();
+    let b = format!("{MAIN}B");
+    let preview = open
+        .core
+        .preview_delete_entities(std::slice::from_ref(&b))
+        .unwrap_or_else(|e| panic!("{e}"));
+    open.core
+        .delete_entities(&[b], preview.revision)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let told = |message: Option<api::Message>| {
+        let message = message.unwrap_or_else(|| panic!("a step"));
+        [api::Language::English, api::Language::German]
+            .map(|language| message.plain(language, ToString::to_string))
+    };
+    let words = ["Delete Class B".to_owned(), "Klasse B löschen".to_owned()];
+    let done = open.core.undo_state().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(told(done.undo), words);
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    let undone = open.core.undo_state().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(told(undone.redo), words);
 }
 
 #[test]
@@ -973,7 +1005,7 @@ fn open_replace_switches_project_in_one_call() {
             .tasks()
             .tasks
             .iter()
-            .all(|t| !t.title.contains("mfg") && !t.title.contains("acme")),
+            .all(|t| !t.title.english().contains("mfg") && !t.title.english().contains("acme")),
         "{:?}",
         open.core.tasks()
     );
@@ -988,8 +1020,8 @@ fn open_replace_switches_project_in_one_call() {
         .position(|e| !e.documents_added.is_empty())
         .unwrap_or_else(|| panic!("no open event: {events:?}"));
     assert!(removed < added);
-    assert_eq!(events[removed].label, "Close acme-mfg");
-    assert_eq!(events[added].label, "Open pizza.ttl");
+    assert_eq!(events[removed].label.english(), "Close acme-mfg");
+    assert_eq!(events[added].label.english(), "Open pizza.ttl");
 }
 
 #[test]
@@ -1049,7 +1081,7 @@ fn a_change_of_the_current_ontology_names_the_new_one() {
     for current in [None, Some(main)] {
         open.core
             .execute(TransactionDto {
-                label: "Set Current Ontology".to_owned(),
+                label: api::foreign("Set Current Ontology"),
                 commands: vec![CommandDto::SetCurrentOntology {
                     doc: current.map(DocIdDto::from),
                 }],
@@ -1076,7 +1108,7 @@ fn close_event_names_removed_documents() {
     };
     let docs: Vec<DocIdDto> = open.info.documents.iter().map(|d| d.id.into()).collect();
     assert_eq!(changed.revision, closed);
-    assert_eq!(changed.label, "Close project");
+    assert_eq!(changed.label.english(), "Close project");
     assert_eq!(changed.documents_removed, docs);
     assert_eq!(changed.changed_docs, docs);
     assert!(changed.current_ontology, "main.ttl was current");

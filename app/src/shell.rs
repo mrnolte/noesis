@@ -35,7 +35,7 @@ pub struct Shell {
     /// The step the start is at, for the start window.
     step: Mutex<String>,
     /// Why the welcome window shows again, for it to say (a failed opening).
-    welcome_error: Mutex<Option<String>>,
+    welcome_error: Mutex<Option<api::Message>>,
 }
 
 impl Shell {
@@ -303,7 +303,7 @@ pub fn splash_ready(app: AppHandle) {
 }
 
 /// Shows the welcome window, making it if there is none yet (it then shows when its page is ready).
-pub(crate) fn show_welcome(app: &AppHandle, error: Option<String>) {
+pub(crate) fn show_welcome(app: &AppHandle, error: Option<api::Message>) {
     let shell = app.state::<Shell>();
     *shell
         .welcome_error
@@ -394,8 +394,8 @@ pub(crate) fn start(app: &AppHandle, path: Option<String>) -> std::io::Result<()
                 Ok(true) => return,
                 Ok(false) => None,
                 Err(err) => {
-                    tracing::error!(message = err.message, "cannot open a project window");
-                    Some(err.message)
+                    tracing::error!(message = %err.message, "cannot open a project window");
+                    Some(*err.message)
                 }
             };
             show_welcome(&app, error);
@@ -507,7 +507,7 @@ fn splash_event(shell: &Shell) -> SplashEvent {
 /// Why the welcome window shows again, once: a failed opening, or `None`.
 #[tauri::command]
 #[specta::specta]
-pub fn welcome_error(shell: State<'_, Shell>) -> Option<String> {
+pub fn welcome_error(shell: State<'_, Shell>) -> Option<api::Message> {
     shell
         .welcome_error
         .lock()
@@ -973,7 +973,7 @@ pub fn close_project_window(
     window: WebviewWindow,
     windows: State<'_, Windows>,
     welcome: WelcomeAfter,
-    error: Option<String>,
+    error: Option<api::Message>,
 ) -> Result<(), ErrorDto> {
     let others = windows
         .len()

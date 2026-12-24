@@ -93,7 +93,11 @@ fn mapping_task(
 fn task(core: &Core, title: &str, ready: impl Fn(&TaskStatusDto) -> bool) -> TaskStatusDto {
     let start = Instant::now();
     loop {
-        if let Some(status) = core.tasks().tasks.into_iter().find(|t| t.title == title)
+        if let Some(status) = core
+            .tasks()
+            .tasks
+            .into_iter()
+            .find(|t| t.title.english() == title)
             && ready(&status)
         {
             return status;
@@ -147,12 +151,12 @@ fn cancelled_open_leaves_no_project() {
             while let Ok(event) = events.recv_timeout(GUARD) {
                 match event {
                     Event::TaskProgress(TaskEventDto::Queued { status })
-                        if status.title.starts_with("Open ") =>
+                        if status.title.english().starts_with("Open ") =>
                     {
                         group = Some(status.id);
                     }
                     Event::TaskProgress(TaskEventDto::Changed { status })
-                        if status.title.starts_with("Fetch ")
+                        if status.title.english().starts_with("Fetch ")
                             && status.state == TaskStateDto::Running =>
                     {
                         let group = group.unwrap_or_else(|| panic!("no group before the fetch"));
@@ -188,7 +192,11 @@ fn views_are_partial_until_the_source_is_attached_text_shows_at_once() {
     assert_eq!(source.text, A_TTL);
     assert_eq!(source.language.as_deref(), Some("turtle"));
     assert!(!source.editable);
-    assert!(source.reason.is_some_and(|r| r.contains("being mapped")));
+    assert!(
+        source
+            .reason
+            .is_some_and(|r| r.english().contains("being mapped"))
+    );
     let ontology = core.view_ontology(a).unwrap_or_else(|e| panic!("{e}"));
     assert!(ontology.partial);
     let entity = core
@@ -297,7 +305,7 @@ fn command_waits_for_the_mapping_of_its_document() {
     model_events(&events);
 
     let tx = TransactionDto {
-        label: "Set prefix".to_owned(),
+        label: api::foreign("Set prefix"),
         commands: vec![CommandDto::SetPrefix {
             doc: a.into(),
             prefix: "ex".to_owned(),
@@ -324,11 +332,11 @@ fn command_waits_for_the_mapping_of_its_document() {
     let events = model_events(&events);
     let text = events
         .iter()
-        .position(|e| e.label == "Map Source Text" && e.texts.contains(&a.into()))
+        .position(|e| e.label.english() == "Map Source Text" && e.texts.contains(&a.into()))
         .unwrap_or_else(|| panic!("no text event: {events:?}"));
     let command = events
         .iter()
-        .position(|e| e.label == "Set prefix")
+        .position(|e| e.label.english() == "Set prefix")
         .unwrap_or_else(|| panic!("no command event: {events:?}"));
     assert!(text < command);
     let source = core.view_source(a).unwrap_or_else(|e| panic!("{e}"));
@@ -361,9 +369,9 @@ fn task_events_name_the_mapping_group() {
             break;
         };
         if let Event::TaskProgress(TaskEventDto::Queued { status }) = event {
-            if status.title == "Map Source Texts" {
+            if status.title.english() == "Map Source Texts" {
                 group = Some(status.id);
-            } else if status.title.starts_with("Map ") {
+            } else if status.title.english().starts_with("Map ") {
                 children.push(status);
             }
         }
@@ -404,7 +412,7 @@ fn task_names_its_documents() {
         // A change may come before the task's documents are named (`TaskDocs::set`, as above); once named, it is
         // `a.ttl` alone.
         if let Event::TaskProgress(TaskEventDto::Changed { status }) = event
-            && status.title == "Map a.ttl"
+            && status.title.english() == "Map a.ttl"
             && !status.docs.is_empty()
         {
             assert_eq!(status.docs, vec![a]);
@@ -436,7 +444,7 @@ fn index_kept_while_source_texts_arrive() {
     let built = events
         .try_iter()
         .filter(|event| {
-            matches!(event, Event::TaskProgress(TaskEventDto::Queued { status }) if status.title == "Index Entities")
+            matches!(event, Event::TaskProgress(TaskEventDto::Queued { status }) if status.title.english() == "Index Entities")
         })
         .count();
     assert_eq!(built, 1, "the index is built once");
@@ -447,7 +455,7 @@ fn event_labeled(events: &Receiver<Event>, label: &str) -> ModelChanged {
     let start = Instant::now();
     while start.elapsed() < GUARD {
         if let Ok(Event::ModelChanged(changed)) = events.recv_timeout(Duration::from_millis(50))
-            && changed.label == label
+            && changed.label.english() == label
         {
             return changed;
         }
@@ -472,7 +480,7 @@ fn close_stops_mapping_and_releases_waiting_commands() {
     let info = open(&core, &folder.path);
     let a = doc(&info, "a.ttl");
     let tx = TransactionDto {
-        label: "Set prefix".to_owned(),
+        label: api::foreign("Set prefix"),
         commands: vec![CommandDto::SetPrefix {
             doc: a.into(),
             prefix: "ex".to_owned(),
@@ -517,7 +525,7 @@ fn mapping_finished_after_close_is_discarded() {
     let after = model_events(&events);
     let close = after
         .iter()
-        .position(|e| e.label.starts_with("Close "))
+        .position(|e| e.label.english().starts_with("Close "))
         .unwrap_or_else(|| panic!("no close event: {after:?}"));
     assert!(
         after[close..].iter().all(|e| e.texts.is_empty()),
@@ -1017,7 +1025,7 @@ fn closing_drops_a_mapping_put_off() {
     until_idle(&core);
     assert!(core.wait_for_task_events(), "task events forwarded");
     let started = events.try_iter().any(|event| {
-        matches!(event, Event::TaskProgress(TaskEventDto::Queued { status }) if status.title == "Map b.ttl")
+        matches!(event, Event::TaskProgress(TaskEventDto::Queued { status }) if status.title.english() == "Map b.ttl")
     });
     assert!(!started);
 }

@@ -733,7 +733,7 @@ impl Core {
         }
         match cached.as_ref() {
             Some(c) => Ok(f(&c.analysis)),
-            None => Err(ApiError::TaskFailed("no findings".to_owned())),
+            None => Err(ApiError::TaskFailed(msg!("error-no-findings"))),
         }
     }
 
@@ -765,8 +765,9 @@ impl Core {
     ) -> Result<AppliedDto, ApiError> {
         self.inner.tasks.user_input();
         let state = self.project()?;
-        let info = analysis::rule_info(rule)
-            .ok_or_else(|| ApiError::Invalid(format!("no rule {rule}")))?;
+        let info = analysis::rule_info(rule).ok_or_else(|| {
+            ApiError::Invalid(msg!("error-no-rule", rule = text(rule.to_owned())))
+        })?;
         let setting = match (enabled, severity) {
             (false, _) => Some(settings::RuleSetting::Enabled(false)),
             (true, Some(s)) if s != crate::Severity::from(info.severity) => {
@@ -776,9 +777,9 @@ impl Core {
         };
         let root = state.settings_to_change()?;
         let label = if enabled {
-            format!("Enable Rule {rule}")
+            msg!("undo-enable-rule", rule = text(rule.to_owned()))
         } else {
-            format!("Disable Rule {rule}")
+            msg!("undo-disable-rule", rule = text(rule.to_owned()))
         };
         // Undo, redo and the step itself reload the settings, which resets the diagnostics.
         self.settings_step(&root.join(settings::PROJECT_SETTINGS), label, || {
@@ -792,13 +793,16 @@ impl Core {
         self.inner.tasks.user_input();
         let state = self.project()?;
         if !crate::diagnostic::settings::is_group(group) {
-            return Err(ApiError::Invalid(format!("no group {group}")));
+            return Err(ApiError::Invalid(msg!(
+                "error-no-group",
+                group = text(group.to_owned())
+            )));
         }
         let root = state.settings_to_change()?;
         let label = if enabled {
-            format!("Enable Group {group}")
+            msg!("undo-enable-group", group = text(group.to_owned()))
         } else {
-            format!("Disable Group {group}")
+            msg!("undo-disable-group", group = text(group.to_owned()))
         };
         self.settings_step(&root.join(settings::PROJECT_SETTINGS), label, || {
             Ok(settings::with_project_group(
@@ -823,13 +827,13 @@ impl Core {
             .by_ids(&[id.to_owned()])
             .into_iter()
             .next()
-            .ok_or_else(|| ApiError::Invalid(format!("no diagnostic {id}")))?;
+            .ok_or_else(|| ApiError::Invalid(msg!("error-no-problem", id = text(id.to_owned()))))?;
         let snapshot = self.inner.snapshots.latest();
         let entry = crate::diagnostic::suppress::entry_for(&state, &snapshot, &diagnostic, scope)?;
         let root = state.settings_to_change()?;
         self.settings_step(
             &root.join(settings::SUPPRESSIONS),
-            format!("Suppress {}", diagnostic.rule),
+            msg!("undo-suppress", rule = text(diagnostic.rule.to_string())),
             || Ok(settings::with_suppression(root, &entry)?),
         )
     }
@@ -866,7 +870,7 @@ impl Core {
         };
         self.settings_step(
             &root.join(settings::SUPPRESSIONS),
-            format!("Unsuppress {}", shown.rule),
+            msg!("undo-unsuppress", rule = text(shown.rule.clone())),
             || Ok(settings::without_suppression(root, &expected, shown.index)?),
         )
     }
@@ -891,9 +895,9 @@ impl Core {
         let target = Self::targets_written(targets)?;
         let file = self.target_file(&state, doc)?;
         let label = if target.is_empty() {
-            "Remove Targets".to_owned()
+            msg!("undo-remove-targets")
         } else {
-            format!("Set Targets {}", target.join(", "))
+            msg!("undo-set-targets", targets = text(target.join(", ")))
         };
         // What the file had instead of `expected`, if it did.
         let found: std::cell::RefCell<Option<Vec<String>>> = std::cell::RefCell::default();
@@ -939,14 +943,16 @@ impl Core {
             .filter(|t| !t.is_empty())
             .map(|t| {
                 t.parse::<model::language::Target>().map_err(|e| {
-                    ApiError::Invalid(format!(
-                        "„{t}“ is no profile or description logic name: {e}"
+                    ApiError::Invalid(msg!(
+                        "target-no-name",
+                        text = text(t.to_string()),
+                        why = text(e.to_string())
                     ))
                 })
             })
             .collect::<Result<Vec<_>, ApiError>>()?;
         Ok(crate::diagnostic::language::order(parsed)
-            .map_err(|why| ApiError::Invalid(format!("Targets with {why}")))?
+            .map_err(|why| ApiError::Invalid(msg!("error-targets-with", why = message(why))))?
             .iter()
             .map(ToString::to_string)
             .collect())
@@ -957,7 +963,7 @@ impl Core {
     pub fn read_language_target(text: &str) -> Result<String, ApiError> {
         text.parse::<model::language::Target>()
             .map(|t| t.to_string())
-            .map_err(|e| ApiError::Invalid(format!("No profile or description logic name: {e}")))
+            .map_err(|e| ApiError::Invalid(msg!("error-no-target", why = text(e.to_string()))))
     }
 
     /// The file of the project document `doc` as the targets name it; a file outside the project folder has none.
@@ -970,9 +976,9 @@ impl Core {
         if key.is_inside() {
             Ok(key)
         } else {
-            Err(ApiError::Invalid(format!(
-                "{} is not in the project folder",
-                document.path()
+            Err(ApiError::Invalid(msg!(
+                "error-outside-project",
+                file = file(document.path().to_owned())
             )))
         }
     }
@@ -984,7 +990,7 @@ impl Core {
     pub(super) fn settings_step(
         &self,
         path: &Utf8Path,
-        label: String,
+        label: Message,
         plan: impl Fn() -> Result<settings::Planned, ApiError>,
     ) -> Result<AppliedDto, ApiError> {
         const TRIES: usize = 3;
@@ -1008,7 +1014,7 @@ impl Core {
         };
         Ok(AppliedDto {
             revision: self.inner.snapshots.latest().revision().into(),
-            label: done,
+            label: Some(done),
             effect: true,
             changed_docs: Vec::new(),
             created: Vec::new(),

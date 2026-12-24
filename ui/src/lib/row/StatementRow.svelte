@@ -16,6 +16,7 @@
   import Tokens from "./Tokens.svelte";
   import { classes, ids, marksForRow } from "../problems/anchors";
   import ValueTypeTag from "./ValueTypeTag.svelte";
+  import { msg } from "../i18n/i18n.svelte";
 
   type Props =
     | { mode: "row"; row: Row; group: VGroup; depth?: number; annotation?: undefined; path?: undefined }
@@ -125,7 +126,7 @@
 
   async function commitProperty(text: string): Promise<FieldError | null> {
     if (props.mode === "add" || props.mode === "addNested") {
-      if (text.trim() === "") return { message: "Type an annotation property", range: null, part: "Property" };
+      if (text.trim() === "") return { message: msg("annotation-property-missing"), range: null, part: "Property" };
       newProperty = text;
 
       setEditing("value", true);
@@ -166,7 +167,7 @@
       void ctx.edit(target(), { type: "Delete" });
     } else if (props.mode === "row") {
       const text = props.row.tokens.map((t) => t.text).join("");
-      void ctx.run(`Delete ${text}`, [{ type: "RemoveComponent", id: props.row.id }]);
+      void ctx.run(msg("undo-delete", { name: text }), [{ type: "RemoveComponent", id: props.row.id }]);
     }
   }
 

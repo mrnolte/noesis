@@ -13,6 +13,7 @@ use specta::Type;
 
 use crate::dto::{DocIdDto, RevisionDto};
 use crate::error::ApiError;
+use crate::message::{Message, msg};
 
 /// Confirmations for saving, as the UI gives them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Type)]
@@ -49,7 +50,7 @@ impl FileVersionDto {
             None => Ok(FileVersion::Missing),
             Some(hash) => ContentHash::parse(hash)
                 .map(FileVersion::Content)
-                .ok_or_else(|| ApiError::Invalid(format!("{hash} is no hash of a file"))),
+                .ok_or_else(|| ApiError::Invalid(msg!("error-no-hash", hash = text(hash.clone())))),
         }
     }
 }
@@ -85,7 +86,7 @@ pub struct SaveErrorDto {
     /// What kind of error.
     pub code: SaveErrorCode,
     /// What went wrong, in one sentence.
-    pub message: String,
+    pub message: Message,
     /// What the file holds now, for [`SaveErrorCode::ExternallyChanged`] and [`SaveErrorCode::ExternallyDeleted`]:
     /// the version a „Keep Mine“ is for.
     pub disk: Option<FileVersionDto>,
@@ -132,7 +133,7 @@ impl SaveErrorDto {
             doc: doc.into(),
             path: path.to_string(),
             code,
-            message: error.to_string(),
+            message: crate::refusal::save(error),
             disk: error.disk().map(Into::into),
         }
     }
@@ -143,7 +144,7 @@ impl SaveErrorDto {
             doc: doc.into(),
             path: path.to_string(),
             code: SaveErrorCode::Io,
-            message: error.to_string(),
+            message: error.message(),
             disk: None,
         }
     }
@@ -461,9 +462,10 @@ mod tests {
             assert_eq!(dto.code, code, "{error}");
             assert_eq!(dto.doc, doc.into());
             assert_eq!(dto.path, "o.ttl");
-            assert_eq!(dto.message, error.to_string());
+            let message = dto.message.english();
+            assert!(!message.is_empty(), "{error}");
             if code == SaveErrorCode::NotWritable {
-                assert!(dto.message.starts_with(not_writable), "{}", dto.message);
+                assert!(message.starts_with(not_writable), "{message}");
             }
         }
     }

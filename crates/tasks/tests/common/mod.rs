@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use tasks::{
     Config, ManualClock, Task, TaskCtx, TaskError, TaskEvent, TaskKind, TaskManager, TaskState,
+    Words,
 };
 
 /// Upper bound for every blocking receive; reached only if a test hangs.
@@ -75,8 +76,8 @@ impl Scripted {
 impl Task for Scripted {
     type Output = u32;
 
-    fn title(&self) -> String {
-        self.title.clone()
+    fn title(&self) -> Words {
+        self.title.as_str().into()
     }
 
     fn kind(&self) -> TaskKind {
@@ -91,7 +92,7 @@ impl Task for Scripted {
         let _ = self.acks.send(Ack::Started);
         loop {
             let Ok(action) = self.actions.recv() else {
-                return Err(TaskError::Failed("script ended".to_owned()));
+                return Err(TaskError::Failed("script ended".into()));
             };
             match action {
                 Action::Progress(fraction) => ctx.progress(fraction),
@@ -105,7 +106,7 @@ impl Task for Scripted {
                     }
                 }
                 Action::Panic(message) => panic!("{message}"),
-                Action::Fail(message) => return Err(TaskError::Failed(message.to_owned())),
+                Action::Fail(message) => return Err(TaskError::Failed(message.into())),
                 Action::Return(value) => return Ok(value),
             }
             let _ = self.acks.send(Ack::Done);

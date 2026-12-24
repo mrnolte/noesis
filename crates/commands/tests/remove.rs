@@ -163,7 +163,7 @@ proptest! {
         // A transaction on a removed document finds no document.
         let gone = seen.iter().next().copied().unwrap_or_else(|| DocId::from_raw(0));
         let tx = Transaction {
-            label: "late".to_owned(),
+            label: "late".into(),
             commands: vec![Command::AddComponent { doc: gone, component: declare_class("Z") }],
             expected: writer.revision(),
         };

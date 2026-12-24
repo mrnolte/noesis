@@ -10,6 +10,7 @@ import { InputQueue } from "../source/input";
 import SaveDialogs from "./SaveDialogs.svelte";
 import { Workspace } from "./workspace.svelte";
 import { cleanUp, emitCore, mountTest, until, textOf } from "../../test/helpers";
+import { foreign } from "../i18n/i18n.svelte";
 
 let ws: Workspace | null = null;
 
@@ -38,7 +39,7 @@ function report(failed: SaveErrorDto[], saved: number[] = []): SaveReport {
 
 function failure(doc: number, code: SaveErrorDto["code"]): SaveErrorDto {
   const disk = code === "ExternallyChanged" ? { hash: `h${doc}` } : code === "ExternallyDeleted" ? { hash: null } : null;
-  return { doc, path: doc === 1 ? "/p/a.ttl" : "/p/o.ofn", code, message: `${code}`, disk };
+  return { doc, path: doc === 1 ? "/p/a.ttl" : "/p/o.ofn", code, message: foreign(`${code}`), disk };
 }
 
 /** A workspace with the project `/p` and the save dialogs mounted. */
@@ -153,7 +154,7 @@ describe("saving", () => {
 
   /** A queue of document 1 whose input the core refuses, with "d" typed. */
   function refusedInput(w: Workspace): InputQueue {
-    const refuse = async (): Promise<InputResult> => ({ diagnostics: [], seq: 1, version: 4, applied: false, resync: null, joined: [], drafts: [], message: "Unknown class" });
+    const refuse = async (): Promise<InputResult> => ({ diagnostics: [], seq: 1, version: 4, applied: false, resync: null, joined: [], drafts: [], message: foreign("Unknown class") });
     const queue = new InputQueue(1, 1, 4, refuse, () => false);
     w.inputs.add(queue);
     queue.push(ChangeSet.of({ from: 3, insert: "d" }, 3), textOf(3));
@@ -258,7 +259,7 @@ describe("saving", () => {
     const w = opened();
     const held = refusedInput(w);
     await held.settle().catch(() => {});
-    const other = new InputQueue(2, 1, 4, async () => ({ diagnostics: [], seq: 1, version: 4, applied: false, resync: null, joined: [], drafts: [], message: "No" }), () => false);
+    const other = new InputQueue(2, 1, 4, async () => ({ diagnostics: [], seq: 1, version: 4, applied: false, resync: null, joined: [], drafts: [], message: foreign("No") }), () => false);
     other.push(ChangeSet.of({ from: 0, insert: "x" }, 3), textOf(3));
     await other.settle().catch(() => {});
     w.openTab({ type: "ontology", doc: 1 }, "a", "Ontology");
@@ -403,7 +404,7 @@ describe("saving", () => {
     await w.listen();
     const queue = new InputQueue(1, 1, 4, async () => {
       calls.push("input_text");
-      return { diagnostics: [], seq: 1, version: 5, applied: false, resync: null, joined: [], drafts: [], message: "Unknown class" };
+      return { diagnostics: [], seq: 1, version: 5, applied: false, resync: null, joined: [], drafts: [], message: foreign("Unknown class") };
     }, () => false);
     w.inputs.add(queue);
     // Typed right before closing; the core refuses it.
@@ -638,7 +639,7 @@ describe("saving", () => {
   it("a_document_merge_could_not_take_stays_to_be_decided", async () => {
     mockIPC((cmd) =>
       cmd === "merge_external"
-        ? { revision: 7, merged: [{ doc: 1, conflicts: 0 }], failed: [{ ...failure(2, "Io"), message: "o.ofn does not read at line 3" }] }
+        ? { revision: 7, merged: [{ doc: 1, conflicts: 0 }], failed: [{ ...failure(2, "Io"), message: foreign("o.ofn does not read at line 3") }] }
         : null,
     );
     const w = opened();

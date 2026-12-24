@@ -312,7 +312,7 @@ fn prefix_add_needs_name() {
         .err()
         .unwrap_or_else(|| panic!("no error"));
     assert!(
-        matches!(&error, ApiError::Field(f) if f.part == FieldPart::Name && f.message == "Type a prefix name"),
+        matches!(&error, ApiError::Field(f) if f.part == FieldPart::Name && f.message.english() == "Type a prefix name"),
         "{error:?}"
     );
     add_prefix(&project, o, "bla").unwrap_or_else(|e| panic!("{e}"));
@@ -351,7 +351,7 @@ fn prefix_add_existing_name_is_error() {
         .err()
         .unwrap_or_else(|| panic!("no error"));
     assert!(
-        matches!(&error, ApiError::Field(f) if f.part == FieldPart::Name && f.message.contains("already exists")),
+        matches!(&error, ApiError::Field(f) if f.part == FieldPart::Name && f.message.english().contains("already exists")),
         "{error:?}"
     );
     let rdfs = view(&project, o)

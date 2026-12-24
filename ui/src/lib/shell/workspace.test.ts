@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { ModelChanged, ProjectInfo, StreamState, TaskStatusDto, UndoStateDto } from "../api/bindings";
 import { uniqueNames, Workspace } from "./workspace.svelte";
 import { emitCore, until } from "../../test/helpers";
+import { foreign, msg } from "../i18n/i18n.svelte";
 
 let ws: Workspace | null = null;
 
@@ -28,14 +29,14 @@ function project(revision: number, root: string, docs: number[]): ProjectInfo {
 }
 
 function undoState(revision: number, undo: string | null): UndoStateDto {
-  return { revision, undo, redo: null, undo_len: undo ? 1 : 0, redo_len: 0 };
+  return { revision, undo: undo === null ? null : foreign(undo), redo: null, undo_len: undo ? 1 : 0, redo_len: 0 };
 }
 
 /** An external change at `revision` with `parts` set. */
 function externalChange(revision: number, parts: Partial<ModelChanged>): ModelChanged {
   return {
     revision,
-    label: "External Change",
+    label: msg("undo-external-change"),
     changed_docs: [],
     changed_iris: [],
     headers: [],
@@ -157,7 +158,7 @@ describe("workspace", () => {
     // The close event of the old project, late too: the new project stays.
     const close: ModelChanged = {
       revision: 7,
-      label: "Close a",
+      label: foreign("Close a"),
       changed_docs: [0, 1],
       changed_iris: [],
       headers: [],
@@ -183,7 +184,7 @@ describe("workspace", () => {
 
   it("undo_of_a_file_without_an_ontology_offers_redo", async () => {
     const made: UndoStateDto = undoState(6, "New File notes.md");
-    const undone: UndoStateDto = { revision: 6, undo: null, redo: "New File notes.md", undo_len: 0, redo_len: 1 };
+    const undone: UndoStateDto = { revision: 6, undo: null, redo: foreign("New File notes.md"), undo_len: 0, redo_len: 1 };
     let state = made;
     mockIPC(
       async (cmd) => {
@@ -201,7 +202,7 @@ describe("workspace", () => {
     ws.listen();
     ws.undoState = made;
     await ws.step("undo");
-    await until(() => ws?.undoState?.redo === "New File notes.md");
+    await until(() => ws?.undoState?.redo?.id === "foreign");
     expect(ws.undoState?.undo).toBeNull();
   });
 
@@ -229,12 +230,12 @@ describe("workspace", () => {
             return true;
           case "open_project":
             // The core closed the old project: its close event comes first, then the new project.
-            await emitCore("ModelChanged", externalChange(7, { label: "Close a", documents_removed: [0, 1], current_ontology: true }));
+            await emitCore("ModelChanged", externalChange(7, { label: foreign("Close a"), documents_removed: [0, 1], current_ontology: true }));
             await new Promise((resolve) => setTimeout(resolve, 20));
             switched = true;
             return project(12, "/b", [5]);
           case "undo_state":
-            if (!switched) throw { code: "NoProject", message: "no project is open", rejection: null, field: null, unsaved: null };
+            if (!switched) throw { code: "NoProject", message: foreign("no project is open"), rejection: null, field: null, unsaved: null };
             return undoState(12, null);
           default:
             return null;
@@ -382,7 +383,7 @@ describe("workspace", () => {
     mockWindows("main");
     ws = opened();
     await ws.listen();
-    await emitCore("ModelChanged", { ...externalChange(7, { current_ontology: true, current: 1 }), label: "Set Current Ontology" });
+    await emitCore("ModelChanged", { ...externalChange(7, { current_ontology: true, current: 1 }), label: foreign("Set Current Ontology") });
     const w = ws;
     await until(() => w.current === 1 && requested.includes(1));
     expect(requested).not.toContain(0);
@@ -403,7 +404,7 @@ describe("workspace", () => {
     await ws.listen();
     const choosing = ws.setCurrent(0);
     // Another window chose document 1 meanwhile; its event comes before this answer.
-    await emitCore("ModelChanged", { ...externalChange(8, { current_ontology: true, current: 1 }), label: "Set Current Ontology" });
+    await emitCore("ModelChanged", { ...externalChange(8, { current_ontology: true, current: 1 }), label: foreign("Set Current Ontology") });
     const w = ws;
     await until(() => w.current === 1);
     answer({ revision: 7 });
@@ -418,7 +419,7 @@ describe("workspace", () => {
     ws.listen();
     await emitCore("ModelChanged", {
       revision: 8,
-      label: "Close a",
+      label: foreign("Close a"),
       changed_docs: [0, 1],
       changed_iris: [],
       headers: [],
@@ -537,7 +538,7 @@ describe("workspace", () => {
     ws = opened();
     ws.listen();
     await ws.loadUndo();
-    expect(ws.undoState?.undo).toBe("Edit");
+    expect(ws.undoState?.undo).toEqual(foreign("Edit"));
     // Undo turned off: the history goes without a change of the model.
     state = { revision: 7, undo: null, redo: null, undo_len: 0, redo_len: 0 };
     await emitCore("SettingsChanged", { keys: ["editor.undo_depth"] });

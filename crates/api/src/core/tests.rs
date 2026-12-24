@@ -69,7 +69,7 @@ fn fast_finished_task_leaves_no_documents() {
     };
     let child = task_event(&events, |event| match event {
         TaskEventDto::Queued { status }
-            if status.parent.is_some() && status.title.starts_with("Map ") =>
+            if status.parent.is_some() && status.title.english().starts_with("Map ") =>
         {
             Some(status.id)
         }
@@ -172,7 +172,10 @@ fn input_planned_before_a_lock_comes_back_as_a_draft() {
         .unwrap_or_else(|_| panic!("joins"))
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(!result.applied, "{result:?}");
-    assert_eq!(result.message.as_deref(), Some("The document is read-only"));
+    assert_eq!(
+        result.message.map(|m| m.english()).as_deref(),
+        Some("The document is read-only")
+    );
     assert_eq!(result.drafts.map(|d| d.len()), Some(1));
 }
 

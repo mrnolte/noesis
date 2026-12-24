@@ -6,6 +6,7 @@ import Welcome from "./Welcome.svelte";
 import { app } from "../lib/actions/platform.svelte";
 import { uiSettings } from "../lib/settings.svelte";
 import { cleanUp, mountTest, pressAt, uiSettingsOf, until } from "../test/helpers";
+import { foreign } from "../lib/i18n/i18n.svelte";
 
 beforeEach(() => {
   app.info = { version: "0.1.0", platform: "windows", developer: false };
@@ -122,7 +123,7 @@ describe("welcome window", () => {
   });
 
   it("failed_opening_says_why", async () => {
-    welcome([], { welcome_error: "/b: access denied" });
+    welcome([], { welcome_error: foreign("/b: access denied") });
     await until(() => document.querySelector('[role="alert"]') !== null);
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("/b: access denied");
   });
@@ -141,7 +142,7 @@ describe("welcome window", () => {
   });
 
   it("a_theme_that_cannot_be_set_says_why", async () => {
-    welcome([], { change_ui_setting: () => Promise.reject({ code: "Io", message: "settings.toml: access denied" }) });
+    welcome([], { change_ui_setting: () => Promise.reject({ code: "Io", message: foreign("settings.toml: access denied") }) });
     await tick();
     [...document.querySelectorAll<HTMLButtonElement>(".wn")].find((b) => b.textContent === "Customize")?.click();
     await until(() => document.querySelector('[title="Use Islands Light"]') !== null);

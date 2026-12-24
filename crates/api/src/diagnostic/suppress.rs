@@ -10,6 +10,7 @@ use specta::Type;
 
 use crate::diagnostic::{Anchor, Diagnostic, Location};
 use crate::error::ApiError;
+use crate::message::msg;
 use crate::project::ProjectState;
 
 /// How much a suppression hides.
@@ -92,18 +93,13 @@ pub(crate) fn entry_for(
 ) -> Result<Suppression, ApiError> {
     let location = diagnostic
         .location()
-        .ok_or_else(|| ApiError::Invalid("The problem has no place".to_owned()))?;
+        .ok_or_else(|| ApiError::Invalid(msg!("error-problem-no-place")))?;
     let at = match scope {
         SuppressScope::File => None,
         SuppressScope::Here => Some(
             at_key(state, snapshot, location)
                 .filter(|_| diagnostic.suppressible)
-                .ok_or_else(|| {
-                    ApiError::Invalid(
-                        "This problem has no place that can be named; suppress it in the file"
-                            .to_owned(),
-                    )
-                })?,
+                .ok_or_else(|| ApiError::Invalid(msg!("error-problem-unnamed-place")))?,
         ),
     };
     Ok(Suppression {

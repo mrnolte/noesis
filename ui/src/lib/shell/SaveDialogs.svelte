@@ -6,6 +6,7 @@
   import { fileName } from "../paths";
   import Dialog from "./Dialog.svelte";
   import type { Workspace } from "./workspace.svelte";
+  import { worded } from "../i18n/i18n.svelte";
 
   let { ws }: { ws: Workspace } = $props();
 
@@ -69,7 +70,7 @@
   <Dialog title={`${subject(docs)} ${dialog.merging ? "Not Merged" : "Not Saved"}`} onclose={() => saving.dismiss()}>
     <ul class="errors">
       {#each dialog.errors as error (error.doc)}
-        <li><span class="file">{ws.fileName(error.doc)}</span> {error.message}</li>
+        <li><span class="file">{ws.fileName(error.doc)}</span> {worded(error.message)}</li>
       {/each}
     </ul>
     {#snippet footer()}

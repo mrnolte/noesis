@@ -145,13 +145,16 @@ impl Core {
     pub fn refresh_import(&self, address: &str) -> Result<ReloadReport, ApiError> {
         let state = self.project()?;
         if !state.imports.fetches(address) {
-            return Err(ApiError::TaskFailed(format!("{address} is no web import")));
+            return Err(ApiError::TaskFailed(msg!(
+                "error-no-web-import",
+                address = text(address.to_owned())
+            )));
         }
         let options = project::web_options(&state.options, &state.settings());
         let cache = options
             .cache
             .clone()
-            .ok_or_else(|| ApiError::TaskFailed("no cache folder".to_owned()))?;
+            .ok_or_else(|| ApiError::TaskFailed(msg!("error-no-cache-folder")))?;
         let handle = self.inner.tasks.submit(Refreshing {
             address: address.to_owned(),
             web: resolver::Web::new(resolver::Cache::new(cache), &options.web),
@@ -183,7 +186,7 @@ impl Core {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&token)
-            .ok_or_else(|| ApiError::Invalid("The step on files is gone".to_owned()))?;
+            .ok_or_else(|| ApiError::Invalid(msg!("error-file-step-gone")))?;
         let turn = self
             .inner
             .turns
@@ -223,10 +226,10 @@ impl Core {
                 .filter(|path| path.starts_with(&change.path));
             for path in inside.chain([&change.path]) {
                 if crate::fileops::still_open(&snapshot, &tabs, path) {
-                    return Err(ApiError::Invalid(crate::fileops::still_open_message(
-                        path.file_name().unwrap_or_default(),
-                        // Saved, its file would be in the way of the step for good.
-                        "close its tab",
+                    // Saved, its file would be in the way of the step for good.
+                    return Err(ApiError::Invalid(msg!(
+                        "error-still-open",
+                        file = text(path.file_name().unwrap_or_default().to_owned())
                     )));
                 }
             }
@@ -299,7 +302,10 @@ impl Core {
 
     /// Carries out `step` forwards, reloads and records it on the undo stack. If the project closes meanwhile, the
     /// files stay changed, the step goes into no history and the error says so.
-    pub(super) fn run_file_step(&self, step: crate::fileops::FileStep) -> Result<String, ApiError> {
+    pub(super) fn run_file_step(
+        &self,
+        step: crate::fileops::FileStep,
+    ) -> Result<Message, ApiError> {
         self.run_promised_file_step(step, None)
     }
 
@@ -309,7 +315,7 @@ impl Core {
         &self,
         mut step: crate::fileops::FileStep,
         undoable: Option<bool>,
-    ) -> Result<String, ApiError> {
+    ) -> Result<Message, ApiError> {
         let session = Arc::clone(&self.project()?.session);
         let _one = session.history_turn();
         // With undo off, the step is dropped once recorded: what it takes is kept only to put it back on failure.
@@ -346,8 +352,9 @@ impl Core {
         // The step is done on disk: the project follows it either way.
         let reloaded = self.after_files(&session, &done);
         if !recorded? {
-            return Err(ApiError::TaskFailed(format!(
-                "{label} was done, but its project closed meanwhile: it cannot be undone"
+            return Err(ApiError::TaskFailed(msg!(
+                "error-done-not-undoable",
+                step = message(label)
             )));
         }
         reloaded?;
@@ -389,7 +396,7 @@ impl Core {
             .find_map(|info| (Some(&info.path) == path.as_ref()).then_some(info.id));
         if let (Some(doc), true) = (doc, request.set_current) {
             self.execute(TransactionDto {
-                label: "Set Current Ontology".to_owned(),
+                label: msg!("undo-set-current"),
                 commands: vec![crate::dto::CommandDto::SetCurrentOntology {
                     doc: Some(doc.into()),
                 }],
@@ -435,7 +442,7 @@ impl Core {
     /// project, unsaved changes of them are lost; undo takes them back and loads them again. Only as the preview
     /// with `key` said: if what deleting means changed since (a document got unsaved changes, a folder more files),
     /// nothing is deleted ([`ApiError::PreviewChanged`]).
-    pub fn delete_files(&self, paths: &[String], key: &str) -> Result<String, ApiError> {
+    pub fn delete_files(&self, paths: &[String], key: &str) -> Result<Message, ApiError> {
         self.inner.tasks.user_input();
         let state = self.project()?;
         let undoable = self.undo_on()?;
@@ -469,15 +476,9 @@ impl Core {
         let import = state
             .imports
             .web_leading_to(document.path())
-            .ok_or_else(|| {
-                ApiError::Invalid("Only an ontology from the web can be copied".to_owned())
-            })?;
+            .ok_or_else(|| ApiError::Invalid(msg!("error-copy-only-web")))?;
         let catalog = crate::diagnostic::external::mapping_catalog(&state, Some(import))
-            .ok_or_else(|| {
-                ApiError::Invalid(
-                    "A catalog outside the project sends the import to the web".to_owned(),
-                )
-            })?;
+            .ok_or_else(|| ApiError::Invalid(msg!("error-catalog-outside")))?;
         let resolver::Resolution::Web { file, source, .. } = &import.resolution else {
             return Err(ApiError::NotFound(document.path().to_owned()));
         };
@@ -487,13 +488,16 @@ impl Core {
             address: source.iri.clone(),
             cached: file.clone(),
         };
-        let title = format!("Copy {} to Project", crate::view::document_name(document));
+        let title = msg!(
+            "undo-copy-to-project",
+            name = text(crate::view::document_name(document))
+        );
         let step = crate::diagnostic::external::plan(&state, &operation, None, title)?;
         let label = self.run_file_step(step)?;
         self.diagnostics_reset();
         Ok(AppliedDto {
             revision: self.inner.snapshots.latest().revision().into(),
-            label,
+            label: Some(label),
             effect: true,
             changed_docs: Vec::new(),
             created: Vec::new(),
@@ -524,8 +528,8 @@ struct Refreshing {
 impl Task for Refreshing {
     type Output = (resolver::CacheEntry, resolver::WebSource);
 
-    fn title(&self) -> String {
-        format!("Refresh {}", self.address)
+    fn title(&self) -> tasks::Words {
+        msg!("task-refresh", address = text(self.address.clone())).into()
     }
 
     fn kind(&self) -> TaskKind {
@@ -539,8 +543,8 @@ impl Task for Refreshing {
         ctx.checkpoint()?;
         fetched.map_err(|attempt| {
             TaskError::Failed(match attempt {
-                resolver::Attempt::Offline => "Offline; the cached copy stays".to_owned(),
-                other => crate::view::attempt(&other),
+                resolver::Attempt::Offline => msg!("error-offline-cached").into(),
+                other => crate::view::attempt(&other).into(),
             })
         })
     }
@@ -556,14 +560,19 @@ struct Copying {
 impl Task for Copying {
     type Output = Vec<AddedFile>;
 
-    fn title(&self) -> String {
+    fn title(&self) -> tasks::Words {
         // Folders are read on the task: until then their files are not counted.
-        match (self.plan.source_count(), self.plan.has_folders()) {
-            (1, false) => "Copy 1 File".to_owned(),
-            (n, false) => format!("Copy {n} Files"),
-            (1, true) => "Copy 1 Item".to_owned(),
-            (n, true) => format!("Copy {n} Items"),
-        }
+        let what = if self.plan.has_folders() {
+            "Items"
+        } else {
+            "Files"
+        };
+        msg!(
+            "task-copy",
+            count = number(self.plan.source_count()),
+            what = case(what)
+        )
+        .into()
     }
 
     fn kind(&self) -> TaskKind {
@@ -579,7 +588,14 @@ impl Task for Copying {
         // Before anything is written: cancelled now, the project stays as it was.
         plan.collect(&mut || ctx.checkpoint())?;
         let failed = |path: &Utf8Path, err: &dyn std::fmt::Display| {
-            TaskError::Failed(format!("{path}: {err}"))
+            TaskError::Failed(
+                msg!(
+                    "error-io",
+                    file = file(path.to_owned()),
+                    why = text(err.to_string())
+                )
+                .into(),
+            )
         };
         let mut added = plan.added;
         let skip = |added: &mut Vec<AddedFile>,

@@ -82,10 +82,57 @@ pub struct EntryContext<'a> {
 
 /// Why the text of a field does not read as the expected entry.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{message}")]
+pub enum EntryProblem {
+    /// The group is one the notation has no keyword for.
+    #[error("This group has no Manchester form to edit")]
+    NoForm,
+    /// Nothing is typed.
+    #[error("Type an expression")]
+    Empty,
+    /// The text has annotations.
+    #[error("Annotations are not part of the expression; add them to the axiom")]
+    Annotations,
+    /// The text has frames of other entities.
+    #[error("Type an expression without frames of other entities")]
+    OtherFrames,
+    /// The text holds no axiom.
+    #[error("The text reads as nothing")]
+    Nothing,
+    /// The text holds several axioms.
+    #[error("Type one expression; a list makes several axioms")]
+    Several,
+    /// The axiom of the text belongs to another group.
+    #[error("The text reads as an axiom of another group")]
+    OtherGroup,
+    /// A side of a general class axiom is no class expression.
+    #[error("Expected a class expression")]
+    NoClassExpression,
+    /// A general class axiom has no operator between its sides.
+    #[error("Use 'SubClassOf' or 'EquivalentTo' between class expressions")]
+    NoOperator,
+    /// A general class axiom has a named class as a side.
+    #[error("A general class axiom needs compound class expressions")]
+    NotCompound,
+    /// The syntax breaks at a token.
+    #[error("Syntax error at `{0}`")]
+    Token(String),
+    /// The syntax breaks at the end.
+    #[error("Syntax error: the expression is incomplete")]
+    Incomplete,
+    /// A prefix is not declared.
+    #[error("Undefined prefix `{0}:`")]
+    UndefinedPrefix(String),
+    /// Anything else the reader says, in its words.
+    #[error("{0}")]
+    Reader(String),
+}
+
+/// Why the text of a field does not read as the expected entry, and where.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{problem}")]
 pub struct EntryError {
-    /// What is wrong, in one sentence.
-    pub message: String,
+    /// What is wrong.
+    pub problem: EntryProblem,
     /// The byte range in the whole field text, if the reader names one; it starts and ends on character
     /// boundaries.
     pub range: Option<Range<usize>>,
@@ -237,17 +284,16 @@ fn read_part(
     part: Range<usize>,
     context: &EntryContext<'_>,
 ) -> Result<Component, EntryError> {
-    let error = |message: &str| EntryError {
-        message: message.to_owned(),
+    let error = |problem| EntryError {
+        problem,
         range: None,
     };
-    let section = section_keyword(kind, slot)
-        .ok_or_else(|| error("This group has no Manchester form to edit"))?;
+    let section = section_keyword(kind, slot).ok_or_else(|| error(EntryProblem::NoForm))?;
     let Some(part_text) = text.get(part.clone()) else {
-        return Err(error("Type an expression"));
+        return Err(error(EntryProblem::Empty));
     };
     if part_text.trim().is_empty() {
-        return Err(error("Type an expression"));
+        return Err(error(EntryProblem::Empty));
     }
     let mut document = String::new();
     let prefixes = with_built_in(context.prefixes);
@@ -287,8 +333,8 @@ fn read_part(
             // Only the line end follows the part: a place past it is the end of the part.
             .map(|o| o.min(part_text.len()))
             .and_then(|o| token_at(&text[..part.end], part.start + o));
-        let message = reader_message(&message, range.clone().and_then(|r| text.get(r)));
-        EntryError { message, range }
+        let problem = reader_problem(&message, range.clone().and_then(|r| text.get(r)));
+        EntryError { problem, range }
     })?;
     // Only the declarations written above are not of the text; it may name the same ones again.
     let mut above: HashSet<(EntityKind, &str)> = HashSet::from([(kind, &**iri)]);
@@ -307,20 +353,18 @@ fn read_part(
     let mut found: Vec<Component> = Vec::new();
     for comp in &parsed.components {
         if !comp.ann.is_empty() {
-            return Err(error(
-                "Annotations are not part of the expression; add them to the axiom",
-            ));
+            return Err(error(EntryProblem::Annotations));
         }
         match declared(&comp.component) {
             Some((kind, iri)) if above.contains(&(kind, &**iri)) => {}
-            Some(_) => return Err(error("Type an expression without frames of other entities")),
+            Some(_) => return Err(error(EntryProblem::OtherFrames)),
             None => found.push(comp.component.clone()),
         }
     }
     match found.len() {
         1 => {}
-        0 => return Err(error("The text reads as nothing")),
-        _ => return Err(error("Type one expression; a list makes several axioms")),
+        0 => return Err(error(EntryProblem::Nothing)),
+        _ => return Err(error(EntryProblem::Several)),
     }
     let component = found.remove(0);
     let comp: Comp = component.clone().into();
@@ -341,7 +385,7 @@ fn read_part(
         || (facts(placed.slot) && facts(slot))
         || (negative(placed.slot) && negative(slot));
     if !same || placed.kind != Some(kind) {
-        return Err(error("The text reads as an axiom of another group"));
+        return Err(error(EntryProblem::OtherGroup));
     }
     Ok(component)
 }
@@ -364,7 +408,7 @@ pub fn read_general_class_axiom(
         )? {
             Component::SubClassOf(axiom) => Ok(axiom.sup),
             _ => Err(EntryError {
-                message: "Expected a class expression".to_owned(),
+                problem: EntryProblem::NoClassExpression,
                 range: None,
             }),
         }
@@ -381,29 +425,29 @@ pub fn read_general_class_axiom(
         ])),
         None => {
             return Err(EntryError {
-                message: "Use 'SubClassOf' or 'EquivalentTo' between class expressions".to_owned(),
+                problem: EntryProblem::NoOperator,
                 range: None,
             });
         }
     };
     if !crate::frame::is_general_class_axiom(&component) {
         return Err(EntryError {
-            message: "A general class axiom needs compound class expressions".to_owned(),
+            problem: EntryProblem::NotCompound,
             range: None,
         });
     }
     Ok(component)
 }
 
-/// The reader's message in words of the field: its line numbers and byte spans refer to the small document around
+/// What the reader's message says about the field: its line numbers and byte spans refer to the small document around
 /// the field, and its syntax errors list what the grammar expected; `at` is the text at the place of the error.
-fn reader_message(message: &str, at: Option<&str>) -> String {
+fn reader_problem(message: &str, at: Option<&str>) -> EntryProblem {
     let line = message.lines().next().unwrap_or(message).trim();
     let line = line.strip_prefix("Manchester Syntax: ").unwrap_or(line);
     if line.starts_with("Parsing Error") {
         return match at {
-            Some(token) if !token.is_empty() => format!("Syntax error at `{token}`"),
-            _ => "Syntax error: the expression is incomplete".to_owned(),
+            Some(token) if !token.is_empty() => EntryProblem::Token(token.to_owned()),
+            _ => EntryProblem::Incomplete,
         };
     }
     let line = line.strip_prefix("Validity Error: ").unwrap_or(line);
@@ -415,13 +459,13 @@ fn reader_message(message: &str, at: Option<&str>) -> String {
     match (line, at) {
         ("undefined prefix", Some(token)) => {
             let prefix = token.split(':').next().unwrap_or(token);
-            format!("Undefined prefix `{prefix}:`")
+            EntryProblem::UndefinedPrefix(prefix.to_owned())
         }
         _ => {
             let mut chars = line.chars();
-            chars.next().map_or_else(String::new, |first| {
+            EntryProblem::Reader(chars.next().map_or_else(String::new, |first| {
                 first.to_uppercase().chain(chars).collect()
-            })
+            }))
         }
     }
 }

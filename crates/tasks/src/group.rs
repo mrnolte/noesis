@@ -7,6 +7,7 @@ use crate::event::TaskStatus;
 use crate::handle::TaskHandle;
 use crate::manager::{Closing, Inner};
 use crate::task::{Priority, Task, TaskError, TaskId};
+use crate::words::Words;
 
 /// A group started with [`TaskManager::group`](crate::TaskManager::group). It has no thread of its own: the caller
 /// reports its step and honours cancellation at [`checkpoint`](Self::checkpoint), and ends it with
@@ -60,7 +61,7 @@ impl TaskGroup {
     }
 
     /// Reports the caller's step, e.g. "Resolve imports"; the running children take precedence.
-    pub fn step(&self, step: impl Into<String>) {
+    pub fn step(&self, step: impl Into<Words>) {
         self.inner.step(self.id, step.into());
     }
 
@@ -91,7 +92,7 @@ impl TaskGroup {
     }
 
     /// Like [`finish`](Self::finish), but the group ends as failed with `message`, cancelled or not.
-    pub fn fail(mut self, message: impl Into<String>) {
+    pub fn fail(mut self, message: impl Into<Words>) {
         self.close(Closing::Failed(message.into()));
     }
 

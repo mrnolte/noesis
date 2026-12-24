@@ -9,6 +9,7 @@ import { shownAt } from "../fixtures";
 import { InputQueue } from "../source/input";
 import SaveDialogs from "./SaveDialogs.svelte";
 import { Workspace } from "./workspace.svelte";
+import { foreign, msg } from "../i18n/i18n.svelte";
 
 let ws: Workspace | null = null;
 
@@ -22,7 +23,7 @@ afterEach(() => cleanUp({
 function change(revision: number, parts: Partial<ModelChanged>): ModelChanged {
   return {
     revision,
-    label: "External Change",
+    label: msg("undo-external-change"),
     changed_docs: [],
     changed_iris: [],
     headers: [],
@@ -86,10 +87,10 @@ class Host {
         const docs = (args as { docs: number[] }).docs;
         const undecided = docs.filter((doc) => this.toDecide.has(doc));
         if (undecided.length > 0) {
-          return { revision: 5, saved: [], failed: undecided.map((doc) => ({ doc, code: "ExternallyDeleted", message: "gone", disk: { hash: null } })) };
+          return { revision: 5, saved: [], failed: undecided.map((doc) => ({ doc, code: "ExternallyDeleted", message: foreign("gone"), disk: { hash: null } })) };
         }
         if (this.saves) for (const doc of docs) this.gone.delete(doc);
-        return { revision: 5, saved: [], failed: this.saves ? [] : docs.map((doc) => ({ doc, code: "Io", message: "no folder", disk: null })) };
+        return { revision: 5, saved: [], failed: this.saves ? [] : docs.map((doc) => ({ doc, code: "Io", message: foreign("no folder"), disk: null })) };
       }
       case "reload_documents":
         this.calls.push([cmd, args]);
@@ -227,7 +228,7 @@ describe("tabs of deleted ontologies", () => {
     for (const late of [false, true]) {
       const host = new Host();
       const w = await deletedElsewhere(host);
-      const changed = () => emitCore("ModelChanged", change(8, { label: "Typing", changed_docs: [1] }));
+      const changed = () => emitCore("ModelChanged", change(8, { label: foreign("Typing"), changed_docs: [1] }));
       const queue = new InputQueue(1, 1, 5, async () => {
         if (!late) await changed();
         return { diagnostics: [], seq: 1, version: 8, applied: true, resync: null, joined: [], drafts: [], message: null };
@@ -274,7 +275,7 @@ describe("tabs of deleted ontologies", () => {
     await until(() => w.saving.dialog !== null);
     let heard = false;
     w.subscribe(() => (heard = true));
-    await emitCore("ModelChanged", change(8, { label: "Edit", changed_docs: [1] }));
+    await emitCore("ModelChanged", change(8, { label: foreign("Edit"), changed_docs: [1] }));
     await until(() => heard);
     await w.saving.answerCloseText(false);
     expect(w.tab("doc:1")).toBeDefined();

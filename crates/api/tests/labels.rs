@@ -228,7 +228,7 @@ fn label_follows_command() {
         .map(|r| r.id)
         .unwrap_or_else(|| panic!("no English label: {view:#?}"));
     core.execute(TransactionDto {
-        label: "Delete Label".to_owned(),
+        label: api::foreign("Delete Label"),
         commands: vec![CommandDto::RemoveComponent { id: english }],
         expected: view.revision,
     })

@@ -81,7 +81,7 @@ impl Core {
         reservation.end(done.is_ok())?;
         self.after_files(&session, &done?)?;
         Ok(AppliedDto {
-            label: reservation.label.clone(),
+            label: Some((&reservation.label).into()),
             ..AppliedDto::none(self.inner.snapshots.latest().revision())
         })
     }
@@ -288,14 +288,21 @@ impl Core {
         doc: DocId,
         edits: Vec<syntax::TextEdit>,
         imports: Vec<Arc<ParsedOntology>>,
-    ) -> Result<Result<PlannedInput, String>, ApiError> {
+    ) -> Result<Result<PlannedInput, Message>, ApiError> {
         let name = crate::names::doc_label(&snapshot, doc);
         let handle = self.inner.tasks.submit(Planning {
-            title: format!("Read Input in {name}"),
+            title: msg!("task-read-input", file = text(name)),
             work: Box::new(move || {
                 let imports: Vec<&ParsedOntology> = imports.iter().map(|p| &**p).collect();
-                commands::plan_input_planned(&snapshot, &sources, doc, edits, &imports, "Typing")
-                    .map_err(|err| err.to_string())
+                commands::plan_input_planned(
+                    &snapshot,
+                    &sources,
+                    doc,
+                    edits,
+                    &imports,
+                    msg!("undo-typing"),
+                )
+                .map_err(|err| crate::refusal::input(&err))
             }),
         });
         // The planning read the input and found it wrong: an answer. The task failing or stopping is none.
@@ -351,7 +358,7 @@ struct Reservation<'a> {
     core: &'a Core,
     side: Side,
     token: u64,
-    label: String,
+    label: commands::Label,
     ended: bool,
 }
 
@@ -378,15 +385,15 @@ impl Drop for Reservation<'_> {
 
 /// Planning input as a task.
 struct Planning {
-    title: String,
-    work: Box<dyn FnOnce() -> Result<PlannedInput, String> + Send>,
+    title: Message,
+    work: Box<dyn FnOnce() -> Result<PlannedInput, Message> + Send>,
 }
 
 impl Task for Planning {
-    type Output = Mutex<Option<Result<PlannedInput, String>>>;
+    type Output = Mutex<Option<Result<PlannedInput, Message>>>;
 
-    fn title(&self) -> String {
-        self.title.clone()
+    fn title(&self) -> tasks::Words {
+        self.title.clone().into()
     }
 
     fn kind(&self) -> TaskKind {
@@ -409,7 +416,7 @@ static NEXT_PENDING: AtomicU64 = AtomicU64::new(1);
 
 /// The answer when the change a decision is for no longer waits.
 fn gone() -> ApiError {
-    ApiError::Invalid("The change waiting for a decision is gone".into())
+    ApiError::Invalid(msg!("error-decision-gone"))
 }
 
 /// A transaction the writer refused, kept until the user decides about it. One waits at a time, in the session of the

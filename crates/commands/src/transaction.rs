@@ -4,13 +4,13 @@ use std::collections::BTreeSet;
 
 use model::{AxiomId, DocId, Revision};
 
-use crate::{Command, Touch};
+use crate::{Command, Label, Touch};
 
 /// Commands applied together: all or none. One undo step with a readable label.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Transaction {
     /// What the transaction does, for the undo menu (e.g. "Rename `ToolWear` → `ToolCondition`").
-    pub label: String,
+    pub label: Label,
     /// The commands, applied in order; each sees the effect of the ones before.
     pub commands: Vec<Command>,
     /// The revision the transaction was planned on.

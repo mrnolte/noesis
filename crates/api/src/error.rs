@@ -5,71 +5,55 @@ use std::io;
 use camino::Utf8PathBuf;
 use model::{DocId, Format};
 
+use crate::message::{Arg, Message, msg};
+
 /// Why an API call failed.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum ApiError {
     /// The project could not be opened.
-    #[error(transparent)]
-    Open(#[from] resolver::OpenError),
+    Open(resolver::OpenError),
     /// The task manager could not start its threads.
-    #[error("cannot start the task manager: {0}")]
     Tasks(io::Error),
     /// The background threads of the core have stopped.
-    #[error("the core has stopped")]
     Stopped,
     /// The task was cancelled; opening a project leaves none open then.
-    #[error("cancelled")]
     Cancelled,
     /// The source text of the document could not be mapped after loading; commands on it cannot be applied.
-    #[error("the source text of {doc} could not be prepared: {message}")]
     SourceMapping {
         /// The document.
         doc: DocId,
         /// Why.
-        message: String,
+        message: Message,
     },
     /// Reloading changed files failed.
-    #[error("reloading failed: {0}")]
-    Reload(String),
+    Reload(Message),
     /// A task of the core failed (saving, merging).
-    #[error("{0}")]
-    TaskFailed(String),
+    TaskFailed(Message),
     /// No project is open in the core.
-    #[error("no project is open")]
     NoProject,
     /// The project was opened as a single file: it has no settings of its own (name, rules, suppressions, targets,
     /// excluded files).
-    #[error("a project opened as a single file has no project settings")]
     NoProjectSettings,
     /// The project settings (`.noesis/settings.toml`) cannot be read or written.
-    #[error("project settings: {0}")]
-    Settings(#[from] settings::SettingsError),
+    Settings(settings::SettingsError),
     /// The core has a project open already, or one is opening; another one opens with `OpenOptions::replace`.
-    #[error("a project is open already")]
     AlreadyOpen,
     /// Closing would lose changes that are not saved; `discard_unsaved` closes all the same.
-    #[error("{} documents have unsaved changes", docs.len())]
     UnsavedChanges {
         /// The documents with unsaved changes.
         docs: Vec<DocId>,
     },
     /// The document is not in the workspace.
-    #[error("{0} is not loaded")]
     UnknownDocument(DocId),
     /// No loaded document mentions the entity.
-    #[error("no loaded document mentions <{0}>")]
     UnknownEntity(String),
     /// No such task, or it cannot be cancelled.
-    #[error("task {0} does not exist or cannot be cancelled")]
     UnknownTask(u64),
     /// The writer refused the transaction.
-    #[error("{}", .0.rejection())]
     Rejected(Box<Refused>),
     /// The file is not a loaded document.
-    #[error("{0} is not loaded")]
     NotLoaded(Utf8PathBuf),
     /// The document has a syntax error; formatting would drop the broken block.
-    #[error("{path} has a syntax error in line {line}; fix it first")]
     SyntaxError {
         /// The file.
         path: Utf8PathBuf,
@@ -77,17 +61,15 @@ pub enum ApiError {
         line: usize,
     },
     /// The document cannot be written in the format.
-    #[error("{path} cannot be written as {format}: {reason}")]
     NotWritable {
         /// The file.
         path: Utf8PathBuf,
         /// The target format.
         format: Format,
         /// Why.
-        reason: String,
+        reason: Message,
     },
     /// The file is not UTF-8; Noesis does not convert it.
-    #[error("{path} is stored as {encoding}; Noesis only writes UTF-8 and US-ASCII")]
     UnsupportedEncoding {
         /// The file.
         path: Utf8PathBuf,
@@ -95,10 +77,8 @@ pub enum ApiError {
         encoding: String,
     },
     /// The document is read-only.
-    #[error("{0} is read-only")]
     ReadOnly(Utf8PathBuf),
     /// A path could not be used.
-    #[error("{path}: {source}")]
     Io {
         /// The path.
         path: Utf8PathBuf,
@@ -106,28 +86,20 @@ pub enum ApiError {
         source: io::Error,
     },
     /// Writing the file failed.
-    #[error(transparent)]
-    Save(#[from] commands::save::SaveError),
+    Save(commands::save::SaveError),
     /// The text of a field does not read, or the field cannot take it.
-    #[error(transparent)]
     Field(crate::edit::FieldError),
     /// The source text cannot be edited (RDF/XML, no source text).
-    #[error("{0}")]
-    SourceReadOnly(String),
+    SourceReadOnly(Message),
     /// A path leaves the project folder.
-    #[error("{0} is not inside the project folder")]
     OutsideProject(String),
     /// The file is not there.
-    #[error("{0} does not exist")]
     NotFound(Utf8PathBuf),
     /// The file is not UTF-8 text; the text tab does not open it.
-    #[error("{0} is not UTF-8 text")]
     NotUtf8(Utf8PathBuf),
     /// The file is binary: it has NUL bytes.
-    #[error("{0} is a binary file")]
     Binary(Utf8PathBuf),
     /// The file is too large for the text tab.
-    #[error("{path} has {size} bytes, more than the text tab opens")]
     TooLarge {
         /// The file.
         path: Utf8PathBuf,
@@ -135,7 +107,6 @@ pub enum ApiError {
         size: u64,
     },
     /// A step on files failed and could not be put back completely: the paths in `left` are not as before.
-    #[error("{cause}; not put back: {}", left.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(", "))]
     RollbackFailed {
         /// Why the step failed.
         cause: Box<ApiError>,
@@ -145,17 +116,13 @@ pub enum ApiError {
     /// A step on files found the path not as it left it, or something in the way; nothing was changed. Writes of a
     /// file in a version the user saw fail with [`ChangedOnDisk`](ApiError::ChangedOnDisk), which says what the file
     /// holds.
-    #[error("{0} changed on disk")]
     Conflict(Utf8PathBuf),
     /// The file whose name was derived for the output is there already and holds something else; only one the user
     /// names is replaced.
-    #[error("{0} exists already")]
     OutputExists(Utf8PathBuf),
     /// What a change means is no longer what its preview said; nothing changed, the user looks again.
-    #[error("Changed since the preview; look again")]
     PreviewChanged,
     /// The file is not in the version a write expected, but in `disk`; it was not written.
-    #[error("{path} changed on disk")]
     ChangedOnDisk {
         /// The file.
         path: Utf8PathBuf,
@@ -164,7 +131,6 @@ pub enum ApiError {
     },
     /// The format needs declarations of entities that neither the document nor its imports declare. With a
     /// `token`, the change waits for [`Core::add_declarations`](crate::Core::add_declarations).
-    #[error("{format} needs declarations of {}", iris.join(", "))]
     MissingDeclarations {
         /// The format.
         format: Format,
@@ -174,8 +140,133 @@ pub enum ApiError {
         token: Option<u64>,
     },
     /// A request blocked by its preview checks, or an impossible request; the message says why.
-    #[error("{0}")]
-    Invalid(String),
+    Invalid(Message),
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.message().fmt(f)
+    }
+}
+
+impl std::error::Error for ApiError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            ApiError::Open(err) => Some(err),
+            ApiError::Settings(err) => Some(err),
+            ApiError::Save(err) => Some(err),
+            ApiError::Tasks(source) | ApiError::Io { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
+
+impl From<resolver::OpenError> for ApiError {
+    fn from(err: resolver::OpenError) -> ApiError {
+        ApiError::Open(err)
+    }
+}
+
+impl From<settings::SettingsError> for ApiError {
+    fn from(err: settings::SettingsError) -> ApiError {
+        ApiError::Settings(err)
+    }
+}
+
+impl From<commands::save::SaveError> for ApiError {
+    fn from(err: commands::save::SaveError) -> ApiError {
+        ApiError::Save(err)
+    }
+}
+
+impl ApiError {
+    /// What went wrong, for the user.
+    pub fn message(&self) -> Message {
+        match self {
+            ApiError::Open(err) => crate::refusal::open(err),
+            ApiError::Tasks(err) => msg!("error-tasks", why = text(err.to_string())),
+            ApiError::Stopped => msg!("error-stopped"),
+            ApiError::Cancelled => msg!("error-cancelled"),
+            ApiError::SourceMapping { doc, message } => msg!(
+                "error-source-mapping",
+                doc = text(doc.to_string()),
+                why = message(message.clone())
+            ),
+            ApiError::Reload(message) => msg!("error-reload", why = message(message.clone())),
+            ApiError::TaskFailed(message)
+            | ApiError::SourceReadOnly(message)
+            | ApiError::Invalid(message) => message.clone(),
+            ApiError::NoProject => msg!("error-no-project"),
+            ApiError::NoProjectSettings => msg!("error-no-project-settings"),
+            ApiError::Settings(err) => {
+                msg!(
+                    "error-settings",
+                    why = message(crate::refusal::settings(err))
+                )
+            }
+            ApiError::AlreadyOpen => msg!("error-already-open"),
+            ApiError::UnsavedChanges { docs } => {
+                msg!("error-unsaved-changes", count = number(docs.len()))
+            }
+            ApiError::UnknownDocument(doc) => {
+                msg!("error-not-loaded", file = text(doc.to_string()))
+            }
+            ApiError::UnknownEntity(iri) => msg!("error-unknown-entity", iri = text(iri.clone())),
+            ApiError::UnknownTask(id) => msg!("error-unknown-task", id = text(id.to_string())),
+            ApiError::Rejected(refused) => crate::refusal::rejection(refused.rejection()),
+            ApiError::NotLoaded(path) => msg!("error-not-loaded", file = file(path.clone())),
+            ApiError::SyntaxError { path, line } => msg!(
+                "error-syntax",
+                file = file(path.clone()),
+                line = text(line.to_string())
+            ),
+            ApiError::NotWritable {
+                path,
+                format,
+                reason,
+            } => msg!(
+                "error-not-writable",
+                file = file(path.clone()),
+                format = text(format.to_string()),
+                why = message(reason.clone())
+            ),
+            ApiError::UnsupportedEncoding { path, encoding } => msg!(
+                "error-encoding",
+                file = file(path.clone()),
+                encoding = text(encoding.clone())
+            ),
+            ApiError::ReadOnly(path) => msg!("error-read-only", file = file(path.clone())),
+            ApiError::Io { path, source } => crate::refusal::io(path, source),
+            ApiError::Save(err) => crate::refusal::save(err),
+            ApiError::Field(err) => err.message.clone(),
+            ApiError::OutsideProject(path) => {
+                msg!("error-outside-project", file = text(path.clone()))
+            }
+            ApiError::NotFound(path) => msg!("error-not-found", file = file(path.clone())),
+            ApiError::NotUtf8(path) => msg!("error-not-utf8", file = file(path.clone())),
+            ApiError::Binary(path) => msg!("error-binary", file = file(path.clone())),
+            ApiError::TooLarge { path, size } => msg!(
+                "error-too-large",
+                file = file(path.clone()),
+                size = text(size.to_string())
+            ),
+            ApiError::RollbackFailed { cause, left } => msg!(
+                "error-rollback",
+                why = message(cause.message()),
+                files = list(left.iter().map(|path| Arg::file(path.clone())))
+            ),
+            ApiError::Conflict(path) | ApiError::ChangedOnDisk { path, .. } => {
+                msg!("error-changed-on-disk", file = file(path.clone()))
+            }
+            ApiError::OutputExists(path) => msg!("error-exists", file = file(path.clone())),
+            ApiError::PreviewChanged => msg!("error-preview-changed"),
+            ApiError::MissingDeclarations { format, iris, .. } => msg!(
+                "error-missing-declarations",
+                format = text(format.to_string()),
+                iris = text(iris.join(", "))
+            ),
+        }
+    }
 }
 
 /// A refusal of the writer with its places in the texts as they were when it was refused: diagnostics only of this

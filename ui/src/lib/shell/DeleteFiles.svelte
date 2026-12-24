@@ -12,6 +12,7 @@
   import { mounted } from "./mounted";
   import type { Workspace } from "./workspace.svelte";
   import { fileName } from "../paths";
+  import { worded } from "../i18n/i18n.svelte";
 
   let { ws, paths, onclose }: { ws: Workspace; paths: string[]; onclose: () => void } = $props();
 
@@ -79,12 +80,12 @@
             <span class="fi" aria-hidden="true">{@html file.kind === "Folder" ? icons.folderFill : icons.file}</span><span class="mono">{file.path}</span>
           </div>
           <ul class="notes">
-            {#each file.notes as note, i (i)}<li>{note}</li>{/each}
+            {#each file.notes as note, i (i)}<li>{worded(note)}</li>{/each}
           </ul>
         </div>
       {/each}
       {#if renewed}<div class="chk">Changed since the preview; this is what deleting means now.</div>{/if}
-      {#each preview.checks as check, i (i)}<div class="chk" class:block={check.blocker}>{check.message}</div>{/each}
+      {#each preview.checks as check, i (i)}<div class="chk" class:block={check.blocker}>{worded(check.message)}</div>{/each}
       {@const them = paths.length === 1 ? "it" : "them"}
       {#if !preview.undoable}
         <div class="muted">

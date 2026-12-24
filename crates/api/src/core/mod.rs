@@ -44,6 +44,7 @@ use crate::keys::{self, KeyCache};
 #[cfg(any(test, feature = "test-hooks"))]
 use crate::mapping::MappingHold;
 use crate::mapping::{Deliver, MapSource, Mapping};
+use crate::message::{Message, msg};
 use crate::task_docs::TaskDocs;
 
 use crate::diagnostic::Diagnostic;
@@ -373,7 +374,7 @@ enum Request {
         documents: Vec<resolver::LoadedDocument>,
         /// The file of the document that becomes the current ontology.
         current: Option<Utf8PathBuf>,
-        label: String,
+        label: Message,
         reply: Sender<(Vec<DocumentRecord>, Revision, Vec<Pending>)>,
     },
     /// The source text of a pending document, mapped on its snapshot `version`; the reply says whether
@@ -413,7 +414,7 @@ enum Request {
     /// Records an external step in the history of `session`, while it is the open project's; `false` if not.
     RecordExternal {
         session: Arc<Session>,
-        label: String,
+        label: Message,
         token: u64,
         undoable: bool,
         reply: Sender<bool>,
@@ -421,13 +422,13 @@ enum Request {
     /// Reserves the external step on top of a stack: its token and label.
     ReserveExternal {
         side: commands::Side,
-        reply: Sender<Option<(u64, String)>>,
+        reply: Sender<Option<(u64, commands::Label)>>,
     },
     /// Ends the reservation of an external step; `done` if the core did its work.
     FinishExternal {
         side: commands::Side,
         token: u64,
-        label: String,
+        label: commands::Label,
         done: bool,
         reply: Sender<()>,
     },
@@ -460,7 +461,7 @@ enum Request {
     /// Removes the documents of a closed project; the reply is the revision after it.
     Remove {
         docs: BTreeSet<DocId>,
-        label: String,
+        label: Message,
         /// The project closes: its undo history goes with it.
         new_history: bool,
         reply: Sender<Revision>,

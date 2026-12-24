@@ -4,12 +4,12 @@ use analysis::{Finding, FindingKind, Target, ids};
 use model::facts::build;
 use model::{Comp, EntityKind, Iri};
 
-use super::{Telling, entities, go_to_entity, kind_case, main_doc, reason};
+use super::{Telling, entities, go_to_entity, main_doc, reason};
 use crate::diagnostic::InputKind;
 use crate::diagnostic::fixes::{
     Action, Fix, FixContext, Then, add, inverse_name, remove, replace, rewrite,
 };
-use crate::message::{Message, msg};
+use crate::message::{Message, kind_case, msg};
 
 /// The entity a finding is about, with the document that has the problem.
 fn subject(finding: &Finding) -> Option<(model::DocId, &Iri, EntityKind)> {

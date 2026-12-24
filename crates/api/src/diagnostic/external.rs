@@ -294,7 +294,7 @@ fn catalog_change(file: &Utf8Path, edit: &CatalogEdit) -> Result<Change, ApiErro
     )
     .map_err(|_| ApiError::NotUtf8(file.to_owned()))?;
     let after = syntax::edit_catalog(raw, &resolver::file_iri(file), edit)
-        .map_err(|e| ApiError::Invalid(e.to_string()))?;
+        .map_err(|e| ApiError::Invalid(crate::message::foreign(e.to_string())))?;
     Ok(Change {
         path: file.to_owned(),
         before: before.map(Node::File),
@@ -317,7 +317,7 @@ pub(crate) fn plan(
     state: &ProjectState,
     operation: &Operation,
     input: Option<&str>,
-    title: String,
+    title: Message,
 ) -> Result<FileStep, ApiError> {
     let catalog = match operation {
         Operation::Catalog { file, .. } => Some(file),
@@ -361,7 +361,7 @@ pub(crate) fn plan(
             let path = Utf8PathBuf::from(
                 input
                     .filter(|s| !s.trim().is_empty())
-                    .ok_or_else(|| ApiError::Invalid("Choose a local ontology file".into()))?,
+                    .ok_or_else(|| ApiError::Invalid(msg!("error-choose-local-file")))?,
             );
             let path = resolver::absolute(&path).map_err(|source| ApiError::Io {
                 path: path.clone(),

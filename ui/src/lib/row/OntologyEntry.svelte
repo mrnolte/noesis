@@ -20,6 +20,7 @@
   import LanguageFigures from "./LanguageFigures.svelte";
   import TableRow from "./TableRow.svelte";
   import { classes, ids, marksForRow } from "../problems/anchors";
+  import { msg } from "../i18n/i18n.svelte";
 
   let { entry, adding = false }: { entry: Entry | null; adding?: boolean } = $props();
   const ctx = tab();
@@ -95,7 +96,7 @@ Cached ${ago(info.cached_ms)}` : file;
   }
 
   function removeImport(imp: { iri: string; row: { id: { doc: number; key: number } } }) {
-    void ctx.run(`Delete Import <${imp.iri}>`, [{ type: "RemoveComponent", id: imp.row.id }]);
+    void ctx.run(msg("undo-delete-import", { iri: imp.iri }), [{ type: "RemoveComponent", id: imp.row.id }]);
   }
 
   function deletePrefix(name: string) {
@@ -189,7 +190,7 @@ Cached ${ago(info.cached_ms)}` : file;
         bind:editing={nameEdit.get, nameEdit.set}
         oncommit={async (text) => {
           const name = text.trim().replace(/:$/, "");
-          if (name === "") return { message: "Type a prefix name", range: null, part: "Name" };
+          if (name === "") return { message: msg("field-type-prefix"), range: null, part: "Name" };
           newName = name;
           nameProblem = null;
           editingPart = "value";

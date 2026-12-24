@@ -21,7 +21,7 @@
   } from "@codemirror/view";
   import { defaultKeymap } from "@codemirror/commands";
   import { codeFolding, foldGutter, foldKeymap } from "@codemirror/language";
-  import { commands, type Diagnostic, type EntitySourceView, type InputResult, type ModelChanged } from "../api/bindings";
+  import { commands, type Diagnostic, type EntitySourceView, type InputResult, type Message, type ModelChanged } from "../api/bindings";
   import { call } from "../api/core";
   import { Requests, type Ticket } from "../async/requests";
   import { icons } from "../icons";
@@ -36,7 +36,7 @@
   import "./highlight.css";
   import { popupContext } from "../popup/side.svelte";
   import { problemMenu } from "../actions/problem";
-  import { worded } from "../i18n/i18n.svelte";
+  import { msg, worded } from "../i18n/i18n.svelte";
   import { NO_PROBLEMS_HERE, applyFirstFixAt, problemIds, problemsNow, showFixesAt } from "../problems/quickfix";
   import ContextMenu, { menuAt, type OpenMenu } from "../shell/ContextMenu.svelte";
   import Skeleton from "../view/Skeleton.svelte";
@@ -44,7 +44,7 @@
   let { ws, tab: current }: { ws: Workspace; tab: Tab } = $props();
 
   let host: HTMLDivElement | undefined = $state();
-  let reason: string | null = $state(null);
+  let reason: Message | null = $state(null);
   let error = $state("");
   let language: string | null = $state(null);
   let view: EditorView | null = null;
@@ -173,7 +173,7 @@
   }
 
   /** Follows whether the core takes input for the shown document now, and why not; the text and its drafts stay. */
-  function follow(source: { editable: boolean; reason: string | null }) {
+  function follow(source: { editable: boolean; reason: Message | null }) {
     reason = source.reason;
     if (view && view.state.readOnly === source.editable) {
       view.dispatch({ effects: editable.reconfigure(editability(!source.editable)) });
@@ -360,7 +360,8 @@
   /** Why the core did not take an input: its first diagnostic, else its message. */
   function reasonOf(result: InputResult): string {
     const first = result.diagnostics[0];
-    return first ? worded(first.message) : (result.message ?? "Refused");
+    const message = first?.message ?? result.message;
+    return message ? worded(message) : "Refused";
   }
 
   /** Selects what the core did not take of `of`, while this editor still shows it. */
@@ -592,7 +593,7 @@
     try {
       const source = await call(commands.viewEntitySource(iri));
       if (!ticket.current || !reload.current) return;
-      reason = "The source of an entity is read-only in this version; edit it in the structured editor";
+      reason = msg("source-of-entity-read-only");
       language = "manchester";
       textVersion = source.revision;
       adopt(null);
@@ -707,7 +708,7 @@
 
 <div class="src" role="presentation" onfocusin={(e) => enterPlace(place, e.currentTarget)}>
   {#if reason}
-    <div class="src-bar" role="note"><span class="note">{@html icons.lock}</span>{reason}</div>
+    <div class="src-bar" role="note"><span class="note">{@html icons.lock}</span>{worded(reason)}</div>
   {/if}
   {#if error}
     <p class="error" role="alert">{error}</p>

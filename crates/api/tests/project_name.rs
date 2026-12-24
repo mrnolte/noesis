@@ -191,7 +191,9 @@ fn open_task_is_named_after_the_project_setting() {
     let titles: Vec<String> = events
         .try_iter()
         .filter_map(|event| match event {
-            Event::TaskProgress(api::dto::TaskEventDto::Queued { status }) => Some(status.title),
+            Event::TaskProgress(api::dto::TaskEventDto::Queued { status }) => {
+                Some(status.title.english())
+            }
             _ => None,
         })
         .collect();

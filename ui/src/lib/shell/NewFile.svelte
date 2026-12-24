@@ -10,6 +10,7 @@
   import { DialogAction } from "./dialogs.svelte";
   import Dialog from "./Dialog.svelte";
   import type { Workspace } from "./workspace.svelte";
+  import { worded } from "../i18n/i18n.svelte";
 
   let { ws, kind, folder, onclose }: { ws: Workspace; kind: NewFileKind; folder: string; onclose: () => void } = $props();
 
@@ -135,7 +136,7 @@
       Creates <span class="mono">{preview?.path ?? "…"}</span>
     </div>
     {#if checked.renewed}<div class="chk">Changed since the preview; this is what it makes now.</div>{/if}
-    {#each blockers as check, i (i)}<div class="chk">{check.message}</div>{/each}
+    {#each blockers as check, i (i)}<div class="chk">{worded(check.message)}</div>{/each}
   </div>
   {#snippet footer()}
     <button type="button" class="btn" onclick={onclose}>Cancel</button>

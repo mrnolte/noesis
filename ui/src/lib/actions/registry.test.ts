@@ -19,6 +19,7 @@ import { NOUNS, type MenuTarget } from "../view/menus";
 import { VIEW_KEY_ACTIONS, VIEW_MENUS, targetEntries, viewMenuContext } from "./row";
 import ShortcutsDialog from "./ShortcutsDialog.svelte";
 import { FOCUS_MENU, TAB_MENU, barContext } from "./tab";
+import { foreign } from "../i18n/i18n.svelte";
 
 /** The actions of the app: those defined before any test defines its own. */
 const APP_DEFINED = [...definedActions()];
@@ -478,7 +479,7 @@ describe("keys of the window", () => {
     const first = key({ key: "z", code: "KeyZ", ctrlKey: true });
     expect(dispatch(first, "app", () => ctx(), APP_ACTIONS)).toBe(false);
     expect(first.defaultPrevented).toBe(false);
-    ws.undoState = { revision: 1, undo: "Edit", redo: "Edit", undo_len: 1, redo_len: 1 };
+    ws.undoState = { revision: 1, undo: foreign("Edit"), redo: foreign("Edit"), undo_len: 1, redo_len: 1 };
     // On every layout by the letter it types; Ctrl+Shift+Z redoes too.
     for (const init of [
       { key: "z", code: "KeyZ" },
@@ -523,7 +524,7 @@ describe("keys of the window", () => {
   it("text_fields_keep_undo_but_save_runs", () => {
     const calls: [string, unknown][] = [];
     const { ws, own } = setup(calls);
-    ws.undoState = { revision: 1, undo: "Edit", redo: null, undo_len: 1, redo_len: 0 };
+    ws.undoState = { revision: 1, undo: foreign("Edit"), redo: null, undo_len: 1, redo_len: 0 };
     const saved = vi.spyOn(ws.saving, "saveAll").mockResolvedValue(true as never);
     const input = document.body.appendChild(document.createElement("input"));
     const press = (init: KeyboardEventInit) => {

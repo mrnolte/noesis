@@ -6,6 +6,7 @@ import { mfgView } from "../fixtures";
 import { Workspace } from "../shell/workspace.svelte";
 import ViewTab from "../view/ViewTab.svelte";
 import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
+import { foreign } from "../i18n/i18n.svelte";
 
 let ws: Workspace | null = null;
 
@@ -37,11 +38,11 @@ async function mountMfg(language: () => LanguageDto): Promise<{ asked: number; s
       switch (cmd) {
         case "set_language_targets":
           calls.set.push(args);
-          return { type: "Set", applied: { revision: view.revision, label: "Set Targets", effect: true, changed_docs: [], created: [] } };
+          return { type: "Set", applied: { revision: view.revision, label: foreign("Set Targets"), effect: true, changed_docs: [], created: [] } };
         case "read_language_target": {
           const text = (args as { text: string }).text;
           if (text === "ALC") return "ALC";
-          throw { code: "Invalid", message: "No profile or description logic name: not a letter (at 2)" };
+          throw { code: "Invalid", message: foreign("No profile or description logic name: not a letter (at 2)") };
         }
         case "view_ontology":
           return view;

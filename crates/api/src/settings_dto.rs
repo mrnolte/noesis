@@ -7,6 +7,7 @@ use settings::{Applies, Kind, Layer, Spec, Value};
 use specta::Type;
 
 use crate::error::ApiError;
+use crate::message::msg;
 
 /// A value of an option, as the UI sends and shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -27,7 +28,7 @@ pub enum SettingValueDto {
 impl SettingValueDto {
     /// The value in the shared form, checked against the option `spec`.
     pub(crate) fn into_value(self, spec: &Spec) -> Result<Value, ApiError> {
-        let wrong = || ApiError::Invalid(format!("This is no value of `{}`", spec.key));
+        let wrong = || ApiError::Invalid(msg!("error-setting-value", key = code(spec.key)));
         Ok(match (spec.kind, self) {
             (Kind::Bool, SettingValueDto::Bool(on)) => Value::Bool(on),
             (Kind::Int { min, max } | Kind::Millis { min, max }, SettingValueDto::Int(n))
@@ -91,10 +92,11 @@ pub(crate) fn checked(
     value: Option<SettingValueDto>,
 ) -> Result<Option<Value>, ApiError> {
     let spec = settings::options::spec(key)
-        .ok_or_else(|| ApiError::Invalid(format!("Noesis has no setting `{key}`")))?;
+        .ok_or_else(|| ApiError::Invalid(msg!("error-no-setting", key = code(key.to_owned()))))?;
     if !spec.levels.allows(layer) || layer == Layer::Default || layer == Layer::Document {
-        return Err(ApiError::Invalid(format!(
-            "`{key}` cannot be set on this layer"
+        return Err(ApiError::Invalid(msg!(
+            "error-setting-layer",
+            key = code(key.to_owned())
         )));
     }
     value.map(|value| value.into_value(spec)).transpose()

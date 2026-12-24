@@ -45,6 +45,7 @@
   import { RowMoves } from "./rowmove.svelte";
   import { EMPTY_TARGET, keyTargets, menuTargets, runMenu as run, type MenuView } from "./targets";
   import type { VGroup } from "./model";
+  import { msg } from "../i18n/i18n.svelte";
 
   let { ws, tab: current }: { ws: Workspace; tab: Tab } = $props();
 
@@ -58,7 +59,7 @@
   const running = s.running(core.run);
   // What changes the model goes to the target of the view shown; while another one is on its way, nothing goes.
   const actions: typeof core = {
-    edit: async (target, value) => (s.live ? core.edit(target, value) : { message: "Another View Is Loading", range: null, part: "Field" }),
+    edit: async (target, value) => (s.live ? core.edit(target, value) : { message: msg("view-loading-another"), range: null, part: "Field" }),
     run: async (label, list) => s.live && running(label, list),
     copy: async (row) => {
       if (s.live) await core.copy(row);

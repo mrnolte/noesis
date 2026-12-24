@@ -3,6 +3,7 @@ import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it } from "vitest";
 import { Workspace } from "./workspace.svelte";
 import { until } from "../../test/helpers";
+import { foreign } from "../i18n/i18n.svelte";
 
 afterEach(() => clearMocks());
 
@@ -24,7 +25,7 @@ describe("settings that follow moved files", () => {
     await until(() => calls.some(([cmd]) => cmd === "undo_followed"));
     expect(calls.find(([cmd]) => cmd === "undo_followed")?.[1]).toEqual({ token: 3 });
     // Not written: a warning that says why, nothing to take back.
-    ws.followed({ id: 4, token: null, moves: [{ from: shownAt("b.ttl"), to: shownAt("c.ttl") }], error: "settings.toml is locked" });
+    ws.followed({ id: 4, token: null, moves: [{ from: shownAt("b.ttl"), to: shownAt("c.ttl") }], error: foreign("settings.toml is locked") });
     const [failed] = ws.notifications.list;
     expect(failed.kind).toBe("warning");
     expect(failed.text).toBe("Settings Could Not Follow Moved File: b.ttl → c.ttl (settings.toml is locked)");

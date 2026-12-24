@@ -108,9 +108,7 @@ impl Core {
                 None => failed.push(SaveErrorDto::other(
                     *doc,
                     &path,
-                    &ApiError::Reload(format!(
-                        "{path} has no version read or written to merge with"
-                    )),
+                    &ApiError::Reload(msg!("error-merge-no-base", file = file(path.clone()))),
                 )),
             }
         }
@@ -132,10 +130,11 @@ impl Core {
             .collect();
         let previous = reload::previous(&state, &snapshot, paths.clone(), keep, open);
         let name = self.display_name(&state);
-        let group = self
-            .inner
-            .tasks
-            .group(format!("Merge {name}"), TaskKind::Reload, false);
+        let group = self.inner.tasks.group(
+            msg!("task-merge", name = text(name)),
+            TaskKind::Reload,
+            false,
+        );
         let found = match resolver::reload(
             previous,
             &paths,
@@ -166,7 +165,7 @@ impl Core {
                     let file = crate::names::path_label(&loaded.path).to_owned();
                     let handle = group.submit(
                         Work {
-                            title: format!("Check {file}"),
+                            title: msg!("task-check", file = text(file)),
                             kind: TaskKind::Reload,
                             work: Box::new(move || source.first_unread_line(&components)),
                         },
@@ -201,7 +200,11 @@ impl Core {
         for (doc, path, base, known) in targets {
             let checked = match read.remove(&path) {
                 None => Err(match unread.get(&path) {
-                    Some(why) => ApiError::Reload(format!("{path} cannot be read: {why}")),
+                    Some(why) => ApiError::Reload(msg!(
+                        "error-unreadable",
+                        file = file(path.clone()),
+                        why = text(why.clone())
+                    )),
                     None => ApiError::Io {
                         path: path.clone(),
                         source: std::io::Error::from(std::io::ErrorKind::NotFound),
@@ -215,8 +218,9 @@ impl Core {
                 Some((parsed, None))
                     if snapshot.document(doc).map(|d| d.format()) != Some(parsed.format) =>
                 {
-                    Err(ApiError::TaskFailed(format!(
-                        "{path} holds another format now; take the file or keep mine"
+                    Err(ApiError::TaskFailed(msg!(
+                        "error-merge-other-format",
+                        file = file(path.clone())
                     )))
                 }
                 Some((parsed, None)) => Ok(parsed),
@@ -232,7 +236,7 @@ impl Core {
             let file = crate::names::path_label(&path).to_owned();
             let handle = group.submit(
                 Work {
-                    title: format!("Compare {file}"),
+                    title: msg!("task-compare", file = text(file.clone())),
                     kind: TaskKind::Reload,
                     work: Box::new(move || External::new(base, parsed)),
                 },
@@ -246,12 +250,18 @@ impl Core {
                     external: Box::new(external),
                     reply,
                 })? {
-                    Err(MergeRejection::Stale(_)) => Err(ApiError::Reload(format!(
-                        "{file} was saved or read again while merging; merge again"
+                    Err(MergeRejection::Stale(_)) => Err(ApiError::Reload(msg!(
+                        "error-merge-stale",
+                        file = text(file)
                     ))),
-                    Err(refused @ MergeRejection::Malformed { .. }) => Err(ApiError::Reload(
-                        format!("{file} was not merged: {refused}"),
-                    )),
+                    Err(MergeRejection::Malformed { component, reason }) => {
+                        Err(ApiError::Reload(msg!(
+                            "error-merge-malformed",
+                            file = text(file),
+                            component = text(component),
+                            why = message(crate::refusal::malformed(&reason))
+                        )))
+                    }
                     Err(MergeRejection::Rejected(rejection)) => Err(self.rejected(rejection, &[])),
                     Ok(done) => Ok(done),
                 }
@@ -272,7 +282,7 @@ impl Core {
             group.finish();
         } else {
             let names: Vec<&str> = failed.iter().map(|f| f.path.as_str()).collect();
-            group.fail(format!("Not merged: {}", names.join(", ")));
+            group.fail(msg!("error-not-merged", files = text(names.join(", "))));
         }
         Ok(MergeReport {
             revision: self.inner.snapshots.latest().revision().into(),
@@ -476,8 +486,11 @@ impl Core {
         }
         if !ready.is_empty() {
             let title = match &ready[..] {
-                [(_, path)] => format!("Save {}", crate::names::path_label(path)),
-                _ => format!("Save {} Documents", ready.len()),
+                [(_, path)] => msg!(
+                    "task-save",
+                    file = text(crate::names::path_label(path).to_owned())
+                ),
+                _ => msg!("task-save-documents", count = number(ready.len())),
             };
             let group = self.inner.tasks.group(title, TaskKind::Save, false);
             let handles: Vec<_> = ready
@@ -490,7 +503,7 @@ impl Core {
                     // A save that fails ends its task as failed, so the task list says what the report says.
                     let handle = group.submit(
                         crate::reload::Fallible {
-                            title: format!("Save {file}"),
+                            title: msg!("task-save", file = text(file)),
                             kind: TaskKind::Save,
                             work: Box::new(move || core.save_one(&session, doc)),
                             slot: Arc::clone(&slot),

@@ -12,10 +12,8 @@ use tasks::{Task, TaskCtx, TaskError, TaskGroup, TaskKind};
 
 use crate::dto::RevisionDto;
 use crate::error::ApiError;
+use crate::message::{Message, msg};
 use crate::project::{DocumentRecord, Origin, Pending, ProjectState};
-
-/// The label of the change a reload makes.
-pub(crate) const LABEL: &str = "External Change";
 
 /// How to reload.
 #[derive(Clone, Debug, Default)]
@@ -463,7 +461,7 @@ impl Attempt {
                 let (parsed, pending) = (parsed.clone(), *pending);
                 Some(group.submit(
                     Work {
-                        title: format!("Compare {name}"),
+                        title: msg!("task-compare", file = text(name)),
                         kind: TaskKind::Load,
                         work: Box::new(move || Reloaded::new(version, parsed, pending)),
                     },
@@ -535,7 +533,7 @@ pub(crate) fn discarding(
 /// Work that may fail, done as a task of a group: an error ends the task as failed, with its message, and the error
 /// itself goes to whoever waits ([`crate::task::settled`]), as a result would.
 pub(crate) struct Fallible<T> {
-    pub(crate) title: String,
+    pub(crate) title: Message,
     pub(crate) kind: TaskKind,
     pub(crate) work: Box<dyn FnOnce() -> Result<T, ApiError> + Send>,
     pub(crate) slot: Arc<Mutex<Option<Result<T, ApiError>>>>,
@@ -544,8 +542,8 @@ pub(crate) struct Fallible<T> {
 impl<T: Send + 'static> Task for Fallible<T> {
     type Output = ();
 
-    fn title(&self) -> String {
-        self.title.clone()
+    fn title(&self) -> tasks::Words {
+        self.title.clone().into()
     }
 
     fn kind(&self) -> TaskKind {
@@ -556,10 +554,10 @@ impl<T: Send + 'static> Task for Fallible<T> {
         ctx.checkpoint()?;
         ctx.indeterminate();
         let result = (self.work)();
-        let failed = result.as_ref().err().map(ToString::to_string);
+        let failed = result.as_ref().err().map(ApiError::message);
         *self.slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
         match failed {
-            Some(message) => Err(TaskError::Failed(message)),
+            Some(message) => Err(TaskError::Failed(message.into())),
             None => Ok(()),
         }
     }
@@ -567,7 +565,7 @@ impl<T: Send + 'static> Task for Fallible<T> {
 
 /// Work done as a task of a group: comparing a file read again, saving a document.
 pub(crate) struct Work<T> {
-    pub(crate) title: String,
+    pub(crate) title: Message,
     pub(crate) kind: TaskKind,
     pub(crate) work: Box<dyn FnOnce() -> T + Send>,
 }
@@ -575,8 +573,8 @@ pub(crate) struct Work<T> {
 impl<T: Send + 'static> Task for Work<T> {
     type Output = Mutex<Option<T>>;
 
-    fn title(&self) -> String {
-        self.title.clone()
+    fn title(&self) -> tasks::Words {
+        self.title.clone().into()
     }
 
     fn kind(&self) -> TaskKind {

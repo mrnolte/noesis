@@ -7,6 +7,7 @@ import { prefixSelectable, ViewKeys, type KeyActions } from "./keys.svelte";
 import { NOUNS, type MenuAction, type MenuTarget } from "./menus";
 import { arrangeOntology } from "./model";
 import type { ViewState } from "./state.svelte";
+import { worded } from "../i18n/i18n.svelte";
 
 /** The keys of a view of mfg with the row `focus` in focus; `done` collects what they asked for. */
 function keysAt(focus: (items: ReturnType<typeof flatten>) => string, targets?: MenuTarget[]) {
@@ -28,7 +29,7 @@ function keysAt(focus: (items: ReturnType<typeof flatten>) => string, targets?: 
     focusAt: async (i: number) => void done.push(`focus ${items[i].key}`),
   } as unknown as ViewState;
   const act: KeyActions = {
-    run: async (label) => (done.push(`run ${label}`), true),
+    run: async (label) => (done.push(`run ${worded(label)}`), true),
     openMenu: () => done.push("menu"),
     toggleFold: (id) => done.push(`fold ${id}`),
     // The focused prefix as one that can move and change; a title has no action with a key.

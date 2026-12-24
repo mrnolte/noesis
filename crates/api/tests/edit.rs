@@ -660,7 +660,7 @@ fn value_type_iri_takes_only_an_iri() {
         .err()
         .unwrap_or_else(|| panic!("no IRI"));
     assert!(
-        matches!(&error, ApiError::Field(f) if f.part == FieldPart::Text && f.message.contains("`B` is no valid IRI")),
+        matches!(&error, ApiError::Field(f) if f.part == FieldPart::Text && f.message.english().contains("`B` is no valid IRI")),
         "{error:?}"
     );
     let view = entity(&open, "B");
@@ -770,7 +770,7 @@ fn model_changed_names_changed_axioms() {
     let main = doc(&open, "main.ttl");
     open.core
         .execute(TransactionDto {
-            label: "Prefix".to_owned(),
+            label: api::foreign("Prefix"),
             commands: vec![CommandDto::SetPrefix {
                 doc: main.into(),
                 prefix: "ex".to_owned(),
@@ -1283,7 +1283,7 @@ fn broken_line_follows_inserted_lines() {
     let applied = open
         .core
         .execute(TransactionDto {
-            label: "Set Prefix".to_owned(),
+            label: api::foreign("Set Prefix"),
             expected: open
                 .core
                 .view_ontology(main)
@@ -1457,7 +1457,11 @@ fn rdf_xml_source_is_read_only() {
     let source = open.core.view_source(bfo).unwrap_or_else(|e| panic!("{e}"));
     assert!(!source.editable);
     assert_eq!(source.language.as_deref(), Some("rdfxml"));
-    assert!(source.reason.is_some_and(|r| r.contains("RDF/XML")));
+    assert!(
+        source
+            .reason
+            .is_some_and(|r| r.english().contains("RDF/XML"))
+    );
     assert!(!source.text.is_empty());
 }
 

@@ -110,7 +110,7 @@ fn model_events(events: &Receiver<Event>) -> Vec<ModelChanged> {
 fn external(events: &Receiver<Event>) -> Vec<ModelChanged> {
     model_events(events)
         .into_iter()
-        .filter(|e| e.label == "External Change")
+        .filter(|e| e.label.english() == "External Change")
         .collect()
 }
 
@@ -138,7 +138,7 @@ fn latest(core: &Core) -> RevisionDto {
 /// Sets a prefix in `doc`: a change that is not saved.
 fn change(core: &Core, doc: DocId) {
     let tx = TransactionDto {
-        label: "Set prefix".to_owned(),
+        label: api::foreign("Set prefix"),
         commands: vec![CommandDto::SetPrefix {
             doc: doc.into(),
             prefix: "ex".to_owned(),
@@ -237,7 +237,7 @@ fn document_info_follows_a_format_change() {
     let c = doc(&info, "c.owl");
     assert_eq!(format_of(&core, c), "RDF/XML");
     core.execute(TransactionDto {
-        label: "Set Current Ontology".to_owned(),
+        label: api::foreign("Set Current Ontology"),
         commands: vec![CommandDto::SetCurrentOntology {
             doc: Some(c.into()),
         }],
@@ -495,7 +495,7 @@ fn reasons(core: &Core, doc: DocId) -> Vec<ReadOnlyReason> {
 /// Whether the core takes a change of `doc`.
 fn takes_changes(core: &Core, doc: DocId, prefix: &str) -> bool {
     let result = core.execute(TransactionDto {
-        label: "Set prefix".to_owned(),
+        label: api::foreign("Set prefix"),
         commands: vec![CommandDto::SetPrefix {
             doc: doc.into(),
             prefix: prefix.to_owned(),
@@ -713,7 +713,7 @@ fn wait_external(events: &Receiver<Event>) -> ModelChanged {
             .checked_duration_since(Instant::now())
             .unwrap_or_else(|| panic!("no external change"));
         match events.recv_timeout(left) {
-            Ok(Event::ModelChanged(changed)) if changed.label == "External Change" => {
+            Ok(Event::ModelChanged(changed)) if changed.label.english() == "External Change" => {
                 return changed;
             }
             Ok(_) => {}
@@ -979,7 +979,7 @@ fn the_last_report_of_followed_entries_waits_for_a_window_that_missed_it() {
     };
     let written = moved("b.ttl", "moved.ttl");
     assert_eq!(
-        (written.token, written.error.as_deref()),
+        (written.token, written.error.map(|m| m.english()).as_deref()),
         (Some(written.id), None)
     );
     core.undo_followed(written.id)
@@ -1166,7 +1166,7 @@ fn a_reload_whose_project_closes_meanwhile_ends_its_task_as_cancelled() {
     let group = events
         .find_map(|event| match event {
             Event::TaskProgress(api::dto::TaskEventDto::Queued { status })
-                if status.parent.is_none() && status.title.starts_with("Reload ") =>
+                if status.parent.is_none() && status.title.english().starts_with("Reload ") =>
             {
                 Some(status.id)
             }

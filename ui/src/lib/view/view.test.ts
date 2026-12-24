@@ -13,6 +13,7 @@ import { RowMoves } from "./rowmove.svelte";
 import { ViewState } from "./state.svelte";
 import { runMenu, type MenuHost } from "./targets";
 import { cleanUp, emitCore, mountTest, pressAt, stubClipboard, until, windowKeys } from "../../test/helpers";
+import { foreign, msg, worded } from "../i18n/i18n.svelte";
 
 const MACHINE = "https://w3id.org/acme/mfg#Machine";
 
@@ -80,7 +81,7 @@ async function mountMachine(views: { current: EntityView }, extra?: (cmd: string
         }
         case "edit_field":
           calls.edits.push((args as { edit: FieldEditDto }).edit);
-          return { revision: views.current.revision, label: "", effect: false, changed_docs: [], created: [] };
+          return { revision: views.current.revision, label: foreign(""), effect: false, changed_docs: [], created: [] };
         case "undo_state":
           return { revision: views.current.revision, undo: null, redo: null, undo_len: 0, redo_len: 0 };
         default:
@@ -105,7 +106,7 @@ async function mountMachine(views: { current: EntityView }, extra?: (cmd: string
 function changed(revision: number, replaced: { doc: number; key: number }[]): ModelChanged {
   return {
     revision,
-    label: "Edit",
+    label: foreign("Edit"),
     changed_docs: [3],
     changed_iris: [],
     headers: [],
@@ -128,7 +129,7 @@ function changed(revision: number, replaced: { doc: number; key: number }[]): Mo
 function external(revision: number, removed: { doc: number; key: number }[], added: { doc: number; key: number }[]): ModelChanged {
   return {
     ...changed(revision, []),
-    label: "External Change",
+    label: msg("undo-external-change"),
     undo_forgotten: [3],
     axioms: { added, removed, replaced: [] },
   };
@@ -423,7 +424,7 @@ describe("entity tab", () => {
     });
     const state = machineState(view);
     const ran: [string, number][] = [];
-    const keys = new ViewKeys(state, { run: async (label, list) => (ran.push([label, list.length]), true), openMenu() {}, toggleFold() {}, keyContexts: () => [] });
+    const keys = new ViewKeys(state, { run: async (label, list) => (ran.push([worded(label), list.length]), true), openMenu() {}, toggleFold() {}, keyContexts: () => [] });
     const at = (i: number) => state.items.find((it) => it.type === "entry" && it.key.endsWith(`:${1000 + i}`)) as Item;
     const cell = document.createElement("div");
     const press = (i: number, init: MouseEventInit = {}) => {
@@ -500,7 +501,7 @@ describe("entity tab", () => {
     const view = machineView();
     // A second editable ontology that does not declare Machine yet.
     view.documents = [...view.documents, { id: 4, name: "extra", path: shownAt("/p/ontologies/extra.ttl"), editable: true, dirty: false, gone: false }];
-    const calls = await mountMachine({ current: withIds(view) }, (cmd) => (cmd === "declare_entity" ? { revision: 5, label: "", effect: false, changed_docs: [], created: [] } : undefined));
+    const calls = await mountMachine({ current: withIds(view) }, (cmd) => (cmd === "declare_entity" ? { revision: 5, label: foreign(""), effect: false, changed_docs: [], created: [] } : undefined));
     // The declarations are tags in one line, with a × for an editable ontology.
     const tags = [...document.querySelectorAll(".decl .ont")];
     expect(tags.map((t) => t.textContent?.trim())).toEqual(["mfg"]);
@@ -536,7 +537,7 @@ describe("entity tab", () => {
     // Machine is also declared by the read-only web ontology of document 0.
     view.sections[0].groups[0].rows = [...view.sections[0].groups[0].rows, row(138, [entity("Machine", MACHINE)], false, 0)];
     const calls = await mountMachine({ current: withIds(view) }, (cmd) =>
-      cmd === "make_local_copy" ? { revision: 5, label: "", effect: true, changed_docs: [], created: [] } : undefined,
+      cmd === "make_local_copy" ? { revision: 5, label: foreign(""), effect: true, changed_docs: [], created: [] } : undefined,
     );
     if (!ws?.project) throw new Error("no project");
     ws.project = { ...ws.project, documents: [{ id: 0, path: shownAt("/cache/bfo.owl"), key: "/cache/bfo.owl", name: "", format: "RDF/XML", origin: { type: "Web", iri: "http://e/bfo", fetched: 0 } }] };
@@ -589,7 +590,7 @@ describe("entity tab", () => {
     row()?.querySelector<HTMLButtonElement>('[aria-label="Delete"]')?.click();
     // Gone before the core answers.
     await until(() => row() === null);
-    refuse({ code: "Rejected", message: "Refused", rejection: null, field: null, unsaved: null });
+    refuse({ code: "Rejected", message: foreign("Refused"), rejection: null, field: null, unsaved: null });
     await until(() => row() !== null);
     expect(ws?.error).toBe("Refused");
   });
@@ -798,7 +799,7 @@ describe("entity tab", () => {
     const task = (id: number, parent: number | null, docs: number[], progress: number | null): TaskStatusDto => ({
       id,
       parent,
-      title: parent === null ? "Map Source Texts" : "Map mfg.ttl",
+      title: foreign(parent === null ? "Map Source Texts" : "Map mfg.ttl"),
       kind: "Load",
       priority: "Medium",
       cancellable: false,
@@ -815,7 +816,7 @@ describe("entity tab", () => {
     expect(bar()?.getAttribute("aria-valuenow")).toBe("40");
     // The text is there: the view loads anew, complete, and the bar goes.
     views.current = { ...machineView(5), partial: false };
-    await emitCore("ModelChanged", { ...changed(5, []), label: "Map Source Text", rerender: true });
+    await emitCore("ModelChanged", { ...changed(5, []), label: foreign("Map Source Text"), rerender: true });
     await until(() => bar() === null);
   });
 
@@ -852,13 +853,13 @@ describe("entity tab", () => {
     let gone = false;
     await mountMachine(views, (cmd) => {
       if (!gone || (cmd !== "view_entity_patch" && cmd !== "view_entity")) return undefined;
-      throw { code: "UnknownEntity", message: `no loaded document mentions <${MACHINE}>`, rejection: null, field: null, unsaved: [] };
+      throw { code: "UnknownEntity", message: foreign(`no loaded document mentions <${MACHINE}>`), rejection: null, field: null, unsaved: [] };
     });
     const tab = ws?.tab(ws.active);
     if (!ws || !tab) throw new Error("no tab");
     // Undoing the axiom that brought the entity in: no document mentions it any more.
     gone = true;
-    await emitCore("ModelChanged", { ...changed(5, []), label: "Undo", axioms: { added: [], removed: [{ doc: 3, key: 86 }], replaced: [] } });
+    await emitCore("ModelChanged", { ...changed(5, []), label: foreign("Undo"), axioms: { added: [], removed: [{ doc: 3, key: 86 }], replaced: [] } });
     await until(() => ws?.tab(tab.id) === null || ws?.tab(tab.id) === undefined);
     expect(document.querySelector('[role="alert"]')).toBeNull();
     // Reopen Closed Tab can bring it back.
@@ -973,7 +974,7 @@ describe("entity tab", () => {
     // A new view (here: after the index) has the content of the first rows only again: those in sight come again.
     view.revision = 5;
     const before = asked.length;
-    await emitCore("ModelChanged", { ...changed(5, []), label: "Index", rerender: true });
+    await emitCore("ModelChanged", { ...changed(5, []), label: foreign("Index"), rerender: true });
     await until(() => asked.length > before);
     await until(() => document.querySelector('[data-row="r:3:1690"]') !== null);
     expect(document.querySelector(".pend")).toBeNull();
@@ -1262,7 +1263,7 @@ describe("answers and selection across targets", () => {
     tab.key = `iri:${asset}`;
     flushSync();
     await until(() => tab.title === "Asset");
-    rejectOld({ code: "UnknownEntity", message: "the entity before is gone", rejection: null, field: null, unsaved: [] });
+    rejectOld({ code: "UnknownEntity", message: foreign("the entity before is gone"), rejection: null, field: null, unsaved: [] });
     await sleep(50);
     expect(ws?.tab(tab.id)).toBeDefined();
   });

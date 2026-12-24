@@ -7,6 +7,7 @@ import { ToolLayout } from "../tools/layout.svelte";
 import { keptState } from "./persist.svelte";
 import { Workspace } from "./workspace.svelte";
 import { emitCore, until } from "../../test/helpers";
+import { foreign } from "../i18n/i18n.svelte";
 
 let ws: Workspace | null = null;
 
@@ -22,7 +23,7 @@ function project(root: string): ProjectInfo {
 }
 
 function error(code: ErrorCode, message: string = code) {
-  return { code, message, rejection: null, field: null, unsaved: null };
+  return { code, message: foreign(message), rejection: null, field: null, unsaved: null };
 }
 
 type Answer = (args: Record<string, unknown>) => unknown;
@@ -187,7 +188,7 @@ describe("opening", () => {
     expect(ws.project?.root).toBe("/a");
     await emitCore("ModelChanged", {
       revision: 5,
-      label: "Close a",
+      label: foreign("Close a"),
       changed_docs: [],
       changed_iris: [],
       headers: [],
@@ -315,7 +316,7 @@ describe("opening", () => {
     const opening = new Opening(ws);
     await opening.start({ path: "/b", data_view_bench: false, origin: "CommandLine" });
     await until(() => names(calls).includes("close_project_window"));
-    expect(calls).toContainEqual(["close_project_window", { welcome: "Always", error: "/b: access denied" }]);
+    expect(calls).toContainEqual(["close_project_window", { welcome: "Always", error: foreign("/b: access denied") }]);
   });
 
   it("close_project_shows_the_welcome_window", async () => {

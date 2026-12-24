@@ -37,7 +37,7 @@ function refused(token: number): CoreError {
   const error: ErrorDto = {
     diagnostics: [diagnostic],
     code: "Rejected",
-    message: "RDF cannot hold these axioms as they are",
+    message: foreign("RDF cannot hold these axioms as they are"),
     rejection: null,
     field: null,
     unsaved: null,
@@ -54,7 +54,7 @@ describe("a change RDF reads back differently", () => {
     mockIPC((cmd, args) => {
       calls.push([cmd, args]);
       if (cmd === "accept_read_back") return { revision: 6, changed: [], created: [] };
-      if (cmd === "undo_state") return { revision: 6, undo: "Move", redo: null, undo_len: 1, redo_len: 0 };
+      if (cmd === "undo_state") return { revision: 6, undo: foreign("Move"), redo: null, undo_len: 1, redo_len: 0 };
       return null;
     });
     const w = new Workspace();

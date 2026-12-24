@@ -6,6 +6,7 @@
   import AnchoredPopup from "../popup/AnchoredPopup.svelte";
   import { checkedInput } from "../shell/checked.svelte";
   import { arrowFocus } from "../shell/keynav";
+  import { worded } from "../i18n/i18n.svelte";
 
   let {
     heading,
@@ -50,7 +51,7 @@
   async function readName(typed: string): Promise<Read> {
     try {
       const result = await commands.readLanguageTarget(typed);
-      if (result.status !== "ok") return { ok: false, why: result.error.message };
+      if (result.status !== "ok") return { ok: false, why: worded(result.error.message) };
       if (isProfile(result.data)) return { ok: false, why: "A Profile: Check It Above" };
       return { ok: true, name: result.data };
     } catch (err) {

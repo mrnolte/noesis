@@ -17,7 +17,8 @@ use specta::Type;
 use crate::diagnostic::Diagnostic;
 use crate::dto::DocIdDto;
 use crate::error::ApiError;
-use crate::mapping::{self, Deliver, MapSource, Mapping};
+use crate::mapping::{Deliver, MapSource, Mapping};
+use crate::message::msg;
 use crate::task_docs::TaskDocs;
 use crate::view::{Languages, Names, Rendering};
 
@@ -295,7 +296,7 @@ pub(crate) fn end_group<T>(group: TaskGroup, result: &Result<T, ApiError>) {
     match result {
         Ok(_) => group.finish(),
         Err(ApiError::Cancelled | ApiError::NoProject) => drop(group),
-        Err(err) => group.fail(err.to_string()),
+        Err(err) => group.fail(err.message()),
     }
 }
 
@@ -414,7 +415,7 @@ pub(crate) fn map_sources(
             continue;
         }
         let task = MapSource {
-            title: format!("Map {}", p.name),
+            title: msg!("task-map-source", file = text(p.name)),
             doc,
             source: p.source,
             components: p.components,
@@ -432,7 +433,7 @@ pub(crate) fn map_sources(
     if now.is_empty() {
         return Vec::new();
     }
-    let group = tasks.group(mapping::GROUP_TITLE, TaskKind::Load, false);
+    let group = tasks.group(msg!("task-map-sources"), TaskKind::Load, false);
     docs.set(group.id(), now.iter().map(|t| t.doc).collect());
     group.set_priority(Priority::Medium);
     let mut handles = Vec::with_capacity(now.len());
@@ -772,7 +773,7 @@ mod tests {
             // A failure stays one, also after a cancel, with its text.
             assert_eq!(
                 group_end(&failure(), cancelled),
-                TaskEnd::Failed(message.clone())
+                TaskEnd::Failed(message.clone().into())
             );
         }
     }

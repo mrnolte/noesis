@@ -96,7 +96,7 @@ pub async fn open_project(
                 })
             });
             if let Err(err) = closed.await {
-                tracing::debug!(message = err.message, "the project was closed before");
+                tracing::debug!(message = %err.message, "the project was closed before");
             }
             result = Err(ErrorDto::from(ApiError::Cancelled));
             workspaces.forget(&label);

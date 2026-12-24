@@ -619,3 +619,442 @@ rule-modeling-not-on-web-why = Others cannot look the ontology up at its IRI: to
 rule-modeling-namespace-hijacking = Namespace hijacking
 rule-modeling-namespace-hijacking-description = A term in the namespace of another ontology that this ontology does not define.
 rule-modeling-namespace-hijacking-why = A term in another ontology's namespace looks like part of that ontology, though it does not define it; others may rely on a meaning it never had.
+
+## Fields: why an input is not taken
+
+field-document-gone = The document is no longer loaded
+field-row-gone = The row no longer exists
+field-takes-text = This field takes a text
+field-takes-annotation = This field takes an annotation
+field-takes-prefix = This field takes a prefix
+field-property-unknown = Type the property as prefixed name or <IRI>; the prefix is not known
+field-no-language-tag = { $tag } is no language tag (BCP 47)
+field-datatype-not-absolute = { $datatype } is no absolute IRI
+field-anonymous = Anonymous individuals cannot be typed in
+field-iri-invalid = { $text } is no valid IRI; type it as <IRI> or as prefixed name
+field-type-iri = Type the IRI as prefixed name or <IRI>
+field-not-in-place = This row cannot be edited in place
+field-type-absolute-iri = Type an absolute IRI
+field-annotation-gone = The annotation no longer exists
+field-nesting = Annotations nest at most three deep
+check-no-current-ontology = No current ontology; choose one in the status bar
+field-group-closed = Nothing can be added to this group
+field-no-characteristic = Not a characteristic
+field-nothing-to-add = Nothing can be added here
+field-type-prefix = Type a prefix name
+field-prefix-exists = Prefix { $prefix } already exists; edit its row
+field-prefix-invalid = { $name } is no prefix name
+field-namespace-reserved = XML reserves this namespace for its own prefix
+
+## Undo steps: what they did
+
+undo-delete-row = Delete
+undo-edit = Edit { $name }
+undo-edit-import = Edit Import { $iri }
+undo-delete-annotation = Delete Annotation
+undo-edit-annotation = Edit Annotation
+undo-add-annotation = Add Annotation
+undo-add-to = Add { $name } to { $entity }
+undo-make-characteristic = Make { $entity } { $characteristic }
+undo-unmake-characteristic = Make { $entity } Not { $characteristic }
+undo-add = Add { $name }
+undo-add-import = Add Import { $iri }
+undo-add-general-class-axiom = Add General Class Axiom
+undo-edit-ontology-iri = Edit Ontology IRI
+undo-edit-version-iri = Edit Version IRI
+undo-delete-prefix = Delete Prefix { $prefix }
+undo-edit-prefix = Edit Prefix { $prefix }
+undo-add-prefix = Add Prefix { $prefix }
+error-axioms-there = { $file } has { $count ->
+    [one] the axiom
+   *[other] these axioms
+    } already
+undo-copy-axioms = Copy { $count ->
+    [one] Axiom
+   *[other] { $count } Axioms
+    } to { $file }
+undo-move-annotation = Move Annotation
+undo-move-import = Move Import
+undo-move-general-class-axiom = Move General Class Axiom
+undo-move-prefix = Move Prefix
+undo-move = Move
+
+## Checks before a change
+
+check-settings-namespace = The namespace { $namespace } of the settings names no known prefix
+check-read-only = { $file } is read-only
+check-no-namespace = { $file } has no IRI and no default prefix; give the full IRI
+check-name-missing = Enter a name
+check-entity-exists = { $entity } already exists in { $file }
+check-punning = { $entity } is already a { kind-title } in { $file } (punning)
+error-parent-kind = { $parent } is not a { kind-title } and cannot be the parent
+check-iri-not-absolute = The IRI is not an absolute IRI
+check-namespace-not-absolute = The namespace { $namespace } is not an absolute IRI
+check-name-characters = The name has characters an IRI does not take
+error-nothing-to-make = Nothing to make
+undo-new-entity = New { kind-title } { $entity }
+error-ontology-not-editable = The ontology cannot be changed
+error-declared-already = The ontology declares it already
+undo-declare = Declare { $entity } in { $file }
+error-axiom-gone = An axiom is gone
+check-ontology-iri-stays = The ontology IRI belongs to its document and cannot move
+check-import-cycle = Importing { $name } into { $file } closes an import cycle
+check-not-importable = { $name } has no ontology IRI and cannot be imported; entities it declares stay undeclared in { $file }
+check-nothing-to-move = Nothing to move: the axioms are in { $file } already
+undo-move-axioms = Move { $count ->
+    [one] Axiom
+   *[other] { $count } Axioms
+    } to { $file }
+check-read-only-stays = { $file } is read-only; its { $count ->
+    [one] { $count } axiom
+   *[other] { $count } axioms
+    } stay
+check-nothing-to-delete-entities = Nothing to delete in an editable ontology
+undo-delete-entity = Delete { kind-title } { $entity }
+undo-delete = Delete { $name }
+undo-delete-entities = Delete { $count } Entities
+error-no-hierarchy = { kind-title } have no hierarchy
+error-below-itself = { $entity } cannot go below itself or one of its descendants
+error-other-kind = { $entity } is not a { kind-title }
+error-below-in-read-only = { $entity } is below { $parent } in the read-only { $file }
+error-below-by-other-axiom = { $entity } is below { $parent } through another axiom (an equivalence or intersection); edit it in its view
+error-below-already = { $entity } is below { $parent } already
+error-current-read-only = The current ontology { $file } is read-only
+error-nothing-changes = Nothing changes
+undo-one = { $name }
+undo-entities = { $count } Entities
+undo-add-under = Add { $what } under { $parent }
+undo-move-under = Move { $what } under { $parent }
+undo-move-to-top = Move { $what } to the Top Level
+check-name-separator = A name has no / or \
+check-folder-outside = The folder is not in the project
+check-file-exists = { $file } exists already
+check-still-open = { $file } is still open though its file is gone; save it or close its tab
+check-ontology-iri-not-absolute = The ontology IRI is not an absolute IRI
+error-new-file-not-written = Cannot write the new { $format } file: { $why }
+undo-new-file = New { $what ->
+    [Ontology] Ontology
+    [Folder] Folder
+    [Catalog] Catalog
+   *[File] File
+    } { $name }
+check-gone = { $file } is gone
+check-outside = { $file } is not in the project
+check-nothing-to-delete = Nothing to delete
+names-and-more = { $names }, and { $count } more
+
+## What deleting files means
+
+note-unsaved-lost = Its unsaved changes are lost.
+note-current-ontology = It is the current ontology; there will be none.
+note-declares = It declares { $count ->
+    [one] { $count } entity
+   *[other] { $count } entities
+    }.
+note-become-undeclared = { $count } declared only here { $count ->
+    [one] is
+   *[other] are
+    } still used in other files and become undeclared: { $names }.
+note-imported = { $files } { $count ->
+    [one] imports
+   *[other] import
+    } it ({ $iri }); the import will be resolved anew, from the web or not at all.
+note-catalog-unused = No import of the project resolves through it now.
+note-catalog-used = The import of { $iri } in { $files } resolves through it; it will be resolved anew, from another catalog, the web or not at all.
+note-project-settings = These are the project settings: name, content languages, rendering and the rules for new entities go back to their defaults.
+note-holds = It holds { $count ->
+    [one] { $count } file
+   *[other] { $count } files
+    }.
+note-of-file = { $file }: { $note }
+note-gone-stays-open = { $file }: Its file is gone already; it stays open, unsaved.
+note-nothing-depends = No other file depends on it.
+check-cannot-keep = Holds a link or a name that is not UTF-8, which cannot be kept for undo; delete it outside Noesis
+check-too-large = More than 64 MB: too large to keep for undo; delete it outside Noesis
+undo-delete-files = Delete { $count } Files
+
+## Steps on files that fail
+
+error-link-not-kept = { $file } is a link, which cannot be kept for undo
+error-name-not-kept = { $file } holds { $name }, whose name cannot be kept for undo
+error-in-trash = { $file } is in the trash; it comes back as a whole
+error-trash-missing = { $file } is in the trash, which is not at hand
+error-gone-from-trash = { $file } is no longer in the trash
+error-not-restored = Cannot take { $file } back from the trash: { $why }
+error-trash-refused = The trash refused { $file }, and without undo it would be gone for good; it stays ({ $why })
+error-trash-untracked = { $file } went to the trash, but the trash cannot say where; the other files were put back, take it back from the trash yourself ({ $why })
+error-trash-refused-too-large = { $file }: the trash refused, and it is too large to keep for undo
+error-too-large-to-keep = { $file } is too large to keep for undo
+undo-merge = Merge External Changes
+
+## Tasks: titles, steps and failures
+
+task-load = Load { $file }
+task-fetch = Fetch { $iri }
+task-step-of = { $step } · { $ended } of { $count }
+
+## Errors
+
+error-tasks = cannot start the task manager: { $why }
+error-stopped = the core has stopped
+error-cancelled = cancelled
+error-source-mapping = the source text of { $doc } could not be prepared: { $why }
+error-reload = reloading failed: { $why }
+error-no-project = no project is open
+error-no-project-settings = a project opened as a single file has no project settings
+error-settings = project settings: { $why }
+error-already-open = a project is open already
+error-unsaved-changes = { $count ->
+    [one] { $count } document has
+   *[other] { $count } documents have
+    } unsaved changes
+error-not-loaded = { $file } is not loaded
+error-unknown-entity = no loaded document mentions <{ $iri }>
+error-unknown-task = task { $id } does not exist or cannot be cancelled
+error-syntax = { $file } has a syntax error in line { $line }; fix it first
+error-not-writable = { $file } cannot be written as { $format }: { $why }
+error-encoding = { $file } is stored as { $encoding }; Noesis only writes UTF-8 and US-ASCII
+error-read-only = { $file } is read-only
+error-io = { $file }: { $why }
+error-outside-project = { $file } is not inside the project folder
+error-not-found = { $file } does not exist
+error-not-utf8 = { $file } is not UTF-8 text
+error-binary = { $file } is a binary file
+error-too-large = { $file } has { $size } bytes, more than the text tab opens
+error-rollback = { $why }; not put back: { $files }
+error-changed-on-disk = { $file } changed on disk
+error-exists = { $file } exists already
+error-preview-changed = Changed since the preview; look again
+error-missing-declarations = { $format } needs declarations of { $iris }
+error-open = cannot open { $file }: { $why }
+error-no-cache-folder = there is no cache folder; give one
+error-settings-newer = { $file } is of version { $version }, written by a newer Noesis; it is not changed
+
+## Why a file is not saved
+
+save-unknown = { $doc } does not exist
+save-rewrite = saving { $doc } rewrites its { $format } file in a new layout; this needs a confirmation
+save-encoding = { $doc } is stored as { $encoding }; Noesis only saves UTF-8 and US-ASCII
+save-character = { $file } declares { $encoding }, which cannot hold "{ $character }"; declare UTF-8 or leave the character out
+save-changed = { $file } was changed by another program
+save-deleted = { $file } was deleted or moved by another program
+save-io = cannot save { $file }: { $why }
+save-no-writer = { $format } documents are saved from their source text, not rewritten
+save-writer-failed = Horned-OWL cannot write the document as { $format }: { $why }
+save-malformed = { $component } cannot be saved as { $format } ({ $why }); correct or delete it
+save-lost = { $format } cannot hold { $components }
+save-unreadable = the { $format } written does not read back: { $why }
+
+## Why the core refuses a change
+
+refused-invalid = invalid: { $why }
+refused-read-only = { $doc } is read-only ({ $reasons })
+refused-read-only-documents = read-only: { $documents }
+read-only-reason = { $reason ->
+    [OutsideProject] outside the project
+    [WriteProtected] write-protected
+   *[LockedBySetting] locked by a setting
+    }
+refused-conflict = conflict: based on { $expected }, now at { $current }: { $why }
+refused-overlap = changed meanwhile: { $parts }
+refused-history = history no longer available
+refused-revision = expected revision { $expected } does not exist yet (now at { $current })
+refused-source-pending = the source text of { $doc } is still being mapped
+touch-header = header of { $doc }
+touch-prefix = prefix { $prefix } of { $doc }
+touch-text = text of { $doc }
+invalid-no-document = no document { $doc }
+invalid-no-component = no component { $id }
+invalid-key-in-use = { $id } holds a component already
+invalid-key-not-issued = { $id } was never issued
+invalid-duplicate = an equal component exists as { $id }
+invalid-several-ontology-ids = the document has an ontology id already ({ $id })
+invalid-ontology-id-stays = { $id } is an ontology id and cannot be moved
+invalid-same-document = { $id } is in the target document already
+invalid-prefix-name = { $prefix } is not a valid prefix name
+invalid-iri = <{ $iri }> is not an absolute IRI
+invalid-not-writable = cannot write the change into the text of { $doc }: { $why }
+invalid-no-source = { $doc } has no source text
+invalid-input-language = input in the { $language } source text of { $doc } is not supported
+invalid-text-edits = invalid text edits for { $doc }: { $why }
+invalid-missing-declarations = { $format } needs declarations of { $iris } in { $doc }
+invalid-declaration-used = { $format } needs the declarations of { $iris } that the change removes, in { $doc }
+invalid-unknown-prefix = { $doc } declares no prefix { $prefix }
+malformed-operands = { $construct } needs at least { $min } operands, found { $found }
+malformed-version = a version IRI needs an ontology IRI
+malformed-annotated = { $construct } cannot carry annotations of its own
+text-syntax = the text has a syntax error in line { $line }
+text-not-located = the component is not found in the text: { $why }
+text-no-form = the component cannot be written in this syntax: { $why }
+text-no-order = reordering needs Turtle or RDF/XML: { $format } writes in canonical order
+text-needs-declaration = the frame of { $entity } needs its declaration
+text-ambiguous-prefix = prefix { $prefix } is declared more than once
+text-partial = the change touches only part of a nested structure: { $why }
+text-check = the written text does not match the model: { $why }
+text-reads-differently = RDF cannot hold these axioms as they are: { $components }; the text would read as: { $read }. Change the axioms, or keep them in a format that holds them (Functional Syntax, OWL/XML)
+text-reads-nothing = nothing
+text-changes-elsewhere = the change would make line { $line } read differently
+text-used-elsewhere = { $entity } is used as { $kind ->
+    [Class] a class
+    [Datatype] a datatype
+    [ObjectProperty] an object property
+   *[DataProperty] a data property
+    } in the frame in line { $line }; change that use first
+input-revisions = the source texts are at { $sources }, the model at { $model }
+input-edits = invalid text edits: { $why }
+input-unreadable = the text does not read: { $why }
+input-language = input in the { $language } source text is not supported
+list-semicolon = { $first }; { $rest }
+undo-map-source = Map Source Text
+undo-external-change = External Change
+undo-save = Save
+task-read-input = Read Input in { $file }
+undo-typing = Typing
+error-decision-gone = The change waiting for a decision is gone
+error-no-web-import = { $address } is no web import
+error-file-step-gone = The step on files is gone
+error-still-open = { $file } is still open although its file is gone; close its tab first
+error-done-not-undoable = { $step } was done, but its project closed meanwhile: it cannot be undone
+undo-set-current = Set Current Ontology
+error-copy-only-web = Only an ontology from the web can be copied
+error-catalog-outside = A catalog outside the project sends the import to the web
+undo-copy-to-project = Copy { $name } to Project
+task-refresh = Refresh { $address }
+error-offline-cached = Offline; the cached copy stays
+task-copy = Copy { $what ->
+    [Items] { $count ->
+        [one] 1 Item
+       *[other] { $count } Items
+    }
+   *[Files] { $count ->
+        [one] 1 File
+       *[other] { $count } Files
+    }
+    }
+undo-close-project = Close { $name }
+task-add-loaded = Add Loaded Ontologies to the Model
+task-open = Open { $name }
+task-reload = Reload { $name }
+undo-close = Close
+undo-settings-follow = Settings Follow Moved Files
+error-settings-change-gone = The change of the settings is gone
+error-merge-no-base = { $file } has no version read or written to merge with
+task-merge = Merge { $name }
+task-check = Check { $file }
+error-unreadable = { $file } cannot be read: { $why }
+error-merge-other-format = { $file } holds another format now; take the file or keep mine
+task-compare = Compare { $file }
+error-merge-stale = { $file } was saved or read again while merging; merge again
+error-merge-malformed = { $file } was not merged: the file holds { $component }, which is malformed ({ $why }); correct it there, or take the file
+error-not-merged = Not merged: { $files }
+task-save = Save { $file }
+task-save-documents = Save { $count } Documents
+error-no-hash = { $hash } is no hash of a file
+error-no-findings = no findings
+error-no-rule = no rule { $rule }
+error-no-group = no group { $group }
+error-no-problem = no diagnostic { $id }
+undo-enable-rule = Enable Rule { $rule }
+undo-disable-rule = Disable Rule { $rule }
+undo-enable-group = Enable Group { $group }
+undo-disable-group = Disable Group { $group }
+undo-suppress = Suppress { $rule }
+undo-unsuppress = Unsuppress { $rule }
+undo-remove-targets = Remove Targets
+undo-set-targets = Set Targets { $targets }
+error-targets-with = Targets with { $why }
+error-no-target = No profile or description logic name: { $why }
+undo-change-setting = Change { $key }
+error-several-problems = { $id } names several problems
+error-fix-only-jumps = the quick fix only jumps to a place
+error-fix-changes-nothing = the quick fix changes nothing
+error-no-construct = no construct { $letter }
+error-window-closed = The window is closed
+source-rdf-xml = RDF/XML is read-only in the source view; edit it in the structured editor, and the text follows
+source-preparing = The source text is being prepared
+error-editor-closed = The source editor is closed
+source-stale = The editor text is older than the core's
+source-edits-misfit = The edits do not fit the text
+source-none = The document has no source text
+source-collision = The text changed where you typed
+source-keeps-changing = The text keeps changing
+source-read-only = The document is read-only
+source-mapping = The source text is being mapped; you can edit it once that is done
+source-no-text = { $format } files have no source text in Noesis; they are written anew when saved
+
+## The source view
+
+task-index-entities = Index Entities
+task-check-problems = Check Ontologies for Problems
+task-index-model = Index the Model
+task-check-model = Check the Model
+task-collect-problems = Collect the Problems
+task-check-targets = Check Language Targets
+task-check-simple = Check Simple Properties and Declarations
+task-check-web = Check Ontology IRIs on the Web
+task-locate-problems = Locate Problems in Source Texts
+task-find-residual = Find RDF Statements Without an Axiom
+task-read = Read { $file }
+task-index-axioms = Index Axioms of { $file } to Restore Open Rows
+task-expressivity = Determine Expressivity of { $name }
+task-expressivity-imports = Determine Expressivity of the Imports of { $name }
+task-explain-language = Explain the Language of { $name }
+task-map-sources = Map Source Texts
+task-find-blocks = Find Blocks for Colors
+error-core-shut-down = the core shut down
+error-source-not-taken = the writer did not take the source text
+error-source-unparsed = the source text does not parse
+error-mapping-panicked = the mapping panicked
+task-map-source = Map { $file }
+error-task-not-ended = the task did not end
+error-task-no-result = the task gave no result
+error-task-result-taken = the task result was taken
+error-no-user-settings = There are no user settings
+error-no-user-settings-to-change = There are no user settings to change
+error-setting-value = This is no value of { $key }
+error-no-setting = Noesis has no setting { $key }
+error-setting-layer = { $key } cannot be set on this layer
+error-choose-local-file = Choose a local ontology file
+error-fix-needs-value = the quick fix needs a value
+error-no-iri-nor-name = { $value } is neither an IRI nor a name with a known prefix
+error-problem-no-place = The problem has no place
+error-problem-unnamed-place = This problem has no place that can be named; suppress it in the file
+detail-command = Command { $command }: { $why }
+refused-stale = { $doc } changed since its file was read again
+
+## Characteristics of properties
+
+characteristic-functional = Functional
+characteristic-inverse-functional = Inverse Functional
+characteristic-transitive = Transitive
+characteristic-symmetric = Symmetric
+characteristic-asymmetric = Asymmetric
+characteristic-reflexive = Reflexive
+characteristic-irreflexive = Irreflexive
+undo-delete-prefixes = Delete { $count } Prefixes
+undo-delete-rows = { $count ->
+    [one] Delete Row
+   *[other] Delete { $count } Rows
+    }
+undo-remove-declaration = Remove Declaration from { $name }
+undo-delete-import = Delete Import <{ $iri }>
+
+## Fields with an expression: why it does not read
+
+entry-no-form = This group has no Manchester form to edit
+entry-empty = Type an expression
+entry-annotations = Annotations are not part of the expression; add them to the axiom
+entry-other-frames = Type an expression without frames of other entities
+entry-nothing = The text reads as nothing
+entry-several = Type one expression; a list makes several axioms
+entry-other-group = The text reads as an axiom of another group
+entry-no-class-expression = Expected a class expression
+entry-no-operator = Use 'SubClassOf' or 'EquivalentTo' between class expressions
+entry-not-compound = A general class axiom needs compound class expressions
+entry-syntax = Syntax error at { $token }
+entry-incomplete = Syntax error: the expression is incomplete
+entry-undefined-prefix = Undefined prefix { $prefix }
+
+## Moving axioms out of a read-only document
+
+check-read-only-move = { $name } is read-only; its axioms cannot move (copy them instead)

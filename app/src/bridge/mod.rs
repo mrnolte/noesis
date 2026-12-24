@@ -278,6 +278,7 @@ pub fn export_bindings(path: &Path) -> Result<(), String> {
 
 /// An error of the app itself, not of the core.
 pub(crate) fn internal(message: String) -> ErrorDto {
+    let message = Box::new(api::foreign(message));
     ErrorDto {
         diagnostics: Vec::new(),
         code: ErrorCode::Internal,
@@ -390,16 +391,9 @@ pub fn finish_data_view_bench(
     let Some(path) = &startup.data_view_bench else {
         return Ok(());
     };
-    std::fs::write(path, report).map_err(|err| ErrorDto {
-        diagnostics: Vec::new(),
-        code: ErrorCode::Io,
-        message: format!("{path}: {err}"),
-        rejection: None,
-        field: None,
-        unsaved: None,
-        path: Some(path.as_str().into()),
-        declarations: None,
-        disk: None,
+    std::fs::write(path, report).map_err(|source| api::ApiError::Io {
+        path: path.as_str().into(),
+        source,
     })?;
     app.exit(0);
     Ok(())

@@ -1,7 +1,7 @@
 <!-- Current editable ontology and root tasks with progress and cancellation; imported ontologies remain read-only. In
      offline mode a notice that goes online on a click. -->
 <script lang="ts">
-  import { commands } from "../api/bindings";
+  import { commands, type TaskStatusDto } from "../api/bindings";
   import { call } from "../api/core";
   import { icons } from "../icons";
   import Popup from "./Popup.svelte";
@@ -10,6 +10,7 @@
   import type { Workspace } from "./workspace.svelte";
   import { fileName } from "../paths";
   import { changeUiSetting, uiSettings } from "../settings.svelte";
+  import { worded } from "../i18n/i18n.svelte";
 
   let { ws, format }: { ws: Workspace; format: string | null } = $props();
 
@@ -22,6 +23,9 @@
   };
   const tasks = $derived(ws.tasks.filter((t) => t.parent === null));
   const main = $derived(tasks[0] ?? null);
+
+  /** What `task` does: its title, with its step if it says one. */
+  const taskText = (task: TaskStatusDto) => worded(task.title) + (task.step ? ` · ${worded(task.step)}` : "");
 </script>
 
 <footer class="status">
@@ -84,7 +88,7 @@
       <Popup label="Tasks" role="dialog" above end>
         {#snippet button({ open, toggle })}
           <button type="button" class="task" title="Running Tasks" aria-expanded={open} onclick={toggle}>
-            <span class="tt" title={main.step ? `${main.title} · ${main.step}` : main.title}>{main.title}{main.step ? ` · ${main.step}` : ""}</span>
+            <span class="tt" title={taskText(main)}>{taskText(main)}</span>
             {#if tasks.length > 1}<span class="more">+{tasks.length - 1}</span>{/if}
             <span class="bar"><ProgressBar value={main.progress} track={false} /></span>
           </button>
@@ -93,14 +97,14 @@
           <div class="tasks">
             {#each tasks as task (task.id)}
               <div class="trow">
-                <span class="tt">{task.title}{task.step ? ` · ${task.step}` : ""}</span>
-                <span class="bar"><ProgressBar value={task.progress} label={task.title} track={false} /></span>
+                <span class="tt">{taskText(task)}</span>
+                <span class="bar"><ProgressBar value={task.progress} label={worded(task.title)} track={false} /></span>
                 {#if task.cancellable}
                   <button
                     type="button"
                     class="ib sm"
                     title="Cancel"
-                    aria-label="Cancel {task.title}"
+                    aria-label="Cancel {worded(task.title)}"
                     onclick={() => void call(commands.cancelTask(task.id)).catch((e) => ws.report(e))}>{@html icons.x}</button
                   >
                 {/if}

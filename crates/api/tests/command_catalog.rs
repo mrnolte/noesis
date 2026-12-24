@@ -111,10 +111,10 @@ fn revision(open: &Open) -> RevisionDto {
     open.core.snapshots().latest().revision().into()
 }
 
-fn execute(open: &Open, label: &str, commands: Vec<CommandDto>) {
+fn execute(open: &Open, label: &'static str, commands: Vec<CommandDto>) {
     open.core
         .execute(TransactionDto {
-            label: label.to_owned(),
+            label: api::foreign(label),
             commands,
             expected: revision(open),
         })
@@ -584,12 +584,12 @@ fn preview(open: &Open, kind: EntityKindDto, name: &str, parent: Option<&str>) -
         .unwrap_or_else(|e| panic!("preview: {e}"))
 }
 
-fn blockers(preview: &NewEntityPreview) -> Vec<&str> {
+fn blockers(preview: &NewEntityPreview) -> Vec<String> {
     preview
         .checks
         .iter()
         .filter(|c| c.blocker)
-        .map(|c| c.message.as_str())
+        .map(|c| c.message.english())
         .collect()
 }
 
@@ -691,7 +691,7 @@ fn generated_iri_with_invalid_namespace_is_blocked() {
     // No name: asked for, and the namespace still told.
     let p = preview(&open, EntityKindDto::Class, "", None);
     let found = blockers(&p);
-    assert!(found.contains(&"Enter a name"), "{p:?}");
+    assert!(found.contains(&"Enter a name".to_owned()), "{p:?}");
     assert!(
         p.checks
             .iter()
@@ -992,7 +992,7 @@ fn new_entity_punning_warns() {
     assert!(
         p.checks
             .iter()
-            .any(|c| !c.blocker && c.message.contains("punning")),
+            .any(|c| !c.blocker && c.message.english().contains("punning")),
         "{p:?}"
     );
 }
@@ -1020,7 +1020,10 @@ fn new_entity_is_one_undo_step() {
         3,
         "declaration, label, SubClassOf"
     );
-    assert_eq!(made.applied.label, "New Class Drill");
+    assert_eq!(
+        made.applied.label.map(|l| l.english()).as_deref(),
+        Some("New Class Drill")
+    );
     let after = open.core.undo_state().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(after.undo_len, before.undo_len + 1);
     open.core.undo().unwrap_or_else(|e| panic!("{e}"));
@@ -1152,7 +1155,10 @@ fn move_without_import() {
         .core
         .move_axioms(&[id], o2, false, revision(&open))
         .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(applied.label, "Move Axiom to o2");
+    assert_eq!(
+        applied.label.map(|l| l.english()).as_deref(),
+        Some("Move Axiom to o2")
+    );
     assert!(keys(&open, o2).iter().any(|k| k.contains("SubClassOf")));
     assert!(!keys(&open, o2).iter().any(|k| k.contains("Import")));
 }
@@ -1182,7 +1188,10 @@ fn move_duplicate_becomes_remove() {
         .core
         .move_axioms(&[a, c], o2, true, revision(&open))
         .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(applied.label, "Move 2 Axioms to o2");
+    assert_eq!(
+        applied.label.map(|l| l.english()).as_deref(),
+        Some("Move 2 Axioms to o2")
+    );
     assert!(!keys(&open, o).iter().any(|k| k.contains("SubClassOf")));
     let in_o2 = keys(&open, o2);
     assert_eq!(
@@ -1360,7 +1369,7 @@ fn move_cycle_warns() {
     assert!(
         p.checks
             .iter()
-            .any(|c| !c.blocker && c.message.contains("cycle")),
+            .any(|c| !c.blocker && c.message.english().contains("cycle")),
         "{p:?}"
     );
     assert!(p.checks.iter().all(|c| !c.blocker));
@@ -1386,7 +1395,7 @@ fn move_read_only_blocks() {
     assert!(
         p.checks
             .iter()
-            .any(|c| c.blocker && c.message.contains("read-only")),
+            .any(|c| c.blocker && c.message.english().contains("read-only")),
         "{p:?}"
     );
     // Out of one.
@@ -1395,7 +1404,7 @@ fn move_read_only_blocks() {
     assert!(
         p.checks
             .iter()
-            .any(|c| c.blocker && c.message.contains("read-only")),
+            .any(|c| c.blocker && c.message.english().contains("read-only")),
         "{p:?}"
     );
     let result = open.core.move_axioms(&[x], o, false, revision(&open));
@@ -1487,7 +1496,10 @@ fn reparent_replaces_in_place() {
     undoable(&open, "reparent", |open| {
         let applied =
             reparent(open, "A", Some("B"), Some("C"), false).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(applied.label, "Move A under C");
+        assert_eq!(
+            applied.label.map(|l| l.english()).as_deref(),
+            Some("Move A under C")
+        );
         // The same component, now to C: it keeps its id and place.
         let after = find(open, o, &["SubClassOf", "o#A", "o#C"]);
         assert_eq!(after, before);
@@ -1532,7 +1544,7 @@ fn reparent_of_a_class_with_two_parents_adds_one_axiom() {
             } else {
                 "Move A under D"
             };
-            assert_eq!(applied.label, done);
+            assert_eq!(applied.label.map(|l| l.english()).as_deref(), Some(done));
             find(open, o, &["SubClassOf", "o#A", "o#D"]);
             assert_eq!(above(open), if copy { 3 } else { 1 });
         });
@@ -1698,7 +1710,10 @@ fn reparent_to_root_removes() {
     let o = doc(&open, "o.ttl");
     undoable(&open, "to root", |open| {
         let applied = reparent(open, "A", Some("B"), None, false).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(applied.label, "Move A to the Top Level");
+        assert_eq!(
+            applied.label.map(|l| l.english()).as_deref(),
+            Some("Move A to the Top Level")
+        );
         assert!(
             !keys(open, o)
                 .iter()
@@ -1744,7 +1759,10 @@ fn delete_entities_removes_every_mention() {
             .core
             .delete_entities(&iris, revision(open))
             .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(applied.label, "Delete Class B");
+        assert_eq!(
+            applied.label.map(|l| l.english()).as_deref(),
+            Some("Delete Class B")
+        );
         assert!(!keys(open, o).iter().any(|k| k.contains("o#B")));
         find(open, o, &["DeclareClass", "o#A"]);
     });
@@ -1753,7 +1771,10 @@ fn delete_entities_removes_every_mention() {
         .core
         .delete_entities(&two, revision(&open))
         .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(applied.label, "Delete 2 Entities");
+    assert_eq!(
+        applied.label.map(|l| l.english()).as_deref(),
+        Some("Delete 2 Entities")
+    );
 }
 
 #[test]
@@ -1777,7 +1798,7 @@ fn delete_entities_read_only_warns() {
     assert!(
         p.checks
             .iter()
-            .any(|c| !c.blocker && c.message.contains("read-only")),
+            .any(|c| !c.blocker && c.message.english().contains("read-only")),
         "{p:?}"
     );
 }

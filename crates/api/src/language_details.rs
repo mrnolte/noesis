@@ -425,8 +425,8 @@ impl Drop for Ending {
 impl tasks::Task for Building {
     type Output = ();
 
-    fn title(&self) -> String {
-        format!("Explain the Language of {}", self.name)
+    fn title(&self) -> tasks::Words {
+        msg!("task-explain-language", name = text(self.name.clone())).into()
     }
 
     fn kind(&self) -> tasks::TaskKind {

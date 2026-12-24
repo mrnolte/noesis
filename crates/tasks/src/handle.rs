@@ -6,6 +6,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use crate::event::{TaskEnd, TaskStatus};
 use crate::manager::{Inner, lock};
 use crate::task::{Priority, TaskId};
+use crate::words::Words;
 
 /// Result of a task as far as it is known.
 pub enum Outcome<T> {
@@ -18,7 +19,7 @@ pub enum Outcome<T> {
     /// The task was cancelled.
     Cancelled,
     /// The task failed or panicked, with a message.
-    Failed(String),
+    Failed(Words),
 }
 
 impl<T> Outcome<T> {

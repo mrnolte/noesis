@@ -9,8 +9,9 @@
   import { app } from "../lib/actions/platform.svelte";
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
   import { onMount } from "svelte";
-  import { commands, events, type RecentProject, type Theme } from "../lib/api/bindings";
-  import { call } from "../lib/api/core";
+  import { commands, events, type Message, type RecentProject, type Theme } from "../lib/api/bindings";
+  import { call, messageOf } from "../lib/api/core";
+  import { worded } from "../lib/i18n/i18n.svelte";
   import { icons } from "../lib/icons";
   import { overlayScroll } from "../lib/scroll/overlay";
   import Avatar from "../lib/shell/Avatar.svelte";
@@ -29,7 +30,7 @@
   /** Whether a change of the recent projects was heard: newer than an answer still on its way. */
   let recentHeard = false;
   const theme: Theme = $derived(uiSettings.current?.theme ?? "System");
-  let error = $state("");
+  let error = $state<Message | null>(null);
   const shown = $derived(matching(recent, query));
   const mac = $derived(app.info.platform === "macos");
 
@@ -43,7 +44,7 @@
     try {
       const list = (await commands.recentProjects()) ?? [];
       if (!recentHeard) recent = list;
-      error = (await commands.welcomeError()) ?? "";
+      error = await commands.welcomeError();
     } catch {
       // Without the list the welcome window shows none.
     }
@@ -55,11 +56,11 @@
   }
 
   async function openPath(path: string) {
-    error = "";
+    error = null;
     try {
       await call(commands.openFromWelcome(path));
     } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
+      error = messageOf(err);
     }
   }
 
@@ -68,16 +69,16 @@
       const path = await call(commands.chooseProject());
       if (path !== null) await openPath(path);
     } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
+      error = messageOf(err);
     }
   }
 
   async function chooseTheme(chosen: Theme) {
-    error = "";
+    error = null;
     try {
       await changeUiSetting({ theme: chosen });
     } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
+      error = messageOf(err);
     }
   }
 
@@ -124,8 +125,8 @@
 {#snippet failure()}
   {#if error}
     <div class="err" role="alert">
-      <span>{error}</span>
-      <button type="button" class="ib sm" title="Dismiss" aria-label="Dismiss" onclick={() => (error = "")}>{@html icons.x}</button>
+      <span>{worded(error)}</span>
+      <button type="button" class="ib sm" title="Dismiss" aria-label="Dismiss" onclick={() => (error = null)}>{@html icons.x}</button>
     </div>
   {/if}
 {/snippet}

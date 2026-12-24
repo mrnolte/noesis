@@ -217,7 +217,7 @@ fn language_follows_a_change_on_a_task() {
         .unwrap();
     open.core
         .execute(TransactionDto {
-            label: "Remove".to_owned(),
+            label: api::foreign("Remove"),
             commands: vec![CommandDto::RemoveComponent {
                 id: AxiomIdDto::from(model::AxiomId { doc: main, key }),
             }],
@@ -1037,7 +1037,7 @@ fn language_page_does_not_count_removed_constructs_as_current() {
     let change = open
         .core
         .execute(TransactionDto {
-            label: "Remove inverse".into(),
+            label: api::foreign("Remove inverse"),
             expected: before.revision,
             commands: vec![CommandDto::RemoveComponent { id: id.into() }],
         })

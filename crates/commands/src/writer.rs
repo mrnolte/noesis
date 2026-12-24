@@ -17,6 +17,7 @@ use syntax::{
     TextEdit, Written,
 };
 
+use crate::Label;
 use crate::apply::{self, Move, Progress};
 use crate::history::History;
 use crate::input::{InputHint, PlannedInput};
@@ -641,7 +642,7 @@ impl Writer {
         let (mut commands, mut conflicts) = external.commands(&mine);
         let mut applied = loop {
             let tx = Transaction {
-                label: merge::LABEL.to_owned(),
+                label: merge::LABEL.into(),
                 commands: commands.clone(),
                 expected: self.revision(),
             };
@@ -727,7 +728,7 @@ impl Writer {
     ///
     /// Without `undoable` its caller kept nothing to undo it with, as undo was off: if undo is on by now, the step
     /// goes all the same.
-    pub fn record_external(&mut self, label: String, token: u64, undoable: bool) {
+    pub fn record_external(&mut self, label: Label, token: u64, undoable: bool) {
         let entry = Entry::external(label, token);
         if undoable {
             self.undo.record(entry, None, |_| {});
@@ -739,14 +740,14 @@ impl Writer {
     /// Reserves the external step on top of `side` for its caller, who then does its work: its token and label;
     /// `None` if the top is no external step or one is reserved already. A reserved step is never dropped while its
     /// work runs; [`finish_external`](Writer::finish_external) ends the reservation.
-    pub fn reserve_external(&mut self, side: Side) -> Option<(u64, String)> {
+    pub fn reserve_external(&mut self, side: Side) -> Option<(u64, Label)> {
         self.undo.reserve_external(side)
     }
 
     /// Ends the reservation of the external step `token` from `side`; `done` if its caller did its work. Done, it
     /// moves to the other stack if it is still the latest step of `side`, else it goes; redone after a new step
     /// cleared the redo stack, it goes onto the undo stack as `label`. Not done, it stays.
-    pub fn finish_external(&mut self, side: Side, token: u64, label: &str, done: bool) {
+    pub fn finish_external(&mut self, side: Side, token: u64, label: &Label, done: bool) {
         self.undo.finish_external(side, token, label, done);
     }
 
@@ -1976,7 +1977,7 @@ mod tests {
         let comp: Comp =
             Component::from(DeclareClass(Build::new_arc().class("http://example.org/X"))).into();
         let tx = Transaction {
-            label: "Add X".to_owned(),
+            label: "Add X".into(),
             commands: vec![Command::AddComponent {
                 doc,
                 component: Arc::new(comp),

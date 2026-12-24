@@ -1,6 +1,7 @@
 //! The entity index and the refactorings of entities and axioms.
 
 use super::*;
+use crate::message::msg;
 
 /// The entity index, built on a task when it is asked for and the one there does not fit; one build at a time,
 /// requests meanwhile wait for it.
@@ -478,8 +479,8 @@ struct Indexing {
 impl Task for Indexing {
     type Output = EntityIndex;
 
-    fn title(&self) -> String {
-        "Index Entities".to_owned()
+    fn title(&self) -> tasks::Words {
+        msg!("task-index-entities").into()
     }
 
     fn kind(&self) -> TaskKind {

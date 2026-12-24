@@ -10,6 +10,7 @@
   import Dialog from "./Dialog.svelte";
   import { mounted } from "./mounted";
   import type { Workspace } from "./workspace.svelte";
+  import { worded } from "../i18n/i18n.svelte";
 
   let { ws, iris, names, onclose }: { ws: Workspace; iris: string[]; names: string[]; onclose: () => void } = $props();
 
@@ -80,7 +81,7 @@
         </ul>
       {/if}
       {#if renewed}<div class="chk">Changed since the preview; this is what deleting means now.</div>{/if}
-      {#each preview.checks as check, i (i)}<div class="chk" class:block={check.blocker}>{check.message}</div>{/each}
+      {#each preview.checks as check, i (i)}<div class="chk" class:block={check.blocker}>{worded(check.message)}</div>{/each}
     {/if}
   </div>
   {#snippet footer()}

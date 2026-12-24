@@ -10,6 +10,7 @@ use super::{Core, Request};
 use crate::dto::AppliedDto;
 use crate::error::ApiError;
 use crate::event::{Event, ProjectRenamed, SettingsChanged};
+use crate::message::msg;
 use crate::project::ProjectState;
 use crate::settings_checks::CHECKS;
 use crate::settings_dto::SettingValueDto;
@@ -188,9 +189,11 @@ impl Core {
                 } else {
                     settings::PROJECT_SETTINGS
                 });
-                let applied = self.settings_step(&file, format!("Change {key}"), || {
-                    Ok(settings::plan_value(&file, key, value.clone())?)
-                })?;
+                let applied = self.settings_step(
+                    &file,
+                    msg!("undo-change-setting", key = text(key.to_owned())),
+                    || Ok(settings::plan_value(&file, key, value.clone())?),
+                )?;
                 // The change is made and undoable; keeping the file out of Git is a help on top that may fail.
                 if layer == Layer::ProjectLocal
                     && let Err(err) = crate::settings_dto::ignore_local_settings(root)

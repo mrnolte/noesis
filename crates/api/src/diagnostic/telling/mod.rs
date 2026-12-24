@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use analysis::{Finding, Target};
-use model::{AxiomId, DocId, EntityKind, Iri};
+use model::{AxiomId, DocId, Iri};
 
 use crate::diagnostic::fixes::{Action, Fix, FixContext, Then};
 use crate::message::{Arg, Message, msg};
@@ -100,18 +100,6 @@ pub(super) fn fixes(finding: &Finding, cx: &FixContext<'_>) -> Vec<Fix> {
 /// Why findings of the rule of `finding` are a problem.
 fn reason(finding: &Finding) -> Option<Message> {
     super::rule_words::reason(finding.rule)
-}
-
-/// The name of `kind` in the cases of the words.
-fn kind_case(kind: EntityKind) -> &'static str {
-    match kind {
-        EntityKind::Class => "Class",
-        EntityKind::ObjectProperty => "ObjectProperty",
-        EntityKind::DataProperty => "DataProperty",
-        EntityKind::AnnotationProperty => "AnnotationProperty",
-        EntityKind::NamedIndividual => "NamedIndividual",
-        EntityKind::Datatype => "Datatype",
-    }
 }
 
 fn entities(iris: &[Iri]) -> impl Iterator<Item = Arg> {

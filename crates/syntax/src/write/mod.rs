@@ -458,12 +458,12 @@ pub enum NotWritable {
     },
     /// Manchester: a declaration the change adds or removes would make a frame that uses the entity, and that it
     /// leaves as it is, read differently.
-    #[error("`{entity}` is used as {used_as} in the frame in line {line}; change that use first")]
+    #[error("`{entity}` is used as {} in the frame in line {line}; change that use first", with_article(*used_as))]
     UsedElsewhere {
         /// The entity, as its declaration writes it.
         entity: String,
-        /// What the frame takes it for, with its article.
-        used_as: &'static str,
+        /// What the frame takes it for.
+        used_as: model::EntityKind,
         /// The first line of the frame, counted from 1.
         line: usize,
     },
@@ -834,8 +834,21 @@ pub(crate) fn ontology_iri(doc: &Document) -> Option<Iri> {
         .and_then(|(_, id)| id.iri.clone())
 }
 
+/// The name of `kind` with its article, for messages.
+fn with_article(kind: model::EntityKind) -> &'static str {
+    use model::EntityKind;
+    match kind {
+        EntityKind::Class => "a class",
+        EntityKind::Datatype => "a datatype",
+        EntityKind::ObjectProperty => "an object property",
+        EntityKind::DataProperty => "a data property",
+        EntityKind::AnnotationProperty => "an annotation property",
+        EntityKind::NamedIndividual => "an individual",
+    }
+}
+
 /// A short description of a component for messages.
-pub(crate) fn describe(comp: &Comp) -> String {
+pub fn describe(comp: &Comp) -> String {
     let text = format!("{:?}", comp.component);
     let mut short: String = text.chars().take(160).collect();
     if short.len() < text.len() {

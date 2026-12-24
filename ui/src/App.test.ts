@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import App from "./App.svelte";
 import { mfgView, shownAt } from "./lib/fixtures";
 import { cleanUp, mountTest, until } from "./test/helpers";
+import { foreign } from "./lib/i18n/i18n.svelte";
 
 
 afterEach(() => cleanUp());
@@ -147,7 +148,7 @@ describe("App", () => {
           case "project_files":
             return { revision: 4, folder: "", entries: [] };
           case "open_tool_window":
-            return Promise.reject({ code: "Internal", message: "Its Window Did Not Start" });
+            return Promise.reject({ code: "Internal", message: foreign("Its Window Did Not Start") });
           default:
             return null;
         }

@@ -961,7 +961,7 @@ fn going_online_probes_the_ontology_iris_again() {
         .tasks()
         .tasks
         .iter()
-        .any(|task| task.title == "Check Ontology IRIs on the Web")
+        .any(|task| task.title.english() == "Check Ontology IRIs on the Web")
     {
         assert!(Instant::now() < deadline, "the offline probe ends");
         std::thread::sleep(Duration::from_millis(20));

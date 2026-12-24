@@ -11,6 +11,7 @@
   import Dialog from "./Dialog.svelte";
   import type { Workspace } from "./workspace.svelte";
   import { fileName } from "../paths";
+  import { worded } from "../i18n/i18n.svelte";
 
   let { ws, ids, to: first = null, onclose }: { ws: Workspace; ids: AxiomIdDto[]; to?: number | null; onclose: () => void } = $props();
 
@@ -124,7 +125,7 @@
       <div class="sum">{summary}</div>
       {#if checked.renewed}<div class="chk">Changed since the preview; this is what moving means now.</div>{/if}
       {#each preview.checks as check, i (i)}
-        <div class="chk" class:block={check.blocker}>{check.message}</div>
+        <div class="chk" class:block={check.blocker}>{worded(check.message)}</div>
       {/each}
       {#if preview.axioms.length > 0}
         <button type="button" class="more" aria-expanded={details} onclick={() => (details = !details)}>{details ? "Hide Axioms" : "Show Axioms"}</button>

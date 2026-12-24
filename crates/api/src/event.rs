@@ -10,6 +10,7 @@ use specta::Type;
 use syntax::Sources;
 
 use crate::dto::{AxiomIdDto, DocIdDto, RevisionDto, TaskEventDto};
+use crate::message::Message;
 use crate::source::InputRef;
 
 /// An event of the core.
@@ -67,7 +68,7 @@ pub struct EntriesFollowed {
     /// The moves.
     pub moves: Vec<MovedFile>,
     /// Why the entries could not follow; they name the old places then.
-    pub error: Option<String>,
+    pub error: Option<Message>,
 }
 
 /// A file that moved.
@@ -162,7 +163,7 @@ pub struct ModelChanged {
     pub revision: RevisionDto,
     /// The label of the transaction or undo step; „Open <folder>“ for loading, „Close <folder>“ for closing,
     /// „External Change“ for files changed on disk.
-    pub label: String,
+    pub label: Message,
     /// The documents with changed content.
     pub changed_docs: Vec<DocIdDto>,
     /// The IRIs in the components before and after the change, sorted; empty when documents are added, which
@@ -222,7 +223,7 @@ pub struct PrefixRef {
 impl ModelChanged {
     /// The event of `changed`, which led from `before` to `after` under `label`.
     pub(crate) fn new(
-        label: &str,
+        label: Message,
         changed: &ChangeSet,
         (before, before_sources): (&Snapshot, &Sources),
         (after, after_sources): (&Snapshot, &Sources),
@@ -295,7 +296,7 @@ impl ModelChanged {
         let ids = |set: &BTreeSet<AxiomId>| set.iter().copied().map(AxiomIdDto::from).collect();
         ModelChanged {
             revision: after.revision().into(),
-            label: label.to_owned(),
+            label,
             changed_docs: docs(&changed.documents()),
             changed_iris: iris.into_iter().collect(),
             headers: docs(&changed.headers),

@@ -97,7 +97,7 @@ impl Project {
             });
         }
         let target = request.to.unwrap_or(document.format());
-        let not_writable = |reason: String| ApiError::NotWritable {
+        let not_writable = |reason| ApiError::NotWritable {
             path: info.path.clone(),
             format: target,
             reason,
@@ -126,7 +126,7 @@ impl Project {
                     token: None,
                 }
             }
-            err => not_writable(err.to_string()),
+            err => not_writable(crate::refusal::write(&err)),
         })?
         .into_bytes();
         let output = match (&request.output, request.to) {

@@ -132,7 +132,7 @@ fn change(core: &Core, doc: DocId) {
 /// Sets the prefix `prefix` in `doc`: another name, another change.
 fn change_to(core: &Core, doc: DocId, prefix: &str) {
     let tx = TransactionDto {
-        label: "Set prefix".to_owned(),
+        label: api::foreign("Set prefix"),
         commands: vec![CommandDto::SetPrefix {
             doc: doc.into(),
             prefix: prefix.to_owned(),
@@ -225,13 +225,15 @@ fn save_runs_as_task_and_marks_saved() {
         Event::TaskProgress(TaskEventDto::Queued { status })
             if status.kind == TaskKindDto::Save =>
         {
-            Some(status.title.clone())
+            Some(status.title.english())
         }
         _ => None,
     });
     assert_eq!(task.as_deref(), Some("Save a.ttl"));
     let saved = all.iter().find_map(|event| match event {
-        Event::ModelChanged(changed) if changed.label == "Save" => Some(changed.saved.clone()),
+        Event::ModelChanged(changed) if changed.label.english() == "Save" => {
+            Some(changed.saved.clone())
+        }
         _ => None,
     });
     assert_eq!(saved, Some(vec![a.into()]));
@@ -311,7 +313,7 @@ fn a_save_that_fails_ends_its_task_as_failed() {
     while ends.len() < 2 && Instant::now() < deadline {
         match events.recv_timeout(Duration::from_millis(100)) {
             Ok(Event::TaskProgress(TaskEventDto::Queued { status })) => {
-                titles.insert(status.id, status.title);
+                titles.insert(status.id, status.title.english());
             }
             Ok(Event::TaskProgress(TaskEventDto::Finished { id, end })) => {
                 if let Some(title) = titles
@@ -500,7 +502,7 @@ fn merge_external_in_core() {
     assert!(core.externally_changed().is_empty());
     let label = wait_for(&events, |event| match event {
         Event::ModelChanged(changed) if changed.changed_docs.contains(&a.into()) => {
-            Some(changed.label)
+            Some(changed.label.english())
         }
         _ => None,
     });
@@ -1098,7 +1100,7 @@ fn reload_between_write_and_mark_saved_is_no_external_change() {
     assert!(!dirty(&core, a));
     let external = events.try_iter().any(|event| {
         matches!(&event, Event::ExternallyChanged(_))
-            || matches!(&event, Event::ModelChanged(c) if c.label == "External Change")
+            || matches!(&event, Event::ModelChanged(c) if c.label.english() == "External Change")
     });
     assert!(!external);
     assert!(core.externally_changed().is_empty());
@@ -1167,7 +1169,7 @@ fn rewrite_needs_confirmation_once_per_document() {
 
     // Remembered for the session.
     let tx = TransactionDto {
-        label: "Remove prefix".to_owned(),
+        label: api::foreign("Remove prefix"),
         commands: vec![CommandDto::RemovePrefix {
             doc: o.into(),
             prefix: "ex".to_owned(),
@@ -1287,7 +1289,7 @@ fn focus_loss_and_idle_save_independently() {
     wait_saved(&events, a);
     let changed = Instant::now();
     core.execute(TransactionDto {
-        label: "Set prefix".to_owned(),
+        label: api::foreign("Set prefix"),
         commands: vec![CommandDto::SetPrefix {
             doc: a.into(),
             prefix: "other".to_owned(),
@@ -1484,7 +1486,7 @@ fn merge_stops_at_a_file_that_does_not_read_whole() {
         };
         assert_eq!(failed.doc, a.into());
         assert!(
-            failed.message.contains("line"),
+            failed.message.english().contains("line"),
             "{name}: {}",
             failed.message
         );
@@ -1618,7 +1620,7 @@ fn merge_says_why_a_file_did_not_read() {
         let report = core.merge_external(&[c]).unwrap_or_else(|e| panic!("{e}"));
         assert!(report.merged.is_empty(), "{report:?}");
         match &report.failed[..] {
-            [failed] => failed.message.clone(),
+            [failed] => failed.message.english(),
             other => panic!("{other:?}"),
         }
     };

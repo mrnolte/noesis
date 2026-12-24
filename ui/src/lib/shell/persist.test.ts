@@ -6,6 +6,7 @@ import { ToolLayout } from "../tools/layout.svelte";
 import { EditorGroups } from "./groups.svelte";
 import { AxiomKeys, Persister, restoreLook, restoreTabs, windowPart } from "./persist.svelte";
 import { FOCUS, Workspace } from "./workspace.svelte";
+import { foreign } from "../i18n/i18n.svelte";
 
 afterEach(() => {
   clearMocks();
@@ -40,7 +41,7 @@ function core(unknown: string[] = [], files: string[] = ["notes.md"]) {
           return match ? { doc: Number(match[1]), key: Number(match[2]) } : null;
         });
       case "read_file":
-        if (!files.includes(a.path as string)) throw { code: "Io", message: "gone", rejection: null, field: null, unsaved: null };
+        if (!files.includes(a.path as string)) throw { code: "Io", message: foreign("gone"), rejection: null, field: null, unsaved: null };
         return { path: a.path, text: "notes", hash: "h" };
       default:
         return null;

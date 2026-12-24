@@ -13,6 +13,7 @@ import { ProjectSession } from "./session.svelte";
 import ViewHost from "./ViewHost.svelte";
 import { Workspace } from "./workspace.svelte";
 import { cleanUp, mountTest, unmountTest, until } from "../../test/helpers";
+import { foreign } from "../i18n/i18n.svelte";
 
 let ws: Workspace | null = null;
 afterEach(() =>
@@ -252,7 +253,7 @@ describe("dialogs and their requests", () => {
     primary().click();
     w.dialog.close(request);
     await unmountTest(shown);
-    deleted.resolve({ revision: 5, label: "Delete A", effect: true, created: [] });
+    deleted.resolve({ revision: 5, label: foreign("Delete A"), effect: true, created: [] });
     await until(() => vi.mocked(w.forgetShown).mock.calls.length === 1);
     const forgets = vi.mocked(w.forgetShown).mock.calls[0][0];
     expect(forgets({ type: "entity", iri: "http://e/A" })).toBe(true);
@@ -354,7 +355,7 @@ describe("dialogs and their requests", () => {
     primary().click();
     w.session.end();
     w.session = new ProjectSession(w);
-    made.resolve({ applied: { revision: 5, label: "New", effect: true, created: [] }, iri: "http://e/A" });
+    made.resolve({ applied: { revision: 5, label: foreign("New"), effect: true, created: [] }, iri: "http://e/A" });
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(w.tabs).toEqual([]);
   });

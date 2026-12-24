@@ -5,6 +5,7 @@ import Dialog from "./Dialog.svelte";
 import ViewHost from "./ViewHost.svelte";
 import { Workspace } from "./workspace.svelte";
 import { cleanUp, mountTest, unmountTest } from "../../test/helpers";
+import { foreign } from "../i18n/i18n.svelte";
 
 afterEach(() => cleanUp());
 
@@ -126,7 +127,7 @@ describe("dialogs and the keys of the window", () => {
     mockWindows("main");
     const ws = new Workspace();
     // Something to undo, as the core reports it.
-    ws.undoState = { revision: 0, undo: "Edit", redo: null, undo_len: 1, redo_len: 0 };
+    ws.undoState = { revision: 0, undo: foreign("Edit"), redo: null, undo_len: 1, redo_len: 0 };
     mountTest(ViewHost, { target: document.body, props: { ws, children: html("<main></main>") } });
     flushSync();
     const shown = dialog('<span><button type="button" class="btn">Cancel</button></span>');

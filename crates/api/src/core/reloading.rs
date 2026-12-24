@@ -293,10 +293,10 @@ impl Core {
                 .insert(refreshed.address, refreshed.fetched);
         }
         let name = self.display_name(&state);
-        let group = self
-            .inner
-            .tasks
-            .group(format!("Reload {name}"), TaskKind::Load, true);
+        let group =
+            self.inner
+                .tasks
+                .group(msg!("task-reload", name = text(name)), TaskKind::Load, true);
         tasks::pause::point("reload.started");
         let mut skipped = kept;
         let applied = (|| {
@@ -345,7 +345,9 @@ impl Core {
                         tracing::debug!(%doc, tries, "changed while reloading; again");
                         tries += 1;
                     }
-                    Err(rejection) => return Err(ApiError::Reload(rejection.to_string())),
+                    Err(rejection) => {
+                        return Err(ApiError::Reload(crate::refusal::external(&rejection)));
+                    }
                 }
             }
         })();
@@ -489,7 +491,7 @@ impl Core {
                 if !docs.is_empty() {
                     self.request(|reply| Request::Remove {
                         docs,
-                        label: "Close".to_owned(),
+                        label: msg!("undo-close"),
                         new_history: false,
                         reply,
                     })?;
@@ -648,7 +650,7 @@ impl Core {
                     id,
                     token: None,
                     moves,
-                    error: Some(err.to_string()),
+                    error: Some(err.message()),
                 };
                 (event, None)
             }
@@ -681,7 +683,7 @@ impl Core {
             ));
         }
         let mut step = crate::fileops::FileStep {
-            label: "Settings Follow Moved Files".to_owned(),
+            label: msg!("undo-settings-follow"),
             changes,
             folders: Vec::new(),
             taken: Vec::new(),
@@ -722,7 +724,7 @@ impl Core {
             .followed
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let gone = || ApiError::Invalid("The change of the settings is gone".to_owned());
+        let gone = || ApiError::Invalid(msg!("error-settings-change-gone"));
         let last = followed
             .as_mut()
             .filter(|last| last.event.token == Some(token))

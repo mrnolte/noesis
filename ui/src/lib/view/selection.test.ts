@@ -10,6 +10,7 @@ import { clearAnswers } from "../popup/answers";
 import { Workspace } from "../shell/workspace.svelte";
 import ViewTab from "./ViewTab.svelte";
 import { cleanUp, mountTest, stubClipboard, until } from "../../test/helpers";
+import { foreign, worded } from "../i18n/i18n.svelte";
 
 let ws: Workspace | null = null;
 
@@ -34,7 +35,7 @@ async function mountMfg(): Promise<TransactionDto[]> {
           return view;
         case "execute":
           executed.push((args as { tx: TransactionDto }).tx);
-          return { revision: view.revision + 1, label: "", effect: true, created: [] };
+          return { revision: view.revision + 1, label: foreign(""), effect: true, created: [] };
         case "undo_state":
           return { revision: view.revision, undo: null, redo: null, undo_len: 0, redo_len: 0 };
         default:
@@ -98,7 +99,7 @@ describe("multiple selection in views", () => {
     expect(labels.some((l) => l.startsWith("Move 2 Axioms to Ontology…"))).toBe(true);
     [...document.querySelectorAll<HTMLButtonElement>(".menu-pop .mi")].find((b) => b.textContent?.startsWith("Delete Selected 2 Axioms"))?.click();
     await until(() => executed.length === 1);
-    expect(executed[0].label).toBe("Delete 2 Rows");
+    expect(worded(executed[0].label)).toBe("Delete 2 Rows");
     expect(executed[0].commands.map((c) => c.type)).toEqual(["RemoveComponent", "RemoveComponent"]);
   });
 

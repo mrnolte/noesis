@@ -33,8 +33,8 @@ pub use entities::{
 };
 pub use entity::EntityView;
 pub(crate) use entity::{
-    PlaceCache, entity_rows, entity_scope_of, group_slot, kind_label, slot_title, view_entity,
-    view_entity_paged, view_entity_rows,
+    PlaceCache, characteristic_title, entity_rows, entity_scope_of, group_slot, slot_title,
+    view_entity, view_entity_paged, view_entity_rows,
 };
 pub(crate) use link::link_target;
 pub use link::{LinkTarget, is_web_link};

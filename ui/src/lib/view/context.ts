@@ -6,6 +6,7 @@ import {
   commands,
   type CommandDto,
   type FieldError,
+  type Message,
   type FieldTarget,
   type FieldValueDto,
   type Row,
@@ -16,6 +17,7 @@ import type { Workspace } from "../shell/workspace.svelte";
 import type { Folding } from "./flatten";
 import type { TableScroll } from "./tables.svelte";
 import type { TabProblems } from "../problems/problems.svelte";
+import { foreign } from "../i18n/i18n.svelte";
 
 interface TabContext {
   ws: Workspace;
@@ -39,7 +41,7 @@ interface TabContext {
   editing: { key: string | null; outside: boolean };
   edit(target: FieldTarget, value: FieldValueDto): Promise<FieldError | null>;
   /** Runs the commands as one transaction; whether the core took them. */
-  run(label: string, list: CommandDto[]): Promise<boolean>;
+  run(label: Message, list: CommandDto[]): Promise<boolean>;
   copy(row: Row): Promise<void>;
   /** The menu of the ontology pill of an editable row: „Move to“ the other editable ontologies. */
   pillMenu(row: Row, element: HTMLElement): void;
@@ -72,7 +74,7 @@ export function fieldError(err: unknown): FieldError {
   if (err instanceof CoreError) {
     return err.error.field ?? { message: err.error.message, range: null, part: "Field" };
   }
-  return { message: String(err), range: null, part: "Field" };
+  return { message: foreign(String(err)), range: null, part: "Field" };
 }
 
 /** The context functions that only call the core. */
@@ -89,7 +91,7 @@ export function coreActions(workspace: () => Workspace, revision: () => number, 
         return fieldError(err);
       }
     },
-    async run(label: string, list: CommandDto[]): Promise<boolean> {
+    async run(label: Message, list: CommandDto[]): Promise<boolean> {
       try {
         await call(commands.execute({ label, commands: list, expected: revision() }));
         return true;

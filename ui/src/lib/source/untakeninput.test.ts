@@ -14,6 +14,7 @@ import SourceEditor from "./SourceEditor.svelte";
 import { untakenRanges } from "./untaken";
 import { draftsOf, removeDraft } from "./drafts";
 import { cleanUp, emitCore, mountTest, unmountTest, until } from "../../test/helpers";
+import { foreign } from "../i18n/i18n.svelte";
 
 // The editor measures text when it scrolls to a selection; jsdom lays nothing out.
 beforeAll(() => {
@@ -58,7 +59,7 @@ function source(doc: number) {
     language: "manchester",
     text: TEXT,
     editable: lock === null,
-    reason: lock,
+    reason: lock === null ? null : foreign(lock),
   };
 }
 
@@ -70,7 +71,7 @@ const refused = (input: InputDto, message: string): InputResult => ({
   resync: null,
   joined: [],
   drafts: [],
-  message,
+  message: foreign(message),
 });
 
 const taken = (input: InputDto): InputResult => ({
@@ -479,7 +480,7 @@ describe("drafts of the source editor", () => {
     view.dispatch({ changes: { from: 8, insert: "X" } });
     await until(() => sent.length === 1);
     const changed = (revision: number, id: number) => emitCore("ModelChanged", {
-      revision, label: "Typing", changed_docs: [3], changed_iris: [], headers: [], prefixes: [], texts: [3], saved: [],
+      revision, label: foreign("Typing"), changed_docs: [3], changed_iris: [], headers: [], prefixes: [], texts: [3], saved: [],
       current_ontology: false, current: null, documents_added: [], documents_removed: [], documents_moved: [], undo_forgotten: [],
       axioms: { added: [], removed: [], replaced: [] }, rerender: false, input: { editor: id, seq: 1 },
     });
@@ -575,7 +576,7 @@ describe("drafts of the source editor", () => {
     // The core no longer has the editor: it loads its text anew, and the draft comes along.
     editorId = 2;
     await emitCore("ModelChanged", {
-      revision: 7, label: "External Change", changed_docs: [3], changed_iris: [], headers: [], prefixes: [], texts: [3], saved: [],
+      revision: 7, label: foreign("External Change"), changed_docs: [3], changed_iris: [], headers: [], prefixes: [], texts: [3], saved: [],
       current_ontology: false, current: null, documents_added: [], documents_removed: [], documents_moved: [], undo_forgotten: [],
       axioms: { added: [], removed: [], replaced: [] }, rerender: false, input: null,
     });
@@ -825,7 +826,7 @@ describe("drafts of the source editor", () => {
 /** The event of the document 3 locked or unlocked in the settings at `revision`: its text stays. */
 function relocked(revision: number) {
   return {
-    revision, label: "Settings", changed_docs: [], changed_iris: [], headers: [], prefixes: [], texts: [], saved: [],
+    revision, label: foreign("Settings"), changed_docs: [], changed_iris: [], headers: [], prefixes: [], texts: [], saved: [],
     current_ontology: false, current: null, documents_added: [], documents_removed: [], documents_moved: [3],
     undo_forgotten: [], axioms: { added: [], removed: [], replaced: [] }, rerender: true, input: null,
   };

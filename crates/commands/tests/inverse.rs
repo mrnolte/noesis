@@ -24,7 +24,7 @@ proptest! {
             let start = writer.revision();
             let expected = expected(base, start);
             let before = content(&writer.snapshot());
-            let tx = Transaction { label: "random".to_owned(), commands, expected };
+            let tx = Transaction { label: "random".into(), commands, expected };
             match writer.apply(tx.clone()) {
                 Err(_) => {
                     // A rejected transaction changes nothing.

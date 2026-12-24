@@ -343,7 +343,7 @@ fn index_follows_command() {
         .next()
         .unwrap_or_else(|| panic!("B SubClassOf A: {view:#?}"));
     core.execute(TransactionDto {
-        label: "Delete B SubClassOf A".to_owned(),
+        label: api::foreign("Delete B SubClassOf A"),
         commands: vec![CommandDto::RemoveComponent { id }],
         expected: view.revision,
     })
@@ -387,7 +387,7 @@ fn remove_row(core: &Core, iri: &str, text: &str) {
         .map(|(_, r)| r.id)
         .unwrap_or_else(|| panic!("no row with {text}: {view:#?}"));
     core.execute(TransactionDto {
-        label: format!("Delete {text}"),
+        label: api::foreign(format!("Delete {text}")),
         commands: vec![CommandDto::RemoveComponent { id }],
         expected: view.revision,
     })
@@ -400,7 +400,7 @@ fn index_builds(core: &Core, events: &Receiver<Event>) -> usize {
     events
         .try_iter()
         .filter(|event| {
-            matches!(event, Event::TaskProgress(api::dto::TaskEventDto::Queued { status }) if status.title == "Index Entities")
+            matches!(event, Event::TaskProgress(api::dto::TaskEventDto::Queued { status }) if status.title.english() == "Index Entities")
         })
         .count()
 }
@@ -493,7 +493,7 @@ fn one_index_build_at_a_time() {
     for event in events.try_iter() {
         match event {
             Event::TaskProgress(api::dto::TaskEventDto::Queued { status })
-                if status.title == "Index Entities" =>
+                if status.title.english() == "Index Entities" =>
             {
                 running.insert(status.id);
                 most = most.max(running.len());

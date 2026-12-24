@@ -25,7 +25,7 @@ fn text(writer: &Writer, doc: DocId) -> String {
 
 fn apply(writer: &mut Writer, command: Command) -> Result<(), Rejection> {
     let tx = Transaction {
-        label: "test".to_owned(),
+        label: "test".into(),
         commands: vec![command],
         expected: writer.revision(),
     };

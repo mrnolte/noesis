@@ -4,10 +4,10 @@ use analysis::{FindingKind, ids};
 use commands::Command;
 use model::facts::build;
 
-use super::{Telling, components, kind_case, main_doc, reason};
+use super::{Telling, components, main_doc, reason};
 use crate::diagnostic::InputKind;
 use crate::diagnostic::fixes::{Action, Then, add, label_of, remove, replace};
-use crate::message::msg;
+use crate::message::{kind_case, msg};
 
 pub(super) const TELLINGS: &[Telling] = &[
     Telling {

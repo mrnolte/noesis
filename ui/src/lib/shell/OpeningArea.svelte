@@ -4,6 +4,7 @@
   import ProgressBar from "./ProgressBar.svelte";
   import TabButton from "./TabButton.svelte";
   import type { TabKind, Workspace } from "./workspace.svelte";
+  import { worded } from "../i18n/i18n.svelte";
 
   let { ws, name, oncancel }: { ws: Workspace; name: string; oncancel: () => void } = $props();
 
@@ -36,7 +37,7 @@
     <div class="card" role="status">
       <p>Opening {name}…</p>
       <div class="bar"><ProgressBar value={progress} label="Opening {name}" /></div>
-      {#if task?.step}<p class="step">{task.step}</p>{/if}
+      {#if task?.step}<p class="step">{worded(task.step)}</p>{/if}
       <button type="button" class="btn" onclick={oncancel}>Cancel</button>
     </div>
   </div>

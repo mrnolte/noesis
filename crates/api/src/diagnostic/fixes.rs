@@ -471,7 +471,7 @@ pub(crate) fn plan_input(
     value: &str,
 ) -> Result<Vec<Command>, ApiError> {
     let value = value.trim();
-    let needed = || ApiError::Invalid("the quick fix needs a value".to_owned());
+    let needed = || ApiError::Invalid(msg!("error-fix-needs-value"));
     if value.is_empty() {
         return Err(needed());
     }
@@ -480,8 +480,9 @@ pub(crate) fn plan_input(
             .document(*doc)
             .and_then(|document| crate::edit::iri_text(value, document.prefixes()))
             .ok_or_else(|| {
-                ApiError::Invalid(format!(
-                    "`{value}` is neither an IRI nor a name with a known prefix"
+                ApiError::Invalid(msg!(
+                    "error-no-iri-nor-name",
+                    value = code(value.to_owned())
                 ))
             })
     };

@@ -25,7 +25,7 @@ fn read(kind: EntityKind, entity: &str, slot: Slot, text: &str) -> String {
         &context,
     ) {
         Ok(component) => functional(&component.into(), &prefixes),
-        Err(err) => format!("error {:?}: {}", err.range, err.message),
+        Err(err) => format!("error {:?}: {}", err.range, err.problem),
     }
 }
 
@@ -225,7 +225,7 @@ fn general_class_axiom_operator_inside_a_literal_is_text() {
         ("(A and B)\tSubClassOf\nB", "SubClassOf"),
     ] {
         let read = read_general_class_axiom(text, &context)
-            .unwrap_or_else(|e| panic!("{text:?}: {}", e.message));
+            .unwrap_or_else(|e| panic!("{text:?}: {}", e.problem));
         let expected = if operator == "SubClassOf" {
             model::ComponentKind::SubClassOf
         } else {
@@ -241,7 +241,7 @@ fn general_class_axiom_operator_inside_a_literal_is_text() {
         ("(A and (B or C)) EquivalentTo D and E", false),
     ] {
         let read = read_general_class_axiom(text, &context)
-            .unwrap_or_else(|e| panic!("{text:?}: {}", e.message));
+            .unwrap_or_else(|e| panic!("{text:?}: {}", e.problem));
         let expected = if sub {
             model::ComponentKind::SubClassOf
         } else {

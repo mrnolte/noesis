@@ -5,12 +5,13 @@
   import { tab } from "../view/context";
   import LockMark from "./LockMark.svelte";
   import { classes, ids } from "../problems/anchors";
+  import { msg } from "../i18n/i18n.svelte";
 
   let { rows }: { rows: Row[] } = $props();
   const ctx = tab();
 
   function remove(row: Row, name: string) {
-    void ctx.run(`Remove Declaration from ${name}`, [{ type: "RemoveComponent", id: row.id }]);
+    void ctx.run(msg("undo-remove-declaration", { name }), [{ type: "RemoveComponent", id: row.id }]);
   }
 
   /** Called by the list for Enter and Delete: nothing, the tags have their own controls. */
