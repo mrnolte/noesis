@@ -64,6 +64,16 @@ describe("following the user's settings", () => {
     expect(uiSettings.current).toEqual(kept);
   });
 
+  it("the_page_names_its_language", async () => {
+    const { first } = followUiSettings();
+    await listening();
+    shell.answer?.(uiSettingsOf({ language: "German" }));
+    await first;
+    expect(document.documentElement.lang).toBe("de");
+    shell.heard?.({ payload: uiSettingsOf({ language: "English" }) });
+    expect(document.documentElement.lang).toBe("en");
+  });
+
   it("an_answer_after_stopping_does_nothing", async () => {
     const { stop } = followUiSettings();
     await listening();
