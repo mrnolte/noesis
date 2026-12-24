@@ -132,7 +132,8 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
-      # On a branch without a green run of its own the last one of master.
+      # On a branch without a green run of its own the last one of master. A green run beside this commit measured changes
+      # that are not here: the commit both come from stands for it.
       - name: Commit of the last green run or the accepted baseline
         id: base
         if: ${{ !cancelled() }}
@@ -145,11 +146,14 @@ jobs:
               --json headSha --jq '.[0].headSha // ""')
             echo "Last green run on $branch: ${green:-none}"
             [ -n "$green" ] || continue
-            if git cat-file -e "$green^{commit}" 2>/dev/null; then
-              sha=$green
+            if ! git cat-file -e "$green^{commit}" 2>/dev/null; then
+              echo "::warning::The last green run on $branch measured $green, which this repository does not have"
+            elif ! sha=$(git merge-base HEAD "$green"); then
+              echo "::warning::The last green run on $branch measured $green, which shares no commit with this one"
+            else
+              [ "$sha" = "$green" ] || echo "It is not part of this commit; compared with where both parted: $sha"
               break
             fi
-            echo "::warning::The last green run on $branch measured $green, which this repository does not have"
           done
           echo "last_green=$sha" >> "$GITHUB_OUTPUT"
           # An accepted regression; it wins if it is newer than the last green run.

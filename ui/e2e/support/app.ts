@@ -332,6 +332,8 @@ export async function withApp(options: StartOptions, use: (app: App) => Promise<
   try {
     await use(app);
   } catch (err) {
+    // Said at once: the time limit of the test may end it while its app is recorded or closed.
+    console.error(err instanceof Error ? (err.stack ?? String(err)) : err);
     await recordApp(app, expect.getState().currentTestName ?? "test");
     // The failure of the test counts, not one of closing.
     await app.close().catch((closing) => console.warn(`cannot close the app: ${String(closing)}`));

@@ -100,13 +100,16 @@ it("a_started_app_is_the_current_one_until_it_is_closed", async () => {
 });
 
 it("a_test_that_fails_with_an_app_of_its_own_is_recorded_before_the_app_ends", async () => {
+  // Said at once: the time limit of the test may end it while its app is recorded or closed.
+  const printed = vi.spyOn(console, "error").mockImplementation((text: unknown) => void steps.push(`printed ${String(text).split("\n")[0]}`));
   const failing = withApp({ project: null }, async () => {
     steps.push("used");
     throw new Error("not as expected");
   });
-  await expect(failing).rejects.toThrow("not as expected");
+  await expect(failing).rejects.toThrow("not as expected").finally(() => printed.mockRestore());
   expect(steps).toEqual([
     "used",
+    "printed Error: not as expected",
     "recorded a_test_that_fails_with_an_app_of_its_own_is_recorded_before_the_app_ends",
     "session closed",
     "driver ended",

@@ -88,6 +88,19 @@ test("the nightly run compares with the last green run, on a new branch with tha
   assert.match(rewritten.all, /::warning::.*does not have/);
 });
 
+test("a green run beside the branch is no baseline, the commit both come from is", () => {
+  const [one, two] = commits;
+  const commit = (...parents) => git("commit-tree", "HEAD^{tree}", "-m", "beside", ...parents.flatMap((parent) => ["-p", parent]));
+  const beside = pick({ master: commit(one) });
+  assert.deepEqual([beside.status, beside.sha, beside.last_green], [0, one, one], beside.all);
+  // The branch was pushed anew, and its former commit is still there.
+  assert.equal(pick({ branch: commit(two), master: one }).sha, two);
+  const foreign = pick({ master: commit() });
+  assert.deepEqual([foreign.status, foreign.sha], [0, ""], foreign.all);
+  assert.match(foreign.all, /::warning::.*shares no commit/);
+  assert.match(foreign.all, /::warning::No commit to compare with/);
+});
+
 test("an accepted baseline counts when it is newer than the last green run", () => {
   const [one, two, three] = commits;
   assert.equal(pick({ branch: two, accepted: three }).sha, three);

@@ -32,7 +32,7 @@ use commands::merge::{External, MergeRejection, Merged};
 use commands::save::{FileVersion, SaveJob, SaveOptions, SaveRecord};
 use commands::{
     Applied, ChangeSet, Coalesce, Command, ExternalApplied, ExternalChange, ExternalRejection,
-    PlannedInput, Rejection, Snapshots, Transaction, UndoState, Unsaved, Writer,
+    PlannedInput, Rejection, Snapshots, Transaction, UndoState, Writer,
 };
 use model::{AxiomId, ContentHash, DocId, Document, FileState, ParsedOntology, Revision};
 use serde::Serialize;
