@@ -200,7 +200,7 @@ describe("text tab", () => {
     // The window's question before closing names the text files too.
     await ws.openFile("docs/notes.md");
     ws.texts.edit("docs/notes.md", "five");
-    ws.saving.closeRequested({ attempt: 1, unsaved: [], texts: ["other.md"], ask: true });
+    ws.saving.closeRequested({ attempt: 1, unsaved: [], lost: [], texts: ["other.md"], ask: true });
     expect(ws.saving.dialog).toMatchObject({ type: "unsaved", attempt: 1, docs: [], files: ["docs/notes.md", "other.md"] });
   });
 

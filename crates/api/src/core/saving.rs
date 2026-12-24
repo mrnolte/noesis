@@ -417,6 +417,16 @@ impl Core {
         docs
     }
 
+    /// The documents whose files are gone and that cannot be saved, as they are read-only: closing loses them.
+    pub fn lost_documents(&self) -> Vec<DocId> {
+        let snapshot = self.inner.snapshots.latest();
+        snapshot
+            .documents()
+            .filter(|document| document.gone() && !document.dirty())
+            .map(|document| document.id())
+            .collect()
+    }
+
     /// The documents of the project with unsaved changes.
     pub(super) fn unsaved(&self) -> Result<Vec<DocId>, ApiError> {
         let state = self.project()?;

@@ -239,8 +239,8 @@ impl Writer {
     /// [`attach_source`](Writer::attach_source) if [`Reloaded::pending`] says so. Its undo steps go
     /// ([`forget_undo`](Writer::forget_undo)); [`ChangeSet::undo_forgotten`] names the documents that lost
     /// steps. A reloaded document whose file is the one the writer knows and that has no unsaved changes is left as
-    /// it is: its own write or a touch. A document whose file is gone or there again is only marked so. Moved documents keep their id and undo steps; removed ones go as in
-    /// [`remove_documents`](Writer::remove_documents).
+    /// it is: its own write or a touch. A document whose file is gone or there again is only marked so. Moved
+    /// documents keep their id and undo steps; removed ones go as in [`remove_documents`](Writer::remove_documents).
     pub fn apply_external(
         &mut self,
         external: ExternalChange,

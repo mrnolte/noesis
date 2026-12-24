@@ -226,7 +226,7 @@ describe("saving", () => {
     // The app asks before the window or the project closes, as for unsaved text.
     await until(() => unsaved.length === 1);
     expect(unsaved).toEqual([["/p/a.ttl"]]);
-    w.saving.closeRequested({ attempt: 1, unsaved: [], texts: [], ask: true });
+    w.saving.closeRequested({ attempt: 1, unsaved: [], lost: [], texts: [], ask: true });
     flushSync();
     expect(title()).toBe("p Has Unsaved Changes");
     expect(document.body.textContent).toContain("a.ttl");
@@ -440,7 +440,7 @@ describe("saving", () => {
     }, () => false);
     queue.setDrafts(1);
     w.inputs.add(queue);
-    w.saving.closeRequested({ attempt: 3, unsaved: [], texts: [], ask: false });
+    w.saving.closeRequested({ attempt: 3, unsaved: [], lost: [], texts: [], ask: false });
     await until(() => answers.length === 1);
     expect(answers).toEqual([{ attempt: 3, answer: "Cancel" }]);
     expect(w.notifications.balloons.map((b) => b.text)).toContain("Input Not Taken Is Not Saved: a.ttl");
@@ -764,12 +764,12 @@ describe("saving", () => {
     let saved = false;
     mockIPC((cmd, args) => {
       if (cmd === "answer_close") answers.push(args);
-      if (cmd === "save_all") return saved ? report([], [1]) : report([failure(1, "Io")]);
+      if (cmd === "save") return saved ? report([], [1]) : report([failure(1, "Io")]);
       return null;
     });
     const w = opened();
     const ask = (attempt: number) => {
-      w.saving.closeRequested({ attempt, unsaved: [1], texts: ["/p/notes.md"], ask: true });
+      w.saving.closeRequested({ attempt, unsaved: [1], lost: [], texts: ["/p/notes.md"], ask: true });
       flushSync();
     };
     // „Don't Save“: the changes may go; nothing is saved.
@@ -803,25 +803,87 @@ describe("saving", () => {
     mockIPC(
       (cmd) => {
         calls.push(cmd);
-        return cmd === "save_all" ? report([], [1]) : null;
+        return cmd === "save" ? report([], [1]) : null;
       },
       { shouldMockEvents: true },
     );
     mockWindows("main");
     const w = opened();
     w.listen();
-    await emit("close-requested-event", { attempt: 1, unsaved: [1], texts: [], ask: true });
+    await emit("close-requested-event", { attempt: 1, unsaved: [1], lost: [], texts: [], ask: true });
     await until(() => title() === "p Has Unsaved Changes");
     button("Save All").click();
     await until(() => calls.includes("answer_close"));
-    expect(calls.indexOf("save_all")).toBeLessThan(calls.indexOf("answer_close"));
+    expect(calls.indexOf("save")).toBeLessThan(calls.indexOf("answer_close"));
+  });
+
+  it("save_all_in_the_question_saves_only_what_it_names", async () => {
+    // Document 2 is unsaved too: its file is gone, and another window asks about it.
+    const saved: unknown[] = [];
+    const answers: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "answer_close") answers.push(args);
+      if (cmd === "save_all") return report([failure(2, "Io")]);
+      if (cmd === "save") {
+        saved.push((args as { docs: number[] }).docs);
+        return report([], (args as { docs: number[] }).docs);
+      }
+      return null;
+    });
+    const w = opened();
+    w.know([1, 2].map((id) => ({ id, name: `d${id}`, path: shownAt(`/p/${id}.ttl`), editable: true, dirty: true, gone: id === 2 })));
+    // The text of this window only.
+    w.saving.closeRequested({ attempt: 1, unsaved: [], lost: [], texts: ["n.md"], ask: true });
+    await w.saving.answerUnsaved(true);
+    expect(saved).toEqual([]);
+    expect(answers).toEqual([{ attempt: 1, answer: "Save" }]);
+    // A document, and typed text of another one that the core takes now.
+    let sent = 0;
+    const queue = new InputQueue(2, 2, 4, async () => {
+      sent++;
+      return { diagnostics: [], seq: 1, version: 6, applied: true, resync: null, joined: [], drafts: [], message: null };
+    }, () => false);
+    w.inputs.add(queue);
+    queue.push(ChangeSet.of({ from: 3, insert: "d" }, 3), textOf(3));
+    w.saving.closeRequested({ attempt: 2, unsaved: [1], lost: [], texts: [], ask: true });
+    await w.saving.answerUnsaved(true);
+    expect(sent).toBe(1);
+    expect(saved).toEqual([[1, 2]]);
+    expect(answers[1]).toEqual({ attempt: 2, answer: "Save" });
+  });
+
+  it("a_deleted_ontology_that_cannot_be_saved_is_named_before_closing", async () => {
+    const calls: string[] = [];
+    const answers: unknown[] = [];
+    mockIPC((cmd, args) => {
+      calls.push(cmd);
+      if (cmd === "answer_close") answers.push(args);
+      return cmd === "save" ? report([], [1]) : null;
+    });
+    const w = opened();
+    w.saving.closeRequested({ attempt: 1, unsaved: [], lost: [2], texts: [], ask: true });
+    flushSync();
+    expect(title()).toBe("o.ofn Deleted on Disk");
+    expect(document.body.textContent).not.toContain("Save All");
+    button("Close").click();
+    await until(() => answers.length === 1);
+    expect(answers).toEqual([{ attempt: 1, answer: "Discard" }]);
+    expect(calls).not.toContain("save");
+    // Beside something to save.
+    w.saving.closeRequested({ attempt: 2, unsaved: [1], lost: [2], texts: [], ask: true });
+    flushSync();
+    expect(document.body.textContent).toContain("Save the changes to a.ttl before closing?");
+    expect(document.body.textContent).toContain("o.ofn");
+    button("Save All").click();
+    await until(() => answers.length === 2);
+    expect(answers[1]).toEqual({ attempt: 2, answer: "Save" });
   });
 
   it("asked_again_shows_the_question_once", async () => {
     mockIPC(() => null);
     const w = opened();
-    w.saving.closeRequested({ attempt: 1, unsaved: [1], texts: [], ask: true });
-    w.saving.closeRequested({ attempt: 1, unsaved: [1], texts: [], ask: true });
+    w.saving.closeRequested({ attempt: 1, unsaved: [1], lost: [], texts: [], ask: true });
+    w.saving.closeRequested({ attempt: 1, unsaved: [1], lost: [], texts: [], ask: true });
     flushSync();
     expect(title()).toBe("p Has Unsaved Changes");
     w.saving.dismiss();
@@ -836,9 +898,9 @@ describe("saving", () => {
       return null;
     });
     const w = opened();
-    w.saving.closeRequested({ attempt: 5, unsaved: [], texts: [], ask: false });
+    w.saving.closeRequested({ attempt: 5, unsaved: [], lost: [], texts: [], ask: false });
     // Asked again while it saves: one save, one answer.
-    w.saving.closeRequested({ attempt: 5, unsaved: [], texts: [], ask: false });
+    w.saving.closeRequested({ attempt: 5, unsaved: [], lost: [], texts: [], ask: false });
     await until(() => answers.length === 1);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(answers).toEqual([{ attempt: 5, answer: "Save" }]);
@@ -854,7 +916,7 @@ describe("saving", () => {
     });
     const w = opened();
     w.saving.show({ type: "failed", errors: [failure(1, "Io")] });
-    w.saving.closeRequested({ attempt: 7, unsaved: [1], texts: [], ask: true });
+    w.saving.closeRequested({ attempt: 7, unsaved: [1], lost: [], texts: [], ask: true });
     // The project ends while the question waits behind another dialog: the app hears „Cancel“, not nothing.
     w.session.end();
     await until(() => answers.length === 1);

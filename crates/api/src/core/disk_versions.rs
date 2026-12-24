@@ -224,7 +224,8 @@ impl Core {
     }
 
     /// Whether the core knows the file of `doc` as it is now: as the document was last read or written, gone if it is
-    /// marked so, or, with changes of its own, in the version decided or to be decided about. A file that cannot be read says nothing.
+    /// marked so, or, with changes of its own, in the version decided or to be decided about. A file that cannot be
+    /// read says nothing.
     pub(super) fn knows_disk(&self, session: &Session, doc: DocId) -> bool {
         let snapshot = self.inner.snapshots.latest();
         let Some(document) = snapshot.document(doc) else {
