@@ -2,11 +2,11 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync } from "svelte";
 import { afterEach, expect, it } from "vitest";
 import type { SettingChangeDto, SettingLayer, SettingSpecDto, SettingsPageDto, SettingsStateDto, SettingValueDto } from "../api/bindings";
-import { foreign, msg } from "../i18n/i18n.svelte";
+import { foreign, msg, worded } from "../i18n/i18n.svelte";
 import { uiSettings } from "../settings.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import * as core from "../../test/settings";
-import { cleanUp, emitCore, mountTest, pressAt, uiSettingsOf, until } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, pressAt, uiSettingsOf, unmountTest, until } from "../../test/helpers";
 import SettingsDialog from "./SettingsDialog.svelte";
 
 let ws: Workspace | null = null;
@@ -77,6 +77,8 @@ class Files {
   held: (() => void)[] | null = null;
   /** Holds the answer to a change back; a call releases it. */
   writing: (() => void) | null = null;
+  /** Why the change held back by `writing` fails in the end. */
+  late: string | null = null;
 
   state(): SettingsStateDto {
     return {
@@ -135,7 +137,7 @@ async function opened(files = new Files()) {
         files.sent.push(structuredClone(sent));
         const failed = files.change(sent.changes);
         if (failed !== null) return Promise.reject(refused(failed));
-        if (files.writing !== null) return new Promise((resolve) => (files.writing = () => resolve(null)));
+        if (files.writing !== null) return new Promise((resolve, reject) => (files.writing = () => (files.late === null ? resolve(null) : reject(refused(files.late)))));
       }
       return null;
     },
@@ -147,9 +149,9 @@ async function opened(files = new Files()) {
   ws = w;
   if (files.project !== null) w.project = { revision: 1, root: files.project, documents: [], current: null, name: "p", has_settings: true };
   await w.listen();
-  mountTest(SettingsDialog, { target: document.body, props: { ws: w, onclose: () => closed++ } });
+  const dialog = mountTest(SettingsDialog, { target: document.body, props: { ws: w, onclose: () => closed++ } });
   await until(() => document.querySelector("[data-page]") !== null);
-  return { files, ws: w, closed: () => closed };
+  return { files, ws: w, closed: () => closed, unmount: () => unmountTest(dialog) };
 }
 
 const row = (key: string) => document.querySelector<HTMLElement>(`[data-key="${key}"]`);
@@ -308,9 +310,61 @@ it("escape_works_while_it_saves_and_a_failure_leads_back_to_the_field", async ()
   files.writing = () => {};
   pressAt(field, { key: "Enter" });
   await until(() => files.sent.length === 2 && document.activeElement === dialog);
+  // What is on its way cannot be called back.
+  expect(button("Cancel").disabled).toBe(true);
   pressAt(document.activeElement, { key: "Escape" });
   expect(closed()).toBe(1);
   files.writing();
+});
+
+it("a_save_that_fails_after_the_dialog_closed_is_reported_in_words", async () => {
+  const { files, ws: w, closed, unmount } = await opened();
+  files.writing = () => {};
+  files.late = "no access";
+  toggle("cache.offline");
+  press("OK");
+  await until(() => files.sent.length === 1);
+  pressAt(document.activeElement, { key: "Escape" });
+  expect(closed()).toBe(1);
+  await unmount();
+  files.writing();
+  await until(() => w.notifications.list.length === 1);
+  expect(worded(w.notifications.list[0].text)).toBe("no access");
+});
+
+it("the_focus_waits_for_the_reading_that_counts", async () => {
+  const { files } = await opened();
+  toggle("cache.offline");
+  files.held = [];
+  button("Apply").focus();
+  press("Apply");
+  await until(() => files.held?.length === 1);
+  // The change is heard while its result is read: a second reading takes the place of the first.
+  await emitCore("SettingsChanged", { keys: ["cache.offline"], layers: ["cache.offline"] });
+  await until(() => files.held?.length === 2);
+  const [first, second] = files.held;
+  first();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  second();
+  await until(() => button("Apply").disabled && !button("OK").disabled);
+  await until(() => document.activeElement === button("OK"));
+});
+
+it("a_change_of_an_option_that_waits_shows_while_it_is_open", async () => {
+  const { files } = await opened();
+  show("editor-general");
+  toggle("save.after_idle");
+  write(input("save.idle_seconds"), "20");
+  files.lockedUser = true;
+  await emitCore("SettingsChanged", { keys: [], layers: ["save.after_idle", "save.idle_seconds"] });
+  await until(() => button("Apply").disabled);
+  press("Discard Change", row("save.after_idle")!);
+  // It no longer counts, but it is what keeps the rest from being saved.
+  expect(button("OK").disabled).toBe(true);
+  expect(words(row("save.idle_seconds"))).toContain("Counts only while “Save After a Pause” is on");
+  press("Discard Change", row("save.idle_seconds")!);
+  expect(row("save.idle_seconds")).toBeNull();
+  expect(button("OK").disabled).toBe(false);
 });
 
 it("what_changed_elsewhere_is_said_whatever_shows", async () => {

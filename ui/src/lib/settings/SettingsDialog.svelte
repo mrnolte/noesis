@@ -5,7 +5,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import { commands } from "../api/bindings";
-  import { call } from "../api/core";
+  import { call, Refused } from "../api/core";
   import { t, worded } from "../i18n/i18n.svelte";
   import { icons } from "../icons";
   import { overlayScroll } from "../scroll/overlay";
@@ -62,7 +62,7 @@
     frame?.focus();
     const saved = await draft.apply();
     if (!open) {
-      if (!saved && draft.error) ws.report(draft.error);
+      if (!saved && draft.error) ws.report(new Refused(draft.error));
     } else if (saved && close) onclose();
     else {
       await tick();
@@ -165,7 +165,7 @@
   {/if}
   {#snippet footer()}
     <button type="button" class="file" disabled={draft.changed} title={draft.changed ? t("settings-open-file-why") : t("settings-open-file-tip")} onclick={openFile}>{t("settings-open-file")}</button>
-    <button type="button" class="btn" onclick={onclose}>{t("button-cancel")}</button>
+    <button type="button" class="btn" disabled={draft.saving} onclick={onclose}>{t("button-cancel")}</button>
     <button type="button" class="btn" disabled={!draft.changed || blocked !== null || draft.saving} title={blocked ? worded(blocked) : undefined} onclick={() => void save(false)}>{t("button-apply")}</button>
     <button type="button" class="btn pri" bind:this={ok} disabled={blocked !== null || draft.saving || draft.state === null} title={blocked ? worded(blocked) : undefined} onclick={() => void save(true)}>{t("button-ok")}</button>
   {/snippet}

@@ -368,12 +368,21 @@ export class TextBuffers {
    *  that is gone keeps its tab; saving creates it anew. */
   async filesChanged(folders: string[]) {
     const touched = new Set(folders);
-    const affected = Object.values(this.buffers).filter((b) => {
-      for (let folder = folderOf(b.path); folder !== null; folder = folder === "" ? null : folderOf(folder)) {
+    await this.readAgain((path) => {
+      for (let folder = folderOf(path); folder !== null; folder = folder === "" ? null : folderOf(folder)) {
         if (touched.has(folder)) return true;
       }
       return false;
     });
+  }
+
+  /** Files outside the project may have changed: their buffers take what is on disk, as in `filesChanged`. */
+  async outsideChanged() {
+    await this.readAgain((path) => folderOf(path) === null);
+  }
+
+  private async readAgain(affects: (path: string) => boolean) {
+    const affected = Object.values(this.buffers).filter((b) => affects(b.path));
     // Order reads by the event, even when a preceding file takes longer to read.
     const reads = affected.map((buffer) => ({ buffer, ticket: buffer.reads.next() }));
     for (const { buffer, ticket } of reads) await this.readDisk(buffer, ticket);

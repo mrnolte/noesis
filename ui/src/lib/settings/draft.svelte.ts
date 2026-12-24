@@ -30,7 +30,7 @@ export interface Row {
   spec: SettingSpecDto;
   /** The heading of its section where the option is the first of it shown. */
   heading: Message | null;
-  /** The option that must be on for this one to count, if it is off: only the search shows such a row. */
+  /** The option that must be on for this one to count, if it is off. */
   waits: SettingSpecDto | null;
 }
 
@@ -65,11 +65,17 @@ export class SettingsDraft {
   /** Why the last save failed, until the next one. */
   private unsaved = $state.raw<Message | null>(null);
   private requests = new Requests();
+  /** The reading asked for last. */
+  private reading: Promise<void> = Promise.resolve();
 
   private states = $derived(new Map((this.state?.options ?? []).map((option) => [option.key, option])));
 
   /** Reads the settings again; changes that are in the files now are none any more. */
-  async load(): Promise<void> {
+  load(): Promise<void> {
+    return (this.reading = this.read());
+  }
+
+  private async read(): Promise<void> {
     const ticket = this.requests.next();
     try {
       if (this.pages.length === 0) {
@@ -336,20 +342,25 @@ export class SettingsDraft {
     } catch (err) {
       this.unsaved = messageOf(err);
     }
-    await this.load();
+    void this.load();
+    // A change heard meanwhile is read anew, and only the last reading counts.
+    let read: Promise<void>;
+    do await (read = this.reading);
+    while (read !== this.reading);
     this.saving = false;
     return this.unsaved === null;
   }
 
   /** Every page with the options the search finds, in the words shown: by title, description, names of values, the
-   *  heading, the page and the key. Options that wait for another one to be on show only to who searches. */
+   *  heading, the page and the key. An option that waits for another one to be on shows to who searches, and while a
+   *  change of it is open. */
   hits = $derived.by((): PageHits[] =>
     this.pages.flatMap((page) => {
       const whole = this.finds([page.title, ...(page.group ? [page.group] : [])]);
       const rows = page.sections.flatMap((section) =>
         section.options
           .flatMap((key) => this.specs.get(key) ?? [])
-          .filter((spec) => this.query.trim() !== "" || this.waits(spec) === null)
+          .filter((spec) => this.query.trim() !== "" || this.waits(spec) === null || this.pending.some((edit) => edit.key === spec.key))
           .filter((spec) => whole || this.finds([...(section.title ? [section.title] : []), ...wordsOf(spec)]) || hitRange(spec.key, this.query) !== null)
           .map((spec, at) => ({ spec, heading: at === 0 ? section.title : null, waits: this.waits(spec) })),
       );

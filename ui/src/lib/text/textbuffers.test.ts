@@ -6,7 +6,7 @@ import EditorArea from "../shell/EditorArea.svelte";
 import SaveDialogs from "../shell/SaveDialogs.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import { folderOf } from "./textbuffers.svelte";
-import { cleanUp, mountTest, until } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
 import { foreign } from "../i18n/i18n.svelte";
 
 
@@ -264,6 +264,25 @@ describe("text tab", () => {
     view.dispatch({ changes: { from: 4, insert: "\nc" }, userEvent: "input.type" });
     expect(await ws.saving.saveAll()).toBe(true);
     expect(disk.files.get("a.txt")).toBe(after);
+  });
+
+  it("the_text_of_a_settings_file_outside_the_project_follows_a_change_of_the_settings", async () => {
+    const disk = new Disk();
+    disk.files.set("/u/settings.toml", "one");
+    disk.files.set("/u/mine.toml", "mine");
+    const ws = workspace(disk);
+    await ws.listen();
+    await ws.openFile("/u/settings.toml");
+    await ws.openFile("/u/mine.toml");
+    ws.texts.edit("/u/mine.toml", "mine, changed");
+    disk.files.set("/u/settings.toml", "two");
+    disk.files.set("/u/mine.toml", "theirs");
+    await emitCore("SettingsChanged", { keys: [], layers: ["cache.offline"] });
+    await until(() => ws.texts.get("/u/settings.toml")?.text === "two");
+    // Text with changes of its own stays and asks when it is saved.
+    await until(() => ws.texts.get("/u/mine.toml")?.external !== null);
+    expect(ws.texts.get("/u/mine.toml")?.text).toBe("mine, changed");
+    ws.stop();
   });
 
   it("text_tab_reloads_when_unchanged_on_disk", async () => {

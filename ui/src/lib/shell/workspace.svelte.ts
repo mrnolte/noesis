@@ -22,7 +22,7 @@ import {
 } from "../api/bindings";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
-import { call, CoreError, messageOf, newer } from "../api/core";
+import { call, type Caught, CoreError, messageOf, newer } from "../api/core";
 import { EventStream } from "../api/stream";
 import { copyFolding, folding, type Folding } from "../view/flatten";
 import type { AxiomIdDto, EntityKindDto, Message, TabTransfer, WideTables } from "../api/bindings";
@@ -580,6 +580,8 @@ export class Workspace {
         // What shows follows from the events the change brings (model, diagnostics, names); the undo depth trims the
         // history without one.
         void this.loadUndo();
+        // No other event tells of a settings file outside the project.
+        void this.session.texts.outsideChanged();
         for (const listener of this.settingsListeners) listener();
         return;
       case "EntityIndexReady":
@@ -640,6 +642,7 @@ export class Workspace {
     for (const target of this.shownTargets()) if (target.type === "ontology") void this.loadDocument(target.doc);
     // Which files changed is lost: the texts of the whole project are read again.
     void session.texts.filesChanged([""]);
+    void session.texts.outsideChanged();
     for (const listener of this.rebuildListeners) listener();
     this.resyncs++;
   }
@@ -830,7 +833,7 @@ export class Workspace {
     return shown ? worded(shown.text) : "";
   }
 
-  report(err: unknown) {
+  report<T>(err: Caught<T>) {
     // While the project of this window closes for another one, answers about the old one find none: that
     // is no error to show.
     if (err instanceof CoreError && err.error.code === "NoProject" && (this.opening || this.project === null)) return;

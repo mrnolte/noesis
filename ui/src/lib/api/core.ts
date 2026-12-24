@@ -18,8 +18,11 @@ export class CoreError extends Refused {
   }
 }
 
+/** Anything caught, but no `Message`: a refusal known by its message is a `Refused`. */
+export type Caught<T> = Extract<T, Message> extends never ? T : never;
+
 /** What `err` says, for places that keep it and word it when they show it. */
-export function messageOf(err: unknown): Message {
+export function messageOf<T>(err: Caught<T>): Message {
   if (err instanceof Refused) return err.why;
   return foreign(err instanceof Error ? err.message : String(err));
 }
