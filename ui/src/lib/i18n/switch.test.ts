@@ -18,6 +18,8 @@ import { NotTaken } from "../source/input";
 import SourceEditor from "../source/SourceEditor.svelte";
 import TextEditor from "../text/TextEditor.svelte";
 import ViewTab from "../view/ViewTab.svelte";
+import { fieldError } from "../view/context";
+import { arrangeEntity, arrangeOntology } from "../view/model";
 import { cleanUp, mountTest, uiSettingsOf, until } from "../../test/helpers";
 import { t, worded } from "./i18n.svelte";
 
@@ -85,6 +87,21 @@ describe("a change of the language", () => {
     expect(chips()).toContain("Katalog");
     expect(chips()).not.toContain("Catalog");
     expect(sourceName({ type: "Unresolved", catalog: null })).toBe("Nicht aufgelöst");
+  });
+
+  it("words_what_a_view_is_about", () => {
+    speak("English");
+    const heads = [arrangeEntity(machineView()).head, arrangeOntology(mfgView()).head];
+    expect(heads.map((head) => head.kindLabel())).toEqual(["Class", "Ontology (Turtle)"]);
+    speak("German");
+    expect(heads.map((head) => head.kindLabel())).toEqual(["Klasse", "Ontologie (Turtle)"]);
+  });
+
+  it("words_why_a_field_was_refused", () => {
+    speak("English");
+    const { message } = fieldError(new NotTaken());
+    speak("German");
+    expect(worded(message)).toBe("Eingabe nicht übernommen");
   });
 
   it("numbers_of_lines_have_no_separators", async () => {
@@ -172,14 +189,20 @@ describe("a change of the language", () => {
 
   it("words_drafts_and_locks_in_the_source", async () => {
     speak("English");
+    let gone = false;
     const view = new EditorView({
       parent: document.body,
-      state: EditorState.create({ doc: "abc", extensions: [drafts(() => [{ kind: "item", label: t("action-discard"), title: t("why-draft-gone"), run: () => {} }])] }),
+      state: EditorState.create({ doc: "abc", extensions: [drafts(() => [{ kind: "item", label: t("action-discard"), title: t("why-draft-gone"), disabled: gone, run: () => {} }])] }),
     });
     view.dispatch({ effects: addDrafts.of([{ at: 1, text: "", deleted: "x" }]) });
     const draft = () => [...document.querySelectorAll(".cm-draft-label, .cm-draft-action")].map((e) => e.textContent);
     expect(draft()).toEqual(["Deleted: x", "Discard"]);
+    const button = document.querySelector<HTMLButtonElement>(".cm-draft-action");
+    expect(button?.disabled).toBe(false);
+    // The words say why it is disabled, so both change at once.
+    gone = true;
     speak("German");
+    expect(button?.disabled).toBe(true);
     expect(draft()).toEqual(["Gelöscht: x", "Verwerfen"]);
     expect(titles(".cm-draft-action")).toEqual(["Den Entwurf gibt es nicht mehr"]);
     // An editor that is gone is worded no more.

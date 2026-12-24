@@ -63,8 +63,8 @@ interface VSection {
 interface Head {
   kind: EntityKindDto | "Ontology";
   title: string;
-  /** What the badge stands for, e.g. „Annotation Property“ or „Ontology (Turtle)“. */
-  kindLabel: string;
+  /** What the badge stands for in the language of the moment, e.g. „Annotation Property“ or „Ontology (Turtle)“. */
+  kindLabel: () => string;
   /** Where the title comes from as its tooltip says it in the language of the moment, e.g. „From rdfs:label@en“ or
    *  „From the Short Name with Prefix acme:“. */
   titleSource: () => string;
@@ -104,7 +104,7 @@ function entityHead(view: { iri: string; shown: NameDto; kinds: EntityKindDto[];
   return {
     kind,
     title: shownName(view),
-    kindLabel: view.kinds.length === 0 ? "IRI" : view.kinds.map(kindLabel).join(" · "),
+    kindLabel: () => view.kinds.length === 0 ? "IRI" : view.kinds.map(kindLabel).join(" · "),
     titleSource: () => nameSource(view.shown),
     iri: view.iri,
     editable: view.editable,
@@ -465,7 +465,7 @@ function ontologyHead(doc: DocRef, ontologyIri: string | null, format: string): 
   return {
     kind: "Ontology",
     title: doc.name,
-    kindLabel: t("popup-ontology", { format }),
+    kindLabel: () => t("popup-ontology", { format }),
     titleSource: () => t("name-from-file"),
     iri: ontologyIri,
     editable: doc.editable,

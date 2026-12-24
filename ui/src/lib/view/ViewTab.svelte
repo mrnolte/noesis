@@ -450,7 +450,7 @@
       {#if offBar}
         <!-- svelte-ignore a11y_no_static_element_interactions (the tab itself is the keyboard's way) -->
         <span class="who" ondblclick={() => ws.revealTab(current.id)}>
-          <span class="kb kb-{head.kind}" title={head.kindLabel}>{badgeLetter(head.kind)}</span>
+          <span class="kb kb-{head.kind}" title={head.kindLabel()}>{badgeLetter(head.kind)}</span>
           <span
             class="ft"
             class:mono={head.kind !== "Ontology"}

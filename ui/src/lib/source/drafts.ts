@@ -109,7 +109,6 @@ class DraftWidget extends WidgetType {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "cm-draft-action";
-      button.disabled = entry.disabled === true;
       button.onmousedown = (event) => event.preventDefault();
       button.onclick = () => entry.run();
       box.append(button);
@@ -120,6 +119,7 @@ class DraftWidget extends WidgetType {
       actions().forEach((entry, at) => {
         buttons[at].textContent = entry.label;
         buttons[at].title = entry.title ?? "";
+        buttons[at].disabled = entry.disabled === true;
       });
     });
     return box;

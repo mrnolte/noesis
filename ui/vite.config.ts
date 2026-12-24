@@ -17,7 +17,7 @@ export default defineConfig(({ mode }) => ({
   plugins: [svelte(), buildInputs()],
   // The logo comes from the app icons (`Logo.svelte`), the words from `locales/`.
   // Vitest writes the images of a failed scene only to a folder allowed here.
-  server: { fs: { allow: [".", "../app/icons", "../locales", "../target/ui-scenes"] } },
+  server: { fs: { allow: [".", "../app/icons", "../locales", ...(mode === "test" ? [diffs(import.meta.dirname)] : [])] } },
   // Five pages: project windows, the welcome window, the start window, tool
   // windows and editor windows in windows of their own; relative to the root.
   build: {

@@ -12,12 +12,11 @@ import {
   type Row,
   type ValueTypes,
 } from "../api/bindings";
-import { call, CoreError } from "../api/core";
+import { call, CoreError, messageOf } from "../api/core";
 import type { Workspace } from "../shell/workspace.svelte";
 import type { Folding } from "./flatten";
 import type { TableScroll } from "./tables.svelte";
 import type { TabProblems } from "../problems/problems.svelte";
-import { foreign } from "../i18n/i18n.svelte";
 
 interface TabContext {
   ws: Workspace;
@@ -74,7 +73,7 @@ export function fieldError(err: unknown): FieldError {
   if (err instanceof CoreError) {
     return err.error.field ?? { message: err.error.message, range: null, part: "Field" };
   }
-  return { message: foreign(String(err)), range: null, part: "Field" };
+  return { message: messageOf(err), range: null, part: "Field" };
 }
 
 /** The context functions that only call the core. */

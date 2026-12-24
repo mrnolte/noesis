@@ -35,7 +35,7 @@
     if (back?.isConnected) back.focus({ preventScroll: true });
   }
 
-  // Its entries are worded for the click that opened it: in another language it is no longer the menu of its place.
+  // The entries were worded when the menu opened and would stay in that language, so another language closes it.
   const opened = untrack(language);
   $effect(() => {
     if (language() !== opened) untrack(close);

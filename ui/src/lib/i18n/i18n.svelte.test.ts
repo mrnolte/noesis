@@ -24,7 +24,10 @@ test("both languages have the same messages with the same arguments", () => {
 });
 
 test("to suppress a problem has a word of its own in both languages", () => {
-  const words = (language: string) => new Map(["core.ftl", "ui.ftl"].flatMap((file) => [...source(language, file).matchAll(/^([a-z-]+) = (.*)$/gm)].map(([, id, text]) => [id, text] as const)));
+  // A message with cases goes on in indented lines.
+  const words = (language: string) =>
+    new Map(["core.ftl", "ui.ftl"].flatMap((file) => [...source(language, file).matchAll(/^([a-z][a-z0-9-]*) =(.*(?:\r?\n[ \t].*)*)/gm)].map(([, id, text]) => [id, text] as const)));
+  expect(words("en").size).toBe(messagesOf([source("en", "core.ftl"), source("en", "ui.ftl")]).size);
   const german = words("de");
   const said = (word: RegExp, texts: Map<string, string>) => [...texts].filter(([, text]) => word.test(text)).map(([id]) => id).sort();
   expect(said(/unterdrück/i, german)).toEqual(said(/suppress/i, words("en")));
