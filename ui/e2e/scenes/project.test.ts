@@ -86,6 +86,17 @@ for (const look of LOOKS) {
       await closeAll(b);
     });
 
+    // The page with options of both layers.
+    test(`scene_settings_${look.name}`, async () => {
+      const b = app.browser;
+      await shortcut(b, [Key.Ctrl, Key.Alt, "s"]);
+      await b.$('[role="dialog"] [data-page="formatting"]').waitForDisplayed({ timeout: 10_000 });
+      await b.$('[role="dialog"] [data-page="formatting"]').click();
+      await b.$('[role="dialog"] [data-key="write.read_back"]').waitForDisplayed({ timeout: 5_000 });
+      await shoot(b, `settings-${look.name}`);
+      await closeAll(b);
+    });
+
     // The entity view of Machine beside the ontology's tab: two tabs, so the tab bar shows.
     test(`scene_entity_view_${look.name}`, async () => {
       const b = app.browser;

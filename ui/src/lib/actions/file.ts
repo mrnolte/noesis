@@ -126,10 +126,9 @@ export const settings = defineAction<{ ws: Workspace }>({
   keys: ["Mod+Alt+S"],
   scope: "app",
   tip: msg("tip-settings"),
-  run: (c) =>
-    void call(commands.userSettingsFile())
-      .then((path) => c.ws.openFile(path))
-      .catch((err) => c.ws.report(err)),
+  run: (c) => {
+    c.ws.settingsOpen = true;
+  },
 });
 
 export const exit = defineAction<AppContext>({

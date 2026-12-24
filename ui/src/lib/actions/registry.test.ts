@@ -660,13 +660,12 @@ describe("settings, help and tools", () => {
     await vi.waitFor(() => expect(calls).toContainEqual(["change_ui_setting", { change: { wideTables: "Whole" } }]));
   });
 
-  it("settings_opens_the_user_settings_file", async () => {
-    const calls: [string, unknown][] = [];
-    const { ws, own } = setup(calls);
-    const opened = vi.spyOn(ws, "openFile").mockResolvedValue(undefined);
+  it("settings_opens_the_settings_dialog", () => {
+    const { ws, own } = setup([]);
     expect(item(menu(ws, own, "File"), "Settings…").shortcut).toBe("Ctrl+Alt+S");
+    expect(ws.settingsOpen).toBe(false);
     item(menu(ws, own, "File"), "Settings…").run();
-    await vi.waitFor(() => expect(opened).toHaveBeenCalledWith("/home/u/.config/noesis/settings.toml"));
+    expect(ws.settingsOpen).toBe(true);
   });
 
   it("documentation_opens_the_repository", async () => {
