@@ -7,6 +7,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import { createServer, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { expect } from "vitest";
 import { remote } from "webdriverio";
 import { outputDir } from "./compare";
 import { recordFailure } from "./failure-record";
@@ -322,6 +323,21 @@ export async function startApp(options: StartOptions): Promise<App> {
     await close(browser);
     throw new Error(`cannot start the app: ${String(err)}\n${stderr}\n${log}`);
   }
+}
+
+/** Runs the body `use` of a test with an app of its own, and closes the app. If it fails, the app is recorded before: the
+ *  hook of a failed test (`failures.ts`) comes after the test and would find it closed. */
+export async function withApp(options: StartOptions, use: (app: App) => Promise<void>): Promise<void> {
+  const app = await startApp(options);
+  try {
+    await use(app);
+  } catch (err) {
+    await recordApp(app, expect.getState().currentTestName ?? "test");
+    // The failure of the test counts, not one of closing.
+    await app.close().catch((closing) => console.warn(`cannot close the app: ${String(closing)}`));
+    throw err;
+  }
+  await app.close();
 }
 
 /** Waits until the first window is up: the project window with its tool windows and no task running any more (the

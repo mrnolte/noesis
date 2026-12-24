@@ -8,6 +8,7 @@
 //! moves with it. The result is checked like a replayed text step: the blocks it touches must read to the same
 //! components.
 
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use model::frame::is_general_class_axiom;
@@ -95,6 +96,8 @@ pub fn reorder_text(source: &SourceText) -> Result<(), NoOwnOrder> {
 /// The items of `group` in `doc`, in the order of the text of `source`; items the text does not place come last, in
 /// the order of the store or of their names.
 pub fn group_items(doc: &Document, source: &SourceText, group: TextGroup) -> Vec<TextItem> {
+    #[cfg(test)]
+    tests::GROUPS_READ.with(|read| read.set(read.get() + 1));
     let store = doc.store();
     let mut placed: Vec<((usize, usize), TextItem)> = Vec::new();
     let mut rest: Vec<TextItem> = Vec::new();
@@ -352,22 +355,48 @@ fn header_start_edits(
     }
 }
 
-/// Where a new item goes in a group whose text order is preserved. `new` excludes the other added items from
-/// the existing group. `None` keeps the location chosen by the format writer.
+/// The items a change adds, and the item each group begins with beside them: new ones go before it. Moving new items
+/// leaves the old ones in their order, so each group is searched for it once.
+pub(crate) struct NewItems<'a> {
+    new: HashSet<&'a TextItem>,
+    first_old: HashMap<TextGroup, Option<TextItem>>,
+}
+
+impl<'a> NewItems<'a> {
+    pub(crate) fn new(items: &'a [TextItem]) -> NewItems<'a> {
+        NewItems {
+            new: items.iter().collect(),
+            first_old: HashMap::new(),
+        }
+    }
+
+    fn first_old(
+        &mut self,
+        source: &SourceText,
+        doc: &Document,
+        group: TextGroup,
+    ) -> Option<TextItem> {
+        let new = &self.new;
+        self.first_old
+            .entry(group)
+            .or_insert_with(|| {
+                let mut items = group_items(doc, source, group).into_iter();
+                items.find(|item| !new.contains(item))
+            })
+            .clone()
+    }
+}
+
+/// Where the new item `item` goes in a group whose text order is preserved; `new` are all that the change adds.
+/// `None` keeps the location chosen by the format writer.
 pub(crate) fn place_of_new(
     source: &SourceText,
     doc: &Document,
     item: &TextItem,
-    new: &[TextItem],
+    new: &mut NewItems<'_>,
 ) -> Option<Place> {
     let group = group_of(doc, item)?;
-    let old = |group: TextGroup| -> Vec<TextItem> {
-        group_items(doc, source, group)
-            .into_iter()
-            .filter(|i| !new.contains(i))
-            .collect()
-    };
-    if let Some(first) = old(group).into_iter().next() {
+    if let Some(first) = new.first_old(source, doc, group) {
         return Some(Place::Before(first));
     }
     match group {
@@ -879,4 +908,94 @@ fn comment_lead(text: &Text, start: usize, xml: bool) -> usize {
         lead = previous;
     }
     lead
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::sync::Arc;
+
+    use model::Kinded;
+
+    use super::*;
+    use crate::{read_tolerant, write_document};
+
+    thread_local! {
+        /// How often a group was read as a whole.
+        pub(super) static GROUPS_READ: Cell<usize> = const { Cell::new(0) };
+    }
+
+    const HEAD: &str = "@prefix : <http://e/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+<http://e/> a owl:Ontology .
+:p a owl:ObjectProperty .
+:A a owl:Class .
+";
+
+    /// An annotated general class axiom of its own for each number.
+    fn axioms(numbers: Range<usize>) -> String {
+        numbers
+            .map(|n| {
+                format!(
+                    "_:g{n} a owl:Restriction ; owl:onProperty :p ; owl:minCardinality \"{n}\"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger> ;\n  rdfs:subClassOf :A .\n\
+                     [] a owl:Axiom ; owl:annotatedSource _:g{n} ; owl:annotatedProperty rdfs:subClassOf ;\n  owl:annotatedTarget :A ; rdfs:comment \"why\" .\n"
+                )
+            })
+            .collect()
+    }
+
+    /// How often a group is read when `new` axioms join `old` ones in one change.
+    fn groups_read(old: usize, new: usize) -> usize {
+        let read = |text: String| {
+            read_tolerant(SyntaxLanguage::Turtle, text, &[]).unwrap_or_else(|e| panic!("{e}"))
+        };
+        let (parsed, loaded) = read(format!("{HEAD}{}", axioms(0..old)));
+        let components = parsed.components.clone();
+        let before = Document::from_parsed(
+            model::DocId::from_raw(1),
+            "o.ttl".into(),
+            Default::default(),
+            parsed,
+        );
+        let source = loaded.into_source_text(&components, |comp| before.store().find(comp));
+        let mut after = before.clone();
+        let added: Vec<_> = read(format!("{HEAD}{}", axioms(old..old + new)))
+            .0
+            .components
+            .iter()
+            .filter(|c| c.kind() == ComponentKind::SubClassOf)
+            .map(|comp| {
+                assert!(!comp.ann.is_empty());
+                let key = after.store_mut().insert(Arc::clone(comp));
+                (key.unwrap_or_else(|e| panic!("{e}")), Arc::clone(comp))
+            })
+            .collect();
+        assert_eq!(added.len(), new);
+        let change = DocChange {
+            added,
+            ..DocChange::default()
+        };
+        GROUPS_READ.set(0);
+        let written =
+            write_document(&source, &before, &after, &change).unwrap_or_else(|e| panic!("{e}"));
+        let reads = GROUPS_READ.get();
+        let order = group_items(&after, &written.source, TextGroup::GeneralClassAxioms);
+        assert_eq!(order.len(), old + new);
+        let is_new = |item: &TextItem| {
+            change
+                .added
+                .iter()
+                .any(|(k, _)| *item == TextItem::Component(*k))
+        };
+        assert!(order[..new].iter().all(is_new), "the new ones come first");
+        reads
+    }
+
+    #[test]
+    fn many_new_axioms_read_their_group_once() {
+        for old in [0, 3] {
+            assert_eq!(groups_read(old, 2), groups_read(old, 24), "beside {old}");
+        }
+    }
 }

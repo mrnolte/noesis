@@ -230,6 +230,8 @@ impl Core {
         // files cannot be read now, which decides nothing about them. A file back as last read or written leaves
         // nothing to decide.
         let mut kept = BTreeSet::new();
+        // Those whose files were not reported: one that got another name is asked about once it is.
+        let mut unreported = Vec::new();
         let mut seen = BTreeMap::new();
         // What is asked about files that are taken: a version found later is not settled by it.
         let asked = state.session.disk_versions().asked().clone();
@@ -240,7 +242,11 @@ impl Core {
                 };
                 let affected = reread.contains(&info.path)
                     || changed.iter().any(|path| info.path.starts_with(path));
-                if !affected || own.contains(&info.path) || !document.edited() {
+                if !document.edited() || own.contains(&info.path) {
+                    continue;
+                }
+                if !affected {
+                    unreported.push(info.path.clone());
                     continue;
                 }
                 match Seen::read(&state.session, document) {
@@ -262,6 +268,7 @@ impl Core {
             .iter()
             .filter(|info| kept.contains(&info.id))
             .map(|info| info.path.clone())
+            .chain(unreported)
             .chain(own)
             .collect();
         let open = state

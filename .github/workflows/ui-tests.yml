@@ -218,10 +218,12 @@ jobs:
           name: ui-scenes-${{ matrix.system }}
           path: target/ui-scenes/${{ matrix.system }}/
           if-no-files-found: ignore
+      # Only a whole set of both kinds of scenes, whatever the flows did: they compare no picture.
       - name: Accepted references
         uses: actions/upload-artifact@v7
-        if: ${{ steps.references.outputs.accept == '1' }}
+        if: ${{ !cancelled() && steps.references.outputs.accept == '1' && steps.components.outcome == 'success' && steps.scenes.outcome == 'success' }}
         with:
           name: ui-references-${{ matrix.system }}
           path: ui/e2e/references/${{ matrix.system }}/
+          if-no-files-found: error
           retention-days: 90

@@ -106,7 +106,7 @@ fn project_settings(
             at += 1;
         }
     }
-    Ok(changed.then(|| doc.planned()))
+    changed.then(|| doc.planned()).transpose()
 }
 
 /// Removes the entry `at` of `array`; the comments before it go on before the next one, or the end.
@@ -135,7 +135,16 @@ fn remove_entry(array: &mut toml_edit::Array, at: usize) {
         let blank = [' ', '\t'];
         match after.trim_start_matches(blank) {
             comment if comment.starts_with('#') => format!("{own}{comment}"),
-            _ => format!("{}{after}", own.trim_end_matches(blank)),
+            // The line of the entry goes with it.
+            _ => {
+                let own = own.trim_end_matches(blank);
+                let own = match after.starts_with(['\r', '\n']) {
+                    true => own.strip_suffix('\n').unwrap_or(own),
+                    false => own,
+                };
+                let own = own.strip_suffix('\r').unwrap_or(own);
+                format!("{own}{after}")
+            }
         }
     };
     match array.get_mut(at) {
@@ -221,7 +230,7 @@ fn suppressions(
     for at in gone.into_iter().rev() {
         entries.remove(at);
     }
-    Ok(Some(doc.planned()))
+    doc.planned().map(Some)
 }
 
 #[cfg(test)]
@@ -400,6 +409,33 @@ mod tests {
         assert_eq!(
             text(moved(&root, "b.ttl", "a.ttl").settings),
             settings.replace(", \"b.ttl\"", "")
+        );
+    }
+
+    #[test]
+    fn an_entry_that_goes_takes_its_line_along() {
+        let settings = "version = 1\n[project]\nexclude = [\n    \"a.ttl\",\n    \"b.ttl\",\n    # last\n    \"c.ttl\",\n]\n";
+        let (_dir, root) = root(settings, "");
+        for (gone, kept) in [("a", "c"), ("b", "c"), ("b", "a")] {
+            assert_eq!(
+                text(moved(&root, &format!("{gone}.ttl"), &format!("{kept}.ttl")).settings),
+                settings.replace(&format!("    \"{gone}.ttl\",\n"), ""),
+                "{gone} to {kept}"
+            );
+        }
+        // The last one leaves its comment.
+        assert_eq!(
+            text(moved(&root, "c.ttl", "a.ttl").settings),
+            settings.replace("    \"c.ttl\",\n", "")
+        );
+        // Also in a file with CRLF whose strings go over several lines.
+        let crlf = settings
+            .replace("[project]\n", "[project]\nname = '''\na\nb'''\n")
+            .replace('\n', "\r\n");
+        let (_dir, root) = self::root(&crlf, "");
+        assert_eq!(
+            text(moved(&root, "b.ttl", "c.ttl").settings),
+            crlf.replace("    \"b.ttl\",\r\n", "")
         );
     }
 

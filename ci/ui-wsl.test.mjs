@@ -139,6 +139,16 @@ test("accepted_scenes_without_a_picture_are_named", () => {
   assert.match(run.stdout, /2 of 3 accepted scenes were not compared/);
 });
 
+test("a_run_without_accepted_scenes_has_compared_nothing", () => {
+  images(join(dir, "b"), ["100/menu.png"], "");
+  for (const references of ["none", "empty"]) {
+    mkdirSync(join(dir, "empty"), { recursive: true });
+    const run = spawnSync(process.execPath, [join(ci, "missing-scenes.mjs"), join(dir, references), join(dir, "b")], { encoding: "utf8" });
+    assert.equal(run.status, 1, run.stdout);
+    assert.match(run.stdout, /nothing was compared/);
+  }
+});
+
 /** The rest runs `ui-wsl.sh`, which only ever runs on Linux. */
 const elsewhere = process.platform === "linux" ? null : "ui-wsl.sh runs on Linux";
 

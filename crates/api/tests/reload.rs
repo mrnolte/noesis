@@ -1445,3 +1445,84 @@ fn discarding_a_deleted_ontology_takes_it_out_of_the_project() {
     .unwrap_or_else(|e| panic!("{e}"));
     assert!(!is_loaded(&core, b));
 }
+
+#[test]
+fn a_deleted_ontology_outside_the_project_stays_when_its_import_goes() {
+    let outside = common::folder();
+    let ext = outside.write("x.owl", C_OWL);
+    let import = A_TTL.replace("http://example.org/b", resolver::file_iri(&ext).as_str());
+    let folder = project(&[("a.ttl", &import)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let x = doc(&info, "x.owl");
+    show(&core, &[x]);
+    let before = components(&core, x);
+    delete(&ext);
+    reload(&core, &[&ext]);
+    assert_eq!(marks(&core, x), (true, false));
+    // Nothing imports it any more, and only the tab still holds what it said.
+    let a = folder.write("a.ttl", A_TTL);
+    reload(&core, &[&a]);
+    assert_eq!(marks(&core, x), (true, false));
+    assert_eq!(components(&core, x), before);
+    show(&core, &[]);
+    assert!(!is_loaded(&core, x));
+}
+
+#[test]
+fn an_ontology_outside_the_project_goes_with_its_import_while_its_file_is_there() {
+    let outside = common::folder();
+    let ext = outside.write("x.owl", C_OWL);
+    let import = A_TTL.replace("http://example.org/b", resolver::file_iri(&ext).as_str());
+    let folder = project(&[("a.ttl", &import)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let x = doc(&info, "x.owl");
+    show(&core, &[x]);
+    let a = folder.write("a.ttl", A_TTL);
+    reload(&core, &[&a]);
+    assert!(!is_loaded(&core, x));
+}
+
+#[test]
+fn an_ontology_renamed_is_moved_when_its_new_name_is_reported_first() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    show(&core, &[b]);
+    let (path, renamed) = (folder.path.join("b.ttl"), folder.path.join("b2.ttl"));
+    fs::rename(&path, &renamed).unwrap_or_else(|e| panic!("{e}"));
+    for reported in [&renamed, &path] {
+        reload(&core, &[reported]);
+        let view = core.view_document(b).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(view.doc.path.path(), renamed, "after {reported}");
+        assert_eq!(marks(&core, b), (false, false));
+    }
+    let info = core.project_info().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(info.documents.len(), 2, "one document of the renamed file");
+}
+
+#[test]
+fn a_changed_ontology_whose_file_got_another_name_is_asked_about_in_either_order() {
+    for new_first in [true, false] {
+        let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+        let core = core();
+        let info = open(&core, &folder, false);
+        let b = doc(&info, "b.ttl");
+        show(&core, &[b]);
+        change(&core, b);
+        let (path, renamed) = (folder.path.join("b.ttl"), folder.path.join("b2.ttl"));
+        fs::rename(&path, &renamed).unwrap_or_else(|e| panic!("{e}"));
+        let mut order = [&renamed, &path];
+        if !new_first {
+            order.reverse();
+        }
+        for reported in order {
+            reload(&core, &[reported]);
+        }
+        let view = core.view_document(b).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(view.doc.path.path(), path, "new first: {new_first}");
+        assert_eq!(core.externally_changed(), vec![b], "new first: {new_first}");
+    }
+}

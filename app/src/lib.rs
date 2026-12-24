@@ -21,7 +21,6 @@ mod trash;
 pub mod windows;
 pub mod workspace;
 
-use std::path::Path;
 use std::time::Instant;
 
 use tauri::Manager;
@@ -46,10 +45,9 @@ pub fn startup(args: impl IntoIterator<Item = String>) -> (Startup, Launch) {
     let mut data_view_bench = None;
     let mut screenshot = false;
     let mut launch = Launch::default();
-    let absolute = |arg: String| {
-        std::path::absolute(Path::new(&arg))
-            .map_or(arg, |absolute| absolute.to_string_lossy().into_owned())
-    };
+    // A path relative to a folder whose name is not UTF-8 stays relative: a lossy absolute one would name another folder.
+    let absolute =
+        |arg: String| camino::absolute_utf8(&arg).map_or(arg, camino::Utf8PathBuf::into_string);
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         if arg == "--data-view-bench" {

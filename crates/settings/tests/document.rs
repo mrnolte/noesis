@@ -570,3 +570,34 @@ fn excluding_a_file_keeps_each_comment_with_its_entry() {
         |root| settings::with_excluded_project_file(root, &key(root, "b.ttl")).unwrap(),
     );
 }
+
+#[test]
+fn a_comment_above_an_inline_array_of_tables_stays_once() {
+    assert_changed(
+        PROJECT_SETTINGS,
+        "version = 1\n[language]\n# for the reasoner\ntarget = [{ file = \"a.ttl\", ontology = \"EL\" }, { file = \"b.ttl\", ontology = \"QL\" }]\n",
+        "version = 1\n[language]\n# for the reasoner\n[[language.target]]\nfile = \"a.ttl\"\nontology = \"EL\"\n\n[[language.target]]\nfile = \"b.ttl\"\nontology = \"RL\"\n",
+        |root| {
+            let target = LanguageTarget {
+                file: key(root, "b.ttl"),
+                ontology: vec!["RL".to_owned()],
+                closure: Vec::new(),
+            };
+            settings::with_language_target(root, &target).unwrap()
+        },
+    );
+    // An empty one has no table yet.
+    assert_changed(
+        SUPPRESSIONS,
+        "version = 1\n# known\nsuppress = []\n",
+        "version = 1\n# known\n\n[[suppress]]\nrule = \"r\"\nfile = \"f.ttl\"\n",
+        |root| {
+            let one = Suppression {
+                rule: "r".to_owned(),
+                file: key(root, "f.ttl"),
+                at: None,
+            };
+            settings::with_suppression(root, &one).unwrap()
+        },
+    );
+}

@@ -8,7 +8,7 @@
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { startApp } from "../support/app";
+import { withApp } from "../support/app";
 import { openFromProject, showTool, toolButton, treeRow } from "../support/project";
 import { actionItem, byLabel, byText, choose, chooseIn, contextMenu, dialogButton, fileHolds, Key, mainMenu, shortcut, switchTo, textOf, type, until, windowsOf } from "../support/ui";
 
@@ -34,8 +34,7 @@ async function intoThisWindow(b: Browser) {
 }
 
 test("a_question_about_a_file_changed_on_disk_goes_with_the_change_and_asks_again_only_for_a_newer_version", async () => {
-  const app = await startApp({ project: "acme-mfg", settings: SETTINGS });
-  try {
+  await withApp({ project: "acme-mfg", settings: SETTINGS }, async (app) => {
     const b = app.browser;
     const file = join(app.project as string, "ontologies", "mfg-de.ttl");
     const base = readFileSync(file, "utf8");
@@ -75,14 +74,11 @@ test("a_question_about_a_file_changed_on_disk_goes_with_the_change_and_asks_agai
     await fileHolds(b, file, (text) => text.includes('"2.3.1"') && !text.includes("and a third time"), "mine saved over theirs");
     await b.pause(3_000);
     expect(await shown(), "asked about the own save").toBe(false);
-  } finally {
-    await app.close();
-  }
+  });
 });
 
 test("a_quick_fix_gone_before_it_is_applied_changes_nothing", async () => {
-  const app = await startApp({ project: "acme-mfg", settings: SETTINGS });
-  try {
+  await withApp({ project: "acme-mfg", settings: SETTINGS }, async (app) => {
     const b = app.browser;
     const file = join(app.project as string, "ontologies", "mfg.ttl");
     const problem = "controls has no inverse";
@@ -108,14 +104,11 @@ test("a_quick_fix_gone_before_it_is_applied_changes_nothing", async () => {
     await shortcut(b, [Key.Ctrl, "s"]);
     await b.pause(2_000);
     expect(readFileSync(file, "utf8")).toBe(theirs);
-  } finally {
-    await app.close();
-  }
+  });
 });
 
 test("undo_after_a_project_switch_takes_back_only_the_open_projects_step", async () => {
-  const app = await startApp({ project: "acme-mfg", recent: "acme-mfg", settings: SETTINGS });
-  try {
+  await withApp({ project: "acme-mfg", recent: "acme-mfg", settings: SETTINGS }, async (app) => {
     const b = app.browser;
     const inFirst = join(app.project as string, "made-in-project.ttl");
     const inSecond = join(app.recent as string, "made-in-project.ttl");
@@ -151,14 +144,11 @@ test("undo_after_a_project_switch_takes_back_only_the_open_projects_step", async
     await shortcut(b, [Key.Escape]);
     expect(existsSync(inFirst), "the first project's file").toBe(true);
     expect(existsSync(inSecond), "the second project's file").toBe(false);
-  } finally {
-    await app.close();
-  }
+  });
 });
 
 test("the_file_of_a_project_of_one_file_is_back_in_the_project_when_it_is_made_again", async () => {
-  const app = await startApp({ project: "acme-mfg", file: "ontologies/mfg-de.ttl", settings: SETTINGS });
-  try {
+  await withApp({ project: "acme-mfg", file: "ontologies/mfg-de.ttl", settings: SETTINGS }, async (app) => {
     const b = app.browser;
     const file = join(app.project as string, "ontologies", "mfg-de.ttl");
     const text = readFileSync(file, "utf8");
@@ -193,14 +183,11 @@ test("the_file_of_a_project_of_one_file_is_back_in_the_project_when_it_is_made_a
     await until(b, alone, "the file back alone");
     await openFromProject(b, "mfg-de.ttl");
     await byLabel(b, "owl:versionInfo 2.4.0", "group");
-  } finally {
-    await app.close();
-  }
+  });
 });
 
 test("a_tool_window_that_fails_late_after_a_project_switch_leaves_the_next_projects_window", async () => {
-  const app = await startApp({ project: "acme-mfg", recent: "acme-mfg", settings: SETTINGS });
-  try {
+  await withApp({ project: "acme-mfg", recent: "acme-mfg", settings: SETTINGS }, async (app) => {
     const b = app.browser;
     writeFileSync(join(app.recent as string, "second-project.md"), "# Second\n");
     await switchTo(b, "main");
@@ -257,7 +244,5 @@ test("a_tool_window_that_fails_late_after_a_project_switch_leaves_the_next_proje
     expect(await windowsOf(b, "tool"), "the next project's tool window").toHaveLength(1);
     const notices = await b.$$(".balloon").map((n) => textOf(n));
     expect(notices.some((text) => text.includes("Stays in the Project Window")), `a notice about the first start: ${notices}`).toBe(false);
-  } finally {
-    await app.close();
-  }
+  });
 });

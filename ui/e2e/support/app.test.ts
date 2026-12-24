@@ -60,7 +60,7 @@ vi.mock("./failure-record", () => ({
 }));
 
 const module = await import("./app");
-const { startApp } = module;
+const { startApp, withApp } = module;
 
 beforeEach(() => {
   steps.length = 0;
@@ -97,6 +97,38 @@ it("a_started_app_is_the_current_one_until_it_is_closed", async () => {
   expect(currentApp()).toBeNull();
   expect(steps).toEqual(["session closed", "driver ended"]);
   expect(existsSync(app.dir)).toBe(false);
+});
+
+it("a_test_that_fails_with_an_app_of_its_own_is_recorded_before_the_app_ends", async () => {
+  const failing = withApp({ project: null }, async () => {
+    steps.push("used");
+    throw new Error("not as expected");
+  });
+  await expect(failing).rejects.toThrow("not as expected");
+  expect(steps).toEqual([
+    "used",
+    "recorded a_test_that_fails_with_an_app_of_its_own_is_recorded_before_the_app_ends",
+    "session closed",
+    "driver ended",
+  ]);
+  steps.length = 0;
+  await withApp({ project: null }, async () => void steps.push("used"));
+  expect(steps).toEqual(["used", "session closed", "driver ended"]);
+  expect(currentApp()).toBeNull();
+});
+
+it("an_app_that_does_not_close_hides_no_failure_of_its_test", async () => {
+  const stuck = (body: () => void) =>
+    withApp({ project: null }, async (app) => {
+      const close = app.close;
+      app.close = () => close().then(() => Promise.reject(new Error("the folder is in use")));
+      body();
+    });
+  const failing = stuck(() => {
+    throw new Error("not as expected");
+  });
+  await expect(failing).rejects.toThrow("not as expected");
+  await expect(stuck(() => undefined)).rejects.toThrow("the folder is in use");
 });
 
 /** `current` as it is now. */
