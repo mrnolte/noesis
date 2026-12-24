@@ -29,6 +29,22 @@ kind-title = { $kind ->
     [NamedIndividual] Individuum
    *[Datatype] Datentyp
     }
+kind-a = { $kind ->
+    [Class] eine Klasse
+    [ObjectProperty] eine Objekteigenschaft
+    [DataProperty] eine Dateneigenschaft
+    [AnnotationProperty] eine Annotationseigenschaft
+    [NamedIndividual] ein Individuum
+   *[Datatype] ein Datentyp
+    }
+kind-plural-title = { $kind ->
+    [Class] Klassen
+    [ObjectProperty] Objekteigenschaften
+    [DataProperty] Dateneigenschaften
+    [AnnotationProperty] Annotationseigenschaften
+    [NamedIndividual] Individuen
+   *[Datatype] Datentypen
+    }
 kind-the = { $kind ->
     [Class] Die Klasse
     [ObjectProperty] Die Objekteigenschaft
@@ -640,7 +656,7 @@ field-annotation-gone = Die Annotation gibt es nicht mehr
 field-nesting = Annotationen lassen sich höchstens drei Ebenen tief schachteln
 check-no-current-ontology = Keine aktuelle Ontologie; in der Statusleiste eine wählen
 field-group-closed = Dieser Gruppe lässt sich nichts hinzufügen
-field-no-characteristic = Keine Eigenart der Eigenschaft
+field-no-characteristic = Kein Merkmal der Eigenschaft
 field-nothing-to-add = Hier lässt sich nichts hinzufügen
 field-type-prefix = Einen Präfixnamen eingeben
 field-prefix-exists = Das Präfix { $prefix } gibt es schon; in seiner Zeile bearbeiten
@@ -687,7 +703,7 @@ check-read-only = { $file } ist schreibgeschützt
 check-no-namespace = { $file } hat weder IRI noch Standardpräfix; die vollständige IRI angeben
 check-name-missing = Einen Namen eingeben
 check-entity-exists = { $entity } gibt es schon in { $file }
-check-punning = { $entity } gibt es in { $file } schon als { kind-title } (Punning)
+check-punning = { $entity } ist in { $file } schon { kind-a } (Punning)
 error-parent-kind = { $parent } kann nicht übergeordnet sein (verlangt: { kind-title })
 check-iri-not-absolute = Die IRI ist keine absolute IRI
 check-namespace-not-absolute = Der Namensraum { $namespace } ist keine absolute IRI
@@ -714,11 +730,11 @@ check-nothing-to-delete-entities = In keiner bearbeitbaren Ontologie etwas zu l�
 undo-delete-entity = { kind-title } { $entity } löschen
 undo-delete = { $name } löschen
 undo-delete-entities = { $count } Entitäten löschen
-error-no-hierarchy = { kind-title }: ohne Hierarchie
+error-no-hierarchy = { kind-plural-title } haben keine Hierarchie
 error-below-itself = { $entity } kann nicht unter sich selbst oder einen Nachfahren
 error-other-kind = { $entity } ist von anderer Art (verlangt: { kind-title })
 error-below-in-read-only = { $entity } steht im schreibgeschützten { $file } unter { $parent }
-error-below-by-other-axiom = { $entity } steht durch ein anderes Axiom (eine Äquivalenz oder Schnittmenge) unter { $parent }; in der Ansicht bearbeiten
+error-below-by-other-axiom = { $entity } steht durch ein anderes Axiom (eine Äquivalenz oder einen Durchschnitt) unter { $parent }; in der Ansicht bearbeiten
 error-below-already = { $entity } steht schon unter { $parent }
 error-current-read-only = Die aktuelle Ontologie { $file } ist schreibgeschützt
 error-nothing-changes = Es ändert sich nichts
@@ -782,8 +798,8 @@ error-in-trash = { $file } liegt im Papierkorb und kommt nur als Ganzes zurück
 error-trash-missing = { $file } liegt im Papierkorb, der nicht erreichbar ist
 error-gone-from-trash = { $file } liegt nicht mehr im Papierkorb
 error-not-restored = { $file } lässt sich nicht aus dem Papierkorb zurückholen: { $why }
-error-trash-refused = Der Papierkorb hat { $file } abgelehnt, und ohne Rückgängig wäre sie endgültig weg; sie bleibt ({ $why })
-error-trash-untracked = { $file } liegt im Papierkorb, der aber nicht sagen kann, wo; die anderen Dateien wurden zurückgelegt, diese bitte selbst aus dem Papierkorb holen ({ $why })
+error-trash-refused = Der Papierkorb hat { $file } abgelehnt. Ohne Rückgängig gäbe es keinen Weg zurück, daher bleibt alles an seinem Ort ({ $why })
+error-trash-untracked = { $file } liegt im Papierkorb, der aber nicht sagen kann, wo. Alles andere wurde zurückgelegt; { $file } von Hand aus dem Papierkorb holen ({ $why })
 error-trash-refused-too-large = { $file }: vom Papierkorb abgelehnt und zu groß zum Aufheben fürs Rückgängigmachen
 error-too-large-to-keep = { $file } ist zu groß zum Aufheben fürs Rückgängigmachen
 undo-merge = Externe Änderungen zusammenführen
@@ -825,10 +841,10 @@ error-too-large = { $file } hat { $size } Bytes, mehr als der Text-Tab öffnet
 error-rollback = { $why }; nicht zurückgelegt: { $files }
 error-changed-on-disk = { $file } hat sich auf der Platte geändert
 error-exists = { $file } gibt es schon
-error-preview-changed = Seit der Vorschau geändert; bitte noch einmal ansehen
+error-preview-changed = Seit der Vorschau geändert; noch einmal ansehen
 error-missing-declarations = { $format } braucht Deklarationen von { $iris }
 error-open = { $file } lässt sich nicht öffnen: { $why }
-error-no-cache-folder = Es gibt keinen Cache-Ordner; bitte einen angeben
+error-no-cache-folder = Es gibt keinen Cache-Ordner; einen angeben
 error-settings-newer = { $file } hat Version { $version } und stammt von einem neueren Noesis; die Datei wird nicht geändert
 
 ## Warum eine Datei nicht gespeichert wird
@@ -1065,7 +1081,7 @@ check-read-only-move = { $name } ist schreibgeschützt; die Axiome lassen sich n
 setting-unreadable = Die Einstellungsdatei ist nicht lesbar: { $why }.
 setting-no-utf8 = Die Einstellungsdatei ist kein UTF-8-Text; ihre Werte zählen nicht.
 setting-no-toml = Die Einstellungsdatei ist kein gültiges TOML ({ $why }); ihre Werte zählen nicht.
-setting-newer = Die Einstellungsdatei hat Version { $version } und stammt von einem neueren Noesis; was dieses kennt, zählt, und es ändert die Datei nicht.
+setting-newer = Die Einstellungsdatei hat Version { $version } und stammt von einem neueren Noesis. Was diese Version kennt, zählt; sie ändert die Datei nicht.
 setting-version = `version` muss eine ganze Zahl ab 1 sein.
 setting-documents = `documents` muss eine Tabelle von Dokumenten sein.
 setting-document = Der Eintrag des Dokuments { $name } muss eine Tabelle sein.
@@ -1152,12 +1168,12 @@ slot-disjoint-with = Disjoint With
 slot-disjoint-union-of = Disjoint Union Of
 slot-has-key = Has Key
 slot-subproperty-of = SubProperty Of
-slot-subproperty-chains = SubProperty-Ketten
+slot-subproperty-chains = Eigenschaftsketten
 slot-inverse-of = Inverse Of
 slot-domains = Domains
 slot-ranges = Ranges
 slot-types = Types
-slot-same-as = Same Individual As
+slot-same-as = Gleiche Individuen
 slot-different-from = Verschiedene Individuen
 slot-object-property-assertions = Objekteigenschaftsaussagen
 slot-data-property-assertions = Dateneigenschaftsaussagen
@@ -1166,7 +1182,7 @@ slot-negative-data-property-assertions = Negative Dateneigenschaftsaussagen
 group-of-kind = { $group } ({ kind-title })
 section-declarations = Deklarationen
 section-annotations = Annotationen
-section-characteristics = Eigenschaften
+section-characteristics = Merkmale
 section-description = Beschreibung
 section-usages = Verwendungen
 name-from-property-tag = Aus { $property }@{ $tag }

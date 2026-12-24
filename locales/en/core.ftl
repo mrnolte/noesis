@@ -28,6 +28,22 @@ kind-title = { $kind ->
     [NamedIndividual] Individual
    *[Datatype] Datatype
     }
+kind-a = { $kind ->
+    [Class] a class
+    [ObjectProperty] an object property
+    [DataProperty] a data property
+    [AnnotationProperty] an annotation property
+    [NamedIndividual] an individual
+   *[Datatype] a datatype
+    }
+kind-plural-title = { $kind ->
+    [Class] Classes
+    [ObjectProperty] Object Properties
+    [DataProperty] Data Properties
+    [AnnotationProperty] Annotation Properties
+    [NamedIndividual] Individuals
+   *[Datatype] Datatypes
+    }
 kind-the = { $kind ->
     [Class] The class
     [ObjectProperty] The object property
@@ -686,8 +702,8 @@ check-read-only = { $file } is read-only
 check-no-namespace = { $file } has no IRI and no default prefix; give the full IRI
 check-name-missing = Enter a name
 check-entity-exists = { $entity } already exists in { $file }
-check-punning = { $entity } is already a { kind-title } in { $file } (punning)
-error-parent-kind = { $parent } is not a { kind-title } and cannot be the parent
+check-punning = { $entity } is already { kind-a } in { $file } (punning)
+error-parent-kind = { $parent } is not { kind-a } and cannot be the parent
 check-iri-not-absolute = The IRI is not an absolute IRI
 check-namespace-not-absolute = The namespace { $namespace } is not an absolute IRI
 check-name-characters = The name has characters an IRI does not take
@@ -713,9 +729,9 @@ check-nothing-to-delete-entities = Nothing to delete in an editable ontology
 undo-delete-entity = Delete { kind-title } { $entity }
 undo-delete = Delete { $name }
 undo-delete-entities = Delete { $count } Entities
-error-no-hierarchy = { kind-title } have no hierarchy
+error-no-hierarchy = { kind-plural-title } have no hierarchy
 error-below-itself = { $entity } cannot go below itself or one of its descendants
-error-other-kind = { $entity } is not a { kind-title }
+error-other-kind = { $entity } is not { kind-a }
 error-below-in-read-only = { $entity } is below { $parent } in the read-only { $file }
 error-below-by-other-axiom = { $entity } is below { $parent } through another axiom (an equivalence or intersection); edit it in its view
 error-below-already = { $entity } is below { $parent } already

@@ -335,7 +335,9 @@ export interface Messages {
   "invalid-several-ontology-ids": "id";
   "invalid-text-edits": "doc" | "why";
   "invalid-unknown-prefix": "doc" | "prefix";
+  "kind-a": "kind";
   "kind-lower": "kind";
+  "kind-plural-title": "kind";
   "kind-the": "kind";
   "kind-title": "kind";
   "list-and": never;
