@@ -1255,14 +1255,17 @@ fn problems_outside_catalogs_lead_to_their_file_by_its_name() {
 fn a_relative_cache_folder_is_refused_when_set() {
     let f = fixture();
     let user = UserSettings::at(f.user.clone());
-    let refused = user.set_value(
-        options::CACHE_FOLDER.key(),
-        Some(SettingValueDto::Text("cache".to_owned())),
-    );
-    assert_eq!(
-        refused.map_err(|e| e.message().id.to_string()),
-        Err("setting-relative-cache-folder".to_owned())
-    );
+    let refused = user
+        .set_value(
+            options::CACHE_FOLDER.key(),
+            Some(SettingValueDto::Text("cache".to_owned())),
+        )
+        .map_err(|e| e.message())
+        .err()
+        .unwrap_or_else(|| panic!("a relative folder is set"));
+    assert_eq!(refused.id, "setting-relative-cache-folder");
+    // The option is an argument, so that the dialog can say its title.
+    assert!(refused.args.get("key").is_some(), "{refused:?}");
     assert!(!f.user.exists());
     // An empty one leaves the user's.
     user.set_value(
@@ -1417,7 +1420,7 @@ fn comments_and_other_options_stay_when_several_change() {
 /// The files are compared byte for byte, so that no reader has to be trusted. A byte order mark means nothing in TOML
 /// and is not written again; undo brings it back.
 #[test]
-fn a_mark_at_the_start_and_characters_beyond_the_bmp_stay_when_several_change() {
+fn characters_beyond_the_bmp_stay_and_undo_brings_a_mark_at_the_start_back() {
     let f = fixture();
     write(
         &f.user,
@@ -1542,7 +1545,7 @@ fn a_change_never_reaches_a_project_opened_meanwhile() {
         let refused = changing.join().unwrap_or_else(|_| panic!("panicked"));
         assert_eq!(
             refused.map_err(|e| e.message().id.to_string()),
-            Err("error-settings-other-project".to_owned())
+            Err("error-other-project".to_owned())
         );
         assert_eq!(
             fs::read_to_string(project_settings(&f.project)).unwrap_or_default(),
@@ -1631,7 +1634,7 @@ fn a_change_for_a_project_no_longer_open_is_refused() {
         let refused = core.change_settings(project, user_too());
         assert_eq!(
             refused.map(|_| ()).map_err(|e| e.message().id.to_string()),
-            Err("error-settings-other-project".to_owned())
+            Err("error-other-project".to_owned())
         );
     }
     // Nothing was written, not even for the user.

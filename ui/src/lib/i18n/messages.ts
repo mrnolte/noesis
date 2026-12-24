@@ -427,6 +427,7 @@ export interface Messages {
   "error-ontology-not-editable": never;
   "error-open": "file" | "why";
   "error-other-kind": "entity" | "kind";
+  "error-other-project": never;
   "error-outside-project": "file";
   "error-parent-kind": "kind" | "parent";
   "error-preview-changed": never;
@@ -440,7 +441,6 @@ export interface Messages {
   "error-settings": "why";
   "error-settings-change-gone": never;
   "error-settings-newer": "file" | "version";
-  "error-settings-other-project": never;
   "error-several-problems": "id";
   "error-source-mapping": "doc" | "why";
   "error-source-not-taken": never;
@@ -1437,12 +1437,12 @@ export interface Messages {
   "setting-newer": "version";
   "setting-no-file": "key";
   "setting-no-group": "group";
-  "setting-no-name-source": "entry";
+  "setting-no-name-source": "entry" | "key";
   "setting-no-rule": "rule";
   "setting-no-toml": "why";
   "setting-no-utf8": never;
   "setting-none": "key";
-  "setting-relative-cache-folder": never;
+  "setting-relative-cache-folder": "key";
   "setting-second-file": "file" | "key";
   "setting-unit-millis": never;
   "setting-unreadable": "why";

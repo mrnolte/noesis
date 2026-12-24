@@ -229,7 +229,7 @@ impl Core {
         let state = if changes.iter().any(|(layer, _)| *layer != Layer::User) {
             let state = self.project()?;
             if project != Some(state.settings_to_change()?) {
-                return Err(ApiError::Invalid(msg!("error-settings-other-project")));
+                return Err(ApiError::Invalid(msg!("error-other-project")));
             }
             Some(state)
         } else {
@@ -276,14 +276,9 @@ impl Core {
             [(key, _)] => msg!("undo-change-setting", key = text(*key)),
             _ => msg!("undo-change-settings"),
         };
-        let applied = self
-            .settings_step(&state.session, &file, label, || {
-                Ok(settings::plan_values(&file, changes)?)
-            })
-            .map_err(|err| match err {
-                ApiError::NoProject => ApiError::Invalid(msg!("error-settings-other-project")),
-                err => err,
-            })?;
+        let applied = self.settings_step(&state.session, &file, label, || {
+            Ok(settings::plan_values(&file, changes)?)
+        })?;
         // The change is made and undoable; keeping the file out of Git is a help on top that may fail.
         if layer == Layer::ProjectLocal
             && let Err(err) = crate::settings_dto::ignore_local_settings(root)

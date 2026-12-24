@@ -834,6 +834,49 @@ fn two_undos_at_once_each_take_their_own_step() {
 }
 
 #[test]
+fn an_undo_that_waited_takes_no_step_of_a_project_opened_meanwhile() {
+    let first = open(&[("o.ttl", O_TTL), ("a.md", "a"), ("b.md", "b")]);
+    let other = open(&[("o.ttl", O_TTL), ("c.md", "c")]);
+    delete(&first, "a.md");
+    delete(&first, "b.md");
+    let hold = tasks::pause::hold("history.file_step");
+    let undo = || {
+        let core = first.core.clone();
+        thread::spawn(move || core.undo())
+    };
+    let taking = undo();
+    assert!(hold.reached(GUARD));
+    let waits = tasks::pause::hold("history.waiting");
+    let waiting = undo();
+    assert!(waits.reached(GUARD));
+    hold.release();
+    taking
+        .join()
+        .unwrap_or_else(|_| panic!("panicked"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    first
+        .core
+        .close_project(&api::CloseOptions {
+            discard_unsaved: true,
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    first
+        .core
+        .open_project(&other.root, &OpenOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    delete_shown(&first.core, &["c.md".to_owned()]).unwrap_or_else(|e| panic!("{e}"));
+    waits.release();
+    let refused = waiting.join().unwrap_or_else(|_| panic!("panicked"));
+    assert_eq!(
+        refused.map_err(|e| e.message().id.to_string()).err(),
+        Some("error-other-project".to_owned())
+    );
+    assert!(!other.root.join("c.md").exists());
+    let state = first.core.undo_state().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((state.undo_len, state.redo_len), (1, 0));
+}
+
+#[test]
 fn a_model_step_made_while_files_are_put_back_stays_on_top() {
     let open = open(&[("o.ttl", O_TTL), ("a.md", "a")]);
     let doc = open

@@ -301,8 +301,8 @@ impl Core {
     }
 
     /// Carries out `step`, planned for the project opening `session`, forwards, reloads and records it on the undo
-    /// stack. [`ApiError::NoProject`], and nothing happens, if that project is not open any more; if it closes
-    /// meanwhile, the files stay changed, the step goes into no history and the error says so.
+    /// stack. Refused before anything happens if that project is not open any more; if it closes meanwhile, the files
+    /// stay changed, the step goes into no history and the error says so.
     pub(super) fn run_file_step(
         &self,
         session: &Arc<Session>,
@@ -320,7 +320,7 @@ impl Core {
         undoable: Option<bool>,
     ) -> Result<Message, ApiError> {
         let _one = session.history_turn();
-        self.project_of(session)?;
+        self.still_open(session)?;
         // With undo off, the step is dropped once recorded: what it takes is kept only to put it back on failure.
         let keep = self.undo_on()?;
         if undoable.is_some_and(|promised| promised != keep) {

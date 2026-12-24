@@ -55,6 +55,8 @@ impl Core {
         let session = Arc::clone(&state.session);
         drop(state);
         let _one = session.history_turn();
+        // It may have waited while another project opened, whose steps are not meant.
+        self.still_open(&session)?;
         let reserve = || self.request(|reply| Request::ReserveExternal { side, reply });
         let (token, label) = match reserve()? {
             Some(reserved) => reserved,

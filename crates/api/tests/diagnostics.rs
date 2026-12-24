@@ -2738,6 +2738,47 @@ fn a_change_elsewhere_between_planning_and_the_writer_lets_the_fix_apply() {
 }
 
 #[test]
+fn a_fix_of_a_file_never_reaches_a_project_opened_meanwhile() {
+    let (f, other) = (fixture(), fixture());
+    fs::write(f.project.join("again.ttl"), ONTOLOGY).expect("write");
+    let (core, _) = open(&f.project);
+    let (d, fix) = check(&core)
+        .into_iter()
+        .find_map(|d| {
+            let fix = d
+                .fixes
+                .iter()
+                .find(|fix| fix.title.id.starts_with("fix-exclude"))?
+                .clone();
+            Some((d, fix))
+        })
+        .expect("a fix that excludes a file");
+    let preview = core
+        .preview_quick_fix(&d.id, &fix.key, None)
+        .expect("preview");
+    let hold = tasks::pause::hold("quick_fix.planned");
+    let refused = std::thread::scope(|scope| {
+        let applying = scope.spawn(|| core.apply_quick_fix(&d.id, &fix.key, None, &preview.key));
+        assert!(hold.reached(GUARD));
+        core.close_project(&api::CloseOptions {
+            discard_unsaved: true,
+        })
+        .expect("close");
+        core.open_project(&other.project, &OpenOptions::default())
+            .expect("open");
+        hold.release();
+        applying.join().expect("thread")
+    });
+    assert_eq!(
+        refused.map_err(|e| e.message().id.to_string()).err(),
+        Some("error-other-project".to_owned())
+    );
+    for project in [&f.project, &other.project] {
+        assert!(!project.join(".noesis/settings.toml").exists());
+    }
+}
+
+#[test]
 fn the_same_fixes_planned_again_have_the_same_keys() {
     let f = fixture();
     let keys = |core: &Core| {

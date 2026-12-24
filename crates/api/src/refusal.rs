@@ -100,7 +100,7 @@ fn unfit(why: &Unfit) -> Message {
 
 /// What is wrong in a settings file.
 pub(crate) fn wrong_setting(wrong: &Wrong) -> Message {
-    let named = |name: &String| Arg::code(name.clone());
+    let named = |name: &str| Arg::code(name.to_owned());
     match wrong {
         Wrong::Unreadable(why) => msg!("setting-unreadable", why = text(why.clone())),
         Wrong::NoUtf8 => msg!("setting-no-utf8"),
@@ -138,9 +138,16 @@ pub(crate) fn wrong_setting(wrong: &Wrong) -> Message {
             key = same(named(key)),
             file = same(named(file))
         ),
-        Wrong::RelativeCacheFolder => msg!("setting-relative-cache-folder"),
+        Wrong::RelativeCacheFolder => msg!(
+            "setting-relative-cache-folder",
+            key = same(named(settings::options::CACHE_FOLDER.key()))
+        ),
         Wrong::NoNameSource(entry) => {
-            msg!("setting-no-name-source", entry = same(named(entry)))
+            msg!(
+                "setting-no-name-source",
+                entry = same(named(entry)),
+                key = same(named(settings::options::RENDERING_NAMES.key()))
+            )
         }
         Wrong::NoRule(rule) => msg!("setting-no-rule", rule = same(named(rule))),
         Wrong::NoGroup(group) => msg!("setting-no-group", group = same(named(group))),

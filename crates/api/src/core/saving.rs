@@ -389,6 +389,16 @@ impl Core {
         }
     }
 
+    /// Refuses a step planned for the project opening `session` once that project is closed: with
+    /// [`ApiError::NoProject`], or, while another one is open, with words that say so.
+    pub(super) fn still_open(&self, session: &Arc<Session>) -> Result<(), ApiError> {
+        if Arc::ptr_eq(&self.project()?.session, session) {
+            Ok(())
+        } else {
+            Err(ApiError::Invalid(msg!("error-other-project")))
+        }
+    }
+
     /// One round of saving by itself for the project opening `session`: its documents with unsaved changes that need
     /// no question, not those whose files changed on disk, nor those that need a confirmation first. One whose file is
     /// gone waits for a save asked for: only that creates the file again. Reports other failures as an event, while the
