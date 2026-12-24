@@ -1102,6 +1102,7 @@ setting-second-file = A second entry of { $key } for { $file } does not count.
 setting-relative-cache-folder = { $key } must be an absolute path; until it is, the cache folder of the user counts.
 setting-no-name-source = { $entry } in { $key } names no source: `fragment`, `prefixed`, `iri`, or a property with an optional `@` and a language tag, `project`, `system` or `*`.
 setting-no-language = { $tag } in { $key } is no language tag, like `en` or `de-CH`.
+setting-no-namespace = { $namespace } in { $key } is no namespace: `ontology`, an absolute IRI, or a prefix like `ex:`.
 setting-language-missing = Give a language tag, like `en` or `de-CH`.
 setting-property-missing = Give the IRI of an annotation property.
 setting-no-property = { $property } is no IRI of an annotation property.

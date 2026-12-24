@@ -1,7 +1,7 @@
 // The settings dialog without its elements: what the settings files say, what is changed in the dialog and not saved
 // yet, and the search. Of the changes only the difference to the files is kept, for each option and layer.
 
-import { type Arg, commands, type Message, type SettingFaultDto, type SettingLayer, type SettingSpecDto, type SettingsPageDto, type SettingsStateDto, type SettingStateDto, type SettingValueDto } from "../api/bindings";
+import { type Arg, commands, type Message, type SettingCheckDto, type SettingFaultDto, type SettingLayer, type SettingSpecDto, type SettingsPageDto, type SettingsStateDto, type SettingStateDto, type SettingValueDto } from "../api/bindings";
 import { call, messageOf } from "../api/core";
 import { Requests } from "../async/requests";
 import { SvelteMap } from "svelte/reactivity";
@@ -22,6 +22,8 @@ interface Edit {
   typed: string | null;
   /** Why the value cannot be saved. */
   wrong: Message | null;
+  /** A list or table as the files would give it, as the core says; `null` before it answers. */
+  normal: SettingValueDto | null;
   /** What does not fit in a list or table, as the core said last. */
   faults: SettingFaultDto[];
   /** What the file said when the change began (`stand`). */
@@ -133,9 +135,9 @@ export class SettingsDraft {
   }
 
   /** Whether the file already says what `edit` would write. */
-  private isStand({ key, layer, value, wrong }: Edit): boolean {
+  private isStand({ key, layer, value, normal, wrong }: Edit): boolean {
     if (wrong !== null) return false;
-    if (value !== null) return same(value, this.setAt(key, layer));
+    if (value !== null) return same(normal ?? value, this.setAt(key, layer));
     return this.setAt(key, layer) === null && !this.problems(key).some((problem) => problem.layer === layer);
   }
 
@@ -147,7 +149,7 @@ export class SettingsDraft {
     const before = this.edit(key, layer);
     // Until the core has looked at the new entries, what it said counts while it may still be about the same rows.
     const faults = before && lengthOf(before.value) === lengthOf(value) ? before.faults : [];
-    const edit: Edit = { key, layer, value, typed, wrong, faults, began: before?.began ?? this.stand(key, layer) };
+    const edit: Edit = { key, layer, value, typed, wrong, normal: null, faults, began: before?.began ?? this.stand(key, layer) };
     // The row stays on the layer changed, whatever layer decides after it.
     this.layers.set(key, layer);
     if (this.isStand(edit)) this.edits.delete(idOf(key, layer));
@@ -157,17 +159,18 @@ export class SettingsDraft {
     }
   }
 
-  /** Asks the core what does not fit in the entries of `value`. */
+  /** Asks the core how it reads `value` and what does not fit in its entries. A change that says what the file says
+   *  stays as it is typed until the files are read again. */
   private async check(key: string, layer: EditedLayer, value: SettingValueDto) {
-    let faults: SettingFaultDto[];
+    let checked: SettingCheckDto;
     try {
-      faults = await commands.checkSetting(key, value);
+      checked = await commands.checkSetting(key, value);
     } catch {
       // The core checks again before it saves.
       return;
     }
     const edit = this.edit(key, layer);
-    if (edit && same(edit.value, value)) this.edits.set(idOf(key, layer), { ...edit, faults });
+    if (edit && same(edit.value, value)) this.edits.set(idOf(key, layer), { ...edit, normal: checked.value, faults: checked.faults });
   }
 
   /** The layers of `spec` the dialog writes. */
@@ -225,8 +228,10 @@ export class SettingsDraft {
 
   /** Sets the option on `layer`. Back to the value that counts without an entry, a layer without one gets none. */
   set(spec: SettingSpecDto, layer: EditedLayer, value: SettingValueDto) {
-    // The core writes no empty table: its entries only add to those of the layers before.
-    if (value.type === "Map" && value.value.length === 0) return this.put(spec.key, layer, null);
+    // The core writes no empty table: its entries only add to those of the layers before. What the file holds in it
+    // besides texts stays, so that table is not removed.
+    const others = this.problems(spec.key).some((problem) => problem.layer === layer && problem.index === null);
+    if (value.type === "Map" && value.value.length === 0 && !others) return this.put(spec.key, layer, null);
     const none = this.setAt(spec.key, layer) === null && same(value, this.below(spec, layer));
     this.put(spec.key, layer, none ? null : value);
   }
@@ -268,7 +273,8 @@ export class SettingsDraft {
 
   /** Whether the option is changed on `layer`. */
   edited(key: string, layer: EditedLayer): boolean {
-    return this.edit(key, layer) !== undefined;
+    const edit = this.edit(key, layer);
+    return edit !== undefined && !this.isStand(edit);
   }
 
   /** Why what is typed cannot be saved. */
@@ -332,9 +338,10 @@ export class SettingsDraft {
     return this.locked(layer) === null ? null : msg("settings-locked");
   }
 
-  /** The changes, without what was typed wrongly into a field that no longer shows. */
+  /** The changes, without those the files say already and what was typed wrongly into a field that no longer shows. */
   private pending = $derived(
     [...this.edits.values()].filter((edit) => {
+      if (this.isStand(edit)) return false;
       const spec = this.specs.get(edit.key);
       return (edit.wrong === null && edit.faults.length === 0) || (spec !== undefined && this.waits(spec) === null);
     }),
@@ -367,7 +374,8 @@ export class SettingsDraft {
     this.unsaved = null;
     if (!this.changed) return true;
     this.saving = true;
-    const changes = this.pending.map(({ layer, key, value }) => ({ layer, key, value }));
+    const sent = this.pending;
+    const changes = sent.map(({ layer, key, value }) => ({ layer, key, value }));
     try {
       await call(commands.changeSettings(this.state.project, changes));
     } catch (err) {
@@ -378,6 +386,12 @@ export class SettingsDraft {
     let read: Promise<void>;
     do await (read = this.reading);
     while (read !== this.reading);
+    if (this.unsaved === null) {
+      for (const { key, layer, value } of sent) {
+        const edit = this.edit(key, layer);
+        if (edit && edit.wrong === null && same(edit.value, value)) this.edits.delete(idOf(key, layer));
+      }
+    }
     this.saving = false;
     return this.unsaved === null;
   }

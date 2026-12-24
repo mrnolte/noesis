@@ -38,10 +38,10 @@ function stateOf(mine: Values, shared: Values, broken: string | null): SettingsS
 
 /** The dialog on `page` as the look has it, photographed as `name`. */
 async function scene(look: Look, page: string, name: string, state = stateOf({}, {}, null), act: (ws: Workspace) => Promise<void> = async () => {}, pages = PAGES) {
-  mockApp(look, (cmd) => {
+  mockApp(look, (cmd, args) => {
     if (cmd === "settings_schema") return SCHEMA;
     if (cmd === "settings_pages") return pages;
-    if (cmd === "check_setting") return [];
+    if (cmd === "check_setting") return { value: (args as { value: SettingValueDto }).value, faults: [] };
     if (cmd === "settings_state") return structuredClone(state);
     return undefined;
   });
@@ -126,7 +126,7 @@ for (const look of LOOKS) {
     });
   });
 
-  // Sources of every form, one that reads as none and a tag that is none.
+  // Sources of several forms, and one that reads as none.
   test(`scene_settings_sources_${look.name}`, async () => {
     await screen.viewport(1000, 700);
     const names: SettingValueDto = {

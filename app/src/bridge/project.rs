@@ -367,10 +367,11 @@ pub fn settings_pages() -> Vec<api::SettingsPageDto> {
     api::settings_pages()
 }
 
-/// What does not fit in `value` for the option `key`, for every entry.
+/// What setting the option `key` to `value` would come to: the value as the settings then give it, or what does not
+/// fit, for every entry.
 #[tauri::command]
 #[specta::specta]
-pub fn check_setting(key: String, value: api::SettingValueDto) -> Vec<api::SettingFaultDto> {
+pub fn check_setting(key: String, value: api::SettingValueDto) -> api::SettingCheckDto {
     api::check_setting(&key, value)
 }
 

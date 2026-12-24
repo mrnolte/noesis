@@ -114,6 +114,16 @@ pub enum Wrong {
         /// The entry.
         tag: String,
     },
+    /// An entry of the option `key` can be no namespace.
+    #[error(
+        "`{namespace}` in `{key}` is no namespace: `ontology`, an absolute IRI, or a prefix like `ex:`."
+    )]
+    NoNamespace {
+        /// The option.
+        key: String,
+        /// The entry.
+        namespace: String,
+    },
     /// No rule has this id.
     #[error("Noesis has no rule `{0}`.")]
     NoRule(String),

@@ -8,7 +8,7 @@ use model::annotation::{self as ann, ValueType};
 use model::hierarchy::{declaration, sub_entity_of};
 use model::names::{is_acronym, words};
 use model::vocab::RDFS_LABEL;
-use model::wellformed::{Malformed, is_absolute_iri};
+use model::wellformed::{Malformed, is_absolute_iri, is_full_iri};
 use model::{AxiomId, Comp, DocId, Document, EntityKind, Snapshot, component_iris, tokens};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -259,13 +259,41 @@ fn shown_iri(iri: &str, document: &Document) -> String {
     }
 }
 
-/// The value of `namespace` that means the target ontology's own namespace.
-const ONTOLOGY: &str = "ontology";
+/// What a namespace in the settings means.
+enum NamespaceText<'a> {
+    /// `ontology`: the target ontology's own.
+    Ontology,
+    /// This one.
+    Iri(&'a str),
+    /// That of this prefix, given with or without `:`.
+    Prefix(&'a str),
+}
 
-/// Where the IRIs of new entities in `target` begin by the settings:
-/// the entry of `namespaces` for `target` if there is one, else `namespace`. `ontology` is the target's own namespace
-/// ([`namespace`]); a prefixed name (`SOMA:`) takes the prefix of the target, else of any loaded document. `Err` names
-/// a prefix nobody declares.
+impl NamespaceText<'_> {
+    fn of(text: &str) -> NamespaceText<'_> {
+        if text == "ontology" {
+            NamespaceText::Ontology
+        } else if is_full_iri(text) {
+            NamespaceText::Iri(text)
+        } else {
+            NamespaceText::Prefix(text.strip_suffix(':').unwrap_or(text))
+        }
+    }
+}
+
+/// Whether `text` can say in the settings where the IRIs of new entities begin, as far as its form goes: whether
+/// anybody declares its prefix shows with the documents.
+pub(crate) fn is_namespace_text(text: &str) -> bool {
+    match NamespaceText::of(text) {
+        NamespaceText::Ontology => true,
+        NamespaceText::Iri(iri) => is_absolute_iri(&format!("{iri}a")),
+        NamespaceText::Prefix(prefix) => model::prefixes::is_prefix_name(prefix),
+    }
+}
+
+/// Where the IRIs of new entities in `target` begin by the settings: the entry of `namespaces` for `target` if there
+/// is one, else `namespace`. `ontology` is the target's own namespace ([`namespace`]); a prefix (`SOMA:`) is that of
+/// the target, else of any loaded document. `Err` names a prefix nobody declares.
 fn namespace_for(
     rules: &NewEntityRules,
     snapshot: &Snapshot,
@@ -282,13 +310,11 @@ fn namespace_for(
         .iter()
         .find(|(key, _)| key == file || key == stem || iri.as_deref() == Some(key.as_str()))
         .map_or(rules.namespace.as_str(), |(_, value)| value.as_str());
-    if value == ONTOLOGY {
-        return Ok(namespace(target));
-    }
-    if value.contains("://") || value.starts_with("urn:") {
-        return Ok(Some(value.to_owned()));
-    }
-    let prefix = value.strip_suffix(':').unwrap_or(value);
+    let prefix = match NamespaceText::of(value) {
+        NamespaceText::Ontology => return Ok(namespace(target)),
+        NamespaceText::Iri(iri) => return Ok(Some(iri.to_owned())),
+        NamespaceText::Prefix(prefix) => prefix,
+    };
     std::iter::once(target)
         .chain(snapshot.documents().map(|d| &**d))
         .find_map(|d| d.prefixes().get(prefix).map(str::to_owned))

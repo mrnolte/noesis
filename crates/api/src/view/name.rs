@@ -10,6 +10,7 @@ use crate::message::{Message, msg};
 use model::annotation::is_language_tag;
 use model::label::{SKOS_PREF_LABEL, labels_of};
 use model::vocab::RDFS_LABEL;
+use model::wellformed::{is_absolute_iri, is_full_iri};
 use model::{Iri, Prefixes, Snapshot, tokens};
 use serde::Serialize;
 use specta::Type;
@@ -34,8 +35,9 @@ pub struct Languages {
 }
 
 impl Languages {
-    /// The project's languages as its settings give them, without those that are no language tag, and the system's (`system`, as the UI reports them, e.g.
-    /// `de-DE`): each of those first with its full tag, then its primary language (`de-DE`, then `de`).
+    /// The project's languages as its settings give them, without those that are no language tag, and the system's
+    /// (`system`, as the UI reports them, e.g. `de-DE`): each of those first with its full tag, then its primary
+    /// language (`de-DE`, then `de`).
     pub fn new(project: Option<Vec<String>>, system: &[String]) -> Languages {
         let project = unique(
             project
@@ -138,10 +140,13 @@ impl NameSource {
             "rdfs:label" => RDFS_LABEL.to_owned(),
             "skos:prefLabel" => SKOS_PREF_LABEL.to_owned(),
             iri => {
-                let iri = iri.trim_start_matches('<').trim_end_matches('>');
-                if !(iri.contains("://") || iri.starts_with("urn:"))
-                    || iri.contains(|c: char| c.is_whitespace() || "<>\"".contains(c))
-                {
+                let inner = iri.strip_prefix('<').and_then(|iri| iri.strip_suffix('>'));
+                // Without brackets, `RDFS:label` is rather a prefix than a scheme.
+                if inner.is_none() && !is_full_iri(iri) {
+                    return None;
+                }
+                let iri = inner.unwrap_or(iri);
+                if !is_absolute_iri(iri) {
                     return None;
                 }
                 iri.to_owned()
@@ -169,8 +174,8 @@ impl NameSource {
         let property = match property {
             RDFS_LABEL => "rdfs:label".to_owned(),
             SKOS_PREF_LABEL => "skos:prefLabel".to_owned(),
-            // The brackets tell an `@` of the IRI from the one before the language.
-            iri if iri.contains('@') => format!("<{iri}>"),
+            // The brackets tell an `@` of the IRI from the one before the language, and a scheme from a prefix.
+            iri if iri.contains('@') || !is_full_iri(iri) => format!("<{iri}>"),
             iri => iri.to_owned(),
         };
         match lang {
@@ -546,6 +551,9 @@ mod tests {
             "rdfs:label@d",
             "http://e/a b",
             "<http://e/a>b@en",
+            "RDFS:label@de",
+            "e:p",
+            "<e>",
         ] {
             assert_eq!(NameSource::parse(none), None, "{none}");
         }
@@ -597,6 +605,8 @@ mod tests {
             "http://e/a@b",
             "http://u@e/p",
             "http://e/𝔘#名",
+            "tag:example.org,2020:label",
+            "e:p",
         ] {
             for lang in [
                 NameLang::Untagged,

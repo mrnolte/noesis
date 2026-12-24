@@ -265,8 +265,11 @@ doc: DocIdDto | null } | null, ErrorDto>(__TAURI_INVOKE("problem_group_of", { pa
 	settingsSchema: () => __TAURI_INVOKE<SettingSpecDto[]>("settings_schema"),
 	/**  The pages of the settings, each with its options. */
 	settingsPages: () => __TAURI_INVOKE<SettingsPageDto[]>("settings_pages"),
-	/**  What does not fit in `value` for the option `key`, for every entry. */
-	checkSetting: (key: string, value: SettingValueDto) => __TAURI_INVOKE<SettingFaultDto[]>("check_setting", { key, value }),
+	/**
+	 *  What setting the option `key` to `value` would come to: the value as the settings then give it, or what does not
+	 *  fit, for every entry.
+	 */
+	checkSetting: (key: string, value: SettingValueDto) => __TAURI_INVOKE<SettingCheckDto>("check_setting", { key, value }),
 	/**  What the settings files of the user and of the project of this window say. */
 	settingsState: () => typedError<SettingsStateDto, ErrorDto>(__TAURI_INVOKE("settings_state")),
 	/**
@@ -3428,6 +3431,14 @@ export type SettingChangeDto = {
 	key: string,
 	/**  Its value there; `None` removes it, so that the layer before decides again. */
 	value: SettingValueDto | null,
+};
+
+/**  A value to be set, as the core reads it. */
+export type SettingCheckDto = {
+	/**  The value as the settings give it once it is set; `None` if it does not fit. */
+	value: SettingValueDto | null,
+	/**  What does not fit. */
+	faults: SettingFaultDto[],
 };
 
 /**  A value to choose. */

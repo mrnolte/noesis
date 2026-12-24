@@ -3,7 +3,7 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync } from "svelte";
 import { afterEach, expect, it } from "vitest";
-import type { NameSourceDto, SettingChangeDto, SettingFaultDto, SettingLayer, SettingSpecDto, SettingsPageDto, SettingsStateDto, SettingValueDto } from "../api/bindings";
+import type { NameSourceDto, SettingChangeDto, SettingCheckDto, SettingFaultDto, SettingLayer, SettingSpecDto, SettingsPageDto, SettingsStateDto, SettingValueDto } from "../api/bindings";
 import { foreign } from "../i18n/i18n.svelte";
 import { uiSettings } from "../settings.svelte";
 import { Workspace } from "../shell/workspace.svelte";
@@ -39,6 +39,8 @@ class Project {
   sent: SettingChangeDto[] = [];
   /** The places of the entries that do not fit, by what the core is asked about. */
   check: (value: SettingValueDto) => number[] = () => [];
+  /** A value as the files then give it. */
+  normal: (value: SettingValueDto) => SettingValueDto = (value) => value;
   /** Holds the answers about values back; a call releases it. */
   held: (() => void)[] | null = null;
 
@@ -69,8 +71,10 @@ async function opened(page: string, files = new Project()) {
       if (cmd === "settings_pages") return files.pages;
       if (cmd === "settings_state") return structuredClone(files.state());
       if (cmd === "check_setting") {
-        const faults: SettingFaultDto[] = files.check((args as { value: SettingValueDto }).value).map((index) => ({ index, message: foreign("no such thing") }));
-        return files.held === null ? faults : new Promise((resolve) => files.held?.push(() => resolve(faults)));
+        const { value } = args as { value: SettingValueDto };
+        const faults: SettingFaultDto[] = files.check(value).map((index) => ({ index, message: foreign("no such thing") }));
+        const checked: SettingCheckDto = { value: faults.length > 0 ? null : files.normal(value), faults };
+        return files.held === null ? checked : new Promise((resolve) => files.held?.push(() => resolve(checked)));
       }
       if (cmd === "change_settings") {
         const { changes } = structuredClone(args) as unknown as { changes: SettingChangeDto[] };
@@ -78,7 +82,7 @@ async function opened(page: string, files = new Project()) {
         for (const { key, value } of changes) {
           files.problems = files.problems.filter((p) => p.key !== key);
           if (value === null) delete files.values[key];
-          else files.values[key] = value;
+          else files.values[key] = files.normal(value);
         }
       }
       return null;
@@ -345,4 +349,79 @@ it("lists_of_files_take_paths", async () => {
     ["project.locked", list("sub/folder")],
     ["diagnostics.exclude", list("sub/folder")],
   ]);
+});
+
+/** What the core makes of names: tags in lower case. */
+const lowerTags = (value: SettingValueDto): SettingValueDto =>
+  value.type === "Names" ? names(...value.value.map((of) => (of.type === "Label" && of.value.type === "Tag" ? label(of.value.value.toLowerCase()) : of))) : value;
+
+it("a_value_the_files_give_otherwise_than_typed_is_saved_once", async () => {
+  const files = new Project();
+  files.normal = lowerTags;
+  files.values[NAMES] = names(label("de-ch"));
+  await opened("rendering", files);
+  // Typed otherwise, it is what the file says: nothing to save, and the field keeps what is typed.
+  write(fields(NAMES)[0], "de-CH");
+  await until(() => button("Apply").disabled);
+  expect(texts(NAMES)).toEqual(["de-CH"]);
+  write(fields(NAMES)[0], "en-GB");
+  await until(() => !button("Apply").disabled);
+  await apply(files, 1);
+  expect(files.sent[0].value).toEqual(names(label("en-GB")));
+  await until(() => texts(NAMES).join() === "en-gb");
+  expect(words(document.body)).not.toMatch(/changed elsewhere/i);
+});
+
+it("a_saved_value_is_no_change_though_no_check_answered", async () => {
+  const files = new Project();
+  files.normal = lowerTags;
+  files.held = [];
+  files.values[NAMES] = names(label("de"));
+  await opened("rendering", files);
+  write(fields(NAMES)[0], "en-GB");
+  await apply(files, 1);
+  expect(texts(NAMES)).toEqual(["en-gb"]);
+});
+
+it("an_emptied_table_keeps_what_is_no_text_in_it", async () => {
+  const files = new Project();
+  files.values[NAMESPACES] = map(["a.ttl", "http://e/a#"]);
+  files.problems = [{ key: NAMESPACES, index: null }];
+  await opened("new-entities", files);
+  await press("Remove: a.ttl");
+  await apply(files, 1);
+  // Not as a reset, which removes the table with all it holds.
+  expect(files.sent[0].value).toEqual(map());
+});
+
+it("alt_and_an_arrow_open_a_choice_and_move_nothing", async () => {
+  const files = new Project();
+  files.values[NAMES] = names({ type: "Fragment" }, { type: "Iri" });
+  await opened("rendering", files);
+  const choice = selects(NAMES, 0)[0];
+  choice.focus();
+  const pressed = new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true, bubbles: true, cancelable: true });
+  choice.dispatchEvent(pressed);
+  flushSync();
+  expect(pressed.defaultPrevented).toBe(false);
+  expect(selects(NAMES, 0)[0].value).toBe("Fragment");
+  // A button of the row moves it.
+  pressAt(button("Move Down: Last Part of the IRI"), { key: "ArrowDown", altKey: true });
+  await until(() => selects(NAMES, 1)[0].value === "Fragment");
+});
+
+it("the_focus_stays_at_its_place_when_the_list_changes_elsewhere", async () => {
+  const files = new Project();
+  files.values[LANGUAGES] = list("de", "en");
+  await opened("languages", files);
+  await press("Move Down: de");
+  await apply(files, 1);
+  for (const place of [0, 1]) {
+    const field = fields(LANGUAGES)[place];
+    field.focus();
+    files.values[LANGUAGES] = list("fr", "it", `x-${place}a`);
+    await emitCore("SettingsChanged", { keys: [LANGUAGES], layers: [LANGUAGES] });
+    await until(() => texts(LANGUAGES)[2] === `x-${place}a`);
+    expect(document.activeElement).toBe(fields(LANGUAGES)[place]);
+  }
 });

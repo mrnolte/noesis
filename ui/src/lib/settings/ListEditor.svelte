@@ -1,6 +1,6 @@
 <!--
-  The entries of a list in their order: added, changed, moved with the buttons or Alt and the arrows, and removed. What a
-  row holds is up to the caller; one that says nothing yet shows, but is no entry.
+  The entries of a list in their order: added, changed, moved with the buttons or Alt and the arrows (which open a
+  choice), and removed. What a row holds is up to the caller; one that says nothing yet shows, but is no entry.
 -->
 <script lang="ts" generics="T">
   import { type Snippet, tick } from "svelte";
@@ -59,7 +59,10 @@
   let touched = $state.raw<Row[]>([]);
   const rows = $derived.by(() => {
     if (JSON.stringify(entriesOf(touched)) === JSON.stringify(value)) return touched;
-    return value.map((entry, key) => ({ key, entry }));
+    // Changed elsewhere, each place keeps its row, and with it the focus.
+    const kept = touched.filter((of) => clean(of.entry) !== null);
+    const next = Math.max(-1, ...touched.map((of) => of.key)) + 1;
+    return value.map((entry, at) => ({ key: kept[at]?.key ?? next + at, entry }));
   });
   /** The place in `value` of each row, for those that are entries. */
   const places = $derived.by(() => {
@@ -113,6 +116,7 @@
   }
 
   function onkeydown(event: KeyboardEvent, at: number) {
+    if (event.target instanceof HTMLSelectElement) return;
     if (!event.altKey || event.ctrlKey || event.shiftKey || event.metaKey || composing(event)) return;
     const by = { ArrowUp: -1, ArrowDown: 1 }[event.key] as 1 | -1 | undefined;
     if (by === undefined) return;

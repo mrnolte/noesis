@@ -4,6 +4,7 @@
 use camino::Utf8Path;
 use model::label::SKOS_PREF_LABEL;
 use model::vocab::RDFS_LABEL;
+use model::wellformed::is_full_iri;
 use serde::{Deserialize, Serialize};
 use settings::{Applies, At, Change, Kind, Layer, Settings, Spec, Value};
 use specta::Type;
@@ -142,6 +143,11 @@ impl NameSourceDto {
         match property.as_str() {
             RDFS_LABEL => NameSourceDto::Label(lang),
             SKOS_PREF_LABEL => NameSourceDto::PrefLabel(lang),
+            // One the settings take in brackets only shows in them, as it is to be typed.
+            _ if !is_full_iri(&property) => NameSourceDto::Property {
+                iri: format!("<{property}>"),
+                lang,
+            },
             _ => NameSourceDto::Property {
                 iri: property,
                 lang,
@@ -162,10 +168,10 @@ impl NameSourceDto {
             NameSourceDto::Property { iri, lang } => (iri, lang),
         };
         // In brackets, an `@` belongs to the IRI: the language has a place of its own.
-        let bare = property.trim().trim_matches(['<', '>']);
-        let entry = match bare.contains(['/', '@']) {
-            true => format!("<{bare}>"),
-            false => bare.to_owned(),
+        let typed = property.trim();
+        let entry = match is_full_iri(typed) && !typed.starts_with('<') {
+            true => format!("<{typed}>"),
+            false => typed.to_owned(),
         };
         let property = match NameSource::parse(&entry) {
             Some(NameSource::Annotation {
@@ -200,6 +206,15 @@ impl NameSourceDto {
         };
         Ok(NameSource::Annotation { property, lang }.written())
     }
+}
+
+/// A value to be set, as the core reads it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct SettingCheckDto {
+    /// The value as the settings give it once it is set; `None` if it does not fit.
+    pub value: Option<SettingValueDto>,
+    /// What does not fit.
+    pub faults: Vec<SettingFaultDto>,
 }
 
 /// What does not fit in a value to be set.
@@ -268,6 +283,8 @@ fn named_texts(
 impl SettingValueDto {
     /// The value in the shared form, checked as reading it from a file does, or everything that does not fit.
     fn into_checked(self, spec: &Spec) -> Result<Value, Vec<SettingFaultDto>> {
+        let mut faults = Vec::new();
+        // The place each entry of the list was given at.
         let mut places: Option<Vec<usize>> = None;
         let value = match (spec.kind, self) {
             (Kind::TextList, SettingValueDto::List(list)) => {
@@ -278,17 +295,18 @@ impl SettingValueDto {
             (Kind::TextList, SettingValueDto::Names(sources))
                 if spec.key == settings::options::RENDERING_NAMES.key() =>
             {
-                let mut faults = Vec::new();
                 let mut list = Vec::new();
-                for (at, source) in sources.into_iter().enumerate() {
+                let mut at = Vec::new();
+                for (place, source) in sources.into_iter().enumerate() {
                     match source.written() {
-                        Ok(entry) => list.push(entry),
-                        Err(message) => faults.push(SettingFaultDto::at(at, message)),
+                        Ok(entry) => {
+                            list.push(entry);
+                            at.push(place);
+                        }
+                        Err(message) => faults.push(SettingFaultDto::at(place, message)),
                     }
                 }
-                if !faults.is_empty() {
-                    return Err(faults);
-                }
+                places = Some(at);
                 Value::List(list)
             }
             (Kind::TextMap, SettingValueDto::Map(map)) => Value::Map(named_texts(spec.key, map)?),
@@ -299,19 +317,17 @@ impl SettingValueDto {
                 }]
             })?,
         };
-        let faults: Vec<SettingFaultDto> = CHECKS
-            .of(spec.key, &value)
-            .map(|(at, wrong)| {
-                let place = match (&at, &places) {
-                    (At::Index(at), Some(places)) => places.get(*at).copied(),
-                    _ => index_in(&value, &at),
-                };
-                SettingFaultDto {
-                    index: place.and_then(|at| u32::try_from(at).ok()),
-                    message: crate::refusal::wrong_setting(&wrong),
-                }
-            })
-            .collect();
+        faults.extend(CHECKS.of(spec.key, &value).map(|(at, wrong)| {
+            let place = match (&at, &places) {
+                (At::Index(at), Some(places)) => places.get(*at).copied(),
+                _ => index_in(&value, &at),
+            };
+            SettingFaultDto {
+                index: place.and_then(|at| u32::try_from(at).ok()),
+                message: crate::refusal::wrong_setting(&wrong),
+            }
+        }));
+        faults.sort_by_key(|fault| fault.index);
         if faults.is_empty() {
             Ok(value)
         } else {
@@ -567,14 +583,27 @@ pub(crate) fn checked(
     Ok(Change::of(spec.key, value))
 }
 
-/// What does not fit in `value` for the option `key`: what setting it would refuse, for every entry.
-pub fn check_setting(key: &str, value: SettingValueDto) -> Vec<SettingFaultDto> {
-    match settings::options::spec(key) {
-        Some(spec) => value.into_checked(spec).err().unwrap_or_default(),
-        None => vec![SettingFaultDto {
+/// What setting the option `key` to `value` would come to: the value as the settings then give it, or what does not
+/// fit, for every entry.
+pub fn check_setting(key: &str, value: SettingValueDto) -> SettingCheckDto {
+    let checked = match settings::options::spec(key) {
+        Some(spec) => value
+            .into_checked(spec)
+            .map(|value| SettingValueDto::of(spec, &value)),
+        None => Err(vec![SettingFaultDto {
             index: None,
             message: msg!("error-no-setting", key = code(key.to_owned())),
-        }],
+        }]),
+    };
+    match checked {
+        Ok(value) => SettingCheckDto {
+            value,
+            faults: Vec::new(),
+        },
+        Err(faults) => SettingCheckDto {
+            value: None,
+            faults,
+        },
     }
 }
 

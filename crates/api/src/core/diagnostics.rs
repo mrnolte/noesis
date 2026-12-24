@@ -1010,7 +1010,8 @@ impl Core {
     /// Changes the settings file `path` of the project opening `session` as `plan` plans it on the file as it is, in
     /// one step on files written only over the bytes it was planned on. If someone else changed the file between
     /// planning and writing, it is planned again on what it holds then, so that their change stays, up to three times;
-    /// then it fails with [`ApiError::Conflict`]. A plan that changes nothing writes nothing and makes no step: the answer has no effect.
+    /// then it fails with [`ApiError::Conflict`]. A plan that changes nothing writes nothing and makes no step: the
+    /// answer has no effect.
     pub(super) fn settings_step(
         &self,
         session: &Arc<super::Session>,

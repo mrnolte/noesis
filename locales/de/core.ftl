@@ -1103,6 +1103,7 @@ setting-second-file = Ein zweiter Eintrag von { $key } für { $file } zählt nic
 setting-relative-cache-folder = { $key } muss ein absoluter Pfad sein; bis dahin gilt der Cache-Ordner des Benutzerkontos.
 setting-no-name-source = { $entry } in { $key } nennt keine Quelle: `fragment`, `prefixed`, `iri` oder eine Eigenschaft, auf Wunsch mit `@` und einem Sprachkürzel, `project`, `system` oder `*`.
 setting-no-language = { $tag } in { $key } ist kein Sprachkürzel wie `en` oder `de-CH`.
+setting-no-namespace = { $namespace } in { $key } ist kein Namensraum: `ontology`, eine absolute IRI oder ein Präfix wie `ex:`.
 setting-language-missing = Ein Sprachkürzel angeben, etwa `en` oder `de-CH`.
 setting-property-missing = Die IRI einer Annotationseigenschaft angeben.
 setting-no-property = { $property } ist keine IRI einer Annotationseigenschaft.

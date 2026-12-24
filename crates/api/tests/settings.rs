@@ -1409,6 +1409,7 @@ fn an_empty_list_is_set_and_a_reset_removes_it() {
 /// The places and message ids of what does not fit.
 fn faults(key: &str, value: SettingValueDto) -> Vec<(Option<u32>, String)> {
     api::check_setting(key, value)
+        .faults
         .into_iter()
         .map(|fault| (fault.index, fault.message.id.to_string()))
         .collect()
@@ -1466,10 +1467,127 @@ fn each_entry_that_does_not_fit_is_named_by_its_place() {
         ),
         at(&[(1, "setting-no-name-source")])
     );
+    // What fits in no source and what names none are told at once, in the order of the entries.
+    let unread = || NameSourceDto::Unread("nothing".to_owned());
+    assert_eq!(
+        faults(
+            names,
+            SettingValueDto::Names(vec![unread(), tag("d"), tag("de"), unread(), property(" ")])
+        ),
+        at(&[
+            (0, "setting-no-name-source"),
+            (1, "setting-no-language"),
+            (3, "setting-no-name-source"),
+            (4, "setting-property-missing"),
+        ])
+    );
     // A value of another kind does not fit as a whole.
     let whole = vec![(None, "error-setting-value".to_owned())];
     assert_eq!(faults(languages, SettingValueDto::Bool(true)), whole);
     assert_eq!(faults(languages, SettingValueDto::Names(Vec::new())), whole);
+}
+
+#[test]
+fn a_value_checked_is_the_one_the_file_then_gives() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::none());
+    open(&core, &f.project, false);
+    let own = |text: &&str| (*text).to_owned();
+    let list = |list: &[&str]| SettingValueDto::List(list.iter().map(own).collect());
+    let tag = |tag: &str| NameLangDto::Tag(tag.to_owned());
+    let property = |iri: &str, lang| NameSourceDto::Property {
+        iri: iri.to_owned(),
+        lang,
+    };
+    for (key, value, normal) in [
+        (
+            options::RENDERING_NAMES.key(),
+            SettingValueDto::Names(vec![
+                NameSourceDto::Label(tag(" de-CH ")),
+                property("<http://e/p>", tag("EN")),
+                property(
+                    " http://www.w3.org/2000/01/rdf-schema#label ",
+                    NameLangDto::Any,
+                ),
+                property(
+                    "<http://www.w3.org/2004/02/skos/core#prefLabel>",
+                    NameLangDto::Untagged,
+                ),
+                property("tag:example.org,2020:label", NameLangDto::System),
+                property("<e:p>", NameLangDto::Project),
+                NameSourceDto::Fragment,
+            ]),
+            SettingValueDto::Names(vec![
+                NameSourceDto::Label(tag("de-ch")),
+                property("http://e/p", tag("en")),
+                NameSourceDto::Label(NameLangDto::Any),
+                NameSourceDto::PrefLabel(NameLangDto::Untagged),
+                property("tag:example.org,2020:label", NameLangDto::System),
+                property("<e:p>", NameLangDto::Project),
+                NameSourceDto::Fragment,
+            ]),
+        ),
+        (
+            options::PROJECT_LANGUAGES.key(),
+            list(&[" de-CH ", ""]),
+            list(&["de-CH"]),
+        ),
+        (
+            options::NEW_ENTITIES_NAMESPACES.key(),
+            SettingValueDto::Map(vec![(" a.ttl ".to_owned(), " x: ".to_owned())]),
+            SettingValueDto::Map(vec![("a.ttl".to_owned(), "x:".to_owned())]),
+        ),
+        (
+            options::NEW_ENTITIES_NAMESPACE.key(),
+            SettingValueDto::Text(" x: ".to_owned()),
+            SettingValueDto::Text("x:".to_owned()),
+        ),
+    ] {
+        let checked = api::check_setting(key, value.clone());
+        assert_eq!(checked.faults, [], "{key}");
+        assert_eq!(checked.value.as_ref(), Some(&normal), "{key}");
+        core.set_setting(Layer::Project, key, Some(value))
+            .unwrap_or_else(|e| panic!("{key}: {e}"));
+        let state = core.settings_state();
+        assert_eq!(option(&state, key).value.as_ref(), Some(&normal), "{key}");
+        // The normal form is its own.
+        assert_eq!(api::check_setting(key, normal.clone()).value, Some(normal));
+    }
+}
+
+#[test]
+fn a_namespace_that_can_be_none_is_named_before_it_is_used() {
+    let one = options::NEW_ENTITIES_NAMESPACE.key();
+    let table = options::NEW_ENTITIES_NAMESPACES.key();
+    for (value, fits) in [
+        ("ontology", true),
+        ("http://e/a#", true),
+        ("urn:e:", true),
+        ("tag:example.org,2020:", true),
+        ("x:", true),
+        ("doi:", true),
+        ("SOMA", true),
+        (":", true),
+        ("x-𝔘:", true),
+        ("foo bar", false),
+        ("http://e/a b#", false),
+        ("http//e/a#", false),
+        ("1x:", false),
+        ("x:y", false),
+    ] {
+        let expected = |index| -> Vec<(Option<u32>, String)> {
+            match fits {
+                true => Vec::new(),
+                false => vec![(index, "setting-no-namespace".to_owned())],
+            }
+        };
+        let text = SettingValueDto::Text(value.to_owned());
+        assert_eq!(faults(one, text), expected(None), "{value}");
+        let entries = [("a.ttl", "x:"), ("b.ttl", value)];
+        let map = entries.map(|(name, text)| (name.to_owned(), text.to_owned()));
+        let map = SettingValueDto::Map(map.to_vec());
+        assert_eq!(faults(table, map), expected(Some(1)), "{value}");
+    }
 }
 
 #[test]

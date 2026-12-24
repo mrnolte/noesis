@@ -10,7 +10,7 @@ use std::ops::Range;
 use model::annotation::{self as ann, ValueType};
 use model::frame::{Slot, characteristic_axiom, place};
 use model::manchester::{EntryContext, read_entry, read_general_class_axiom};
-use model::wellformed::is_absolute_iri;
+use model::wellformed::{is_absolute_iri, is_full_iri};
 use model::{
     Annotation, AxiomId, Comp, ComponentKind, DocId, Document, Snapshot, declared, tokens,
 };
@@ -353,15 +353,9 @@ pub(crate) fn iri_text(text: &str, prefixes: &model::Prefixes) -> Option<String>
         .map_or(prefixes.get("").is_some(), |(name, _)| {
             tokens::expand(&format!("{name}:"), prefixes).is_some()
         });
-    // A full IRI without brackets needs an authority or a scheme without one that IRIs of ontologies use;
-    // otherwise `nope:label` would be an IRI of the scheme `nope` rather than a prefix nobody declared.
-    let full = text.contains("://")
-        || ["urn:", "mailto:", "tag:", "info:", "doi:"]
-            .iter()
-            .any(|scheme| text.starts_with(scheme));
     if bracketed || known {
         tokens::expand(text, prefixes).filter(|iri| is_absolute_iri(iri))
-    } else if full {
+    } else if is_full_iri(text) {
         Some(text.to_owned()).filter(|iri| is_absolute_iri(iri))
     } else {
         None

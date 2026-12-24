@@ -152,6 +152,11 @@ pub(crate) fn wrong_setting(wrong: &Wrong) -> Message {
             tag = same(named(tag)),
             key = same(named(key))
         ),
+        Wrong::NoNamespace { key, namespace } => msg!(
+            "setting-no-namespace",
+            namespace = same(named(namespace)),
+            key = same(named(key))
+        ),
         Wrong::NoRule(rule) => msg!("setting-no-rule", rule = same(named(rule))),
         Wrong::NoGroup(group) => msg!("setting-no-group", group = same(named(group))),
     }

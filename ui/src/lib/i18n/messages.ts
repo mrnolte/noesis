@@ -1480,6 +1480,7 @@ export interface Messages {
   "setting-no-group": "group";
   "setting-no-language": "key" | "tag";
   "setting-no-name-source": "entry" | "key";
+  "setting-no-namespace": "key" | "namespace";
   "setting-no-property": "property";
   "setting-no-rule": "rule";
   "setting-no-toml": "why";

@@ -7,6 +7,8 @@ use settings::{At, Checks, Value, Wrong};
 pub(crate) const CHECKS: Checks = Checks(&[
     ("project.languages", languages),
     ("rendering.names", names),
+    ("new_entities.namespace", namespaces),
+    ("new_entities.namespaces", namespaces),
     ("diagnostics.rules", rules),
     ("diagnostics.groups", groups),
     ("cache.folder", absolute_folder),
@@ -56,6 +58,27 @@ fn names(value: &Value) -> Vec<(At, Wrong)> {
         .filter(|(_, entry)| crate::view::NameSource::parse(entry).is_none())
         .map(|(at, entry)| (At::Index(at), Wrong::NoNameSource(entry.clone())))
         .collect()
+}
+
+/// Namespaces of new entities, one for all or one for each ontology, that can be none.
+fn namespaces(value: &Value) -> Vec<(At, Wrong)> {
+    let found = |at: At, key: &str, text: &str| {
+        let (key, namespace) = (key.to_owned(), text.to_owned());
+        let wrong = Wrong::NoNamespace { key, namespace };
+        (!crate::refactor::is_namespace_text(text)).then_some((at, wrong))
+    };
+    let (all, of) = (
+        settings::options::NEW_ENTITIES_NAMESPACE.key(),
+        settings::options::NEW_ENTITIES_NAMESPACES.key(),
+    );
+    match value {
+        Value::Text(text) if !text.is_empty() => found(At::Whole, all, text).into_iter().collect(),
+        Value::Map(map) => map
+            .iter()
+            .filter_map(|(name, text)| found(At::Key(name.clone()), of, text))
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// Rules of `diagnostics.rules` that Noesis does not have.
