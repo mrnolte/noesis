@@ -3427,8 +3427,8 @@ export type SettingSpecDto = {
 	/**  The key, with `.` between its tables: `write.read_back`. */
 	key: string,
 	/**
-	 *  The form of its value: `bool`, `int`, `millis`, `choice`, `text`, `text-list`, `text-map`, `rules`, `flags`,
-	 *  `targets`.
+	 *  The form of its value: `bool`, `int`, `millis`, `choice`, `theme`, `text`, `text-list`, `text-map`, `rules`,
+	 *  `flags`, `targets`.
 	 */
 	kind: string,
 	/**  The least and greatest valid number, for `int` and `millis`. */

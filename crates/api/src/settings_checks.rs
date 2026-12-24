@@ -1,9 +1,9 @@
 //! What the core checks in settings values beyond their kind, because only it knows the rules, their groups and the
-//! grammar of name sources: every settings file is read with [`CHECKS`].
+//! grammar of name sources. Every settings file is read with [`CHECKS`], and a value is checked by them before it is set.
 
 use settings::{At, Checks, Value, Wrong};
 
-/// The checks of every settings file.
+/// The checks of every value, read or to be set.
 pub(crate) const CHECKS: Checks = Checks(&[
     ("rendering.names", names),
     ("diagnostics.rules", rules),

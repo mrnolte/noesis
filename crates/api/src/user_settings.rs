@@ -173,6 +173,21 @@ impl UserSettings {
         self.change(|path| settings::plan_values(path, changes))
     }
 
+    /// Whether [`change_values`](Self::change_values) could make `changes` in the file as it is; writes nothing.
+    pub(crate) fn plan_values(
+        &self,
+        changes: &[(&'static str, Option<settings::Value>)],
+    ) -> Result<(), ApiError> {
+        settings::plan_values(self.path_to_change()?, changes)?;
+        Ok(())
+    }
+
+    /// The user's file, for a change.
+    fn path_to_change(&self) -> Result<&Utf8Path, ApiError> {
+        self.path()
+            .ok_or_else(|| ApiError::Invalid(msg!("error-no-user-settings-to-change")))
+    }
+
     /// Sets `setting` in the user's file (`None` removes it, so the default counts again), reads the file again and
     /// tells the listeners.
     pub fn set<T: SettingValue>(
@@ -248,9 +263,7 @@ impl UserSettings {
         plan: impl Fn(&Utf8Path) -> Result<settings::Planned, settings::SettingsError>,
     ) -> Result<(), ApiError> {
         const TRIES: usize = 3;
-        let path = self
-            .path()
-            .ok_or_else(|| ApiError::Invalid(msg!("error-no-user-settings-to-change")))?;
+        let path = self.path_to_change()?;
         {
             // One change of this process at a time; other programs are caught by the checked write.
             let _one = self

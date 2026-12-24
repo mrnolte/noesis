@@ -117,8 +117,8 @@ impl SettingValueDto {
 pub struct SettingSpecDto {
     /// The key, with `.` between its tables: `write.read_back`.
     pub key: String,
-    /// The form of its value: `bool`, `int`, `millis`, `choice`, `text`, `text-list`, `text-map`, `rules`, `flags`,
-    /// `targets`.
+    /// The form of its value: `bool`, `int`, `millis`, `choice`, `theme`, `text`, `text-list`, `text-map`, `rules`,
+    /// `flags`, `targets`.
     pub kind: String,
     /// The least and greatest valid number, for `int` and `millis`.
     pub range: Option<(i32, i32)>,

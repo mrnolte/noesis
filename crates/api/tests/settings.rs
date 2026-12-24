@@ -1408,10 +1408,153 @@ fn comments_and_other_options_stay_when_several_change() {
     }
     assert!(!text.contains("missing_declarations"), "{text}");
     assert!(!text.replace("\r\n", "").contains('\n'), "{text:?}");
-    // Read by another reader.
+    // Read back.
     let read = settings::Settings::read(None, Some(&f.project), settings::Checks::default());
     assert_eq!(read.problems().count(), 0);
     assert_eq!(read.get(&options::PROJECT_NAME), Some("Acme".to_owned()));
+}
+
+/// The files are compared byte for byte, so that no reader has to be trusted. A byte order mark means nothing in TOML
+/// and is not written again; undo brings it back.
+#[test]
+fn a_mark_at_the_start_and_characters_beyond_the_bmp_stay_when_several_change() {
+    let f = fixture();
+    write(
+        &f.user,
+        "\u{FEFF}# 𝔘𝔫𝔦 🦉\r\n[appearance]\r\ntheme = \"dark\" # 🌙\r\n",
+    );
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    let file = project_settings(&f.project);
+    let before = "\u{FEFF}# 🦉 ours\r\n[project]\r\nname = \"𝔄cme 🏭\" # 𝔰hown\r\n\r\n[write]\r\nmissing_declarations = \"add\" # 🙃\r\n";
+    write(&file, before);
+    open(&core, &f.project, false);
+    let mut changes = two_of_the_project();
+    changes.push(change(
+        SettingLayer::Project,
+        options::NEW_ENTITIES_NAMESPACE.key(),
+        Some(SettingValueDto::Text("https://e.org/𝔫#".to_owned())),
+    ));
+    changes.push(change(
+        SettingLayer::User,
+        options::APPEARANCE_THEME.key(),
+        Some(SettingValueDto::Text("light".to_owned())),
+    ));
+    core.change_settings(Some(&f.project), changes)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let read = |path: &Utf8Path| fs::read_to_string(path).unwrap_or_default();
+    assert_eq!(
+        read(&file),
+        "version = 1\r\n# 🦉 ours\r\n[project]\r\nname = \"𝔄cme 🏭\" # 𝔰hown\r\n\r\n[write]\r\nread_back = false\r\n\r\n[new_entities]\r\nnamespace = \"https://e.org/𝔫#\"\r\n"
+    );
+    assert_eq!(
+        read(&f.user),
+        "version = 1\r\n# 𝔘𝔫𝔦 🦉\r\n[appearance]\r\ntheme = \"light\" # 🌙\r\n"
+    );
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(read(&file), before);
+}
+
+/// Two options of the project and one of the user.
+fn on_both_layers() -> Vec<SettingChangeDto> {
+    let mut changes = two_of_the_project();
+    changes.push(change(
+        SettingLayer::User,
+        options::CACHE_OFFLINE.key(),
+        Some(SettingValueDto::Bool(true)),
+    ));
+    changes
+}
+
+#[test]
+fn a_file_that_cannot_be_changed_keeps_the_others_as_they_are() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    let file = project_settings(&f.project);
+    open(&core, &f.project, false);
+    // Newer, no TOML, another thing where the change goes; the project has not read any of it.
+    for text in ["version = 99\n", "[write\n", "write = 1\n"] {
+        write(&file, text);
+        assert!(
+            core.change_settings(Some(&f.project), on_both_layers())
+                .is_err(),
+            "{text}"
+        );
+        assert!(!f.user.exists(), "{text}");
+        assert_eq!(fs::read_to_string(&file).unwrap_or_default(), text);
+    }
+}
+
+#[test]
+fn what_was_written_before_a_file_failed_stays_and_counts() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+    let file = project_settings(&f.project);
+    open(&core, &f.project, false);
+    let hold = tasks::pause::hold("user_settings.planned");
+    let changing = {
+        let (core, project) = (core.clone(), f.project.clone());
+        std::thread::spawn(move || core.change_settings(Some(&project), on_both_layers()))
+    };
+    assert!(hold.reached(GUARD));
+    // Broken after every file was looked at.
+    write(&file, "[write\n");
+    hold.release();
+    let failed = changing.join().unwrap_or_else(|_| panic!("panicked"));
+    assert!(failed.is_err());
+    assert!(core.settings().get(&options::CACHE_OFFLINE));
+    assert_eq!(fs::read_to_string(&file).unwrap_or_default(), "[write\n");
+    assert_eq!(undo_len(&core), 0);
+}
+
+#[test]
+fn a_change_never_reaches_a_project_opened_meanwhile() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::none());
+    let other = f.project.with_file_name("other");
+    write(&other.join("main.ttl"), ONTOLOGY);
+    let several = |core: &Core, project: &Utf8Path| {
+        core.change_settings(Some(project), two_of_the_project())
+            .map(drop)
+    };
+    let one = |core: &Core, _: &Utf8Path| {
+        core.set_setting(
+            Layer::Project,
+            options::WRITE_READ_BACK.key(),
+            Some(SettingValueDto::Bool(false)),
+        )
+        .map(drop)
+    };
+    for set in [several as fn(&Core, &Utf8Path) -> _, one] {
+        open(&core, &f.project, false);
+        write(&project_settings(&f.project), COMMENTED);
+        let hold = tasks::pause::hold("settings.planned");
+        let changing = {
+            let (core, project) = (core.clone(), f.project.clone());
+            std::thread::spawn(move || set(&core, &project))
+        };
+        assert!(hold.reached(GUARD));
+        core.close_project(&api::CloseOptions {
+            discard_unsaved: true,
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+        open(&core, &other, false);
+        hold.release();
+        let refused = changing.join().unwrap_or_else(|_| panic!("panicked"));
+        assert_eq!(
+            refused.map_err(|e| e.message().id.to_string()),
+            Err("error-settings-other-project".to_owned())
+        );
+        assert_eq!(
+            fs::read_to_string(project_settings(&f.project)).unwrap_or_default(),
+            COMMENTED
+        );
+        assert!(!project_settings(&other).exists());
+        assert_eq!(undo_len(&core), 0);
+        core.close_project(&api::CloseOptions {
+            discard_unsaved: true,
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
 }
 
 #[test]

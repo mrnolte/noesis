@@ -782,9 +782,12 @@ impl Core {
             msg!("undo-disable-rule", rule = text(rule.to_owned()))
         };
         // Undo, redo and the step itself reload the settings, which resets the diagnostics.
-        self.settings_step(&root.join(settings::PROJECT_SETTINGS), label, || {
-            Ok(settings::with_project_rule(root, rule, setting.as_ref())?)
-        })
+        self.settings_step(
+            &state.session,
+            &root.join(settings::PROJECT_SETTINGS),
+            label,
+            || Ok(settings::with_project_rule(root, rule, setting.as_ref())?),
+        )
     }
 
     /// Switches the group `group` of rules on or off in the project settings; one undoable step as
@@ -804,13 +807,18 @@ impl Core {
         } else {
             msg!("undo-disable-group", group = text(group.to_owned()))
         };
-        self.settings_step(&root.join(settings::PROJECT_SETTINGS), label, || {
-            Ok(settings::with_project_group(
-                root,
-                group,
-                (!enabled).then_some(false),
-            )?)
-        })
+        self.settings_step(
+            &state.session,
+            &root.join(settings::PROJECT_SETTINGS),
+            label,
+            || {
+                Ok(settings::with_project_group(
+                    root,
+                    group,
+                    (!enabled).then_some(false),
+                )?)
+            },
+        )
     }
 
     /// Hides the problem `id`, or every problem of its rule in its file, in `.noesis/suppressions.toml`: one
@@ -832,6 +840,7 @@ impl Core {
         let entry = crate::diagnostic::suppress::entry_for(&state, &snapshot, &diagnostic, scope)?;
         let root = state.settings_to_change()?;
         self.settings_step(
+            &state.session,
             &root.join(settings::SUPPRESSIONS),
             msg!("undo-suppress", rule = text(diagnostic.rule.to_string())),
             || Ok(settings::with_suppression(root, &entry)?),
@@ -869,6 +878,7 @@ impl Core {
             at: shown.at.clone(),
         };
         self.settings_step(
+            &state.session,
             &root.join(settings::SUPPRESSIONS),
             msg!("undo-unsuppress", rule = text(shown.rule.clone())),
             || Ok(settings::without_suppression(root, &expected, shown.index)?),
@@ -901,27 +911,32 @@ impl Core {
         };
         // What the file had instead of `expected`, if it did.
         let found: std::cell::RefCell<Option<Vec<String>>> = std::cell::RefCell::default();
-        let applied = self.settings_step(&root.join(settings::PROJECT_SETTINGS), label, || {
-            settings::with_language_target_changed(root, &file, |entry| {
-                let (ontology, closure) =
-                    crate::diagnostic::language::read_entry(entry).unwrap_or_default();
-                let (shown, texts) = match side {
-                    TargetSide::Ontology => (ontology, &mut entry.ontology),
-                    TargetSide::Closure => (closure, &mut entry.closure),
-                };
-                let shown: Vec<String> = shown.iter().map(ToString::to_string).collect();
-                if shown != expected {
-                    let changed = ApiError::Conflict(root.join(settings::PROJECT_SETTINGS));
-                    *found.borrow_mut() = Some(shown);
-                    return Err(changed);
-                }
-                // The same targets in any order or spelling stay as they are written.
-                if shown != target || texts.len() != target.len() {
-                    texts.clone_from(&target);
-                }
-                Ok(())
-            })
-        });
+        let applied = self.settings_step(
+            &state.session,
+            &root.join(settings::PROJECT_SETTINGS),
+            label,
+            || {
+                settings::with_language_target_changed(root, &file, |entry| {
+                    let (ontology, closure) =
+                        crate::diagnostic::language::read_entry(entry).unwrap_or_default();
+                    let (shown, texts) = match side {
+                        TargetSide::Ontology => (ontology, &mut entry.ontology),
+                        TargetSide::Closure => (closure, &mut entry.closure),
+                    };
+                    let shown: Vec<String> = shown.iter().map(ToString::to_string).collect();
+                    if shown != expected {
+                        let changed = ApiError::Conflict(root.join(settings::PROJECT_SETTINGS));
+                        *found.borrow_mut() = Some(shown);
+                        return Err(changed);
+                    }
+                    // The same targets in any order or spelling stay as they are written.
+                    if shown != target || texts.len() != target.len() {
+                        texts.clone_from(&target);
+                    }
+                    Ok(())
+                })
+            },
+        );
         if let Some(current) = found.into_inner() {
             return Ok(TargetsSet::Changed { current });
         }
@@ -988,12 +1003,13 @@ impl Core {
         }
     }
 
-    /// Changes the settings file `path` as `plan` plans it on the file as it is, in one step on files written only
+    /// Changes the settings file `path` of the project opening `session` as `plan` plans it on the file as it is, in one step on files written only
     /// over the bytes it was planned on. If someone else changed the file between planning and writing, it is planned
     /// again on what it holds then, so that their change stays, up to three times; then it fails with
     /// [`ApiError::Conflict`]. A plan that changes nothing writes nothing and makes no step: the answer has no effect.
     pub(super) fn settings_step(
         &self,
+        session: &Arc<super::Session>,
         path: &Utf8Path,
         label: Message,
         plan: impl Fn() -> Result<settings::Planned, ApiError>,
@@ -1012,7 +1028,7 @@ impl Core {
                 folders: Vec::new(),
                 taken: Vec::new(),
             };
-            match self.run_file_step(step) {
+            match self.run_file_step(session, step) {
                 Err(ApiError::Conflict(_)) if tries < TRIES => tries += 1,
                 result => break result?,
             }

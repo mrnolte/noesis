@@ -300,24 +300,27 @@ impl Core {
         reloaded
     }
 
-    /// Carries out `step` forwards, reloads and records it on the undo stack. If the project closes meanwhile, the
-    /// files stay changed, the step goes into no history and the error says so.
+    /// Carries out `step`, planned for the project opening `session`, forwards, reloads and records it on the undo
+    /// stack. [`ApiError::NoProject`], and nothing happens, if that project is not open any more; if it closes
+    /// meanwhile, the files stay changed, the step goes into no history and the error says so.
     pub(super) fn run_file_step(
         &self,
+        session: &Arc<Session>,
         step: crate::fileops::FileStep,
     ) -> Result<Message, ApiError> {
-        self.run_promised_file_step(step, None)
+        self.run_promised_file_step(session, step, None)
     }
 
     /// [`run_file_step`](Core::run_file_step) for a step whose preview said it can (`Some(true)`) or cannot be undone:
     /// [`ApiError::PreviewChanged`] once undo was turned on or off since, before anything happens.
     fn run_promised_file_step(
         &self,
+        session: &Arc<Session>,
         mut step: crate::fileops::FileStep,
         undoable: Option<bool>,
     ) -> Result<Message, ApiError> {
-        let session = Arc::clone(&self.project()?.session);
         let _one = session.history_turn();
+        self.project_of(session)?;
         // With undo off, the step is dropped once recorded: what it takes is kept only to put it back on failure.
         let keep = self.undo_on()?;
         if undoable.is_some_and(|promised| promised != keep) {
@@ -328,7 +331,7 @@ impl Core {
             .inner
             .turns
             .take(step.changes.iter().map(|c| c.path.as_path()));
-        self.leaves_open_ontologies(&session, &step, false)?;
+        self.leaves_open_ontologies(session, &step, false)?;
         let done = step.apply(false, trash.as_deref(), keep)?;
         drop(turn);
         let label = step.label.clone();
@@ -340,7 +343,7 @@ impl Core {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(token, step);
         let recorded = self.request(|reply| Request::RecordExternal {
-            session: Arc::clone(&session),
+            session: Arc::clone(session),
             label: label.clone(),
             token,
             undoable: keep,
@@ -350,7 +353,7 @@ impl Core {
             session.forget_file_steps(&[token]);
         }
         // The step is done on disk: the project follows it either way.
-        let reloaded = self.after_files(&session, &done);
+        let reloaded = self.after_files(session, &done);
         if !recorded? {
             return Err(ApiError::TaskFailed(msg!(
                 "error-done-not-undoable",
@@ -387,8 +390,9 @@ impl Core {
         let (step, rel) =
             crate::fileops::plan_new_file(&state, &self.inner.snapshots.latest(), request, key)?;
         let path = step.changes.first().map(|c| c.path.clone());
+        let session = Arc::clone(&state.session);
         drop(state);
-        let label = self.run_file_step(step)?;
+        let label = self.run_file_step(&session, step)?;
         let doc = self
             .project()?
             .documents
@@ -454,8 +458,9 @@ impl Core {
             undoable,
             key,
         )?;
+        let session = Arc::clone(&state.session);
         drop(state);
-        self.run_promised_file_step(step, Some(undoable))
+        self.run_promised_file_step(&session, step, Some(undoable))
     }
 
     /// Whether undo is on: what a step on files keeps to undo it with, and what a preview promises.
@@ -493,7 +498,7 @@ impl Core {
             name = text(crate::view::document_name(document))
         );
         let step = crate::diagnostic::external::plan(&state, &operation, None, title)?;
-        let label = self.run_file_step(step)?;
+        let label = self.run_file_step(&state.session, step)?;
         self.diagnostics_reset();
         Ok(AppliedDto {
             revision: self.inner.snapshots.latest().revision().into(),

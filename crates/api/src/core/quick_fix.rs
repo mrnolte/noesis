@@ -17,7 +17,8 @@ pub(super) struct PlannedFix {
 /// What a planned fix changes.
 enum Change {
     Model(Vec<Command>),
-    Files(crate::fileops::FileStep),
+    /// A step on files, with the opening of the project it was planned for.
+    Files(Arc<super::Session>, crate::fileops::FileStep),
 }
 
 impl PlannedFix {
@@ -27,7 +28,7 @@ impl PlannedFix {
             Change::Model(commands) => {
                 crate::diagnostic::fixes::change_key(&self.snapshot, &self.title, commands)
             }
-            Change::Files(step) => crate::diagnostic::external::step_key(step, &self.title),
+            Change::Files(_, step) => crate::diagnostic::external::step_key(step, &self.title),
         }
     }
 }
@@ -95,7 +96,7 @@ impl Core {
                 return Ok(PlannedFix {
                     title,
                     snapshot,
-                    change: Change::Files(step),
+                    change: Change::Files(Arc::clone(&state.session), step),
                 });
             }
             crate::diagnostic::fixes::Action::Commands(commands) => commands,
@@ -126,7 +127,7 @@ impl Core {
     ) -> Result<crate::diagnostic::QuickFixPreview, ApiError> {
         let planned = self.plan_quick_fix(id, fix, input)?;
         Ok(match &planned.change {
-            Change::Files(step) => crate::diagnostic::external::preview(step, planned.title),
+            Change::Files(_, step) => crate::diagnostic::external::preview(step, planned.title),
             Change::Model(commands) => {
                 crate::diagnostic::fixes::preview(&planned.snapshot, planned.title, commands)
             }
@@ -154,10 +155,10 @@ impl Core {
             }
             tasks::pause::point("quick_fix.planned");
             let commands = match planned.change {
-                Change::Files(step) => {
+                Change::Files(session, step) => {
                     // A file the step rewrites must still hold what it held when planned, and a path it makes must
                     // still be free; else it is refused. Quick fixes delete nothing.
-                    self.run_file_step(step)?;
+                    self.run_file_step(&session, step)?;
                     self.diagnostics_reset();
                     return Ok(AppliedDto {
                         revision: self.inner.snapshots.latest().revision().into(),

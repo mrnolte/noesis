@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, MutexGuard, PoisonError};
 
-use camino::Utf8Path;
+use camino::{Utf8Path, Utf8PathBuf};
 use settings::{Applies, Layer, ProjectLayers, Settings, Value, options};
 
 use super::{Core, Request};
@@ -198,13 +198,14 @@ impl Core {
             Ok(AppliedDto::none(self.inner.snapshots.latest().revision()))
         } else {
             let state = self.project()?;
-            self.change_project_file(state.settings_to_change()?, layer, &[change])
+            self.change_project_file(&state, layer, &[change])
         }
     }
 
     /// Makes `changes` as [`set_setting`](Core::set_setting) does, all or, if one is not valid, none; `project` is the
     /// folder of the project those of project layers are for, refused if it is not the open one. Each file is written
-    /// once, the user's first, and the changes of a project file are one undoable step. If a file cannot be written,
+    /// once, the user's first, and the changes of a project file are one undoable step. A file that cannot be changed
+    /// (broken, of a newer version) refuses them all before the first is written; if writing one fails all the same,
     /// the changes of the files before it stay.
     pub fn change_settings(
         &self,
@@ -235,39 +236,54 @@ impl Core {
             None
         };
         let user = of(Layer::User);
+        let of_project: Vec<(Layer, Vec<Checked>)> = [Layer::Project, Layer::ProjectLocal]
+            .map(|layer| (layer, of(layer)))
+            .into_iter()
+            .filter(|(_, own)| !own.is_empty())
+            .collect();
+        // Planned once for nothing but its refusal.
+        if !user.is_empty() {
+            self.inner.user_settings.plan_values(&user)?;
+        }
+        if let Some(state) = &state {
+            for (layer, own) in &of_project {
+                settings::plan_values(&settings_file(state.settings_to_change()?, *layer), own)?;
+            }
+        }
         if !user.is_empty() {
             self.inner.user_settings.change_values(&user)?;
         }
         let mut applied = AppliedDto::none(self.inner.snapshots.latest().revision());
         if let Some(state) = state {
-            for layer in [Layer::Project, Layer::ProjectLocal] {
-                let own = of(layer);
-                if !own.is_empty() {
-                    applied = self.change_project_file(state.settings_to_change()?, layer, &own)?;
-                }
+            for (layer, own) in &of_project {
+                applied = self.change_project_file(&state, *layer, own)?;
             }
         }
         Ok(applied)
     }
 
-    /// Makes `changes` in the file of the project layer `layer` of the project in `root`, as one undoable step.
+    /// Makes `changes` in the file of the project layer `layer` of the project `state`, as one undoable step; refused
+    /// if that project is not open any more.
     fn change_project_file(
         &self,
-        root: &Utf8Path,
+        state: &ProjectState,
         layer: Layer,
         changes: &[Checked],
     ) -> Result<AppliedDto, ApiError> {
-        let file = root.join(if layer == Layer::ProjectLocal {
-            settings::LOCAL_SETTINGS
-        } else {
-            settings::PROJECT_SETTINGS
-        });
+        let root = state.settings_to_change()?;
+        let file = settings_file(root, layer);
         let label = match changes {
             [(key, _)] => msg!("undo-change-setting", key = text(*key)),
             _ => msg!("undo-change-settings"),
         };
-        let applied =
-            self.settings_step(&file, label, || Ok(settings::plan_values(&file, changes)?))?;
+        let applied = self
+            .settings_step(&state.session, &file, label, || {
+                Ok(settings::plan_values(&file, changes)?)
+            })
+            .map_err(|err| match err {
+                ApiError::NoProject => ApiError::Invalid(msg!("error-settings-other-project")),
+                err => err,
+            })?;
         // The change is made and undoable; keeping the file out of Git is a help on top that may fail.
         if layer == Layer::ProjectLocal
             && let Err(err) = crate::settings_dto::ignore_local_settings(root)
@@ -276,6 +292,15 @@ impl Core {
         }
         Ok(applied)
     }
+}
+
+/// The file of the project layer `layer` of the project in `root`.
+fn settings_file(root: &Utf8Path, layer: Layer) -> Utf8PathBuf {
+    root.join(if layer == Layer::ProjectLocal {
+        settings::LOCAL_SETTINGS
+    } else {
+        settings::PROJECT_SETTINGS
+    })
 }
 
 #[cfg(test)]
