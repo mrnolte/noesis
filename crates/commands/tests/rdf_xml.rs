@@ -1485,3 +1485,92 @@ fn two_properties_share_one_new_rubric_banner() {
     let count = new.matches("// Object Properties").count();
     assert_eq!(count, 1, "banner count was {count}.");
 }
+
+/// A rubric that lost its last node element keeps its banner, and the next element goes below it: in the same step, in
+/// a later one, and beside a new rubric at the same place.
+#[test]
+fn a_rubric_filled_again_keeps_its_one_banner() {
+    let (mut writer, doc) = open(OWLAPI);
+    ok(apply(
+        &mut writer,
+        vec![Command::AddComponent {
+            doc,
+            component: declare_property("p"),
+        }],
+    ));
+    let text = text_of(&writer, doc);
+    let add = |doc, component| Command::AddComponent { doc, component };
+    let data = comp(horned_owl::model::DeclareDataProperty(
+        Build::new_arc().data_property(format!("{EX}d")),
+    ));
+    let annotation = comp(horned_owl::model::DeclareAnnotationProperty(
+        Build::new_arc().annotation_property("http://example.org/comment"),
+    ));
+    let check = |text: &str| {
+        for title in [
+            "// Annotation properties",
+            "// Object Properties",
+            "// Data properties",
+            "// Classes",
+        ] {
+            assert_eq!(text.matches(title).count(), 1, "{title}\n{text}");
+        }
+        let order = [
+            "// Annotation properties",
+            "<owl:AnnotationProperty ",
+            "// Object Properties",
+            "<owl:ObjectProperty ",
+            "// Data properties",
+            "<owl:DatatypeProperty ",
+            "// Classes",
+            "<owl:Class ",
+        ]
+        .map(|needle| some(text.find(needle), needle));
+        assert!(order.is_sorted(), "{order:?}\n{text}");
+    };
+    for steps in [1, 2] {
+        let (mut writer, doc) = open(&text);
+        let remove = Command::RemoveComponent {
+            id: key_of(&writer, doc, &declare_property("p")),
+        };
+        let mut fill = vec![
+            add(doc, declare_property("q")),
+            add(doc, data.clone()),
+            add(doc, annotation.clone()),
+        ];
+        if steps == 1 {
+            fill.insert(0, remove);
+        } else {
+            ok(apply(&mut writer, vec![remove]));
+        }
+        ok(apply(&mut writer, fill));
+        check(&text_of(&writer, doc));
+        assert_text_is_model(&writer, doc);
+        for _ in 0..steps {
+            ok(writer.undo());
+        }
+        assert_eq!(text_of(&writer, doc), text);
+    }
+}
+
+/// A comment that only looks like the banner of a rubric, or one below other node elements, is none to go below.
+#[test]
+fn an_empty_rubric_is_found_by_its_banner_alone() {
+    let (mut writer, doc) = open(&OWLAPI.replace(
+        "    <!-- http://example.org/o#A -->",
+        "    <!-- see // Object Properties below -->\n\n    <!-- http://example.org/o#A -->",
+    ));
+    ok(apply(
+        &mut writer,
+        vec![Command::AddComponent {
+            doc,
+            component: declare_property("p"),
+        }],
+    ));
+    let text = text_of(&writer, doc);
+    let property = some(text.find("<owl:ObjectProperty "), "property");
+    assert!(
+        property < some(text.find("// Classes"), "classes"),
+        "{text}"
+    );
+}

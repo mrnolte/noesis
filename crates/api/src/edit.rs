@@ -919,28 +919,27 @@ fn prefix(
 
 /// The transaction that copies the components `ids` into the current ontology („Copy to Current
 /// Ontology“ for read-only rows), with their annotations; what it has already is left out. An axiom about an anonymous
-/// individual is not: the one of the same label there can be another, and applying refuses an equal axiom.
+/// individual is not: the one of the same label there is another ([`Command::CopyComponents`]).
 pub(crate) fn plan_copy(
     snapshot: &Snapshot,
     ids: &[AxiomIdDto],
     expected: RevisionDto,
 ) -> Result<Transaction, ApiError> {
     let target = current(snapshot)?;
-    let mut commands = Vec::new();
+    let mut copied: Vec<AxiomId> = Vec::new();
+    let mut seen = BTreeSet::new();
     let mut coming = BTreeSet::new();
     for id in ids {
-        let comp = component(snapshot, (*id).into())?;
-        if model::rdf::anonymous_names(comp).is_empty()
-            && (target.store().find(comp).is_some() || !coming.insert(comp))
-        {
+        let id = AxiomId::from(*id);
+        let comp = component(snapshot, id)?;
+        let known = model::rdf::anonymous_names(comp).is_empty()
+            && (target.store().find(comp).is_some() || !coming.insert(comp));
+        if known || id.doc == target.id() || !seen.insert(id) {
             continue;
         }
-        commands.push(Command::AddComponent {
-            doc: target.id(),
-            component: comp.clone().into(),
-        });
+        copied.push(id);
     }
-    if commands.is_empty() {
+    if copied.is_empty() {
         return Err(ApiError::Invalid(format!(
             "{} has {} already",
             crate::view::document_name(target),
@@ -954,14 +953,17 @@ pub(crate) fn plan_copy(
     Ok(Transaction {
         label: format!(
             "Copy {} to {}",
-            if commands.len() == 1 {
+            if copied.len() == 1 {
                 "Axiom".to_owned()
             } else {
-                format!("{} Axioms", commands.len())
+                format!("{} Axioms", copied.len())
             },
             crate::view::document_name(target)
         ),
-        commands,
+        commands: vec![Command::CopyComponents {
+            ids: copied,
+            to: target.id(),
+        }],
         expected: expected.into(),
     })
 }

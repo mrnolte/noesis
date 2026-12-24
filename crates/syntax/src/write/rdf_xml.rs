@@ -760,6 +760,19 @@ pub(crate) enum Rubric {
 }
 
 impl Rubric {
+    const ALL: [Rubric; 10] = [
+        Rubric::Header,
+        Rubric::AnnotationProperties,
+        Rubric::Datatypes,
+        Rubric::ObjectProperties,
+        Rubric::DataProperties,
+        Rubric::Classes,
+        Rubric::Individuals,
+        Rubric::Annotations,
+        Rubric::General,
+        Rubric::Rules,
+    ];
+
     fn title(self) -> &'static str {
         match self {
             Rubric::Header => "",
@@ -773,6 +786,23 @@ impl Rubric {
             Rubric::General => "General axioms",
             Rubric::Rules => "Rules",
         }
+    }
+
+    /// The rubric whose banner ([`Layout::banner`]) `comment` is: its title alone between lines of slashes.
+    fn of_banner(comment: &str) -> Option<Rubric> {
+        let mut lines = comment
+            .strip_prefix("<!--")?
+            .strip_suffix("-->")?
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && *line != "//");
+        let slashes = |line: &str| line.len() > 2 && line.bytes().all(|b| b == b'/');
+        let (above, title, below) = (lines.next()?, lines.next()?, lines.next()?);
+        if !slashes(above) || !slashes(below) || lines.next().is_some() {
+            return None;
+        }
+        let title = title.strip_prefix("//")?.trim();
+        Rubric::ALL.into_iter().find(|r| r.title() == title)
     }
 
     /// The rubric of an entity of type `iri`.
@@ -857,7 +887,7 @@ pub(crate) fn block_rubric(text: &Text, xml: &XmlIndex, block: XmlBlockRef<'_>) 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Place {
     at: usize,
-    /// The document has no node element of the rubric yet.
+    /// The document has neither a node element nor a banner of the rubric yet.
     new_rubric: bool,
     /// The entities of the rubric stand in the order of their IRIs.
     sorted: bool,
@@ -999,20 +1029,56 @@ impl<'a> Rubrics<'a> {
                 sorted,
             };
         }
-        // A new rubric: after the last node element of the rubrics before it.
+        // After the last node element of the rubrics before it, and below the banner that it or the last of them
+        // without node elements left there.
         let before = self
             .entries
             .iter()
             .rev()
             .find(|(b, r, _)| *r < rubric && !self.deleted.contains(b));
+        let start = match before {
+            Some((b, _, _)) => attached_end(text, xml, *b, self.first, &self.deleted),
+            None => root_end,
+        };
+        let above = self
+            .empty_banners(text, xml, start)
+            .into_iter()
+            .filter(|(r, _)| *r <= rubric)
+            .max_by_key(|(r, _)| *r);
         Place {
-            at: match before {
-                Some((b, _, _)) => attached_end(text, xml, *b, self.first, &self.deleted),
-                None => root_end,
-            },
-            new_rubric: true,
+            at: above.map_or(start, |(_, end)| end),
+            new_rubric: above.is_none_or(|(r, _)| r != rubric),
             sorted: true,
         }
+    }
+
+    /// The banner comments between `start`, the end of a node element, and the next one that stays, with the end of
+    /// each: those of rubrics without node elements, and that of the next one.
+    fn empty_banners(&self, text: &Text, xml: &XmlIndex, start: usize) -> Vec<(Rubric, usize)> {
+        let mut found = Vec::new();
+        let mut comments = |mut at: usize, end: usize| {
+            while let Some(open) = text.find_in(at..end, "<!--")
+                && let Some(close) = text.find_in(open..end, "-->")
+            {
+                at = close + "-->".len();
+                if let Some(rubric) = Rubric::of_banner(&text.slice(open..at)) {
+                    found.push((rubric, at));
+                }
+            }
+        };
+        let blocks = xml.blocks();
+        let mut next = blocks.partition_point(|block| block.range().start < start);
+        let mut at = start;
+        while let Some(block) = blocks.get(next) {
+            comments(at, block.range().start);
+            at = block.range().end;
+            if !self.deleted.contains(&(next + self.first)) {
+                return found;
+            }
+            next += 1;
+        }
+        comments(at, text.len());
+        found
     }
 }
 
@@ -1653,18 +1719,6 @@ mod tests {
             })
             .collect();
         testkit::require_present(&entries);
-        let rubrics = [
-            Rubric::Header,
-            Rubric::AnnotationProperties,
-            Rubric::Datatypes,
-            Rubric::ObjectProperties,
-            Rubric::DataProperties,
-            Rubric::Classes,
-            Rubric::Individuals,
-            Rubric::Annotations,
-            Rubric::General,
-            Rubric::Rules,
-        ];
         for entry in entries {
             let tree = crate::parse(
                 SyntaxLanguage::RdfXml,
@@ -1685,7 +1739,7 @@ mod tests {
                 let scanned = Rubrics::scan(text, xml, first, &deleted);
                 assert_eq!(kept.entries, scanned.entries, "{entry}");
                 assert!(!kept.entries.is_empty(), "{entry}");
-                for rubric in rubrics {
+                for rubric in Rubric::ALL {
                     for iri in &iris {
                         assert_eq!(
                             kept.place(text, xml, rubric, *iri),

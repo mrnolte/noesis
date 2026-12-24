@@ -82,6 +82,15 @@ export interface Filtered<N> {
 
 const SEP = "\u0000";
 
+/** The places of the rows of levels among their siblings: by the key of the row above, then by their own. */
+type Places = Map<string | null, Map<string, number>>;
+
+/** The key of the row above the row `key`. */
+function parentOf(key: string): string | null {
+  const cut = key.lastIndexOf(SEP);
+  return cut < 0 ? null : key.slice(0, cut);
+}
+
 /** What a tree keeps for the saved state. */
 export interface TreeSnapshot {
   open: string[];
@@ -211,8 +220,10 @@ export class TreeModel<N> {
    *  the key of the last, or `null` if one is not there. */
   async revealPlaces(ids: string[], places: number[]): Promise<string | null> {
     if (this.filtered) await this.filter("");
-    const key = await this.openPath(ids, places);
-    if (key === null) return null;
+    const path = this.path(ids.join(SEP));
+    const key = path[path.length - 1];
+    const there = await this.openRows([], [key], Object.fromEntries(path.map((above, i) => [above, places[i] ?? -1])));
+    if (!there.has(key)) return null;
     this.selected = key;
     this.selection.only(key);
     this.revealed++;
@@ -224,8 +235,9 @@ export class TreeModel<N> {
   snapshot(): TreeSnapshot {
     const selection = [...this.selection.keys];
     const places: Record<string, number> = {};
+    const known: Places = new Map();
     for (const key of [...this.open, ...selection, ...(this.selected === null ? [] : [this.selected])]) {
-      const at = this.placeOf(key);
+      const at = this.placeOf(key, known);
       if (at !== null) places[key] = at;
     }
     return { open: [...this.open], selected: this.selected, selection, places };
@@ -234,18 +246,7 @@ export class TreeModel<N> {
   /** Opens again the rows of `open` and selects `selection`, else `selected`, as far as they are there: the pages
    *  that `places` names for them load. */
   async restore(open: string[], selected: string | null, selection: string[] = [], places: Record<string, number> = {}) {
-    const ids = (key: string) => key.split(SEP);
-    const where = (key: string) => this.path(key).map((k) => places[k] ?? -1);
-    const keys = [...open].sort((a, b) => ids(a).length - ids(b).length);
-    for (const key of keys) {
-      if (this.open.has(key)) continue;
-      const found = await this.openPath(ids(key), where(key));
-      if (found === null) continue;
-      const row = this.rows.find((r) => r.key === found);
-      if (row) await this.expand(row);
-    }
-    const wanted = [...selection, ...(selected === null ? [] : [selected])];
-    for (const key of wanted) await this.openPath(ids(key), where(key));
+    await this.openRows(open, [...selection, ...(selected === null ? [] : [selected])], places);
     const there = new Set(this.nodeKeys());
     const kept = selection.filter((key) => there.has(key));
     if (selected !== null && there.has(selected)) this.selected = selected;
@@ -430,24 +431,51 @@ export class TreeModel<N> {
     if (this.selection.focus !== null && !there.has(this.selection.focus)) this.selection.focus = this.selected;
   }
 
-  /** Opens the rows down the path of `ids` but the last, loading the page at each of `places` (a negative place:
-   *  wherever it is loaded), and returns the key of the last, or `null` if one is not there. */
-  private async openPath(ids: string[], places: number[]): Promise<string | null> {
-    let parent: string | null = null;
-    let node: N | null = null;
-    for (let i = 0; i < ids.length; i++) {
-      const at = places[i] ?? -1;
-      const page = Math.floor(at / PAGE);
-      const state = this.levels.get(parent)?.pages.get(page);
-      if (at >= 0 && state !== "loaded") await this.page(parent, node, page);
-      const key: string = parent === null ? ids[i] : `${parent}${SEP}${ids[i]}`;
-      const row = this.rows.find((r) => r.key === key);
-      if (!row?.node) return null;
-      if (i < ids.length - 1) await this.expand(row);
-      parent = key;
-      node = row.node;
+  /** Opens the rows `open` with every row above them, and every row above those of `reach`, as far as they are there,
+   *  loading the pages that `places` names (a row without a place: wherever it is loaded). One depth opens after the
+   *  other, at once each: the pages of a level load once and its nodes are looked through once, however many rows open
+   *  in it. Returns the keys that are there. */
+  private async openRows(open: string[], reach: string[], places: Record<string, number>): Promise<Set<string>> {
+    const opening = new Set(open.flatMap((key) => this.path(key)));
+    const depths: Set<string>[] = [];
+    const add = (key: string, depth: number) => (depths[depth] ??= new Set()).add(key);
+    for (const key of opening) add(key, key.split(SEP).length - 1);
+    for (const key of reach) {
+      const path = this.path(key);
+      path.forEach(add);
+      for (const above of path.slice(0, -1)) opening.add(above);
     }
-    return parent;
+    const there = new Map<string | null, N | null>([[null, null]]);
+    for (const keys of depths) {
+      const wanted = new Map<string, Wanted<N>>();
+      const below = new Map<string | null, Set<string>>();
+      for (const key of keys) {
+        const parent = parentOf(key);
+        const node = there.get(parent);
+        if (node === undefined) continue;
+        const siblings = below.get(parent);
+        if (siblings) siblings.add(key);
+        else below.set(parent, new Set([key]));
+        const at = places[key] ?? -1;
+        const page = Math.floor(at / PAGE);
+        if (at >= 0 && this.levels.get(parent)?.pages.get(page) !== "loaded") wanted.set(`${parent ?? ""}${SEP}${page}`, { key: parent, node, page });
+      }
+      await this.loadPages([...wanted.values()]);
+      const rows: { key: string; node: N }[] = [];
+      for (const [parent, siblings] of below) {
+        for (const node of this.levels.get(parent)?.nodes ?? []) {
+          if (node === undefined) continue;
+          const key = this.key(parent, node);
+          if (!siblings.has(key)) continue;
+          there.set(key, node);
+          if (opening.has(key) && !this.open.has(key) && this.source.expandable(node)) rows.push({ key, node });
+        }
+      }
+      if (rows.length === 0) continue;
+      this.open = new Set([...this.open, ...rows.map((row) => row.key)]);
+      await this.loadPages(rows.filter((row) => this.firstMissing(row.key)).map((row) => ({ ...row, page: 0 })));
+    }
+    return new Set([...there.keys()].filter((key) => key !== null));
   }
 
   /** The focus and the selection of a row that was loading go on to the row of the node now in its place. */
@@ -468,15 +496,21 @@ export class TreeModel<N> {
     if (keys.some((key, i) => key !== selection.keys[i])) selection.keys = [...new Set(keys)];
   }
 
-  /** Where the row `key` is among its siblings, if its level knows; a skeleton row's key says it. */
-  private placeOf(key: string): number | null {
+  /** Where the row `key` is among its siblings, if its level knows; a skeleton row's key says it. `known` keeps the
+   *  places of each level looked through, for asking about many rows. */
+  private placeOf(key: string, known: Places = new Map()): number | null {
     const skeleton = key.lastIndexOf(`${SEP}${SEP}`);
     if (skeleton >= 0) return Number(key.slice(skeleton + 2));
-    const cut = key.lastIndexOf(SEP);
-    const parent = cut < 0 ? null : key.slice(0, cut);
-    const id = cut < 0 ? key : key.slice(cut + 1);
-    const at = this.levels.get(parent)?.nodes.findIndex((n) => n !== undefined && this.source.id(n) === id) ?? -1;
-    return at < 0 ? null : at;
+    const parent = parentOf(key);
+    let places = known.get(parent);
+    if (places === undefined) {
+      places = new Map();
+      for (const [at, node] of (this.levels.get(parent)?.nodes ?? []).entries()) {
+        if (node !== undefined) places.set(this.key(parent, node), at);
+      }
+      known.set(parent, places);
+    }
+    return places.get(key) ?? null;
   }
 
   /** The node at the path `key`. */

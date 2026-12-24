@@ -23,6 +23,7 @@ pub enum Spec {
     SetPrefix(usize, usize, usize),
     RemovePrefix(usize, usize),
     Move(Vec<usize>, usize),
+    Copy(Vec<usize>, usize),
     Current(Option<usize>),
 }
 
@@ -103,7 +104,9 @@ pub fn spec() -> impl Strategy<Value = Spec> {
         1 => (0..docs, 0..PREFIXES.len(), 0..NAMESPACES.len())
             .prop_map(|(d, p, n)| Spec::SetPrefix(d, p, n)),
         1 => (0..docs, 0..PREFIXES.len()).prop_map(|(d, p)| Spec::RemovePrefix(d, p)),
-        2 => (prop::collection::vec(id, 1..3), 0..docs).prop_map(|(i, d)| Spec::Move(i, d)),
+        2 => (prop::collection::vec(id.clone(), 1..3), 0..docs)
+            .prop_map(|(i, d)| Spec::Move(i, d)),
+        1 => (prop::collection::vec(id, 1..3), 0..docs).prop_map(|(i, d)| Spec::Copy(i, d)),
         1 => prop::option::of(0..docs).prop_map(Spec::Current),
     ]
 }
@@ -191,6 +194,10 @@ pub fn resolve(
                 prefix: PREFIXES[*p].to_owned(),
             },
             Spec::Move(ids, d) => Command::MoveComponents {
+                ids: ids.iter().map(|i| id(*i)).collect(),
+                to: docs[*d],
+            },
+            Spec::Copy(ids, d) => Command::CopyComponents {
                 ids: ids.iter().map(|i| id(*i)).collect(),
                 to: docs[*d],
             },

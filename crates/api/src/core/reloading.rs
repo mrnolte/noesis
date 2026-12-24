@@ -671,6 +671,7 @@ impl Core {
             label: "Settings Follow Moved Files".to_owned(),
             changes,
             folders: Vec::new(),
+            taken: Vec::new(),
         };
         let paths = step.apply(false, None, true)?.paths;
         Ok((step, paths))

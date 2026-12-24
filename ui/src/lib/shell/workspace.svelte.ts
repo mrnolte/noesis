@@ -508,6 +508,8 @@ export class Workspace {
   private stream: EventStream | null = null;
   /** The revision each document changed at last, in whichever window. */
   private changedAt = new Map<number, number>();
+  /** The tabs of ontologies whose files are gone that are about to ask before they close, or do. */
+  private closingGone = new WeakSet<Tab>();
   /** The ontologies the app was told last that the tabs show, and when it has them. */
   private shownDocs: { session: ProjectSession; key: string } | null = null;
   private shownDocsUpdate: Promise<unknown> = Promise.resolve();
@@ -1460,39 +1462,63 @@ export class Workspace {
 
   /** Closes `tab`, which shows the ontology `doc` whose file is gone: asks first, unless another window shows it too.
    *  Closed without saving, the ontology goes with its changes; not if another window shows it by the time of the
-   *  answer, or changed it since the question: then the tab stays. */
+   *  answer, or changed it since the question: then the tab stays. While one attempt waits, another does nothing. */
   private async closeGone(tab: Tab, doc: DocRef, close: () => void) {
+    if (this.closingGone.has(tab)) return;
+    this.closingGone.add(tab);
+    const over = () => void this.closingGone.delete(tab);
     const session = this.session;
     const stays = () => session.alive && this.tab(tab.id) === tab && this.focusTab !== tab;
     const elsewhere = () => commands.documentShownElsewhere(doc.id).catch(() => false);
-    const asked = this.changedAt.get(doc.id);
-    const unchanged = () => stays() && this.changedAt.get(doc.id) === asked;
+    // What was typed right before belongs to what the question is about.
+    await session.settle({ docs: [doc.id] });
+    const asked = this.knownRevision(doc.id);
+    const unchanged = () => (this.changedAt.get(doc.id) ?? 0) <= asked;
     const shown = await elsewhere();
-    if (!stays()) return;
-    if (shown) return close();
+    if (!stays()) return over();
+    if (shown || this.goneOntology(tab.target) === null) {
+      over();
+      return close();
+    }
+    const discard = async () => {
+      try {
+        await call(commands.reloadDocuments([doc.id], true));
+        if (stays()) this.removeTab(tab.id, false);
+      } catch (err) {
+        if (session.alive) this.report(err);
+      }
+    };
+    const answered = async (save: boolean) => {
+      if (!stays()) return;
+      // Saved, or there again meanwhile: an ontology like any other.
+      const there = this.goneOntology(tab.target) === null;
+      if (save && !(await (there ? session.saving.save([doc.id]) : session.saving.saveGone(doc.id)))) return;
+      if (there || save) return stays() ? close() : undefined;
+      const shownNow = await elsewhere();
+      if (!stays()) return;
+      if (!unchanged()) {
+        this.notify({ kind: "warning", text: `${this.fileName(doc.id)} Changed Meanwhile: Its Tab Stays Open` });
+        return;
+      }
+      if (shownNow) return close();
+      this.guardTabRemoval([tab], "Close", (commit) => {
+        if (commit()) void discard();
+      }, undefined, () => stays() && unchanged());
+    };
     session.saving.show({
       type: "closeText",
       path: doc.path.path,
       doc: doc.id,
-      proceed: async (save) => {
-        if (!stays()) return;
-        if (save && !(await session.saving.save([doc.id]))) return;
-        // Saved, or there again meanwhile: an ontology like any other.
-        if (this.goneOntology(tab.target) === null || save) return stays() ? close() : undefined;
-        const shownNow = await elsewhere();
-        if (!unchanged()) return;
-        if (shownNow) return close();
-        this.guardTabRemoval([tab], "Close", async (commit) => {
-          if (!commit()) return;
-          try {
-            await call(commands.reloadDocuments([doc.id], true));
-            if (stays()) this.removeTab(tab.id, false);
-          } catch (err) {
-            if (session.alive) this.report(err);
-          }
-        }, undefined, unchanged);
-      },
+      cancel: over,
+      proceed: (save) => answered(save).finally(over),
     });
+  }
+
+  /** The latest revision of the ontology `doc` this window knows: the changes it was told of, and the text its own
+   *  editors are at, which can be ahead of that. */
+  private knownRevision(doc: number): number {
+    const editors = [...this.session.inputs].flatMap((input) => (input.doc === doc ? [input.base] : []));
+    return Math.max(this.changedAt.get(doc) ?? 0, ...editors);
   }
 
   /** Handles the save decision about a text file, or an ontology whose file is gone, before removing a tab. */

@@ -1,6 +1,6 @@
 //! Model changes written into the source text.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use commands::{Accept, Command, ReadBack, Rejection, ViolationKind, Writer};
@@ -2667,7 +2667,8 @@ fn hash_comments(text: &str) -> Vec<&str> {
 }
 
 /// Comments between the entries of a statement or a frame stay, each once and in order, whichever entries go and
-/// whether a new one comes.
+/// whether a new one comes. In Turtle one may move: the comment beside the entry that is the last one now stays beside
+/// it, after the full stop.
 #[test]
 fn comments_between_entries_stay() {
     let label = |value: &str| {
@@ -2693,7 +2694,7 @@ fn comments_between_entries_stay() {
         "Prefix: : <{EX}>\nPrefix: rdfs: <http://www.w3.org/2000/01/rdf-schema#>\n\nOntology: <{EX}o>\n\nClass: :A\n\nClass: :B\n\nClass: :C\n\nClass: :D\n    # two\n    Annotations: \n        rdfs:label \"d\" # three\n    SubClassOf: \n        :A, # four\n        # five\n        :B,\n        :C\n"
     );
     for (format, text) in [(Format::Turtle, turtle), (Format::Manchester, manchester)] {
-        let expected: BTreeSet<&str> = hash_comments(&text).into_iter().collect();
+        let expected = hash_comments(&text);
         let old = [
             sub_class_of("D", "A"),
             sub_class_of("D", "B"),
@@ -2727,16 +2728,80 @@ fn comments_between_entries_stay() {
                 assert_text_is_model(&writer, doc, format);
                 let new = text_of(&writer, doc);
                 let found = hash_comments(&new);
+                let without = |comments: &[&str], moved: &str| -> Vec<String> {
+                    let rest = comments.iter().filter(|comment| **comment != moved);
+                    rest.map(ToString::to_string).collect()
+                };
                 assert_eq!(found.len(), expected.len(), "{removed:b}\n{new}");
-                assert_eq!(
-                    found.into_iter().collect::<BTreeSet<_>>(),
-                    expected,
-                    "{removed:b}\n{new}"
-                );
+                let one_moved = format == Format::Turtle
+                    && expected.iter().any(|moved| {
+                        found.contains(moved) && without(&found, moved) == without(&expected, moved)
+                    });
+                assert!(found == expected || one_moved, "{removed:b}\n{new}");
                 ok(writer.undo());
                 assert_eq!(text_of(&writer, doc), text);
                 ok(writer.redo());
                 assert_eq!(text_of(&writer, doc), new);
+            }
+        }
+    }
+}
+
+/// A comment before an IRI of a Manchester header stays when the IRI goes, on its own line.
+#[test]
+fn a_comment_in_the_head_of_a_header_stays_when_an_iri_goes() {
+    let rest = "\n\nClass: :A\n";
+    let annotations = "\n# note\nAnnotations: rdfs:label \"o\"\n\nClass: :A\n";
+    for eol in ["\n", "\r\n"] {
+        for (head, version, both) in [
+            (
+                "Ontology: <http://e/o>\n# Stand 2024\n<http://e/o/1>",
+                "Ontology: <http://e/o>\n# Stand 2024",
+                "Ontology:\n# Stand 2024",
+            ),
+            (
+                "Ontology: # first\n  <http://e/o> # second\n  <http://e/o/1>",
+                "Ontology: # first\n  <http://e/o> # second",
+                "Ontology: # first\n # second",
+            ),
+        ] {
+            for tail in [
+                rest,
+                " Annotations: rdfs:label \"o\"\n\nClass: :A\n",
+                annotations,
+            ] {
+                for (gone, kept) in [(1, version), (2, both)] {
+                    let prefixes = format!(
+                        "Prefix: : <{EX}>\nPrefix: rdfs: <http://www.w3.org/2000/01/rdf-schema#>\n\n"
+                    );
+                    let text = format!("{prefixes}{head}{tail}").replace('\n', eol);
+                    let mut writer = Writer::new();
+                    let doc = input::read_document(&mut writer, Format::Manchester, &text);
+                    let commands = [
+                        Command::SetVersionIri { doc, iri: None },
+                        Command::SetOntologyIri { doc, iri: None },
+                    ];
+                    apply(&mut writer, commands.into_iter().take(gone).collect());
+                    let new = text_of(&writer, doc);
+                    let comments = |text: &str| -> Vec<String> {
+                        text.lines()
+                            .filter_map(|line| line.split_once("# "))
+                            .map(|(_, comment)| comment.trim_end().to_owned())
+                            .collect()
+                    };
+                    assert_eq!(comments(&new), comments(&text), "{gone}\n{new}");
+                    assert!(!new.contains("<http://e/o/1>"), "{new}");
+                    if tail == rest {
+                        let expected = format!("{prefixes}{kept}{tail}").replace('\n', eol);
+                        assert_eq!(new, expected);
+                    }
+                    // Without any IRI the text has no ontology ID to read, the model an empty one.
+                    if gone == 1 {
+                        assert_text_is_model(&writer, doc, Format::Manchester);
+                    }
+                    ok(writer.undo());
+                    assert_eq!(text_of(&writer, doc), text);
+                }
             }
         }
     }

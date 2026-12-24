@@ -406,29 +406,51 @@ impl Frame<'_, '_> {
             Some(k) => text.slice(start..k.end_byte()).into_owned(),
             None => "Ontology:".to_owned(),
         };
+        // A comment whose line end went with the IRI after it: the next text brings one, or gets one.
+        let mut open = false;
+        let ends_line = |next: &str| {
+            next.trim_start_matches([' ', '\t'])
+                .starts_with(['\n', '\r'])
+        };
+        let mut push = |open: &mut bool, next: &str| {
+            if std::mem::take(open) && !ends_line(next) {
+                out.push_str(self.style.eol);
+            }
+            out.push_str(next);
+        };
         for (old, new) in [
             (find("ontology_iri"), &new.iri),
             (find("version_iri"), &new.version),
         ] {
             match (old, new) {
                 (Some(node), Some((full, written))) => {
-                    out.push_str(&text.slice(at..node.start_byte()));
+                    let gap = text.slice(at..node.start_byte());
                     let old_text = &*text.slice(node.byte_range());
-                    if expand(old_text, self.prefixes).as_deref() == Some(full.as_str()) {
-                        out.push_str(old_text);
-                    } else {
-                        out.push_str(written);
+                    let same = expand(old_text, self.prefixes).as_deref() == Some(full.as_str());
+                    push(
+                        &mut open,
+                        &format!("{gap}{}", if same { old_text } else { written.as_str() }),
+                    );
+                    at = node.end_byte();
+                }
+                (None, Some((_, written))) => push(&mut open, &format!(" {written}")),
+                // The IRI goes with the gap before it, but for the comments in it.
+                (Some(node), None) => {
+                    let gap = text.slice(at..node.start_byte());
+                    if gap.contains('#') {
+                        push(&mut open, gap.trim_end());
+                        open = true;
                     }
                     at = node.end_byte();
                 }
-                (None, Some((_, written))) => {
-                    out.push(' ');
-                    out.push_str(written);
-                }
-                // The IRI goes with the gap before it.
-                (Some(node), None) => at = node.end_byte(),
                 (None, None) => {}
             }
+        }
+        let follows = (at..text.len())
+            .filter_map(|i| text.byte(i))
+            .find(|b| !matches!(b, b' ' | b'\t'));
+        if open && !matches!(follows, Some(b'\n' | b'\r')) {
+            out.push_str(self.style.eol);
         }
         out
     }

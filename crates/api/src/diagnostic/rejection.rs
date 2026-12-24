@@ -187,7 +187,7 @@ pub(crate) fn targets(command: &commands::Command) -> Vec<Target> {
         | Command::RemoveComponent { id }
         | Command::ReplaceComponent { id, .. }
         | Command::SetAxiomAnnotations { id, .. } => vec![Target::Component { id: *id, iri: None }],
-        Command::MoveComponents { ids, to } => ids
+        Command::MoveComponents { ids, to } | Command::CopyComponents { ids, to } => ids
             .iter()
             .map(|id| Target::Component { id: *id, iri: None })
             .chain([Target::Document(*to)])

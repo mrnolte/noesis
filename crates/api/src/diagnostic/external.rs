@@ -409,6 +409,7 @@ pub(crate) fn plan(
         label: title,
         changes,
         folders: Vec::new(),
+        taken: Vec::new(),
     })
 }
 

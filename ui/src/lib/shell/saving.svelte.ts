@@ -27,11 +27,17 @@ type SaveDialog =
   | { type: "textConflict"; path: string; disk: FileVersionDto }
   /** The last tab of a text file with unsaved changes, or of the ontology `doc` whose file is gone, closes: save
    *  first, or not; Cancel keeps it open. */
-  | { type: "closeText"; path: string; doc?: number; proceed: (save: boolean) => Promise<void> }
+  | { type: "closeText"; path: string; doc?: number; proceed: (save: boolean) => Promise<void>; cancel?: () => void }
   /** Leaving one or more source editors would discard local input. */
   | { type: "closeUntaken"; docs: number[]; action: SourceLeaveAction; proceed: () => void; cancel: () => void };
 
 export type SourceLeaveAction = "Close" | "Switch" | "Move" | "Split";
+
+/** The dialog `dialog` closes without an answer: what waits for one hears „Cancel“. */
+function cancelled(dialog: SaveDialog) {
+  if (dialog.type === "unsaved") answerClose(dialog.attempt, "Cancel");
+  if (dialog.type === "closeUntaken" || dialog.type === "closeText") dialog.cancel?.();
+}
 
 // Only edit identities cross the bridge. Old drafts and buffers can be collected.
 const versions = new WeakMap<object, number>();
@@ -147,8 +153,7 @@ export class Saving {
   dismiss() {
     const dialog = this.dialog;
     this.next();
-    if (dialog?.type === "unsaved") answerClose(dialog.attempt, "Cancel");
-    if (dialog?.type === "closeUntaken") dialog.cancel();
+    if (dialog) cancelled(dialog);
   }
 
   /** The next dialog waiting comes. */
@@ -161,10 +166,7 @@ export class Saving {
     const dialogs = [this.dialog, ...this.waiting];
     this.waiting = [];
     this.dialog = null;
-    for (const dialog of dialogs) {
-      if (dialog?.type === "unsaved") answerClose(dialog.attempt, "Cancel");
-      if (dialog?.type === "closeUntaken") dialog.cancel();
-    }
+    for (const dialog of dialogs) if (dialog) cancelled(dialog);
   }
 
   /** Saves every document and text file with unsaved changes (Ctrl+S); `true` if nothing is left unsaved. */
@@ -273,6 +275,20 @@ export class Saving {
     }
   }
 
+  /** Saves the ontology `doc`, whose file is gone, into a new file, as the user just agreed: nothing more is asked,
+   *  unless a file is there again. */
+  async saveGone(doc: number): Promise<boolean> {
+    const gone = [{ doc, disk: { hash: null } }];
+    try {
+      await call(commands.keepMine(gone));
+      this.settled([doc], gone);
+    } catch (err) {
+      this.report(err);
+      return false;
+    }
+    return this.save([doc]);
+  }
+
   /** „Merge“: three-way on components; where both changed the same, the user's version stays. A document that could
    *  not be merged says why and stays to be decided about. */
   async merge(docs: number[]) {
@@ -325,7 +341,7 @@ export class Saving {
   async answerCloseText(save: boolean) {
     const dialog = this.dialog;
     if (dialog?.type !== "closeText") return;
-    this.dismiss();
+    this.next();
     await dialog.proceed(save);
   }
 

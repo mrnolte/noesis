@@ -1,8 +1,9 @@
 // `just ui-wsl` compares with the references CI accepted and no others, and gives back the pictures of its own run:
 // `linux-references.sh` with a `gh` of the test, then `ui-wsl.sh` with test programs in place of the build and Vitest.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, beforeEach, test } from "node:test";
@@ -56,7 +57,8 @@ beforeEach(() => {
   for (const name of ["WebKitWebDriver", "dpkg", "rustup", "corepack"]) program(bin, name, "exit 0");
   program(bin, "cargo", "[ ! -e \"$HOME/no-build\" ] || exit 101");
   program(bin, "tauri-driver", "echo tauri-driver 2.1.0");
-  program(bin, "xvfb-run", 'shift 3\nexec "$@"');
+  // Waits while the test holds it.
+  program(bin, "xvfb-run", 'touch "$HOME/testing"\nwhile [ -e "$HOME/hold" ]; do sleep 0.05; done\nshift 3\nexec "$@"');
   // Vitest: every scene of `scenes` whose name holds the filter leaves its picture, and fails without its reference
   // where one is required, as `compare.ts` has it.
   program(
@@ -211,6 +213,34 @@ test("a_selection_returns_only_its_own_pictures", (t) => {
   assert.deepEqual(Object.keys(returned()), ["app/100/menu.png"]);
   assert.equal(ui("scenes", "welcome").status, 0);
   assert.deepEqual(Object.keys(returned()), ["app/100/welcome.png"]);
+});
+
+test("a_run_from_another_tree_does_not_touch_the_one_under_way", async (t) => {
+  if (elsewhere) return t.skip(elsewhere);
+  load(["menu", "welcome"]);
+  const other = join(dir, "other");
+  cpSync(tree, other, { recursive: true });
+  writeFileSync(join(tree, "mine"), "");
+  writeFileSync(join(home, "hold"), "");
+  const env = { ...process.env, HOME: home, UI_REFERENCES: "", CI: "" };
+  const first = spawn("bash", [join(tree, "ci", "ui-wsl.sh"), tree, "scenes"], { env, stdio: "ignore" });
+  const ended = once(first, "exit");
+  try {
+    while (!existsSync(join(home, "testing"))) {
+      assert.equal(first.exitCode, null, "the first run stopped early");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    const second = spawnSync("bash", [join(other, "ci", "ui-wsl.sh"), other, "scenes"], { encoding: "utf8", env, timeout: 20_000 });
+    assert.ok(existsSync(join(home, "noesis-ui", "mine")), "the sources of the first run stay");
+    assert.equal(second.status, 1, second.stdout + second.stderr);
+    assert.match(second.stderr, /another run is under way/);
+  } finally {
+    rmSync(join(home, "hold"));
+  }
+  assert.deepEqual(await ended, [0, null]);
+  assert.deepEqual(Object.keys(returned()), ["app/100/menu.png", "app/100/welcome.png"]);
+  // The first one over, the other can run.
+  assert.equal(spawnSync("bash", [join(other, "ci", "ui-wsl.sh"), other, "scenes"], { env }).status, 0);
 });
 
 test("a_run_that_stops_before_its_tests_returns_no_older_pictures", (t) => {

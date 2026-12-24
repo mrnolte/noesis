@@ -258,9 +258,19 @@ impl From<WriteError> for SaveError {
 /// ([`SaveOptions::overwrite`]). A file that already holds the bytes is left alone. Otherwise the
 /// bytes go to a temporary file in the same folder, which is flushed to disk and renamed onto the file; a symbolic
 /// link is written through to its target. On any error the file is as it was and no temporary file is left.
+///
+/// If the save may create a missing file, its folder is made too: it may have gone with the file.
 pub fn write(job: &SaveJob, options: &SaveOptions) -> Result<FileState, SaveError> {
     let mut versions = vec![FileVersion::Content(job.expected)];
     versions.extend(options.overwrite);
+    if options.overwrite == Some(FileVersion::Missing)
+        && let Some(folder) = job.path.parent()
+    {
+        std::fs::create_dir_all(folder).map_err(|source| SaveError::Io {
+            path: job.path.clone(),
+            source,
+        })?;
+    }
     let file = write_bytes(&job.path, &job.bytes, &Replaces::OneOf(versions))?;
     tracing::debug!(path = %job.path, bytes = job.bytes.len(), rewrite = job.rewrite, "saved");
     Ok(file)

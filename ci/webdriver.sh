@@ -29,12 +29,16 @@ MINGW* | MSYS* | CYGWIN*)
   fi
   driver="$dir/$version/msedgedriver.exe"
   if [ ! -x "$driver" ]; then
-    mkdir -p "$dir/$version"
-    zip="$dir/$version/edgedriver.zip"
+    # Aside until it is whole: what stopped halfway is never taken for the driver.
+    aside="$dir/$version/unpacked"
+    rm -rf "$aside"
+    mkdir -p "$aside"
+    zip="$aside/edgedriver.zip"
     curl -fsSL -o "$zip" "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip"
     # The `tar` of Windows, which reads zip files; Git Bash has its own `tar`, which does not, and not always `unzip`.
-    "$(cygpath -S)/tar.exe" -xf "$(cygpath -w "$zip")" -C "$(cygpath -w "$dir/$version")" msedgedriver.exe
-    rm -f "$zip"
+    "$(cygpath -S)/tar.exe" -xf "$(cygpath -w "$zip")" -C "$(cygpath -w "$aside")" msedgedriver.exe
+    mv "$aside/msedgedriver.exe" "$driver"
+    rm -rf "$aside"
   fi
   cygpath -w "$driver"
   ;;

@@ -10,7 +10,7 @@
 # Started by hand only (a run takes long and uses Actions minutes, Windows minutes count twice; not on every push):
 # `gh workflow run ui-tests.yml --ref <branch>`, or `just ui-accept` with `accept`. Each kind of test has a hard time
 # limit, and the flows stop after their first failures, so that a broken run ends early. The scenes all run: several
-# that differ are what a changed look gives, and each accepted one is compared or named as not compared.
+# that differ are what a changed look gives, and each accepted one of the app is compared or named as not compared.
 name: UI Tests
 
 on:

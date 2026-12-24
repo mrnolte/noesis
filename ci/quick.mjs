@@ -45,7 +45,8 @@ const CI = [
 
 /**
  * The steps for the changed `files` (paths relative to the repository, `/`-separated); `null` for files unknown,
- * which needs every step. `packages` maps the directory of each workspace package (`crates/model`) to its name;
+ * which needs every step. The architecture tests read the sources and manifests of every package, also of those no other
+ * depends on. `packages` maps the directory of each workspace package (`crates/model`) to its name;
  * `uiBuilt`: whether `ui/dist` holds a whole build. A step is a `just` recipe, or `nextest` with a filter of the changed packages
  * and every package depending on them (none: all).
  */
@@ -92,6 +93,7 @@ export function stepsFor(files, packages, uiBuilt) {
       : [...changed]
           .sort()
           .map((name) => `rdeps(${name})`)
+          .concat("binary(architecture)")
           .join(" | ");
     steps.push({ nextest: filter });
     // A changed source can drop the last use of a dependency, not only a changed manifest.

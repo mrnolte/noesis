@@ -967,3 +967,53 @@ fn an_error_at_a_prefix_declaration_keeps_text_and_model_together() {
         assert_model_follows_text(&writer, doc);
     }
 }
+
+/// A typed prefix declaration goes into the prefix table as loading the text takes it, also one the dialogs refuse: a
+/// table that keeps the namespace before would show and write names the text does not mean.
+#[test]
+fn a_typed_prefix_is_what_loading_the_text_takes() {
+    let texts = [
+        (
+            Format::Functional,
+            "Prefix(p:=<http://a/>)\nOntology(<http://o/>\n)\n",
+            "<http://a/>",
+            "<e#>",
+        ),
+        (
+            Format::Manchester,
+            "Prefix: p: <http://a/>\nOntology: <http://o/>\n",
+            "<http://a/>",
+            "<e#>",
+        ),
+    ];
+    for (format, text, from, to) in texts {
+        let table = |writer: &Writer, doc| -> Vec<(String, String)> {
+            writer
+                .snapshot()
+                .document(doc)
+                .unwrap()
+                .prefixes()
+                .iter()
+                .map(|(name, namespace)| (name.to_owned(), namespace.to_owned()))
+                .collect()
+        };
+        let mut writer = Writer::new();
+        let doc = read_document(&mut writer, format, text);
+        let before = table(&writer, doc);
+        type_over(&mut writer, doc, from, to);
+        let mut fresh = Writer::new();
+        let read = read_document(&mut fresh, format, &text_of(&writer, doc));
+        let loaded = table(&fresh, read);
+        assert_ne!(loaded, before, "{format}");
+        assert_eq!(table(&writer, doc), loaded, "{format}");
+        // Taken out of the text, it leaves the table.
+        let whole = to.trim_matches(['<', '>', '"']);
+        type_over(&mut writer, doc, whole, "http://b/");
+        assert!(table(&writer, doc).contains(&("p".to_owned(), "http://b/".to_owned())));
+        writer.undo().unwrap();
+        assert_eq!(table(&writer, doc), loaded, "{format}: undone once");
+        writer.undo().unwrap();
+        assert_eq!(table(&writer, doc), before, "{format}: undone");
+        assert_eq!(text_of(&writer, doc), text);
+    }
+}

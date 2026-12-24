@@ -104,7 +104,7 @@ ui-scenes *args: ui-build build webdriver
 # `just ui-wsl` loads those of Linux. A local run on Windows compares with what `ui/e2e/references/windows/` holds
 # and writes what is missing there: these are not the ones of CI and may differ from them.
 ui-accept:
-    gh workflow run ui-tests.yml --ref "$(git branch --show-current)" -f accept=true
+    {{bash}} ci/ui-accept.sh
 
 # The UI tests on Linux in WSL, on a virtual display of their own: nothing shows on the desktop and nothing done there
 # reaches them. `kind`: components, scenes, flows or all; further arguments go to Vitest. Compares with the Linux

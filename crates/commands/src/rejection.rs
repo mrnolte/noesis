@@ -201,7 +201,7 @@ pub enum ViolationKind {
     /// An ontology id cannot be moved to another document.
     #[error("{0:?} is an ontology id and cannot be moved")]
     OntologyIdNotMovable(AxiomId),
-    /// `MoveComponents` names a component that is in the target document already.
+    /// `MoveComponents` or `CopyComponents` names a component that is in the target document already.
     #[error("{0:?} is in the target document already")]
     SameDocument(AxiomId),
     /// Not a valid prefix name.

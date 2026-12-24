@@ -1,10 +1,12 @@
 // Tabs of ontologies whose files another program deleted.
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { ChangeSet, Text } from "@codemirror/state";
 import { tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
 import type { DocRef, ModelChanged, ProjectInfo } from "../api/bindings";
 import { shownAt } from "../fixtures";
+import { InputQueue } from "../source/input";
 import SaveDialogs from "./SaveDialogs.svelte";
 import { Workspace } from "./workspace.svelte";
 
@@ -49,6 +51,10 @@ class Host {
   left = new Set<number>();
   /** Whether another window shows whatever is asked about. */
   elsewhere = false;
+  /** How often that was asked. */
+  asked = 0;
+  /** The documents with changes of their own whose files went: the user has not decided about them. */
+  toDecide = new Set<number>();
   saves = true;
   shown: number[][] = [];
   calls: [string, unknown][] = [];
@@ -69,10 +75,19 @@ class Host {
         this.shown.push((args as { docs: number[] }).docs);
         return null;
       case "document_shown_elsewhere":
+        this.asked++;
         return this.elsewhere;
+      case "keep_mine":
+        this.calls.push([cmd, args]);
+        for (const change of (args as { seen: { doc: number }[] }).seen) this.toDecide.delete(change.doc);
+        return null;
       case "save": {
         this.calls.push([cmd, args]);
         const docs = (args as { docs: number[] }).docs;
+        const undecided = docs.filter((doc) => this.toDecide.has(doc));
+        if (undecided.length > 0) {
+          return { revision: 5, saved: [], failed: undecided.map((doc) => ({ doc, code: "ExternallyDeleted", message: "gone", disk: { hash: null } })) };
+        }
         if (this.saves) for (const doc of docs) this.gone.delete(doc);
         return { revision: 5, saved: [], failed: this.saves ? [] : docs.map((doc) => ({ doc, code: "Io", message: "no folder", disk: null })) };
       }
@@ -175,7 +190,66 @@ describe("tabs of deleted ontologies", () => {
     await until(() => w.saving.dialog !== null);
     await w.saving.answerCloseText(true);
     expect(w.tab("doc:1")).toBeUndefined();
-    expect(host.calls.map(([cmd]) => cmd)).toEqual(["save", "save"]);
+    expect(host.calls.map(([cmd]) => cmd)).toEqual(["keep_mine", "save", "keep_mine", "save"]);
+  });
+
+  it("saving_a_changed_one_creates_the_file_without_a_second_question", async () => {
+    const host = new Host();
+    const w = await deletedElsewhere(host);
+    host.toDecide.add(1);
+    w.closeTab("doc:1");
+    await until(() => w.saving.dialog !== null);
+    await w.saving.answerCloseText(true);
+    expect(w.saving.dialog).toBeNull();
+    expect(w.tab("doc:1")).toBeUndefined();
+    expect(host.calls).toEqual([
+      ["keep_mine", { seen: [{ doc: 1, disk: { hash: null } }] }],
+      ["save", { docs: [1], request: { allowRewrite: false } }],
+    ]);
+  });
+
+  it("closing_twice_at_once_asks_once", async () => {
+    const host = new Host();
+    const w = await deletedElsewhere(host);
+    w.closeTab("doc:1");
+    w.closeTab("doc:1");
+    await until(() => w.saving.dialog !== null);
+    await tick();
+    expect(host.asked).toBe(1);
+    w.saving.dismiss();
+    expect(w.saving.dialog).toBeNull();
+    // Asked again later, it asks again.
+    w.closeTab("doc:1");
+    await until(() => w.saving.dialog !== null);
+  });
+
+  it("dont_save_discards_what_was_typed_right_before", async () => {
+    for (const late of [false, true]) {
+      const host = new Host();
+      const w = await deletedElsewhere(host);
+      const changed = () => emitCore("ModelChanged", change(8, { label: "Typing", changed_docs: [1] }));
+      const queue = new InputQueue(1, 1, 5, async () => {
+        if (!late) await changed();
+        return { diagnostics: [], seq: 1, version: 8, applied: true, resync: null, joined: [], drafts: [], message: null };
+      }, () => false);
+      w.inputs.add(queue);
+      w.sourceInputs.set("doc:1", queue);
+      queue.push(ChangeSet.of({ from: 0, insert: "d" }, 0), Text.empty);
+      w.closeTab("doc:1");
+      await until(() => w.saving.dialog !== null);
+      expect(queue.hasPending()).toBe(false);
+      // The core tells of the change after it answered the input.
+      if (late) {
+        let heard = false;
+        w.subscribe(() => (heard = true));
+        await changed();
+        await until(() => heard);
+      }
+      await w.saving.answerCloseText(false);
+      await until(() => w.tab("doc:1") === undefined);
+      expect(host.calls).toEqual([["reload_documents", { docs: [1], discardUnsaved: true }]]);
+      w.stop();
+    }
   });
 
   it("closed_without_saving_the_ontology_goes", async () => {
@@ -204,6 +278,7 @@ describe("tabs of deleted ontologies", () => {
     await until(() => heard);
     await w.saving.answerCloseText(false);
     expect(w.tab("doc:1")).toBeDefined();
+    expect(w.notice?.text).toBe("o1.ttl Changed Meanwhile: Its Tab Stays Open");
     // Another window shows it by now: only the tab goes.
     w.closeTab("doc:1");
     await until(() => w.saving.dialog !== null);

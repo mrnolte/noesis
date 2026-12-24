@@ -251,20 +251,20 @@ fn dirty_documents_lists_changed_ones() {
 
 #[test]
 fn save_is_atomic_original_survives_failure() {
-    // A folder that does not exist: nothing is created.
+    // A file stands where the folder should be: nothing is created.
     let (_dir, path, mut writer, doc) = opened("edge-cases/ofn/comments.ofn");
     touch(&mut writer, doc, "A");
     let (snapshot, sources) = writer.snapshots().latest_with_sources();
     let mut job = save::prepare(&snapshot, &sources, doc, &REWRITE, &[])
         .unwrap()
         .unwrap();
-    let missing = path.parent().unwrap().join("missing");
-    job.path = missing.join("o.ofn");
+    let before = fs::read(&path).unwrap();
+    job.path = path.join("o.ofn");
     assert!(matches!(
         save::write(&job, &overwrite(&job.path)),
         Err(SaveError::Io { .. })
     ));
-    assert!(!missing.exists());
+    assert_eq!(fs::read(&path).unwrap(), before);
 
     // The file became a folder: it stays one, with nothing in it.
     let original = fs::read(&path).unwrap();

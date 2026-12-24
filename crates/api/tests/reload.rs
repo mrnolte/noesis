@@ -1445,3 +1445,65 @@ fn discarding_a_deleted_ontology_takes_it_out_of_the_project() {
     .unwrap_or_else(|e| panic!("{e}"));
     assert!(!is_loaded(&core, b));
 }
+
+/// A folder renamed outside: what was in it moves along, but an ontology whose file was gone before stays where it was.
+#[test]
+fn renaming_a_folder_outside_keeps_an_ontology_whose_file_was_gone() {
+    for edited in [true, false] {
+        let folder = common::folder();
+        let (sub, moved) = (folder.path.join("sub"), folder.path.join("moved"));
+        fs::create_dir(&sub).unwrap_or_else(|e| panic!("{e}"));
+        folder.write("sub/a.ttl", A_TTL);
+        folder.write("sub/b.ttl", B_TTL);
+        let core = core();
+        let info = open(&core, &folder, false);
+        let (a, b) = (doc(&info, "a.ttl"), doc(&info, "b.ttl"));
+        show(&core, &[a]);
+        if edited {
+            change(&core, a);
+        }
+        let before = text(&core, a);
+        delete(&sub.join("a.ttl"));
+        reload(&core, &[&sub.join("a.ttl")]);
+        fs::rename(&sub, &moved).unwrap_or_else(|e| panic!("{e}"));
+        reload(&core, &[&sub, &moved]);
+        assert_eq!(marks(&core, a), (true, true), "edited {edited}");
+        assert_eq!(text(&core, a), before);
+        let snapshot = core.snapshots().latest();
+        let path = |doc| snapshot.document(doc).map(|d| d.path().to_owned());
+        assert_eq!(path(a), Some(sub.join("a.ttl")));
+        assert_eq!(path(b), Some(moved.join("b.ttl")));
+    }
+}
+
+/// „Save“ in the question before the tab of a deleted ontology closes: it creates the file again and asks nothing
+/// more, whether the ontology was changed before its file went or after.
+#[test]
+fn saving_a_changed_deleted_ontology_after_its_question_creates_the_file() {
+    for changed_first in [true, false] {
+        let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+        let core = core();
+        let info = open(&core, &folder, false);
+        let b = doc(&info, "b.ttl");
+        show(&core, &[b]);
+        let path = folder.path.join("b.ttl");
+        if changed_first {
+            change(&core, b);
+        }
+        delete(&path);
+        reload(&core, &[&path]);
+        if !changed_first {
+            change(&core, b);
+        }
+        // The answer is about a file that is gone.
+        core.keep_mine(&[api::DiskChange {
+            doc: b.into(),
+            disk: api::FileVersionDto { hash: None },
+        }])
+        .unwrap_or_else(|e| panic!("{e}"));
+        let report = save(&core, b);
+        assert!(report.failed.is_empty(), "{changed_first}: {report:?}");
+        assert!(path.exists());
+        assert_eq!(marks(&core, b), (false, false));
+    }
+}

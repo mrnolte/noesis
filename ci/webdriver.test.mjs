@@ -15,9 +15,9 @@ const PLACES = ["HKLM\\SOFTWARE\\WOW6432Node", "HKLM\\SOFTWARE", "HKCU\\SOFTWARE
 
 /**
  * Runs a copy of the script as on Windows, with a registry that answers `versions` for the three places (`null`: no
- * entry there); returns the run and the addresses it loaded from.
+ * entry there), with `runs` as its command line; returns the run and the addresses it loaded from.
  */
-function run(versions) {
+function run(versions, runs = "bash ci/webdriver.sh") {
   const dir = mkdtempSync(join(tmpdir(), "noesis-webdriver-"));
   try {
     mkdirSync(join(dir, "ci"));
@@ -33,9 +33,9 @@ function run(versions) {
     program("reg", `${answers.join("\n")}\nexit 1`);
     program("curl", 'echo "${@: -1}" >> loaded; while [ "$1" != -o ]; do shift; done; echo zip > "$2"');
     // The `tar` of Windows, below the system folder `cygpath -S` names.
-    program("tar.exe", 'while [ "$1" != -C ]; do shift; done; echo driver > "$2/msedgedriver.exe"; chmod +x "$2/msedgedriver.exe"');
+    program("tar.exe", 'while [ "$1" != -C ]; do shift; done; echo driver > "$2/msedgedriver.exe"; chmod +x "$2/msedgedriver.exe"; [ ! -e broken ]');
     program("cygpath", 'if [ "$1" = -S ]; then echo "$PWD/bin"; else echo "${@: -1}"; fi');
-    const result = spawnSync(bash(), ["-c", 'export PATH="$PWD/bin:$PATH"; exec bash ci/webdriver.sh'], { cwd: dir, encoding: "utf8" });
+    const result = spawnSync(bash(), ["-c", 'export PATH="$PWD/bin:$PATH"; eval "$0"', runs], { cwd: dir, encoding: "utf8" });
     assert.ifError(result.error);
     const loaded = join(dir, "loaded");
     return { ...result, loaded: existsSync(loaded) ? readFileSync(loaded, "utf8").trim().split("\n") : [] };
@@ -56,6 +56,16 @@ test("the driver of the first valid version is loaded, wherever it is registered
       assert.match(stdout, new RegExp(`/${VERSION.replaceAll(".", "\\.")}/msedgedriver\\.exe`));
     }
   }
+});
+
+test("a driver that did not unpack whole is loaded again", () => {
+  const { status, stdout, stderr, loaded } = run(
+    [VERSION, null, null],
+    "touch broken; bash ci/webdriver.sh && exit 9; rm broken; bash ci/webdriver.sh && bash ci/webdriver.sh",
+  );
+  assert.equal(status, 0, stderr);
+  assert.equal(loaded.length, 2);
+  assert.match(stdout, /msedgedriver\.exe\n.*msedgedriver\.exe\n$/);
 });
 
 test("without a valid version nothing is loaded", () => {

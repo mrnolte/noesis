@@ -81,14 +81,50 @@ describe("opening", () => {
     const part = { focus_mode: false, tabs: [{ id: "a", target: { type: "Entity", iri: "http://e/Kept" }, title: "Kept", kind: "Class" }] };
     const calls = bridge({
       open_project: () => project("/a"),
-      workspace_state: (a) => (a.opening === null ? null : part),
+      workspace_state: (a) => (a.path === null ? null : part),
       find_axioms: () => [],
     });
     ws = new Workspace();
     ws.saved = keptState(ws, new ToolLayout());
     await ws.open("/a");
-    expect(names(calls)).toContain("workspace_state");
+    expect(calls.filter(([cmd]) => cmd === "workspace_state").map(([, args]) => args)).toEqual([{ path: "/a" }, { path: null }]);
     expect(ws.tabs.map((t) => t.title)).toEqual(["Kept"]);
+  });
+
+  it("the_layout_changed_while_a_new_project_opens_stays", async () => {
+    let finish: (info: ProjectInfo) => void = () => {};
+    const calls = bridge({
+      open_project: () => new Promise<ProjectInfo>((resolve) => (finish = resolve)),
+      workspace_state: () => null,
+    });
+    const layout = new ToolLayout();
+    ws = new Workspace();
+    ws.saved = keptState(ws, layout);
+    const opened = ws.open("/a");
+    await until(() => names(calls).includes("open_project"));
+    const before = layout.tools.entities.visible;
+    layout.toggle("entities");
+    finish(project("/a"));
+    expect(await opened).toEqual({ type: "opened" });
+    expect(layout.tools.entities.visible).toBe(!before);
+  });
+
+  it("a_new_project_does_not_take_over_the_layout_of_the_one_before", async () => {
+    // The state of the new project could not be read ahead, and the app holds none.
+    bridge({
+      open_project: () => project("/a"),
+      workspace_state: (a) => {
+        if (a.path !== null) throw new Error("away");
+        return null;
+      },
+    });
+    const layout = new ToolLayout();
+    const before = layout.tools.entities.visible;
+    layout.toggle("entities");
+    ws = new Workspace();
+    ws.saved = keptState(ws, layout);
+    await ws.open("/a");
+    expect(layout.tools.entities.visible).toBe(before);
   });
 
   it("opening_a_project_asks_the_core_whether_it_is_open", async () => {

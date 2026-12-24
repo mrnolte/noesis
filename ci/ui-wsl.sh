@@ -15,6 +15,12 @@ kind="${2:-all}"
 shift 2 || shift $#
 copy="$HOME/noesis-ui"
 pictures="target/ui-scenes/linux"
+# The copy is one for all working trees: a second run would build and test its sources under the first one.
+exec 9>"$HOME/.noesis-ui.lock"
+if ! flock --nonblock 9; then
+  echo "ui-wsl: another run is under way in $copy, maybe of another working tree; start again when it is over" >&2
+  exit 1
+fi
 # What an earlier run left is of other scenes or another state.
 rm -rf "$source_dir/$pictures" "$copy/$pictures"
 give_back() {
@@ -86,9 +92,10 @@ bash corpus/fetch.sh
 [ "$kind" = flows ] || pnpm -C ui exec playwright install --with-deps chromium
 
 run() {
-  # The display of Xvfb only: WSLg's Wayland would put the windows on the desktop of the machine.
+  # The display of Xvfb only: WSLg's Wayland would put the windows on the desktop of the machine. Without the lock: a
+  # program the tests leave behind would hold it.
   env -u WAYLAND_DISPLAY GDK_BACKEND=x11 WEBKIT_DISABLE_DMABUF_RENDERER=1 UI_REFERENCES=required \
-    xvfb-run -a -s "-screen 0 1600x1000x24" pnpm -C ui exec vitest run --project "$1" "${@:2}"
+    xvfb-run -a -s "-screen 0 1600x1000x24" pnpm -C ui exec vitest run --project "$1" "${@:2}" 9>&-
 }
 status=0
 case "$kind" in

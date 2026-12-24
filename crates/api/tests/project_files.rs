@@ -1568,3 +1568,237 @@ fn a_folder_that_cannot_be_deleted_whole_stays_whole() {
         assert!(!open.root.join("data").exists());
     }
 }
+
+const A_TTL: &str = r#"@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+<http://example.org/a> a owl:Ontology .
+
+<http://example.org/a#X> a owl:Class .
+"#;
+
+fn loaded(open: &Open, name: &str) -> Option<api::DocId> {
+    let path = open.root.join(name);
+    open.core
+        .project_info()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .documents
+        .iter()
+        .find(|d| d.path.path() == path)
+        .map(|d| d.id)
+}
+
+/// A project whose ontology `sub/a.ttl` another program deleted while a tab shows it, or while it has changes of its
+/// own; with what it holds, as text.
+fn with_a_gone(edited: bool, others: &[(&str, &str)]) -> (Open, api::DocId, String) {
+    let mut files = vec![("o.ttl", O_TTL), ("sub/a.ttl", A_TTL)];
+    files.extend(others);
+    let open = open(&files);
+    let a = loaded(&open, "sub/a.ttl").unwrap_or_else(|| panic!("not loaded"));
+    if edited {
+        open.core
+            .execute(TransactionDto {
+                label: "Change".to_owned(),
+                commands: vec![CommandDto::SetPrefix {
+                    doc: a.into(),
+                    prefix: "mine".to_owned(),
+                    namespace: "http://example.org/mine#".to_owned(),
+                }],
+                expected: open.core.snapshots().latest().revision().into(),
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+    } else {
+        open.core
+            .show_documents(|| [a].into())
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let path = open.root.join("sub/a.ttl");
+    fs::remove_file(&path).unwrap_or_else(|e| panic!("{e}"));
+    open.core
+        .reload(&[path], &api::ReloadOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let held = holds(&open, a).unwrap_or_else(|| panic!("did not stay"));
+    assert_eq!(held.contains("mine"), edited, "{held}");
+    (open, a, held)
+}
+
+/// What the ontology `doc` holds, as text, if it is still there and its file is still gone.
+fn holds(open: &Open, doc: api::DocId) -> Option<String> {
+    let snapshot = open.core.snapshots().latest();
+    let document = snapshot.document(doc)?;
+    let prefixes: Vec<_> = document.prefixes().iter().collect();
+    let components: Vec<_> = document.store().iter().map(|(_, c)| c).collect();
+    document
+        .gone()
+        .then(|| format!("{prefixes:?} {components:?}"))
+}
+
+/// Deleting a folder takes the files in it, not an ontology whose file another program took before: that one stays as
+/// it is, the preview says so, and undo and redo of the deletion leave it alone.
+#[test]
+fn deleting_a_folder_keeps_an_ontology_whose_file_was_gone() {
+    for edited in [true, false] {
+        let (open, a, held) = with_a_gone(edited, &[("sub/b.ttl", USER_TTL)]);
+        let sub = ["sub".to_owned()];
+        let preview = open
+            .core
+            .preview_delete_files(&sub)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let notes = &preview.files[0].notes;
+        assert!(notes[0].contains("1 file"), "{notes:?}");
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.starts_with("a.ttl: ") && n.contains("stays open")),
+            "edited {edited}: {notes:?}"
+        );
+        open.core
+            .delete_files(&sub, &preview.key)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(loaded(&open, "sub/b.ttl"), None);
+        assert_eq!(holds(&open, a).as_ref(), Some(&held), "edited {edited}");
+        open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+        assert!(loaded(&open, "sub/b.ttl").is_some());
+        assert_eq!(holds(&open, a).as_ref(), Some(&held), "undone, {edited}");
+        open.core.redo().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(loaded(&open, "sub/b.ttl"), None);
+        assert_eq!(holds(&open, a).as_ref(), Some(&held), "redone, {edited}");
+        // Saving creates it again, with the folder.
+        open.core
+            .keep_mine(&[api::DiskChange {
+                doc: a.into(),
+                disk: api::FileVersionDto { hash: None },
+            }])
+            .unwrap_or_else(|e| panic!("{e}"));
+        let report = open
+            .core
+            .save(&[a], &api::SaveRequest::default())
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(report.failed.is_empty(), "edited {edited}: {report:?}");
+        assert!(open.root.join("sub/a.ttl").is_file());
+    }
+}
+
+/// No new file takes the place of an ontology that is still open there: its content would go with it.
+#[test]
+fn a_new_file_does_not_replace_an_ontology_whose_file_is_gone() {
+    for edited in [true, false] {
+        for (kind, name) in [
+            (NewFileKind::Ontology, "a.ttl"),
+            (NewFileKind::Text, "a.ttl"),
+            (NewFileKind::Folder, "a.ttl"),
+        ] {
+            let (open, a, held) = with_a_gone(edited, &[("sub/notes.md", "n")]);
+            let request = new(kind, "sub", name);
+            let preview = open
+                .core
+                .preview_new_file(&request)
+                .unwrap_or_else(|e| panic!("{e}"));
+            assert!(
+                preview
+                    .checks
+                    .iter()
+                    .any(|c| c.blocker && c.message.contains("still open")),
+                "edited {edited}: {preview:?}"
+            );
+            assert!(open.core.new_file(&request, &preview.key).is_err());
+            assert!(!open.root.join("sub/a.ttl").exists());
+            assert_eq!(holds(&open, a), Some(held), "edited {edited}");
+        }
+    }
+}
+
+/// A folder made again where another program took it with an ontology in it leaves the ontology alone.
+#[test]
+fn a_folder_made_again_keeps_the_ontology_that_was_in_it() {
+    for edited in [true, false] {
+        let (open, a, held) = with_a_gone(edited, &[]);
+        fs::remove_dir(open.root.join("sub")).unwrap_or_else(|e| panic!("{e}"));
+        make(&open.core, &new(NewFileKind::Folder, "", "sub")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(holds(&open, a).as_ref(), Some(&held), "edited {edited}");
+        open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+        assert!(!open.root.join("sub").exists());
+        assert_eq!(holds(&open, a), Some(held), "undone, edited {edited}");
+    }
+}
+
+/// A step that made an ontology is not done again over the ontology that is still open at its place.
+#[test]
+fn redoing_a_new_file_does_not_replace_an_ontology_whose_file_is_gone() {
+    let open = open(&[("o.ttl", O_TTL)]);
+    make(&open.core, &new(NewFileKind::Ontology, "", "a.ttl")).unwrap_or_else(|e| panic!("{e}"));
+    let a = loaded(&open, "a.ttl").unwrap_or_else(|| panic!("not loaded"));
+    open.core
+        .show_documents(|| [a].into())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let path = open.root.join("a.ttl");
+    let reload = |discard_unsaved| {
+        open.core
+            .reload(
+                std::slice::from_ref(&path),
+                &api::ReloadOptions { discard_unsaved },
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+    };
+    fs::write(&path, A_TTL).unwrap_or_else(|e| panic!("{e}"));
+    reload(false);
+    fs::remove_file(&path).unwrap_or_else(|e| panic!("{e}"));
+    reload(false);
+    let held = holds(&open, a).unwrap_or_else(|| panic!("did not stay"));
+    // Nothing is there to take away, and the ontology is not the step's to close.
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(holds(&open, a).as_ref(), Some(&held));
+    let redone = open.core.redo();
+    assert!(
+        matches!(&redone, Err(err) if err.to_string().contains("still open")),
+        "{redone:?}"
+    );
+    assert!(!path.exists());
+    assert_eq!(holds(&open, a), Some(held));
+    // Its tab closed, the step can be done again.
+    open.core
+        .show_documents(Default::default)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(loaded(&open, "a.ttl"), None);
+    open.core.redo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(loaded(&open, "a.ttl").is_some());
+}
+
+/// A deleted folder does not come back over an ontology that was made in it since and is still open.
+#[test]
+fn a_folder_does_not_come_back_over_an_ontology_whose_file_is_gone() {
+    let open = open(&[("o.ttl", O_TTL), ("sub/a.ttl", A_TTL)]);
+    let path = open.root.join("sub/a.ttl");
+    let sub = ["sub".to_owned()];
+    let preview = open
+        .core
+        .preview_delete_files(&sub)
+        .unwrap_or_else(|e| panic!("{e}"));
+    open.core
+        .delete_files(&sub, &preview.key)
+        .unwrap_or_else(|e| panic!("{e}"));
+    make(&open.core, &new(NewFileKind::Ontology, "sub", "a.ttl")).unwrap_or_else(|e| panic!("{e}"));
+    let a = loaded(&open, "sub/a.ttl").unwrap_or_else(|| panic!("not loaded"));
+    open.core
+        .show_documents(|| [a].into())
+        .unwrap_or_else(|e| panic!("{e}"));
+    fs::remove_file(&path).unwrap_or_else(|e| panic!("{e}"));
+    open.core
+        .reload(std::slice::from_ref(&path), &api::ReloadOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let held = holds(&open, a).unwrap_or_else(|| panic!("did not stay"));
+    // The new file first: nothing of it is left to take but its folder.
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    let undone = open.core.undo();
+    assert!(
+        matches!(&undone, Err(err) if err.to_string().contains("still open")),
+        "{undone:?}"
+    );
+    assert!(!path.exists());
+    assert_eq!(holds(&open, a), Some(held));
+    // Its tab closed, the folder can come back.
+    open.core
+        .show_documents(Default::default)
+        .unwrap_or_else(|e| panic!("{e}"));
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some(A_TTL));
+}

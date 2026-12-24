@@ -15,7 +15,7 @@ use crate::{ChangeSet, Command, Touch, ViolationKind};
 pub(crate) struct Progress {
     /// The inverse of each step, in the order of the steps; reversed, they undo the transaction.
     pub(crate) inverse: Vec<Command>,
-    /// The ids added by `AddComponent` and `MoveComponents`.
+    /// The ids added by `AddComponent`, `MoveComponents` and `CopyComponents`.
     pub(crate) created: Vec<AxiomId>,
     /// Every component a step changed.
     components: BTreeSet<AxiomId>,
@@ -45,7 +45,9 @@ pub(crate) fn footprint(command: &Command) -> Vec<Touch> {
         Command::SetPrefix { doc, prefix, .. } | Command::RemovePrefix { doc, prefix } => {
             vec![Touch::Prefix(*doc, prefix.clone())]
         }
-        Command::MoveComponents { ids, .. } => ids.iter().copied().map(Touch::Component).collect(),
+        Command::MoveComponents { ids, .. } | Command::CopyComponents { ids, .. } => {
+            ids.iter().copied().map(Touch::Component).collect()
+        }
         Command::ApplyTextEdits { doc, .. } => vec![Touch::Text(*doc)],
         Command::MoveInText { doc, item, before } => [Some(item), before.as_ref()]
             .into_iter()
@@ -62,8 +64,8 @@ pub(crate) fn footprint(command: &Command) -> Vec<Touch> {
 }
 
 /// The violations of the commands of `tx` that show without applying them, each with the index of its command:
-/// what the writer checks before it applies anything. Components of the documents in `input` come from their
-/// source text and are not checked for structural rules. A preview asks the same, so that it never shows as
+/// what the writer checks before it applies anything. Components and prefixes of the documents in `input` come from
+/// their source text and are not checked. A preview asks the same, so that it never shows as
 /// possible what applying rejects; with fewer `input` documents it is at most stricter.
 pub fn static_violations(
     tx: &crate::Transaction,
@@ -82,9 +84,9 @@ pub fn static_violations(
 }
 
 /// The violations of `command` that show without applying it: malformed payloads, prefixes and namespaces, and
-/// moves into the same document. `base` is the state before the transaction. Components of the documents in
-/// `input` come from their source text, which may say what it likes, as when loading: they are not
-/// checked for structural rules.
+/// moves into the same document. `base` is the state before the transaction. Components and prefixes of the
+/// documents in `input` come from their source text, which may say what it likes, as when loading: they are not
+/// checked.
 pub(crate) fn check_static(
     command: &Command,
     base: &Snapshot,
@@ -93,6 +95,7 @@ pub(crate) fn check_static(
     match command {
         Command::AddComponent { doc, .. } if input.contains(doc) => vec![],
         Command::ReplaceComponent { id, .. } if input.contains(&id.doc) => vec![],
+        Command::SetPrefix { doc, .. } if input.contains(doc) => vec![],
         Command::AddComponent { component, .. } => malformed(component, None),
         Command::ReplaceComponent { id, component } => malformed(component, base.component(*id)),
         Command::SetOntologyIri { iri: Some(iri), .. }
@@ -120,7 +123,7 @@ pub(crate) fn check_static(
             }
             found
         }
-        Command::MoveComponents { ids, to } => ids
+        Command::MoveComponents { ids, to } | Command::CopyComponents { ids, to } => ids
             .iter()
             .filter(|id| id.doc == *to)
             .map(|id| ViolationKind::SameDocument(*id))
@@ -243,7 +246,7 @@ pub(crate) fn apply(
                 namespace,
             });
         }
-        Command::MoveComponents { ids, to } => {
+        Command::MoveComponents { ids, to } | Command::CopyComponents { ids, to } => {
             let labels = moved_labels(change, ctx, ids, *to)?;
             for id in ids {
                 let is_header = change
@@ -254,7 +257,11 @@ pub(crate) fn apply(
                 if is_header {
                     return Err(ViolationKind::OntologyIdNotMovable(*id));
                 }
-                let comp = remove(change, *id, progress)?;
+                let comp = if matches!(command, Command::MoveComponents { .. }) {
+                    remove(change, *id, progress)?
+                } else {
+                    Arc::new(component(change, *id)?)
+                };
                 let rename = |l: &str| labels.get(&(id.doc, l.to_owned())).cloned();
                 let comp = match model::rdf::rename_anonymous(&comp, &rename) {
                     Some(renamed) => Arc::new(renamed),
@@ -350,11 +357,11 @@ fn entering(
     }
 }
 
-/// The new labels of the anonymous individuals of the components `ids` moved to `to`, by source document and label:
-/// an anonymous individual is one only within its document, so one keeps its label only if it fits, `to` uses it for
-/// nothing and no other source document of the move has it; the others get free labels. The same label of one
-/// source document stays one individual; moved by another command, it becomes another one. Into a document with
-/// input, as they are.
+/// The new labels of the anonymous individuals of the components `ids` moved or copied to `to`, by source document and
+/// label: an anonymous individual is one only within its document, so one keeps its label only if it fits, `to` uses it
+/// for nothing and no other source document of `ids` has it; the others get free labels. The same label of one source
+/// document stays one individual; brought by another command, it becomes another one. Into a document with input, as
+/// they are.
 fn moved_labels(
     change: &Change<'_>,
     ctx: &Context<'_>,

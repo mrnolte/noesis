@@ -1255,22 +1255,59 @@ fn moving_axioms_about_anonymous_individuals_keeps_each() {
     });
 }
 
-/// Copying takes no axiom about an anonymous individual for one there already: it says no and loses none unnoticed.
+/// An anonymous individual is one only within its document: a copy brings its own along, whatever label the target
+/// uses for another, and axioms copied together stay about one individual.
 #[test]
-fn copying_an_axiom_about_another_anonymous_individual_is_refused() {
-    let about =
-        |text: &str| format!("{text}<{O}A> <http://www.w3.org/2000/01/rdf-schema#seeAlso> _:x .\n");
-    let open = open(&[("o.ttl", &about(O_TTL)), ("o2.ttl", &about(O2_TTL))]);
-    let [o, o2] = ["o.ttl", "o2.ttl"].map(|file| doc(&open, file));
+fn copying_axioms_about_an_anonymous_individual_brings_another_one() {
+    const SEE: &str = "<http://www.w3.org/2000/01/rdf-schema#seeAlso>";
+    let about = |text: &str| format!("{text}<{O}A> {SEE} _:x .\n<{O}B> {SEE} _:x .\n");
+    let same = about(O_TTL).replace("example.org/o>", "example.org/same>");
+    let open = open(&[
+        ("o.ttl", &about(O_TTL)),
+        ("same.ttl", &same),
+        ("o2.ttl", &about(O2_TTL)),
+    ]);
+    let [o, same, o2] = ["o.ttl", "same.ttl", "o2.ttl"].map(|file| doc(&open, file));
     set_current(&open, Some(o2));
+    let see = |doc, class: &str| find(&open, doc, &["seeAlso", class]);
     let ids = [
-        find(&open, o, &["seeAlso"]),
+        see(o, "o#A"),
+        see(o, "o#B"),
+        see(same, "o#A"),
         find(&open, o, &["SubClassOf", "o#A", "o#B"]),
     ];
-    let before = fingerprint(&open);
-    let copied = open.core.copy_to_current(&ids, revision(&open));
-    assert!(copied.is_err(), "{copied:?}");
-    assert_eq!(fingerprint(&open), before);
+    // The classes that name each individual of the target, by individual.
+    let individuals = |open: &Open| {
+        let snapshot = open.core.snapshots().latest();
+        let mut out: std::collections::BTreeMap<String, Vec<&str>> = Default::default();
+        for (_, comp) in snapshot
+            .document(o2)
+            .into_iter()
+            .flat_map(|d| d.store().iter())
+        {
+            for name in model::rdf::anonymous_names(comp) {
+                let text = format!("{comp:?}");
+                let class = if text.contains("o#A") { "A" } else { "B" };
+                out.entry(name.to_string()).or_default().push(class);
+            }
+        }
+        let mut out: Vec<Vec<&str>> = out.into_values().collect();
+        out.iter_mut().for_each(|classes| classes.sort_unstable());
+        out.sort();
+        out
+    };
+    undoable(&open, "copy", |open| {
+        let copied = open
+            .core
+            .copy_to_current(&ids, revision(open))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(copied.created.len(), 4);
+        assert_eq!(
+            individuals(open),
+            [vec!["A"], vec!["A", "B"], vec!["A", "B"]]
+        );
+        find(open, o2, &["SubClassOf", "o#A", "o#B"]);
+    });
 }
 
 /// Two files of one ontology need one import of it.
@@ -1545,6 +1582,99 @@ fn reparent_of_a_class_with_two_parents_keeps_what_the_axioms_say() {
             find(open, doc, &["SubClassOf", "o#A", "o#D", note]);
         }
     });
+}
+
+/// Moving a class whose old axiom stands in two ontologies, or with other annotations, moves each: none loses what it
+/// says, also where the class is below the new parent already.
+#[test]
+fn reparent_keeps_what_each_axiom_to_the_old_parent_says() {
+    let noted = |parent: &str, notes: &[&str]| {
+        notes
+            .iter()
+            .map(|note| {
+                format!(
+                    "[] a owl:Axiom ; owl:annotatedSource :A ; owl:annotatedProperty rdfs:subClassOf ; \
+                     owl:annotatedTarget :{parent} ; rdfs:comment \"{note}\" .\n"
+                )
+            })
+            .collect::<String>()
+    };
+    let one = format!("{O_TTL}{}", noted("B", &["first"]));
+    let other = format!(
+        "{}{}",
+        O_TTL.replace("example.org/o>", "example.org/other>"),
+        noted("B", &["second", "third"])
+    );
+    for below_already in ["", ":A rdfs:subClassOf :C .\n"] {
+        let open = open(&[
+            ("o.ttl", &format!("{one}{below_already}")),
+            ("other.ttl", &other),
+        ]);
+        let [o, other] = ["o.ttl", "other.ttl"].map(|file| doc(&open, file));
+        undoable(&open, "reparent", |open| {
+            reparent(open, "A", Some("B"), Some("C"), false).unwrap_or_else(|e| panic!("{e}"));
+            for (doc, note) in [(o, "first"), (other, "second"), (other, "third")] {
+                find(open, doc, &["SubClassOf", "o#A", "o#C", note]);
+            }
+            for doc in [o, other] {
+                let old = |k: &&String| {
+                    k.contains("SubClassOf") && k.contains("o#A") && k.contains("o#B")
+                };
+                assert_eq!(keys(open, doc).iter().filter(old).count(), 0);
+            }
+        });
+    }
+}
+
+/// Moved from two places, one axiom with annotations and one without, the one that says more stays, whichever place
+/// comes first.
+#[test]
+fn reparent_of_a_class_with_two_parents_keeps_the_axiom_that_says_more() {
+    for order in [["B", "C"], ["C", "B"]] {
+        let open = open(&[(
+            "o.ttl",
+            &format!(
+                "{O_TTL}:D a owl:Class .\n:A rdfs:subClassOf :C .\n[] a owl:Axiom ; owl:annotatedSource :A ; \
+             owl:annotatedProperty rdfs:subClassOf ; owl:annotatedTarget :C ; rdfs:comment \"noted\" .\n"
+            ),
+        )]);
+        let o = doc(&open, "o.ttl");
+        undoable(&open, "reparent", |open| {
+            let places = order.map(|from| ReparentDto {
+                kind: EntityKindDto::Class,
+                child: format!("{O}A"),
+                from: Some(format!("{O}{from}")),
+            });
+            open.core
+                .reparent(&places, Some(&format!("{O}D")), false, revision(open))
+                .unwrap_or_else(|e| panic!("{e}"));
+            find(open, o, &["SubClassOf", "o#A", "o#D", "noted"]);
+            let above = |k: &&String| k.contains("SubClassOf") && k.contains("o#A");
+            assert_eq!(keys(open, o).iter().filter(above).count(), 1);
+        });
+    }
+}
+
+/// An ontology that has the class below the old parent has it below the new one then, also where another ontology says
+/// so already: the two may be used apart.
+#[test]
+fn reparent_keeps_the_class_below_a_parent_in_each_ontology() {
+    let there = O_TTL.replace(":A rdfs:subClassOf :B .\n", ":A rdfs:subClassOf :C .\n");
+    let other = O_TTL.replace("example.org/o>", "example.org/other>");
+    let open = open(&[("o.ttl", &there), ("other.ttl", &other)]);
+    let other = doc(&open, "other.ttl");
+    reparent(&open, "A", Some("B"), Some("C"), false).unwrap_or_else(|e| panic!("{e}"));
+    find(&open, other, &["SubClassOf", "o#A", "o#C"]);
+}
+
+/// An axiom without annotations says nothing more where the class is below the new parent already: it goes.
+#[test]
+fn reparent_below_a_parent_it_has_already_only_removes() {
+    let open = open(&[("o.ttl", &format!("{O_TTL}:A rdfs:subClassOf :C .\n"))]);
+    let o = doc(&open, "o.ttl");
+    reparent(&open, "A", Some("B"), Some("C"), false).unwrap_or_else(|e| panic!("{e}"));
+    let above = |k: &&String| k.contains("SubClassOf") && k.contains("o#A");
+    assert_eq!(keys(&open, o).iter().filter(above).count(), 1);
 }
 
 #[test]

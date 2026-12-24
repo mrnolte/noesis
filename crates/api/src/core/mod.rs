@@ -336,7 +336,7 @@ impl Session {
         self.editors.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn lock_tabs(&self) -> std::sync::MutexGuard<'_, BTreeSet<DocId>> {
+    pub(crate) fn lock_tabs(&self) -> std::sync::MutexGuard<'_, BTreeSet<DocId>> {
         self.tabs.lock().unwrap_or_else(PoisonError::into_inner)
     }
 

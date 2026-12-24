@@ -1,6 +1,5 @@
 //! Planning input in the source view: a text edit becomes a transaction with the model changes it makes.
 
-use model::prefixes::{name_fits, namespace_fits};
 use model::{AxiomId, DocId, ParsedOntology, Revision, Snapshot};
 use std::sync::Arc;
 
@@ -109,29 +108,23 @@ pub fn plan_input_planned(
         edits,
         rejected: reparsed.rejected,
     }];
-    let format = document.format();
-    for change in reparsed.prefixes {
-        // A name undo could not declare again stays as it is.
-        let namespace = change.new.as_ref().or(change.old.as_ref());
-        if !namespace.is_some_and(|namespace| name_fits(format, &change.name, namespace)) {
-            continue;
-        }
-        match change.new {
-            Some(namespace) if namespace_fits(format, &change.name, &namespace) => {
-                commands.push(Command::SetPrefix {
+    // As the text says, also what no command could set: loading the text takes it too.
+    commands.extend(
+        reparsed
+            .prefixes
+            .into_iter()
+            .map(|change| match change.new {
+                Some(namespace) => Command::SetPrefix {
                     doc,
                     prefix: change.name,
                     namespace,
-                });
-            }
-            // A namespace the format does not allow stays out of the table.
-            Some(_) => {}
-            None => commands.push(Command::RemovePrefix {
-                doc,
-                prefix: change.name,
+                },
+                None => Command::RemovePrefix {
+                    doc,
+                    prefix: change.name,
+                },
             }),
-        }
-    }
+    );
     let diff = reparsed.diff;
     // Removals first: a changed or added component may equal one that goes.
     commands.extend(

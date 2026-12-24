@@ -189,7 +189,9 @@ impl Core {
             .turns
             .take(step.changes.iter().map(|c| c.path.as_path()));
         let trash = self.trash();
-        let done = step.apply(undo, trash.as_deref(), true);
+        let done = self
+            .leaves_open_ontologies(session, &step, undo)
+            .and_then(|()| step.apply(undo, trash.as_deref(), true));
         drop(turn);
         session
             .file_steps
@@ -199,8 +201,40 @@ impl Core {
         done
     }
 
+    /// Whether `step` (`undo`: taken back) puts nothing at the place of an ontology that is still open although its
+    /// file is gone; else an error, and the step stays to be done once the ontology is saved or closed.
+    fn leaves_open_ontologies(
+        &self,
+        session: &Session,
+        step: &crate::fileops::FileStep,
+        undo: bool,
+    ) -> Result<(), ApiError> {
+        let snapshot = self.inner.snapshots.latest();
+        let tabs = session.lock_tabs().clone();
+        for change in &step.changes {
+            let put = if undo { &change.before } else { &change.after };
+            if put.is_none() {
+                continue;
+            }
+            // What comes back in a folder is what the step took from it.
+            let inside = step
+                .taken
+                .iter()
+                .filter(|path| path.starts_with(&change.path));
+            for path in inside.chain([&change.path]) {
+                if crate::fileops::still_open(&snapshot, &tabs, path) {
+                    return Err(ApiError::Invalid(crate::fileops::still_open_message(
+                        path.file_name().unwrap_or_default(),
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Reloads the paths of `done`, a step on files of the project opening `session`, and tells the windows; nothing
-    /// once another project is open, whose files the step did not touch.
+    /// once another project is open, whose files the step did not touch. Only the ontologies whose files the step took
+    /// lose unsaved changes, as its preview said.
     pub(super) fn after_files(
         &self,
         session: &Arc<Session>,
@@ -229,13 +263,27 @@ impl Core {
         let reloaded = if files.is_empty() {
             Ok(())
         } else {
-            self.reload(
-                &files,
-                &ReloadOptions {
+            let taken: BTreeSet<String> = done
+                .taken
+                .iter()
+                .map(|path| crate::paths::location_key(path))
+                .collect();
+            let discarded: Vec<Utf8PathBuf> = state
+                .documents
+                .iter()
+                .filter(|info| taken.contains(&crate::paths::location_key(&info.path)))
+                .map(|info| info.path.clone())
+                .collect();
+            // First those alone: what else lies below a folder the step took keeps its unsaved changes.
+            let first = if discarded.is_empty() {
+                Ok(())
+            } else {
+                let options = ReloadOptions {
                     discard_unsaved: true,
-                },
-            )
-            .map(drop)
+                };
+                self.reload(&discarded, &options).map(drop)
+            };
+            first.and_then(|()| self.reload(&files, &ReloadOptions::default()).map(drop))
         };
         if !settings_paths.is_empty() {
             self.refresh_settings(true);
@@ -272,6 +320,7 @@ impl Core {
             .inner
             .turns
             .take(step.changes.iter().map(|c| c.path.as_path()));
+        self.leaves_open_ontologies(&session, &step, false)?;
         let done = step.apply(false, trash.as_deref(), keep)?;
         drop(turn);
         let label = step.label.clone();

@@ -37,8 +37,8 @@ pub struct Applied {
     pub inverse: Transaction,
     /// What changed, comparing the state before and after.
     pub changed: ChangeSet,
-    /// The ids of the components added by `AddComponent` and `MoveComponents` that are there afterwards, in command
-    /// order.
+    /// The ids of the components added by `AddComponent`, `MoveComponents` and `CopyComponents` that are there
+    /// afterwards, in command order.
     pub created: Vec<AxiomId>,
 }
 
