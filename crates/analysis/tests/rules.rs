@@ -163,6 +163,54 @@ fn owl_deprecated_usage_with_replacement() {
 }
 
 #[test]
+fn owl_undeclared_datatype_of_a_literal() {
+    let body = "Declaration(NamedIndividual(:i))\nDeclaration(DataProperty(:d))\n\
+                Declaration(Datatype(:celsius))\n\
+                DataPropertyAssertion(:d :i \"5\"^^:celcius)\n\
+                DataPropertyAssertion(:d :i \"6\"^^:celsius)\n\
+                DataPropertyAssertion(:d :i \"7\"^^xsd:integer)\n\
+                AnnotationAssertion(Annotation(rdfs:comment \"x\"^^:celcius) rdfs:label :i \"i\"@en)";
+    let analysis = single(&format!("Ontology(<http://e/o>\n{body})"));
+    let undeclared = of(&analysis, ids::OWL_UNDECLARED_ENTITY);
+    assert_eq!(undeclared.len(), 1, "{undeclared:#?}");
+    assert_eq!(undeclared[0].targets.len(), 2, "{undeclared:#?}");
+    assert!(
+        matches!(
+            &undeclared[0].kind,
+            FindingKind::Undeclared { iri, kind: model::EntityKind::Datatype, similar, .. }
+                if &**iri == "http://e/celcius"
+                    && similar.first().map(|i| &**i) == Some("http://e/celsius")
+        ),
+        "{undeclared:#?}"
+    );
+    // Declared in an import: no finding.
+    let f = fixture(&[
+        (
+            true,
+            &format!("Ontology(<http://e/o>\nImport(<http://e/lib>)\n{body})"),
+        ),
+        (
+            false,
+            "Ontology(<http://e/lib>\nDeclaration(Datatype(:celcius)))",
+        ),
+    ]);
+    assert!(of(&f.analysis(), ids::OWL_UNDECLARED_ENTITY).is_empty());
+}
+
+#[test]
+fn owl_deprecated_datatype_of_a_literal() {
+    let analysis = single(
+        "Ontology(<http://e/o>\nDeclaration(Datatype(:old))\nDeclaration(DataProperty(:d))\n\
+         Declaration(NamedIndividual(:i))\n\
+         AnnotationAssertion(owl:deprecated :old \"true\"^^xsd:boolean)\n\
+         DataPropertyAssertion(:d :i \"5\"^^:old))",
+    );
+    let deprecated = of(&analysis, ids::OWL_DEPRECATED_USAGE);
+    assert_eq!(deprecated.len(), 1, "{deprecated:#?}");
+    assert_eq!(deprecated[0].targets.len(), 1, "{deprecated:#?}");
+}
+
+#[test]
 fn owl_punning() {
     let analysis = single(
         "Ontology(<http://e/o>\nDeclaration(Class(:A))\nDeclaration(NamedIndividual(:A))\nDeclaration(Class(:B)))",

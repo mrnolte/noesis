@@ -88,8 +88,8 @@ fn is_about(shape: &Shape, iri: &Iri) -> bool {
     }
 }
 
-/// The components of `doc` that use `iri` as an entity (not as annotation subject, not its declaration), with the
-/// kind of use. `skip_about` leaves out the components that describe `iri` ([`is_about`]).
+/// The components of `doc` that use `iri` as an entity or as the datatype of a literal (not as annotation subject,
+/// not its declaration), with the kind of use. `skip_about` leaves out the components that describe `iri` ([`is_about`]).
 fn uses_in(
     snapshot: &Snapshot,
     doc: DocId,
@@ -108,7 +108,8 @@ fn uses_in(
         if skip_about && is_about(&facts::shape(&comp.component), iri) {
             continue;
         }
-        if let Some((kind, _)) = facts::uses(comp).into_iter().find(|(_, used)| used == iri) {
+        let mut uses = facts::uses_and_literal_datatypes(comp).into_iter();
+        if let Some((kind, _)) = uses.find(|(_, used)| used == iri) {
             out.push((AxiomId { doc, key }, kind));
         }
     }
