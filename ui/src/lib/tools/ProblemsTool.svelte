@@ -20,7 +20,7 @@
   import { entityScope, everything, filters, scopeLabel, scopeMenu } from "../shell/scope";
   import { icons } from "../icons";
   import VirtualList from "../list/VirtualList.svelte";
-  import { speech, t, worded } from "../i18n/i18n.svelte";
+  import { searchOf, t, worded } from "../i18n/i18n.svelte";
   import Message from "../problems/Message.svelte";
   import { openLocation } from "../problems/navigate";
   import { alsoAt, placeOf } from "../problems/place";
@@ -94,7 +94,7 @@
       text.trim() === "" ? 0 : 150,
     );
   }
-  const filter = $derived({ severities: ws.problemsUi.severities, scope: entityScope(setting, ws.current), text: search === "" ? null : search, language: speech() });
+  const filter = $derived({ severities: ws.problemsUi.severities, scope: entityScope(setting, ws.current), ...searchOf(search) });
   /** The question the window asks the core now. */
   const query = $derived(JSON.stringify(filter));
   const scopeEntries = $derived(
@@ -197,7 +197,7 @@
         summary.stand === next.stand &&
         summary.partial === next.partial &&
         summary.positioned === next.positioned &&
-        (summary.failed && worded(summary.failed)) === (next.failed && worded(next.failed)) &&
+        JSON.stringify(summary.failed) === JSON.stringify(next.failed) &&
         JSON.stringify(summary.groups) === JSON.stringify(next.groups)
       ) {
         summary = { ...summary, revision: next.revision };
@@ -304,7 +304,7 @@
 
   /** The state of the summary a page answers: a page of another state is asked for again. */
   function stateOf(now: { revision: number; stand: number; partial: boolean; positioned: boolean; failed: ProblemSummary["failed"] }): string {
-    return `${now.revision}|${now.stand}|${now.partial}|${now.positioned}|${now.failed && worded(now.failed)}`;
+    return `${now.revision}|${now.stand}|${now.partial}|${now.positioned}|${JSON.stringify(now.failed)}`;
   }
 
   // Another question: what showed answers another one; placeholders at once, until its pages come.

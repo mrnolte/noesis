@@ -4,10 +4,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { quickFixes } from "../actions/edit";
 import type { Diagnostic } from "../api/bindings";
 import { foreign, worded } from "../i18n/i18n.svelte";
+import { uiSettings } from "../settings.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import { ToolLayout } from "./layout.svelte";
 import ProblemsTool from "./ProblemsTool.svelte";
-import { cleanUp, emitCore, mountTest, pressAt, until, windowKeys } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, pressAt, uiSettingsOf, until, windowKeys } from "../../test/helpers";
 
 let ws: Workspace | null = null;
 
@@ -378,6 +379,27 @@ describe("pages of the problems as the content changes", () => {
   const shown = () => [...document.querySelectorAll('[data-tool="problems"] .pr > .msg')].map((m) => m.textContent);
   const at = (file: string) => ({ ...place(file, 1), doc: null });
   const problem = (id: string, text: string, file = "/p/a.ttl"): Diagnostic => ({ ...diagnostic(1), id, message: foreign(text), locations: [at(file)] });
+
+  it("another_language_asks_again_only_while_something_is_searched", async () => {
+    uiSettings.current = uiSettingsOf({ language: "English" });
+    const core = { revision: 4, text: null, summaries: 0, page: () => ({ revision: 4, total: 1, items: [problem("d1", "a problem")] }) };
+    mountPages(core);
+    await until(() => shown().includes("a problem"));
+    const before = core.summaries;
+    uiSettings.current = uiSettingsOf({ language: "German" });
+    await tick();
+    expect(core.summaries).toBe(before);
+    expect(shown()).toEqual(["a problem"]);
+    pressAt(document.querySelector<HTMLElement>('[data-tool="problems"] .tree'), { key: "f", code: "KeyF", ctrlKey: true, bubbles: true });
+    await until(() => document.querySelector('[data-tool="problems"] input') !== null);
+    const input = document.querySelector<HTMLInputElement>('[data-tool="problems"] input');
+    if (!input) throw new Error("no field");
+    input.value = "a";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await until(() => core.summaries === before + 1);
+    uiSettings.current = uiSettingsOf({ language: "English" });
+    await until(() => core.summaries === before + 2);
+  });
 
   it("another_search_with_the_same_counts_shows_its_own_problems", async () => {
     const later = deferred<unknown>();

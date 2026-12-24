@@ -59,6 +59,7 @@ impl Language {
 fn bundle(language: Language) -> FluentBundle<FluentResource> {
     let id = language.tag().parse().unwrap_or_default();
     let mut bundle = FluentBundle::new_concurrent(vec![id]);
+    bundle.set_formatter(Some(place_number));
     // The marks around arguments of another direction would end up in logs and in what is copied.
     bundle.set_use_isolating(false);
     let resource =
@@ -275,6 +276,42 @@ pub enum Segment {
 /// taken for a part of the message, and references stay references. No text of the resources has these characters.
 const OPEN: char = '\u{E000}';
 const CLOSE: char = '\u{E001}';
+/// Before the digits of a number between those marks, which Fluent formats itself to choose its plural.
+const NUMBER: char = '#';
+
+fn place_number<M>(value: &FluentValue<'_>, _: &M) -> Option<String> {
+    match value {
+        FluentValue::Number(number) => Some(format!("{OPEN}{NUMBER}{}{CLOSE}", number.as_string())),
+        _ => None,
+    }
+}
+
+/// How the digits of numbers are written.
+#[derive(Clone, Copy)]
+enum Digits {
+    /// In groups of three, as the language separates them: what the windows show.
+    Grouped,
+    /// As they are, for logs and the CLI.
+    Plain,
+}
+
+impl Digits {
+    fn write(self, digits: &str, language: Language, out: &mut Vec<Segment>) {
+        let separator = match (self, language) {
+            (Digits::Plain, _) => return push_text(out, digits),
+            (Digits::Grouped, Language::English) => ',',
+            (Digits::Grouped, Language::German) => '.',
+        };
+        let mut grouped = String::new();
+        for (at, digit) in digits.chars().enumerate() {
+            if at > 0 && (digits.len() - at).is_multiple_of(3) {
+                grouped.push(separator);
+            }
+            grouped.push(digit);
+        }
+        push_text(out, &grouped);
+    }
+}
 
 impl Message {
     /// The message `id` with `args`; made with [`msg!`].
@@ -296,11 +333,18 @@ impl Message {
     /// The words in `language`; where it has none, in English; for an id without words, the id.
     pub fn segments(&self, language: Language) -> Vec<Segment> {
         let mut out = Vec::new();
-        self.write(language, &mut out);
+        self.write(language, Digits::Grouped, &mut out);
         out
     }
 
-    fn write(&self, language: Language, out: &mut Vec<Segment>) {
+    /// The English words for logs and the CLI, where numbers stay as they are.
+    pub fn english_segments(&self) -> Vec<Segment> {
+        let mut out = Vec::new();
+        self.write(Language::English, Digits::Plain, &mut out);
+        out
+    }
+
+    fn write(&self, language: Language, digits: Digits, out: &mut Vec<Segment>) {
         let bundle = [language, Language::English]
             .into_iter()
             .map(Language::bundle)
@@ -336,8 +380,10 @@ impl Message {
             let Some((at, after)) = after.split_once(CLOSE) else {
                 break;
             };
-            if let Some((_, arg)) = at.parse::<usize>().ok().and_then(|at| named.get(at)) {
-                arg.write(language, out);
+            if let Some(number) = at.strip_prefix(NUMBER) {
+                digits.write(number, language, out);
+            } else if let Some((_, arg)) = at.parse::<usize>().ok().and_then(|at| named.get(at)) {
+                arg.write(language, digits, out);
             }
             rest = after;
         }
@@ -351,7 +397,7 @@ impl Message {
 
     /// The English words as plain text, with whole paths: for logs and errors.
     pub fn english(&self) -> String {
-        self.plain(Language::English, |path| path.to_string())
+        plain(&self.english_segments(), |path| path.to_string())
     }
 }
 
@@ -395,15 +441,15 @@ fn push_text(out: &mut Vec<Segment>, text: &str) {
 }
 
 impl Arg {
-    fn write(&self, language: Language, out: &mut Vec<Segment>) {
+    fn write(&self, language: Language, digits: Digits, out: &mut Vec<Segment>) {
         match self {
             Arg::Text(text) | Arg::Case(text) => push_text(out, text),
-            Arg::Number(number) => push_text(out, &number.to_string()),
+            Arg::Number(number) => digits.write(&number.to_string(), language, out),
             Arg::Entity(iri) => out.push(Segment::Entity(iri.clone())),
             Arg::Ontology(iri) => out.push(Segment::Ontology(iri.clone())),
             Arg::File(path) => out.push(Segment::File(path.clone())),
             Arg::Code(code) => out.push(Segment::Code(code.clone())),
-            Arg::Message(message) => message.write(language, out),
+            Arg::Message(message) => message.write(language, digits, out),
             Arg::List(items) => {
                 // `a, b and c`: the last two are joined by the word, those before by the comma.
                 for (at, item) in items.iter().enumerate() {
@@ -414,9 +460,9 @@ impl Arg {
                         } else {
                             msg!("list-comma")
                         };
-                        joint.write(language, out);
+                        joint.write(language, digits, out);
                     }
-                    item.write(language, out);
+                    item.write(language, digits, out);
                 }
             }
         }
@@ -435,8 +481,11 @@ mod tests {
     fn enumeration_joins_its_last_two_with_a_word() {
         let of = |names: &[&'static str]| {
             let mut out = Vec::new();
-            Arg::list(names.iter().map(|name| Arg::entity(*name)))
-                .write(Language::German, &mut out);
+            Arg::list(names.iter().map(|name| Arg::entity(*name))).write(
+                Language::German,
+                Digits::Grouped,
+                &mut out,
+            );
             plain(&out, |p| p.to_string())
         };
         assert_eq!(of(&[]), "");
@@ -449,7 +498,11 @@ mod tests {
     fn arguments_are_never_read_as_parts_of_the_message() {
         let odd = "{ $x } \u{E000}0\u{E001} -term";
         let mut out = Vec::new();
-        Arg::list([Arg::text(odd), Arg::code(odd)]).write(Language::English, &mut out);
+        Arg::list([Arg::text(odd), Arg::code(odd)]).write(
+            Language::English,
+            Digits::Grouped,
+            &mut out,
+        );
         assert_eq!(
             out,
             [
@@ -457,6 +510,28 @@ mod tests {
                 Segment::Code(odd.into())
             ]
         );
+    }
+
+    #[test]
+    fn words_are_those_the_windows_show() {
+        #[derive(Deserialize)]
+        struct Case {
+            message: Message,
+            en: String,
+            de: String,
+        }
+        let cases: Vec<Case> = serde_json::from_str(include_str!("../../../locales/cases.json"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(!cases.is_empty());
+        for Case { message, en, de } in cases {
+            assert_eq!(both(&message), [en, de], "{message:?}");
+        }
+    }
+
+    #[test]
+    fn logs_and_the_cli_leave_numbers_as_they_are() {
+        let message = msg!("age-days", count = number(1234_u32));
+        assert_eq!(message.english(), "1234 days ago");
     }
 
     #[test]

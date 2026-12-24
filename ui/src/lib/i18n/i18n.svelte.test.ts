@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import cases from "../../../../locales/cases.json";
 import { flushSync } from "svelte";
 import { afterEach, expect, test } from "vitest";
 import { generated, messagesOf, source, TARGET } from "../../../scripts/messages.mjs";
@@ -17,6 +18,12 @@ test("the types of the messages are current", () => {
 
 test("both languages have the same messages with the same arguments", () => {
   for (const file of ["core.ftl", "ui.ftl"]) expect(messagesOf([source("de", file)])).toEqual(messagesOf([source("en", file)]));
+});
+
+const shared = cases as unknown as { message: Message; en: string; de: string }[];
+test.each(shared)("$message.id is worded as the core words it", ({ message, en, de }) => {
+  expect(worded(message, "en")).toBe(en);
+  expect(worded(message, "de")).toBe(de);
 });
 
 test("the system's first language the app speaks counts, else English", () => {

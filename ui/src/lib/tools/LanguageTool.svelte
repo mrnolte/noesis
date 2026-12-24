@@ -11,7 +11,7 @@
   import { icons } from "../icons";
   import VirtualList from "../list/VirtualList.svelte";
   import type { MenuEntry } from "../shell/menu";
-  import { speech, worded } from "../i18n/i18n.svelte";
+  import { searchOf, worded } from "../i18n/i18n.svelte";
   import Message from "../problems/Message.svelte";
   import { openLocation } from "../problems/navigate";
   import TagPill from "../row/TagPill.svelte";
@@ -99,8 +99,7 @@
   const filter = $derived<LanguageFilter>({
     views: ws.languageUi.foreground ? foreground.map(viewOf).filter((v): v is ViewRef => v !== null) : null,
     scope: entityScope(setting, ws.current),
-    text: search === "" ? null : search,
-    language: speech(),
+    ...searchOf(search),
   });
 
   /** What the window is asked now. While the details answer another question, the rows stay but lead nowhere. */

@@ -3,10 +3,11 @@ import { flushSync, tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import type { LanguageDetails, LanguagePage } from "../api/bindings";
 import { foreign } from "../i18n/i18n.svelte";
+import { uiSettings } from "../settings.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import LanguageTool from "./LanguageTool.svelte";
 import { ToolLayout } from "./layout.svelte";
-import { cleanUp, emitCore, mountTest, pressAt, until, windowKeys } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, pressAt, uiSettingsOf, until, windowKeys } from "../../test/helpers";
 
 
 afterEach(() => cleanUp());
@@ -86,6 +87,16 @@ describe("language tool window", () => {
     expect(asked[0].doc).toBe(5);
     expect(tabs()).toEqual(["name", "DL", "EL"]);
     expect(q(".empty")).toBeNull();
+  });
+
+  it("another_language_without_a_search_is_no_new_question", async () => {
+    uiSettings.current = uiSettingsOf({ language: "English" });
+    const { asked } = mountTool({ doc: 3 });
+    await until(() => tabs().length === 3);
+    const before = asked.length;
+    uiSettings.current = uiSettingsOf({ language: "German" });
+    await tick();
+    expect(asked.length).toBe(before);
   });
 
   it("tabs_for_the_name_and_each_profile", async () => {

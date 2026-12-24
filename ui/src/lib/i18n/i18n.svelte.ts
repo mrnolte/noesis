@@ -50,9 +50,11 @@ export function language(): Language {
   return languageOf(uiSettings.current?.language ?? "System", navigator.languages);
 }
 
-/** The language of this page as the core names it, for a search in words. */
-export function speech(): Speech {
-  return language() === "de" ? "German" : "English";
+/** What the core searches for in the words of this page. Without a text the language does not matter and stays the
+ *  same: then a change of the language is no new question. */
+export function searchOf(text: string): { text: string | null; language: Speech } {
+  if (text === "") return { text: null, language: "English" };
+  return { text, language: language() === "de" ? "German" : "English" };
 }
 
 /** Whether `a` and `b` say the same, whatever the language. */
@@ -138,10 +140,11 @@ export function segments(message: Message, tag: Language = language()): Segment[
   return out;
 }
 
-/** `message` as text without markup, in the language of the page. */
+/** `message` as text without markup, in the language of the page: IRIs in angle brackets and code in backticks, as the
+ *  core writes them. */
 export function worded(message: Message, tag: Language = language()): string {
   return segments(message, tag)
-    .map((segment) => segment.value)
+    .map(({ type, value }) => (type === "Entity" || type === "Ontology" ? `<${value}>` : type === "Code" ? `\`${value}\`` : value))
     .join("");
 }
 
