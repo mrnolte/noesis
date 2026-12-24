@@ -5,7 +5,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { type App, startApp } from "../support/app";
-import { leaveFocusMode, openEntity, tabTitles } from "../support/project";
+import { leaveFocusMode, openEntity, tabTitles, treeRow } from "../support/project";
 import { byLabel, byText, choose, dialogButton, dialogClosed, fileHolds, Key, mainMenu, shortcut, switchTo, switchToShowing, textOf, type, until } from "../support/ui";
 import { say, speaks } from "../support/words";
 
@@ -109,6 +109,42 @@ test("a_project_option_is_one_step_of_undo", async () => {
   await fileHolds(b, projectFile(), (text) => /read_back\s*=\s*false/.test(text) && /missing_declarations\s*=\s*"add"/.test(text), "both options are set");
   await shortcut(b, [Key.Ctrl, "z"]);
   await until(b, () => textOfFile(projectFile()) === before, "the file is as it was");
+});
+
+test("flow_lists_change_names_in_the_tree_and_undo", async () => {
+  const b = app.browser;
+  await switchTo(b, "main");
+  const before = textOfFile(projectFile());
+  const shows = (name: string) => treeRow(b, "Classes", "CNC", name);
+  /** Undoes one step from the tree: in the field of its filter, Ctrl+Z undoes what was typed. */
+  const undo = async (shown: string) => {
+    await (await shows(shown)).click();
+    await shortcut(b, [Key.Ctrl, "z"]);
+  };
+  await shows("CNC-Maschine");
+
+  // A list that begins empty: the first language of the project's content.
+  await openSettings(b, "languages");
+  await (await byText(b, `${option("project.languages")} button`, "Add")).click();
+  await b.$(`${option("project.languages")} input`).waitForDisplayed();
+  await type(b, "en");
+  await press(b, "OK");
+  await dialogClosed(b);
+  await shows("CNC machine");
+
+  // The sources of the names, taken over from the defaults into the project: the first one changes.
+  await openSettings(b, "rendering");
+  const names = option("rendering.names");
+  await (await byText(b, `${names} button`, "This Project")).click();
+  await b.$(`${names} select`).selectByAttribute("value", "Fragment");
+  await press(b, "OK");
+  await dialogClosed(b);
+  await fileHolds(b, projectFile(), (text) => /names\s*=\s*\[\s*"fragment"/.test(text), "the fragment comes first");
+  await undo("CNCMachine");
+  await until(b, () => !/names\s*=/.test(textOfFile(projectFile()) ?? ""), "the sources are gone from the project");
+  await undo("CNC machine");
+  await until(b, () => textOfFile(projectFile()) === before, "the file is as it was");
+  await shows("CNC-Maschine");
 });
 
 /** What has the focus: its text or what labels it, or its page or key of the settings. */
