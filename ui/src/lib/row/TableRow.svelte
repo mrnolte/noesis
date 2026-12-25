@@ -76,7 +76,7 @@
     box-sizing: border-box;
   }
   .tr:not(.th):hover {
-    background-image: linear-gradient(var(--hover-tint), var(--hover-tint));
+    background-image: linear-gradient(var(--row-tint, var(--hover-tint)), var(--row-tint, var(--hover-tint)));
   }
   :global(.cell.focused) .tr:not(.th) {
     background: var(--bg-focus);

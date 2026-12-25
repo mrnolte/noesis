@@ -68,6 +68,10 @@
     border-color: var(--focus);
     box-shadow: 0 0 0 1px var(--focus);
   }
+  /* The edge has the color of the focus, which shows inside it. */
+  .thc.on:focus-visible {
+    outline-offset: -4px;
+  }
   .tht {
     font-size: var(--size-mono);
     text-align: left;

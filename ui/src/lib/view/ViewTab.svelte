@@ -816,8 +816,8 @@
   }
   /* Rows of a selection of several. */
   .cell.selected {
-    /* A chosen row keeps its color under the pointer. */
-    --hover-tint: transparent;
+    /* A chosen row keeps its color under the pointer; its buttons take the tint. */
+    --row-tint: transparent;
     background: var(--bg-select);
   }
   /* The grip of a row that moves in the text: at the left, on hover. */
@@ -918,7 +918,7 @@
   }
   .sec-h:hover,
   .grp-h:hover {
-    background-image: linear-gradient(var(--hover-tint), var(--hover-tint));
+    background-image: linear-gradient(var(--row-tint, var(--hover-tint)), var(--row-tint, var(--hover-tint)));
   }
   .static, .static button { cursor: default; }
   /* Without a caret the title stays where it is: the caret keeps its room. */

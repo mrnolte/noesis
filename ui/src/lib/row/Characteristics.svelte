@@ -60,6 +60,10 @@
     border-color: var(--focus);
     color: var(--text-strong);
   }
+  /* The edge has the color of the focus, which shows inside it. */
+  .cc.on:focus-visible {
+    outline-offset: -3px;
+  }
   .cc.rod {
     color: var(--text-dim);
     cursor: not-allowed;

@@ -420,7 +420,7 @@
   }
   /* Hover tints whatever lies beneath (focus, nested, stale), as on the title rows. */
   .row:hover {
-    background-image: linear-gradient(var(--hover-tint), var(--hover-tint));
+    background-image: linear-gradient(var(--row-tint, var(--hover-tint)), var(--row-tint, var(--hover-tint)));
   }
   .row:focus,
   :global(.cell.focused) .row {

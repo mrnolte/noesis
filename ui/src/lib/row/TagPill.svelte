@@ -61,4 +61,8 @@
     border-color: var(--focus);
     color: var(--text-strong);
   }
+  /* The edge has the color of the focus, which shows around it. */
+  .tag.on:focus-visible {
+    outline-offset: 1px;
+  }
 </style>

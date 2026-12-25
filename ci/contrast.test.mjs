@@ -315,3 +315,20 @@ test("what_is_disabled_looks_different_from_what_works", () => {
     }
   }
 });
+
+test("the_focus_shows_on_what_is_chosen", () => {
+  // The edge of a chosen control has the color of the focus and hides an outline drawn on it.
+  const hidden = [];
+  for (const [file, style] of styles()) {
+    for (const [, selector] of style.matchAll(/([.\w-]+\.on) \{[^}]*border-color: var\(--focus\)/g)) {
+      const offset = rule(style, `${selector}:focus-visible`).get("outline-offset");
+      if (offset === undefined || offset === "-1px") hidden.push(`${file}: ${selector}`);
+    }
+  }
+  assert.deepEqual(hidden, []);
+});
+
+test("the_tint_of_the_pointer_is_the_same_everywhere", () => {
+  // A variable reaches everything inside: a row that gave up the tint so would take it from its buttons as well.
+  assert.deepEqual([...styles()].filter(([, style]) => /--hover-tint\s*:/.test(style)).map(([file]) => file), []);
+});
