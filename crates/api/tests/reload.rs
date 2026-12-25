@@ -1571,6 +1571,116 @@ fn an_ontology_renamed_in_case_follows_changes_of_its_new_name() {
     }
 }
 
+/// The names in the project folder that are `name` in any letter case.
+fn spelt(folder: &Folder, name: &str) -> Vec<String> {
+    fs::read_dir(&folder.path)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|found| found.eq_ignore_ascii_case(name))
+        .collect()
+}
+
+/// Saving over a file renamed in letter case alone does not take its new name back, and what the user decided about the
+/// file still holds.
+#[test]
+fn saving_a_changed_ontology_keeps_the_case_its_file_got() {
+    for decided_before in [false, true] {
+        let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+        let (path, renamed) = (folder.path.join("b.ttl"), folder.path.join("B.ttl"));
+        if !renamed.exists() {
+            return;
+        }
+        let core = core();
+        let info = open(&core, &folder, false);
+        let b = doc(&info, "b.ttl");
+        show(&core, &[b]);
+        change(&core, b);
+        let keep = || {
+            assert_eq!(core.externally_changed(), [b]);
+            core.keep_mine(&core.disk_changes())
+                .unwrap_or_else(|e| panic!("{e}"));
+        };
+        folder.write("b.ttl", &with_d(B_TTL));
+        if decided_before {
+            reload(&core, &[&path]);
+            keep();
+        }
+        fs::rename(&path, &renamed).unwrap_or_else(|e| panic!("{e}"));
+        reload(&core, &[&renamed]);
+        assert!(has_prefix(&core, b));
+        let view = core.view_document(b).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(view.doc.path.path(), renamed);
+        if decided_before {
+            assert!(core.externally_changed().is_empty(), "asked again");
+        } else {
+            keep();
+        }
+        let report = save(&core, b);
+        assert_eq!(report.saved, vec![b.into()], "{:?}", report.failed);
+        assert_eq!(spelt(&folder, "b.ttl"), ["B.ttl"]);
+        let text = fs::read_to_string(&renamed).unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            text.contains("@prefix ex:") && !text.contains(":D a"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn an_ontology_renamed_in_case_and_deleted_is_gone() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let (path, renamed) = (folder.path.join("b.ttl"), folder.path.join("B.ttl"));
+    if !renamed.exists() {
+        return;
+    }
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    show(&core, &[b]);
+    change(&core, b);
+    fs::rename(&path, &renamed).unwrap_or_else(|e| panic!("{e}"));
+    folder.write("B.ttl", &with_d(B_TTL));
+    reload(&core, &[&renamed]);
+    let discard = ReloadOptions {
+        discard_unsaved: true,
+    };
+    core.reload_documents(&[b], &discard)
+        .unwrap_or_else(|e| panic!("{e}"));
+    delete(&renamed);
+    reload(&core, &[&renamed]);
+    assert_eq!(marks(&core, b), (true, true));
+}
+
+/// A file loaded by two spellings has two documents: discarding the changes of one leaves those of the other.
+#[test]
+fn discarding_the_changes_of_one_spelling_keeps_those_of_the_other() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let other = folder.path.join("B.ttl");
+    if !other.exists() {
+        return;
+    }
+    folder.write(
+        resolver::CATALOG_FILE,
+        &format!(
+            "<catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\"><uri name=\"http://example.org/b\" uri=\"{}\"/></catalog>",
+            resolver::file_iri(&other)
+        ),
+    );
+    let core = core();
+    let info = open(&core, &folder, false);
+    let (b, upper) = (doc(&info, "b.ttl"), doc(&info, "B.ttl"));
+    change(&core, b);
+    change(&core, upper);
+    let discard = ReloadOptions {
+        discard_unsaved: true,
+    };
+    core.reload_documents(&[upper], &discard)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!has_prefix(&core, upper));
+    assert!(has_prefix(&core, b));
+}
+
 /// Also if the file has another format by now, which makes a new document of it.
 #[test]
 fn entries_follow_a_file_renamed_in_case_and_changed() {

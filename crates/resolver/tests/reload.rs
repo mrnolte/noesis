@@ -860,21 +860,22 @@ fn a_file_changed_with_the_case_of_its_name_is_read_once() {
     }
 }
 
-/// A document kept for its unsaved changes keeps its name; the file by the other name is no second document where it is
-/// the same file.
+/// A document kept for its unsaved changes takes the name its file has now, without being read again; elsewhere the file
+/// by the other name is a second one.
 #[test]
 fn a_kept_file_changed_with_the_case_of_its_name_is_there_once() {
     let (setup, project, old, new) = renamed_and_changed("a.ttl", "A.ttl");
     let mut before = previous(&project);
     before.keep.insert(old.clone());
     let found = reload_from(&setup, before, &[&old, &new]);
-    let added: &[&Utf8PathBuf] = if ignores_case(&setup.project) {
-        &[]
+    if ignores_case(&setup.project) {
+        assert_eq!(moves(&found), [(old.as_path(), new.as_path())]);
+        assert!(found.added.is_empty());
     } else {
-        &[&new]
-    };
-    assert_eq!(paths(&found.added), added);
-    assert!(found.changed.is_empty() && found.removed.is_empty() && found.moved.is_empty());
+        assert_eq!(paths(&found.added), [&new]);
+        assert!(found.moved.is_empty());
+    }
+    assert!(found.changed.is_empty() && found.removed.is_empty());
 }
 
 /// Only the name a file has now is reported from then on, also to a document that still has the one before.

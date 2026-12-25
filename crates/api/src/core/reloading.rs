@@ -357,7 +357,7 @@ impl Core {
         let (mut plan, (applied, after)) = applied?;
         // Changed while the writer applied it: kept as well.
         skipped.extend(&applied.kept);
-        let mut again = self.reloaded(&state, &mut plan, &applied, &after, &asked)?;
+        let mut again = self.reloaded(&state, &mut plan, &applied, &after, &asked, &skipped)?;
         again.extend(self.report_external(&state, &skipped, seen));
         // Their last tabs closed meanwhile.
         again.extend(self.left_gone(&state));
@@ -401,7 +401,8 @@ impl Core {
 
     /// Takes over what the writer applied of `plan` for the project `state`, leaving `snapshot`: the new project
     /// state, the source texts to map, caches and watched files. `asked`: what was asked about the files before they
-    /// were read. Returns the documents to read again, with their files: a newer version of theirs was found since.
+    /// were read. `kept`: the documents left with their own changes. Returns the documents to read again, with their
+    /// files: a newer version of theirs was found since.
     fn reloaded(
         &self,
         state: &Arc<ProjectState>,
@@ -410,6 +411,7 @@ impl Core {
         snapshot: &model::Snapshot,
         asked: &BTreeMap<DocId, FileVersion>,
     ) -> Result<BTreeMap<DocId, Utf8PathBuf>, ApiError> {
+        kept: &BTreeSet<DocId>,
         let changed = &applied.changed;
         // Where moved files were and are, for the settings entries that name them.
         let moves: Vec<(settings::FileKey, settings::FileKey)> = match state.settings_root() {
@@ -518,7 +520,8 @@ impl Core {
             .into_iter()
             .chain(changed.moved.iter().copied())
             .collect();
-        // One whose rights changed where it is still has the same text and the same file to decide about.
+        // One whose rights changed where it is, or one kept whose file is spelt otherwise now, still has the same text and
+        // the same file to decide about.
         let settled: BTreeSet<DocId> = {
             let before: HashMap<DocId, &Utf8Path> = state
                 .documents
@@ -530,6 +533,7 @@ impl Core {
                 .iter()
                 .copied()
                 .filter(|doc| {
+                .filter(|doc| !kept.contains(doc))
                     content.contains(doc)
                         || before.get(doc).copied() != snapshot.document(*doc).map(|d| d.path())
                 })

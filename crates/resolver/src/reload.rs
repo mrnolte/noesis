@@ -60,8 +60,8 @@ pub struct Previous {
     /// Files of documents read again even if their bytes are as before: their unsaved changes are discarded
     /// (the user took the external changes).
     pub reread: BTreeSet<Utf8PathBuf>,
-    /// Files of documents kept as they are although they changed, or are gone under another name: documents with unsaved
-    /// changes. Their imports resolve as before.
+    /// Files of documents whose content is kept as it is although they changed, or are gone under another name: documents
+    /// with unsaved changes. Their imports resolve as before. One renamed in letter case alone still moves.
     pub keep: BTreeSet<Utf8PathBuf>,
     /// Files of documents kept as they are when their files are gone: documents the user has open. One whose bytes are
     /// in a new file moved there all the same.
@@ -166,9 +166,9 @@ pub fn reload(
         &catalog_files,
     )?;
 
-    // A document goes along to the name its file has now, unless it is to stay as it is, the project does not take the
-    // file by that name, or another document has it already (a catalog may spell a file in its own way). It then answers
-    // for the file, which is no new one.
+    // A document goes along to the name its file has now, also one whose content is kept: written by its old name, the
+    // file would get that back. Not if the project does not take the file by that name, or another document has it already
+    // (a catalog may spell a file in its own way). It then answers for the file, which is no new one.
     let mut renames: BTreeMap<Utf8PathBuf, Utf8PathBuf> = BTreeMap::new();
     let mut answered: BTreeSet<Utf8PathBuf> = BTreeSet::new();
     {
@@ -177,10 +177,7 @@ pub fn reload(
             let Some(now) = aliases.get(path) else {
                 continue;
             };
-            if !known.contains(now.as_path())
-                && answered.insert(now.clone())
-                && !keep.contains(path)
-                && loader.admits(now)
+            if !known.contains(now.as_path()) && answered.insert(now.clone()) && loader.admits(now)
             {
                 renames.insert(path.clone(), now.clone());
             }
@@ -231,7 +228,7 @@ pub fn reload(
         let forced = reread.contains(&known.path);
         let from = known.path.clone();
         let now = renames.remove(&from);
-        let read_again = read_again || now.is_some();
+        let read_again = read_again || (now.is_some() && !keep.contains(&from));
         known.path = now.unwrap_or(known.path);
         // The role of a file follows from its place now, not from what it was (an exclusion changed).
         if !matches!(known.origin, Origin::Web(_)) {
