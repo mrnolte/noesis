@@ -1412,8 +1412,9 @@ export type EntityView = {
 };
 
 /**
- *  The settings entries (language targets, exclusions, suppressions) that name moved files were written to name the
- *  new places, without an undo step; `token` takes it back ([`Core::undo_followed`](crate::Core::undo_followed)).
+ *  The settings entries (language targets, exclusions, suppressions, what new entities get by ontology) that name moved
+ *  files were written to name the new places, without an undo step; `token` takes it back
+ *  ([`Core::undo_followed`](crate::Core::undo_followed)).
  */
 export type EntriesFollowed = {
 	/**  Names this report, unique for the process: a window that hears it again shows it once. */

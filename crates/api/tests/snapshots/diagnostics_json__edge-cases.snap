@@ -2724,7 +2724,7 @@ expression: problems(name)
       {
         "key": "<fix key>",
         "kind": {
-          "components": 2,
+          "components": 0,
           "type": "Change"
         },
         "title": {
@@ -7741,7 +7741,7 @@ expression: problems(name)
       {
         "key": "<fix key>",
         "kind": {
-          "components": 2,
+          "components": 0,
           "type": "Change"
         },
         "title": {
@@ -10675,7 +10675,7 @@ expression: problems(name)
       {
         "key": "<fix key>",
         "kind": {
-          "components": 2,
+          "components": 0,
           "type": "Change"
         },
         "title": {
@@ -12420,7 +12420,7 @@ expression: problems(name)
       {
         "key": "<fix key>",
         "kind": {
-          "components": 2,
+          "components": 0,
           "type": "Change"
         },
         "title": {
@@ -13536,7 +13536,7 @@ expression: problems(name)
       {
         "key": "<fix key>",
         "kind": {
-          "components": 2,
+          "components": 0,
           "type": "Change"
         },
         "title": {
@@ -15035,7 +15035,7 @@ expression: problems(name)
       {
         "key": "<fix key>",
         "kind": {
-          "components": 2,
+          "components": 0,
           "type": "Change"
         },
         "title": {
@@ -16487,7 +16487,7 @@ expression: problems(name)
       {
         "key": "<fix key>",
         "kind": {
-          "components": 2,
+          "components": 0,
           "type": "Change"
         },
         "title": {
@@ -17508,7 +17508,7 @@ expression: problems(name)
       {
         "key": "<fix key>",
         "kind": {
-          "components": 2,
+          "components": 0,
           "type": "Change"
         },
         "title": {
@@ -18058,7 +18058,7 @@ expression: problems(name)
       {
         "key": "<fix key>",
         "kind": {
-          "components": 2,
+          "components": 0,
           "type": "Change"
         },
         "title": {
@@ -23313,7 +23313,7 @@ expression: problems(name)
       {
         "key": "<fix key>",
         "kind": {
-          "components": 2,
+          "components": 0,
           "type": "Change"
         },
         "title": {
@@ -24630,7 +24630,7 @@ expression: problems(name)
       {
         "key": "<fix key>",
         "kind": {
-          "components": 2,
+          "components": 0,
           "type": "Change"
         },
         "title": {
@@ -25601,7 +25601,7 @@ expression: problems(name)
       {
         "key": "<fix key>",
         "kind": {
-          "components": 2,
+          "components": 0,
           "type": "Change"
         },
         "title": {
@@ -25937,7 +25937,7 @@ expression: problems(name)
       {
         "key": "<fix key>",
         "kind": {
-          "components": 2,
+          "components": 0,
           "type": "Change"
         },
         "title": {
@@ -26273,7 +26273,7 @@ expression: problems(name)
       {
         "key": "<fix key>",
         "kind": {
-          "components": 2,
+          "components": 0,
           "type": "Change"
         },
         "title": {
@@ -26609,7 +26609,7 @@ expression: problems(name)
       {
         "key": "<fix key>",
         "kind": {
-          "components": 2,
+          "components": 0,
           "type": "Change"
         },
         "title": {
@@ -29173,7 +29173,7 @@ expression: problems(name)
       {
         "key": "<fix key>",
         "kind": {
-          "components": 2,
+          "components": 0,
           "type": "Change"
         },
         "title": {
@@ -30969,7 +30969,7 @@ expression: problems(name)
       {
         "key": "<fix key>",
         "kind": {
-          "components": 2,
+          "components": 0,
           "type": "Change"
         },
         "title": {
@@ -31305,7 +31305,7 @@ expression: problems(name)
       {
         "key": "<fix key>",
         "kind": {
-          "components": 2,
+          "components": 0,
           "type": "Change"
         },
         "title": {
@@ -35404,7 +35404,7 @@ expression: problems(name)
       {
         "key": "<fix key>",
         "kind": {
-          "components": 2,
+          "components": 0,
           "type": "Change"
         },
         "title": {

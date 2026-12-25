@@ -112,6 +112,15 @@ pub(crate) enum Action {
     External(super::external::Operation),
     /// These commands.
     Commands(Vec<Command>),
+    /// Makes a new object property as the settings make new entities, and says that it is the inverse of `property`
+    /// ([`plan_inverse`]).
+    Inverse {
+        /// The ontology of `property`, which gets both: another one need not know `property`.
+        doc: DocId,
+        property: Iri,
+        /// The name of the new one, in words.
+        name: String,
+    },
     /// Jump to a target.
     Navigate(Target),
     /// Jump to a place found with the problem.
@@ -543,6 +552,29 @@ pub(crate) fn plan_input(
     })
 }
 
+/// The commands of [`Action::Inverse`], and when they say the property was made, if they do: `created`, or now. An
+/// error if the property cannot be made.
+pub(crate) fn plan_inverse(
+    state: &crate::project::ProjectState,
+    snapshot: &Snapshot,
+    sources: &syntax::Sources,
+    (doc, property, name): (DocId, &Iri, String),
+    created: Option<String>,
+) -> Result<(Vec<Command>, Option<String>), ApiError> {
+    let request = crate::refactor::NewEntityDto {
+        kind: crate::view::EntityKindDto::ObjectProperty,
+        name,
+        iri: None,
+        parent: None,
+        doc: Some(doc.into()),
+        created,
+    };
+    let made = crate::refactor::make(state, snapshot, sources, &request)?;
+    let mut commands = made.commands;
+    commands.push(add(doc, build::inverse(property, &made.iri)));
+    Ok((commands, made.created))
+}
+
 /// What `commands` would change in `snapshot`.
 pub(crate) fn preview(
     snapshot: &Snapshot,
@@ -550,11 +582,12 @@ pub(crate) fn preview(
     commands: &[Command],
 ) -> QuickFixPreview {
     let tokens = |doc: DocId, comp: &Comp| -> Vec<TokenDto> {
-        let prefixes = snapshot
-            .document(doc)
-            .map(|d| d.prefixes().clone())
-            .unwrap_or_default();
-        crate::view::token_dtos(model::tokens::component(comp, &prefixes))
+        let Some(document) = snapshot.document(doc) else {
+            let prefixes = model::Prefixes::default();
+            return crate::view::token_dtos(model::tokens::component(comp, &prefixes));
+        };
+        let comp = model::reading::read_as(document.format(), comp);
+        crate::view::token_dtos(model::tokens::component(&comp, document.prefixes()))
     };
     let mut added = Vec::new();
     let mut removed = Vec::new();
@@ -642,7 +675,7 @@ pub(crate) fn dto(fix: &Fix, locate: impl Fn(&Target) -> Location) -> QuickFix {
     QuickFix::new(
         title.clone(),
         match action {
-            Action::External(_) => QuickFixKind::Change { components: 0 },
+            Action::External(_) | Action::Inverse { .. } => QuickFixKind::Change { components: 0 },
             Action::Commands(commands) => QuickFixKind::Change {
                 components: u32::try_from(commands.len()).unwrap_or(u32::MAX),
             },

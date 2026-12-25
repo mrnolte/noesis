@@ -566,7 +566,7 @@ fn fixes_shown_and_applied_come_from_one_place() {
                 } => root.join("a.ttl").to_string(),
                 _ => "http://example.org/x".to_owned(),
             };
-            let applied = core.plan_quick_fix(&d.id, &fix.key, Some(&input));
+            let applied = core.plan_quick_fix(&d.id, &fix.key, Some(&input), None);
             match &fix.kind {
                 crate::diagnostic::QuickFixKind::Navigate { .. } => {
                     assert!(applied.is_err(), "{}: {index}", d.rule);
@@ -581,7 +581,7 @@ fn fixes_shown_and_applied_come_from_one_place() {
         // A fix that was not shown is none.
         assert!(
             matches!(
-                core.plan_quick_fix(&d.id, "another", None),
+                core.plan_quick_fix(&d.id, "another", None, None),
                 Err(ApiError::PreviewChanged)
             ),
             "{}",

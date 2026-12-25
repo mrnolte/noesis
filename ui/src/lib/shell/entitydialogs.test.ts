@@ -191,15 +191,20 @@ describe("New Entity", () => {
 
   it("the_target_follows_the_kind_until_one_is_chosen", async () => {
     const { now, asked } = mountNew({ type: "any", kind: "Class" });
-    now.targets = { NamedIndividual: 2 };
+    now.targets = { NamedIndividual: 2, DataProperty: 1 };
     const pick = () => document.querySelector<HTMLButtonElement>('button[aria-label="Target Ontology"]')!;
     const kind = (at: number) => {
       document.querySelectorAll<HTMLButtonElement>('[role="radio"]')[at].click();
       flushSync();
     };
     input(document.querySelector('input[aria-label="Name"]'), "press");
+    await until10(() => asked.at(-1)?.name === "press");
+    expect(pick().textContent).toContain("Current Ontology");
     kind(4);
     await until10(() => pick().textContent!.includes("mfg-de"));
+    expect(pick().textContent).not.toContain("Current Ontology");
+    // The core says where it goes; nothing is chosen.
+    expect(asked.at(-1)).toMatchObject({ kind: "NamedIndividual", doc: null });
     kind(0);
     await until10(() => pick().textContent!.includes("Current Ontology"));
     pick().click();
@@ -208,6 +213,11 @@ describe("New Entity", () => {
     flushSync();
     kind(1);
     await until10(() => asked.at(-1)?.kind === "ObjectProperty");
+    expect(asked.at(-1)?.doc).toBe(2);
+    expect(pick().textContent).toContain("mfg-de");
+    // Also for a kind that has another target of its own.
+    kind(2);
+    await until10(() => asked.at(-1)?.kind === "DataProperty");
     expect(asked.at(-1)?.doc).toBe(2);
     expect(pick().textContent).toContain("mfg-de");
   });

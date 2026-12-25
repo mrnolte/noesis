@@ -27,7 +27,8 @@ pub struct NameDto {
     pub ambiguous: Option<String>,
 }
 
-/// The content languages of the project and the languages of the system, lower case, in their order.
+/// The content languages of the project, as they are spelt there, and the languages of the system, lower case, in
+/// their order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Languages {
     project: Vec<String>,
@@ -43,7 +44,7 @@ impl Languages {
             project
                 .unwrap_or_default()
                 .iter()
-                .map(|tag| tag.trim().to_lowercase())
+                .map(|tag| tag.trim().to_owned())
                 .filter(|tag| is_language_tag(tag)),
         );
         let system = unique(system.iter().flat_map(|tag| {
@@ -74,11 +75,11 @@ impl Languages {
     }
 }
 
-/// `tags` without empty and repeated ones, in their order.
+/// `tags` without empty and repeated ones, in their order; tags compare without case, and the first spelling stays.
 fn unique(tags: impl Iterator<Item = String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for tag in tags {
-        if !tag.is_empty() && !out.contains(&tag) {
+        if !tag.is_empty() && !out.iter().any(|known| known.eq_ignore_ascii_case(&tag)) {
             out.push(tag);
         }
     }
@@ -307,7 +308,7 @@ impl Names {
                     };
                     let tags = |tags: &[String]| {
                         tags.iter()
-                            .map(|t| Some(Some(t.clone())))
+                            .map(|t| Some(Some(t.to_lowercase())))
                             .collect::<Vec<_>>()
                     };
                     let langs = match lang {
@@ -516,9 +517,28 @@ mod tests {
     #[test]
     fn system_languages_expand_to_primary() {
         let system = ["de-DE".to_owned(), "en-US".to_owned(), "de".to_owned()];
-        let languages = Languages::new(Some(vec![" EN ".to_owned()]), &system);
+        let project = [" EN ", "de-CH", "en", "de-ch"].map(str::to_owned);
+        let languages = Languages::new(Some(project.to_vec()), &system);
         assert_eq!(languages.system, ["de-de", "de", "en-us", "en"]);
-        assert_eq!(languages.project, ["en"]);
+        // As spelt, for what is written; names compare without case.
+        assert_eq!(languages.project, ["EN", "de-CH"]);
+        let source = NameSource::Annotation {
+            property: RDFS_LABEL.to_owned(),
+            lang: NameLang::Project,
+        };
+        let rendering = Rendering {
+            sources: vec![source],
+            ..Rendering::default()
+        };
+        let langs: Vec<_> = Names::new(&rendering, &languages)
+            .steps
+            .into_iter()
+            .map(|step| match step {
+                Step::Annotation { lang, .. } => lang.flatten().unwrap_or_default(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(langs, ["en", "de-ch"]);
     }
 
     #[test]

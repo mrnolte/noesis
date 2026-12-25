@@ -1,6 +1,7 @@
 //! Plans entity creation, declaration, deletion, hierarchy changes and moves between ontologies.
 //! Previews report blockers and warnings; execution replans against the current snapshot and produces one transaction.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use commands::{Command, Transaction, ViolationKind};
@@ -688,15 +689,12 @@ fn plan(
     if rules.label && !name.is_empty() {
         let language = rules.label_language.as_ref();
         let value_type = match language.or(state.project_languages.first()) {
-            // RDF reads tags in lower case, and what is written must read back as itself.
-            Some(lang) if target.format().is_rdf() => {
-                ValueType::Language(lang.to_ascii_lowercase())
-            }
             Some(lang) => ValueType::Language(lang.clone()),
             None => ValueType::Plain,
         };
         let named = ann::build(RDFS_LABEL, &label(name, rules.label_case), &value_type);
-        components.extend(Some(ann::assertion(&iri, named)).filter(|c| !stated(c)));
+        let named = read_in(target, ann::assertion(&iri, named));
+        components.extend(Some(named).filter(|c| !stated(c)));
     }
     if !rules.label && rules.numbering.is_some() && !name.is_empty() {
         checks.push(Check::warning(CheckCode::Settings, msg!("check-name-lost")));
@@ -800,6 +798,14 @@ fn iri_blocker(typed: bool, namespace: Option<&str>) -> Message {
     }
 }
 
+/// `component` as `document` holds it once it is added.
+fn read_in(document: &Document, component: model::Component) -> model::Component {
+    let comp = ann::annotated(component, model::Annotations::new());
+    model::reading::as_read(document.format(), &comp)
+        .unwrap_or(comp)
+        .component
+}
+
 /// The commands adding `components` to `doc`.
 fn add_commands(doc: DocId, components: &[model::Component]) -> Vec<Command> {
     components
@@ -837,6 +843,46 @@ pub(crate) fn preview_key(shown: &str) -> String {
     model::ContentHash::of(shown.as_bytes()).to_string()
 }
 
+/// What makes a new entity.
+pub(crate) struct Made {
+    pub(crate) doc: DocId,
+    pub(crate) iri: String,
+    pub(crate) commands: Vec<Command>,
+    /// When it says it was made, if the settings have it say so.
+    pub(crate) created: Option<String>,
+}
+
+impl Planned {
+    /// What makes the entity; the message of the first check that blocks it as an error.
+    fn made(self) -> Result<Made, ApiError> {
+        let preview = self.preview;
+        if let Some(blocker) = preview.checks.into_iter().find(|c| c.blocker) {
+            return Err(ApiError::Invalid(blocker.message));
+        }
+        let (Some(doc), Some(iri)) = (preview.doc, preview.iri) else {
+            return Err(ApiError::Invalid(msg!("error-nothing-to-make")));
+        };
+        let doc = DocId::from(doc);
+        Ok(Made {
+            doc,
+            iri,
+            commands: add_commands(doc, &self.components),
+            created: preview.created,
+        })
+    }
+}
+
+/// What makes the new entity `request` on `snapshot` as the settings say, as part of a larger step; an error if a check
+/// blocks it.
+pub(crate) fn make(
+    state: &ProjectState,
+    snapshot: &Snapshot,
+    sources: &Sources,
+    request: &NewEntityDto,
+) -> Result<Made, ApiError> {
+    plan(state, snapshot, sources, request, &state.new_entities())?.made()
+}
+
 /// The transaction of a new entity and its IRI; an error if a check blocks it, and [`ApiError::PreviewChanged`] if
 /// the request no longer means the preview `key` the user saw.
 pub(crate) fn plan_new_entity(
@@ -851,19 +897,14 @@ pub(crate) fn plan_new_entity(
     if new_entity_key(&planned.preview) != key {
         return Err(ApiError::PreviewChanged);
     }
-    if let Some(blocker) = planned.preview.checks.iter().find(|c| c.blocker) {
-        return Err(ApiError::Invalid(blocker.message.clone()));
-    }
-    let (Some(doc), Some(iri)) = (planned.preview.doc, planned.preview.iri) else {
-        return Err(ApiError::Invalid(msg!("error-nothing-to-make")));
-    };
-    let doc = DocId::from(doc);
+    let Made {
+        doc, iri, commands, ..
+    } = planned.made()?;
     let short = snapshot
         .document(doc)
         .map(|d| tokens::short_name(&iri, d.prefixes()))
         .unwrap_or_else(|| iri.clone());
     let kind = EntityKind::from(request.kind);
-    let commands = add_commands(doc, &planned.components);
     Ok((
         Transaction {
             label: msg!(
@@ -992,13 +1033,13 @@ fn plan_move_of(
     let mut used: BTreeMap<DocId, BTreeSet<model::Iri>> = BTreeMap::new();
     let mut seen = BTreeSet::new();
     // What the target has after the move, of the axioms moved so far.
-    let mut coming: BTreeSet<&Comp> = BTreeSet::new();
+    let mut coming: BTreeSet<Cow<'_, Comp>> = BTreeSet::new();
     for id in ids {
         let id = AxiomId::from(*id);
         if !seen.insert(id) {
             continue;
         }
-        let comp: &Comp = snapshot
+        let comp = snapshot
             .component(id)
             .ok_or_else(|| ApiError::Invalid(msg!("error-axiom-gone")))?;
         if id.doc == to {
@@ -1020,11 +1061,12 @@ fn plan_move_of(
         }
         let anonymous = !model::rdf::anonymous_names(comp).is_empty();
         // An anonymous individual is one only within its document: an axiom about one is no other document's.
-        let has = !anonymous && target.store().find(comp).is_some();
+        let becomes = model::reading::read_as(target.format(), comp);
+        let has = !anonymous && target.store().find(&becomes).is_some();
         if !has {
             used.entry(id.doc).or_default().extend(component_iris(comp));
         }
-        let there = has || (!anonymous && !coming.insert(comp));
+        let there = has || (!anonymous && !coming.insert(becomes.clone()));
         if there {
             removed.push(id.into());
         } else {
@@ -1032,7 +1074,7 @@ fn plan_move_of(
         }
         axioms.push((
             there,
-            token_dtos(tokens::component(comp, source.prefixes())),
+            token_dtos(tokens::component(&becomes, source.prefixes())),
         ));
     }
     for name in read_only {

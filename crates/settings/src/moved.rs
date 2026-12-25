@@ -1,7 +1,7 @@
 //! Entries that follow a moved file: every entry of the settings files that names a file by its [`FileKey`].
 
 use camino::Utf8Path;
-use toml_edit::{Item, value};
+use toml_edit::{Item, Key, value};
 
 use crate::document::{Planned, SettingsDocument, set};
 use crate::key::FileKey;
@@ -12,7 +12,8 @@ use crate::suppressions::SUPPRESSIONS;
 /// The changes of the settings files whose entries follow moved files; `None` for a file that stays as it is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FollowedEntries {
-    /// `.noesis/settings.toml`: language targets and `[project] exclude`.
+    /// `.noesis/settings.toml`: language targets, `[project] exclude`, and the first IDs, namespaces and targets of
+    /// new entities.
     pub settings: Option<Planned>,
     /// `.noesis/suppressions.toml`: the `file` of each suppression, and the file its `at` names at an axiom.
     pub suppressions: Option<Planned>,
@@ -28,10 +29,12 @@ impl FollowedEntries {
 /// The settings files of the project in `root` with every entry that names a file of `moves` (from, to) naming its
 /// new place. A moved language target replaces the one the new place had; a moved exclusion or suppression that
 /// the file holds already at the new place goes. Entries the moves do not touch stay as they are, also ones that
-/// are alike. Plans the change against the files as they are now, without writing it.
+/// are alike. `files` are the files of the project after the moves, which tell whether a name without its folder still
+/// means one file ([`NameMoves`]). Plans the change against the files as they are now, without writing it.
 pub fn with_file_moved(
     root: &Utf8Path,
     moves: &[(FileKey, FileKey)],
+    files: &[FileKey],
 ) -> Result<FollowedEntries, SettingsError> {
     let moves: Vec<(&FileKey, &FileKey)> = moves
         .iter()
@@ -42,7 +45,7 @@ pub fn with_file_moved(
         return Ok(FollowedEntries::default());
     }
     Ok(FollowedEntries {
-        settings: project_settings(root, &moves)?,
+        settings: project_settings(root, &moves, files)?,
         suppressions: suppressions(root, &moves)?,
     })
 }
@@ -60,9 +63,123 @@ fn moved_to<'a>(
         .map(|(_, to)| *to)
 }
 
+/// The parts of `file` an entry of `[new_entities]` names an ontology by: the file name and the name without
+/// extension.
+fn names(file: &FileKey) -> (&str, &str) {
+    let name = file.as_str();
+    let name = name.rsplit_once('/').map_or(name, |(_, name)| name);
+    (name, name.rsplit_once('.').map_or(name, |(stem, _)| stem))
+}
+
+/// Whether an entry of `[new_entities]` means `file` by `name`.
+fn is_named(file: &FileKey, name: &str) -> bool {
+    let (full, stem) = names(file);
+    name == full || name == stem
+}
+
+/// The files that got another name, for the entries that name a file without its folder: they compare the name as it is
+/// written, so a change of its case counts too.
+struct NameMoves<'a> {
+    renamed: Vec<(&'a FileKey, &'a FileKey)>,
+    /// The files that kept their name.
+    others: Vec<&'a FileKey>,
+}
+
+impl<'a> NameMoves<'a> {
+    fn new(moves: &[(&'a FileKey, &'a FileKey)], files: &'a [FileKey]) -> NameMoves<'a> {
+        let renamed: Vec<(&FileKey, &FileKey)> = moves
+            .iter()
+            .filter(|(from, to)| names(from).0 != names(to).0)
+            .copied()
+            .collect();
+        let others = files
+            .iter()
+            .filter(|file| renamed.iter().all(|(_, to)| to != file))
+            .collect();
+        NameMoves { renamed, others }
+    }
+
+    /// The new name for `name`: of the same kind, with extension or without. With extension also where the name without
+    /// it would mean another file too. `None` where the entry stays: no renamed file had the name, one that has it
+    /// still is there, the files that had it have different names now, or the new name means another file as well.
+    fn new_name(&self, name: &str) -> Option<&'a str> {
+        let (had, rest): (Vec<_>, Vec<_>) = self
+            .renamed
+            .iter()
+            .partition(|(from, _)| is_named(from, name));
+        let (from, to) = had.first()?;
+        let (full, stem) = names(to);
+        if had.iter().any(|(_, other)| names(other).0 != full)
+            || self.others.iter().any(|file| is_named(file, name))
+        {
+            return None;
+        }
+        let free = |name: &&str| {
+            let mut others = rest.iter().map(|(_, to)| to).chain(&self.others);
+            !others.any(|file| is_named(file, name))
+        };
+        let same_kind = if names(from).0 == name { full } else { stem };
+        [same_kind, full].into_iter().find(free)
+    }
+}
+
+/// Lets the entries of `[new_entities]` that name an ontology by its file follow `moves`: the names of the first IDs
+/// and of the namespaces, and what the targets name. An entry the new name had goes: the moved one takes its place.
+fn new_entity_names(
+    doc: &mut SettingsDocument,
+    moves: &NameMoves<'_>,
+) -> Result<bool, SettingsError> {
+    let mut changed = false;
+    for list in ["first_ids", "namespaces", "targets"] {
+        // What is no table names nothing; the settings report it.
+        let entries = doc.doc().get("new_entities").and_then(|t| t.get(list));
+        if !entries.is_some_and(Item::is_table_like) {
+            continue;
+        }
+        let Some(table) = doc.existing_table_mut(&["new_entities", list])? else {
+            continue;
+        };
+        if list == "targets" {
+            for (_, item) in table.iter_mut() {
+                if let Item::Value(old) = item
+                    && let Some(to) = old.as_str().and_then(|name| moves.new_name(name.trim()))
+                {
+                    let decor = old.decor().clone();
+                    *old = to.into();
+                    *old.decor_mut() = decor;
+                    changed = true;
+                }
+            }
+            continue;
+        }
+        let old: Vec<String> = table.iter().map(|(name, _)| name.to_owned()).collect();
+        let new: Vec<Option<&str>> = old.iter().map(|name| moves.new_name(name.trim())).collect();
+        if new.iter().all(Option::is_none) {
+            continue;
+        }
+        changed = true;
+        let entries: Vec<_> = old
+            .iter()
+            .filter_map(|name| table.remove_entry(name))
+            .collect();
+        for ((key, item), to) in entries.into_iter().zip(&new) {
+            let key = match to {
+                Some(to) => Key::new(*to).with_leaf_decor(key.leaf_decor().clone()),
+                None if new.contains(&Some(key.get().trim())) => continue,
+                None => key,
+            };
+            if !table.contains_key(key.get()) {
+                table.insert_formatted(&key, item);
+            }
+        }
+    }
+    Ok(changed)
+}
+
 fn project_settings(
     root: &Utf8Path,
     moves: &[(&FileKey, &FileKey)],
+    files: &[FileKey],
 ) -> Result<Option<Planned>, SettingsError> {
     let path = root.join(PROJECT_SETTINGS);
     if !path.exists() {
@@ -70,6 +187,7 @@ fn project_settings(
     }
     let mut doc = SettingsDocument::open(&path)?;
     let mut changed = move_targets(&mut doc, root, moves)?;
+    changed |= new_entity_names(&mut doc, &NameMoves::new(moves, files))?;
     if let Some(project) = doc.existing_table_mut(&["project"])?
         && let Some(item) = project.get_mut("exclude")
     {
@@ -260,7 +378,7 @@ mod tests {
 
     fn moved(root: &Utf8Path, from: &str, to: &str) -> FollowedEntries {
         let key = |file: &str| FileKey::of(root, &root.join(file));
-        with_file_moved(root, &[(key(from), key(to))]).unwrap_or_else(|e| panic!("{e}"))
+        with_file_moved(root, &[(key(from), key(to))], &[key(to)]).unwrap_or_else(|e| panic!("{e}"))
     }
 
     fn text(planned: Option<Planned>) -> String {
@@ -375,6 +493,7 @@ mod tests {
         let followed = with_file_moved(
             &root,
             &[(key("a.ttl"), key("b.ttl")), (key("b.ttl"), key("a.ttl"))],
+            &[key("a.ttl"), key("b.ttl")],
         )
         .unwrap_or_else(|e| panic!("{e}"));
         fs::write(root.join(PROJECT_SETTINGS), text(followed.settings))
@@ -389,6 +508,136 @@ mod tests {
         };
         assert_eq!(of("b.ttl"), Some(vec!["EL".to_owned()]));
         assert_eq!(of("a.ttl"), Some(vec!["QL".to_owned()]));
+    }
+
+    /// The settings `[new_entities]` with `first_ids`, given as `name = first` pairs, after `moves` with `files` there.
+    fn first_ids(before: &str, moves: &[(&str, &str)], files: &[&str]) -> String {
+        let settings = format!("version = 1\n[new_entities.first_ids]\n{before}");
+        let (_dir, root) = root(&settings, "");
+        let key = |file: &&str| FileKey::of(&root, &root.join(file));
+        let moves: Vec<_> = moves.iter().map(|(a, b)| (key(a), key(b))).collect();
+        let files: Vec<_> = files.iter().map(key).collect();
+        let followed =
+            with_file_moved(&root, &moves, &files).unwrap_or_else(|e| panic!("{before}: {e}"));
+        let after = followed.settings.map_or(settings, |plan| {
+            String::from_utf8(plan.after).unwrap_or_default()
+        });
+        let entries = after.split_once("first_ids]\n").map(|(_, rest)| rest);
+        entries.unwrap_or_default().to_owned()
+    }
+
+    #[test]
+    fn a_name_follows_its_file_as_long_as_it_means_one() {
+        let one = [("a.ttl", "b.ttl")];
+        let swapped = [("a.ttl", "b.ttl"), ("b.ttl", "a.ttl")];
+        // The entries before, the moves, the files after them and the entries then.
+        type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a [&'a str], &'a str);
+        let cases: [Case<'_>; 16] = [
+            // By the kind of name it was, also in another folder, another case and with another extension.
+            ("a = \"1\"\n", &one, &["b.ttl"], "b = \"1\"\n"),
+            (
+                "\"a.ttl\" = \"1\"\n",
+                &one,
+                &["b.ttl"],
+                "\"b.ttl\" = \"1\"\n",
+            ),
+            (
+                "a = \"1\"\n",
+                &[("a.ttl", "x/b.ttl")],
+                &["x/b.ttl"],
+                "b = \"1\"\n",
+            ),
+            (
+                "a = \"1\"\n",
+                &[("a.ttl", "A.ttl")],
+                &["A.ttl"],
+                "A = \"1\"\n",
+            ),
+            (
+                "a = \"1\"\n",
+                &[("a.ttl", "a.owl")],
+                &["a.owl"],
+                "a = \"1\"\n",
+            ),
+            (
+                "\"a.ttl\" = \"1\"\n",
+                &[("a.ttl", "a.owl")],
+                &["a.owl"],
+                "\"a.owl\" = \"1\"\n",
+            ),
+            // A file that only moved has its name still.
+            (
+                "a = \"1\"\n",
+                &[("a.ttl", "x/a.ttl")],
+                &["x/a.ttl"],
+                "a = \"1\"\n",
+            ),
+            // Another file has the old name.
+            ("a = \"1\"\n", &one, &["b.ttl", "x/a.ttl"], "a = \"1\"\n"),
+            ("a = \"1\"\n", &one, &["b.ttl", "a.owl"], "a = \"1\"\n"),
+            // Another file has the new name without extension, or all of it.
+            (
+                "a = \"1\"\n",
+                &one,
+                &["b.ttl", "b.owl"],
+                "\"b.ttl\" = \"1\"\n",
+            ),
+            ("a = \"1\"\n", &one, &["b.ttl", "x/b.ttl"], "a = \"1\"\n"),
+            // Swapped files swap; what was named alike goes along only to one name.
+            (
+                "a = \"1\" # of a\nb = \"2\"\n",
+                &swapped,
+                &["a.ttl", "b.ttl"],
+                "b = \"1\" # of a\na = \"2\"\n",
+            ),
+            (
+                "a = \"1\"\n",
+                &[("a.ttl", "b.ttl"), ("a.owl", "c.owl")],
+                &["b.ttl", "c.owl"],
+                "a = \"1\"\n",
+            ),
+            // The moved entry takes the place of the one the new name had.
+            ("a = \"1\"\nb = \"2\"\n", &one, &["b.ttl"], "b = \"1\"\n"),
+            // Umlauts, other entries and comments.
+            (
+                "# tools\nö = \"1\"\n\n# rest\nc = \"2\" # c\n",
+                &[("ö.ttl", "ü.ttl")],
+                &["ü.ttl", "c.ttl"],
+                "# tools\n\"ü\" = \"1\"\n\n# rest\nc = \"2\" # c\n",
+            ),
+            // By its IRI an ontology is the same under any name.
+            (
+                "\"http://e/a\" = \"1\"\n",
+                &one,
+                &["b.ttl"],
+                "\"http://e/a\" = \"1\"\n",
+            ),
+        ];
+        for (before, moves, files, after) in cases {
+            let before = before.replace("ö =", "\"ö\" =");
+            assert_eq!(
+                first_ids(&before, moves, files),
+                after,
+                "{moves:?} {files:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn names_that_are_no_table_keep_no_other_entry_from_following() {
+        let (_dir, root) = root(
+            "[project]\nexclude = [\"a.ttl\"]\n\n[new_entities]\nfirst_ids = 5\ntargets = { class = \"a\", other = 1 }\n",
+            "",
+        );
+        let settings = text(moved(&root, "a.ttl", "b.ttl").settings);
+        for part in [
+            "exclude = [\"b.ttl\"]",
+            "first_ids = 5",
+            "class = \"b\"",
+            "other = 1",
+        ] {
+            assert!(settings.contains(part), "{part}: {settings}");
+        }
     }
 
     #[test]

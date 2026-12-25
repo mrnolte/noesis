@@ -12,6 +12,8 @@ pub(super) struct PlannedFix {
     pub(super) title: Message,
     snapshot: model::Snapshot,
     change: Change,
+    /// When the entity it makes says it was made, if it does.
+    created: Option<String>,
 }
 
 /// What a planned fix changes.
@@ -22,15 +24,27 @@ enum Change {
 }
 
 impl PlannedFix {
-    /// The key of the preview of this change.
+    /// The key of the preview of this change, with the time it writes: applying plans it anew, later, and must write
+    /// what the preview showed ([`created_in`]).
     fn key(&self) -> String {
-        match &self.change {
+        let key = match &self.change {
             Change::Model(commands) => {
                 crate::diagnostic::fixes::change_key(&self.snapshot, &self.title, commands)
             }
             Change::Files(_, step) => crate::diagnostic::external::step_key(step, &self.title),
+        };
+        match &self.created {
+            Some(created) => format!("{key} {created}"),
+            None => key,
         }
     }
+}
+
+/// The time in the preview key `key`, if the change writes one.
+fn created_in(key: &str) -> Option<&str> {
+    key.split_once(' ')
+        .map(|(_, created)| created)
+        .filter(|created| crate::new_entity::is_time(created))
 }
 
 /// The one problem of `found` that has the id: none if it went, refused if the id names several, as then no one
@@ -59,13 +73,14 @@ impl Core {
     }
 
     /// The quick fix with the key `fix` of the diagnostic `id`, planned on the latest revision, with `input` for a
-    /// fix that asks for one. [`ApiError::PreviewChanged`] if the problem has no such fix now: it went, or its fix
-    /// would do something else.
+    /// fix that asks for one; an entity it makes is made at `created`, else now. [`ApiError::PreviewChanged`] if the
+    /// problem has no such fix now: it went, or its fix would do something else.
     pub(super) fn plan_quick_fix(
         &self,
         id: &str,
         fix: &str,
         input: Option<&str>,
+        created: Option<&str>,
     ) -> Result<PlannedFix, ApiError> {
         self.resolve_diagnostic_imports()?;
         let state = self.project()?;
@@ -89,6 +104,7 @@ impl Core {
             .map(|p| (p.fix.title, p.action)))
         })??;
         let (title, action) = planned.ok_or(ApiError::PreviewChanged)?;
+        let mut made = None;
         let commands = match action {
             crate::diagnostic::fixes::Action::External(operation) => {
                 let step =
@@ -97,9 +113,25 @@ impl Core {
                     title,
                     snapshot,
                     change: Change::Files(Arc::clone(&state.session), step),
+                    created: None,
                 });
             }
             crate::diagnostic::fixes::Action::Commands(commands) => commands,
+            crate::diagnostic::fixes::Action::Inverse {
+                doc,
+                property,
+                name,
+            } => {
+                let (commands, created) = crate::diagnostic::fixes::plan_inverse(
+                    &state,
+                    &snapshot,
+                    &sources,
+                    (doc, &property, name),
+                    created.map(str::to_owned),
+                )?;
+                made = created;
+                commands
+            }
             crate::diagnostic::fixes::Action::Input { then, .. } => {
                 crate::diagnostic::fixes::plan_input(&snapshot, &then, input.unwrap_or_default())?
             }
@@ -115,6 +147,7 @@ impl Core {
             title,
             snapshot,
             change: Change::Model(commands),
+            created: made,
         })
     }
 
@@ -125,13 +158,15 @@ impl Core {
         fix: &str,
         input: Option<&str>,
     ) -> Result<crate::diagnostic::QuickFixPreview, ApiError> {
-        let planned = self.plan_quick_fix(id, fix, input)?;
-        Ok(match &planned.change {
+        let planned = self.plan_quick_fix(id, fix, input, None)?;
+        let key = planned.key();
+        let preview = match &planned.change {
             Change::Files(_, step) => crate::diagnostic::external::preview(step, planned.title),
             Change::Model(commands) => {
                 crate::diagnostic::fixes::preview(&planned.snapshot, planned.title, commands)
             }
-        })
+        };
+        Ok(crate::diagnostic::QuickFixPreview { key, ..preview })
     }
 
     /// Applies the quick fix with the key `fix` of the diagnostic `id` as one step with undo, if it still changes
@@ -146,10 +181,16 @@ impl Core {
         preview: &str,
     ) -> Result<AppliedDto, ApiError> {
         self.inner.tasks.user_input();
+        // A fix may make an entity: planned and applied in turn with the others, no two get the same number.
+        let session = Arc::clone(&self.project()?.session);
+        let _one = session
+            .new_entity
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let mut attempt = 0;
         loop {
             attempt += 1;
-            let planned = self.plan_quick_fix(id, fix, input)?;
+            let planned = self.plan_quick_fix(id, fix, input, created_in(preview))?;
             if planned.key() != preview {
                 return Err(ApiError::PreviewChanged);
             }

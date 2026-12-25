@@ -194,10 +194,12 @@ impl Numbering {
                         && (file.locked_by().is_some()
                             || file.problems_of("new_entities").next().is_some()))
             });
+        // Only the project's file gives first IDs; in another they have no effect, wrong or not.
         let mut unread = Some(Vec::new());
         for problem in settings
             .files()
             .iter()
+            .filter(|file| file.layer() == Layer::Project)
             .flat_map(|file| file.problems_of(options::NEW_ENTITIES_FIRST_IDS.key()))
         {
             match &problem.at {

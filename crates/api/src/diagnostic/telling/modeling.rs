@@ -7,7 +7,7 @@ use model::{Comp, EntityKind, Iri};
 use super::{Telling, entities, go_to_entity, main_doc, reason};
 use crate::diagnostic::InputKind;
 use crate::diagnostic::fixes::{
-    Action, Fix, FixContext, Then, add, inverse_name, remove, replace, rewrite,
+    Action, Fix, FixContext, Then, add, inverse_name, label_of, remove, replace, rewrite,
 };
 use crate::message::{Message, kind_case, msg};
 
@@ -351,13 +351,11 @@ pub(super) const TELLINGS: &[Telling] = &[
             let inverse = inverse_name(iri);
             out.push((
                 msg!("fix-create-inverse", entity = entity(inverse.clone())),
-                Action::Commands(vec![
-                    add(
-                        doc,
-                        model::hierarchy::declaration(EntityKind::ObjectProperty, &inverse),
-                    ),
-                    add(doc, build::inverse(iri, &inverse)),
-                ]),
+                Action::Inverse {
+                    doc,
+                    property: iri.clone(),
+                    name: label_of(&inverse),
+                },
             ));
         },
     },

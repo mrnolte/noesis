@@ -177,7 +177,7 @@ fn moving_a_file_preserves_unrelated_duplicate_exclusions() {
     let (_dir, root) = folder();
     project_file(&root, "[project]\nexclude = ['c.ttl', './c.ttl']\n");
     let moves = [(key(&root, "a.ttl"), key(&root, "b.ttl"))];
-    let plan = settings::with_file_moved(&root, &moves).unwrap();
+    let plan = settings::with_file_moved(&root, &moves, &[key(&root, "b.ttl")]).unwrap();
     assert!(plan.is_empty(), "unrelated exclusions must stay intact");
 }
 

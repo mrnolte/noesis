@@ -5,12 +5,15 @@ mod common;
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::time::{Duration, Instant};
 
-use api::dto::{CommandDto, DocIdDto, TransactionDto};
+use api::dto::{AxiomIdDto, CommandDto, DocIdDto, TransactionDto};
+use api::edit::{FieldEditDto, FieldTarget, FieldValueDto, OntologyGroup};
 use api::refactor::{Check, CheckCode, NewEntityDto, NewEntityPreview};
-use api::view::EntityKindDto;
+use api::view::{EntityKindDto, ValueTypeDto};
 use api::{ApiError, Core, DocId, OpenOptions, ProjectInfo, SaveRequest, SettingValueDto};
 use common::{Folder, folder};
+use model::AxiomId;
 
 const O: &str = "http://example.org/o#";
 
@@ -42,6 +45,12 @@ struct Open {
 /// A project of `files` (name, text), its settings among them, opened offline with the user's settings `user`; `o.ttl`
 /// is the current ontology if there is one.
 fn open_as(files: &[(&str, &str)], user: &str) -> Open {
+    let (project, other) = folders(files, user);
+    open_with(project, other, false)
+}
+
+/// The project folder with `files` and the folder with the user's settings `user`.
+fn folders(files: &[(&str, &str)], user: &str) -> (Folder, Folder) {
     let (project, other) = (folder(), folder());
     for (name, text) in files {
         let path = project.path.join(name);
@@ -49,10 +58,10 @@ fn open_as(files: &[(&str, &str)], user: &str) -> Open {
         fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
     }
     fs::write(other.path.join("settings.toml"), user).unwrap_or_else(|e| panic!("{e}"));
-    open_folder(project, other)
+    (project, other)
 }
 
-fn open_folder(project: Folder, other: Folder) -> Open {
+fn open_with(project: Folder, other: Folder, watch: bool) -> Open {
     let core = Core::with(api::CoreOptions {
         user_settings: api::UserSettings::at(other.path.join("settings.toml")),
         ..api::CoreOptions::default()
@@ -63,6 +72,7 @@ fn open_folder(project: Folder, other: Folder) -> Open {
             &project.path,
             &OpenOptions {
                 offline: true,
+                watch,
                 cache: Some(other.path.join("cache")),
                 ..OpenOptions::default()
             },
@@ -743,7 +753,14 @@ fn creator_and_date_read_back_in_every_format() {
         ("o.obo", "format-version: 1.2\nontology: o\n".to_owned()),
     ];
     for (file, text) in &empty {
-        let files = [(*file, text.as_str()), (".noesis/settings.toml", NUMBERED)];
+        // OBO has no place for the language of a label.
+        let language = if *file == "o.obo" {
+            ""
+        } else {
+            "label_language = \"en-GB\"\n"
+        };
+        let settings = format!("{NUMBERED}{language}");
+        let files = [(*file, text.as_str()), (".noesis/settings.toml", &settings)];
         let open = open_as(&files, &signing());
         let o = doc(&open, file);
         set_current(&open, o);
@@ -773,7 +790,7 @@ fn creator_and_date_read_back_in_every_format() {
             ..
         } = open;
         drop(core);
-        let again = open_folder(project, other);
+        let again = open_with(project, other, false);
         let read = components(&again, doc(&again, file));
         // OBO says the ID of every term besides.
         let lost: Vec<&String> = made.difference(&read).collect();
@@ -871,4 +888,309 @@ fn a_target_set_after_the_preview_asks_again() {
     assert!(matches!(made, Err(ApiError::PreviewChanged)), "{made:?}");
     let shown = preview(&open, &class("drill"));
     assert_eq!(shown.doc, Some(doc(&open, "o2.ttl").into()));
+}
+
+/// Locked, it cannot be written; excluded, it is not there.
+#[test]
+fn a_target_that_is_locked_or_excluded_blocks() {
+    for (list, code) in [
+        ("locked", CheckCode::ReadOnly),
+        ("exclude", CheckCode::Settings),
+    ] {
+        let settings =
+            format!("[project]\n{list} = [\"o2.ttl\"]\n\n[new_entities.targets]\nclass = \"o2\"\n");
+        let open = self::open(&settings);
+        let shown = preview(&open, &class("drill"));
+        let found: Vec<CheckCode> = shown
+            .checks
+            .iter()
+            .filter(|check| check.blocker)
+            .map(|check| check.code)
+            .collect();
+        assert_eq!(found, [code], "{list}: {shown:?}");
+        let made = open
+            .core
+            .new_entity(&class("drill"), shown.revision, &shown.key);
+        assert!(made.is_err(), "{list}");
+        // Another kind goes where it always does.
+        let individual = named(EntityKindDto::NamedIndividual, "drill");
+        assert_eq!(iri(&open, &individual), format!("{O}drill"));
+    }
+}
+
+#[test]
+fn first_ids_targets_and_namespaces_follow_a_renamed_file() {
+    let settings = format!(
+        "version = 1\n{NUMBERED}\n[new_entities.first_ids]\n# of the tools\n\"o2.ttl\" = \"TOOL_00100\" # agreed\n\n\
+         [new_entities.namespaces]\no2 = \"http://example.org/tools#\"\n\n[new_entities.targets]\nclass = \"o2\"\n"
+    );
+    let files = [
+        ("o.ttl", O_TTL),
+        ("o2.ttl", O2_TTL),
+        (".noesis/settings.toml", &settings),
+    ];
+    let (project, other) = folders(&files, "");
+    let open = open_with(project, other, true);
+    let expected = "http://example.org/tools#TOOL_00100";
+    assert_eq!(iri(&open, &class("x")), expected);
+    let (from, to) = (
+        open.project.path.join("o2.ttl"),
+        open.project.path.join("tools.ttl"),
+    );
+    fs::rename(&from, &to).unwrap_or_else(|e| panic!("{e}"));
+    let followed = settings
+        .replace("\"o2.ttl\" =", "\"tools.ttl\" =")
+        .replace("\no2 =", "\ntools =")
+        .replace("= \"o2\"", "= \"tools\"");
+    let written = || {
+        fs::read_to_string(open.project.path.join(".noesis/settings.toml"))
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    let until = Instant::now() + Duration::from_secs(60);
+    while written() != followed {
+        assert!(Instant::now() < until, "{}", written());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // And they count once they are read again.
+    while preview(&open, &class("x")).iri.as_deref() != Some(expected) {
+        assert!(Instant::now() < until, "{:?}", preview(&open, &class("x")));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The table counts in the project's file alone: elsewhere the settings report it, and it says nothing of numbers.
+#[test]
+fn first_ids_where_they_do_not_belong_change_nothing() {
+    for wrong in [
+        "[new_entities.first_ids]\no = \"X_1\"\n",
+        "[new_entities]\nfirst_ids = 5\n",
+    ] {
+        for (user, local) in [(wrong, ""), ("", wrong)] {
+            let files = [
+                ("o.ttl", O_TTL),
+                (".noesis/settings.toml", NUMBERED),
+                (".noesis/settings.local.toml", local),
+            ];
+            let open = open_as(&files, user);
+            assert_eq!(iri(&open, &class("x")), id("0000001"), "{user}|{local}");
+        }
+    }
+}
+
+/// The fix of `open` that gives a property the inverse it lacks: the problem and the key of the fix.
+fn create_inverse(open: &Open) -> (String, String) {
+    let found = open.core.check().unwrap_or_else(|e| panic!("{e}"));
+    let problem = found
+        .diagnostics
+        .iter()
+        .find(|d| d.rule == "modeling.missing-inverse")
+        .unwrap_or_else(|| panic!("{:#?}", found.diagnostics));
+    let fix = &problem.fixes[0];
+    assert!(fix.title.english().starts_with("Create Inverse"));
+    (problem.id.clone(), fix.key.clone())
+}
+
+#[test]
+fn the_inverse_made_by_a_fix_follows_the_rules_of_new_entities() {
+    let files = [("o.ttl", O_TTL), (".noesis/settings.toml", NUMBERED)];
+    let open = open_as(&files, &signing());
+    let o = doc(&open, "o.ttl");
+    let before = components(&open, o);
+    let (problem, fix) = create_inverse(&open);
+    let shown = open
+        .core
+        .preview_quick_fix(&problem, &fix, None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    // What was shown is written, also when the clock went on.
+    std::thread::sleep(Duration::from_millis(1100));
+    open.core
+        .apply_quick_fix(&problem, &fix, None, &shown.key)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let after = components(&open, o);
+    let new: Vec<&String> = after.difference(&before).collect();
+    // The property, its label, creator and date with the declarations of their properties, and the inverse.
+    assert_eq!((new.len(), shown.added.len()), (7, 7), "{new:#?}");
+    let has = |parts: &[&str]| {
+        new.iter()
+            .any(|c| parts.iter().all(|part| c.contains(part)))
+    };
+    for parts in [
+        ["DeclareObjectProperty", "#MFG_0000001"],
+        ["#MFG_0000001", "\"Is Part Of\""],
+        ["#MFG_0000001", ME],
+        ["#MFG_0000001", "terms/created"],
+        ["InverseObjectProperties", "#MFG_0000001"],
+    ] {
+        assert!(has(&parts), "{parts:?}: {new:#?}");
+    }
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(components(&open, o), before);
+}
+
+#[test]
+fn an_inverse_the_rules_do_not_allow_is_refused_with_the_reason() {
+    let open = numbered("[new_entities]\nauto_id = true\n", "", "");
+    let (problem, fix) = create_inverse(&open);
+    let refused = open.core.preview_quick_fix(&problem, &fix, None);
+    let why = refused.map(|_| ()).map_err(|e| e.message().english());
+    assert_eq!(why, Err("The settings name no first ID for o".to_owned()));
+}
+
+/// Content languages and the language of the setting are written as they are spelt, where the format keeps that.
+#[test]
+fn the_label_keeps_the_spelling_of_its_language() {
+    let ofn = "Ontology(<http://example.org/o>\n)\n";
+    for settings in [
+        "[project]\nlanguages = [\"de-CH\"]\n",
+        "[new_entities]\nlabel_language = \"de-CH\"\n",
+    ] {
+        for (file, text, tag) in [("o.ofn", ofn, "de-CH"), ("o.ttl", O_TTL, "de-ch")] {
+            let open = open_as(&[(file, text), (".noesis/settings.toml", settings)], "");
+            let o = doc(&open, file);
+            set_current(&open, o);
+            make(&open, &class("drill"));
+            let all = components(&open, o);
+            let tag = format!("lang: \"{tag}\"");
+            assert!(all.iter().any(|c| c.contains(&tag)), "{settings}{all:#?}");
+        }
+    }
+}
+
+/// RDF reads language tags in small letters: every way into an RDF document takes them so, and a document of another
+/// format keeps how they are spelt.
+#[test]
+fn a_language_tag_with_capitals_goes_into_every_rdf_document() {
+    let owl = "http://www.w3.org/2002/07/owl#";
+    let rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+    let source = "Prefix(:=<http://example.org/s#>)\nPrefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)\n\
+         Ontology(<http://example.org/s>\nDeclaration(Class(:A))\n\
+         AnnotationAssertion(rdfs:label :A \"Colour\"@en-GB)\n\
+         AnnotationAssertion(Annotation(rdfs:comment \"why\"@de-CH) rdfs:comment :A \"Grey\"@en-GB)\n)\n";
+    for (file, text) in [
+        (
+            "o.ttl",
+            format!("@prefix owl: <{owl}> .\n\n<http://example.org/o> a owl:Ontology .\n"),
+        ),
+        (
+            "o.nt",
+            format!("<http://example.org/o> <{rdf}type> <{owl}Ontology> .\n"),
+        ),
+        (
+            "o.owl",
+            format!(
+                "<?xml version=\"1.0\"?>\n<rdf:RDF xmlns:rdf=\"{rdf}\" xmlns:owl=\"{owl}\">\n  <owl:Ontology rdf:about=\"http://example.org/o\"/>\n</rdf:RDF>\n"
+            ),
+        ),
+    ] {
+        let settings = "[new_entities]\nlabel_language = \"en-GB\"\n";
+        let files = [
+            (file, text.as_str()),
+            ("s.ofn", source),
+            (".noesis/settings.toml", settings),
+        ];
+        let open = open_as(&files, "");
+        let (o, s) = (doc(&open, file), doc(&open, "s.ofn"));
+        set_current(&open, o);
+        let latest = || open.core.snapshots().latest().revision().into();
+        let tagged = || -> Vec<AxiomIdDto> {
+            let snapshot = open.core.snapshots().latest();
+            let document = snapshot.document(s).unwrap_or_else(|| panic!("loaded"));
+            let store = document.store().iter();
+            store
+                .filter(|(_, comp)| format!("{comp:?}").contains("en-GB"))
+                .map(|(key, _)| AxiomId { doc: s, key }.into())
+                .collect()
+        };
+        let ids = tagged();
+        assert_eq!(ids.len(), 2);
+        let popup = |tag: &str, target| {
+            open.core.edit_field(FieldEditDto {
+                target,
+                value: FieldValueDto::Annotation {
+                    property: "http://www.w3.org/2000/01/rdf-schema#comment".to_owned(),
+                    value: "Centre".to_owned(),
+                    value_type: ValueTypeDto::Language {
+                        tag: tag.to_owned(),
+                    },
+                },
+                expected: latest(),
+            })
+        };
+        let to_ontology = || FieldTarget::AddToOntology {
+            doc: o.into(),
+            group: OntologyGroup::Annotations,
+        };
+        let empty = components(&open, o);
+        let ways: [(&str, &dyn Fn()); 4] = [
+            ("popup", &|| {
+                popup("en-GB", to_ontology()).unwrap_or_else(|e| panic!("{file}: {e}"));
+            }),
+            ("copy", &|| {
+                open.core
+                    .copy_to_current(&ids, latest())
+                    .unwrap_or_else(|e| panic!("{file}: {e}"));
+            }),
+            ("move", &|| {
+                open.core
+                    .move_axioms(&ids, o, false, latest())
+                    .unwrap_or_else(|e| panic!("{file}: {e}"));
+            }),
+            ("label", &|| drop(make(&open, &class("drill")))),
+        ];
+        for (way, go) in ways {
+            let kept = components(&open, s);
+            go();
+            let there = components(&open, o);
+            assert!(there.iter().any(|c| c.contains("en-gb")), "{file} {way}");
+            assert!(!there.iter().any(|c| c.contains("en-GB")), "{file} {way}");
+            open.core
+                .undo()
+                .unwrap_or_else(|e| panic!("{file} {way}: {e}"));
+            assert_eq!(components(&open, o), empty, "{file} {way}");
+            assert_eq!(components(&open, s), kept, "{file} {way}");
+        }
+        // The same tag in other letters is no change.
+        let added = popup("en-GB", to_ontology()).unwrap_or_else(|e| panic!("{file}: {e}"));
+        let row = || FieldTarget::Row {
+            id: added.created[0],
+            path: Vec::new(),
+            subject: None,
+        };
+        let again = popup("EN-gb", row()).unwrap_or_else(|e| panic!("{file}: {e}"));
+        assert!(!again.effect, "{file}");
+        // Nor are axioms with it new to a document that has them.
+        let ids = tagged();
+        open.core
+            .copy_to_current(&ids, latest())
+            .unwrap_or_else(|e| panic!("{file}: {e}"));
+        let none = open.core.copy_to_current(&ids, latest());
+        assert!(
+            matches!(none, Err(ApiError::Invalid(_))),
+            "{file}: {none:?}"
+        );
+        let shown = open
+            .core
+            .preview_move(&ids, o)
+            .unwrap_or_else(|e| panic!("{file}: {e}"));
+        assert_eq!((shown.moved.len(), shown.removed.len()), (0, 2), "{file}");
+        // Written and read again it is the same.
+        let there = components(&open, o);
+        let request = SaveRequest {
+            allow_rewrite: true,
+        };
+        let saved = open
+            .core
+            .save(&[o], &request)
+            .unwrap_or_else(|e| panic!("{file}: {e}"));
+        assert_eq!(saved.failed.len(), 0, "{file}: {saved:?}");
+        let Open {
+            core,
+            project,
+            other,
+            ..
+        } = open;
+        drop(core);
+        let again = open_with(project, other, false);
+        assert_eq!(components(&again, doc(&again, file)), there, "{file}");
+    }
 }

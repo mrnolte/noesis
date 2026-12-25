@@ -84,6 +84,24 @@ fn format_keeps_crlf_for_turtle_and_manchester() {
     }
 }
 
+/// RDF reads language tags in small letters; the other formats keep them.
+#[test]
+fn a_language_tag_with_capitals_converts_to_every_format() {
+    let source = "Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)\nOntology(<http://example.org/o>\n\
+         Annotation(rdfs:label \"Colour\"@en-GB)\n)\n";
+    for (to, tag) in [
+        (Format::Turtle, "en-gb"),
+        (Format::NTriples, "en-gb"),
+        (Format::RdfXml, "en-gb"),
+        (Format::Manchester, "en-GB"),
+        (Format::OwlXml, "en-GB"),
+    ] {
+        let (_folder, project, file) = project_with("o.ofn", source);
+        let text = formatted(&project, &file, Some(to));
+        assert!(text.contains(tag), "{to:?}: {text}");
+    }
+}
+
 #[test]
 fn n_triples_is_a_project_file_and_converts_both_ways() {
     let (folder, project, file) = project_with("o.ttl", &turtle("one"));

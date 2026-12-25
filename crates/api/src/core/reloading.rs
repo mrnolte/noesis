@@ -630,7 +630,12 @@ impl Core {
         let Some(root) = state.settings_root() else {
             return;
         };
-        let written = match settings::with_file_moved(root, moves) {
+        let files: Vec<settings::FileKey> = state
+            .documents
+            .iter()
+            .map(|info| settings::FileKey::of(&state.root, &info.path))
+            .collect();
+        let written = match settings::with_file_moved(root, moves, &files) {
             Ok(planned) if planned.is_empty() => return,
             Ok(planned) => Self::write_followed(state, planned),
             Err(err) => Err(err.into()),

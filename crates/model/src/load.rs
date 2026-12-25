@@ -354,9 +354,9 @@ fn horned_term(interner: &mut Interner, term: rdf::Term) -> Term<ArcStr> {
                 language,
             } = *literal;
             Term::Literal(match language {
-                // As oxrdfio gives them to Horned-OWL when it reads the text (RDF 1.1: tags compare without case).
+                // As oxrdfio gives them to Horned-OWL when it reads the text.
                 Some(mut lang) => {
-                    lang.make_ascii_lowercase();
+                    crate::reading::rdf_tag(&mut lang);
                     Literal::Language {
                         literal: value,
                         lang,

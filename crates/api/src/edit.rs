@@ -412,7 +412,7 @@ fn annotation_of(
         }
         _ => {}
     }
-    let value = match value_type {
+    let text = match value_type {
         // A value needs to name its IRI itself: a bare name such as `0.2` (a literal before the type changed) is no
         // IRI here, it would only become one through the default prefix.
         ValueType::Iri if is_bare_name(value) => {
@@ -426,7 +426,7 @@ fn annotation_of(
         _ => value.clone(),
     };
     Ok(ann::with_nested(
-        &ann::build(&iri, &value, &value_type),
+        &ann::build(&iri, &text, &value_type),
         nested,
     ))
 }
@@ -483,14 +483,16 @@ fn edit_row(
     let Some((label, new)) = new else {
         return Err(FieldError::new(FieldPart::Field, msg!("field-not-in-place")).into());
     };
-    if model::frame::same_axiom(&new, &comp.component) {
+    let new = ann::annotated(new, comp.ann.clone());
+    let new = model::reading::as_read(document.format(), &new).unwrap_or(new);
+    if model::frame::same_axiom(&new.component, &comp.component) {
         return Ok(None);
     }
     Ok(Some((
         label,
         vec![Command::ReplaceComponent {
             id,
-            component: ann::annotated(new, comp.ann.clone()).into(),
+            component: new.into(),
         }],
     )))
 }
@@ -941,8 +943,9 @@ pub(crate) fn plan_copy(
     for id in ids {
         let id = AxiomId::from(*id);
         let comp = component(snapshot, id)?;
+        let there = model::reading::read_as(target.format(), comp);
         let known = model::rdf::anonymous_names(comp).is_empty()
-            && (target.store().find(comp).is_some() || !coming.insert(comp));
+            && (target.store().find(&there).is_some() || !coming.insert(there));
         if known || id.doc == target.id() || !seen.insert(id) {
             continue;
         }
@@ -1131,7 +1134,9 @@ pub(crate) fn value_types(
     }
     // The content languages first, in their order, then by use, then by tag.
     for tag in content {
-        counts.entry(tag.clone()).or_default();
+        if !counts.keys().any(|known| known.eq_ignore_ascii_case(tag)) {
+            counts.insert(tag.clone(), 0);
+        }
     }
     let rank = |tag: &str| {
         content

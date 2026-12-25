@@ -423,9 +423,11 @@ mod tests {
         to: &str,
     ) -> Result<Option<Vec<u8>>, SettingsError> {
         let key = |file: &str| FileKey::of_entry(root, file);
-        Ok(crate::with_file_moved(root, &[(key(from), key(to))])?
-            .settings
-            .map(|planned| planned.after))
+        Ok(
+            crate::with_file_moved(root, &[(key(from), key(to))], &[key(to)])?
+                .settings
+                .map(|planned| planned.after),
+        )
     }
 
     #[test]
