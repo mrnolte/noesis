@@ -14,7 +14,7 @@
   },
   "scripts": {
     "build": "node scripts/astro.mjs build",
-    "preview": "node scripts/astro.mjs preview",
+    "preview": "node scripts/preview.mjs",
     "licenses:check": "node ../ui/scripts/check-licenses.mjs site"
   },
   "dependencies": {

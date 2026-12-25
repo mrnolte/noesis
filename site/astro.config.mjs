@@ -7,8 +7,6 @@ export default defineConfig({
   site: "https://mrnolte.github.io",
   base: "/noesis",
   trailingSlash: "always",
-  // The preview; a development build of the app links to it.
-  server: { host: "127.0.0.1", port: 4321 },
   image: { service: passthroughImageService() },
   integrations: [
     starlight({

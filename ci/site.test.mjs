@@ -28,8 +28,9 @@ test("the_license_check_covers_the_website", () => {
 });
 
 test("the_website_is_built_without_telemetry", () => {
-  const { scripts } = manifest();
-  for (const name of ["build", "preview"]) assert.match(scripts[name], /^node scripts\/astro\.mjs /, name);
+  const { build, ...others } = manifest().scripts;
+  assert.match(build, /^node scripts\/astro\.mjs /);
+  for (const [name, script] of Object.entries(others)) assert.doesNotMatch(script, /\bastro\b/, name);
   assert.match(read("site/scripts/astro.mjs"), /ASTRO_TELEMETRY_DISABLED: "1"/);
   for (const file of ["Justfile", ".github/workflows/ci.yml"]) assert.doesNotMatch(read(file), /\bastro (build|preview|dev)\b/, file);
 });
