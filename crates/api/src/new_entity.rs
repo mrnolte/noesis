@@ -73,12 +73,14 @@ impl FirstId {
         let fits = !prefix.is_empty()
             && (1..=MOST_DIGITS).contains(&number.len())
             && is_absolute_iri(&format!("http://example.org/{text}"));
+        if !fits {
+            return None;
+        }
         Some(FirstId {
             prefix: prefix.to_owned(),
             digits: number.len(),
             start: number.parse().ok()?,
         })
-        .filter(|_| fits)
     }
 
     /// The ID with the number `number`.

@@ -659,7 +659,8 @@ export function valueText(spec: SettingSpecDto, value: SettingValueDto | null): 
   }
   if (value.type === "Map") {
     const label = (choices: SettingSpecDto["choices"], name: string) => worded(choices.find((choice) => choice.value === name)?.label ?? foreign(name));
-    return entriesText({ type: "Map", value: value.value.map(([name, of]) => [label(spec.names, name), label(spec.choices, of)]) }) ?? "";
+    const named: SettingValueDto = { type: "Map", value: value.value.map(([name, of]) => [label(spec.names, name), label(spec.choices, of)]) };
+    return entriesText(named) ?? "";
   }
   return value.type === "Targets" ? targetsWords(value) : (entriesText(value) ?? "");
 }

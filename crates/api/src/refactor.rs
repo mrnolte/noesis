@@ -712,11 +712,7 @@ fn plan(
     let mut used = Vec::new();
     for (property, value, value_type) in [
         (DCTERMS_CREATOR, creator, &ValueType::Iri),
-        (
-            DCTERMS_CREATED,
-            Some(&created).filter(|_| rules.created),
-            &date,
-        ),
+        (DCTERMS_CREATED, rules.created.then_some(&created), &date),
     ] {
         let Some(value) = value else {
             continue;

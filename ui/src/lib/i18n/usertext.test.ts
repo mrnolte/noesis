@@ -34,7 +34,6 @@ const ALLOWED: { why: string; texts: Record<string, string[]> }[] = [
   {
     why: "examples that are the same in every language",
     texts: {
-      "lib/settings/ListSetting.svelte": ["http://example.org/ontology#"],
       "lib/settings/NameSourceFields.svelte": ["en"],
     },
   },
