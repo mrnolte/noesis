@@ -22,6 +22,12 @@ pub(crate) fn description(rule: &str) -> Message {
     Message::new(format!("{}-description", id(rule)), [])
 }
 
+/// Why a finding of `rule` is a problem, where its words say so.
+pub(crate) fn why(rule: &RuleInfo) -> Option<Message> {
+    rule.reason
+        .then(|| Message::new(format!("{}-why", id(rule.id)), []))
+}
+
 /// Why a finding of the rule is a problem, or what it finds where its words give no reason; with its pitfall.
 pub(crate) fn reason(rule: &str) -> Option<Message> {
     // Kept: a project may have thousands of findings of one rule.
@@ -31,11 +37,7 @@ pub(crate) fn reason(rule: &str) -> Option<Message> {
 }
 
 fn make(rule: &RuleInfo) -> Message {
-    let why = if rule.reason {
-        Message::new(format!("{}-why", id(rule.id)), [])
-    } else {
-        description(rule.id)
-    };
+    let why = why(rule).unwrap_or_else(|| description(rule.id));
     match rule.pitfall {
         Some(pitfall) => msg!(
             "detail-pitfall",

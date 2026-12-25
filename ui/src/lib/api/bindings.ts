@@ -3271,7 +3271,7 @@ export type RowsView = {
 	rows: Row[],
 };
 
-/**  A rule as the settings page shows it. */
+/**  A rule as the settings dialog and the website show it. */
 export type RuleDto = {
 	/**  The id, e.g. `import.unused`. */
 	id: string,
@@ -3279,13 +3279,15 @@ export type RuleDto = {
 	title: Message,
 	/**  What the rule finds. */
 	description: Message,
+	/**  Why a finding is a problem, where the title and the description do not say it. */
+	why: Message | null,
 	/**  The pitfall of the OOPS! catalog, e.g. `P06`. */
 	pitfall: string | null,
 	/**  The severity without settings. */
 	severity: Severity,
 };
 
-/**  A group of rules as the settings page shows it. */
+/**  A group of rules as the settings dialog and the website show it. */
 export type RuleGroupDto = {
 	/**  The key in the settings, e.g. `imports`. */
 	id: string,

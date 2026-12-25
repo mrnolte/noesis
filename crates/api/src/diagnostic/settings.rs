@@ -72,7 +72,7 @@ pub(crate) fn problems(settings: &settings::Settings) -> Vec<crate::diagnostic::
         .collect()
 }
 
-/// A group of rules as the settings page shows it.
+/// A group of rules as the settings dialog and the website show it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct RuleGroupDto {
     /// The key in the settings, e.g. `imports`.
@@ -85,7 +85,7 @@ pub struct RuleGroupDto {
     pub rules: Vec<RuleDto>,
 }
 
-/// A rule as the settings page shows it.
+/// A rule as the settings dialog and the website show it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct RuleDto {
     /// The id, e.g. `import.unused`.
@@ -94,6 +94,8 @@ pub struct RuleDto {
     pub title: Message,
     /// What the rule finds.
     pub description: Message,
+    /// Why a finding is a problem, where the title and the description do not say it.
+    pub why: Option<Message>,
     /// The pitfall of the OOPS! catalog, e.g. `P06`.
     pub pitfall: Option<String>,
     /// The severity without settings.
@@ -115,6 +117,7 @@ pub fn rule_catalog() -> Vec<RuleGroupDto> {
                     id: rule.id.to_owned(),
                     title: super::rule_words::title(rule.id),
                     description: super::rule_words::description(rule.id),
+                    why: super::rule_words::why(rule),
                     pitfall: rule.pitfall.map(str::to_owned),
                     severity: rule.severity.into(),
                 })

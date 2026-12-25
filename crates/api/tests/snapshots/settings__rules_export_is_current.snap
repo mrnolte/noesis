@@ -21,6 +21,7 @@ expression: rules
           "id": "rule-syntax-parse-error-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "Error"
       },
@@ -34,6 +35,7 @@ expression: rules
           "id": "rule-syntax-duplicate-statement-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "Warning"
       }
@@ -57,6 +59,7 @@ expression: rules
           "id": "rule-import-unresolved-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "Error"
       },
@@ -70,6 +73,7 @@ expression: rules
           "id": "rule-import-unused-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "Warning"
       }
@@ -93,6 +97,7 @@ expression: rules
           "id": "rule-prefix-unused-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "Warning"
       },
@@ -106,6 +111,7 @@ expression: rules
           "id": "rule-prefix-duplicate-namespace-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "Warning"
       },
@@ -119,6 +125,7 @@ expression: rules
           "id": "rule-prefix-from-unresolved-import-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "WeakWarning"
       }
@@ -142,6 +149,7 @@ expression: rules
           "id": "rule-literal-no-language-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "WeakWarning"
       },
@@ -155,6 +163,7 @@ expression: rules
           "id": "rule-label-missing-language-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "Info"
       }
@@ -178,6 +187,10 @@ expression: rules
           "id": "rule-owl-undeclared-entity-description",
           "args": {}
         },
+        "why": {
+          "id": "rule-owl-undeclared-entity-why",
+          "args": {}
+        },
         "pitfall": "P34, P35",
         "severity": "Warning"
       },
@@ -191,6 +204,7 @@ expression: rules
           "id": "rule-owl-deprecated-usage-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "Warning"
       },
@@ -204,6 +218,7 @@ expression: rules
           "id": "rule-owl-punning-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "WeakWarning"
       }
@@ -227,6 +242,7 @@ expression: rules
           "id": "rule-meta-version-mismatch-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "Warning"
       },
@@ -238,6 +254,10 @@ expression: rules
         },
         "description": {
           "id": "rule-meta-no-license-description",
+          "args": {}
+        },
+        "why": {
+          "id": "rule-meta-no-license-why",
           "args": {}
         },
         "pitfall": "P41",
@@ -253,6 +273,10 @@ expression: rules
           "id": "rule-annotation-missing-label-description",
           "args": {}
         },
+        "why": {
+          "id": "rule-annotation-missing-label-why",
+          "args": {}
+        },
         "pitfall": "P08",
         "severity": "Info"
       },
@@ -264,6 +288,10 @@ expression: rules
         },
         "description": {
           "id": "rule-annotation-missing-comment-description",
+          "args": {}
+        },
+        "why": {
+          "id": "rule-annotation-missing-comment-why",
           "args": {}
         },
         "pitfall": "P08",
@@ -289,6 +317,7 @@ expression: rules
           "id": "rule-catalog-target-missing-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "Error"
       },
@@ -302,6 +331,7 @@ expression: rules
           "id": "rule-catalog-rewrite-target-missing-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "Warning"
       },
@@ -315,6 +345,7 @@ expression: rules
           "id": "rule-catalog-no-local-copy-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "WeakWarning"
       },
@@ -328,6 +359,7 @@ expression: rules
           "id": "rule-catalog-shadowed-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "WeakWarning"
       }
@@ -351,6 +383,7 @@ expression: rules
           "id": "rule-project-duplicate-ontology-iri-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "Error"
       },
@@ -364,6 +397,7 @@ expression: rules
           "id": "rule-project-duplicate-version-iri-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "Warning"
       },
@@ -377,6 +411,7 @@ expression: rules
           "id": "rule-project-catalog-duplicate-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "Error"
       },
@@ -390,6 +425,7 @@ expression: rules
           "id": "rule-project-catalog-repeated-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "Warning"
       },
@@ -403,6 +439,7 @@ expression: rules
           "id": "rule-project-catalog-conflict-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "Error"
       },
@@ -416,6 +453,7 @@ expression: rules
           "id": "rule-project-catalog-iri-mismatch-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "Error"
       },
@@ -429,6 +467,7 @@ expression: rules
           "id": "rule-project-import-cycle-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "Warning"
       },
@@ -440,6 +479,10 @@ expression: rules
         },
         "description": {
           "id": "rule-project-missing-ontology-iri-description",
+          "args": {}
+        },
+        "why": {
+          "id": "rule-project-missing-ontology-iri-why",
           "args": {}
         },
         "pitfall": "P38, P39",
@@ -455,6 +498,7 @@ expression: rules
           "id": "rule-project-unreadable-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "Error"
       },
@@ -468,6 +512,7 @@ expression: rules
           "id": "rule-settings-invalid-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "Warning"
       },
@@ -481,6 +526,7 @@ expression: rules
           "id": "rule-settings-unknown-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "WeakWarning"
       },
@@ -494,6 +540,7 @@ expression: rules
           "id": "rule-project-duplicate-annotation-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "WeakWarning"
       },
@@ -507,6 +554,7 @@ expression: rules
           "id": "rule-project-functional-annotation-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "Warning"
       }
@@ -530,6 +578,7 @@ expression: rules
           "id": "rule-command-invalid-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "Error"
       },
@@ -543,6 +592,7 @@ expression: rules
           "id": "rule-command-read-only-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "Error"
       },
@@ -556,6 +606,7 @@ expression: rules
           "id": "rule-command-conflict-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "Error"
       }
@@ -579,6 +630,10 @@ expression: rules
           "id": "rule-modeling-synonym-classes-description",
           "args": {}
         },
+        "why": {
+          "id": "rule-modeling-synonym-classes-why",
+          "args": {}
+        },
         "pitfall": "P02",
         "severity": "Info"
       },
@@ -590,6 +645,10 @@ expression: rules
         },
         "description": {
           "id": "rule-modeling-is-relationship-description",
+          "args": {}
+        },
+        "why": {
+          "id": "rule-modeling-is-relationship-why",
           "args": {}
         },
         "pitfall": "P03",
@@ -605,6 +664,10 @@ expression: rules
           "id": "rule-modeling-unconnected-description",
           "args": {}
         },
+        "why": {
+          "id": "rule-modeling-unconnected-why",
+          "args": {}
+        },
         "pitfall": "P04",
         "severity": "Info"
       },
@@ -616,6 +679,10 @@ expression: rules
         },
         "description": {
           "id": "rule-modeling-wrong-inverse-description",
+          "args": {}
+        },
+        "why": {
+          "id": "rule-modeling-wrong-inverse-why",
           "args": {}
         },
         "pitfall": "P05",
@@ -631,6 +698,10 @@ expression: rules
           "id": "rule-modeling-class-cycle-description",
           "args": {}
         },
+        "why": {
+          "id": "rule-modeling-class-cycle-why",
+          "args": {}
+        },
         "pitfall": "P06",
         "severity": "Warning"
       },
@@ -642,6 +713,10 @@ expression: rules
         },
         "description": {
           "id": "rule-modeling-merged-concepts-description",
+          "args": {}
+        },
+        "why": {
+          "id": "rule-modeling-merged-concepts-why",
           "args": {}
         },
         "pitfall": "P07",
@@ -657,6 +732,10 @@ expression: rules
           "id": "rule-modeling-missing-disjointness-description",
           "args": {}
         },
+        "why": {
+          "id": "rule-modeling-missing-disjointness-why",
+          "args": {}
+        },
         "pitfall": "P10",
         "severity": "WeakWarning"
       },
@@ -668,6 +747,10 @@ expression: rules
         },
         "description": {
           "id": "rule-modeling-missing-domain-range-description",
+          "args": {}
+        },
+        "why": {
+          "id": "rule-modeling-missing-domain-range-why",
           "args": {}
         },
         "pitfall": "P11",
@@ -683,6 +766,10 @@ expression: rules
           "id": "rule-modeling-equivalent-properties-missing-description",
           "args": {}
         },
+        "why": {
+          "id": "rule-modeling-equivalent-properties-missing-why",
+          "args": {}
+        },
         "pitfall": "P12",
         "severity": "WeakWarning"
       },
@@ -694,6 +781,10 @@ expression: rules
         },
         "description": {
           "id": "rule-modeling-missing-inverse-description",
+          "args": {}
+        },
+        "why": {
+          "id": "rule-modeling-missing-inverse-why",
           "args": {}
         },
         "pitfall": "P13",
@@ -709,6 +800,10 @@ expression: rules
           "id": "rule-modeling-multiple-domains-description",
           "args": {}
         },
+        "why": {
+          "id": "rule-modeling-multiple-domains-why",
+          "args": {}
+        },
         "pitfall": "P19",
         "severity": "Warning"
       },
@@ -720,6 +815,10 @@ expression: rules
         },
         "description": {
           "id": "rule-modeling-misused-annotation-description",
+          "args": {}
+        },
+        "why": {
+          "id": "rule-modeling-misused-annotation-why",
           "args": {}
         },
         "pitfall": "P20",
@@ -735,6 +834,10 @@ expression: rules
           "id": "rule-modeling-miscellaneous-class-description",
           "args": {}
         },
+        "why": {
+          "id": "rule-modeling-miscellaneous-class-why",
+          "args": {}
+        },
         "pitfall": "P21",
         "severity": "Info"
       },
@@ -746,6 +849,10 @@ expression: rules
         },
         "description": {
           "id": "rule-modeling-naming-convention-description",
+          "args": {}
+        },
+        "why": {
+          "id": "rule-modeling-naming-convention-why",
           "args": {}
         },
         "pitfall": "P22",
@@ -761,6 +868,10 @@ expression: rules
           "id": "rule-modeling-recursive-definition-description",
           "args": {}
         },
+        "why": {
+          "id": "rule-modeling-recursive-definition-why",
+          "args": {}
+        },
         "pitfall": "P24",
         "severity": "WeakWarning"
       },
@@ -772,6 +883,10 @@ expression: rules
         },
         "description": {
           "id": "rule-modeling-self-inverse-description",
+          "args": {}
+        },
+        "why": {
+          "id": "rule-modeling-self-inverse-why",
           "args": {}
         },
         "pitfall": "P25",
@@ -787,6 +902,10 @@ expression: rules
           "id": "rule-modeling-inverse-of-symmetric-description",
           "args": {}
         },
+        "why": {
+          "id": "rule-modeling-inverse-of-symmetric-why",
+          "args": {}
+        },
         "pitfall": "P26",
         "severity": "WeakWarning"
       },
@@ -798,6 +917,10 @@ expression: rules
         },
         "description": {
           "id": "rule-modeling-wrong-equivalent-properties-description",
+          "args": {}
+        },
+        "why": {
+          "id": "rule-modeling-wrong-equivalent-properties-why",
           "args": {}
         },
         "pitfall": "P27",
@@ -813,6 +936,10 @@ expression: rules
           "id": "rule-modeling-wrong-symmetric-description",
           "args": {}
         },
+        "why": {
+          "id": "rule-modeling-wrong-symmetric-why",
+          "args": {}
+        },
         "pitfall": "P28",
         "severity": "Warning"
       },
@@ -824,6 +951,10 @@ expression: rules
         },
         "description": {
           "id": "rule-modeling-wrong-transitive-description",
+          "args": {}
+        },
+        "why": {
+          "id": "rule-modeling-wrong-transitive-why",
           "args": {}
         },
         "pitfall": "P29",
@@ -839,6 +970,10 @@ expression: rules
           "id": "rule-modeling-equivalent-classes-missing-description",
           "args": {}
         },
+        "why": {
+          "id": "rule-modeling-equivalent-classes-missing-why",
+          "args": {}
+        },
         "pitfall": "P30",
         "severity": "WeakWarning"
       },
@@ -850,6 +985,10 @@ expression: rules
         },
         "description": {
           "id": "rule-modeling-same-label-description",
+          "args": {}
+        },
+        "why": {
+          "id": "rule-modeling-same-label-why",
           "args": {}
         },
         "pitfall": "P32",
@@ -865,6 +1004,10 @@ expression: rules
           "id": "rule-modeling-single-property-chain-description",
           "args": {}
         },
+        "why": {
+          "id": "rule-modeling-single-property-chain-why",
+          "args": {}
+        },
         "pitfall": "P33",
         "severity": "Info"
       },
@@ -876,6 +1019,10 @@ expression: rules
         },
         "description": {
           "id": "rule-modeling-iri-file-extension-description",
+          "args": {}
+        },
+        "why": {
+          "id": "rule-modeling-iri-file-extension-why",
           "args": {}
         },
         "pitfall": "P36",
@@ -891,6 +1038,10 @@ expression: rules
           "id": "rule-modeling-not-on-web-description",
           "args": {}
         },
+        "why": {
+          "id": "rule-modeling-not-on-web-why",
+          "args": {}
+        },
         "pitfall": "P37",
         "severity": "Warning"
       },
@@ -902,6 +1053,10 @@ expression: rules
         },
         "description": {
           "id": "rule-modeling-namespace-hijacking-description",
+          "args": {}
+        },
+        "why": {
+          "id": "rule-modeling-namespace-hijacking-why",
           "args": {}
         },
         "pitfall": "P40",
@@ -927,6 +1082,10 @@ expression: rules
           "id": "rule-project-profile-exceeded-description",
           "args": {}
         },
+        "why": {
+          "id": "rule-project-profile-exceeded-why",
+          "args": {}
+        },
         "pitfall": null,
         "severity": "Warning"
       },
@@ -938,6 +1097,10 @@ expression: rules
         },
         "description": {
           "id": "rule-owl-profile-violation-description",
+          "args": {}
+        },
+        "why": {
+          "id": "rule-owl-profile-violation-why",
           "args": {}
         },
         "pitfall": null,
@@ -953,6 +1116,7 @@ expression: rules
           "id": "rule-project-target-unusable-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "WeakWarning"
       },
@@ -966,6 +1130,7 @@ expression: rules
           "id": "rule-project-language-check-failed-description",
           "args": {}
         },
+        "why": null,
         "pitfall": null,
         "severity": "Error"
       }

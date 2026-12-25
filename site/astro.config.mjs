@@ -1,6 +1,7 @@
 // The website: static pages under `https://mrnolte.github.io/noesis/`, with a search that needs no server.
 import starlight from "@astrojs/starlight";
 import { defineConfig, passthroughImageService } from "astro/config";
+import problems from "./src/problems.json" with { type: "json" };
 
 export default defineConfig({
   site: "https://mrnolte.github.io",
@@ -15,6 +16,10 @@ export default defineConfig({
       description: "Noesis is a desktop IDE for OWL 2 ontologies.",
       logo: { src: "./public/favicon.svg", alt: "" },
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/mrnolte/noesis" }],
+      sidebar: [
+        { label: "Reference", items: ["reference/settings"] },
+        { label: "Problems", items: [{ slug: "problems", label: "All Problems" }, ...problems.map((group) => ({ ...group, collapsed: true }))] },
+      ],
     }),
   ],
 });
