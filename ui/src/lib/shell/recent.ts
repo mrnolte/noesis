@@ -22,19 +22,11 @@ export function initials(name: string): string {
   return letters.toUpperCase();
 }
 
-/** The avatar colors; a name always gets the same one. The bright ones take dark letters. */
-const COLORS = [
-  { ground: "#6a4fc4", letter: "--badge-letter" },
-  { ground: "#2e6fef", letter: "--badge-letter" },
-  { ground: "#2f8f80", letter: "--badge-letter-dark" },
-  { ground: "#c2831b", letter: "--badge-letter-dark" },
-  { ground: "#ad3b45", letter: "--badge-letter" },
-  { ground: "#38a14a", letter: "--badge-letter-dark" },
-  { ground: "#874b82", letter: "--badge-letter" },
-];
+/** The avatar colors; a name always gets the same one. */
+const COLORS = ["#6a4fc4", "#3574f0", "#2f8f80", "#c2831b", "#ad3b45", "#38a14a", "#874b82"];
 
-/** The color of the avatar of `name`, and the token of the letters on it. */
-export function avatarColor(name: string): { ground: string; letter: string } {
+/** The color of the avatar of `name`. */
+export function avatarColor(name: string): string {
   let hash = 0;
   for (const c of name) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
   return COLORS[hash % COLORS.length];

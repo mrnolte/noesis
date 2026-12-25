@@ -61,9 +61,8 @@ const TEXT = [
   { colors: ["--text-on-accent"], grounds: ["--accent", "--accent-hover", "--close-hover"] },
   {
     colors: ["--badge-letter"],
-    grounds: ["--badge-object", "--badge-individual", "--badge-datatype", "--badge-ontology", "--badge-iri"],
+    grounds: ["--badge-class", "--badge-object", "--badge-data", "--badge-individual", "--badge-annotation", "--badge-datatype", "--badge-ontology", "--border-field-hover"],
   },
-  { colors: ["--badge-letter-dark"], grounds: ["--badge-class", "--badge-data", "--badge-annotation"] },
 ];
 
 /** Text colors that need no contrast, with the reason. */
