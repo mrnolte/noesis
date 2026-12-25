@@ -8,10 +8,11 @@ import { Requests } from "../async/requests";
 import { SvelteMap } from "svelte/reactivity";
 import { foreign, msg, t, worded } from "../i18n/i18n.svelte";
 import { hitRange } from "../tools/hit";
+import { alike } from "../row/targets";
 import { entriesText } from "./entries";
 import { type EntryOf, GROUPS, RULES } from "./rules";
 import { Suppressed } from "./suppressed.svelte";
-import { alike, changeOfSides, SIDES, sidesOf, type Targets, TARGETS, targetsWords } from "./targets";
+import { changeOfSides, SIDES, sidesOf, type Targets, TARGETS, targetsWords } from "./targets";
 
 /** The layers the dialog writes. */
 export type EditedLayer = Extract<SettingLayer, "User" | "Project">;
@@ -113,6 +114,11 @@ export class SettingsDraft {
     } catch (err) {
       if (ticket.current) this.unread = messageOf(err);
     }
+  }
+
+  /** Tells of a failed question about the settings, until they are read again. */
+  report(err: unknown) {
+    this.unread = messageOf(err);
   }
 
   /** Why the settings could not be saved or read. */
@@ -224,6 +230,11 @@ export class SettingsDraft {
   targetsOf(name: string): Targets {
     const own = sidesOf(this.own(TARGETS, "Project", name));
     return { Ontology: own.Ontology ?? [], Closure: own.Closure ?? [] };
+  }
+
+  /** Whether the file `name` lies outside the project folder: its targets can only be removed. */
+  isOutside(name: string): boolean {
+    return this.option(TARGETS)?.entries.some((entry) => entry.name === name && entry.outside) ?? false;
   }
 
   /** The files with an entry for their targets, be it one that does not count, once the changes are saved. */

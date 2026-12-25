@@ -5,7 +5,7 @@
   import { commands, type Message } from "../api/bindings";
   import AnchoredPopup from "../popup/AnchoredPopup.svelte";
   import { checkedInput } from "../shell/checked.svelte";
-  import { PROFILE_TITLES } from "./targets";
+  import { alike, PROFILE_TITLES } from "./targets";
   import { messageOf } from "../api/core";
   import { arrowFocus } from "../shell/keynav";
   import { msg, t, worded } from "../i18n/i18n.svelte";
@@ -31,7 +31,6 @@
   const isProfile = (t: string) => PROFILES.some((p) => p.value === t);
 
   const nameIn = (targets: string[]) => targets.find((t) => !isProfile(t)) ?? "";
-  const alike = (a: string[], b: string[]) => a.length === b.length && a.every((t) => b.includes(t));
 
   /** The targets the choice was made on. */
   // svelte-ignore state_referenced_locally

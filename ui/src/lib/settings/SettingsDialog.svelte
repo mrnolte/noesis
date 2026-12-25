@@ -43,18 +43,21 @@
 
   onMount(() => {
     if (rule === null) search?.focus();
-    const stop = ws.onSettings(() => void draft.load());
+    const stops = [ws.onSettings(() => void draft.load()), ws.onFiles(() => void draft.load())];
     return () => {
       open = false;
-      stop();
+      for (const stop of stops) stop();
       draft.end();
     };
   });
 
-  // Another project, or a missed event: what the files say is read again.
+  // Another project, a missed event, or another set of ontologies: what the files say, and what they say in vain, is
+  // read again.
+  const loaded = $derived((ws.project?.documents ?? []).map((doc) => doc.key).join("\n"));
   $effect(() => {
     void ws.resyncs;
     void ws.project?.root;
+    void loaded;
     untrack(() => void draft.load());
   });
 

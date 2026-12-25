@@ -3466,6 +3466,8 @@ export type SettingEntryDto = {
 	name: string,
 	/**  The value: whether it is on, for a rule the name of its severity, or the targets. */
 	value: SettingValueDto,
+	/**  Whether it is about a file outside the project folder: it can only be removed. */
+	outside: boolean,
 };
 
 /**  What does not fit in a value to be set. */

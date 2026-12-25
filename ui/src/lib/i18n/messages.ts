@@ -1606,6 +1606,8 @@ export interface Messages {
   "settings-suppressed": never;
   "settings-take-over": never;
   "settings-target-file": never;
+  "settings-target-outside": never;
+  "settings-target-reset-named": "entry" | "side";
   "settings-title": never;
   "settings-try-again": never;
   "settings-unsuppress": never;

@@ -37,20 +37,16 @@
     return why ? worded(draft.named(why)) : null;
   };
 
-  /** The paths to look for in the project, if it is a list of files. */
-  const paths = $derived.by(() => {
-    // Files come and go: what the settings say is read again then.
-    void draft.state;
-    return spec.kind === "files" && value?.type === "List" ? value.value : [];
-  });
+  /** The paths to look for in the project, if it is a list of files. They are looked for again with every reading of
+   *  the settings, which also follows files that come and go. */
+  const asked = $derived({ paths: spec.kind === "files" && value?.type === "List" ? value.value : [], state: draft.state });
   const found = checkedInput(
-    () => paths,
-    async (asked) => {
-      const there = asked.length === 0 ? [] : await call(commands.entriesWithFile(spec.key, asked));
-      return new Set(asked.filter((_, at) => !there[at]));
+    () => asked,
+    async ({ paths }) => {
+      const there = paths.length === 0 ? [] : await call(commands.entriesWithFile(spec.key, paths));
+      return new Set(paths.filter((_, at) => !there[at]));
     },
-    // Without a project there is nothing to look for.
-    () => {},
+    (err) => draft.report(err),
     150,
   );
   const hint = (entry: string) => (found.last?.has(entry) ? t("settings-no-such-file") : null);

@@ -86,8 +86,8 @@ function ofProject(): SettingsStateDto {
   };
   option("project.locked").set.push({ layer: "ProjectLocal", value: list("imports", "ontologies/mfg.ttl") });
   const targets = option("language.target");
-  const entry = (name: string, ontology: string[], closure: string[]): SettingEntryDto => ({ layer: "Project", name, value: { type: "Targets", value: { ontology, closure } } });
-  targets.entries = [entry("ontologies/mfg.ttl", ["DL", "ALCROIQ(D)"], ["ALX"]), entry("ontologies/moved-to-another-folder.ttl", ["EL"], [])];
+  const entry = (name: string, ontology: string[], closure: string[]): SettingEntryDto => ({ layer: "Project", name, value: { type: "Targets", value: { ontology, closure } }, outside: false });
+  targets.entries = [entry("ontologies/mfg.ttl", ["DL", "ALCROIQ(D)"], ["ALX"]), entry("ontologies/moved-to-another-folder.ttl", ["EL"], []), { ...entry("/shared/ontologies/units.ttl", ["QL"], []), outside: true }];
   const why = msg("target-no-name", { text: { type: "Text", value: "ALX" }, why: { type: "Message", value: msg("name-letter") } });
   targets.problems = [
     { layer: "Project", index: null, entry: "ontologies/mfg.ttl", side: "Closure", message: why },
@@ -233,7 +233,8 @@ for (const look of LOOKS) {
     await scene(look, "project", "files", ofProject(), withoutFile);
   });
 
-  // The targets of the ontologies, one side wrong, and below them those of a file that is gone.
+  // The targets of the ontologies, one side wrong, those of one outside the project, and below them those of a file
+  // that is gone.
   test(`scene_settings_targets_${look.name}`, async () => {
     await screen.viewport(1000, 700);
     await scene(look, "project", "targets", ofProject(), async () => {

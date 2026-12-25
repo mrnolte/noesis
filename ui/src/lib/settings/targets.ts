@@ -14,9 +14,6 @@ export const SIDES: TargetSide[] = ["Ontology", "Closure"];
 
 export const sideTitle = (side: TargetSide) => t(side === "Ontology" ? "kind-ontology" : "language-closure");
 
-/** Whether two sides have the same targets, in any order. */
-export const alike = (a: string[], b: string[]) => a.length === b.length && a.every((target) => b.includes(target));
-
 /** The sides `value` sets; one it leaves as it is, or that there is no value for, is missing. */
 export function sidesOf(value: SettingValueDto | null): Partial<Targets> {
   if (value?.type !== "Targets") return {};

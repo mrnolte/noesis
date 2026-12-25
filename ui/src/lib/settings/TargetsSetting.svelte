@@ -1,6 +1,7 @@
 <!--
   The language targets: a row for each ontology of the project with those of the ontology and of its imports closure,
-  each a button that opens their choice. Entries of files the project does not have follow below, to be removed.
+  each a button that opens their choice. Entries of files the project does not have follow below, to be removed; so
+  can be those of loaded ontologies outside the project folder, which have no others.
 -->
 <script lang="ts">
   import { tick } from "svelte";
@@ -28,7 +29,6 @@
     describedby: string;
   } = $props();
 
-  const id = $props.id();
   /** The files of entries that name none of the project. */
   const gone = $derived(draft.targetFiles().filter((file) => !documents.includes(file) && draft.problemsOf(TARGETS, file).some(({ side }) => side === null)));
   /** The project's own ontologies, then others it has loaded. */
@@ -36,24 +36,35 @@
   let editing = $state.raw<{ file: string; side: TargetSide; anchor: HTMLElement } | null>(null);
 
   let root: HTMLElement | undefined = $state();
-  /** Does what a button says. The button goes with it, so the focus moves to its row, or to the next control. */
+  /** Does what a button says. The button goes with it, so the focus moves to its row; to the next one if that goes too,
+   *  else to the one before. */
   async function act(event: MouseEvent, what: () => void) {
-    const row = (event.currentTarget as HTMLElement).closest("[data-entry]");
+    const rows = [...(root?.querySelectorAll<HTMLElement>("[data-entry]") ?? [])];
+    const at = rows.findIndex((row) => row.contains(event.currentTarget as HTMLElement));
     what();
     await tick();
-    const control = (row?.isConnected ? row : root)?.querySelector<HTMLElement>("button:not(:disabled)");
+    const near = [...rows.slice(at), ...rows.slice(0, at).reverse()].filter((row) => row.isConnected);
+    const control = near.flatMap((row) => row.querySelector<HTMLElement>("button:not(:disabled)") ?? [])[0];
     (control ?? root?.closest<HTMLElement>("[role=dialog]"))?.focus();
   }
 </script>
 
+{#snippet remove(file: string)}
+  <button type="button" class="act" aria-label={t("list-remove-named", { entry: file })} onclick={(e) => act(e, () => draft.setEntry(TARGETS, "Project", file, null))}>{t("list-remove")}</button>
+{/snippet}
+
 {#snippet notes(file: string)}
-  {@const problems = draft.problemsOf(TARGETS, file)}
-  {#each problems as problem, at (at)}
+  {@const outside = draft.isOutside(file)}
+  {#each draft.problemsOf(TARGETS, file) as { side, message }, at (at)}
     <Note kind="error">
-      <Prose text={t("settings-wrong-project", { why: draft.named(problem.message) })} />
-      {#if at === problems.length - 1 && !disabled}<button type="button" class="act" aria-label={t("list-remove-named", { entry: file })} onclick={(e) => act(e, () => draft.setEntry(TARGETS, "Project", file, null))}>{t("list-remove")}</button>{/if}
+      <Prose text={t("settings-wrong-project", { why: draft.named(message) })} />
+      {#if disabled || outside}{:else if side}<button type="button" class="act" aria-label={t("settings-target-reset-named", { side: sideTitle(side), entry: file })} onclick={(e) => act(e, () => draft.setTargets(file, side, []))}>{t("settings-reset")}</button>
+      {:else}{@render remove(file)}{/if}
     </Note>
   {/each}
+  {#if outside && draft.resettable(TARGETS, "Project", file)}
+    <Note><span>{t("settings-target-outside")}</span>{#if !disabled}{@render remove(file)}{/if}</Note>
+  {/if}
   {#if !disabled && draft.changedElsewhere(TARGETS, "Project", file)}
     <Note kind="warn" icon={false}>
       <span>{t("settings-elsewhere", { value: targetsWords(draft.saved(TARGETS, "Project", file)) })}</span>
@@ -73,10 +84,10 @@
       </thead>
       {#each files as file (file)}
         {@const targets = draft.targetsOf(file)}
-        {@const told = draft.problemsOf(TARGETS, file).length > 0 || draft.changedElsewhere(TARGETS, "Project", file)}
+        {@const told = draft.isOutside(file) || draft.problemsOf(TARGETS, file).length > 0 || draft.changedElsewhere(TARGETS, "Project", file)}
         <tbody data-entry={file}>
           <tr>
-            <th scope="row" id="{id}-{file}">{file}</th>
+            <th scope="row">{file}</th>
             {#each SIDES as side (side)}
               {@const text = targets[side].join(", ")}
               <td>
@@ -84,7 +95,7 @@
                   text={text || t("language-targets-none")}
                   none={text === ""}
                   open={editing?.file === file && editing.side === side}
-                  {disabled}
+                  disabled={disabled || draft.isOutside(file)}
                   title={t("language-targets-tip", { side: oneOf(side) })}
                   label={`${t("language-targets-of-named", { side: oneOf(side), name: file })}: ${text || t("language-targets-none")}`}
                   onclick={(e) => (editing = { file, side, anchor: e.currentTarget as HTMLElement })}

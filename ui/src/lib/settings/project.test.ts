@@ -58,7 +58,7 @@ class Files {
           value: set.at(-1)?.value ?? value,
           origin: set.at(-1)?.layer ?? "Default",
           set,
-          entries: key === TARGETS ? Object.entries(this.targets).map(([name, [ontology, closure]]) => ({ layer: "Project", name, value: sides(ontology, closure) })) : [],
+          entries: key === TARGETS ? Object.entries(this.targets).map(([name, [ontology, closure]]) => ({ layer: "Project", name, value: sides(ontology, closure), outside: name.startsWith("/") })) : [],
           problems: this.problems.filter((of) => of.key === key).map(({ layer, entry, side }) => ({ layer, index: null, entry, side, message: foreign(`${side ?? "all"} does not fit`) })),
         };
       }),
@@ -229,22 +229,72 @@ it("targets_that_do_not_fit_can_be_removed", async () => {
     { layer: "Project", key: TARGETS, entry: "a.ttl", side: "Ontology" },
   ];
   await opened(files);
-  // An ontology loaded from elsewhere has its targets like the project's own.
-  expect(shown("/x/far.ttl")).toEqual(["QL", "none"]);
   expect(row("gone.ttl")!.querySelector(".pill")).toBeNull();
   expect(words(row("gone.ttl"))).toContain("Ontology: EL; Imports Closure: none");
   press("Remove", row("gone.ttl")!);
   expect(row("gone.ttl")).toBeNull();
-  press("Remove", row("a.ttl")!);
-  expect([shown("a.ttl"), words(row("a.ttl")).includes("does not fit")]).toEqual([["none", "none"], false]);
+  // The side that fits stays.
+  expect(() => button("Remove", row("a.ttl")!)).toThrow();
+  press("Reset", row("a.ttl")!);
+  expect([shown("a.ttl"), words(row("a.ttl")).includes("does not fit")]).toEqual([["none", "DL"], false]);
   await until(() => document.activeElement === cells("a.ttl")[0]);
-  // Set again, the entry is one of its own: nothing of the one before stays.
-  await choose("a.ttl", 0, "OWL 2 EL");
   await apply(files);
   expect(files.sent.map(({ entry, value }) => [entry, value])).toEqual([
     ["gone.ttl", null],
-    ["a.ttl", sides(["EL"], [])],
+    ["a.ttl", sides([], null)],
   ]);
+});
+
+it("targets_outside_the_project_can_only_be_removed", async () => {
+  const files = new Files();
+  files.targets = { "/x/far.ttl": [["QL"], []] };
+  files.problems = [{ layer: "Project", key: TARGETS, entry: "/x/far.ttl", side: "Closure" }];
+  await opened(files);
+  expect(shown("/x/far.ttl")).toEqual(["QL", "none"]);
+  expect(cells("/x/far.ttl").map((cell) => cell.disabled)).toEqual([true, true]);
+  expect(words(row("/x/far.ttl"))).toContain("Outside the project folder: these targets can only be removed.");
+  expect(() => button("Reset", row("/x/far.ttl")!)).toThrow();
+  press("Remove", row("/x/far.ttl")!);
+  expect(row("/x/far.ttl")).toBeNull();
+  await apply(files);
+  expect(files.sent).toEqual([{ layer: "Project", key: TARGETS, entry: "/x/far.ttl", value: null }]);
+});
+
+it("each_wrong_side_is_reset_by_itself", async () => {
+  const files = new Files();
+  files.targets = { "a.ttl": [[], ["DL"]] };
+  files.problems = (["Ontology", "Closure"] as const).map((side) => ({ layer: "Project", key: TARGETS, entry: "a.ttl", side }));
+  await opened(files);
+  const resets = () => [...row("a.ttl")!.querySelectorAll<HTMLButtonElement>("button.act")];
+  expect(resets().map((of) => of.getAttribute("aria-label"))).toEqual(["Reset Ontology for a.ttl", "Reset Imports Closure for a.ttl"]);
+  resets()[0].click();
+  flushSync();
+  expect(words(row("a.ttl"))).toContain("Closure does not fit");
+  expect(words(row("a.ttl"))).not.toContain("Ontology does not fit");
+  expect(shown("a.ttl")).toEqual(["none", "DL"]);
+});
+
+it("an_entry_that_is_wrong_as_a_whole_is_removed", async () => {
+  const files = new Files();
+  files.targets = { "a.ttl": [["EL"], []] };
+  files.problems = [{ layer: "Project", key: TARGETS, entry: "a.ttl", side: null }];
+  await opened(files);
+  press("Remove", row("a.ttl")!);
+  await apply(files);
+  expect(files.sent.map(({ entry, value }) => [entry, value])).toEqual([["a.ttl", null]]);
+});
+
+it("the_focus_goes_to_the_next_entry_once_one_is_removed", async () => {
+  const files = new Files();
+  files.targets = { "gone1.ttl": [["EL"], []], "gone2.ttl": [["EL"], []], "gone3.ttl": [["EL"], []] };
+  files.problems = Object.keys(files.targets).map((entry) => ({ layer: "Project", key: TARGETS, entry, side: null }));
+  await opened(files);
+  press("Remove", row("gone2.ttl")!);
+  await until(() => document.activeElement === button("Remove", row("gone3.ttl")!));
+  press("Remove", row("gone3.ttl")!);
+  await until(() => document.activeElement === button("Remove", row("gone1.ttl")!));
+  press("Remove", row("gone1.ttl")!);
+  await until(() => document.activeElement === cells("sub/b.ttl")[0]);
 });
 
 it("targets_changed_elsewhere_say_so_for_the_side_changed_here", async () => {
@@ -286,6 +336,28 @@ it("a_path_without_a_file_says_so_and_is_saved_all_the_same", async () => {
   await until(() => words(items()[0]).includes("No such file"));
   await apply(files);
   expect(files.sent[0].value).toEqual(list("older.ttl", "a.ttl"));
+});
+
+it("a_file_that_comes_or_goes_is_noticed_at_once", async () => {
+  const files = new Files();
+  files.lists = [{ layer: "Project", key: EXCLUDE, value: list("old.ttl") }];
+  await opened(files);
+  const item = () => words(option(EXCLUDE).querySelector("li"));
+  await until(() => item().includes("No such file"));
+  files.there = ["old.ttl"];
+  files.targets = { "gone.ttl": [["EL"], []] };
+  files.problems = [{ layer: "Project", key: TARGETS, entry: "gone.ttl", side: null }];
+  await emitCore("FilesChanged", { folders: [""], removed: [] });
+  await until(() => !item().includes("No such file") && row("gone.ttl") !== null);
+  // Also with the list changed and not saved.
+  const field = option(EXCLUDE).querySelector<HTMLInputElement>("li input")!;
+  field.value = "new.ttl";
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  flushSync();
+  await until(() => item().includes("No such file"));
+  files.there = ["new.ttl"];
+  await emitCore("FilesChanged", { folders: [""], removed: [] });
+  await until(() => !item().includes("No such file"));
 });
 
 it("files_locked_on_this_computer_alone_show_and_can_be_reset", async () => {

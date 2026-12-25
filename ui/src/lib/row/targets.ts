@@ -12,6 +12,9 @@ export const PROFILE_TITLES: Record<string, string> = {
   RL: "OWL 2 RL",
 };
 
+/** Whether two sides have the same targets, in any order. */
+export const alike = (a: string[], b: string[]) => a.length === b.length && a.every((target) => b.includes(target));
+
 /** The targets as a pill shows them (`EL, ALC`); `null` for none. */
 export function targetsText(targets: TargetDto[]): string | null {
   return targets.length === 0 ? null : targets.map((t) => t.text).join(", ");
