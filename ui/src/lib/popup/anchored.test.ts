@@ -67,6 +67,28 @@ describe("anchored popup", () => {
     expect(document.activeElement?.hasAttribute("data-autofocus")).toBe(true);
   });
 
+  it("tab_goes_round_in_it", async () => {
+    // In a dialog, the next element behind it would take the focus, and Escape then close the dialog.
+    open();
+    await tick();
+    const [field, one] = [document.querySelector<HTMLElement>(".field")!, document.querySelector<HTMLElement>(".one")!];
+    const tab = (target: Element, shiftKey = false) => target.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true }));
+    one.focus();
+    tab(one);
+    expect(document.activeElement).toBe(field);
+    tab(field, true);
+    expect(document.activeElement).toBe(one);
+  });
+
+  it("tab_leaves_a_popup_beside_which_the_window_stays_usable", async () => {
+    open({ outside: ".menu" });
+    await tick();
+    const one = document.querySelector<HTMLElement>(".one")!;
+    one.focus();
+    one.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(one);
+  });
+
   it("a_press_beside_it_closes_it", () => {
     const { closed } = open();
     document.querySelector<HTMLElement>(".back")?.click();
