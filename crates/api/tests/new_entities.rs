@@ -1069,7 +1069,7 @@ fn the_preview_of_an_inverse_shows_what_the_rules_warn_of() {
 #[test]
 fn the_label_of_an_inverse_follows_the_label_of_its_property() {
     let cases = [
-        ("BFO_0000051", "", "inverse of BFO 0000051"),
+        ("BFO_0000051", "", "Inverse Of BFO 0000051"),
         ("BFO_0000051", "\"has part\"@en", "is part of"),
         ("BFO_0000050", "\"is part of\"", "has part"),
         ("BFO_0000050", "\"Part of\"@en", "inverse of Part of"),
@@ -1079,8 +1079,28 @@ fn the_label_of_an_inverse_follows_the_label_of_its_property() {
             "is part of",
         ),
         ("BFO_0000051", "\"Has Part\"@de", "Is Part of"),
-        ("BFO_0000051", "\"  \"@en", "inverse of BFO 0000051"),
-        ("hasPart", "\"hat Teil\"@de", "inverse of hat Teil"),
+        ("BFO_0000051", "\"  \"@en", "Inverse Of BFO 0000051"),
+        // One in another language only where the name of the property has no words of its own.
+        ("BFO_0000051", "\"hat Teil\"@de", "inverse of hat Teil"),
+        ("P51", "\"hat Teil\"@de", "inverse of hat Teil"),
+        ("hasPart", "\"hat Teil\"@de", "Is Part Of"),
+        (
+            "hasPart",
+            "\"hat Teil\"@de, \"has a part\"@en-GB",
+            "is a part of",
+        ),
+        ("hasPart", "\"hat Teil\"@de, \"has a part\"", "is a part of"),
+        // As it is written, whatever the names of new entities look like.
+        (
+            "BFO_0000051",
+            "\"has part (e.g. DNA-binding, pH 7.4)\"@en",
+            "is part (e.g. DNA-binding, pH 7.4) of",
+        ),
+        (
+            "BFO_0000051",
+            "\"in_vitro test\"@en",
+            "inverse of in_vitro test",
+        ),
     ];
     for (name, label, expected) in cases {
         let labelled = match label {
@@ -1091,8 +1111,7 @@ fn the_label_of_an_inverse_follows_the_label_of_its_property() {
             ":hasPart a owl:ObjectProperty",
             &format!(":{name} a owl:ObjectProperty{labelled}"),
         );
-        let settings =
-            "[project]\nlanguages = [\"en\"]\n[new_entities]\nlabel_case = \"as_typed\"\n";
+        let settings = "[project]\nlanguages = [\"en\"]\n";
         let open = open_as(&[("o.ttl", &text), (".noesis/settings.toml", settings)], "");
         let o = doc(&open, "o.ttl");
         let before = components(&open, o);
@@ -1110,6 +1129,7 @@ fn the_label_of_an_inverse_follows_the_label_of_its_property() {
         assert!(has(&format!("\"{expected}\"")), "{name} {label}: {new:#?}");
         let iri = match name {
             "hasPart" => "o#isPartOf",
+            "P51" => "o#inverseOfP51",
             _ => "o#inverseOfBFO",
         };
         assert!(has(iri), "{name} {label}: {new:#?}");

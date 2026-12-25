@@ -482,7 +482,7 @@ fn declare_used(
     }
 }
 
-/// `named`: the name for the label, if it is not the one `request` gives the IRI.
+/// `named`: the label as it is, if it is not made from the name `request` gives the IRI.
 fn plan(
     state: &ProjectState,
     snapshot: &Snapshot,
@@ -695,7 +695,7 @@ fn plan(
         };
         let named = ann::build(
             RDFS_LABEL,
-            &label(named.unwrap_or(name), rules.label_case),
+            &named.map_or_else(|| label(name, rules.label_case), str::to_owned),
             &value_type,
         );
         let named = read_in(target, ann::assertion(&iri, named));
@@ -886,8 +886,8 @@ impl Planned {
 }
 
 /// What makes the new entity `request` on `snapshot` as the settings say, as part of a larger step; an error if a check
-/// blocks it. `named` is the name for its label, given the language that is written in, if it is not the one `request`
-/// gives the IRI.
+/// blocks it. `named` is its label as it is, given the language that is written in, if it is not made from the name
+/// `request` gives the IRI.
 pub(crate) fn make(
     state: &ProjectState,
     snapshot: &Snapshot,

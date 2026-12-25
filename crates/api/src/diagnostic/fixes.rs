@@ -576,8 +576,9 @@ fn inverse_label(label: &str) -> String {
     }
 }
 
-/// The label of `iri` that one in `language` is made from: one in that language, else the one its name comes from.
-/// `None` without a label.
+/// The label of `iri` that one in `language` is made from: one in that language, else in another variant of it, else
+/// without a language. One in another language only if the name of `iri` has no words the new label could be made from
+/// instead (`BFO_0000051`): the one its name comes from. `None` without any.
 fn label_for(
     state: &crate::project::ProjectState,
     snapshot: &Snapshot,
@@ -594,17 +595,30 @@ fn label_for(
         .filter(|label| !label.text.trim().is_empty())
         .map(|label| (label.text.trim().to_owned(), label.lang.map(str::to_owned)))
         .collect();
-    let same = |lang: &Option<String>| match (lang, language) {
-        (Some(lang), Some(language)) => lang.eq_ignore_ascii_case(language),
-        (lang, language) => lang.is_none() && language.is_none(),
+    let primary = |tag: &str| tag.split('-').next().unwrap_or_default().to_lowercase();
+    // Smaller is closer; `None` in another language.
+    let distance = |lang: Option<&str>| match (lang, language) {
+        (Some(lang), Some(language)) if lang.eq_ignore_ascii_case(language) => Some(0),
+        (Some(lang), Some(language)) if primary(lang) == primary(language) => Some(1),
+        (None, _) => Some(2),
+        _ => None,
     };
     labels
         .iter()
-        .filter(|(_, lang)| same(lang))
-        .map(|(text, _)| text.as_str())
+        .filter_map(|(text, lang)| Some((distance(lang.as_deref())?, text.as_str())))
         .min()
-        .or_else(|| state.names.pick(&labels))
+        .map(|(_, text)| text)
+        .or_else(|| {
+            let wordless = !has_words(names::local_name(iri));
+            wordless.then(|| state.names.pick(&labels)).flatten()
+        })
         .map(str::to_owned)
+}
+
+/// Whether `name` says something, unlike the ones numbers make (`BFO_0000051`, `P31`).
+fn has_words(name: &str) -> bool {
+    let word = |word: &&str| word.chars().filter(|c| c.is_alphabetic()).count() > 1;
+    !names::is_identifier(name) && model::names::words(name).iter().any(word)
 }
 
 /// What [`Action::Inverse`] makes, the inverse axiom among the commands; made at `created`, or now. The label comes from
