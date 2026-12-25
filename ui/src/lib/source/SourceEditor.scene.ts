@@ -1,0 +1,85 @@
+// The source text of an ontology with every color of the highlighting, each on the active line too, and marks of problems;
+// and the source of an entity with read-only lines of another ontology.
+
+import { test } from "vitest";
+import { page } from "vitest/browser";
+import type { HighlightDto, LineOrigin, ProblemMark } from "../api/bindings";
+import { shownAt } from "../fixtures";
+import { coreMock, LOOKS, MFG, mockApp, mounted, projectInfo, settled, shoot, until } from "../scene";
+import { Workspace } from "../shell/workspace.svelte";
+import SourceEditor from "./SourceEditor.svelte";
+
+/** A piece of a text, its capture and the severity of a problem there. */
+type Piece = string | [text: string, capture: string | null, severity?: ProblemMark["severity"]];
+
+/** The text of `pieces` with what the core tells of it. */
+function highlighted(pieces: Piece[]) {
+  let text = "";
+  const highlights: HighlightDto[] = [];
+  const problems: ProblemMark[] = [];
+  for (const piece of pieces) {
+    const [part, capture, severity] = typeof piece === "string" ? [piece, null, undefined] : piece;
+    const range = { from: text.length, to: text.length + part.length };
+    if (capture) highlights.push({ ...range, capture });
+    if (severity) problems.push({ ...range, severity, ids: [`d${range.from}`] });
+    text += part;
+  }
+  return { text, highlights, problems };
+}
+
+/** The first line, which is the active one, has every color. */
+const TURTLE = highlighted([
+  ["mfg:", "namespace"], ["Machine", "type.name"], " ", ["a", "keyword"], " ", ["owl:", "namespace"], ["Class", "variable"], " ", [";", "punctuation"], " ",
+  ["rdfs:label", "property"], " ", ['"Machine"', "string"], [" , ", "punctuation"], ["42", "number"], " ", ["<https://w3id.org/acme/mfg>", "string.special.url"], " ", ["# a machine", "comment"], "\n",
+  ["@prefix", "keyword"], " ", ["mfg:", "namespace"], " ", ["<https://w3id.org/acme/mfg#>", "string.special.url"], " ", [".", "punctuation"], "\n",
+  ["@prefix", "keyword"], " ", ["prov:", "namespace", "WeakWarning"], " ", ["<http://www.w3.org/ns/prov#>", "string.special.url"], " ", [".", "punctuation"], "\n",
+  ["# Assets", "comment"], "\n",
+  ["mfg:", "namespace"], ["Spindle", "variable", "Error"], " ", ["a", "keyword"], " ", ["owl:", "namespace"], ["Class", "variable"], " ", [";", "punctuation"], "\n",
+  "    ", ["rdfs:comment", "property"], " ", ['"Turns the tool"', "string", "Warning"], " ", [";", "punctuation"], "\n",
+  "    ", ["mfg:maxSpeed", "property"], " ", ["24000", "number"], " ", [".", "punctuation"], "\n",
+]);
+
+const MANCHESTER = highlighted([
+  ["Class:", "keyword"], " ", ["Machine", "variable"], "\n",
+  "    ", ["SubClassOf:", "keyword"], "\n",
+  "        ", ["Asset", "variable"], [",", "punctuation"], "\n",
+  "        ", ["hasPart", "variable"], " ", ["some", "keyword"], " ", ["Controller", "variable"], "\n",
+  "    ", ["Annotations:", "keyword"], " ", ["rdfs:label", "property"], " ", ['"Machine"', "string"], ["@en", "string"], "\n",
+]);
+const ORIGINS: LineOrigin[] = [{ doc: null, editable: true }, { doc: null, editable: true }, { doc: 3, editable: true }, { doc: 0, editable: false }, { doc: 3, editable: true }, { doc: null, editable: true }];
+
+const BFO = { id: 0, name: "bfo-2020", path: shownAt("/p/acme-mfg/imports/bfo-2020.owl"), editable: false, dirty: false, gone: false };
+const MFG_DOC = { id: 3, name: "mfg", path: shownAt("/p/acme-mfg/ontologies/mfg.ttl"), editable: true, dirty: false, gone: false };
+
+const SCENES: { name: string; target: Parameters<Workspace["openTab"]>[0] }[] = [
+  { name: "text", target: { type: "ontology", doc: 3 } },
+  { name: "entity", target: { type: "entity", iri: `${MFG}Machine` } },
+];
+
+for (const look of LOOKS) {
+  for (const { name, target } of SCENES) {
+    test(`scene_source_${name}_${look.name}`, async () => {
+      mockApp(look, (cmd, args) => {
+        if (cmd === "open_source") return { editor: 1, view: { version: 4, partial: false, doc: MFG_DOC, format: "Turtle", language: "turtle", text: TURTLE.text, editable: true, reason: null } };
+        if (cmd === "source_decorations") return { version: 4, doc: 3, highlights: TURTLE.highlights, folds: [], broken: [], problems: TURTLE.problems, provisional: false };
+        if (cmd === "view_entity_source") return { revision: 4, iri: `${MFG}Machine`, text: MANCHESTER.text, lines: ORIGINS, highlights: MANCHESTER.highlights, folds: [], documents: [BFO, MFG_DOC] };
+        return coreMock(cmd, args);
+      });
+      const ws = new Workspace();
+      ws.project = projectInfo();
+      ws.current = 3;
+      ws.openTab(target);
+      const tab = ws.tab(ws.active);
+      if (!tab) throw new Error("no tab");
+      tab.mode = "source";
+      await mounted(SourceEditor, { ws, tab }, async () => {
+        const app = document.getElementById("app") as HTMLElement;
+        app.style.cssText = "width: 860px; height: 220px";
+        await until(() => document.querySelector(".cm-kw") !== null, "the colors of the text");
+        await settled();
+        await shoot(page.elementLocator(app), `source-${name}-${look.name}`);
+      });
+      ws.stop();
+    });
+  }
+}

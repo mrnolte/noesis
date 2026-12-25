@@ -38,11 +38,8 @@ interface Finding {
 
 /** The text of the page that cannot be read or judged, in words; `scene` is the name of the picture. */
 export async function unreadable(scene: string, unjudged: readonly Unjudged[] = UNJUDGED): Promise<string[]> {
-  // Drawings lie over text without covering it, such as the frame of a tab; axe takes each for an image.
-  const drawings = document.createElement("style");
-  drawings.textContent = "svg { visibility: hidden !important; }";
-  document.head.append(drawings);
-  const result = await axe.run(document, OPTIONS).finally(() => drawings.remove());
+  const restore = plain();
+  const result = await axe.run(document, OPTIONS).finally(restore);
   const known = gapColors();
   const here = unjudged.filter((exception) => scene.startsWith(exception.scene));
   const hit = new Set<Unjudged>();
@@ -61,6 +58,24 @@ export async function unreadable(scene: string, unjudged: readonly Unjudged[] = 
   }
   for (const { within, why } of here.filter((exception) => !hit.has(exception))) problems.push(`no text in ${within} needs the exception: ${why}`);
   return problems;
+}
+
+/** Takes away what axe holds for an image behind the text but covers none of it: drawings over the text, such as the
+ *  frame of a tab, and the line of one pixel along an edge that a gradient draws. Returns what brings it back. */
+function plain(): () => void {
+  const lines = [...document.querySelectorAll<HTMLElement>("body *")].filter((element) => {
+    const { backgroundImage, backgroundSize } = getComputedStyle(element);
+    return backgroundImage.includes("gradient") && /^100% 1px(, auto)?$/.test(backgroundSize);
+  });
+  const before = lines.map((element) => element.style.backgroundImage);
+  for (const element of lines) element.style.backgroundImage = "none";
+  const drawings = document.createElement("style");
+  drawings.textContent = "svg { visibility: hidden !important; }";
+  document.head.append(drawings);
+  return () => {
+    drawings.remove();
+    lines.forEach((element, i) => (element.style.backgroundImage = before[i]));
+  };
 }
 
 /** The colors of the theme that are known to be too pale, as the browser writes them. */
