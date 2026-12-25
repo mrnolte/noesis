@@ -15,6 +15,7 @@ use toml_edit::{Item, Table, TableLike, Value, value};
 use crate::document::{Planned, SettingsDocument, set};
 use crate::key::FileKey;
 use crate::project::{PROJECT_SETTINGS, SettingsError};
+use crate::value::TargetSides;
 use crate::wrong::Unfit;
 
 /// The targets of one ontology, as written.
@@ -50,14 +51,20 @@ pub fn with_language_target(
     root: &Utf8Path,
     target: &LanguageTarget,
 ) -> Result<Planned, SettingsError> {
-    with_language_target_changed(root, &target.file, |entry| {
-        entry.clone_from(target);
-        Ok(())
-    })
+    let mut doc = SettingsDocument::open(&root.join(PROJECT_SETTINGS))?;
+    let sides = TargetSides {
+        ontology: Some(target.ontology.clone()),
+        closure: Some(target.closure.clone()),
+    };
+    if set_sides(&mut doc, root, &target.file, &sides)? {
+        return doc.planned();
+    }
+    Ok(doc.unchanged())
 }
 
 /// Like [`with_language_target`], with the targets `change` makes of those the file has for `file` (none if it has no
-/// entry). `change` sees what the plan is made on; if it leaves that as it is, so is the file. Its error ends the plan.
+/// entry). `change` sees what the plan is made on; a side it leaves as it is stays as the file has it. Its error ends the
+/// plan.
 pub fn with_language_target_changed<E: From<SettingsError>>(
     root: &Utf8Path,
     file: &FileKey,
@@ -67,14 +74,19 @@ pub fn with_language_target_changed<E: From<SettingsError>>(
     let mut target = target_of(&mut doc, root, file)?;
     let before = target.clone();
     change(&mut target)?;
-    if target != before && set_target(&mut doc, root, &target)? {
+    let changed = |was: Vec<String>, is: Vec<String>| (was != is).then_some(is);
+    let sides = TargetSides {
+        ontology: changed(before.ontology, target.ontology),
+        closure: changed(before.closure, target.closure),
+    };
+    if set_sides(&mut doc, root, file, &sides)? {
         return Ok(doc.planned()?);
     }
     Ok(doc.unchanged())
 }
 
 /// The targets `doc` has for `file`, those of the entry that is read; none if it has no entry.
-pub(crate) fn target_of(
+fn target_of(
     doc: &mut SettingsDocument,
     root: &Utf8Path,
     file: &FileKey,
@@ -119,15 +131,38 @@ pub(crate) fn target_texts(item: Option<&Item>, mut other: impl FnMut(&Value)) -
         .collect()
 }
 
-/// Sets the targets of `target.file` in `doc` as [`with_language_target`] says; `false` if there was no entry to remove.
-/// A side that has its targets already stays as it is written.
-pub(crate) fn set_target(
+/// Whether `item`, a side of an entry, holds anything, be it no text.
+fn holds_something(item: &Item) -> bool {
+    let mut other = item.as_value().is_none();
+    let texts = target_texts(Some(item), |_| other = true);
+    other || !texts.is_empty()
+}
+
+/// Sets the given `sides` of the targets of `file` in `doc`; one that is `None` stays as it is written, as does one that
+/// has its targets already. The entry goes if no side holds anything then. `false` if nothing changes.
+pub(crate) fn set_sides(
     doc: &mut SettingsDocument,
     root: &Utf8Path,
-    target: &LanguageTarget,
+    file: &FileKey,
+    sides: &TargetSides,
 ) -> Result<bool, SettingsError> {
-    let file = Some(&target.file);
-    if target.ontology.is_empty() && target.closure.is_empty() {
+    if sides.ontology.is_none() && sides.closure.is_none() {
+        return Ok(false);
+    }
+    let sides = [("ontology", &sides.ontology), ("closure", &sides.closure)];
+    let file = Some(file);
+    let list = doc.existing_tables_mut(&LANGUAGE, TARGET)?;
+    let read = list.and_then(|list| {
+        list.iter()
+            .find(|table| entry_file(root, *table).as_ref() == file)
+    });
+    let holds = sides.iter().any(|(key, new)| match new {
+        Some(texts) => !texts.is_empty(),
+        None => read
+            .and_then(|table| table.get(key))
+            .is_some_and(holds_something),
+    });
+    if !holds {
         let Some(list) = doc.existing_tables_mut(&LANGUAGE, TARGET)? else {
             return Ok(false);
         };
@@ -140,6 +175,7 @@ pub(crate) fn set_target(
         return Ok(true);
     }
     let list = doc.tables_mut(&LANGUAGE, TARGET)?;
+    let before = list.len();
     let mut first = None;
     let mut kept = 0;
     list.retain(|table| {
@@ -155,21 +191,25 @@ pub(crate) fn set_target(
         Some(at) => at,
         None => {
             let mut table = Table::new();
-            table.insert("file", value(target.file.as_str()));
+            table.insert("file", value(file.map_or("", FileKey::as_str)));
             list.push(table);
             list.len() - 1
         }
     };
+    let mut changed = list.len() != before;
     let table = list
         .get_mut(at)
         .ok_or_else(|| syntax(root, Unfit::LostEntry("language.target".to_owned())))?;
-    for (key, texts) in [("ontology", &target.ontology), ("closure", &target.closure)] {
-        if target_texts(table.get(key), |_| {}) == *texts {
+    for (key, texts) in sides {
+        let Some(texts) = texts else { continue };
+        if !texts.is_empty() && target_texts(table.get(key), |_| {}) == *texts {
             continue;
         }
         match texts.as_slice() {
             [] => {
-                table.remove(key);
+                if table.remove(key).is_none() {
+                    continue;
+                }
             }
             [one] => {
                 set(table, key, value(one.as_str()));
@@ -179,8 +219,9 @@ pub(crate) fn set_target(
                 set(table, key, value(array));
             }
         }
+        changed = true;
     }
-    Ok(true)
+    Ok(changed)
 }
 
 /// Moves the entries of the files `moves` (from, to) in `doc` to their new files, all at once, so that swapped or

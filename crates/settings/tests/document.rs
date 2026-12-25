@@ -1075,6 +1075,78 @@ fn a_language_target_changes_beside_other_options() {
     );
 }
 
+/// A side that is cleared goes even if it held no text; the entry goes with it only if the other side holds nothing.
+#[test]
+fn a_cleared_side_of_a_target_goes_whatever_it_held() {
+    let sides = |ontology: Option<&[&str]>, closure: Option<&[&str]>| {
+        let side = |texts: Option<&[&str]>| {
+            texts.map(|texts| texts.iter().map(|text| (*text).to_owned()).collect())
+        };
+        settings::TargetSides {
+            ontology: side(ontology),
+            closure: side(closure),
+        }
+    };
+    let no_ontology = sides(Some(&[]), None);
+    let entry = "version = 1\n\n[[language.target]]\nfile = \"a.ttl\"\n";
+    for (before, change, after) in [
+        (
+            "ontology = 5\nclosure = \"DL\"\n",
+            &no_ontology,
+            Some("closure = \"DL\"\n"),
+        ),
+        (
+            "ontology = \"EL\"\nclosure = [7]\n",
+            &no_ontology,
+            Some("closure = [7]\n"),
+        ),
+        (
+            "ontology = [7]\nclosure = 5\n",
+            &no_ontology,
+            Some("closure = 5\n"),
+        ),
+        ("ontology = 5\n", &no_ontology, None),
+        ("ontology = \"EL\"\nclosure = [\"\"]\n", &no_ontology, None),
+        (
+            "ontology = \"EL\"\nclosure = [7]\n",
+            &sides(Some(&[]), Some(&[])),
+            None,
+        ),
+        (
+            "ontology = \"EL\"\nclosure = [7]\n",
+            &sides(Some(&["QL"]), None),
+            Some("ontology = \"QL\"\nclosure = [7]\n"),
+        ),
+    ] {
+        let after = after.map_or("version = 1\n".to_owned(), |after| {
+            format!("{entry}{after}")
+        });
+        assert_changed(
+            PROJECT_SETTINGS,
+            &format!("{entry}{before}"),
+            &after,
+            |root| {
+                let value = Some(Value::TargetSides(change.clone()));
+                let changes = [Change::entry("language.target", "a.ttl", value)];
+                settings::plan_values(&root.join(PROJECT_SETTINGS), Some(root), &changes).unwrap()
+            },
+        );
+    }
+    // Also where the targets are changed as they are read.
+    assert_changed(
+        PROJECT_SETTINGS,
+        &format!("{entry}ontology = \"EL\"\nclosure = [7]\n"),
+        &format!("{entry}closure = [7]\n"),
+        |root| {
+            settings::with_language_target_changed(root, &key(root, "a.ttl"), |target| {
+                target.ontology.clear();
+                Ok::<_, settings::SettingsError>(())
+            })
+            .unwrap()
+        },
+    );
+}
+
 /// A text over several lines keeps no comment from staying; what looks like one in the text is none.
 #[test]
 fn comments_stay_beside_a_text_over_several_lines() {

@@ -8,9 +8,9 @@ use crate::SettingsError;
 use crate::document::{Planned, SettingsDocument, set};
 use crate::entries::set_list;
 use crate::key::FileKey;
-use crate::language::{set_target, target_of};
+use crate::language::set_sides;
 use crate::schema::{Kind, Setting};
-use crate::value::{SettingValue, Value};
+use crate::value::{SettingValue, TargetSides, Value};
 
 /// The name of the user settings file in its folder.
 pub const USER_SETTINGS: &str = "settings.toml";
@@ -107,27 +107,15 @@ fn change_target(
     name: &str,
     value: Option<&Value>,
 ) -> Result<bool, SettingsError> {
-    let mut target = target_of(doc, root, &FileKey::of_entry(root, name))?;
-    match value {
-        Some(Value::TargetSides(sides)) => {
-            if sides.ontology.is_none() && sides.closure.is_none() {
-                return Ok(false);
-            }
-            for (side, new) in [
-                (&mut target.ontology, &sides.ontology),
-                (&mut target.closure, &sides.closure),
-            ] {
-                if let Some(new) = new {
-                    side.clone_from(new);
-                }
-            }
-        }
-        _ => {
-            target.ontology.clear();
-            target.closure.clear();
-        }
-    }
-    set_target(doc, root, &target)
+    let none = TargetSides {
+        ontology: Some(Vec::new()),
+        closure: Some(Vec::new()),
+    };
+    let sides = match value {
+        Some(Value::TargetSides(sides)) => sides,
+        _ => &none,
+    };
+    set_sides(doc, root, &FileKey::of_entry(root, name), sides)
 }
 
 /// Sets the option `key` in `doc` to `value` or removes it; `false` if there was nothing to remove.
