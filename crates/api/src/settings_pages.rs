@@ -155,6 +155,16 @@ const PAGES: &[Page] = &[
         group: Some("ontologies"),
         sections: &[only(&[options::LOAD_MAP_READ_ONLY_ON_DEMAND.key()])],
     },
+    // Besides these the page shows what the project suppresses.
+    Page {
+        id: "inspections",
+        group: Some("tools"),
+        sections: &[only(&[
+            options::DIAGNOSTICS_USER_RULES.key(),
+            options::DIAGNOSTICS_GROUPS.key(),
+            options::DIAGNOSTICS_RULES.key(),
+        ])],
+    },
 ];
 
 /// Every page, in the order they are listed; the pages of a group stand together.
@@ -193,9 +203,6 @@ mod tests {
         options::PROJECT_NAME.key(),
         options::PROJECT_EXCLUDE.key(),
         options::PROJECT_LOCKED.key(),
-        options::DIAGNOSTICS_USER_RULES.key(),
-        options::DIAGNOSTICS_RULES.key(),
-        options::DIAGNOSTICS_GROUPS.key(),
         options::DIAGNOSTICS_EXCLUDE.key(),
         options::LANGUAGE_TARGETS.key(),
     ];

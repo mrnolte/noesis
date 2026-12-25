@@ -746,14 +746,6 @@ impl Core {
         self.with_analysis(&state, &snapshot, None, |analysis| analysis.parts(part))
     }
 
-    /// Every rule of the diagnostics with what the project settings say.
-    pub fn diagnostic_rules(&self) -> Result<Vec<crate::diagnostic::settings::RuleDto>, ApiError> {
-        let state = self.project()?;
-        Ok(crate::diagnostic::settings::rules(
-            &state.diagnostic_settings(),
-        ))
-    }
-
     /// Switches rule `rule` on or off and sets its severity in the project settings; `enabled: true` without a
     /// severity restores the default, with an entry only where the user's settings say otherwise. One undoable step on `.noesis/settings.toml`; none if the settings say so
     /// already (the answer has no effect). Sends [`Event::DiagnosticsChanged`] with `all`.

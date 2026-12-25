@@ -4,9 +4,9 @@
 
 import { afterEach, test } from "vitest";
 import { page as screen } from "vitest/browser";
-import { PAGES, SCHEMA } from "../../test/settings";
-import type { SettingLayer, SettingsStateDto, SettingValueDto } from "../api/bindings";
-import { msg } from "../i18n/i18n.svelte";
+import { CATALOG, PAGES, SCHEMA } from "../../test/settings";
+import type { SettingEntryDto, SettingLayer, SettingsStateDto, SettingValueDto, SuppressionDto } from "../api/bindings";
+import { foreign, msg } from "../i18n/i18n.svelte";
 import { type Look, LOOKS, mockApp, mounted, projectInfo, settled, shoot, until } from "../scene";
 import { Workspace } from "../shell/workspace.svelte";
 import SettingsDialog from "./SettingsDialog.svelte";
@@ -37,11 +37,42 @@ function stateOf(mine: Values, shared: Values, broken: string | null): SettingsS
   };
 }
 
+/** Rules and groups set by the user, in the project and on this computer, some of them wrongly. */
+function ofRules(): SettingsStateDto {
+  const state = stateOf({}, {}, null);
+  const option = (key: string) => {
+    const found = state.options.find((option) => option.key === key);
+    if (!found) throw new Error(`no option ${key}`);
+    return found;
+  };
+  const entry = (layer: SettingLayer, name: string, value: string | boolean): SettingEntryDto => ({
+    layer,
+    name,
+    value: typeof value === "string" ? { type: "Text", value } : { type: "Bool", value },
+  });
+  const rules = option("diagnostics.rules");
+  rules.entries = [
+    entry("User", "import.unused", false),
+    entry("Project", "import.unresolved", "WeakWarning"),
+    entry("Project", "no.such-rule", false),
+    entry("ProjectLocal", "import.unresolved", false),
+    entry("Project", "prefix.unused", "Error"),
+  ];
+  rules.problems = [
+    { layer: "Project", index: null, entry: "no.such-rule", message: msg("setting-no-rule", { rule: { type: "Code", value: "no.such-rule" } }) },
+    { layer: "ProjectLocal", index: null, entry: "prefix.unused", message: foreign("„Nope“") },
+  ];
+  option("diagnostics.groups").entries = [entry("Project", "prefixes", false), entry("ProjectLocal", "prefixes", false)];
+  return state;
+}
+
 /** The dialog on `page` as the look has it, photographed as `name`. */
-async function scene(look: Look, page: string, name: string, state = stateOf({}, {}, null), act: (ws: Workspace) => Promise<void> = async () => {}, pages = PAGES) {
+async function scene(look: Look, page: string, name: string, state = stateOf({}, {}, null), act: (ws: Workspace) => Promise<void> = async () => {}, pages = PAGES, suppressions: SuppressionDto[] = []) {
   mockApp(look, (cmd, args) => {
     if (cmd === "settings_schema") return SCHEMA;
     if (cmd === "settings_pages") return pages;
+    if (cmd === "rule_catalog") return CATALOG;
+    if (cmd === "suppressions") return suppressions;
     if (cmd === "check_setting") return { value: (args as { value: SettingValueDto }).value, faults: [] };
     if (cmd === "settings_state") return structuredClone(state);
     return undefined;
@@ -171,6 +202,62 @@ for (const look of LOOKS) {
     };
     const page = { id: "files", title: PAGES[0].title, group: null, sections: [{ title: null, options }] };
     await scene(look, "files", "files", stateOf({}, files, null), undefined, [page]);
+  });
+
+  // Rules of the project over those of the user, one with a value of this computer, and a group turned off.
+  test(`scene_settings_rules_${look.name}`, async () => {
+    await screen.viewport(1000, 700);
+    await scene(look, "inspections", "rules", ofRules(), async () => {
+      document.querySelector('[data-entry="imports"]')?.scrollIntoView({ block: "start" });
+    });
+  });
+
+  test(`scene_settings_rules_off_${look.name}`, async () => {
+    await screen.viewport(1000, 700);
+    await scene(look, "inspections", "rules-off", ofRules(), async () => {
+      document.querySelector('[data-entry="prefixes"]')?.scrollIntoView({ block: "start" });
+    });
+  });
+
+  // The user's rules in a project that leaves them out.
+  test(`scene_settings_rules_personal_${look.name}`, async () => {
+    await screen.viewport(1000, 700);
+    const state = ofRules();
+    const option = state.options.find(({ key }) => key === "diagnostics.user_rules");
+    option?.set.push({ layer: "Project", value: { type: "Bool", value: false } });
+    await scene(look, "inspections", "rules-personal", state, async () => {
+      document.querySelector<HTMLElement>('[data-key="diagnostics.rules"] .layers button')?.click();
+    });
+  });
+
+  // Entries that name no rule, and suppressions: orphaned, of a long place, and one marked to go.
+  test(`scene_settings_suppressed_${look.name}`, async () => {
+    await screen.viewport(1000, 700);
+    const of = (index: number, rule: string, file: string, place: SuppressionDto["place"], stale: SuppressionDto["stale"] = null): SuppressionDto => ({ index, rule, file, at: String(index), place, stale });
+    const machine = { type: "Entity" as const, value: "http://example.org/acme#Maschine" };
+    const axiom = { type: "Code" as const, value: "Werkzeugmaschine SubClassOf (hatBestandteil some Spindelantriebseinheit) and (wirdGewartetVon only Instandhaltungsabteilung)" };
+    const suppressions = [
+      of(0, "prefix.unused", "acme-mfg.ttl", msg("suppression-place-prefix", { prefix: { type: "Code", value: "prov" } })),
+      of(1, "prefix.unused", "vendor/a-very-long-folder-name-of-a-supplier/measurement-and-calibration.rdf", msg("suppression-place-file")),
+      of(2, "owl.undeclared-entity", "acme-mfg.ttl", msg("suppression-place-in-axiom", { entity: machine, axiom })),
+      of(3, "import.unused", "old.ttl", msg("suppression-place-file"), msg("suppression-stale-file")),
+      of(4, "no.such-rule", "acme-mfg.ttl", msg("suppression-place-file"), msg("suppression-stale-rule")),
+    ];
+    const act = async () => {
+      await until(() => document.querySelector("[data-suppressed]") !== null, "the suppressions");
+      document.querySelectorAll<HTMLElement>("[data-suppressed]")[1]?.click();
+      await settled();
+      document.querySelector(".suppressed")?.scrollIntoView({ block: "end" });
+    };
+    await scene(look, "inspections", "suppressed", ofRules(), act, PAGES, suppressions);
+  });
+
+  test(`scene_settings_suppressed_none_${look.name}`, async () => {
+    await screen.viewport(1000, 700);
+    await scene(look, "inspections", "suppressed-none", undefined, async () => {
+      await until(() => document.querySelector(".suppressed .none") !== null, "the empty list");
+      document.querySelector(".suppressed")?.scrollIntoView({ block: "end" });
+    });
   });
 
   test(`scene_settings_small_${look.name}`, async () => {

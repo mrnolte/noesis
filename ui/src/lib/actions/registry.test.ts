@@ -356,7 +356,7 @@ describe("one register for every place", () => {
       ["imports and ontologies", ["ontology.open", "catalog.open", "import.showPaths", "import.refresh", "ontology.makeCurrent", "file.reveal"]],
       ["entities", ["file.newEntity", "entity.newBelow", "entity.newOfKind", "tree.open", "tree.copyIris", "tree.delete"]],
       ["files", ["file.newOntology", "file.newFolder", "file.newTextFile", "file.newCatalog", "file.copyRelativePath"]],
-      ["problems", ["nav.nextProblem", "nav.previousProblem", "edit.quickFixes", "edit.applyFirstFix", "problem.suppressHere", "problem.suppressInFile", "problem.disableRule", "problem.copyMessage"]],
+      ["problems", ["nav.nextProblem", "nav.previousProblem", "edit.quickFixes", "edit.applyFirstFix", "problem.suppressHere", "problem.suppressInFile", "problem.disableRule", "problem.editRule", "problem.copyMessage"]],
       ["settings, help, offline", ["file.settings", "help.documentation", "help.shortcuts", "help.showLog", "cache.offline"]],
     ];
     const ids = new Set(ALL_ACTIONS.map((a) => a.id));

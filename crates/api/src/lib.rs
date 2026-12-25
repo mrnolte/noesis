@@ -59,7 +59,7 @@ pub use app_settings::{
     unsaved_on_close,
 };
 pub use core::{Core, CoreOptions, CurrentOntology, Diagnostics, ProjectInfo, TaskList};
-pub use diagnostic::settings::RuleDto;
+pub use diagnostic::settings::{RuleDto, RuleGroupDto, rule_catalog};
 pub use diagnostic::view::{
     ProblemFilter, ProblemGroup, ProblemGroupKey, ProblemMark, ProblemPage, ProblemSummary,
     SeverityCounts, StripeMark, ViewProblem, ViewProblemGroup, ViewProblems,

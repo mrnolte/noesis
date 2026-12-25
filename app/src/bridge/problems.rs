@@ -140,14 +140,11 @@ pub async fn suppressions(
     blocking(&windows, &window, move |core| core.suppressions()).await
 }
 
-/// Every rule of the diagnostics with what the project settings say.
+/// Every rule of the diagnostics by its group.
 #[tauri::command]
 #[specta::specta]
-pub async fn diagnostic_rules(
-    window: WebviewWindow,
-    windows: State<'_, Windows>,
-) -> Result<Vec<api::RuleDto>, ErrorDto> {
-    blocking(&windows, &window, Core::diagnostic_rules).await
+pub fn rule_catalog() -> Vec<api::RuleGroupDto> {
+    api::rule_catalog()
 }
 
 /// Switches a rule on or off and sets its severity; one undoable step.

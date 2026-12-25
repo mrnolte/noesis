@@ -1,4 +1,4 @@
-// The actions on a problem: its fixes, suppressing it, disabling its rule and copying its message, as the menu of a
+// The actions on a problem: its fixes, suppressing it, disabling its rule or changing its settings, and copying its message, as the menu of a
 // problem in the Problems tool window and in the source text lists them. The pinned popup of a view or the source
 // shows the same fixes and suppressions in its own form.
 
@@ -61,6 +61,15 @@ export const disableRule = defineAction<ProblemContext>({
   run: (c) => void switchRuleOff(c.ws, c.d),
 });
 
+export const editRule = defineAction<ProblemContext>({
+  id: "problem.editRule",
+  name: msg("action-edit-rule"),
+  group: msg("menu-problems"),
+  scope: "app",
+  shown: hasSettings,
+  run: (c) => c.ws.editRule(c.d.rule),
+});
+
 export const copyMessage = defineAction<ProblemContext>({
   id: "problem.copyMessage",
   name: msg("action-copy-message"),
@@ -72,7 +81,7 @@ export const copyMessage = defineAction<ProblemContext>({
 /** The menu of one problem. */
 export const PROBLEM_MENU: MenuLayout<ProblemContext> = {
   keys: [],
-  items: [{ inline: fixesList }, "-", suppressHere, suppressInFile, disableRule, "-", copyMessage],
+  items: [{ inline: fixesList }, "-", suppressHere, suppressInFile, disableRule, editRule, "-", copyMessage],
 };
 
 /** The context menu of problems `diagnostics`: the menu of each, under a heading of its message where there are

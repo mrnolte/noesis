@@ -455,8 +455,8 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 	fileTarget: (path: string) => typedError<FileTarget, ErrorDto>(__TAURI_INVOKE("file_target", { path })),
 	/**  For each of `paths` whether it lies in one of `roots` or is one. */
 	pathsBelow: (paths: string[], roots: string[]) => typedError<boolean[], ErrorDto>(__TAURI_INVOKE("paths_below", { paths, roots })),
-	/**  Every rule of the diagnostics with what the project settings say. */
-	diagnosticRules: () => typedError<RuleDto[], ErrorDto>(__TAURI_INVOKE("diagnostic_rules")),
+	/**  Every rule of the diagnostics by its group. */
+	ruleCatalog: () => __TAURI_INVOKE<RuleGroupDto[]>("rule_catalog"),
 	/**  Switches a rule on or off and sets its severity; one undoable step. */
 	setDiagnosticRule: (rule: string, enabled: boolean, severity: 
 /**  Wrong; `noesis check` fails. */
@@ -3269,12 +3269,6 @@ export type RowsView = {
 export type RuleDto = {
 	/**  The id, e.g. `import.unused`. */
 	id: string,
-	/**  The group key, e.g. `imports`. */
-	group: string,
-	/**  The title of the group. */
-	group_title: Message,
-	/**  Whether the group is on. */
-	group_enabled: boolean,
 	/**  A short title. */
 	title: Message,
 	/**  What the rule finds. */
@@ -3282,11 +3276,19 @@ export type RuleDto = {
 	/**  The pitfall of the OOPS! catalog, e.g. `P06`. */
 	pitfall: string | null,
 	/**  The severity without settings. */
-	default_severity: Severity,
-	/**  Whether the rule is on (its group aside). */
-	enabled: boolean,
-	/**  The severity it has when on. */
 	severity: Severity,
+};
+
+/**  A group of rules as the settings page shows it. */
+export type RuleGroupDto = {
+	/**  The key in the settings, e.g. `imports`. */
+	id: string,
+	/**  Its title. */
+	title: Message,
+	/**  Whether settings can turn it and its rules off: a refused change always says why. */
+	switchable: boolean,
+	/**  Its rules. */
+	rules: RuleDto[],
 };
 
 /**  The kind of a [`SaveErrorDto`]: what the UI does about it. */

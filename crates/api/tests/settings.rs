@@ -602,6 +602,13 @@ fn schema_export_is_current() {
 }
 
 #[test]
+fn rules_export_is_current() {
+    let rules =
+        serde_json::to_string_pretty(&api::rule_catalog()).unwrap_or_else(|e| panic!("{e}"));
+    insta::assert_snapshot!(rules);
+}
+
+#[test]
 fn pages_export_is_current() {
     let pages =
         serde_json::to_string_pretty(&api::settings_pages()).unwrap_or_else(|e| panic!("{e}"));

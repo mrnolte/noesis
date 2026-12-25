@@ -307,7 +307,11 @@ describe("quick fixes", () => {
     // Separators as "—", headings as "# " and their text.
     const shown = (list: ReturnType<typeof problemMenu>) => list.map((e) => (e.kind === "separator" ? "—" : e.kind === "heading" ? `# ${e.label}` : e.label));
     ws!.project = { revision: 4, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
-    expect(shown(problemMenu(ws!, [d]))).toEqual(["Remove Import", "—", "Suppress Here", "Suppress in File", "Disable Rule r", "—", "Copy Message"]);
+    expect(shown(problemMenu(ws!, [d]))).toEqual(["Remove Import", "—", "Suppress Here", "Suppress in File", "Disable Rule r", "Edit Rule Settings…", "—", "Copy Message"]);
+    const edit = problemMenu(ws!, [d]).find((e) => e.kind === "item" && e.label === "Edit Rule Settings…");
+    if (edit?.kind === "item") edit.run();
+    expect([ws!.settingsOpen, ws!.settingsPage, ws!.settingsRule]).toEqual([true, "inspections", "r"]);
+    ws!.settingsOpen = false;
     // Several problems: each under a heading of its message; one without a fix says so.
     const two = problemMenu(ws!, [d, { ...d, id: "d2", fixes: [], suppressible: false }]);
     expect(shown(two).filter((l) => l.startsWith("#") || l === "Suppress Here" || l === "No Quick Fixes")).toEqual([

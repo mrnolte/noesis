@@ -216,6 +216,7 @@ action-suppress-here = Suppress Here
 action-suppress-in-file = Suppress in File
 action-disable-rule = Disable Rule
 action-disable-this-rule = Disable Rule { $rule }
+action-edit-rule = Edit Rule Settings…
 action-copy-message = Copy Message
 why-only-in-file = Can Only Be Suppressed in the Whole File
 action-apply-again = Apply Again
@@ -1062,6 +1063,30 @@ settings-number = { $number } { $unit }
 settings-on = On
 settings-off = Off
 settings-empty = Empty
+settings-wrong-local = On this computer: { $why }
+settings-only-here = Only on this computer: { $value }
+settings-reset-local-named = Reset { $option } on This Computer
+settings-rule-choice = { $choice ->
+    [Off] Off
+    [Info] Info
+    [WeakWarning] Weak Warning
+    [Warning] Warning
+   *[Error] Error
+    }
+settings-rule-is-default = { $severity } (Default)
+settings-rule-default = Default
+settings-group-off = The group is turned off
+settings-rules-not-used = This project does not use personal rule settings
+settings-rules-other = Not Used by Noesis
+settings-suppressed = Suppressed Problems
+settings-none-suppressed = No problem is suppressed
+settings-unsuppress = Unsuppress
+settings-unsuppress-named = Unsuppress { $rule }, { $file }, { $place }
+settings-keep = Keep
+settings-keep-named = Keep { $rule }, { $file }, { $place }
+settings-orphaned = Orphaned: { $why }
+settings-remove-orphaned = Remove Orphaned
+settings-try-again = Try Again
 list-add = Add
 list-new = New Entry
 list-none = No Entries

@@ -1,0 +1,974 @@
+---
+source: crates/api/tests/settings.rs
+expression: rules
+---
+[
+  {
+    "id": "syntax",
+    "title": {
+      "id": "rule-group-syntax",
+      "args": {}
+    },
+    "switchable": true,
+    "rules": [
+      {
+        "id": "syntax.parse-error",
+        "title": {
+          "id": "rule-syntax-parse-error",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-syntax-parse-error-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "Error"
+      },
+      {
+        "id": "syntax.duplicate-statement",
+        "title": {
+          "id": "rule-syntax-duplicate-statement",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-syntax-duplicate-statement-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "Warning"
+      }
+    ]
+  },
+  {
+    "id": "imports",
+    "title": {
+      "id": "rule-group-imports",
+      "args": {}
+    },
+    "switchable": true,
+    "rules": [
+      {
+        "id": "import.unresolved",
+        "title": {
+          "id": "rule-import-unresolved",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-import-unresolved-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "Error"
+      },
+      {
+        "id": "import.unused",
+        "title": {
+          "id": "rule-import-unused",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-import-unused-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "Warning"
+      }
+    ]
+  },
+  {
+    "id": "prefixes",
+    "title": {
+      "id": "rule-group-prefixes",
+      "args": {}
+    },
+    "switchable": true,
+    "rules": [
+      {
+        "id": "prefix.unused",
+        "title": {
+          "id": "rule-prefix-unused",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-prefix-unused-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "Warning"
+      },
+      {
+        "id": "prefix.duplicate-namespace",
+        "title": {
+          "id": "rule-prefix-duplicate-namespace",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-prefix-duplicate-namespace-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "Warning"
+      },
+      {
+        "id": "prefix.from-unresolved-import",
+        "title": {
+          "id": "rule-prefix-from-unresolved-import",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-prefix-from-unresolved-import-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "WeakWarning"
+      }
+    ]
+  },
+  {
+    "id": "literals",
+    "title": {
+      "id": "rule-group-literals",
+      "args": {}
+    },
+    "switchable": true,
+    "rules": [
+      {
+        "id": "literal.no-language",
+        "title": {
+          "id": "rule-literal-no-language",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-literal-no-language-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "WeakWarning"
+      },
+      {
+        "id": "label.missing-language",
+        "title": {
+          "id": "rule-label-missing-language",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-label-missing-language-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "Info"
+      }
+    ]
+  },
+  {
+    "id": "entities",
+    "title": {
+      "id": "rule-group-entities",
+      "args": {}
+    },
+    "switchable": true,
+    "rules": [
+      {
+        "id": "owl.undeclared-entity",
+        "title": {
+          "id": "rule-owl-undeclared-entity",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-owl-undeclared-entity-description",
+          "args": {}
+        },
+        "pitfall": "P34, P35",
+        "severity": "Warning"
+      },
+      {
+        "id": "owl.deprecated-usage",
+        "title": {
+          "id": "rule-owl-deprecated-usage",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-owl-deprecated-usage-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "Warning"
+      },
+      {
+        "id": "owl.punning",
+        "title": {
+          "id": "rule-owl-punning",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-owl-punning-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "WeakWarning"
+      }
+    ]
+  },
+  {
+    "id": "metadata",
+    "title": {
+      "id": "rule-group-metadata",
+      "args": {}
+    },
+    "switchable": true,
+    "rules": [
+      {
+        "id": "meta.version-mismatch",
+        "title": {
+          "id": "rule-meta-version-mismatch",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-meta-version-mismatch-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "Warning"
+      },
+      {
+        "id": "meta.no-license",
+        "title": {
+          "id": "rule-meta-no-license",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-meta-no-license-description",
+          "args": {}
+        },
+        "pitfall": "P41",
+        "severity": "WeakWarning"
+      },
+      {
+        "id": "annotation.missing-label",
+        "title": {
+          "id": "rule-annotation-missing-label",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-annotation-missing-label-description",
+          "args": {}
+        },
+        "pitfall": "P08",
+        "severity": "Info"
+      },
+      {
+        "id": "annotation.missing-comment",
+        "title": {
+          "id": "rule-annotation-missing-comment",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-annotation-missing-comment-description",
+          "args": {}
+        },
+        "pitfall": "P08",
+        "severity": "Info"
+      }
+    ]
+  },
+  {
+    "id": "catalog",
+    "title": {
+      "id": "rule-group-catalog",
+      "args": {}
+    },
+    "switchable": true,
+    "rules": [
+      {
+        "id": "catalog.target-missing",
+        "title": {
+          "id": "rule-catalog-target-missing",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-catalog-target-missing-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "Error"
+      },
+      {
+        "id": "catalog.rewrite-target-missing",
+        "title": {
+          "id": "rule-catalog-rewrite-target-missing",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-catalog-rewrite-target-missing-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "Warning"
+      },
+      {
+        "id": "catalog.no-local-copy",
+        "title": {
+          "id": "rule-catalog-no-local-copy",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-catalog-no-local-copy-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "WeakWarning"
+      },
+      {
+        "id": "catalog.shadowed",
+        "title": {
+          "id": "rule-catalog-shadowed",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-catalog-shadowed-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "WeakWarning"
+      }
+    ]
+  },
+  {
+    "id": "project",
+    "title": {
+      "id": "rule-group-project",
+      "args": {}
+    },
+    "switchable": true,
+    "rules": [
+      {
+        "id": "project.duplicate-ontology-iri",
+        "title": {
+          "id": "rule-project-duplicate-ontology-iri",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-project-duplicate-ontology-iri-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "Error"
+      },
+      {
+        "id": "project.duplicate-version-iri",
+        "title": {
+          "id": "rule-project-duplicate-version-iri",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-project-duplicate-version-iri-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "Warning"
+      },
+      {
+        "id": "project.catalog-duplicate",
+        "title": {
+          "id": "rule-project-catalog-duplicate",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-project-catalog-duplicate-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "Error"
+      },
+      {
+        "id": "project.catalog-repeated",
+        "title": {
+          "id": "rule-project-catalog-repeated",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-project-catalog-repeated-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "Warning"
+      },
+      {
+        "id": "project.catalog-conflict",
+        "title": {
+          "id": "rule-project-catalog-conflict",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-project-catalog-conflict-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "Error"
+      },
+      {
+        "id": "project.catalog-iri-mismatch",
+        "title": {
+          "id": "rule-project-catalog-iri-mismatch",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-project-catalog-iri-mismatch-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "Error"
+      },
+      {
+        "id": "project.import-cycle",
+        "title": {
+          "id": "rule-project-import-cycle",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-project-import-cycle-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "Warning"
+      },
+      {
+        "id": "project.missing-ontology-iri",
+        "title": {
+          "id": "rule-project-missing-ontology-iri",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-project-missing-ontology-iri-description",
+          "args": {}
+        },
+        "pitfall": "P38, P39",
+        "severity": "Warning"
+      },
+      {
+        "id": "project.unreadable",
+        "title": {
+          "id": "rule-project-unreadable",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-project-unreadable-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "Error"
+      },
+      {
+        "id": "settings.invalid",
+        "title": {
+          "id": "rule-settings-invalid",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-settings-invalid-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "Warning"
+      },
+      {
+        "id": "settings.unknown",
+        "title": {
+          "id": "rule-settings-unknown",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-settings-unknown-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "WeakWarning"
+      },
+      {
+        "id": "project.duplicate-annotation",
+        "title": {
+          "id": "rule-project-duplicate-annotation",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-project-duplicate-annotation-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "WeakWarning"
+      },
+      {
+        "id": "project.functional-annotation",
+        "title": {
+          "id": "rule-project-functional-annotation",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-project-functional-annotation-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "Warning"
+      }
+    ]
+  },
+  {
+    "id": "commands",
+    "title": {
+      "id": "rule-group-commands",
+      "args": {}
+    },
+    "switchable": false,
+    "rules": [
+      {
+        "id": "command.invalid",
+        "title": {
+          "id": "rule-command-invalid",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-command-invalid-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "Error"
+      },
+      {
+        "id": "command.read-only",
+        "title": {
+          "id": "rule-command-read-only",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-command-read-only-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "Error"
+      },
+      {
+        "id": "command.conflict",
+        "title": {
+          "id": "rule-command-conflict",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-command-conflict-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "Error"
+      }
+    ]
+  },
+  {
+    "id": "modeling",
+    "title": {
+      "id": "rule-group-modeling",
+      "args": {}
+    },
+    "switchable": true,
+    "rules": [
+      {
+        "id": "modeling.synonym-classes",
+        "title": {
+          "id": "rule-modeling-synonym-classes",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-modeling-synonym-classes-description",
+          "args": {}
+        },
+        "pitfall": "P02",
+        "severity": "Info"
+      },
+      {
+        "id": "modeling.is-relationship",
+        "title": {
+          "id": "rule-modeling-is-relationship",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-modeling-is-relationship-description",
+          "args": {}
+        },
+        "pitfall": "P03",
+        "severity": "Warning"
+      },
+      {
+        "id": "modeling.unconnected",
+        "title": {
+          "id": "rule-modeling-unconnected",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-modeling-unconnected-description",
+          "args": {}
+        },
+        "pitfall": "P04",
+        "severity": "Info"
+      },
+      {
+        "id": "modeling.wrong-inverse",
+        "title": {
+          "id": "rule-modeling-wrong-inverse",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-modeling-wrong-inverse-description",
+          "args": {}
+        },
+        "pitfall": "P05",
+        "severity": "Warning"
+      },
+      {
+        "id": "modeling.class-cycle",
+        "title": {
+          "id": "rule-modeling-class-cycle",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-modeling-class-cycle-description",
+          "args": {}
+        },
+        "pitfall": "P06",
+        "severity": "Warning"
+      },
+      {
+        "id": "modeling.merged-concepts",
+        "title": {
+          "id": "rule-modeling-merged-concepts",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-modeling-merged-concepts-description",
+          "args": {}
+        },
+        "pitfall": "P07",
+        "severity": "Info"
+      },
+      {
+        "id": "modeling.missing-disjointness",
+        "title": {
+          "id": "rule-modeling-missing-disjointness",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-modeling-missing-disjointness-description",
+          "args": {}
+        },
+        "pitfall": "P10",
+        "severity": "WeakWarning"
+      },
+      {
+        "id": "modeling.missing-domain-range",
+        "title": {
+          "id": "rule-modeling-missing-domain-range",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-modeling-missing-domain-range-description",
+          "args": {}
+        },
+        "pitfall": "P11",
+        "severity": "WeakWarning"
+      },
+      {
+        "id": "modeling.equivalent-properties-missing",
+        "title": {
+          "id": "rule-modeling-equivalent-properties-missing",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-modeling-equivalent-properties-missing-description",
+          "args": {}
+        },
+        "pitfall": "P12",
+        "severity": "WeakWarning"
+      },
+      {
+        "id": "modeling.missing-inverse",
+        "title": {
+          "id": "rule-modeling-missing-inverse",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-modeling-missing-inverse-description",
+          "args": {}
+        },
+        "pitfall": "P13",
+        "severity": "Info"
+      },
+      {
+        "id": "modeling.multiple-domains",
+        "title": {
+          "id": "rule-modeling-multiple-domains",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-modeling-multiple-domains-description",
+          "args": {}
+        },
+        "pitfall": "P19",
+        "severity": "Warning"
+      },
+      {
+        "id": "modeling.misused-annotation",
+        "title": {
+          "id": "rule-modeling-misused-annotation",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-modeling-misused-annotation-description",
+          "args": {}
+        },
+        "pitfall": "P20",
+        "severity": "Info"
+      },
+      {
+        "id": "modeling.miscellaneous-class",
+        "title": {
+          "id": "rule-modeling-miscellaneous-class",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-modeling-miscellaneous-class-description",
+          "args": {}
+        },
+        "pitfall": "P21",
+        "severity": "Info"
+      },
+      {
+        "id": "modeling.naming-convention",
+        "title": {
+          "id": "rule-modeling-naming-convention",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-modeling-naming-convention-description",
+          "args": {}
+        },
+        "pitfall": "P22",
+        "severity": "Info"
+      },
+      {
+        "id": "modeling.recursive-definition",
+        "title": {
+          "id": "rule-modeling-recursive-definition",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-modeling-recursive-definition-description",
+          "args": {}
+        },
+        "pitfall": "P24",
+        "severity": "WeakWarning"
+      },
+      {
+        "id": "modeling.self-inverse",
+        "title": {
+          "id": "rule-modeling-self-inverse",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-modeling-self-inverse-description",
+          "args": {}
+        },
+        "pitfall": "P25",
+        "severity": "WeakWarning"
+      },
+      {
+        "id": "modeling.inverse-of-symmetric",
+        "title": {
+          "id": "rule-modeling-inverse-of-symmetric",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-modeling-inverse-of-symmetric-description",
+          "args": {}
+        },
+        "pitfall": "P26",
+        "severity": "WeakWarning"
+      },
+      {
+        "id": "modeling.wrong-equivalent-properties",
+        "title": {
+          "id": "rule-modeling-wrong-equivalent-properties",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-modeling-wrong-equivalent-properties-description",
+          "args": {}
+        },
+        "pitfall": "P27",
+        "severity": "Warning"
+      },
+      {
+        "id": "modeling.wrong-symmetric",
+        "title": {
+          "id": "rule-modeling-wrong-symmetric",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-modeling-wrong-symmetric-description",
+          "args": {}
+        },
+        "pitfall": "P28",
+        "severity": "Warning"
+      },
+      {
+        "id": "modeling.wrong-transitive",
+        "title": {
+          "id": "rule-modeling-wrong-transitive",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-modeling-wrong-transitive-description",
+          "args": {}
+        },
+        "pitfall": "P29",
+        "severity": "Warning"
+      },
+      {
+        "id": "modeling.equivalent-classes-missing",
+        "title": {
+          "id": "rule-modeling-equivalent-classes-missing",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-modeling-equivalent-classes-missing-description",
+          "args": {}
+        },
+        "pitfall": "P30",
+        "severity": "WeakWarning"
+      },
+      {
+        "id": "modeling.same-label",
+        "title": {
+          "id": "rule-modeling-same-label",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-modeling-same-label-description",
+          "args": {}
+        },
+        "pitfall": "P32",
+        "severity": "Info"
+      },
+      {
+        "id": "modeling.single-property-chain",
+        "title": {
+          "id": "rule-modeling-single-property-chain",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-modeling-single-property-chain-description",
+          "args": {}
+        },
+        "pitfall": "P33",
+        "severity": "Info"
+      },
+      {
+        "id": "modeling.iri-file-extension",
+        "title": {
+          "id": "rule-modeling-iri-file-extension",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-modeling-iri-file-extension-description",
+          "args": {}
+        },
+        "pitfall": "P36",
+        "severity": "Info"
+      },
+      {
+        "id": "modeling.not-on-web",
+        "title": {
+          "id": "rule-modeling-not-on-web",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-modeling-not-on-web-description",
+          "args": {}
+        },
+        "pitfall": "P37",
+        "severity": "Warning"
+      },
+      {
+        "id": "modeling.namespace-hijacking",
+        "title": {
+          "id": "rule-modeling-namespace-hijacking",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-modeling-namespace-hijacking-description",
+          "args": {}
+        },
+        "pitfall": "P40",
+        "severity": "Warning"
+      }
+    ]
+  },
+  {
+    "id": "language",
+    "title": {
+      "id": "rule-group-language",
+      "args": {}
+    },
+    "switchable": true,
+    "rules": [
+      {
+        "id": "project.profile-exceeded",
+        "title": {
+          "id": "rule-project-profile-exceeded",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-project-profile-exceeded-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "Warning"
+      },
+      {
+        "id": "owl.profile-violation",
+        "title": {
+          "id": "rule-owl-profile-violation",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-owl-profile-violation-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "Warning"
+      },
+      {
+        "id": "project.target-unusable",
+        "title": {
+          "id": "rule-project-target-unusable",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-project-target-unusable-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "WeakWarning"
+      },
+      {
+        "id": "project.language-check-failed",
+        "title": {
+          "id": "rule-project-language-check-failed",
+          "args": {}
+        },
+        "description": {
+          "id": "rule-project-language-check-failed-description",
+          "args": {}
+        },
+        "pitfall": null,
+        "severity": "Error"
+      }
+    ]
+  }
+]

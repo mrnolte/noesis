@@ -216,6 +216,7 @@ action-suppress-here = Hier unterdrücken
 action-suppress-in-file = In der Datei unterdrücken
 action-disable-rule = Regel abschalten
 action-disable-this-rule = Regel { $rule } abschalten
+action-edit-rule = Regel einstellen…
 action-copy-message = Meldung kopieren
 why-only-in-file = Lässt sich nur in der ganzen Datei unterdrücken
 action-apply-again = Erneut anwenden
@@ -1091,6 +1092,30 @@ settings-number = { $number } { $unit }
 settings-on = An
 settings-off = Aus
 settings-empty = Leer
+settings-wrong-local = Auf diesem Rechner: { $why }
+settings-only-here = Nur auf diesem Rechner: { $value }
+settings-reset-local-named = { $option } auf diesem Rechner zurücksetzen
+settings-rule-choice = { $choice ->
+    [Off] Aus
+    [Info] Info
+    [WeakWarning] Schwache Warnung
+    [Warning] Warnung
+   *[Error] Fehler
+    }
+settings-rule-is-default = { $severity } (Standard)
+settings-rule-default = Standard
+settings-group-off = Die Gruppe ist ausgeschaltet
+settings-rules-not-used = Dieses Projekt verwendet keine persönlichen Regeleinstellungen
+settings-rules-other = Von Noesis nicht verwendet
+settings-suppressed = Unterdrückte Probleme
+settings-none-suppressed = Es ist kein Problem unterdrückt
+settings-unsuppress = Nicht mehr unterdrücken
+settings-unsuppress-named = Nicht mehr unterdrücken: { $rule }, { $file }, { $place }
+settings-keep = Behalten
+settings-keep-named = Behalten: { $rule }, { $file }, { $place }
+settings-orphaned = Verwaist: { $why }
+settings-remove-orphaned = Verwaiste entfernen
+settings-try-again = Erneut versuchen
 list-add = Hinzufügen
 list-new = Neuer Eintrag
 list-none = Keine Einträge

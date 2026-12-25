@@ -128,6 +128,8 @@ async function opened(files = new Files()) {
     (cmd, args) => {
       if (cmd === "settings_schema") return files.specs;
       if (cmd === "settings_pages") return files.pages;
+      if (cmd === "rule_catalog") return core.CATALOG;
+      if (cmd === "suppressions") return [];
       if (cmd === "settings_state") {
         if (files.unreadable) return Promise.reject(refused("not read"));
         const state = files.state();
@@ -716,7 +718,8 @@ it("every_control_has_its_title_and_what_is_said_about_it", async () => {
       const named = group ?? control;
       const title = group ? document.getElementById(group.getAttribute("aria-labelledby")!) : (control as HTMLInputElement).labels?.[0];
       expect(words(title ?? null)).not.toBe("");
-      expect(words(document.getElementById(named.getAttribute("aria-describedby")!))).not.toBe("");
+      const about = named.getAttribute("aria-describedby")!.split(" ").map((id) => words(document.getElementById(id)));
+      expect(about.join("")).not.toBe("");
     }
   }
 });

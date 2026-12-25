@@ -70,6 +70,8 @@ async function opened(page: string, files = new Project()) {
     (cmd, args) => {
       if (cmd === "settings_schema") return files.specs;
       if (cmd === "settings_pages") return files.pages;
+      if (cmd === "rule_catalog") return core.CATALOG;
+      if (cmd === "suppressions") return [];
       if (cmd === "settings_state") return structuredClone(files.state());
       if (cmd === "check_setting") {
         const { value } = args as { value: SettingValueDto };

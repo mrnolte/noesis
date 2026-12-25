@@ -193,6 +193,7 @@
               {/if}
               <button type="button" role="menuitem" onclick={() => { menu = false; onclose?.(); void suppress(ws, first, "File"); }}>{t("action-suppress-in-file")}</button>
               <button type="button" role="menuitem" onclick={() => { menu = false; onclose?.(); void switchRuleOff(ws, first); }}>{t("action-disable-this-rule", { rule: first.rule })}</button>
+              <button type="button" role="menuitem" onclick={() => { menu = false; onclose?.(); ws.editRule(first.rule); }}>{t("action-edit-rule")}</button>
             </div>
           {/if}
         </span>

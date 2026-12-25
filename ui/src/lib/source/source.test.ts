@@ -224,6 +224,7 @@ describe("source editor", () => {
     await until(() => (document.body.textContent ?? "").includes("Declare A"));
     expect(document.body.textContent).toContain("Suppress Here");
     expect(document.body.textContent).toContain("Disable Rule owl.undeclared-entity");
+    expect(document.body.textContent).toContain("Edit Rule Settings…");
 
     // The caret where there is no problem: Show Quick Fixes is off and says why, Alt+Enter does nothing.
     const content = document.querySelector<HTMLElement>(".cm-content")!;

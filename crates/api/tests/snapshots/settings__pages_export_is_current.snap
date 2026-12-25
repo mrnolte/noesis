@@ -200,5 +200,26 @@ expression: pages
         ]
       }
     ]
+  },
+  {
+    "id": "inspections",
+    "title": {
+      "id": "settings-page-inspections",
+      "args": {}
+    },
+    "group": {
+      "id": "settings-group-tools",
+      "args": {}
+    },
+    "sections": [
+      {
+        "title": null,
+        "options": [
+          "diagnostics.user_rules",
+          "diagnostics.groups",
+          "diagnostics.rules"
+        ]
+      }
+    ]
   }
 ]

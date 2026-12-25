@@ -1,21 +1,26 @@
 // The settings dialog without its elements: what the settings files say, what is changed in the dialog and not saved
-// yet, and the search. Of the changes only the difference to the files is kept, for each option and layer.
+// yet, and the search. Of the changes only the difference to the files is kept, for each layer and option, or entry of a
+// table of rules or groups.
 
-import { type Arg, commands, type Message, type SettingCheckDto, type SettingFaultDto, type SettingLayer, type SettingSpecDto, type SettingsPageDto, type SettingsStateDto, type SettingStateDto, type SettingValueDto } from "../api/bindings";
+import { type Arg, commands, type Message, type RuleGroupDto, type SettingCheckDto, type SettingFaultDto, type SettingLayer, type SettingSpecDto, type SettingsPageDto, type SettingsStateDto, type SettingStateDto, type SettingValueDto } from "../api/bindings";
 import { call, messageOf } from "../api/core";
 import { Requests } from "../async/requests";
 import { SvelteMap } from "svelte/reactivity";
-import { msg, t, worded } from "../i18n/i18n.svelte";
+import { foreign, msg, t, worded } from "../i18n/i18n.svelte";
 import { hitRange } from "../tools/hit";
 import { entriesText } from "./entries";
+import { type EntryOf, GROUPS, RULES } from "./rules";
+import { Suppressed } from "./suppressed.svelte";
 
 /** The layers the dialog writes. */
 export type EditedLayer = Extract<SettingLayer, "User" | "Project">;
 
-/** A change of one option on one layer. */
+/** A change of one option, or of one entry of it, on one layer. */
 interface Edit {
   key: string;
-  layer: EditedLayer;
+  /** The rule or group; `null` for the option as a whole. */
+  entry: string | null;
+  layer: SettingLayer;
   /** The value to set; `null` removes the entry. */
   value: SettingValueDto | null;
   /** What was typed into its field if that is no value (`wrong`). */
@@ -37,16 +42,23 @@ export interface Row {
   heading: Message | null;
   /** The option that must be on for this one to count, if it is off. */
   waits: SettingSpecDto | null;
+  /** The rules shown, by their groups, if it is the option of the rules. */
+  groups: RuleGroupDto[] | null;
 }
 
 /** A page with what the search finds on it. */
 export interface PageHits {
   page: SettingsPageDto;
   rows: Row[];
+  /** Whether it shows the suppressions of the project. */
+  suppressed: boolean;
 }
 
+/** The layers with files. */
+const LAYERS: SettingLayer[] = ["User", "Project", "ProjectLocal"];
+
 const isEdited = (layer: SettingLayer): layer is EditedLayer => layer === "User" || layer === "Project";
-const idOf = (key: string, layer: EditedLayer) => `${layer} ${key}`;
+const idOf = (key: string, layer: SettingLayer, entry: string | null = null) => (entry === null ? `${layer} ${key}` : `${layer} ${key} ${entry}`);
 const same = (a: SettingValueDto | null, b: SettingValueDto | null) => JSON.stringify(a) === JSON.stringify(b);
 
 export class SettingsDraft {
@@ -54,6 +66,9 @@ export class SettingsDraft {
   state = $state.raw<SettingsStateDto | null>(null);
   private specs = $state.raw(new Map<string, SettingSpecDto>());
   private pages = $state.raw<SettingsPageDto[]>([]);
+  private catalog = $state.raw<RuleGroupDto[]>([]);
+  /** The suppressions of the project. */
+  readonly suppressed = new Suppressed();
   private edits = new SvelteMap<string, Edit>();
   private layers = new SvelteMap<string, EditedLayer>();
   /** The text in the field being typed into, until it is left: what it means may read otherwise (nothing typed means
@@ -84,9 +99,10 @@ export class SettingsDraft {
     const ticket = this.requests.next();
     try {
       if (this.pages.length === 0) {
-        const [options, pages] = await Promise.all([commands.settingsSchema(), commands.settingsPages()]);
+        const [options, pages, catalog] = await Promise.all([commands.settingsSchema(), commands.settingsPages(), commands.ruleCatalog()]);
         this.specs = new Map(options.map((spec) => [spec.key, spec]));
         this.pages = pages;
+        this.catalog = catalog;
       }
       const state = await call(commands.settingsState());
       if (!ticket.current) return;
@@ -108,48 +124,66 @@ export class SettingsDraft {
     this.state = state;
     if (other) {
       this.typing = null;
+      this.suppressed.clear();
       for (const [key, layer] of [...this.layers]) if (layer === "Project") this.layers.delete(key);
     }
     for (const [id, edit] of [...this.edits]) {
-      if ((other && edit.layer === "Project") || this.isStand(edit)) this.edits.delete(id);
+      if ((other && edit.layer !== "User") || this.isStand(edit)) this.edits.delete(id);
     }
   }
 
   /** The dialog closed: no answer counts any more. */
   end() {
     this.requests.end();
+    this.suppressed.end();
   }
 
   private option(key: string): SettingStateDto | undefined {
     return this.states.get(key);
   }
 
-  /** The value the file of `layer` gives; `null` without one that counts. */
-  private setAt(key: string, layer: EditedLayer): SettingValueDto | null {
-    return this.option(key)?.set.find((at) => at.layer === layer)?.value ?? null;
+  /** The value the file of `layer` gives, or gives the entry `entry`; `null` without one that counts. */
+  private setAt(key: string, layer: SettingLayer, entry: string | null = null): SettingValueDto | null {
+    const option = this.option(key);
+    if (entry !== null) return option?.entries.find((at) => at.layer === layer && at.name === entry)?.value ?? null;
+    return option?.set.find((at) => at.layer === layer)?.value ?? null;
   }
 
-  /** What the file of `layer` says of the option, valid or not, to compare. */
-  private stand(key: string, layer: EditedLayer): string {
-    return JSON.stringify([this.setAt(key, layer), this.problems(key).filter((problem) => problem.layer === layer)]);
+  /** What is wrong in the file of `layer` with the option, or with its entry `entry`. */
+  private wrongAt(key: string, layer: SettingLayer, entry: string | null = null): SettingStateDto["problems"] {
+    return this.problems(key).filter((problem) => problem.layer === layer && (entry === null || problem.entry === entry));
+  }
+
+  /** What the file of `layer` says of the option or the entry, valid or not, to compare. */
+  private stand(key: string, layer: SettingLayer, entry: string | null = null): string {
+    return JSON.stringify([this.setAt(key, layer, entry), this.wrongAt(key, layer, entry)]);
   }
 
   /** Whether the file already says what `edit` would write. */
-  private isStand({ key, layer, value, normal, wrong }: Edit): boolean {
+  private isStand({ key, entry, layer, value, normal, wrong }: Edit): boolean {
     if (wrong !== null) return false;
-    if (value !== null) return same(normal ?? value, this.setAt(key, layer));
-    return this.setAt(key, layer) === null && !this.problems(key).some((problem) => problem.layer === layer);
+    if (value !== null) return same(normal ?? value, this.setAt(key, layer, entry));
+    return this.setAt(key, layer, entry) === null && this.wrongAt(key, layer, entry).length === 0;
   }
 
-  private edit(key: string, layer: EditedLayer): Edit | undefined {
-    return this.edits.get(idOf(key, layer));
+  private edit(key: string, layer: SettingLayer, entry: string | null = null): Edit | undefined {
+    return this.edits.get(idOf(key, layer, entry));
+  }
+
+  /** Sets the entry `entry` of the option `key` on `layer`; the value `null` removes it. */
+  setEntry(key: string, layer: SettingLayer, entry: string | null, value: SettingValueDto | null) {
+    const id = idOf(key, layer, entry);
+    const began = this.edits.get(id)?.began ?? this.stand(key, layer, entry);
+    const edit: Edit = { key, entry, layer, value, typed: null, wrong: null, normal: null, faults: [], began };
+    if (this.isStand(edit)) this.edits.delete(id);
+    else this.edits.set(id, edit);
   }
 
   private put(key: string, layer: EditedLayer, value: SettingValueDto | null, typed: string | null = null, wrong: Message | null = null) {
     const before = this.edit(key, layer);
     // Until the core has looked at the new entries, what it said counts while it may still be about the same rows.
     const faults = before && lengthOf(before.value) === lengthOf(value) ? before.faults : [];
-    const edit: Edit = { key, layer, value, typed, wrong, normal: null, faults, began: before?.began ?? this.stand(key, layer) };
+    const edit: Edit = { key, entry: null, layer, value, typed, wrong, normal: null, faults, began: before?.began ?? this.stand(key, layer) };
     // The row stays on the layer changed, whatever layer decides after it.
     this.layers.set(key, layer);
     if (this.isStand(edit)) this.edits.delete(idOf(key, layer));
@@ -178,9 +212,14 @@ export class SettingsDraft {
     return spec.levels.filter(isEdited);
   }
 
-  /** The layer the row of `spec` shows: the one chosen, else the one its value comes from. */
+  /** The layer the row of `spec` shows: the one chosen, else the one its value comes from; for the rules, whose
+   *  entries come from several, the project if it says something. */
   layerOf(spec: SettingSpecDto): EditedLayer {
     const layers = this.layersOf(spec);
+    if (spec.kind === "rules") {
+      const inProject = [RULES, GROUPS].some((key) => this.option(key)?.entries.some(({ layer }) => layer === "Project"));
+      return this.layers.get(spec.key) ?? (inProject ? "Project" : "User");
+    }
     const origin = this.option(spec.key)?.origin;
     return this.layers.get(spec.key) ?? layers.find((layer) => layer === origin) ?? layers[0] ?? "User";
   }
@@ -190,14 +229,14 @@ export class SettingsDraft {
   }
 
   /** Why nothing can be set on `layer`; `null` if it can. */
-  locked(layer: EditedLayer): Message | null {
+  locked(layer: SettingLayer): Message | null {
     return this.state?.files.find((file) => file.layer === layer)?.locked ?? null;
   }
 
-  /** The value `layer` gives with the changes of the dialog; `null` without one. */
-  own(key: string, layer: EditedLayer): SettingValueDto | null {
-    const edit = this.edit(key, layer);
-    return edit ? edit.value : this.setAt(key, layer);
+  /** The value `layer` gives, or gives the entry `entry`, with the changes of the dialog; `null` without one. */
+  own(key: string, layer: SettingLayer, entry: string | null = null): SettingValueDto | null {
+    const edit = this.edit(key, layer, entry) ?? this.edit(key, layer);
+    return edit ? edit.value : this.setAt(key, layer, entry);
   }
 
   /** The value that counts on `layer`: its own, else that of the layers before. */
@@ -220,7 +259,7 @@ export class SettingsDraft {
   }
 
   /** The value of the option `key` in effect once the changes are saved. */
-  private inEffect(key: string): SettingValueDto | null {
+  inEffect(key: string): SettingValueDto | null {
     const spec = this.specs.get(key);
     if (!spec) return null;
     return this.valueOn(spec, this.layersOf(spec).includes("Project") ? "Project" : "User");
@@ -265,16 +304,26 @@ export class SettingsDraft {
   }
 
   /** Whether `layer` has an entry of the option to remove, be it one that does not count. */
-  resettable(key: string, layer: EditedLayer): boolean {
-    const edit = this.edit(key, layer);
+  resettable(key: string, layer: SettingLayer, entry: string | null = null): boolean {
+    const edit = this.edit(key, layer, entry) ?? this.edit(key, layer);
     if (edit) return edit.value !== null || edit.wrong !== null;
-    return this.setAt(key, layer) !== null || this.problems(key).some((problem) => problem.layer === layer);
+    return this.setAt(key, layer, entry) !== null || this.wrongAt(key, layer, entry).length > 0;
   }
 
   /** Whether the option is changed on `layer`. */
   edited(key: string, layer: EditedLayer): boolean {
     const edit = this.edit(key, layer);
     return edit !== undefined && !this.isStand(edit);
+  }
+
+  /** Whether one of the options `keys` or an entry of them is changed on `layer`. */
+  editedAny(keys: string[], layer: SettingLayer): boolean {
+    return this.pending.some((edit) => edit.layer === layer && keys.includes(edit.key));
+  }
+
+  /** Gives up what is changed of the options `keys` on `layer`. */
+  discardAny(keys: string[], layer: SettingLayer) {
+    for (const [id, edit] of [...this.edits]) if (edit.layer === layer && keys.includes(edit.key)) this.edits.delete(id);
   }
 
   /** Why what is typed cannot be saved. */
@@ -299,21 +348,60 @@ export class SettingsDraft {
     return this.problems(key).filter(({ layer, index }) => (!isEdited(layer) || this.edit(key, layer) === undefined) && (index === null || layer !== shown));
   }
 
-  /** Whether the file of `layer` says something else of the option than when its change here began. */
-  changedElsewhere(key: string, layer: EditedLayer): boolean {
-    const edit = this.edit(key, layer);
-    return edit !== undefined && edit.began !== this.stand(key, layer);
+  /** The problems of the entry `entry` of a table, or of the table as a whole, still there once the changes are saved. */
+  problemsOf(key: string, entry: string | null): SettingStateDto["problems"] {
+    return this.problems(key).filter((problem) => problem.entry === entry && !this.edit(key, problem.layer, entry) && !this.edit(key, problem.layer));
   }
 
-  /** The value of the files on `layer`, without the changes. */
-  saved(spec: SettingSpecDto, layer: EditedLayer): SettingValueDto | null {
+  /** The entries of the files for rules and groups that cannot be set, with something of them left to remove. */
+  otherEntries(): EntryOf[] {
+    const shown = this.switchable;
+    const names = { [RULES]: shown.flatMap((group) => group.rules.map((rule) => rule.id)), [GROUPS]: shown.map((group) => group.id) };
+    return ([GROUPS, RULES] as const).flatMap((key) => {
+      const option = this.option(key);
+      const found = [...(option?.entries ?? []).map(({ name }) => name), ...this.problems(key).flatMap(({ entry }) => entry ?? [])];
+      return [...new Set(found)]
+        .filter((name) => !names[key].includes(name) && LAYERS.some((layer) => this.resettable(key, layer, name)))
+        .sort()
+        .map((name) => ({ key, name }));
+    });
+  }
+
+  /** What the option `key` is about. */
+  description(key: string): Message {
+    return this.specs.get(key)?.description ?? foreign("");
+  }
+
+  /** The groups whose rules can be set. */
+  private get switchable(): RuleGroupDto[] {
+    return this.catalog.filter((group) => group.switchable);
+  }
+
+  /** The title of the rule `id`; the id itself for one there is not. */
+  ruleTitle(id: string): Message {
+    return this.catalog.flatMap((group) => group.rules).find((rule) => rule.id === id)?.title ?? foreign(id);
+  }
+
+  /** Whether the file of `layer` says something else of the option or the entry than when its change here began. */
+  changedElsewhere(key: string, layer: SettingLayer, entry: string | null = null): boolean {
+    const edit = this.edit(key, layer, entry);
+    return edit !== undefined && edit.began !== this.stand(key, layer, entry);
+  }
+
+  /** The value of the files on `layer`, without the changes: the one that counts there. */
+  savedOf(spec: SettingSpecDto, layer: EditedLayer): SettingValueDto | null {
     return this.setAt(spec.key, layer) ?? (layer === "Project" && spec.levels.includes("User") ? this.setAt(spec.key, "User") : null) ?? spec.default;
   }
 
-  /** Gives up the change of the option on `layer`. */
-  discard(key: string, layer: EditedLayer) {
+  /** The value the file of `layer` gives an entry; `null` without one. */
+  saved(key: string, layer: SettingLayer, entry: string): SettingValueDto | null {
+    return this.setAt(key, layer, entry);
+  }
+
+  /** Gives up the change of the option or the entry on `layer`. */
+  discard(key: string, layer: SettingLayer, entry: string | null = null) {
     this.typing = null;
-    this.edits.delete(idOf(key, layer));
+    this.edits.delete(idOf(key, layer, entry));
   }
 
   /** `message` with the titles of the options it names by their keys. */
@@ -349,7 +437,7 @@ export class SettingsDraft {
 
   /** Whether something is changed. */
   get changed(): boolean {
-    return this.pending.length > 0;
+    return this.pending.length > 0 || this.suppressed.pending.length > 0;
   }
 
   /** Why the changes cannot be saved, on `page` or at all. */
@@ -364,8 +452,12 @@ export class SettingsDraft {
 
   /** The titles of the options changed here and elsewhere, on whatever page and layer, that Apply would set. */
   get elsewhere(): Message[] {
-    const keys = new Set(this.pending.filter((edit) => this.locked(edit.layer) === null && this.changedElsewhere(edit.key, edit.layer)).map((edit) => edit.key));
-    return [...keys].flatMap((key) => this.specs.get(key)?.title ?? []);
+    const changed = this.pending.filter((edit) => this.locked(edit.layer) === null && this.changedElsewhere(edit.key, edit.layer, edit.entry));
+    const named = new Map(changed.map((edit) => [idOf(edit.key, "Default", edit.entry), edit]));
+    return [...named.values()].flatMap(({ key, entry }) => {
+      const group = key === GROUPS ? this.catalog.find(({ id }) => id === entry) : undefined;
+      return group?.title ?? (key === RULES && entry !== null ? this.ruleTitle(entry) : (this.specs.get(key)?.title ?? []));
+    });
   }
 
   /** Saves the changes; `true` once they are in the files. What could not be saved stays. */
@@ -375,21 +467,23 @@ export class SettingsDraft {
     if (!this.changed) return true;
     this.saving = true;
     const sent = this.pending;
-    const changes = sent.map(({ layer, key, value }) => ({ layer, key, entry: null, value }));
+    const changes = sent.map(({ layer, key, entry, value }) => ({ layer, key, entry, value }));
+    const unsuppress = $state.snapshot(this.suppressed.pending);
     try {
-      await call(commands.changeSettings(this.state.project, changes, []));
+      await call(commands.changeSettings(this.state.project, changes, unsuppress));
     } catch (err) {
       this.unsaved = messageOf(err);
     }
     void this.load();
+    if (unsuppress.length > 0) await this.suppressed.load();
     // A change heard meanwhile is read anew, and only the last reading counts.
     let read: Promise<void>;
     do await (read = this.reading);
     while (read !== this.reading);
     if (this.unsaved === null) {
-      for (const { key, layer, value } of sent) {
-        const edit = this.edit(key, layer);
-        if (edit && edit.wrong === null && same(edit.value, value)) this.edits.delete(idOf(key, layer));
+      for (const { key, layer, entry, value } of sent) {
+        const edit = this.edit(key, layer, entry);
+        if (edit && edit.wrong === null && same(edit.value, value)) this.edits.delete(idOf(key, layer, entry));
       }
     }
     this.saving = false;
@@ -402,16 +496,42 @@ export class SettingsDraft {
   hits = $derived.by((): PageHits[] =>
     this.pages.flatMap((page) => {
       const whole = this.finds([page.title, ...(page.group ? [page.group] : [])]);
+      const specs = page.sections.flatMap((section) => section.options.flatMap((key) => this.specs.get(key) ?? []));
+      const ofRules = specs.some((spec) => spec.kind === "rules");
+      const found = (title: Message | null, spec: SettingSpecDto) => whole || this.finds([...(title ? [title] : []), ...wordsOf(spec)]) || hitRange(spec.key, this.query) !== null;
       const rows = page.sections.flatMap((section) =>
         section.options
           .flatMap((key) => this.specs.get(key) ?? [])
+          // The groups show with their rules.
+          .filter((spec) => spec.kind !== "flags")
           .filter((spec) => this.query.trim() !== "" || this.waits(spec) === null || this.pending.some((edit) => edit.key === spec.key))
-          .filter((spec) => whole || this.finds([...(section.title ? [section.title] : []), ...wordsOf(spec)]) || hitRange(spec.key, this.query) !== null)
-          .map((spec, at) => ({ spec, heading: at === 0 ? section.title : null, waits: this.waits(spec) })),
+          .flatMap((spec): Pick<Row, "spec" | "groups">[] => {
+            if (spec.kind !== "rules") return found(section.title, spec) ? [{ spec, groups: null }] : [];
+            const all = specs.some((of) => (of.kind === "rules" || of.kind === "flags") && found(section.title, of));
+            const groups = this.rulesFound(all);
+            return groups.length > 0 ? [{ spec, groups }] : [];
+          })
+          .map(({ spec, groups }, at) => ({ spec, groups, heading: at === 0 ? section.title : null, waits: this.waits(spec) })),
       );
-      return rows.length > 0 ? [{ page, rows }] : [];
+      const suppressed = ofRules && (whole || this.finds([msg("settings-suppressed")]));
+      return rows.length > 0 || suppressed ? [{ page, rows, suppressed }] : [];
     }),
   );
+
+  /** The groups with the rules the search finds by title, description, id or pitfall; `all` of them, and those of a
+   *  group it finds. */
+  private rulesFound(all: boolean): RuleGroupDto[] {
+    return this.switchable
+      .map((group) => {
+        const whole = all || this.finds([group.title]);
+        const found = group.rules.filter((rule) => whole || this.finds([rule.title, rule.description]) || [rule.id, rule.pitfall ?? ""].some((text) => hitRange(text, this.query) !== null));
+        return { ...group, rules: found };
+      })
+      .filter((group) => group.rules.length > 0);
+  }
+
+  /** How many options and rules the search finds. */
+  count = $derived(this.hits.flatMap(({ rows }) => rows).reduce((sum, { groups }) => sum + (groups?.reduce((of, { rules }) => of + rules.length, 0) ?? 1), 0));
 
   private finds(words: Message[]): boolean {
     return this.query.trim() === "" || words.some((message) => hitRange(worded(message), this.query) !== null);

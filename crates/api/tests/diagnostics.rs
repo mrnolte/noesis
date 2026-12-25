@@ -300,12 +300,6 @@ fn rules_switched_in_the_settings() {
             .iter()
             .all(|d| !d.rule.starts_with("modeling."))
     );
-    let listed = core.diagnostic_rules().unwrap_or_else(|e| panic!("{e}"));
-    assert!(
-        listed
-            .iter()
-            .any(|r| r.id == rules::PREFIX_UNUSED && !r.enabled)
-    );
     // Back to the defaults: the settings file has no table left.
     core.set_diagnostic_rule(rules::PREFIX_UNUSED, true, None)
         .unwrap_or_else(|e| panic!("{e}"));
@@ -1780,12 +1774,10 @@ fn disabling_a_rule_is_undoable() {
     assert!(!shown(&core));
     core.undo().unwrap_or_else(|e| panic!("{e}"));
     // A group the same way.
-    let group = core
-        .diagnostic_rules()
-        .unwrap_or_else(|e| panic!("{e}"))
+    let group = api::rule_catalog()
         .into_iter()
-        .find(|r| r.id == rules::PREFIX_UNUSED)
-        .map(|r| r.group)
+        .find(|group| group.rules.iter().any(|r| r.id == rules::PREFIX_UNUSED))
+        .map(|group| group.id)
         .unwrap_or_else(|| panic!("the rule's group"));
     change(
         &core,
@@ -3039,12 +3031,9 @@ fn repeated_catalog_entries_on_one_line_have_distinct_ids() {
 
 #[test]
 fn duplicate_rule_help_allows_distinct_blank_nodes() {
-    let f = fixture();
-    let (core, _) = open(&f.project);
-    let rule = core
-        .diagnostic_rules()
-        .expect("rules")
+    let rule = api::rule_catalog()
         .into_iter()
+        .flat_map(|group| group.rules)
         .find(|r| r.id == rules::SYNTAX_DUPLICATE_STATEMENT)
         .expect("rule");
     assert!(

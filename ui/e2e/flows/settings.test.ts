@@ -1,7 +1,7 @@
 // The settings dialog: what it changes counts at once in every window, a change in the project can be undone, and the
 // open dialog follows the settings files.
 
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { type App, startApp } from "../support/app";
@@ -147,6 +147,30 @@ test("flow_lists_change_names_in_the_tree_and_undo", async () => {
   await shows("CNC-Maschine");
 });
 
+test("a_rule_and_a_suppression_change_with_one_undo", async () => {
+  const b = app.browser;
+  await switchTo(b, "main");
+  const suppressions = join(app.project as string, ".noesis", "suppressions.toml");
+  const had = textOfFile(suppressions);
+  writeFileSync(suppressions, 'version = 1\n\n[[suppress]]\nrule = "prefix.unused"\nfile = "gone.ttl"\n');
+  const read = () => [projectFile(), suppressions].map(textOfFile);
+  const before = read();
+  await openSettings(b, "inspections");
+  const rules = option("diagnostics.rules");
+  await (await byText(b, `${rules} button`, "This Project")).click();
+  await b.$(`${rules} [data-rule="prefix.unused"] select`).selectByAttribute("value", "Error");
+  await (await byText(b, ".suppressed button", "Unsuppress")).click();
+  await press(b, "OK");
+  await dialogClosed(b);
+  await fileHolds(b, projectFile(), (text) => /"?prefix\.unused"?\s*=\s*"Error"/.test(text), "the severity of the rule");
+  expect(textOfFile(suppressions) ?? "").not.toContain("gone.ttl");
+  await (await treeRow(b, "Classes", "CNC", "CNC-Maschine")).click();
+  await shortcut(b, [Key.Ctrl, "z"]);
+  await until(b, () => JSON.stringify(read()) === JSON.stringify(before), "both files are as they were");
+  if (had === null) rmSync(suppressions);
+  else writeFileSync(suppressions, had);
+});
+
 /** What has the focus: its text or what labels it, or its page or key of the settings. */
 const focused = (b: Browser) =>
   b.execute(() => {
@@ -168,7 +192,8 @@ test("tab_goes_through_the_dialog_and_space_uses_its_controls", async () => {
   const checked = () => b.execute((selector) => document.querySelector<HTMLInputElement>(selector)?.checked, `${option("write.read_back")} input`);
   await until(b, async () => (await focused(b)) === "Search Settings", "the focus in the search");
   await shortcut(b, [Key.Tab]);
-  await goes([Key.End], "imports");
+  await goes([Key.End], "inspections");
+  await goes([Key.Up], "imports");
   await goes([Key.Up], "formatting");
   await goes([Key.Tab], "write.read_back");
   await goes([Key.Tab], "For Me");

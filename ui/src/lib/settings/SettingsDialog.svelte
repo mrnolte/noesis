@@ -15,13 +15,25 @@
   import Hit from "../tools/Hit.svelte";
   import { SettingsDraft } from "./draft.svelte";
   import Prose from "./Prose.svelte";
+  import RulesSetting from "./RulesSetting.svelte";
   import SettingRow from "./SettingRow.svelte";
+  import SuppressedSetting from "./SuppressedSetting.svelte";
 
   let { ws, onclose }: { ws: Workspace; onclose: () => void } = $props();
 
   const draft = new SettingsDraft();
   // svelte-ignore state_referenced_locally
   draft.chosen = ws.settingsPage;
+  /** The rule to go to, until it shows. */
+  // svelte-ignore state_referenced_locally
+  let rule = ws.settingsRule;
+  // svelte-ignore state_referenced_locally
+  ws.settingsRule = null;
+  function takeRule(): string | null {
+    const taken = rule;
+    rule = null;
+    return taken;
+  }
   let search: HTMLInputElement | undefined = $state();
   let nav: HTMLElement | undefined = $state();
   let content: HTMLElement | undefined = $state();
@@ -30,7 +42,7 @@
   let open = true;
 
   onMount(() => {
-    search?.focus();
+    if (rule === null) search?.focus();
     const stop = ws.onSettings(() => void draft.load());
     return () => {
       open = false;
@@ -50,7 +62,6 @@
   const files = $derived([...new Set((ws.project?.documents ?? []).filter((doc) => doc.origin.type === "Project").map((doc) => doc.key.slice(doc.key.lastIndexOf("/") + 1)))].sort());
 
   const blocked = $derived(draft.blocked());
-  const count = $derived(draft.hits.reduce((sum, { rows }) => sum + rows.length, 0));
 
   function choose(page: string) {
     draft.chosen = page;
@@ -147,14 +158,15 @@
       </nav>
     </div>
     <section class="content" aria-label={draft.shown ? worded(draft.shown.page.title) : t("settings-title")} bind:this={content} use:overlayScroll>
-      <div class="sr" role="status">{draft.query.trim() === "" ? "" : t("settings-hits", { count })}</div>
+      <div class="sr" role="status">{draft.query.trim() === "" ? "" : t("settings-hits", { count: draft.count })}</div>
       {#if draft.shown}
-        {@const { page, rows } = draft.shown}
+        {@const { page, rows, suppressed } = draft.shown}
         <h2>{#if page.group}<span class="crumb">{worded(page.group)}</span><span class="crumb" aria-hidden="true">›</span>{/if}<span>{worded(page.title)}</span></h2>
-        {#each rows as { spec, heading, waits } (spec.key)}
+        {#each rows as { spec, heading, waits, groups } (spec.key)}
           {#if heading}<h3><Hit text={worded(heading)} query={draft.query} /></h3>{/if}
-          <SettingRow {draft} {spec} {waits} {files} />
+          {#if groups}<RulesSetting {draft} {spec} {groups} {takeRule} />{:else}<SettingRow {draft} {spec} {waits} {files} />{/if}
         {/each}
+        {#if suppressed}<SuppressedSetting {draft} {ws} />{/if}
       {:else if draft.state !== null}
         <p class="none">{t("settings-none")}</p>
       {/if}

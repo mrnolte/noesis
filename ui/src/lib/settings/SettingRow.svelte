@@ -6,11 +6,12 @@
   import { tick } from "svelte";
   import type { SettingSpecDto, SettingValueDto, Theme } from "../api/bindings";
   import { t, worded } from "../i18n/i18n.svelte";
-  import { icons } from "../icons";
   import Hit from "../tools/Hit.svelte";
   import { hitRange } from "../tools/hit";
-  import { type EditedLayer, type SettingsDraft, valueText } from "./draft.svelte";
+  import { type SettingsDraft, valueText } from "./draft.svelte";
+  import LayerSwitch from "./LayerSwitch.svelte";
   import ListSetting from "./ListSetting.svelte";
+  import Note from "./Note.svelte";
   import Prose from "./Prose.svelte";
   import ThemeCards from "./ThemeCards.svelte";
 
@@ -114,19 +115,7 @@
       </span>
     {/if}
     {#if layers.length > 1}
-      <span class="layers" role="group" aria-label={t("settings-layer", { option: spec.title })}>
-        {#each [["User", t("settings-for-me"), t("settings-for-me-tip")], ["Project", t("settings-for-project"), t("settings-for-project-tip")]] as [of, name, tip] (of)}
-          {@const why = draft.locked(of as EditedLayer)}
-          <button
-            type="button"
-            class:on={layer === of}
-            aria-pressed={layer === of}
-            disabled={why !== null && layer !== of && !draft.edited(spec.key, of as EditedLayer)}
-            title={why ? worded(why) : tip}
-            onclick={() => draft.chooseLayer(spec, of as EditedLayer)}>{name}</button
-          >
-        {/each}
-      </span>
+      <LayerSwitch {draft} title={spec.title} {layer} edited={(of) => draft.edited(spec.key, of)} onchoose={(of) => draft.chooseLayer(spec, of)} />
     {:else if layer === "Project"}
       <span class="only" title={t("settings-for-project-tip")}>{t("settings-project-only")}</span>
     {/if}
@@ -139,32 +128,32 @@
     <div class="says"><Prose text={description} query={draft.query} /></div>
     {#if byKey}<div class="key"><Hit text={spec.key} query={draft.query} /></div>{/if}
     {#if locked}
-      <div class="note">
+      <Note>
         <Prose text={worded(draft.named(locked))} />
         {#if draft.edited(spec.key, layer)}<button type="button" class="act" onclick={() => act(() => draft.discard(spec.key, layer))}>{t("settings-discard")}</button>{/if}
-      </div>
+      </Note>
     {/if}
-    {#if waits}<div class="note">{t("settings-waits", { option: waits.title })}</div>{/if}
-    {#if wrong}<div class="note error">{@html icons.warningCircle}<Prose text={worded(draft.named(wrong))} /></div>{/if}
-    {#if risky}<div class="note warn">{@html icons.warning}<span>{worded(risky)}</span></div>{/if}
+    {#if waits}<Note>{t("settings-waits", { option: waits.title })}</Note>{/if}
+    {#if wrong}<Note kind="error"><Prose text={worded(draft.named(wrong))} /></Note>{/if}
+    {#if risky}<Note kind="warn"><span>{worded(risky)}</span></Note>{/if}
     {#each draft.problemsLeft(spec.key, layer) as problem, at (at)}
-      <div class="note error">{@html icons.warningCircle}<Prose text={t(problem.layer === "User" ? "settings-wrong-user" : "settings-wrong-project", { why: draft.named(problem.message) })} /></div>
+      <Note kind="error"><Prose text={t(problem.layer === "User" ? "settings-wrong-user" : "settings-wrong-project", { why: draft.named(problem.message) })} /></Note>
     {/each}
-    {#if spec.applies === "restart"}<div class="note">{t("settings-restart")}</div>{/if}
-    {#if project}<div class="note">{t("settings-project-uses", { value: valueText(spec, project) })}</div>{/if}
+    {#if spec.applies === "restart"}<Note>{t("settings-restart")}</Note>{/if}
+    {#if project}<Note>{t("settings-project-uses", { value: valueText(spec, project) })}</Note>{/if}
     {#if locked === null && draft.changedElsewhere(spec.key, layer)}
-      <div class="note warn">
-        <span>{t("settings-elsewhere", { value: valueText(spec, draft.saved(spec, layer)) })}</span>
+      <Note kind="warn" icon={false}>
+        <span>{t("settings-elsewhere", { value: valueText(spec, draft.savedOf(spec, layer)) })}</span>
         <button type="button" class="act" onclick={() => act(() => draft.discard(spec.key, layer))}>{t("settings-take-over")}</button>
-      </div>
+      </Note>
     {/if}
     {#if locked === null && draft.resettable(spec.key, layer)}
-      <div class="note">
+      <Note>
         {#if own}<span>{t(layer === "User" ? "settings-set-by-user" : "settings-set-in-project")}</span>{/if}
         <button type="button" class="act" title={t("settings-reset-tip")} aria-label={t("settings-reset-named", { option: spec.title })} onclick={() => act(() => draft.reset(spec, layer))}>{t("settings-reset")}</button>
-      </div>
+      </Note>
     {:else if layer === "Project" && layers.length > 1 && draft.own(spec.key, "User") !== null}
-      <div class="note">{t("settings-from-user")}</div>
+      <Note>{t("settings-from-user")}</Note>
     {/if}
   </div>
 </div>
@@ -240,41 +229,6 @@
     color: var(--text-faint);
     font-size: var(--size-list);
   }
-  .layers {
-    flex: none;
-    display: inline-flex;
-    border: 1px solid var(--border-field);
-    border-radius: var(--radius-control);
-    overflow: hidden;
-  }
-  .layers button {
-    height: 22px;
-    padding: 0 8px;
-    border: 0;
-    background: none;
-    color: var(--text-muted);
-    font: inherit;
-    font-size: var(--size-small);
-    cursor: pointer;
-  }
-  .layers button + button {
-    border-left: 1px solid var(--border-field);
-  }
-  .layers button:hover:not(:disabled) {
-    background: var(--hover-tint);
-  }
-  .layers button.on {
-    background: var(--bg-select);
-    color: var(--text);
-  }
-  .layers button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-  .layers button:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: -2px;
-  }
   .only {
     flex: none;
     padding: 1px 7px;
@@ -296,37 +250,5 @@
   .key {
     font-family: var(--font-mono);
     font-size: var(--size-small);
-  }
-  .note {
-    display: flex;
-    align-items: baseline;
-    gap: 6px;
-    margin-top: 3px;
-    color: var(--text-muted);
-    overflow-wrap: anywhere;
-  }
-  .note :global(svg) {
-    flex: none;
-    align-self: center;
-    width: 13px;
-    height: 13px;
-  }
-  .note.error {
-    color: var(--error-text);
-  }
-  .note.warn {
-    color: var(--warning-text);
-  }
-  .act {
-    flex: none;
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--link);
-    font: inherit;
-    cursor: pointer;
-  }
-  .act:hover {
-    text-decoration: underline;
   }
 </style>

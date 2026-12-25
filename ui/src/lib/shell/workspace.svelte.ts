@@ -506,6 +506,15 @@ export class Workspace {
   /** Whether the settings dialog shows, and the page it showed last. */
   settingsOpen = $state(false);
   settingsPage: string | null = null;
+  /** The rule the settings dialog goes to when it opens next. */
+  settingsRule: string | null = null;
+
+  /** Opens the settings dialog at the rule `rule`. */
+  editRule(rule: string) {
+    this.settingsPage = "inspections";
+    this.settingsRule = rule;
+    this.settingsOpen = true;
+  }
 
   /** Counts the times the window took the state of the core again after it missed an event: its views show anew. */
   resyncs = $state(0);
