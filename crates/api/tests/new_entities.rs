@@ -616,6 +616,25 @@ fn a_creator_without_an_iri_warns_and_is_left_out() {
     assert_eq!(shown.axioms.len(), 2);
 }
 
+/// A creator or a language that does not fit is reported by the settings; an entity never gets it.
+#[test]
+fn a_creator_and_a_language_that_do_not_fit_are_left_out() {
+    let settings =
+        "[project]\nlanguages = [\"de\"]\n\n[new_entities]\nlabel_language = \"en_GB\"\n";
+    let files = [("o.ttl", O_TTL), (".noesis/settings.toml", settings)];
+    let user = "[new_entities]\ncreator = true\ncreator_iri = \"me\"\n";
+    let open = open_as(&files, user);
+    let (shown, _) = make(&open, &class("drill"));
+    assert_eq!(
+        warnings(&shown),
+        ["No creator is added: your settings have no IRI for you"]
+    );
+    assert_eq!(shown.axioms.len(), 2, "{shown:?}");
+    let all = components(&open, doc(&open, "o.ttl"));
+    let label = |c: &String| c.contains("\"Drill\"") && c.contains("lang: \"de\"");
+    assert!(all.iter().any(label), "{all:#?}");
+}
+
 #[test]
 fn the_project_switches_the_creator_off_for_everyone() {
     let settings = "[new_entities]\ncreator = false\ncreated = false\n";

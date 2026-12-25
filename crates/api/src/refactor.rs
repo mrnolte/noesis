@@ -211,9 +211,14 @@ impl NewEntityRules {
             namespace: settings.get(&NEW_ENTITIES_NAMESPACE),
             namespaces: settings.get(&NEW_ENTITIES_NAMESPACES),
             label: settings.get(&NEW_ENTITIES_LABEL),
-            label_language: settings.get(&NEW_ENTITIES_LABEL_LANGUAGE),
+            // What does not fit counts in the files all the same; the settings report it, no entity gets it.
+            label_language: settings
+                .get(&NEW_ENTITIES_LABEL_LANGUAGE)
+                .filter(|tag| ann::is_language_tag(tag)),
             creator: settings.get(&NEW_ENTITIES_CREATOR),
-            creator_iri: settings.get(&NEW_ENTITIES_CREATOR_IRI),
+            creator_iri: settings
+                .get(&NEW_ENTITIES_CREATOR_IRI)
+                .filter(|iri| is_absolute_iri(iri)),
             created: settings.get(&NEW_ENTITIES_CREATED),
         }
     }
