@@ -708,6 +708,7 @@ check-no-first-id = The settings name no first ID for { $file }
 check-range-full = No number is left in your range { $range }
 check-range-unread = Your range of numbers cannot be read; check the settings
 check-digits-used-up = No number is left after { $last }; the first ID needs more digits
+check-target-unclear = { $name } in the settings names no single loaded ontology; choose one
 check-name-lost = The name is not kept: labels are off
 check-no-creator = No creator is added: your settings have no IRI for you
 error-no-time = { $time } is no time in UTC
@@ -1187,6 +1188,8 @@ option-new-entities-creator-iri-title = Your IRI
 option-new-entities-creator-iri = An IRI that stands for you, such as your ORCID: `https://orcid.org/…`.
 option-new-entities-created-title = Add the Creation Date
 option-new-entities-created = New entities get `dcterms:created` with date and time in UTC.
+option-new-entities-targets-title = Ontology by Kind
+option-new-entities-targets = Where new entities of a kind go. Without an entry: the current ontology.
 option-new-entities-iri-display-title = IRI in the Dialog
 option-new-entities-iri-display = How the dialog for a new entity shows its IRI.
 option-new-entities-iri-display-value-prefixed = With Prefix
@@ -1319,6 +1322,7 @@ settings-section-editing = Editing
 settings-section-iris = IRIs
 settings-section-numbers = Numbers
 settings-section-annotations = Annotations
+settings-section-target = Target
 
 ## Groups of an entity: headings after Manchester keywords stay as they are
 

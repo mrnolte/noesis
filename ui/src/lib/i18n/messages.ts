@@ -255,6 +255,7 @@ export interface Messages {
   "check-read-only-stays": "count" | "file";
   "check-settings-namespace": "namespace";
   "check-still-open": "file";
+  "check-target-unclear": "name";
   "check-too-large": never;
   "column-axiom": never;
   "column-edit-in": never;
@@ -997,6 +998,8 @@ export interface Messages {
   "option-new-entities-separator-title": never;
   "option-new-entities-separator-value-camel": never;
   "option-new-entities-separator-value-underscore": never;
+  "option-new-entities-targets": never;
+  "option-new-entities-targets-title": never;
   "option-notifications-info-duration": never;
   "option-notifications-info-duration-title": never;
   "option-popups-hover-close": never;
@@ -1600,6 +1603,7 @@ export interface Messages {
   "settings-section-numbers": never;
   "settings-section-popups": never;
   "settings-section-saving": never;
+  "settings-section-target": never;
   "settings-section-views": never;
   "settings-set-by-user": never;
   "settings-set-in-project": never;

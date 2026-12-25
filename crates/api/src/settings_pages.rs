@@ -175,6 +175,7 @@ const PAGES: &[Page] = &[
                     options::NEW_ENTITIES_CREATED.key(),
                 ],
             ),
+            section("target", &[options::NEW_ENTITIES_TARGETS.key()]),
         ],
     },
     Page {

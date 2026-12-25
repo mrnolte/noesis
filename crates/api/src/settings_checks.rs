@@ -17,6 +17,7 @@ pub(crate) const CHECKS: Checks = Checks(&[
     ("new_entities.name_case", name_cases),
     ("new_entities.label_language", language),
     ("new_entities.creator_iri", creator),
+    ("new_entities.targets", targets),
     ("diagnostics.rules", rules),
     ("diagnostics.groups", groups),
     ("cache.folder", absolute_folder),
@@ -186,6 +187,11 @@ fn name_cases(value: &Value) -> Vec<(At, Wrong)> {
         );
     }
     found
+}
+
+/// Entries of `new_entities.targets` for no kind.
+fn targets(value: &Value) -> Vec<(At, Wrong)> {
+    no_kinds(settings::options::NEW_ENTITIES_TARGETS.key(), value)
 }
 
 /// Rules of `diagnostics.rules` that Noesis does not have.

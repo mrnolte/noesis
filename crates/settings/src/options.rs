@@ -392,6 +392,14 @@ options! {
         applies: Applies::OnRead,
     };
 
+    /// The ontologies new entities go to, by kind; the others go to the current one.
+    pub const NEW_ENTITIES_TARGETS: Vec<(String, String)> = Vec::new() => {
+        key: "new_entities.targets",
+        kind: Kind::TextMap,
+        levels: PROJECT,
+        applies: Applies::OnRead,
+    };
+
     /// Whether what the user says of rules and groups counts in the project.
     pub const DIAGNOSTICS_USER_RULES: bool = true => {
         key: "diagnostics.user_rules",

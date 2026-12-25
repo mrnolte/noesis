@@ -709,6 +709,7 @@ check-no-first-id = Die Einstellungen nennen keine erste ID für { $file }
 check-range-full = In deinem Bereich { $range } ist keine Nummer mehr frei
 check-range-unread = Dein Nummernbereich ist nicht lesbar; die Einstellungen prüfen
 check-digits-used-up = Nach { $last } ist keine Nummer mehr frei; die erste ID braucht mehr Stellen
+check-target-unclear = { $name } in den Einstellungen nennt keine eindeutige geladene Ontologie; eine wählen
 check-name-lost = Der Name geht verloren: Labels sind aus
 check-no-creator = Kein Ersteller wird angegeben: In deinen Einstellungen fehlt deine IRI
 error-no-time = { $time } ist keine Zeit in UTC
@@ -1188,6 +1189,8 @@ option-new-entities-creator-iri-title = Deine IRI
 option-new-entities-creator-iri = Eine IRI, die für dich steht, etwa deine ORCID: `https://orcid.org/…`.
 option-new-entities-created-title = Erstellungsdatum angeben
 option-new-entities-created = Neue Entitäten bekommen `dcterms:created` mit Datum und Uhrzeit in UTC.
+option-new-entities-targets-title = Ontologie je Art
+option-new-entities-targets = Wohin neue Entitäten einer Art kommen. Ohne Eintrag: in die aktuelle Ontologie.
 option-new-entities-iri-display-title = IRI im Dialog
 option-new-entities-iri-display = Wie der Dialog für eine neue Entität deren IRI zeigt.
 option-new-entities-iri-display-value-prefixed = Mit Präfix
@@ -1320,6 +1323,7 @@ settings-section-editing = Bearbeiten
 settings-section-iris = IRIs
 settings-section-numbers = Nummern
 settings-section-annotations = Annotationen
+settings-section-target = Ziel
 
 ## Gruppen einer Entität: Überschriften nach Manchester-Schlüsselwörtern bleiben, wie sie sind
 

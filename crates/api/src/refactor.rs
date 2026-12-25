@@ -105,7 +105,7 @@ pub struct NewEntityDto {
     pub iri: Option<String>,
     /// The entity it goes below, from the context the dialog was opened in (same kind).
     pub parent: Option<String>,
-    /// The ontology it goes to; `None` for the current one.
+    /// The ontology it goes to; `None` for the one the settings name for the kind, else the current one.
     #[serde(default)]
     pub doc: Option<DocIdDto>,
     /// When it is made, as the preview gave it; `None` for now.
@@ -118,7 +118,7 @@ pub struct NewEntityDto {
 pub struct NewEntityPreview {
     /// The revision it was planned on.
     pub revision: RevisionDto,
-    /// The ontology it goes to: the chosen one, else the current one.
+    /// The ontology it goes to: the chosen one, else that of the settings for the kind, else the current one.
     pub doc: Option<DocIdDto>,
     /// The IRI the settings make of the name, if they make one.
     pub generated: Option<String>,
@@ -168,6 +168,8 @@ pub struct NewEntityRules {
     pub numbering: Option<Numbering>,
     /// How names begin in the fragment, by the name of the kind.
     pub name_case: Vec<(String, String)>,
+    /// The ontologies entities go to, by the name of the kind; the ontology by a key as in `namespaces`.
+    pub targets: Vec<(String, String)>,
     /// What to do when the IRI is taken.
     pub collision: Collision,
     /// How the label is written.
@@ -196,11 +198,13 @@ impl NewEntityRules {
             NEW_ENTITIES_CREATOR_IRI, NEW_ENTITIES_IRI_DISPLAY, NEW_ENTITIES_LABEL,
             NEW_ENTITIES_LABEL_CASE, NEW_ENTITIES_LABEL_LANGUAGE, NEW_ENTITIES_NAME_CASE,
             NEW_ENTITIES_NAMESPACE, NEW_ENTITIES_NAMESPACES, NEW_ENTITIES_SEPARATOR,
+            NEW_ENTITIES_TARGETS,
         };
         NewEntityRules {
             separator: settings.get(&NEW_ENTITIES_SEPARATOR),
             numbering: Numbering::from_settings(settings),
             name_case: settings.get(&NEW_ENTITIES_NAME_CASE),
+            targets: settings.get(&NEW_ENTITIES_TARGETS),
             collision: settings.get(&NEW_ENTITIES_COLLISION),
             label_case: settings.get(&NEW_ENTITIES_LABEL_CASE),
             prefixed: settings.get(&NEW_ENTITIES_IRI_DISPLAY) == settings::IriDisplay::Prefixed,
@@ -497,9 +501,31 @@ fn plan(
                 .document(doc.into())
                 .ok_or(ApiError::UnknownDocument(doc.into()))?,
         ),
-        None => snapshot
-            .current_ontology()
-            .and_then(|doc| snapshot.document(doc)),
+        None => match crate::new_entity::for_kind(&rules.targets, kind) {
+            Some(name) => {
+                let mut found = snapshot.documents().filter(|d| is_named(d, name));
+                let only = found.next().filter(|_| found.next().is_none());
+                if only.is_none() {
+                    checks.push(Check::blocker(
+                        CheckCode::Settings,
+                        msg!("check-target-unclear", name = text(name.to_owned())),
+                    ));
+                }
+                only
+            }
+            None => {
+                let current = snapshot
+                    .current_ontology()
+                    .and_then(|doc| snapshot.document(doc));
+                if current.is_none() {
+                    checks.push(Check::blocker(
+                        CheckCode::NoCurrentOntology,
+                        msg!("check-no-current-ontology"),
+                    ));
+                }
+                current
+            }
+        },
     };
     let mut preview = NewEntityPreview {
         revision: snapshot.revision().into(),
@@ -513,10 +539,6 @@ fn plan(
         key: String::new(),
     };
     let Some(target) = target else {
-        checks.push(Check::blocker(
-            CheckCode::NoCurrentOntology,
-            msg!("check-no-current-ontology"),
-        ));
         preview.checks = checks;
         return Ok(Planned {
             preview,

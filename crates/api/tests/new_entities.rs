@@ -9,7 +9,7 @@ use std::fs;
 use api::dto::{CommandDto, DocIdDto, TransactionDto};
 use api::refactor::{Check, CheckCode, NewEntityDto, NewEntityPreview};
 use api::view::EntityKindDto;
-use api::{ApiError, Core, DocId, OpenOptions, ProjectInfo, SaveRequest};
+use api::{ApiError, Core, DocId, OpenOptions, ProjectInfo, SaveRequest, SettingValueDto};
 use common::{Folder, folder};
 
 const O: &str = "http://example.org/o#";
@@ -761,4 +761,95 @@ fn creator_and_date_read_back_in_every_format() {
         assert!(lost.is_empty(), "{file}: {lost:#?}\n{written}");
         assert!(*file == "o.obo" || read == made, "{file}: {read:#?}");
     }
+}
+
+const TARGETS: &str = "[new_entities.targets]\nclass = \"o2\"\nindividual = \"http://example.org/o2\"\nobject_property = \"o2.ttl\"\n";
+
+#[test]
+fn each_kind_goes_to_its_ontology() {
+    let open = open(TARGETS);
+    for (kind, file) in [
+        (EntityKindDto::Class, "o2.ttl"),
+        (EntityKindDto::NamedIndividual, "o2.ttl"),
+        (EntityKindDto::ObjectProperty, "o2.ttl"),
+        (EntityKindDto::DataProperty, "o.ttl"),
+    ] {
+        let shown = preview(&open, &named(kind, "drill"));
+        assert_eq!(shown.doc, Some(doc(&open, file).into()), "{kind:?}");
+    }
+    make(&open, &class("drill"));
+    let there = components(&open, doc(&open, "o2.ttl"));
+    assert!(there.iter().any(|c| c.contains("o2#Drill")), "{there:#?}");
+}
+
+#[test]
+fn a_choice_in_the_dialog_wins_over_the_setting() {
+    let open = open(TARGETS);
+    let o = doc(&open, "o.ttl");
+    // The current ontology too, once it is chosen.
+    let chosen = NewEntityDto {
+        doc: Some(o.into()),
+        ..class("drill")
+    };
+    let shown = preview(&open, &chosen);
+    assert_eq!(shown.doc, Some(o.into()));
+    assert_eq!(shown.iri, Some(format!("{O}Drill")));
+}
+
+#[test]
+fn a_target_that_names_no_single_ontology_blocks() {
+    let same = O2_TTL.replace("example.org/o2>", "example.org/o3>");
+    for target in ["gone.ttl", "o2"] {
+        let settings = format!("[new_entities.targets]\nclass = \"{target}\"\n");
+        let files = [
+            ("o.ttl", O_TTL),
+            ("o2.ttl", O2_TTL),
+            ("sub/o2.ttl", &same),
+            (".noesis/settings.toml", &settings),
+        ];
+        let open = open_as(&files, "");
+        let shown = preview(&open, &class("drill"));
+        assert_eq!(
+            blockers(&shown),
+            [format!(
+                "{target} in the settings names no single loaded ontology; choose one"
+            )]
+        );
+        assert_eq!((&shown.doc, &shown.iri), (&None, &None));
+        let made = open
+            .core
+            .new_entity(&class("drill"), shown.revision, &shown.key);
+        assert!(made.is_err());
+        let chosen = NewEntityDto {
+            doc: Some(doc(&open, "o.ttl").into()),
+            ..class("drill")
+        };
+        assert_eq!(iri(&open, &chosen), format!("{O}Drill"));
+    }
+}
+
+#[test]
+fn the_target_gives_namespace_and_first_id() {
+    let settings = format!("{NUMBERED}\n[new_entities.first_ids]\no2 = \"T_10\"\n\n{TARGETS}");
+    let open = numbered(&settings, "", "");
+    assert_eq!(iri(&open, &class("x")), "http://example.org/o2#T_10");
+    let data = named(EntityKindDto::DataProperty, "x");
+    assert_eq!(iri(&open, &data), id("0000001"));
+}
+
+#[test]
+fn a_target_set_after_the_preview_asks_again() {
+    let open = open("");
+    let shown = preview(&open, &class("drill"));
+    let to = vec![("class".to_owned(), "o2".to_owned())];
+    let value = Some(SettingValueDto::Map(to));
+    open.core
+        .set_setting(api::Layer::Project, "new_entities.targets", value)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let made = open
+        .core
+        .new_entity(&class("drill"), shown.revision, &shown.key);
+    assert!(matches!(made, Err(ApiError::PreviewChanged)), "{made:?}");
+    let shown = preview(&open, &class("drill"));
+    assert_eq!(shown.doc, Some(doc(&open, "o2.ttl").into()));
 }
