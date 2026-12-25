@@ -1,9 +1,9 @@
 // The helpers of the flows that decide whether a test goes on.
 
 import { describe, expect, it } from "vitest";
-import { idle } from "./ui";
+import { checked, idle } from "./ui";
 
-/** A browser whose status bar shows the text `running` for the first `polls` questions (`Infinity`: always). */
+/** A browser whose status bar, or whose view, shows the text `running` for the first `polls` questions (`Infinity`: always). */
 function statusBar(polls: number, running = "Check  Language\nTargets"): WebdriverIO.Browser {
   let asked = 0;
   return {
@@ -31,5 +31,18 @@ describe("idle", () => {
 
   it("a_task_that_ends_in_time_is_waited_for", async () => {
     await expect(idle(statusBar(3), 5_000)).resolves.toBeUndefined();
+  });
+});
+
+describe("checked", () => {
+  it("a_view_that_is_still_checked_is_waited_for", async () => {
+    let asked = 0;
+    const view = { ...statusBar(0), $: () => ({ isExisting: async () => ++asked <= 3 }) } as unknown as WebdriverIO.Browser;
+    await checked(view, 5_000);
+    expect(asked).toBe(4);
+  });
+
+  it("a_check_of_a_view_that_never_ends_fails", async () => {
+    await expect(checked(statusBar(Infinity), 20)).rejects.toThrow("the view is still being checked");
   });
 });

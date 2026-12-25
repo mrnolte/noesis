@@ -146,6 +146,14 @@ export async function idle(browser: Browser, ms = 60_000) {
   if (waited > 5_000) console.log(`waited ${Math.round(waited / 1000)} s until no task ran`);
 }
 
+/** Waits until the counted problems of the open view are complete. The view takes the last results a moment after the
+ *  task that found them has ended, so `idle` alone comes too early. */
+export async function checked(browser: Browser, ms = 60_000) {
+  const names = [say("problems-checking"), say("problems-still-checking")];
+  const pending = browser.$(names.map((name) => `[aria-label="${name}"]`).join(", "));
+  await until(browser, async () => !(await pending.isExisting()), "the view is still being checked", ms);
+}
+
 /** A menu item (also a submenu or a radio item) of an open menu, by its label. */
 export async function menuItem(browser: Browser, label: string) {
   return byText(browser, '[role="menu"] [role="menuitem"], [role="menu"] [role="menuitemradio"]', label);

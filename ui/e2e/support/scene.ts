@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { compare, describe } from "./compare";
-import { idle } from "./ui";
+import { checked, idle } from "./ui";
 import type { Language } from "./words";
 
 type Browser = WebdriverIO.Browser;
@@ -61,11 +61,11 @@ export async function fix(browser: Browser) {
   }, FIXED);
 }
 
-/** Takes the picture `name` of the current window, once no task runs, and compares it with the reference; fails on a
- *  difference. The WebDriver pointer moves out of the content first (the empty middle of the title bar), so that no
- *  hover popup or hover look stays from the step before; menus and pinned popups stay, as they open by click. While
- *  the picture is taken nothing reacts to the pointer (`pointer-events: none`), so where the user's mouse is does not
- *  matter; fonts and two frames are waited for first. */
+/** Takes the picture `name` of the current window, once no task runs and the view is checked, and compares it with
+ *  the reference; fails on a difference. The WebDriver pointer moves out of the content first (the empty middle of
+ *  the title bar), so that no hover popup or hover look stays from the step before; menus and pinned popups stay, as
+ *  they open by click. While the picture is taken nothing reacts to the pointer (`pointer-events: none`), so where
+ *  the user's mouse is does not matter; fonts and two frames are waited for first. */
 export async function shoot(browser: Browser, name: string) {
   // No progress in the status bar, no tree that is still filling.
   await idle(browser);
@@ -84,6 +84,7 @@ export async function shoot(browser: Browser, name: string) {
     .catch(() => {
       throw new Error(`${name}: the window does not get the focus (another window in front?); its focus rings would differ`);
     });
+  await checked(browser);
   await fix(browser);
   await browser.execute(async () => {
     document.documentElement.style.setProperty("pointer-events", "none", "important");
