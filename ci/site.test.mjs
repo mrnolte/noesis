@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { namedScenes, scenesIn, screensOf } from "../site/scripts/screens.mjs";
+import { contrast } from "./support/colors.mjs";
 import { licenseProblems } from "../ui/scripts/check-licenses.mjs";
 
 const root = join(fileURLToPath(import.meta.url), "..", "..");
@@ -57,19 +58,7 @@ test("the_website_uses_the_colors_of_the_app", () => {
   }
 });
 
-/** The contrast of two colors, from 1 to 21. */
-function contrast(a, b) {
-  const [light, dark] = [a, b]
-    .map((color) => {
-      const [r, g, blue] = [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
-      return 0.2126 * r + 0.7152 * g + 0.0722 * blue;
-    })
-    .sort((x, y) => y - x);
-  return (light + 0.05) / (dark + 0.05);
-}
-
 test("text_on_the_website_has_enough_contrast", () => {
-  assert.equal(contrast("#ffffff", "#000000"), 21);
   // Page and dialog, and the frame around them: in the light theme it has a gray of its own.
   const on = { dark: ["black", "gray-6"], light: ["black", "gray-7"] };
   for (const [theme, [ours]] of Object.entries(THEMES)) {
