@@ -8,7 +8,10 @@ use model::label::SKOS_PREF_LABEL;
 use model::vocab::RDFS_LABEL;
 use model::wellformed::is_full_iri;
 use serde::{Deserialize, Serialize};
-use settings::{Applies, At, Change, Kind, Layer, RuleSetting, Settings, Spec, Value};
+use settings::{
+    Applies, At, Change, FileKey, Kind, LanguageTarget, Layer, RuleSetting, Settings, Spec,
+    TargetEntry, Value,
+};
 use specta::Type;
 
 use crate::error::ApiError;
@@ -55,14 +58,15 @@ impl From<SettingLayer> for Layer {
     }
 }
 
-/// A change of one option on one layer, or of one entry of an option that is a table of rules or groups.
+/// A change of one option on one layer, or of one entry of an option that is a table of rules or groups or the language
+/// targets.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Type)]
 pub struct SettingChangeDto {
     /// The layer.
     pub layer: SettingLayer,
     /// The option.
     pub key: String,
-    /// The name of the entry; `None` for the option as a whole.
+    /// The name of the entry, for targets the key of the file; `None` for the option as a whole.
     pub entry: Option<String>,
     /// Its value there, for a rule a switch or the name of a severity; `None` removes it, so that the layer before
     /// decides again.
@@ -85,6 +89,13 @@ pub enum SettingValueDto {
     Map(Vec<(String, String)>),
     /// The sources of names in their order.
     Names(Vec<NameSourceDto>),
+    /// The language targets of a file, those of the ontology and of its imports closure.
+    Targets {
+        /// Of the ontology itself.
+        ontology: Vec<String>,
+        /// Of its imports closure.
+        closure: Vec<String>,
+    },
 }
 
 /// A source of names in its parts.
@@ -359,8 +370,8 @@ impl SettingValueDto {
         })
     }
 
-    /// The value of the option `spec` as the UI shows it; `None` for kinds that have commands of their own (rules,
-    /// groups, targets).
+    /// The value of the option `spec` as the UI shows it; `None` for kinds that show entry by entry (rules, groups,
+    /// targets).
     fn of(spec: &Spec, value: &Value) -> Option<SettingValueDto> {
         Some(match value {
             Value::Bool(on) => SettingValueDto::Bool(*on),
@@ -399,7 +410,7 @@ pub struct SettingSpecDto {
     pub unit: Option<Message>,
     /// What to choose from, for `choice` and `theme`.
     pub choices: Vec<SettingChoiceDto>,
-    /// The value without any setting; `None` for kinds with commands of their own.
+    /// The value without any setting; `None` for kinds that show entry by entry.
     pub default: Option<SettingValueDto>,
     /// Its name.
     pub title: Message,
@@ -463,13 +474,13 @@ pub struct SettingsFileDto {
 pub struct SettingStateDto {
     /// The option.
     pub key: String,
-    /// Its value in effect; `None` for kinds with commands of their own.
+    /// Its value in effect; `None` for kinds that show entry by entry.
     pub value: Option<SettingValueDto>,
     /// The layer that value comes from.
     pub origin: SettingLayer,
     /// The layers that set it, in their order, each with its value.
     pub set: Vec<SettingAtDto>,
-    /// The entries of a table of rules or groups on each layer, also those Noesis does not know.
+    /// The entries of a table of rules or groups or of the targets on each layer, also those Noesis does not know.
     pub entries: Vec<SettingEntryDto>,
     /// What is wrong with it in the files.
     pub problems: Vec<SettingProblemDto>,
@@ -484,14 +495,14 @@ pub struct SettingAtDto {
     pub value: SettingValueDto,
 }
 
-/// The value a layer gives an entry of a table.
+/// The value a layer gives an entry of a table or of the targets.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 pub struct SettingEntryDto {
     /// The layer.
     pub layer: SettingLayer,
-    /// The name of the entry: a rule or a group.
+    /// The name of the entry: a rule, a group, or the key of a file.
     pub name: String,
-    /// The value: whether it is on, or for a rule the name of its severity.
+    /// The value: whether it is on, for a rule the name of its severity, or the targets.
     pub value: SettingValueDto,
 }
 
@@ -502,7 +513,7 @@ pub struct SettingProblemDto {
     pub layer: SettingLayer,
     /// The entry of the value of that layer it is about, counted from 0; `None` for the option as a whole.
     pub index: Option<u32>,
-    /// The name of the entry it is about in a table of rules or groups; `None` for the option as a whole.
+    /// The name of the entry it is about, as [`SettingEntryDto`] has it; `None` for the option as a whole.
     pub entry: Option<String>,
     /// What is wrong.
     pub message: Message,
@@ -541,8 +552,25 @@ impl SettingsStateDto {
     }
 }
 
-/// The entries of the table of rules or groups `value`; none of another value.
-fn named_values(value: &Value) -> Vec<(String, SettingValueDto)> {
+impl SettingsStateDto {
+    /// Adds the targets that do not apply, each a file with why, to the problems.
+    pub(crate) fn add_unusable(&mut self, targets: &[(FileKey, Message)]) {
+        let key = settings::options::LANGUAGE_TARGETS.key();
+        if let Some(option) = self.options.iter_mut().find(|option| option.key == key) {
+            let problem = |(file, why): &(FileKey, Message)| SettingProblemDto {
+                layer: SettingLayer::Project,
+                index: None,
+                entry: Some(file.to_string()),
+                message: why.clone(),
+            };
+            option.problems.extend(targets.iter().map(problem));
+        }
+    }
+}
+
+/// The entries of the table of rules or groups or of the targets `value` in the project folder `root`; none of another
+/// value.
+fn named_values(root: &Utf8Path, value: &Value) -> Vec<(String, SettingValueDto)> {
     match value {
         Value::Rules(rules) => rules
             .iter()
@@ -558,6 +586,19 @@ fn named_values(value: &Value) -> Vec<(String, SettingValueDto)> {
             .iter()
             .map(|(name, on)| (name.clone(), SettingValueDto::Bool(*on)))
             .collect(),
+        Value::Targets(targets) => targets
+            .iter()
+            .map(|entry| {
+                let target = LanguageTarget {
+                    file: FileKey::of(root, Utf8Path::new(&entry.file)),
+                    ontology: entry.ontology.clone(),
+                    closure: entry.closure.clone(),
+                };
+                let (ontology, closure) = crate::diagnostic::language::shown(&target);
+                let value = SettingValueDto::Targets { ontology, closure };
+                (target.file.to_string(), value)
+            })
+            .collect(),
         _ => Vec::new(),
     }
 }
@@ -566,6 +607,9 @@ fn option_state(settings: &Settings, spec: &Spec) -> SettingStateDto {
     let (value, origin) = settings
         .value(spec.key)
         .unwrap_or_else(|| ((spec.default)(), Layer::Default));
+    let root = settings
+        .project()
+        .map_or(Utf8Path::new(""), |project| project.root());
     SettingStateDto {
         key: spec.key.to_owned(),
         value: SettingValueDto::of(spec, &value),
@@ -591,7 +635,7 @@ fn option_state(settings: &Settings, spec: &Spec) -> SettingStateDto {
                     name,
                     value,
                 };
-                named_values(&value).into_iter().map(entry)
+                named_values(root, &value).into_iter().map(entry)
             })
             .collect(),
         problems: settings
@@ -648,16 +692,21 @@ pub(crate) fn checked(
     Ok(Change::of(spec.key, value))
 }
 
-/// As [`checked`], for the entry `name` of a table of rules or groups. Any entry can be removed. On the first layer
-/// that can set it, a value that says no more than Noesis does by itself removes the entry.
+/// As [`checked`], for the entry `name` of a table of rules or groups or of the targets in the project folder `root`. Any
+/// entry can be removed. On the first layer that can set it, a value that says no more than Noesis does by itself
+/// removes the entry.
 pub(crate) fn checked_entry(
     layer: Layer,
+    root: Option<&Utf8Path>,
     key: &str,
     name: &str,
     value: Option<SettingValueDto>,
 ) -> Result<Change, ApiError> {
     let spec = settable(layer, key)?;
     let name = name.trim();
+    if spec.kind == Kind::Targets {
+        return checked_targets(spec, root.unwrap_or(Utf8Path::new("")), name, value);
+    }
     let rule = |setting| Value::Rules(BTreeMap::from([(name.to_owned(), setting)]));
     // The table with this entry alone, as reading it gives it; the value as it is written; whether it is the default.
     let (table, value, default) = match (spec.kind, value) {
@@ -693,6 +742,40 @@ pub(crate) fn checked_entry(
         name,
         (!says_nothing).then_some(value),
     ))
+}
+
+/// The change of the targets of the file `name` in the project folder `root` to `value`; none remove the entry.
+fn checked_targets(
+    spec: &'static Spec,
+    root: &Utf8Path,
+    name: &str,
+    value: Option<SettingValueDto>,
+) -> Result<Change, ApiError> {
+    let key = FileKey::of(root, Utf8Path::new(name));
+    let (ontology, closure) = match value {
+        None => return Ok(Change::entry(spec.key, key.as_str(), None)),
+        Some(SettingValueDto::Targets { ontology, closure }) => (ontology, closure),
+        Some(_) => {
+            return Err(ApiError::Invalid(msg!(
+                "error-setting-value",
+                key = code(spec.key)
+            )));
+        }
+    };
+    if !key.is_inside() {
+        return Err(ApiError::Invalid(msg!(
+            "error-outside-project",
+            file = file(key.path(root))
+        )));
+    }
+    let entry = TargetEntry {
+        file: key.to_string(),
+        ontology: crate::diagnostic::language::written(&ontology)?,
+        closure: crate::diagnostic::language::written(&closure)?,
+    };
+    let none = entry.ontology.is_empty() && entry.closure.is_empty();
+    let value = (!none).then(|| Value::Targets(vec![entry]));
+    Ok(Change::entry(spec.key, key.as_str(), value))
 }
 
 /// What setting the option `key` to `value` would come to: the value as the settings then give it, or what does not

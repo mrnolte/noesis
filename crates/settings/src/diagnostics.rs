@@ -81,7 +81,7 @@ pub fn with_project_rule(
         RuleSetting::Severity(severity) => Value::Text(severity.clone()),
     });
     let change = Change::entry(DIAGNOSTICS_RULES.key(), rule, value);
-    plan_values(&root.join(PROJECT_SETTINGS), &[change])
+    plan_values(&root.join(PROJECT_SETTINGS), Some(root), &[change])
 }
 
 #[cfg(test)]
@@ -116,7 +116,10 @@ mod tests {
         on: Option<bool>,
     ) -> Result<(), SettingsError> {
         let change = Change::entry(DIAGNOSTICS_GROUPS.key(), group, on.map(Value::Bool));
-        write(root, plan_values(&root.join(PROJECT_SETTINGS), &[change]))
+        write(
+            root,
+            plan_values(&root.join(PROJECT_SETTINGS), Some(root), &[change]),
+        )
     }
 
     #[test]

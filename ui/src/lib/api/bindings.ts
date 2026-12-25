@@ -3422,13 +3422,16 @@ export type SettingAtDto = {
 	value: SettingValueDto,
 };
 
-/**  A change of one option on one layer, or of one entry of an option that is a table of rules or groups. */
+/**
+ *  A change of one option on one layer, or of one entry of an option that is a table of rules or groups or the language
+ *  targets.
+ */
 export type SettingChangeDto = {
 	/**  The layer. */
 	layer: SettingLayer,
 	/**  The option. */
 	key: string,
-	/**  The name of the entry; `None` for the option as a whole. */
+	/**  The name of the entry, for targets the key of the file; `None` for the option as a whole. */
 	entry: string | null,
 	/**
 	 *  Its value there, for a rule a switch or the name of a severity; `None` removes it, so that the layer before
@@ -3453,13 +3456,13 @@ export type SettingChoiceDto = {
 	label: Message,
 };
 
-/**  The value a layer gives an entry of a table. */
+/**  The value a layer gives an entry of a table or of the targets. */
 export type SettingEntryDto = {
 	/**  The layer. */
 	layer: SettingLayer,
-	/**  The name of the entry: a rule or a group. */
+	/**  The name of the entry: a rule, a group, or the key of a file. */
 	name: string,
-	/**  The value: whether it is on, or for a rule the name of its severity. */
+	/**  The value: whether it is on, for a rule the name of its severity, or the targets. */
 	value: SettingValueDto,
 };
 
@@ -3490,7 +3493,7 @@ export type SettingProblemDto = {
 	layer: SettingLayer,
 	/**  The entry of the value of that layer it is about, counted from 0; `None` for the option as a whole. */
 	index: number | null,
-	/**  The name of the entry it is about in a table of rules or groups; `None` for the option as a whole. */
+	/**  The name of the entry it is about, as [`SettingEntryDto`] has it; `None` for the option as a whole. */
 	entry: string | null,
 	/**  What is wrong. */
 	message: Message,
@@ -3511,7 +3514,7 @@ export type SettingSpecDto = {
 	unit: Message | null,
 	/**  What to choose from, for `choice` and `theme`. */
 	choices: SettingChoiceDto[],
-	/**  The value without any setting; `None` for kinds with commands of their own. */
+	/**  The value without any setting; `None` for kinds that show entry by entry. */
 	default: SettingValueDto | null,
 	/**  Its name. */
 	title: Message,
@@ -3531,13 +3534,13 @@ export type SettingSpecDto = {
 export type SettingStateDto = {
 	/**  The option. */
 	key: string,
-	/**  Its value in effect; `None` for kinds with commands of their own. */
+	/**  Its value in effect; `None` for kinds that show entry by entry. */
 	value: SettingValueDto | null,
 	/**  The layer that value comes from. */
 	origin: SettingLayer,
 	/**  The layers that set it, in their order, each with its value. */
 	set: SettingAtDto[],
-	/**  The entries of a table of rules or groups on each layer, also those Noesis does not know. */
+	/**  The entries of a table of rules or groups or of the targets on each layer, also those Noesis does not know. */
 	entries: SettingEntryDto[],
 	/**  What is wrong with it in the files. */
 	problems: SettingProblemDto[],
@@ -3556,7 +3559,14 @@ export type SettingValueDto =
 /**  Texts by name, in their order. */
 { type: "Map"; value: ([string, string])[] } | 
 /**  The sources of names in their order. */
-{ type: "Names"; value: NameSourceDto[] };
+{ type: "Names"; value: NameSourceDto[] } | 
+/**  The language targets of a file, those of the ontology and of its imports closure. */
+{ type: "Targets"; value: {
+	/**  Of the ontology itself. */
+	ontology: string[],
+	/**  Of its imports closure. */
+	closure: string[],
+} };
 
 /**  A value that risks something. */
 export type SettingWarningDto = {

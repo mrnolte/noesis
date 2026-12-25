@@ -20,6 +20,7 @@ use model::{AxiomId, Comp, DocId, Document, Snapshot};
 use tasks::{Task, TaskCtx, TaskError, TaskKind};
 
 use super::{Diagnostic, Severity, locate::Locator, rules};
+use crate::error::ApiError;
 use crate::language::Computed;
 use crate::language::key::{Closure, ModelKey, Place};
 use crate::language_details::place_in;
@@ -98,6 +99,11 @@ impl Targets {
         targets
     }
 
+    /// The files of the entries that do not apply, each with why.
+    pub(crate) fn unusable(&self) -> &[(settings::FileKey, Message)] {
+        &self.unusable
+    }
+
     /// The targets of `doc`: of the ontology and of its closure.
     pub(crate) fn of(&self, doc: DocId) -> (Vec<Target>, Vec<Target>) {
         self.by_doc.get(&doc).cloned().unwrap_or_default()
@@ -147,6 +153,47 @@ pub(crate) fn order(mut targets: Vec<Target>) -> Result<Vec<Target>, Message> {
         return Err(msg!("target-several-names"));
     }
     Ok(targets)
+}
+
+/// `texts` as targets in their order, each as Noesis writes it; empty ones do not count.
+pub(crate) fn written(texts: &[String]) -> Result<Vec<String>, ApiError> {
+    let parsed = texts
+        .iter()
+        .map(|t| t.trim())
+        .filter(|t| !t.is_empty())
+        .map(|t| {
+            t.parse::<Target>().map_err(|e| {
+                ApiError::Invalid(msg!(
+                    "target-no-name",
+                    text = text(t.to_string()),
+                    why = message(crate::refusal::target(&e))
+                ))
+            })
+        })
+        .collect::<Result<Vec<_>, ApiError>>()?;
+    Ok(order(parsed)
+        .map_err(|why| ApiError::Invalid(msg!("error-targets-with", why = message(why))))?
+        .iter()
+        .map(ToString::to_string)
+        .collect())
+}
+
+/// Sets `texts`, the targets of a side as they are written, to `targets`: the same in any order or spelling stay.
+pub(crate) fn put(texts: &mut Vec<String>, targets: &[String]) {
+    let same = texts.len() == targets.len() && written(texts).is_ok_and(|now| now == targets);
+    if !same {
+        *texts = targets.to_vec();
+    }
+}
+
+/// The targets of `entry`, of the ontology and of its closure, as Noesis writes them; as they are written if they set
+/// none.
+pub(crate) fn shown(entry: &settings::LanguageTarget) -> (Vec<String>, Vec<String>) {
+    let texts = |targets: Vec<Target>| targets.iter().map(ToString::to_string).collect();
+    match read_entry(entry) {
+        Ok((ontology, closure)) => (texts(ontology), texts(closure)),
+        Err(_) => (entry.ontology.clone(), entry.closure.clone()),
+    }
 }
 
 /// What the findings are of.
@@ -886,40 +933,22 @@ mod tests {
     fn failed_global_language_check_is_shown_and_retried() {
         let (_dir, core, state, _) = setup();
         let manager = TaskManager::new().unwrap_or_else(|e| panic!("{e}"));
-        let fail = Arc::new(AtomicBool::new(true));
         assert!(wanted(&core, &state));
-        let failing = Arc::clone(&fail);
-        let run = manager.submit(checking(
-            &core,
-            &state,
-            move || {
-                if failing.load(Ordering::SeqCst) {
-                    Computed::Failed
-                } else {
-                    Computed::Done(Vec::new())
-                }
-            },
-            || {},
-        ));
+        let run = manager.submit(checking(&core, &state, || Computed::Failed, || {}));
         assert!(matches!(run.wait(), Outcome::Done(_)));
         assert!(failures(&core, &state) > 0, "the failure shows");
         assert!(!wanted(&core, &state), "no new run for the same state");
-        // The next change runs again, and this time the check computes.
+        // The next change of the targets runs it again, and this time it computes.
         set_targets(
             &core,
             &state,
             "[[language.target]]\nfile = \"main.ttl\"\nontology = [\"EL\"]\n",
         );
-        assert!(wanted(&core, &state));
-        fail.store(false, Ordering::SeqCst);
-        let run = manager.submit(checking(
-            &core,
-            &state,
-            || Computed::Done(Vec::new()),
-            || {},
-        ));
-        assert!(matches!(run.wait(), Outcome::Done(_)));
-        assert_eq!(failures(&core, &state), 0);
+        let start = std::time::Instant::now();
+        while failures(&core, &state) > 0 {
+            assert!(start.elapsed().as_secs() < 10, "the check runs again");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     #[test]

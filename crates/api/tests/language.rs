@@ -1167,3 +1167,215 @@ fn language_page_pairs_the_replaced_axiom_with_its_current_violation() {
         );
     }
 }
+
+const TARGETS: &str = "language.target";
+
+/// The change of the targets of `file` in the settings; none on both sides remove its entry.
+fn of_targets(file: &str, ontology: &[&str], closure: &[&str]) -> api::SettingChangeDto {
+    let texts = |of: &[&str]| of.iter().map(|text| (*text).to_owned()).collect();
+    api::SettingChangeDto {
+        layer: api::SettingLayer::Project,
+        key: TARGETS.to_owned(),
+        entry: Some(file.to_owned()),
+        value: Some(api::SettingValueDto::Targets {
+            ontology: texts(ontology),
+            closure: texts(closure),
+        }),
+    }
+}
+
+fn change(open: &Open, changes: Vec<api::SettingChangeDto>) -> Result<(), api::ApiError> {
+    open.core
+        .change_settings(Some(&open.info.root), changes, &[])
+        .map(|_| ())
+}
+
+/// A file with the targets of its ontology and closure, and what is wrong with the entry.
+type ShownTargets = (String, Vec<String>, Vec<String>, Option<String>);
+
+/// The targets as the settings dialog shows them.
+fn shown_targets(open: &Open) -> Vec<ShownTargets> {
+    let state = open.core.settings_state();
+    let option = state.options.iter().find(|o| o.key == TARGETS).unwrap();
+    option
+        .entries
+        .iter()
+        .map(|entry| {
+            let api::SettingValueDto::Targets { ontology, closure } = entry.value.clone() else {
+                panic!("{entry:?}");
+            };
+            let why = option
+                .problems
+                .iter()
+                .find(|problem| problem.entry.as_ref() == Some(&entry.name))
+                .map(|problem| problem.message.id.to_string());
+            (entry.name.clone(), ontology, closure, why)
+        })
+        .collect()
+}
+
+/// Whether the views are told that the language of `doc` changed.
+fn told(open: &Open, doc: DocId) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(10) {
+        if let Ok(Event::LanguageChanged(changed)) =
+            open.events.recv_timeout(Duration::from_millis(100))
+            && changed.doc == doc.into()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whoever changes the targets, the views and the problems follow.
+#[test]
+fn targets_set_in_the_settings_check_the_ontology() {
+    let open = project(&[("inv.ofn", INVERSE)]);
+    let inv = doc(&open, "inv.ofn");
+    let exceeded = |open: &Open| problems(open, "project.profile-exceeded").len();
+    assert_eq!(exceeded(&open), 0);
+    settled(&open, inv);
+    while open.events.try_recv().is_ok() {}
+
+    change(&open, vec![of_targets("inv.ofn", &["ALC", "RL"], &[])]).unwrap();
+    assert!(told(&open, inv), "of the change");
+    assert_eq!(
+        shown_targets(&open),
+        [(
+            "inv.ofn".to_owned(),
+            vec!["RL".to_owned(), "ALC".to_owned()],
+            vec![],
+            None
+        )]
+    );
+    assert!(exceeded(&open) > 0);
+    settled(&open, inv);
+    while open.events.try_recv().is_ok() {}
+
+    open.core.undo().unwrap();
+    assert!(told(&open, inv), "of the undo");
+    assert_eq!(exceeded(&open), 0);
+    assert!(shown_targets(&open).is_empty());
+}
+
+#[test]
+fn a_second_logic_is_refused() {
+    let open = project(&[("inv.ofn", INVERSE)]);
+    let refused = |file: &str, ontology: &[&str], closure: &[&str]| {
+        change(&open, vec![of_targets(file, ontology, closure)])
+            .err()
+            .map(|err| err.message().id.to_string())
+            .unwrap_or_else(|| panic!("{file} {ontology:?} {closure:?} is set"))
+    };
+    assert_eq!(
+        refused("inv.ofn", &["ALC", "SHIQ"], &[]),
+        "error-targets-with"
+    );
+    assert_eq!(refused("inv.ofn", &["EL"], &["ALX"]), "target-no-name");
+    assert_eq!(refused("../inv.ofn", &["EL"], &[]), "error-outside-project");
+    assert!(!open.info.root.join(".noesis/settings.toml").exists());
+}
+
+/// Entries that do not apply are listed with the reason and can be removed, whatever is wrong with them.
+#[test]
+fn targets_of_a_missing_file_can_be_removed() {
+    let settings = "[[language.target]]\nfile = \"gone.ofn\"\nontology = \"ALC\"\n\n\
+        [[language.target]]\nfile = \"../beside.ofn\"\n\n\
+        [[language.target]]\nfile = \"inv.ofn\"\nontology = \"ALX\"\nclosure = \"EL\"\n";
+    let open = project(&[("inv.ofn", INVERSE), (".noesis/settings.toml", settings)]);
+    let found = shown_targets(&open);
+    let why: Vec<Option<&str>> = found.iter().map(|(_, _, _, why)| why.as_deref()).collect();
+    assert_eq!(
+        why,
+        [
+            Some("target-no-file"),
+            Some("target-no-file"),
+            Some("target-no-name")
+        ]
+    );
+    assert_eq!(found[2].1, ["ALX"], "as it is written, to correct it");
+    let file = open.info.root.join(".noesis/settings.toml");
+    for (name, ..) in &found {
+        let removed = api::SettingChangeDto {
+            value: None,
+            ..of_targets(name, &[], &[])
+        };
+        change(&open, vec![removed]).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(
+            shown_targets(&open).iter().all(|(left, ..)| left != name),
+            "{name}: {}",
+            fs::read_to_string(&file).unwrap()
+        );
+    }
+    assert!(shown_targets(&open).is_empty());
+    for _ in &found {
+        open.core.undo().unwrap();
+    }
+    assert_eq!(fs::read_to_string(&file).unwrap(), settings);
+}
+
+/// Both sides and another option are one step; what is not changed stays as it is written.
+#[test]
+fn targets_of_both_sides_change_in_one_step() {
+    let settings = "version = 1\n\n[[language.target]]\nfile = \"other.ofn\" # theirs\nclosure = [\"DL\"]\n\n\
+        [[language.target]]\nfile = \"inv.ofn\"\n# until spring\nontology = [ \" EL\" ] # simple\n";
+    let open = project(&[
+        ("inv.ofn", INVERSE),
+        ("other.ofn", "Ontology(<http://example.com/other>)"),
+        (".noesis/settings.toml", settings),
+    ]);
+    let file = open.info.root.join(".noesis/settings.toml");
+    let name = api::SettingChangeDto {
+        layer: api::SettingLayer::Project,
+        key: "project.name".to_owned(),
+        entry: None,
+        value: Some(api::SettingValueDto::Text("Inverse".to_owned())),
+    };
+    change(
+        &open,
+        vec![of_targets("inv.ofn", &["EL"], &["SHIQ", "DL"]), name],
+    )
+    .unwrap();
+    let written = fs::read_to_string(&file).unwrap();
+    assert!(
+        written.contains("# until spring\nontology = [ \" EL\" ] # simple\n"),
+        "{written}"
+    );
+    assert!(
+        written.contains("closure = [\"DL\", \"SHIQ\"]"),
+        "{written}"
+    );
+    assert!(
+        written.contains("# theirs\nclosure = [\"DL\"]"),
+        "{written}"
+    );
+    assert!(written.contains("name = \"Inverse\""), "{written}");
+    open.core.undo().unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), settings);
+    assert!(open.core.undo_state().unwrap().undo.is_none());
+
+    change(&open, vec![of_targets("inv.ofn", &["QL"], &["EL"])]).unwrap();
+    let written = fs::read_to_string(&file).unwrap();
+    assert!(
+        written.contains("# until spring\nontology = \"QL\" # simple\n"),
+        "{written}"
+    );
+}
+
+#[test]
+fn targets_taken_back_tell_the_views() {
+    use api::language::TargetSide;
+    let open = project(&[("inv.ofn", INVERSE)]);
+    let inv = doc(&open, "inv.ofn");
+    settled(&open, inv);
+    open.core
+        .set_language_targets(inv, TargetSide::Ontology, &[], &["ALC".to_owned()])
+        .unwrap();
+    assert!(told(&open, inv), "of the change");
+    settled(&open, inv);
+    problems(&open, "project.profile-exceeded");
+    while open.events.try_recv().is_ok() {}
+    open.core.undo().unwrap();
+    assert!(told(&open, inv), "of the undo");
+}

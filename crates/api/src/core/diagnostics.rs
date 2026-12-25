@@ -888,8 +888,8 @@ impl Core {
         self.inner.tasks.user_input();
         let state = self.project()?;
         let root = state.settings_to_change()?;
-        let expected = Self::targets_written(expected)?;
-        let target = Self::targets_written(targets)?;
+        let expected = crate::diagnostic::language::written(expected)?;
+        let target = crate::diagnostic::language::written(targets)?;
         let file = self.target_file(&state, doc)?;
         let label = if target.is_empty() {
             msg!("undo-remove-targets")
@@ -916,10 +916,7 @@ impl Core {
                         *found.borrow_mut() = Some(shown);
                         return Err(changed);
                     }
-                    // The same targets in any order or spelling stay as they are written.
-                    if shown != target || texts.len() != target.len() {
-                        texts.clone_from(&target);
-                    }
+                    crate::diagnostic::language::put(texts, &target);
                     Ok(())
                 })
             },
@@ -927,37 +924,7 @@ impl Core {
         if let Some(current) = found.into_inner() {
             return Ok(TargetsSet::Changed { current });
         }
-        let applied = applied?;
-        if applied.effect {
-            self.check_language(&state, &self.inner.snapshots.latest());
-            self.inner
-                .events
-                .send(&Event::LanguageChanged(LanguageChanged { doc: doc.into() }));
-        }
-        Ok(TargetsSet::Set { applied })
-    }
-
-    /// `texts` as targets in their order, each as Noesis writes it.
-    fn targets_written(texts: &[String]) -> Result<Vec<String>, ApiError> {
-        let parsed = texts
-            .iter()
-            .map(|t| t.trim())
-            .filter(|t| !t.is_empty())
-            .map(|t| {
-                t.parse::<model::language::Target>().map_err(|e| {
-                    ApiError::Invalid(msg!(
-                        "target-no-name",
-                        text = text(t.to_string()),
-                        why = message(crate::refusal::target(&e))
-                    ))
-                })
-            })
-            .collect::<Result<Vec<_>, ApiError>>()?;
-        Ok(crate::diagnostic::language::order(parsed)
-            .map_err(|why| ApiError::Invalid(msg!("error-targets-with", why = message(why))))?
-            .iter()
-            .map(ToString::to_string)
-            .collect())
+        Ok(TargetsSet::Set { applied: applied? })
     }
 
     /// `text` read as a target: as Noesis writes it (`EL`, `SHIQ(D)`), or [`ApiError::Invalid`] with why

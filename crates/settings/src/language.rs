@@ -79,10 +79,10 @@ pub fn with_language_target_changed<E: From<SettingsError>>(
     }
     let before = target.clone();
     change(&mut target)?;
-    if target == before {
-        return Ok(doc.unchanged());
+    if target != before && set_target(&mut doc, root, &target)? {
+        return Ok(doc.planned()?);
     }
-    Ok(write_target(doc, root, &target)?)
+    Ok(doc.unchanged())
 }
 
 /// The targets `item` holds, one text or an array of them, without surrounding space and empty ones; `other` is told
@@ -109,23 +109,25 @@ pub(crate) fn target_texts(item: Option<&Item>, mut other: impl FnMut(&Value)) -
         .collect()
 }
 
-fn write_target(
-    mut doc: SettingsDocument,
+/// Sets the targets of `target.file` in `doc` as [`with_language_target`] says; `false` if there was no entry to remove.
+/// A side that has its targets already stays as it is written.
+pub(crate) fn set_target(
+    doc: &mut SettingsDocument,
     root: &Utf8Path,
     target: &LanguageTarget,
-) -> Result<Planned, SettingsError> {
+) -> Result<bool, SettingsError> {
     let file = Some(&target.file);
     if target.ontology.is_empty() && target.closure.is_empty() {
         let Some(list) = doc.existing_tables_mut(&LANGUAGE, TARGET)? else {
-            return Ok(doc.unchanged());
+            return Ok(false);
         };
         let before = list.len();
         list.retain(|table| entry_file(root, table).as_ref() != file);
         if list.len() == before {
-            return Ok(doc.unchanged());
+            return Ok(false);
         }
         doc.prune(&TARGETS);
-        return doc.planned();
+        return Ok(true);
     }
     let list = doc.tables_mut(&LANGUAGE, TARGET)?;
     let mut first = None;
@@ -152,6 +154,9 @@ fn write_target(
         .get_mut(at)
         .ok_or_else(|| syntax(root, Unfit::LostEntry("language.target".to_owned())))?;
     for (key, texts) in [("ontology", &target.ontology), ("closure", &target.closure)] {
+        if target_texts(table.get(key), |_| {}) == *texts {
+            continue;
+        }
         match texts.as_slice() {
             [] => {
                 table.remove(key);
@@ -165,7 +170,7 @@ fn write_target(
             }
         }
     }
-    doc.planned()
+    Ok(true)
 }
 
 /// Moves the entries of the files `moves` (from, to) in `doc` to their new files, all at once, so that swapped or

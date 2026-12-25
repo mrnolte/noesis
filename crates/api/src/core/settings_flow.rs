@@ -5,13 +5,16 @@
 use std::sync::{Arc, MutexGuard, PoisonError};
 
 use camino::{Utf8Path, Utf8PathBuf};
-use settings::{Applies, Change, Layer, ProjectLayers, Settings, Value, options};
+use settings::{
+    Applies, Change, FileKey, LanguageTarget, Layer, ProjectLayers, Settings, Value, options,
+};
 
 use super::{Core, Request};
+use crate::diagnostic::language::Targets;
 use crate::diagnostic::suppress::SuppressionDto;
 use crate::dto::AppliedDto;
 use crate::error::ApiError;
-use crate::event::{Event, ProjectRenamed, SettingsChanged};
+use crate::event::{Event, LanguageChanged, ProjectRenamed, SettingsChanged};
 use crate::message::msg;
 use crate::project::ProjectState;
 use crate::settings_checks::CHECKS;
@@ -55,7 +58,12 @@ impl Core {
             Some(state) => state.settings(),
             None => self.settings(),
         };
-        SettingsStateDto::of(&settings, state.is_some())
+        let mut shown = SettingsStateDto::of(&settings, state.is_some());
+        if let Some(state) = &state {
+            let snapshot = self.inner.snapshots.latest();
+            shown.add_unusable(Targets::read(state, &snapshot).unusable());
+        }
+        shown
     }
 
     fn lock_in_effect(&self) -> MutexGuard<'_, Option<Arc<Settings>>> {
@@ -187,16 +195,61 @@ impl Core {
         if applies(Applies::Recheck) || !after.problems().eq(before.problems()) {
             self.diagnostics_reset();
         }
+        if changed.contains(&options::LANGUAGE_TARGETS.key()) {
+            self.targets_changed(before, after);
+        }
     }
 
-    /// `changes` of `layer` with the entries of `rendering.names` that the file has already as it spells them.
+    /// Checks the ontologies against their targets in `after` and tells the views of each whose targets differ from
+    /// those in `before`.
+    fn targets_changed(&self, before: &Settings, after: &Settings) {
+        // Reloading may have made a new state.
+        let Ok(state) = self.project() else {
+            return;
+        };
+        self.check_language(&state, &self.inner.snapshots.latest());
+        let (was, is) = (before.language_targets(), after.language_targets());
+        for document in &state.documents {
+            let file = FileKey::of(&state.root, &document.path);
+            let of = |targets: &[LanguageTarget]| targets.iter().find(|t| t.file == file).cloned();
+            if of(&was) != of(&is) {
+                self.inner
+                    .events
+                    .send(&Event::LanguageChanged(LanguageChanged {
+                        doc: document.id.into(),
+                    }));
+            }
+        }
+    }
+
+    /// `changes` of `layer` with the entries of `rendering.names` and the targets that the file has already as it
+    /// spells them.
     fn as_spelled(&self, layer: Layer, changes: &mut [Change]) {
-        let names = options::RENDERING_NAMES.key();
-        for Change { value, .. } in changes.iter_mut().filter(|change| change.key == names) {
-            if let Some(Value::List(new)) = value
-                && let Some(Value::List(old)) = self.settings().value_at(names, layer)
-            {
-                crate::view::keep_spelling(&old, new);
+        let settings = self.settings();
+        for change in changes {
+            match &mut change.value {
+                Some(Value::List(new)) if change.key == options::RENDERING_NAMES.key() => {
+                    if let Some(Value::List(old)) = settings.value_at(change.key, layer) {
+                        crate::view::keep_spelling(&old, new);
+                    }
+                }
+                Some(Value::Targets(new)) => {
+                    let targets = settings.language_targets();
+                    for entry in new {
+                        let Some(old) = targets.iter().find(|t| t.file == *entry.file) else {
+                            continue;
+                        };
+                        for (old, new) in [
+                            (&old.ontology, &mut entry.ontology),
+                            (&old.closure, &mut entry.closure),
+                        ] {
+                            let mut texts = old.clone();
+                            crate::diagnostic::language::put(&mut texts, new);
+                            *new = texts;
+                        }
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -233,12 +286,14 @@ impl Core {
         changes: Vec<SettingChangeDto>,
         unsuppress: &[SuppressionDto],
     ) -> Result<AppliedDto, ApiError> {
+        let open = self.project().ok();
+        let root = open.as_ref().and_then(|state| state.settings_root());
         let changes = changes
             .into_iter()
             .map(|change| {
                 let layer = Layer::from(change.layer);
                 let change = match &change.entry {
-                    Some(name) => checked_entry(layer, &change.key, name, change.value)?,
+                    Some(name) => checked_entry(layer, root, &change.key, name, change.value)?,
                     None => checked(layer, &change.key, change.value)?,
                 };
                 Ok((layer, change))
@@ -332,7 +387,7 @@ fn project_plans(
         .iter()
         .map(|(layer, own)| {
             let file = settings_file(root, *layer);
-            let planned = settings::plan_values(&file, own)?;
+            let planned = settings::plan_values(&file, Some(root), own)?;
             Ok((file, planned))
         })
         .collect::<Result<Vec<_>, ApiError>>()?;

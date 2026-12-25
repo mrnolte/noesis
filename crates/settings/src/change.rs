@@ -7,7 +7,9 @@ use toml_edit::{Array, ArrayOfTables, Item, Table, value};
 use crate::SettingsError;
 use crate::document::{Planned, SettingsDocument, set};
 use crate::entries::set_list;
-use crate::schema::Setting;
+use crate::key::FileKey;
+use crate::language::{LanguageTarget, set_target};
+use crate::schema::{Kind, Setting};
 use crate::value::{SettingValue, Value};
 
 /// The name of the user settings file in its folder.
@@ -31,18 +33,20 @@ pub fn plan<T: SettingValue>(
 ) -> Result<Planned, SettingsError> {
     plan_values(
         path,
+        None,
         &[Change::of(setting.key(), value.map(SettingValue::to_value))],
     )
 }
 
-/// A change of an option in a settings file, or of one entry of an option that is a table.
+/// A change of an option in a settings file, or of one entry of an option that is a table or the language targets.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
     /// The option.
     pub key: &'static str,
-    /// The name of the entry; `None` for the option as a whole.
+    /// The name of the entry, for targets the file; `None` for the option as a whole.
     pub entry: Option<String>,
-    /// The value in the shared form, for an entry a [`Value::Bool`] or a [`Value::Text`]; `None` removes it.
+    /// The value in the shared form, for an entry a [`Value::Bool`], a [`Value::Text`] or [`Value::Targets`] with this
+    /// one; `None` removes it.
     pub value: Option<Value>,
 }
 
@@ -66,8 +70,12 @@ impl Change {
 }
 
 /// As [`plan`], for several options and entries at once. Of two changes of the same the later counts; an option
-/// changes as a whole before its entries do.
-pub fn plan_values(path: &Utf8Path, changes: &[Change]) -> Result<Planned, SettingsError> {
+/// changes as a whole before its entries do. `root`, the project folder, makes the names of files in the file.
+pub fn plan_values(
+    path: &Utf8Path,
+    root: Option<&Utf8Path>,
+    changes: &[Change],
+) -> Result<Planned, SettingsError> {
     let mut doc = SettingsDocument::open(path)?;
     let mut changed = false;
     for Change { key, value, .. } in changes.iter().filter(|change| change.entry.is_none()) {
@@ -75,13 +83,32 @@ pub fn plan_values(path: &Utf8Path, changes: &[Change]) -> Result<Planned, Setti
     }
     for Change { key, entry, value } in changes {
         if let Some(name) = entry {
-            changed |= change_entry(&mut doc, key, name, value.clone())?;
+            changed |= match crate::options::spec(key).map(|spec| spec.kind) {
+                Some(Kind::Targets) => {
+                    let root = root.unwrap_or(Utf8Path::new(""));
+                    set_target(&mut doc, root, &target(root, name, value.as_ref()))?
+                }
+                _ => change_entry(&mut doc, key, name, value.clone())?,
+            };
         }
     }
     if changed {
         doc.planned()
     } else {
         Ok(doc.unchanged())
+    }
+}
+
+/// The targets of the file `name` in the project folder `root` as `value` has them; none without one.
+fn target(root: &Utf8Path, name: &str, value: Option<&Value>) -> LanguageTarget {
+    let entry = match value {
+        Some(Value::Targets(entries)) => entries.first(),
+        _ => None,
+    };
+    LanguageTarget {
+        file: FileKey::of_entry(root, name),
+        ontology: entry.map(|of| of.ontology.clone()).unwrap_or_default(),
+        closure: entry.map(|of| of.closure.clone()).unwrap_or_default(),
     }
 }
 

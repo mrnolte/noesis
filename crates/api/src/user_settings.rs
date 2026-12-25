@@ -167,12 +167,12 @@ impl UserSettings {
     /// Sets each option of `changes`, checked before, in one write of the user's file (`None` removes it), reads the
     /// file again and tells the listeners.
     pub(crate) fn change_values(&self, changes: &[settings::Change]) -> Result<(), ApiError> {
-        self.change(|path| settings::plan_values(path, changes))
+        self.change(|path| settings::plan_values(path, None, changes))
     }
 
     /// Whether [`change_values`](Self::change_values) could make `changes` in the file as it is; writes nothing.
     pub(crate) fn plan_values(&self, changes: &[settings::Change]) -> Result<(), ApiError> {
-        settings::plan_values(self.path_to_change()?, changes)?;
+        settings::plan_values(self.path_to_change()?, None, changes)?;
         Ok(())
     }
 

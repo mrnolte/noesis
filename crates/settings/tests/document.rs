@@ -70,7 +70,7 @@ fn set_project_group(
     let change = settings::Change::entry(options::DIAGNOSTICS_GROUPS.key(), group, on);
     write(
         root,
-        settings::plan_values(&root.join(PROJECT_SETTINGS), &[change]),
+        settings::plan_values(&root.join(PROJECT_SETTINGS), None, &[change]),
     )
 }
 
@@ -196,7 +196,7 @@ fn entries_and_an_option() -> [Change; 4] {
 fn several_entries_and_options_change_in_one_plan() {
     let (_dir, root) = folder();
     let path = root.join(PROJECT_SETTINGS);
-    let planned = settings::plan_values(&path, &entries_and_an_option()).unwrap();
+    let planned = settings::plan_values(&path, None, &entries_and_an_option()).unwrap();
     assert_eq!(planned.before, None);
     apply(&root, PROJECT_SETTINGS, planned);
     assert_eq!(name(&root).as_deref(), Some("New"));
@@ -220,11 +220,11 @@ fn several_entries_and_options_change_in_one_plan() {
     apply(
         &root,
         PROJECT_SETTINGS,
-        settings::plan_values(&path, &gone).unwrap(),
+        settings::plan_values(&path, None, &gone).unwrap(),
     );
     assert_eq!(project_text(&root), "version = 1\n");
     assert!(
-        settings::plan_values(&path, &gone)
+        settings::plan_values(&path, None, &gone)
             .unwrap()
             .changes_nothing()
     );
@@ -237,7 +237,7 @@ fn several_entries_and_options_change_in_one_plan() {
     apply(
         &root,
         PROJECT_SETTINGS,
-        settings::plan_values(&path, &reset).unwrap(),
+        settings::plan_values(&path, None, &reset).unwrap(),
     );
     assert_eq!(diagnostics(&root).groups.get("modeling"), Some(&false));
 }
@@ -249,8 +249,12 @@ fn entries_changed_elsewhere_and_comments_stay() {
         "version = 1\n\n# Rules of the team\n[diagnostics.rules]\n# noisy\n\"prefix.unused\" = \"Info\" # for now\n\"owl.punning\" = false # theirs\n",
         "version = 1\n\n# Rules of the team\n[diagnostics.rules]\n# noisy\n\"prefix.unused\" = \"Error\" # for now\n\"owl.punning\" = false # theirs\n\"import.unused\" = false\n\n[diagnostics.groups]\nmodeling = false\n",
         |root| {
-            settings::plan_values(&root.join(PROJECT_SETTINGS), &entries_and_an_option()[..3])
-                .unwrap()
+            settings::plan_values(
+                &root.join(PROJECT_SETTINGS),
+                None,
+                &entries_and_an_option()[..3],
+            )
+            .unwrap()
         },
     );
 }
@@ -266,7 +270,7 @@ fn an_unknown_entry_can_be_removed() {
         Change::entry("diagnostics.rules", "no.rule", None),
         Change::entry("diagnostics.groups", "nothing", None),
     ];
-    let planned = settings::plan_values(&root.join(PROJECT_SETTINGS), &changes).unwrap();
+    let planned = settings::plan_values(&root.join(PROJECT_SETTINGS), None, &changes).unwrap();
     apply(&root, PROJECT_SETTINGS, planned);
     assert_eq!(
         project_text(&root),
@@ -1043,4 +1047,31 @@ proptest::proptest! {
         proptest::prop_assert_eq!(numbers, had, "{}\n{}", text, new);
         proptest::prop_assert!(!crlf || !new.replace("\r\n", "").contains('\n'), "{:?}", new);
     }
+}
+
+/// The targets of a file are an entry like a rule: they change in the same plan, and the others stay as written.
+#[test]
+fn a_language_target_changes_beside_other_options() {
+    let entry = |name: &str, ontology: &[&str]| {
+        let entry = settings::TargetEntry {
+            file: name.to_owned(),
+            ontology: ontology.iter().map(|text| (*text).to_owned()).collect(),
+            closure: Vec::new(),
+        };
+        Change::entry("language.target", name, Some(Value::Targets(vec![entry])))
+    };
+    assert_changed(
+        PROJECT_SETTINGS,
+        "version = 1\n\n[[language.target]]\nfile = \"a.ttl\" # ours\nontology = [\n  \"EL\", # for now\n]\nclosure = \"DL\"\n\n[[language.target]]\nfile = \"empty.ttl\"\n\n[[language.target]]\nfile = \"b.ttl\"\nontology = \"QL\"\n",
+        "version = 1\n\n[[language.target]]\nfile = \"a.ttl\" # ours\nontology = [\n  \"EL\", # for now\n]\n\n[[language.target]]\nfile = \"b.ttl\"\nontology = \"RL\"\n\n[project]\nname = \"New\"\n",
+        |root| {
+            let changes = [
+                entry("a.ttl", &["EL"]),
+                entry("sub/../b.ttl", &["RL"]),
+                Change::entry("language.target", "empty.ttl", None),
+                Change::of("project.name", Some(Value::Text("New".to_owned()))),
+            ];
+            settings::plan_values(&root.join(PROJECT_SETTINGS), Some(root), &changes).unwrap()
+        },
+    );
 }
