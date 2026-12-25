@@ -117,6 +117,8 @@
   /* Ontologies stay distinct from the blue of object properties. */
   --badge-ontology: #6e56cf;
   --badge-catalog: #2f8f80;
+  /* The letter on a badge. */
+  --badge-letter: #ffffff;
   --kind-class: #d9a04a;
   --kind-object: #4aa3e0;
   --kind-data: #5cbf6c;
@@ -481,7 +483,7 @@ button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #fff;
+  color: var(--badge-letter);
   flex: none;
   font-style: normal;
 }

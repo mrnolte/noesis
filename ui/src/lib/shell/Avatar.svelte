@@ -12,7 +12,7 @@
     width: 20px;
     height: 20px;
     border-radius: var(--radius-control);
-    color: var(--text-on-accent);
+    color: var(--badge-letter);
     font-size: 10px;
     font-weight: 700;
     display: inline-flex;
