@@ -35,7 +35,7 @@ export class Suppressed {
   pending = $derived((this.rows ?? []).filter(({ id }) => this.marked.has(id)).map(({ of }) => of));
 
   /** Reads them again. One marked that is gone needs no removing any more; of several alike, whichever went, the marked
-   *  ones count as gone first, so that none goes that was to stay. */
+   *  ones count as gone first, so that none goes that was to stay, and of these those marked together. */
   async load(): Promise<void> {
     const ticket = this.requests.next();
     try {
@@ -52,11 +52,11 @@ export class Suppressed {
         const gone = count - (seen.get(what) ?? 0);
         if (gone <= 0) continue;
         const marked = (this.rows ?? []).flatMap(({ id, of }) => (whatOf(of) === what && this.marked.has(id) ? [id] : []));
-        const together = marked.some((id) => this.together.has(id));
+        const alone = marked.filter((id) => !this.together.has(id)).length;
         this.unmark(marked);
         for (let nth = 0; nth < marked.length - gone; nth++) {
           this.marked.add(`${nth} ${what}`);
-          if (together) this.together.add(`${nth} ${what}`);
+          if (nth >= alone) this.together.add(`${nth} ${what}`);
         }
       }
       this.rows = rows;

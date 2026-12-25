@@ -431,6 +431,26 @@ it("a_suppression_no_longer_orphaned_is_kept_unless_marked_itself", async () => 
   expect(marks()).toEqual([true, false, true]);
 });
 
+it("one_marked_itself_of_several_alike_stays_marked_when_another_goes", async () => {
+  const files = new Files();
+  const orphaned = suppressed(UNUSED, "a.ttl", { stale: msg("settings-none") });
+  files.suppressions = [orphaned, orphaned, orphaned];
+  await opened(files);
+  await until(() => entries().length === 3);
+  click(entries()[1]);
+  press("Remove Orphaned");
+  expect(marks()).toEqual([true, true, true]);
+  files.suppressions = [orphaned, orphaned];
+  await emitCore("DiagnosticsChanged", ALL);
+  await until(() => entries().length === 2);
+  expect(marks()).toEqual([true, true]);
+  // Their place is there again: only what was marked by itself still goes.
+  files.suppressions = [suppressed(UNUSED, "a.ttl"), suppressed(UNUSED, "a.ttl")];
+  await emitCore("DiagnosticsChanged", ALL);
+  await until(() => marks().includes(false));
+  expect(marks()).toEqual([true, false]);
+});
+
 it("the_focus_goes_on_when_its_suppression_is_gone", async () => {
   const files = new Files();
   const of = (...names: string[]) => names.map((file) => suppressed(UNUSED, file));
