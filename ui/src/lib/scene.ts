@@ -1,8 +1,8 @@
 // Helpers of the component scenes: a component mounted in Chromium under fixed conditions,
 // photographed in the dark and the light theme and compared with the reference image of this system
 // (`ui/e2e/references/<os>/components/`, not versioned). Without a reference the first local run creates it; in the CI
-// of every push, which loads none, the scene only has to render; where references are required it fails
-// (`e2e/support/mode.ts`).
+// of every push, which loads none, the scene only has to render and its text to be readable; where references are
+// required it fails (`e2e/support/mode.ts`).
 
 import "./theme/tokens.css";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
@@ -11,6 +11,7 @@ import { expect } from "vitest";
 import { commands, type Locator, page } from "vitest/browser";
 import type { EntityNode, LanguageChoice, ProjectInfo, Theme } from "./api/bindings";
 import { machineView, mfgView, shownAt } from "./fixtures";
+import { unreadable } from "./readable";
 import { uiSettings } from "./settings.svelte";
 import { uiSettingsOf } from "../test/helpers";
 import { language, msg } from "./i18n/i18n.svelte";
@@ -65,8 +66,10 @@ export function setTheme(theme: SceneTheme) {
 /** The app's name of `theme`, for the mocked settings of a page. */
 export const themeOf = (theme: SceneTheme): Theme => (theme === "dark" ? "Dark" : "Light");
 
-/** Compares `locator` (or the whole page) with the reference `name`. */
+/** Checks that the text of the page can be read, with or without a reference, then compares `what` (or the whole page)
+ *  with the reference `name`. */
 export async function shoot(what: Locator | typeof page, name: string) {
+  expect(await unreadable(name), `text of the scene ${name}`).toEqual([]);
   const picture = await commands.pictureOf(name);
   if (picture === "render") return;
   if (picture === "fail") throw new Error(`no reference for the scene ${name}; run \`just ui-accept\` after looking at it`);

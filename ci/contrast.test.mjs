@@ -44,20 +44,21 @@ const CONTENT = [...hovered("--bg-island", "--bg-editor", "--bg-popup", "--bg-po
 /** Where problems are listed and explained. */
 const PROBLEMS = [...hovered("--bg-island", "--bg-popup", "--bg-popup-problem"), "--bg-select", "--bg-hover"];
 
+const KINDS = ["class", "object", "data", "individual", "annotation", "datatype", "literal", "keyword", "punct", "iri"].map((kind) => `--kind-${kind}`);
+
 /** The text colors and the grounds they stand on. */
 const TEXT = [
   { colors: ["--text", "--text-strong", "--text-soft", "--text-muted"], grounds: [...EVERYWHERE, "--bg-tabbar + --hover-tint"] },
   { colors: ["--text-faint", "--link", "--link-hover"], grounds: EVERYWHERE },
-  {
-    colors: ["class", "object", "data", "individual", "annotation", "datatype", "literal", "keyword", "punct", "iri"].map((kind) => `--kind-${kind}`),
-    grounds: CONTENT,
-  },
+  { colors: KINDS, grounds: CONTENT },
   { colors: ["--squiggle-error", "--squiggle-warning", "--squiggle-weak"], grounds: PROBLEMS },
   { colors: ["--diff-removed", "--diff-added"], grounds: ["--bg-popup", ...CHANGED] },
   { colors: ["--warning"], grounds: [...hovered("--bg-island", "--bg-editor", "--bg-popup", ...ROWS), "--bg-hover", "--bg-select"] },
   { colors: ["--warning-text", "--error-text"], grounds: [...hovered("--bg-env", "--bg-island", "--bg-editor", "--bg-popup"), "--bg-hover", "--bg-select", "--bg-error"] },
   { colors: ["--error"], grounds: [...hovered("--bg-env", "--bg-island", "--bg-popup"), "--bg-select"] },
   { colors: ["--success"], grounds: [...hovered("--bg-island", "--bg-editor", "--bg-focus"), "--bg-hover", "--bg-select"] },
+  // The text of a row out of date fades.
+  { colors: ["--text", "--text-soft", ...KINDS], grounds: hovered("--bg-stale"), opacity: 0.6 },
   { colors: ["--info-text"], grounds: ["--bg-island", "--bg-popup", "--bg-info"] },
   { colors: ["--accent"], grounds: ["--bg-island"] },
   { colors: ["--text-on-accent"], grounds: ["--accent", "--accent-hover", "--close-hover"] },
@@ -100,10 +101,11 @@ function short(list, limit) {
   const found = [];
   for (const [theme, tokens] of Object.entries(themes)) {
     const lowest = new Map();
-    for (const { colors, grounds } of list) {
+    for (const { colors, grounds, opacity = 1 } of list) {
       for (const color of colors) {
+        const [r, g, b, a] = parse(`var(${color})`, tokens);
         for (const ground of grounds) {
-          const has = contrast(`var(${color})`, on(tokens, ground), tokens);
+          const has = contrast([r, g, b, a * opacity], on(tokens, ground));
           if (has < limit && has < (lowest.get(color)?.has ?? limit)) lowest.set(color, { theme, color, ground, has });
         }
       }

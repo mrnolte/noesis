@@ -1,0 +1,76 @@
+// Whether the text of a scene can be read: each against the ground it is drawn on, as the browser lays them out, at any
+// size. Not looked at: hover and selected text (the lists of `ci/contrast.test.mjs`), what is disabled, and text that is
+// scrolled out of view.
+
+import axe, { type RunOptions } from "axe-core";
+import { GAPS } from "./theme/contrast-gaps";
+
+/** Text that axe cannot judge in a scene. One without a hit is a mistake, so none outlives its reason. */
+export interface Unjudged {
+  /** What the name of the scene starts with. */
+  scene: string;
+  /** The element the text is in. */
+  within: string;
+  why: string;
+}
+
+const UNJUDGED: readonly Unjudged[] = [
+  { scene: "settings-target-popup-", within: ".dlg", why: "behind the layer that closes the popup; `settings-targets` shows it uncovered" },
+  { scene: "settings-small-", within: ".side", why: "a page cut off at the edge of the list" },
+];
+
+const LIMIT = { expected: 4.5 };
+/** Single letters and signs count as text; large text has no limit of its own. The types of axe lack `checks`. */
+const OPTIONS: RunOptions & { checks: Record<string, { options: object }> } = {
+  runOnly: ["color-contrast"],
+  resultTypes: ["violations", "incomplete"],
+  elementRef: true,
+  checks: { "color-contrast": { options: { ignoreLength: true, ignoreUnicode: false, contrastRatio: { normal: LIMIT, large: LIMIT } } } },
+};
+
+/** What axe says of the text it cannot judge, or that is too pale. */
+interface Finding {
+  messageKey?: string | null;
+  fgColor?: string;
+  bgColor?: string;
+  contrastRatio?: number;
+}
+
+/** The text of the page that cannot be read or judged, in words; `scene` is the name of the picture. */
+export async function unreadable(scene: string, unjudged: readonly Unjudged[] = UNJUDGED): Promise<string[]> {
+  // Drawings lie over text without covering it, such as the frame of a tab; axe takes each for an image.
+  const drawings = document.createElement("style");
+  drawings.textContent = "svg { visibility: hidden !important; }";
+  document.head.append(drawings);
+  const result = await axe.run(document, OPTIONS).finally(() => drawings.remove());
+  const known = gapColors();
+  const here = unjudged.filter((exception) => scene.startsWith(exception.scene));
+  const hit = new Set<Unjudged>();
+  const problems: string[] = [];
+  for (const [list, judged] of [[result.violations, true], [result.incomplete, false]] as const) {
+    for (const node of list.flatMap((rule) => rule.nodes)) {
+      const element = node.element;
+      if (!element) throw new Error(`${scene}: no element for ${node.html}`);
+      const exception = judged ? undefined : here.find(({ within }) => element.closest(within));
+      if (exception) hit.add(exception);
+      if (exception || known.has(getComputedStyle(element).color)) continue;
+      const found = (node.any[0]?.data ?? {}) as Finding;
+      const what = judged ? `${found.fgColor} on ${found.bgColor} has ${found.contrastRatio}:1` : `cannot be judged (${found.messageKey})`;
+      problems.push(`${node.target.flat().join(" ")} “${(element.textContent ?? "").trim().slice(0, 40)}”: ${what}`);
+    }
+  }
+  for (const { within, why } of here.filter((exception) => !hit.has(exception))) problems.push(`no text in ${within} needs the exception: ${why}`);
+  return problems;
+}
+
+/** The colors of the theme that are known to be too pale, as the browser writes them. */
+function gapColors(): Set<string> {
+  const probe = document.createElement("span");
+  document.body.append(probe);
+  const colors = GAPS.filter(({ theme, of }) => of === "text" && theme === document.documentElement.dataset.theme).map(({ color }) => {
+    probe.style.color = `var(${color})`;
+    return getComputedStyle(probe).color;
+  });
+  probe.remove();
+  return new Set(colors);
+}

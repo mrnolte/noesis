@@ -15,6 +15,7 @@ for (const look of LOOKS) {
     const app = target();
     const anchor = document.createElement("button");
     anchor.textContent = made("Move to Ontology…", "In Ontologie verschieben …");
+    anchor.className = "btn";
     anchor.style.margin = "24px";
     app.append(anchor);
     let instance: ReturnType<typeof mount> | null = mount(PickPopup, {

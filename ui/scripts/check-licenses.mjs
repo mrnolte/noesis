@@ -23,6 +23,8 @@ const EXCEPTIONS = {
   "@fontsource/jetbrains-mono": ["OFL-1.1"],
   // CSS transformer of Vite; build tool only, not bundled.
   lightningcss: ["MPL-2.0"],
+  // Checks of the text in the component scenes; test tool only, not bundled.
+  "axe-core": ["MPL-2.0"],
   // Cache of build and test tools; not bundled.
   "lru-cache": ["BlueOak-1.0.0"],
   // Path helper and XML reader of Astro, which builds the website; not in its pages.
