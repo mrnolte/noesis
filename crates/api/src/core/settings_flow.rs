@@ -233,16 +233,17 @@ impl Core {
                         crate::view::keep_spelling(&old, new);
                     }
                 }
-                Some(Value::Targets(new)) => {
+                Some(Value::TargetSides(sides)) => {
                     let targets = settings.language_targets();
-                    for entry in new {
-                        let Some(old) = targets.iter().find(|t| t.file == *entry.file) else {
-                            continue;
-                        };
-                        for (old, new) in [
-                            (&old.ontology, &mut entry.ontology),
-                            (&old.closure, &mut entry.closure),
-                        ] {
+                    let file = change.entry.as_deref();
+                    let Some(old) = targets.iter().find(|t| Some(t.file.as_str()) == file) else {
+                        continue;
+                    };
+                    for (old, new) in [
+                        (&old.ontology, &mut sides.ontology),
+                        (&old.closure, &mut sides.closure),
+                    ] {
+                        if let Some(new) = new {
                             let mut texts = old.clone();
                             crate::diagnostic::language::put(&mut texts, new);
                             *new = texts;

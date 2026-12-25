@@ -40,5 +40,5 @@ pub use schema::{Applies, Kind, Layer, Levels, Setting, Spec};
 pub use suppressions::{
     SUPPRESSIONS, Suppression, read_suppressions, with_suppression, without_suppressions,
 };
-pub use value::{Choice, SettingValue, TargetEntry, Value};
+pub use value::{Choice, SettingValue, TargetEntry, TargetSides, Value};
 pub use wrong::{Form, Unfit, Wrong};

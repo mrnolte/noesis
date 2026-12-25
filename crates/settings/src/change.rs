@@ -8,7 +8,7 @@ use crate::SettingsError;
 use crate::document::{Planned, SettingsDocument, set};
 use crate::entries::set_list;
 use crate::key::FileKey;
-use crate::language::{LanguageTarget, set_target};
+use crate::language::{set_target, target_of};
 use crate::schema::{Kind, Setting};
 use crate::value::{SettingValue, Value};
 
@@ -45,8 +45,8 @@ pub struct Change {
     pub key: &'static str,
     /// The name of the entry, for targets the file; `None` for the option as a whole.
     pub entry: Option<String>,
-    /// The value in the shared form, for an entry a [`Value::Bool`], a [`Value::Text`] or [`Value::Targets`] with this
-    /// one; `None` removes it.
+    /// The value in the shared form, for an entry a [`Value::Bool`], a [`Value::Text`] or
+    /// [`Value::TargetSides`]; `None` removes it.
     pub value: Option<Value>,
 }
 
@@ -86,7 +86,7 @@ pub fn plan_values(
             changed |= match crate::options::spec(key).map(|spec| spec.kind) {
                 Some(Kind::Targets) => {
                     let root = root.unwrap_or(Utf8Path::new(""));
-                    set_target(&mut doc, root, &target(root, name, value.as_ref()))?
+                    change_target(&mut doc, root, name, value.as_ref())?
                 }
                 _ => change_entry(&mut doc, key, name, value.clone())?,
             };
@@ -99,17 +99,35 @@ pub fn plan_values(
     }
 }
 
-/// The targets of the file `name` in the project folder `root` as `value` has them; none without one.
-fn target(root: &Utf8Path, name: &str, value: Option<&Value>) -> LanguageTarget {
-    let entry = match value {
-        Some(Value::Targets(entries)) => entries.first(),
-        _ => None,
-    };
-    LanguageTarget {
-        file: FileKey::of_entry(root, name),
-        ontology: entry.map(|of| of.ontology.clone()).unwrap_or_default(),
-        closure: entry.map(|of| of.closure.clone()).unwrap_or_default(),
+/// Sets the targets of the file `name` in the project folder `root` as `value` says, on what `doc` has of them; without
+/// one its entry goes. `false` if that changes nothing.
+fn change_target(
+    doc: &mut SettingsDocument,
+    root: &Utf8Path,
+    name: &str,
+    value: Option<&Value>,
+) -> Result<bool, SettingsError> {
+    let mut target = target_of(doc, root, &FileKey::of_entry(root, name))?;
+    match value {
+        Some(Value::TargetSides(sides)) => {
+            if sides.ontology.is_none() && sides.closure.is_none() {
+                return Ok(false);
+            }
+            for (side, new) in [
+                (&mut target.ontology, &sides.ontology),
+                (&mut target.closure, &sides.closure),
+            ] {
+                if let Some(new) = new {
+                    side.clone_from(new);
+                }
+            }
+        }
+        _ => {
+            target.ontology.clear();
+            target.closure.clear();
+        }
     }
+    set_target(doc, root, &target)
 }
 
 /// Sets the option `key` in `doc` to `value` or removes it; `false` if there was nothing to remove.
@@ -215,15 +233,15 @@ pub fn write_planned(
     }
 }
 
-/// How `value` is written; `None` for an empty text, which is written as no entry. A list and the entries of a table
-/// change in place instead.
+/// How `value` is written; `None` for an empty text, which is written as no entry. A list, the entries of a
+/// table and the targets of a file change in place instead.
 fn item(written: Value) -> Option<Item> {
     Some(match written {
         Value::Bool(on) => value(on),
         Value::Int(n) => value(n),
         Value::Text(text) if text.trim().is_empty() => return None,
         Value::Text(text) => toml_edit::value(text),
-        Value::List(_) | Value::Map(_) => return None,
+        Value::List(_) | Value::Map(_) | Value::TargetSides(_) => return None,
         Value::Rules(rules) => {
             let mut table = Table::new();
             for (rule, setting) in rules {

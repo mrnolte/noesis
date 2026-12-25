@@ -64,25 +64,35 @@ pub fn with_language_target_changed<E: From<SettingsError>>(
     change: impl FnOnce(&mut LanguageTarget) -> Result<(), E>,
 ) -> Result<Planned, E> {
     let mut doc = SettingsDocument::open(&root.join(PROJECT_SETTINGS))?;
-    let mut target = LanguageTarget {
-        file: file.clone(),
-        ontology: Vec::new(),
-        closure: Vec::new(),
-    };
-    if let Some(list) = doc.existing_tables_mut(&LANGUAGE, TARGET)?
-        && let Some(table) = list
-            .iter()
-            .find(|table| entry_file(root, *table).as_ref() == Some(file))
-    {
-        target.ontology = target_texts(table.get("ontology"), |_| {});
-        target.closure = target_texts(table.get("closure"), |_| {});
-    }
+    let mut target = target_of(&mut doc, root, file)?;
     let before = target.clone();
     change(&mut target)?;
     if target != before && set_target(&mut doc, root, &target)? {
         return Ok(doc.planned()?);
     }
     Ok(doc.unchanged())
+}
+
+/// The targets `doc` has for `file`, those of the entry that is read; none if it has no entry.
+pub(crate) fn target_of(
+    doc: &mut SettingsDocument,
+    root: &Utf8Path,
+    file: &FileKey,
+) -> Result<LanguageTarget, SettingsError> {
+    let list = doc.existing_tables_mut(&LANGUAGE, TARGET)?;
+    let table = list.and_then(|list| {
+        list.iter()
+            .find(|table| entry_file(root, *table).as_ref() == Some(file))
+    });
+    let texts = |side: &str| {
+        let item = table.and_then(|table| table.get(side));
+        target_texts(item, |_| {})
+    };
+    Ok(LanguageTarget {
+        file: file.clone(),
+        ontology: texts("ontology"),
+        closure: texts("closure"),
+    })
 }
 
 /// The targets `item` holds, one text or an array of them, without surrounding space and empty ones; `other` is told

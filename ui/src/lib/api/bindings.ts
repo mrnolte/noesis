@@ -3560,12 +3560,15 @@ export type SettingValueDto =
 { type: "Map"; value: ([string, string])[] } | 
 /**  The sources of names in their order. */
 { type: "Names"; value: NameSourceDto[] } | 
-/**  The language targets of a file, those of the ontology and of its imports closure. */
+/**
+ *  The language targets of a file, those of the ontology and of its imports closure. Shown, both sides are there; in a
+ *  change, one that is `None` stays as the file has it, and an empty one is cleared.
+ */
 { type: "Targets"; value: {
 	/**  Of the ontology itself. */
-	ontology: string[],
+	ontology: string[] | null,
 	/**  Of its imports closure. */
-	closure: string[],
+	closure: string[] | null,
 } };
 
 /**  A value that risks something. */

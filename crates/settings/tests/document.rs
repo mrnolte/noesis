@@ -1053,12 +1053,11 @@ proptest::proptest! {
 #[test]
 fn a_language_target_changes_beside_other_options() {
     let entry = |name: &str, ontology: &[&str]| {
-        let entry = settings::TargetEntry {
-            file: name.to_owned(),
-            ontology: ontology.iter().map(|text| (*text).to_owned()).collect(),
-            closure: Vec::new(),
+        let sides = settings::TargetSides {
+            ontology: Some(ontology.iter().map(|text| (*text).to_owned()).collect()),
+            closure: Some(Vec::new()),
         };
-        Change::entry("language.target", name, Some(Value::Targets(vec![entry])))
+        Change::entry("language.target", name, Some(Value::TargetSides(sides)))
     };
     assert_changed(
         PROJECT_SETTINGS,

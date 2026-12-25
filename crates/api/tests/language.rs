@@ -24,6 +24,11 @@ struct Open {
 
 /// The project in `path`, opened offline with an empty cache, its source texts mapped.
 fn open(path: &Utf8Path, folders: Vec<Folder>) -> Open {
+    open_with(path, folders, false)
+}
+
+/// As [`open`], with `watch` following changes of its files.
+fn open_with(path: &Utf8Path, folders: Vec<Folder>, watch: bool) -> Open {
     let core = Core::new().unwrap_or_else(|e| panic!("core: {e}"));
     let events = core.subscribe();
     let cache = folder();
@@ -33,6 +38,7 @@ fn open(path: &Utf8Path, folders: Vec<Folder>) -> Open {
             &OpenOptions {
                 offline: true,
                 cache: Some(cache.path.join("cache")),
+                watch,
                 ..OpenOptions::default()
             },
         )
@@ -249,6 +255,10 @@ fn problems(open: &Open, rule: &str) -> Vec<String> {
 }
 
 fn project(files: &[(&str, &str)]) -> Open {
+    project_with(files, false)
+}
+
+fn project_with(files: &[(&str, &str)], watch: bool) -> Open {
     let project = folder();
     for (name, text) in files {
         if let Some(parent) = project.path.join(name).parent() {
@@ -257,7 +267,7 @@ fn project(files: &[(&str, &str)]) -> Open {
         fs::write(project.path.join(name), text).unwrap();
     }
     let path = project.path.clone();
-    open(&path, vec![project])
+    open_with(&path, vec![project], watch)
 }
 
 const INVERSE: &str = "Prefix(:=<http://example.com/>)
@@ -1170,9 +1180,21 @@ fn language_page_pairs_the_replaced_axiom_with_its_current_violation() {
 
 const TARGETS: &str = "language.target";
 
+const OTHER: &str = "Ontology(<http://example.com/other>)";
+
 /// The change of the targets of `file` in the settings; none on both sides remove its entry.
 fn of_targets(file: &str, ontology: &[&str], closure: &[&str]) -> api::SettingChangeDto {
-    let texts = |of: &[&str]| of.iter().map(|text| (*text).to_owned()).collect();
+    of_sides(file, Some(ontology), Some(closure))
+}
+
+/// As [`of_targets`], a side that is `None` stays as it is.
+fn of_sides(
+    file: &str,
+    ontology: Option<&[&str]>,
+    closure: Option<&[&str]>,
+) -> api::SettingChangeDto {
+    let texts =
+        |of: Option<&[&str]>| of.map(|of| of.iter().map(|text| (*text).to_owned()).collect());
     api::SettingChangeDto {
         layer: api::SettingLayer::Project,
         key: TARGETS.to_owned(),
@@ -1209,37 +1231,53 @@ fn shown_targets(open: &Open) -> Vec<ShownTargets> {
                 .iter()
                 .find(|problem| problem.entry.as_ref() == Some(&entry.name))
                 .map(|problem| problem.message.id.to_string());
-            (entry.name.clone(), ontology, closure, why)
+            let shown = |side: Option<Vec<String>>| side.unwrap_or_else(|| panic!("{entry:?}"));
+            (entry.name.clone(), shown(ontology), shown(closure), why)
         })
         .collect()
 }
 
-/// Whether the views are told that the language of `doc` changed.
-fn told(open: &Open, doc: DocId) -> bool {
+/// The documents whose language the views are told to have changed, once for each event, until no more come.
+fn told(open: &Open) -> Vec<api::dto::DocIdDto> {
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(10) {
+    let mut told = Vec::new();
+    let mut last = start;
+    let waiting = |told: &[_], last: Instant| match told {
+        [] => start.elapsed() < Duration::from_secs(10),
+        _ => last.elapsed() < Duration::from_secs(1),
+    };
+    while waiting(&told, last) {
         if let Ok(Event::LanguageChanged(changed)) =
             open.events.recv_timeout(Duration::from_millis(100))
-            && changed.doc == doc.into()
         {
-            return true;
+            told.push(changed.doc);
+            last = Instant::now();
         }
     }
-    false
+    told
+}
+
+/// Nothing computes and no event is left of what was before.
+fn quiet(open: &Open, docs: &[DocId]) {
+    for doc in docs {
+        settled(open, *doc);
+    }
+    problems(open, "project.profile-exceeded");
+    while open.events.recv_timeout(Duration::from_millis(500)).is_ok() {}
 }
 
 /// Whoever changes the targets, the views and the problems follow.
 #[test]
 fn targets_set_in_the_settings_check_the_ontology() {
-    let open = project(&[("inv.ofn", INVERSE)]);
-    let inv = doc(&open, "inv.ofn");
+    let open = project(&[("inv.ofn", INVERSE), ("other.ofn", OTHER)]);
+    let docs = ["inv.ofn", "other.ofn"].map(|file| doc(&open, file));
+    let inv = docs[0].into();
     let exceeded = |open: &Open| problems(open, "project.profile-exceeded").len();
     assert_eq!(exceeded(&open), 0);
-    settled(&open, inv);
-    while open.events.try_recv().is_ok() {}
+    quiet(&open, &docs);
 
     change(&open, vec![of_targets("inv.ofn", &["ALC", "RL"], &[])]).unwrap();
-    assert!(told(&open, inv), "of the change");
+    assert_eq!(told(&open), [inv], "of the change");
     assert_eq!(
         shown_targets(&open),
         [(
@@ -1250,11 +1288,10 @@ fn targets_set_in_the_settings_check_the_ontology() {
         )]
     );
     assert!(exceeded(&open) > 0);
-    settled(&open, inv);
-    while open.events.try_recv().is_ok() {}
+    quiet(&open, &docs);
 
     open.core.undo().unwrap();
-    assert!(told(&open, inv), "of the undo");
+    assert_eq!(told(&open), [inv], "of the undo");
     assert_eq!(exceeded(&open), 0);
     assert!(shown_targets(&open).is_empty());
 }
@@ -1322,7 +1359,7 @@ fn targets_of_both_sides_change_in_one_step() {
         [[language.target]]\nfile = \"inv.ofn\"\n# until spring\nontology = [ \" EL\" ] # simple\n";
     let open = project(&[
         ("inv.ofn", INVERSE),
-        ("other.ofn", "Ontology(<http://example.com/other>)"),
+        ("other.ofn", OTHER),
         (".noesis/settings.toml", settings),
     ]);
     let file = open.info.root.join(".noesis/settings.toml");
@@ -1366,16 +1403,86 @@ fn targets_of_both_sides_change_in_one_step() {
 #[test]
 fn targets_taken_back_tell_the_views() {
     use api::language::TargetSide;
-    let open = project(&[("inv.ofn", INVERSE)]);
-    let inv = doc(&open, "inv.ofn");
-    settled(&open, inv);
+    let open = project(&[("inv.ofn", INVERSE), ("other.ofn", OTHER)]);
+    let docs = ["inv.ofn", "other.ofn"].map(|file| doc(&open, file));
+    let inv = docs[0];
+    quiet(&open, &docs);
     open.core
         .set_language_targets(inv, TargetSide::Ontology, &[], &["ALC".to_owned()])
         .unwrap();
-    assert!(told(&open, inv), "of the change");
-    settled(&open, inv);
-    problems(&open, "project.profile-exceeded");
-    while open.events.try_recv().is_ok() {}
+    assert_eq!(told(&open), [inv.into()], "of the change");
+    quiet(&open, &docs);
     open.core.undo().unwrap();
-    assert!(told(&open, inv), "of the undo");
+    assert_eq!(told(&open), [inv.into()], "of the undo");
+}
+
+/// Targets another program writes into the settings file tell the views like those set here, and only of the ontologies
+/// they are for.
+#[test]
+fn targets_written_elsewhere_tell_the_views() {
+    let entry = |file: &str, ontology: &str| {
+        format!("[[language.target]]\nfile = \"{file}\"\nontology = \"{ontology}\"\n\n")
+    };
+    let other = entry("other.ofn", "EL");
+    let files = [
+        ("inv.ofn", INVERSE),
+        ("other.ofn", OTHER),
+        (".noesis/settings.toml", &other),
+    ];
+    let open = project_with(&files, true);
+    let docs = ["inv.ofn", "other.ofn"].map(|file| doc(&open, file));
+    let inv = docs[0];
+    assert!(problems(&open, "project.profile-exceeded").is_empty());
+    quiet(&open, &docs);
+    let file = open.info.root.join(".noesis/settings.toml");
+    fs::write(&file, format!("{other}{}", entry("inv.ofn", "ALC"))).unwrap();
+    assert_eq!(told(&open), [inv.into()], "written");
+    assert_eq!(problems(&open, "project.profile-exceeded").len(), 1);
+    assert_eq!(settled(&open, inv).document_targets[0].text, "ALC");
+    quiet(&open, &docs);
+    fs::write(&file, &other).unwrap();
+    assert_eq!(told(&open), [inv.into()], "taken out");
+    assert!(problems(&open, "project.profile-exceeded").is_empty());
+}
+
+/// Setting one side leaves the other as the file has it by now; removing the entry takes both.
+#[test]
+fn a_side_of_the_targets_changed_elsewhere_stays_when_the_other_is_set() {
+    let settings = |closure: &str| {
+        format!(
+            "version = 1\n\n[[language.target]]\nfile = \"inv.ofn\"\nontology = \"EL\"\nclosure = {closure}\n"
+        )
+    };
+    let open = project(&[
+        ("inv.ofn", INVERSE),
+        (".noesis/settings.toml", &settings("\"DL\"")),
+    ]);
+    let file = open.info.root.join(".noesis/settings.toml");
+    let read = || fs::read_to_string(&file).unwrap();
+    fs::write(&file, settings("[ \"RL\" ] # theirs")).unwrap();
+    change(&open, vec![of_sides("inv.ofn", Some(&["QL"]), None)]).unwrap();
+    let ql = settings("[ \"RL\" ] # theirs").replace("\"EL\"", "\"QL\"");
+    assert_eq!(read(), ql);
+    // None on one side clears that side alone.
+    change(&open, vec![of_sides("inv.ofn", Some(&[]), None)]).unwrap();
+    assert_eq!(read(), ql.replace("ontology = \"QL\"\n", ""));
+    open.core.undo().unwrap();
+    change(&open, vec![of_sides("inv.ofn", None, Some(&["EL"]))]).unwrap();
+    assert!(
+        read().contains("ontology = \"QL\"\nclosure = \"EL\" # theirs"),
+        "{}",
+        read()
+    );
+    change(&open, vec![of_sides("inv.ofn", None, None)]).unwrap();
+    assert!(
+        read().contains("ontology = \"QL\"\nclosure = \"EL\" # theirs"),
+        "{}",
+        read()
+    );
+    let removed = api::SettingChangeDto {
+        value: None,
+        ..of_sides("inv.ofn", None, None)
+    };
+    change(&open, vec![removed]).unwrap();
+    assert!(!read().contains("inv.ofn"), "{}", read());
 }

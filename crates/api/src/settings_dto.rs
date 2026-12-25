@@ -10,7 +10,7 @@ use model::wellformed::is_full_iri;
 use serde::{Deserialize, Serialize};
 use settings::{
     Applies, At, Change, FileKey, Kind, LanguageTarget, Layer, RuleSetting, Settings, Spec,
-    TargetEntry, Value,
+    TargetSides, Value,
 };
 use specta::Type;
 
@@ -89,12 +89,13 @@ pub enum SettingValueDto {
     Map(Vec<(String, String)>),
     /// The sources of names in their order.
     Names(Vec<NameSourceDto>),
-    /// The language targets of a file, those of the ontology and of its imports closure.
+    /// The language targets of a file, those of the ontology and of its imports closure. Shown, both sides are there; in a
+    /// change, one that is `None` stays as the file has it, and an empty one is cleared.
     Targets {
         /// Of the ontology itself.
-        ontology: Vec<String>,
+        ontology: Option<Vec<String>>,
         /// Of its imports closure.
-        closure: Vec<String>,
+        closure: Option<Vec<String>>,
     },
 }
 
@@ -382,7 +383,9 @@ impl SettingValueDto {
             }
             Value::List(list) => SettingValueDto::List(list.clone()),
             Value::Map(map) => SettingValueDto::Map(map.clone()),
-            Value::Rules(_) | Value::Flags(_) | Value::Targets(_) => return None,
+            Value::Rules(_) | Value::Flags(_) | Value::Targets(_) | Value::TargetSides(_) => {
+                return None;
+            }
         })
     }
 }
@@ -596,7 +599,10 @@ fn named_values(root: &Utf8Path, value: &Value) -> Vec<(String, SettingValueDto)
                     closure: entry.closure.clone(),
                 };
                 let (ontology, closure) = crate::diagnostic::language::shown(&target);
-                let value = SettingValueDto::Targets { ontology, closure };
+                let value = SettingValueDto::Targets {
+                    ontology: Some(ontology),
+                    closure: Some(closure),
+                };
                 (target.file.to_string(), value)
             })
             .collect(),
@@ -745,7 +751,7 @@ pub(crate) fn checked_entry(
     ))
 }
 
-/// The change of the targets of the file `name` in the project folder `root` to `value`; none remove the entry.
+/// The change of the targets of the file `name` in the project folder `root` to `value`; without one the entry goes.
 fn checked_targets(
     spec: &'static Spec,
     root: &Utf8Path,
@@ -769,13 +775,15 @@ fn checked_targets(
             file = file(key.path(root))
         )));
     }
-    let entry = TargetEntry {
-        file: key.to_string(),
-        ontology: crate::diagnostic::language::written(&ontology)?,
-        closure: crate::diagnostic::language::written(&closure)?,
+    let written = |side: Option<Vec<String>>| {
+        side.map(|texts| crate::diagnostic::language::written(&texts))
+            .transpose()
     };
-    let none = entry.ontology.is_empty() && entry.closure.is_empty();
-    let value = (!none).then(|| Value::Targets(vec![entry]));
+    let sides = TargetSides {
+        ontology: written(ontology)?,
+        closure: written(closure)?,
+    };
+    let value = Some(Value::TargetSides(sides));
     Ok(Change::entry(spec.key, key.as_str(), value))
 }
 
