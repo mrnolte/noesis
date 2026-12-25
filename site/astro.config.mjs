@@ -15,6 +15,7 @@ export default defineConfig({
       title: "Noesis",
       description: "Noesis is a desktop IDE for OWL 2 ontologies.",
       logo: { src: "./public/favicon.svg", alt: "" },
+      customCss: ["./src/styles/theme.css"],
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/mrnolte/noesis" }],
       sidebar: [
         { label: "Reference", items: ["reference/settings", "reference/shortcuts"] },

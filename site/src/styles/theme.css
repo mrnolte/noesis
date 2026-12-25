@@ -1,0 +1,62 @@
+/* The colors of the app, by the names of its tokens: a test compares them. The style sheet of the app itself would
+   change what Starlight styles. */
+:root {
+  --sl-color-white: #f0f1f3; /* --text-strong */
+  --sl-color-gray-1: #f0f1f3; /* --text-strong */
+  --sl-color-gray-2: #dfe1e5; /* --text */
+  --sl-color-gray-3: #a8adb4; /* --text-muted */
+  --sl-color-gray-4: #55585e; /* --border-tree */
+  --sl-color-gray-5: #393b40; /* --separator */
+  --sl-color-gray-6: #26282c; /* --bg-env */
+  --sl-color-black: #191a1c; /* --bg-island */
+  --sl-color-accent-low: #2e436e; /* --bg-select */
+  --sl-color-accent: #3574f0; /* --accent */
+  --sl-color-accent-high: #548af7; /* --link */
+  --sl-color-text-accent: #548af7; /* --link */
+  --sl-color-text-invert: #191a1c; /* --bg-island */
+  --sl-color-bg-inline-code: #2b2d30; /* --bg-popup */
+}
+
+:root[data-theme="light"] {
+  --sl-color-white: #0f1012; /* --text-strong */
+  --sl-color-gray-1: #0f1012; /* --text-strong */
+  --sl-color-gray-2: #1e1f22; /* --text */
+  --sl-color-gray-3: #5f6369; /* --text-muted */
+  --sl-color-gray-4: #b9bcc2; /* --border-tree */
+  --sl-color-gray-5: #d3d5da; /* --border-field */
+  --sl-color-gray-6: #e6e7ea; /* --border */
+  --sl-color-gray-7: #eceef1; /* --bg-env */
+  --sl-color-black: #ffffff; /* --bg-island */
+  --sl-color-accent-low: #d8e0f0; /* --bg-select */
+  --sl-color-accent: #104cc6; /* --link */
+  --sl-color-accent-high: #1151d2; /* --link-hover */
+  --sl-color-text-accent: #104cc6; /* --link */
+  --sl-color-text-invert: #ffffff; /* --bg-island */
+  --sl-color-bg-inline-code: #eef0f2; /* --bg-popup */
+}
+
+.sl-markdown-content kbd {
+  padding: 0.1em 0.4em;
+  border: 1px solid var(--sl-color-gray-5);
+  border-radius: 4px;
+  background: var(--sl-color-bg-inline-code);
+  font: inherit;
+  font-size: 0.875em;
+  white-space: nowrap;
+}
+
+/* No `display`: without a layer it would win over the class that hides the picture of the other theme. */
+.screenshot {
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--sl-color-gray-5);
+  border-radius: 8px;
+}
+
+.screenshot-missing {
+  margin: 0;
+  padding: 3rem 1rem;
+  border: 1px dashed var(--sl-color-gray-4);
+  border-radius: 8px;
+  text-align: center;
+}

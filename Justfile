@@ -101,6 +101,12 @@ site-pages:
     {{bash}} -c 'NOESIS_WRITE_SITE=1 cargo nextest run --workspace --test site_pages -E "test(site_pages_are_current)"'
     {{bash}} -c 'NOESIS_WRITE_SITE=1 pnpm -C ui exec vitest run src/lib/actions/site.test.ts -t the_shortcuts_page_is_current'
 
+# Copy the screenshots the website shows from the reference images of the scenes: those of Linux, or a folder with
+# others, such as a downloaded artifact of the UI tests. The website builds without them; with `SITE_SCREENS=required`
+# it does not.
+site-screens *folder:
+    node site/scripts/screens.mjs {{folder}}
+
 # The WebDriver of the UI flows and scenes: `tauri-driver` in this version, and the driver of
 # the system (`ci/webdriver.sh`: msedgedriver of the installed WebView2 below `target/webdriver/`; Linux checks for
 # `WebKitWebDriver`).
