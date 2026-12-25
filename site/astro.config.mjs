@@ -17,7 +17,7 @@ export default defineConfig({
       logo: { src: "./public/favicon.svg", alt: "" },
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/mrnolte/noesis" }],
       sidebar: [
-        { label: "Reference", items: ["reference/settings"] },
+        { label: "Reference", items: ["reference/settings", "reference/shortcuts"] },
         { label: "Problems", items: [{ slug: "problems", label: "All Problems" }, ...problems.map((group) => ({ ...group, collapsed: true }))] },
       ],
     }),

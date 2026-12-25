@@ -95,10 +95,11 @@ site-check:
     pnpm -C site build
     node ci/site-links.mjs site/dist https://mrnolte.github.io/noesis/
 
-# Write the pages of the website that show what the app has: its settings and its rules. Tests fail until
+# Write the pages of the website that show what the app has: its settings, its rules and its shortcuts. Tests fail until
 # they are current.
 site-pages:
     {{bash}} -c 'NOESIS_WRITE_SITE=1 cargo nextest run --workspace --test site_pages -E "test(site_pages_are_current)"'
+    {{bash}} -c 'NOESIS_WRITE_SITE=1 pnpm -C ui exec vitest run src/lib/actions/site.test.ts -t the_shortcuts_page_is_current'
 
 # The WebDriver of the UI flows and scenes: `tauri-driver` in this version, and the driver of
 # the system (`ci/webdriver.sh`: msedgedriver of the installed WebView2 below `target/webdriver/`; Linux checks for
