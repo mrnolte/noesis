@@ -1256,12 +1256,12 @@ fn problems_outside_catalogs_lead_to_their_file_by_its_name() {
             .map(|fix| fix.title.english())
             .collect()
     };
-    for (rule, title) in [
-        ("settings.invalid", "Go to Setting"),
-        ("settings.unknown", "Go to Setting"),
-        ("project.target-unusable", "Go to File"),
+    for (rule, expected) in [
+        ("settings.invalid", &["Go to Setting"][..]),
+        ("settings.unknown", &["Go to Setting"]),
+        ("project.target-unusable", &["Remove Target", "Go to File"]),
     ] {
-        assert_eq!(titles(rule), [title], "{rule}: {found:#?}");
+        assert_eq!(titles(rule), expected, "{rule}: {found:#?}");
     }
 }
 

@@ -527,13 +527,25 @@ fn unusable(state: &ProjectState, file: &settings::FileKey, why: &Message) -> Di
         anchor: None,
         view: None,
     };
-    Diagnostic::new(
+    let mut problem = Diagnostic::new(
         rules::PROJECT_TARGET_UNUSABLE,
         Severity::WeakWarning,
-        location,
+        location.clone(),
         msg!("problem-target-unusable", file = text(file.to_string())),
         Some(msg!("detail-target-unusable", why = message(why.clone()))),
-    )
+    );
+    // A slip of the pen is corrected in the file rather than removed.
+    problem.origin = super::Origin::Fixed(vec![
+        super::fixes::Planned::files(
+            msg!("fix-remove-target"),
+            super::external::Operation::RemoveTarget {
+                root: state.root.clone(),
+                file: file.clone(),
+            },
+        ),
+        super::fixes::Planned::go(msg!("fix-go-to-file"), location),
+    ]);
+    problem
 }
 
 /// The problem of a global check that did not finish: its findings may be missing until the next run.

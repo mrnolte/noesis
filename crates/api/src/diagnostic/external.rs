@@ -16,6 +16,11 @@ pub(crate) enum Operation {
         root: Utf8PathBuf,
         path: Utf8PathBuf,
     },
+    /// Removes the language targets of `file` from the settings of the project in `root`.
+    RemoveTarget {
+        root: Utf8PathBuf,
+        file: settings::FileKey,
+    },
     Catalog {
         file: Utf8PathBuf,
         edit: CatalogEdit,
@@ -340,6 +345,18 @@ pub(crate) fn plan(
                 return Err(ApiError::OutsideProject(path.to_string()));
             }
             let planned = settings::with_excluded_project_file(root, &key)?;
+            changes.push(Change::planned(
+                root.join(settings::PROJECT_SETTINGS),
+                planned,
+            ));
+        }
+        Operation::RemoveTarget { root, file } => {
+            let none = settings::LanguageTarget {
+                file: file.clone(),
+                ontology: Vec::new(),
+                closure: Vec::new(),
+            };
+            let planned = settings::with_language_target(root, &none)?;
             changes.push(Change::planned(
                 root.join(settings::PROJECT_SETTINGS),
                 planned,

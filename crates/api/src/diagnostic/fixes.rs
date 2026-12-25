@@ -156,6 +156,14 @@ pub(crate) struct Planned {
 }
 
 impl Planned {
+    /// A change of project files as `operation` says, titled `title`.
+    pub(crate) fn files(title: Message, operation: super::external::Operation) -> Planned {
+        Planned {
+            fix: QuickFix::new(title, QuickFixKind::Change { components: 0 }),
+            action: Action::External(operation),
+        }
+    }
+
     /// A jump to `location`, titled `title`.
     pub(crate) fn go(title: Message, location: Location) -> Planned {
         Planned {
@@ -242,9 +250,9 @@ impl<'a> Fixer<'a> {
                     };
                     let title = match d.rule {
                         ids::IMPORT_UNRESOLVED => msg!("fix-go-to-import"),
-                        ids::PROJECT_UNREADABLE
-                        | ids::PROJECT_TARGET_UNUSABLE
-                        | ids::PROJECT_LANGUAGE_CHECK_FAILED => msg!("fix-go-to-file"),
+                        ids::PROJECT_UNREADABLE | ids::PROJECT_LANGUAGE_CHECK_FAILED => {
+                            msg!("fix-go-to-file")
+                        }
                         ids::SETTINGS_INVALID | ids::SETTINGS_UNKNOWN => msg!("fix-go-to-setting"),
                         ids::SYNTAX_PARSE_ERROR => msg!("fix-go-to-error"),
                         _ => msg!("fix-go-to-catalog-entry"),

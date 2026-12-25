@@ -174,7 +174,7 @@ age-days = { $count ->
     }
 detail-duplicate-statement = Both read as the same triples, except that a blank node without a label is a fresh one in each: the second may make another anonymous individual.
 detail-block-left-out = Only the block from line { $line } is left out; the rest of the document is loaded.
-detail-target-unusable = { $why }. Set the target again in the metrics of the ontology, or remove the entry from .noesis/settings.toml.
+detail-target-unusable = { $why }. Set the target again in the metrics of the ontology or on the page “Project” of the settings, or remove it.
 target-no-file = the project has no such file
 target-no-name = „{ $text }“ is no profile or description logic name: { $why }
 target-several-names = more than one description logic name
@@ -266,6 +266,7 @@ fix-create-local-copy = Create Local Copy and Mapping
 fix-resolve-imports-from = Resolve Imports from { $file }
 fix-exclude-named = Exclude { $file } from Project
 fix-exclude = Exclude File from Project
+fix-remove-target = Remove Target
 fix-keep-what-rdf-reads = Keep What RDF Reads
 
 ## Quick fixes that only jump

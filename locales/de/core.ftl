@@ -175,7 +175,7 @@ age-days = { $count ->
     }
 detail-duplicate-statement = Beide werden als dieselben Tripel gelesen, nur ist ein leerer Knoten ohne Label jedes Mal ein neuer: Die zweite Aussage erzeugt womöglich ein weiteres anonymes Individuum.
 detail-block-left-out = Nur der Block ab Zeile { $line } fehlt; der Rest des Dokuments ist geladen.
-detail-target-unusable = { $why }. Das Ziel in den Kennzahlen der Ontologie neu setzen oder den Eintrag aus .noesis/settings.toml entfernen.
+detail-target-unusable = { $why }. Das Ziel in den Kennzahlen der Ontologie oder auf der Seite „Projekt“ der Einstellungen neu setzen oder entfernen.
 target-no-file = Das Projekt hat diese Datei nicht
 target-no-name = „{ $text }“ ist weder ein Profil noch der Name einer Beschreibungslogik: { $why }
 target-several-names = Mehr als ein Name einer Beschreibungslogik
@@ -267,6 +267,7 @@ fix-create-local-copy = Lokale Kopie und Zuordnung anlegen
 fix-resolve-imports-from = Importe aus { $file } auflösen
 fix-exclude-named = { $file } aus dem Projekt ausschließen
 fix-exclude = Datei aus dem Projekt ausschließen
+fix-remove-target = Ziel entfernen
 fix-keep-what-rdf-reads = Behalten, was RDF liest
 
 ## Quickfixes, die nur springen
