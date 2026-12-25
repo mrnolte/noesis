@@ -1013,6 +1013,29 @@ fn a_file_that_kept_its_name_is_matched_before_one_that_did_not() {
     }
 }
 
+/// Of files with the same bytes and name, the one whose folders come closest to those of the file found has moved.
+#[test]
+fn a_file_alike_goes_to_the_place_with_the_same_folders() {
+    let setup = Setup::new();
+    let path = |name: &str| setup.project.path.join(name);
+    let text = ontology("http://e/c", &[]);
+    let old = ["x/a/c.ttl", "x/b/c.ttl"].map(|name| {
+        std::fs::create_dir_all(path(name).parent().unwrap_or(&path("")))
+            .unwrap_or_else(|e| panic!("{e}"));
+        setup.project.write(name, &text)
+    });
+    let project = setup.open();
+    for file in &old {
+        std::fs::remove_file(file).unwrap_or_else(|e| panic!("{e}"));
+    }
+    std::fs::create_dir_all(path("y/b")).unwrap_or_else(|e| panic!("{e}"));
+    let new = setup.project.write("y/b/c.ttl", &text);
+    let found = reload_from(&setup, previous(&project), &[&path("x"), &path("y")]);
+    let moved: Vec<_> = found.moved.iter().map(|m| (&m.from, &m.to)).collect();
+    assert_eq!(moved, [(&old[1], &new)]);
+    assert_eq!(found.removed, [old[0].clone()]);
+}
+
 /// Files with the same bytes go each to its own new name.
 #[test]
 fn files_alike_in_a_renamed_folder_all_move() {

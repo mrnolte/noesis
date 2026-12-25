@@ -390,28 +390,38 @@ fn by_hash<'a>(
     hashes
 }
 
-/// For each of `gone` the file of `hashes` with its bytes, each file for one: first to those of the same name, as in a
-/// folder that was renamed, then what is left in its order.
+/// For each of `gone` the file of `hashes` with its bytes, each file for one: first to those whose name and folders
+/// above it are the same the furthest up, as in a folder that was renamed, then what is left in its order.
 fn places_alike(
     gone: &[Known],
     mut hashes: HashMap<ContentHash, Vec<Utf8PathBuf>>,
 ) -> Vec<Option<Utf8PathBuf>> {
     let mut places = vec![None; gone.len()];
-    for by_name in [true, false] {
+    let depth = |known: &Known| match hashes.contains_key(&known.parsed.file.hash) {
+        true => known.path.components().count(),
+        false => 0,
+    };
+    let deepest = gone.iter().map(depth).max().unwrap_or(0);
+    for same in (0..=deepest).rev() {
         for (known, place) in gone.iter().zip(&mut places) {
             if place.is_some() {
                 continue;
             }
             let alike = hashes.get_mut(&known.parsed.file.hash);
             *place = alike.and_then(|alike| {
-                let name = known.path.file_name();
                 let mut paths = alike.iter();
-                let at = paths.position(|path| !by_name || path.file_name() == name)?;
+                let at = paths.position(|path| same_end(&known.path, path) >= same)?;
                 Some(alike.remove(at))
             });
         }
     }
     places
+}
+
+/// How many names at the end of `a` and `b` are the same.
+fn same_end(a: &Utf8Path, b: &Utf8Path) -> usize {
+    let (a, b) = (a.components().rev(), b.components().rev());
+    a.zip(b).take_while(|(a, b)| a == b).count()
 }
 
 impl Loader {
