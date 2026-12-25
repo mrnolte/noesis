@@ -259,32 +259,35 @@ pub fn reload(
 
     // A gone file whose bytes are in a new one moved there.
     if !gone.is_empty() {
-        let mut hashes = by_hash(&candidates);
-        gone.retain(|known| match take_alike(&mut hashes, known) {
-            Some(path) => {
-                candidates.remove(&path);
-                let origin = match &known.origin {
-                    Origin::Web(web) => Origin::Web(web.clone()),
-                    _ => loader.origin_of(&path),
-                };
-                moved.push(Moved {
-                    from: known.path.clone(),
-                    editable: editable(&path, &origin).unwrap_or_default(),
-                    to: path.clone(),
-                    origin: origin.clone(),
-                });
-                // Its role follows from its new place.
-                let now = Known {
-                    path,
-                    origin,
-                    parsed: Arc::clone(&known.parsed),
-                };
-                let unit = loader.known(now, known.path.clone());
-                resolve.push(unit);
-                false
-            }
-            None => true,
-        });
+        let places = places_alike(&gone, by_hash(&candidates));
+        let mut left = Vec::new();
+        for (known, place) in gone.into_iter().zip(places) {
+            let Some(path) = place else {
+                left.push(known);
+                continue;
+            };
+            candidates.remove(&path);
+            let origin = match &known.origin {
+                Origin::Web(web) => Origin::Web(web.clone()),
+                _ => loader.origin_of(&path),
+            };
+            moved.push(Moved {
+                from: known.path.clone(),
+                editable: editable(&path, &origin).unwrap_or_default(),
+                to: path.clone(),
+                origin: origin.clone(),
+            });
+            // Its role follows from its new place.
+            let from = known.path;
+            let now = Known {
+                path,
+                origin,
+                parsed: known.parsed,
+            };
+            let unit = loader.known(now, from);
+            resolve.push(unit);
+        }
+        gone = left;
     }
     // What is open stays, and imports still lead to it; without one its tab holds the only copy.
     let (stay, gone): (Vec<Known>, Vec<Known>) = gone
@@ -387,16 +390,28 @@ fn by_hash<'a>(
     hashes
 }
 
-/// Takes the file with the bytes of `known` out of `hashes`: of several alike the one of its name, as in a folder that was
-/// renamed, else the first.
-fn take_alike(
-    hashes: &mut HashMap<ContentHash, Vec<Utf8PathBuf>>,
-    known: &Known,
-) -> Option<Utf8PathBuf> {
-    let alike = hashes.get_mut(&known.parsed.file.hash)?;
-    let name = known.path.file_name();
-    let at = alike.iter().position(|path| path.file_name() == name);
-    (!alike.is_empty()).then(|| alike.remove(at.unwrap_or(0)))
+/// For each of `gone` the file of `hashes` with its bytes, each file for one: first to those of the same name, as in a
+/// folder that was renamed, then what is left in its order.
+fn places_alike(
+    gone: &[Known],
+    mut hashes: HashMap<ContentHash, Vec<Utf8PathBuf>>,
+) -> Vec<Option<Utf8PathBuf>> {
+    let mut places = vec![None; gone.len()];
+    for by_name in [true, false] {
+        for (known, place) in gone.iter().zip(&mut places) {
+            if place.is_some() {
+                continue;
+            }
+            let alike = hashes.get_mut(&known.parsed.file.hash);
+            *place = alike.and_then(|alike| {
+                let name = known.path.file_name();
+                let mut paths = alike.iter();
+                let at = paths.position(|path| !by_name || path.file_name() == name)?;
+                Some(alike.remove(at))
+            });
+        }
+    }
+    places
 }
 
 impl Loader {

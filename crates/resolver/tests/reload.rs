@@ -942,6 +942,77 @@ fn a_file_loaded_by_two_spellings_stays_loaded_by_both() {
     assert!(found.added.is_empty() && found.removed.is_empty() && found.moved.is_empty());
 }
 
+/// The file of two documents is one: deleted, both are gone, whichever name is reported.
+#[test]
+fn a_file_loaded_by_two_spellings_goes_from_both_when_it_is_deleted() {
+    for reported in ["b.ttl", "B.ttl"] {
+        let setup = Setup::new();
+        let named = setup.project.path.join("B.ttl");
+        setup
+            .project
+            .write(resolver::CATALOG_FILE, &catalog(&named));
+        setup
+            .project
+            .write("a.ttl", &ontology("http://e/a", &["http://e/x"]));
+        let b = setup.project.write("b.ttl", &ontology("http://e/x", &[]));
+        let project = setup.open();
+        if !ignores_case(&setup.project) {
+            return;
+        }
+        std::fs::remove_file(&b).unwrap_or_else(|e| panic!("{e}"));
+        let found = setup.reload(&project, &[&setup.project.path.join(reported)]);
+        assert_eq!(found.removed, [named, b], "{reported}");
+        assert!(found.moved.is_empty() && found.added.is_empty() && found.changed.is_empty());
+    }
+}
+
+/// Of files with the same bytes, one that kept its name takes that before another takes what is left.
+#[test]
+fn a_file_that_kept_its_name_is_matched_before_one_that_did_not() {
+    for (old, new, expected) in [
+        (
+            ["sub/a.ttl", "sub/b.ttl"],
+            &["other/b.ttl"][..],
+            &[("sub/b.ttl", "other/b.ttl")][..],
+        ),
+        (
+            ["x/a.ttl", "x/b.ttl"],
+            &["y/b.ttl", "y/c.ttl"],
+            &[("x/a.ttl", "y/c.ttl"), ("x/b.ttl", "y/b.ttl")],
+        ),
+    ] {
+        let setup = Setup::new();
+        let path = |name: &str| setup.project.path.join(name);
+        for folder in ["sub", "other", "x", "y"] {
+            std::fs::create_dir_all(path(folder)).unwrap_or_else(|e| panic!("{e}"));
+        }
+        let text = ontology("http://e/a", &[]);
+        let before = old.map(|name| setup.project.write(name, &text));
+        let project = setup.open();
+        for file in &before {
+            std::fs::remove_file(file).unwrap_or_else(|e| panic!("{e}"));
+        }
+        let after: Vec<_> = new
+            .iter()
+            .map(|name| setup.project.write(name, &text))
+            .collect();
+        let changed: Vec<_> = before.iter().chain(&after).collect();
+        let found = reload_from(&setup, previous(&project), &changed);
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|(from, to)| (path(from), path(to)))
+            .collect();
+        let moved: Vec<_> = found
+            .moved
+            .iter()
+            .map(|m| (m.from.clone(), m.to.clone()))
+            .collect();
+        assert_eq!(moved, expected);
+        assert_eq!(found.removed.len(), old.len() - expected.len());
+        assert!(found.added.is_empty() && found.changed.is_empty());
+    }
+}
+
 /// Files with the same bytes go each to its own new name.
 #[test]
 fn files_alike_in_a_renamed_folder_all_move() {
