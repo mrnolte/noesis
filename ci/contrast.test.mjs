@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { GAPS } from "../ui/src/lib/theme/contrast-gaps.ts";
-import { asSeen, contrast, difference, labDifference, palettes, parse, seen } from "./support/colors.mjs";
+import { asSeen, contrast, difference, labDifference, palettes, parse, seen, SIGHTS } from "./support/colors.mjs";
 
 const root = join(fileURLToPath(import.meta.url), "..", "..");
 const sources = join(root, "ui", "src");
@@ -52,7 +52,8 @@ const TEXT = [
   { colors: ["--text-faint", "--link", "--link-hover"], grounds: [...EVERYWHERE, "--bg-error"] },
   { colors: KINDS, grounds: CONTENT },
   { colors: ["--squiggle-error", "--squiggle-warning", "--squiggle-weak"], grounds: PROBLEMS },
-  { colors: ["--diff-removed", "--diff-added"], grounds: ["--bg-popup", ...CHANGED] },
+  { colors: ["--diff-removed"], grounds: ["--bg-popup", "--bg-island + --bg-removed"] },
+  { colors: ["--diff-added"], grounds: ["--bg-popup", "--bg-island + --bg-added"] },
   { colors: ["--warning"], grounds: [...hovered("--bg-island", "--bg-editor", "--bg-popup", ...ROWS), "--bg-hover", "--bg-select"] },
   { colors: ["--warning-text", "--error-text"], grounds: [...hovered("--bg-env", "--bg-island", "--bg-editor", "--bg-popup"), "--bg-hover", "--bg-select", "--bg-error"] },
   { colors: ["--error"], grounds: [...hovered("--bg-env", "--bg-island", "--bg-popup"), "--bg-select"] },
@@ -104,6 +105,53 @@ const SURFACES = [
   { above: "--hover-tint", beneath: [...AREAS, "--bg-tabbar"], limit: HOVER_LIMIT },
   { above: "--bg-control-hover", beneath: ["--bg-env"], limit: HOVER_LIMIT },
 ];
+
+/** How far colors with a meaning of their own have to look apart (CIEDE2000) for everyone who sees them. */
+const APART = 20;
+/** Colors that say which of several things something is. */
+const TOLD_APART = [
+  ["class", "object", "data", "individual", "annotation", "datatype"].map((kind) => `--kind-${kind}`),
+  ["--squiggle-error", "--squiggle-warning", "--squiggle-weak"],
+  ["--error", "--warning", "--success"],
+  ["--error-text", "--warning-text"],
+  ["--diff-removed", "--diff-added"],
+];
+/** The pairs that cannot be that far apart in their hues while both stay readable: how far they are, for each of
+ *  `SIGHTS`. They need something else that tells them apart: the letter of the badge or the place in the statement, the
+ *  icon and the name of the severity, the sign of the changed line. */
+const CLOSE = {
+  dark: {
+    "--kind-class --kind-data": [20, 8.3, 5.5],
+    "--kind-class --kind-annotation": [5.8, 2.1, 2.2],
+    "--kind-class --kind-datatype": [20, 16.8, 20],
+    "--kind-object --kind-individual": [20, 16.1, 9.6],
+    "--kind-data --kind-annotation": [20, 10.3, 7.8],
+    "--kind-data --kind-datatype": [20, 9.9, 20],
+    "--kind-individual --kind-datatype": [19.6, 20, 20],
+    "--kind-annotation --kind-datatype": [20, 18.6, 20],
+    "--squiggle-error --squiggle-warning": [20, 15.2, 20],
+    "--error --warning": [20, 12.9, 20],
+    "--error-text --warning-text": [20, 12.9, 19.2],
+    "--warning --success": [20, 12.8, 7.7],
+    "--error --success": [20, 5.4, 16.4],
+    "--diff-removed --diff-added": [20, 10.1, 17.1],
+  },
+  light: {
+    "--kind-class --kind-data": [20, 11, 7.5],
+    "--kind-class --kind-annotation": [6.1, 3.1, 2],
+    "--kind-class --kind-datatype": [20, 16.8, 20],
+    "--kind-object --kind-individual": [20, 10.9, 11.7],
+    "--kind-data --kind-annotation": [20, 13.9, 9.4],
+    "--kind-data --kind-datatype": [20, 11.9, 20],
+    "--kind-annotation --kind-datatype": [20, 18.8, 20],
+    "--squiggle-error --squiggle-warning": [20, 11.3, 18.7],
+    "--error --warning": [20, 14.5, 20],
+    "--error-text --warning-text": [20, 15.3, 20],
+    "--warning --success": [20, 15.2, 11.5],
+    "--error --success": [20, 15.4, 20],
+    "--diff-removed --diff-added": [20, 14.8, 17.3],
+  },
+};
 
 /** What of `list` stays below `limit`, by theme and color, each with its lowest contrast and the ground of it. */
 function short(list, limit) {
@@ -194,6 +242,24 @@ test("marks_and_focus_stand_out", () => {
 
 test("chosen_and_hovered_rows_differ_from_their_ground", () => {
   assert.deepEqual(unknown("surface", flat()), []);
+});
+
+test("colors_with_a_meaning_of_their_own_look_different_to_everyone", () => {
+  const sights = Object.keys(SIGHTS);
+  const wrong = [];
+  for (const [theme, tokens] of Object.entries(themes)) {
+    const close = { ...CLOSE[theme] };
+    for (const [one, other] of TOLD_APART.flatMap((group) => group.flatMap((a, i) => group.slice(i + 1).map((b) => [a, b])))) {
+      const name = `${one} ${other}`;
+      const has = sights.map((sight) => difference(asSeen(on(tokens, one), sight), asSeen(on(tokens, other), sight)));
+      const least = close[name] ?? sights.map(() => APART);
+      if (has.some((apart, i) => apart < least[i])) wrong.push(`${theme}: ${name} are ${has.map((d) => d.toFixed(1)).join(", ")} apart, not ${least.join(", ")}`);
+      else if (close[name] && has.every((apart) => apart >= APART)) wrong.push(`${theme}: ${name} are far enough apart`);
+      delete close[name];
+    }
+    wrong.push(...Object.keys(close).map((name) => `${theme}: ${name} is no pair`));
+  }
+  assert.deepEqual(wrong, []);
 });
 
 test("a_known_gap_that_is_closed_must_go", () => {
