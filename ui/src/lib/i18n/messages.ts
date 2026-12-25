@@ -720,10 +720,15 @@ export interface Messages {
   "language-window": never;
   "list-add": never;
   "list-and": never;
+  "list-case": never;
+  "list-case-of": "row";
   "list-comma": never;
   "list-down": never;
   "list-down-named": "entry";
   "list-entry": "at" | "option";
+  "list-first-id-of": "row";
+  "list-kind": never;
+  "list-kind-of": "row";
   "list-more": "first" | "rest";
   "list-moved": "at" | "count" | "entry";
   "list-name": never;
@@ -990,6 +995,9 @@ export interface Messages {
   "option-new-entities-label-title": never;
   "option-new-entities-name-case": never;
   "option-new-entities-name-case-title": never;
+  "option-new-entities-name-case-value-as-typed": never;
+  "option-new-entities-name-case-value-lower": never;
+  "option-new-entities-name-case-value-upper": never;
   "option-new-entities-namespace": never;
   "option-new-entities-namespace-title": never;
   "option-new-entities-namespaces": never;
@@ -1539,6 +1547,7 @@ export interface Messages {
   "settings-elsewhere": "value";
   "settings-elsewhere-all": "options";
   "settings-empty": never;
+  "settings-for-here-tip": never;
   "settings-for-me": never;
   "settings-for-me-tip": never;
   "settings-for-project": never;
@@ -1549,12 +1558,14 @@ export interface Messages {
   "settings-group-ontologies": never;
   "settings-group-tools": never;
   "settings-here-goes": "value";
+  "settings-here-only": never;
   "settings-hits": "count";
   "settings-invalid": never;
   "settings-invalid-goes": never;
   "settings-keep": never;
   "settings-keep-local-named": "option";
   "settings-keep-named": "file" | "place" | "rule";
+  "settings-keep-project-named": "option";
   "settings-layer": "option";
   "settings-locked": never;
   "settings-no-such-file": never;
@@ -1588,6 +1599,7 @@ export interface Messages {
   "settings-reset": never;
   "settings-reset-local-named": "option";
   "settings-reset-named": "option";
+  "settings-reset-project-named": "option";
   "settings-reset-tip": never;
   "settings-restart": never;
   "settings-rule-choice": "choice";
@@ -1606,7 +1618,9 @@ export interface Messages {
   "settings-section-target": never;
   "settings-section-views": never;
   "settings-set-by-user": never;
+  "settings-set-here": never;
   "settings-set-in-project": never;
+  "settings-stray-goes": never;
   "settings-suppressed": never;
   "settings-take-over": never;
   "settings-target-file": never;

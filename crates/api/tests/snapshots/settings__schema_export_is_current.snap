@@ -9,6 +9,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Text",
       "value": ""
@@ -34,6 +35,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "List",
       "value": []
@@ -59,6 +61,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "List",
       "value": []
@@ -84,6 +87,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "List",
       "value": []
@@ -110,6 +114,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Names",
       "value": [
@@ -193,6 +198,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Bool",
       "value": true
@@ -219,6 +225,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Bool",
       "value": true
@@ -260,6 +267,7 @@ expression: schema
         }
       }
     ],
+    "names": [],
     "default": {
       "type": "Text",
       "value": "camel"
@@ -307,6 +315,7 @@ expression: schema
         }
       }
     ],
+    "names": [],
     "default": {
       "type": "Text",
       "value": "title"
@@ -347,6 +356,7 @@ expression: schema
         }
       }
     ],
+    "names": [],
     "default": {
       "type": "Text",
       "value": "prefixed"
@@ -372,6 +382,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Text",
       "value": "ontology"
@@ -397,6 +408,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Map",
       "value": []
@@ -422,6 +434,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Bool",
       "value": false
@@ -447,6 +460,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Text",
       "value": ""
@@ -468,10 +482,11 @@ expression: schema
   },
   {
     "key": "new_entities.first_ids",
-    "kind": "text-map",
+    "kind": "first-ids",
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Map",
       "value": []
@@ -497,6 +512,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Text",
       "value": ""
@@ -518,10 +534,106 @@ expression: schema
   },
   {
     "key": "new_entities.name_case",
-    "kind": "text-map",
+    "kind": "kind-cases",
     "range": null,
     "unit": null,
-    "choices": [],
+    "choices": [
+      {
+        "value": "upper",
+        "label": {
+          "id": "option-new-entities-name-case-value-upper",
+          "args": {}
+        }
+      },
+      {
+        "value": "lower",
+        "label": {
+          "id": "option-new-entities-name-case-value-lower",
+          "args": {}
+        }
+      },
+      {
+        "value": "as_typed",
+        "label": {
+          "id": "option-new-entities-name-case-value-as-typed",
+          "args": {}
+        }
+      }
+    ],
+    "names": [
+      {
+        "value": "class",
+        "label": {
+          "id": "kind-title",
+          "args": {
+            "kind": {
+              "type": "Case",
+              "value": "Class"
+            }
+          }
+        }
+      },
+      {
+        "value": "object_property",
+        "label": {
+          "id": "kind-title",
+          "args": {
+            "kind": {
+              "type": "Case",
+              "value": "ObjectProperty"
+            }
+          }
+        }
+      },
+      {
+        "value": "data_property",
+        "label": {
+          "id": "kind-title",
+          "args": {
+            "kind": {
+              "type": "Case",
+              "value": "DataProperty"
+            }
+          }
+        }
+      },
+      {
+        "value": "annotation_property",
+        "label": {
+          "id": "kind-title",
+          "args": {
+            "kind": {
+              "type": "Case",
+              "value": "AnnotationProperty"
+            }
+          }
+        }
+      },
+      {
+        "value": "individual",
+        "label": {
+          "id": "kind-title",
+          "args": {
+            "kind": {
+              "type": "Case",
+              "value": "NamedIndividual"
+            }
+          }
+        }
+      },
+      {
+        "value": "datatype",
+        "label": {
+          "id": "kind-title",
+          "args": {
+            "kind": {
+              "type": "Case",
+              "value": "Datatype"
+            }
+          }
+        }
+      }
+    ],
     "default": {
       "type": "Map",
       "value": []
@@ -562,6 +674,7 @@ expression: schema
         }
       }
     ],
+    "names": [],
     "default": {
       "type": "Text",
       "value": "block"
@@ -587,6 +700,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Bool",
       "value": true
@@ -612,6 +726,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Text",
       "value": ""
@@ -637,6 +752,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Bool",
       "value": false
@@ -663,6 +779,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Text",
       "value": ""
@@ -688,6 +805,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Bool",
       "value": false
@@ -709,11 +827,111 @@ expression: schema
     "applies": "on-read"
   },
   {
+    "key": "new_entities.targets",
+    "kind": "kind-ontologies",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "names": [
+      {
+        "value": "class",
+        "label": {
+          "id": "kind-title",
+          "args": {
+            "kind": {
+              "type": "Case",
+              "value": "Class"
+            }
+          }
+        }
+      },
+      {
+        "value": "object_property",
+        "label": {
+          "id": "kind-title",
+          "args": {
+            "kind": {
+              "type": "Case",
+              "value": "ObjectProperty"
+            }
+          }
+        }
+      },
+      {
+        "value": "data_property",
+        "label": {
+          "id": "kind-title",
+          "args": {
+            "kind": {
+              "type": "Case",
+              "value": "DataProperty"
+            }
+          }
+        }
+      },
+      {
+        "value": "annotation_property",
+        "label": {
+          "id": "kind-title",
+          "args": {
+            "kind": {
+              "type": "Case",
+              "value": "AnnotationProperty"
+            }
+          }
+        }
+      },
+      {
+        "value": "individual",
+        "label": {
+          "id": "kind-title",
+          "args": {
+            "kind": {
+              "type": "Case",
+              "value": "NamedIndividual"
+            }
+          }
+        }
+      },
+      {
+        "value": "datatype",
+        "label": {
+          "id": "kind-title",
+          "args": {
+            "kind": {
+              "type": "Case",
+              "value": "Datatype"
+            }
+          }
+        }
+      }
+    ],
+    "default": {
+      "type": "Map",
+      "value": []
+    },
+    "title": {
+      "id": "option-new-entities-targets-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-targets",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "Project"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
     "key": "diagnostics.user_rules",
     "kind": "bool",
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Bool",
       "value": true
@@ -739,6 +957,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": null,
     "title": {
       "id": "option-diagnostics-rules-title",
@@ -763,6 +982,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": null,
     "title": {
       "id": "option-diagnostics-groups-title",
@@ -787,6 +1007,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "List",
       "value": []
@@ -813,6 +1034,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": null,
     "title": {
       "id": "option-language-target-title",
@@ -850,6 +1072,7 @@ expression: schema
         }
       }
     ],
+    "names": [],
     "default": {
       "type": "Text",
       "value": "ask"
@@ -891,6 +1114,7 @@ expression: schema
         }
       }
     ],
+    "names": [],
     "default": {
       "type": "Text",
       "value": "reject"
@@ -917,6 +1141,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Bool",
       "value": true
@@ -952,6 +1177,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Bool",
       "value": true
@@ -993,6 +1219,7 @@ expression: schema
         }
       }
     ],
+    "names": [],
     "default": {
       "type": "Text",
       "value": "each_window"
@@ -1040,6 +1267,7 @@ expression: schema
         }
       }
     ],
+    "names": [],
     "default": {
       "type": "Text",
       "value": "system"
@@ -1087,6 +1315,7 @@ expression: schema
         }
       }
     ],
+    "names": [],
     "default": {
       "type": "Text",
       "value": "system"
@@ -1112,6 +1341,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Bool",
       "value": true
@@ -1143,6 +1373,7 @@ expression: schema
       "args": {}
     },
     "choices": [],
+    "names": [],
     "default": {
       "type": "Int",
       "value": 500
@@ -1168,6 +1399,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Bool",
       "value": false
@@ -1215,6 +1447,7 @@ expression: schema
         }
       }
     ],
+    "names": [],
     "default": {
       "type": "Text",
       "value": "scroll"
@@ -1240,6 +1473,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Bool",
       "value": true
@@ -1265,6 +1499,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Bool",
       "value": true
@@ -1296,6 +1531,7 @@ expression: schema
       "args": {}
     },
     "choices": [],
+    "names": [],
     "default": {
       "type": "Int",
       "value": 500
@@ -1321,6 +1557,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Bool",
       "value": false
@@ -1352,6 +1589,7 @@ expression: schema
       "args": {}
     },
     "choices": [],
+    "names": [],
     "default": {
       "type": "Int",
       "value": 7
@@ -1383,6 +1621,7 @@ expression: schema
       "args": {}
     },
     "choices": [],
+    "names": [],
     "default": {
       "type": "Int",
       "value": 10000
@@ -1408,6 +1647,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Text",
       "value": ""
@@ -1433,6 +1673,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Bool",
       "value": true
@@ -1458,6 +1699,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Bool",
       "value": true
@@ -1483,6 +1725,7 @@ expression: schema
     "range": null,
     "unit": null,
     "choices": [],
+    "names": [],
     "default": {
       "type": "Bool",
       "value": false
@@ -1514,6 +1757,7 @@ expression: schema
       "args": {}
     },
     "choices": [],
+    "names": [],
     "default": {
       "type": "Int",
       "value": 15
@@ -1545,6 +1789,7 @@ expression: schema
       "args": {}
     },
     "choices": [],
+    "names": [],
     "default": {
       "type": "Int",
       "value": 380
@@ -1576,6 +1821,7 @@ expression: schema
       "args": {}
     },
     "choices": [],
+    "names": [],
     "default": {
       "type": "Int",
       "value": 220
@@ -1607,6 +1853,7 @@ expression: schema
       "args": {}
     },
     "choices": [],
+    "names": [],
     "default": {
       "type": "Int",
       "value": 550
@@ -1638,6 +1885,7 @@ expression: schema
       "args": {}
     },
     "choices": [],
+    "names": [],
     "default": {
       "type": "Int",
       "value": 10000
@@ -1685,6 +1933,7 @@ expression: schema
         }
       }
     ],
+    "names": [],
     "default": {
       "type": "Text",
       "value": "ask"

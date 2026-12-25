@@ -1,4 +1,5 @@
-// The page of the project in the settings dialog: its lists of files and the language targets of its ontologies.
+// Options that only a project has, in the settings dialog: its lists of files, the language targets of its ontologies
+// and what new entities get, some of it on this computer alone.
 
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync } from "svelte";
@@ -45,6 +46,8 @@ class Files {
   /** The entries of lists that name a file. */
   there: string[] = [];
   sent: SettingChangeDto[] = [];
+  /** A text that does not fit. */
+  unfit: string | null = null;
 
   state(): SettingsStateDto {
     const file = (layer: SettingLayer) => ({ layer, path: "/s.toml", locked: null });
@@ -90,7 +93,10 @@ async function opened(files = new Files(), page = "project") {
       if (cmd === "rule_catalog") return core.CATALOG;
       if (cmd === "suppressions") return [];
       if (cmd === "settings_state") return structuredClone(files.state());
-      if (cmd === "check_setting") return { value: (args as { value: SettingValueDto }).value, faults: [] };
+      if (cmd === "check_setting") {
+        const { value } = args as { value: SettingValueDto };
+        return value.value === files.unfit ? { value: null, faults: [{ index: null, message: foreign("no such thing") }] } : { value, faults: [] };
+      }
       if (cmd === "entries_with_file") return (args as { entries: string[] }).entries.map((entry) => files.there.includes(entry));
       if (cmd === "read_language_target") return (args as { text: string }).text.toUpperCase();
       if (cmd === "change_settings") {
@@ -145,7 +151,7 @@ async function choose(file: string, side: 0 | 1, ...titles: string[]) {
 }
 async function apply(files: Files) {
   press("Apply");
-  await until(() => files.sent.length > 0 && button("Apply").disabled && !document.querySelector("[inert] .content"));
+  await until(() => files.sent.length > 0 && button("Apply").disabled && !button("Cancel").disabled);
 }
 
 it("chosen_targets_wait_for_apply_and_send_the_side_changed", async () => {
@@ -388,4 +394,114 @@ it("a_wrong_value_of_this_computer_can_be_reset", async () => {
   expect(words(option("diagnostics.exclude"))).toContain("Goes with Apply");
   await apply(files);
   expect(files.sent).toEqual([{ layer: "ProjectLocal", key: "diagnostics.exclude", entry: null, value: null }]);
+});
+
+const AUTO = "new_entities.auto_id";
+const FIRST = "new_entities.first_id";
+const RANGE = "new_entities.id_range";
+const CASES = "new_entities.name_case";
+const GOES_TO = "new_entities.targets";
+const textOf = (value: string): SettingValueDto => ({ type: "Text", value });
+const numbered = (): Files["lists"] => [{ layer: "Project", key: AUTO, value: { type: "Bool", value: true } }];
+
+function write(field: HTMLInputElement, value: string) {
+  field.value = value;
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  flushSync();
+}
+function select(field: HTMLSelectElement, value: string) {
+  field.value = value;
+  field.dispatchEvent(new Event("change", { bubbles: true }));
+  flushSync();
+}
+
+it("an_option_of_this_computer_is_changed_on_its_own_layer", async () => {
+  const files = new Files();
+  files.lists = [...numbered(), { layer: "ProjectLocal", key: RANGE, value: textOf("1-9") }];
+  await opened(files, "new-entities");
+  const field = option(RANGE).querySelector("input")!;
+  expect(field.value).toBe("1-9");
+  expect(words(option(RANGE).querySelector(".only"))).toBe("Only on This Computer");
+  // The row itself is about this computer: no note repeats it.
+  expect(words(option(RANGE))).not.toContain("Only on this computer:");
+  write(field, "2000-2999");
+  await apply(files);
+  expect(files.sent).toEqual([{ layer: "ProjectLocal", key: RANGE, entry: null, value: textOf("2000-2999") }]);
+  expect(words(option(RANGE))).toContain("Set on this computer");
+  files.sent = [];
+  press("Reset", option(RANGE));
+  await apply(files);
+  expect(files.sent).toEqual([{ layer: "ProjectLocal", key: RANGE, entry: null, value: null }]);
+  expect(option(RANGE).querySelector("input")!.value).toBe("");
+});
+
+it("options_of_the_project_offer_no_local_layer", async () => {
+  const files = new Files();
+  files.lists = numbered();
+  await opened(files, "new-entities");
+  expect(option(FIRST).querySelector(".layers")).toBeNull();
+  expect(words(option(FIRST).querySelector(".only"))).toBe("Project");
+  write(option(FIRST).querySelector("input")!, "MFG_0001");
+  await apply(files);
+  expect(files.sent).toEqual([{ layer: "Project", key: FIRST, entry: null, value: textOf("MFG_0001") }]);
+});
+
+it("a_value_in_a_file_where_it_does_not_belong_can_be_removed_there", async () => {
+  const files = new Files();
+  files.lists = numbered();
+  files.problems = [{ layer: "Project", key: RANGE, entry: null, side: null }];
+  await opened(files, "new-entities");
+  expect(words(option(RANGE))).toContain("In the project: all does not fit");
+  press("Reset", option(RANGE));
+  expect(words(option(RANGE))).not.toContain("does not fit");
+  expect(words(option(RANGE))).toContain("Goes with Apply");
+  press("Keep", option(RANGE));
+  expect(button("Apply").disabled).toBe(true);
+  press("Reset", option(RANGE));
+  await apply(files);
+  expect(files.sent).toEqual([{ layer: "Project", key: RANGE, entry: null, value: null }]);
+});
+
+it("what_is_typed_into_a_text_is_checked_at_once", async () => {
+  const files = new Files();
+  files.lists = numbered();
+  files.unfit = "MFG_";
+  await opened(files, "new-entities");
+  write(option(FIRST).querySelector("input")!, "MFG_");
+  await until(() => words(option(FIRST)).includes("no such thing"));
+  expect(button("Apply").disabled).toBe(true);
+  write(option(FIRST).querySelector("input")!, "MFG_1");
+  await until(() => !button("Apply").disabled);
+  expect(words(option(FIRST))).not.toContain("no such thing");
+});
+
+it("kinds_are_chosen_from_a_list", async () => {
+  const files = new Files();
+  await opened(files, "new-entities");
+  const fields = (key: string) => [...option(key).querySelectorAll<HTMLSelectElement>("li select")];
+  press("Add", option(CASES));
+  const [kind, letter] = fields(CASES);
+  expect([...kind.options].map(words)).toEqual(["Kind", "Class", "Object Property", "Data Property", "Annotation Property", "Individual", "Datatype"]);
+  expect([...letter.options].map(words)).toEqual(["First Letter", "Uppercase", "Lowercase", "As Typed"]);
+  select(kind, "individual");
+  select(fields(CASES)[1], "upper");
+  press("Add", option(GOES_TO));
+  select(fields(GOES_TO)[0], "class");
+  const target = option(GOES_TO).querySelector<HTMLInputElement>("li input")!;
+  expect([...target.list!.options].map((of) => of.value)).toEqual(["a.ttl", "b.ttl"]);
+  write(target, "b.ttl");
+  await apply(files);
+  expect(files.sent).toEqual([
+    { layer: "Project", key: CASES, entry: null, value: { type: "Map", value: [["individual", "upper"]] } },
+    { layer: "Project", key: GOES_TO, entry: null, value: { type: "Map", value: [["class", "b.ttl"]] } },
+  ]);
+});
+
+it("the_number_fields_show_once_numbering_is_on", async () => {
+  await opened(new Files(), "new-entities");
+  const shown = () => [FIRST, "new_entities.first_ids", RANGE].map((key) => option(key) !== null);
+  expect(shown()).toEqual([false, false, false]);
+  option(AUTO).querySelector("input")!.click();
+  flushSync();
+  expect(shown()).toEqual([true, true, true]);
 });

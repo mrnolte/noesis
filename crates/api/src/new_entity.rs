@@ -18,6 +18,11 @@ const KINDS: [(&str, EntityKind); 6] = [
     ("datatype", EntityKind::Datatype),
 ];
 
+/// The kinds with their names in tables of the settings.
+pub(crate) fn kinds() -> impl Iterator<Item = (&'static str, EntityKind)> {
+    KINDS.into_iter()
+}
+
 /// The kind the settings call `name`.
 pub(crate) fn kind_named(name: &str) -> Option<EntityKind> {
     KINDS

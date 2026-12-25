@@ -14,8 +14,8 @@ import { type EntryOf, GROUPS, RULES } from "./rules";
 import { Suppressed } from "./suppressed.svelte";
 import { changeOfSides, SIDES, sidesOf, type Targets, TARGETS, targetsWords } from "./targets";
 
-/** The layers the dialog writes. */
-export type EditedLayer = Extract<SettingLayer, "User" | "Project">;
+/** The layers a row of the dialog shows. */
+export type EditedLayer = Extract<SettingLayer, "User" | "Project" | "ProjectLocal">;
 
 /** A change of one option, or of one entry of it, on one layer. */
 interface Edit {
@@ -29,9 +29,9 @@ interface Edit {
   typed: string | null;
   /** Why the value cannot be saved. */
   wrong: Message | null;
-  /** A list or table as the files would give it, as the core says; `null` before it answers. */
+  /** A text, list or table as the files would give it, as the core says; `null` before it answers. */
   normal: SettingValueDto | null;
-  /** What does not fit in a list or table, as the core said last. */
+  /** What does not fit in a text, list or table, as the core said last. */
   faults: SettingFaultDto[];
   /** What the file said when the change began (`stand`); of targets, for each side by itself (`sideStand`). */
   began: string | Partial<Record<TargetSide, string>>;
@@ -59,7 +59,7 @@ export interface PageHits {
 /** The layers with files. */
 const LAYERS: SettingLayer[] = ["User", "Project", "ProjectLocal"];
 
-const isEdited = (layer: SettingLayer): layer is EditedLayer => layer === "User" || layer === "Project";
+const isShared = (layer: SettingLayer): layer is "User" | "Project" => layer === "User" || layer === "Project";
 const idOf = (key: string, layer: SettingLayer, entry: string | null = null) => (entry === null ? `${layer} ${key}` : `${layer} ${key} ${entry}`);
 const same = (a: SettingValueDto | null, b: SettingValueDto | null) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -255,7 +255,7 @@ export class SettingsDraft {
     if (this.isStand(edit)) this.edits.delete(idOf(key, layer));
     else {
       this.edits.set(idOf(key, layer), edit);
-      if (value !== null && lengthOf(value) !== null) void this.check(key, layer, value);
+      if (value !== null && (lengthOf(value) !== null || value.type === "Text")) void this.check(key, layer, value);
     }
   }
 
@@ -273,9 +273,11 @@ export class SettingsDraft {
     if (edit && same(edit.value, value)) this.edits.set(idOf(key, layer), { ...edit, normal: checked.value, faults: checked.faults });
   }
 
-  /** The layers of `spec` the dialog writes. */
+  /** The layers of `spec` its row shows: this computer only for an option that belongs nowhere else. What it says of
+   *  another one is a note of the row. */
   layersOf(spec: SettingSpecDto): EditedLayer[] {
-    return spec.levels.filter(isEdited);
+    const layers = spec.levels.filter(isShared);
+    return layers.length === 0 && spec.levels.includes("ProjectLocal") ? ["ProjectLocal"] : layers;
   }
 
   /** The layer the row of `spec` shows. */
@@ -334,7 +336,7 @@ export class SettingsDraft {
   inEffect(key: string): SettingValueDto | null {
     const spec = this.specs.get(key);
     if (!spec) return null;
-    return this.valueOn(spec, this.layersOf(spec).includes("Project") ? "Project" : "User");
+    return this.valueOn(spec, this.layersOf(spec).at(-1) ?? "User");
   }
 
   /** Sets the option on `layer`. Back to the value that counts without an entry, a layer without one gets none. */
@@ -654,6 +656,10 @@ export function valueText(spec: SettingSpecDto, value: SettingValueDto | null): 
   if (value.type === "Text") {
     const choice = spec.choices.find((c) => c.value === value.value);
     return choice ? worded(choice.label) : value.value === "" ? t("settings-empty") : value.value;
+  }
+  if (value.type === "Map") {
+    const label = (choices: SettingSpecDto["choices"], name: string) => worded(choices.find((choice) => choice.value === name)?.label ?? foreign(name));
+    return entriesText({ type: "Map", value: value.value.map(([name, of]) => [label(spec.names, name), label(spec.choices, of)]) }) ?? "";
   }
   return value.type === "Targets" ? targetsWords(value) : (entriesText(value) ?? "");
 }

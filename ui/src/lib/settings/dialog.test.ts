@@ -26,7 +26,7 @@ const text = (value: string): SettingValueDto => ({ type: "Text", value });
 /** An option with the messages of the core for `key`. */
 function spec(key: string, kind: string, value: SettingValueDto, more: Partial<SettingSpecDto> = {}): SettingSpecDto {
   const id = `option-${key.replaceAll(/[._]/g, "-")}`;
-  return { key, kind, range: null, unit: null, choices: [], default: value, title: { id: `${id}-title`, args: {} }, description: { id, args: {} }, warning: null, levels: ["User"], when: null, applies: "on-read", ...more };
+  return { key, kind, range: null, unit: null, choices: [], names: [], default: value, title: { id: `${id}-title`, args: {} }, description: { id, args: {} }, warning: null, levels: ["User"], when: null, applies: "on-read", ...more };
 }
 const both: SettingLayer[] = ["User", "Project"];
 const SPECS: SettingSpecDto[] = [
@@ -130,6 +130,7 @@ async function opened(files = new Files()) {
       if (cmd === "settings_pages") return files.pages;
       if (cmd === "rule_catalog") return core.CATALOG;
       if (cmd === "suppressions") return [];
+      if (cmd === "check_setting") return { value: (args as { value: SettingValueDto }).value, faults: [] };
       if (cmd === "settings_state") {
         if (files.unreadable) return Promise.reject(refused("not read"));
         const state = files.state();

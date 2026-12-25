@@ -39,7 +39,7 @@ const bool = (value: boolean): SettingValueDto => ({ type: "Bool", value });
 const text = (value: string): SettingValueDto => ({ type: "Text", value });
 
 type Entry = SettingEntryDto & { key: string };
-const at = (layer: SettingLayer, key: string, name: string, value: SettingValueDto): Entry => ({ layer, key, name, value });
+const at = (layer: SettingLayer, key: string, name: string, value: SettingValueDto): Entry => ({ layer, key, name, value, outside: false });
 const suppressed = (rule: string, file: string, more: Partial<SuppressionDto> = {}): SuppressionDto => ({ index: 0, rule, file, at: null, place: foreign("Whole file"), stale: null, ...more });
 
 /** What the files of the user and the project say of rules. */
@@ -66,7 +66,7 @@ class Files {
           value: personal ?? value,
           origin: personal ? "Project" : "Default",
           set: personal ? [{ layer: "Project", value: personal }] : [],
-          entries: this.entries.filter((entry) => entry.key === key).map(({ layer, name, value }) => ({ layer, name, value })),
+          entries: this.entries.filter((entry) => entry.key === key).map(({ layer, name, value, outside }) => ({ layer, name, value, outside })),
           problems: this.problems.filter((p) => p.key === key).map(({ layer, entry }) => ({ layer, index: null, entry, side: null, message: foreign("does not fit") })),
         };
       }),

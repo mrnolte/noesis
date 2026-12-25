@@ -1,5 +1,5 @@
 <!--
-  Creates an entity in the current or explicitly chosen editable ontology. Context can fix
+  Creates an entity in the ontology the settings name for its kind, else the current one, or in the one chosen here. Context can fix
   its kind and parent. The core previews generated/custom IRIs, axioms and checks; creation opens its tab.
 -->
 <script lang="ts" module>
@@ -35,14 +35,14 @@
 
   const parent = $derived(context.type === "below" ? context.parent : null);
   const title = $derived(newEntityTitle(context.type === "below" ? context : { type: "kind", kind }));
-  /** An explicit target ontology; `null` follows the current one. */
+  /** The ontology chosen; `null` for the one the core takes: that of the settings for the kind, else the current one. */
   let chosen = $state<number | null>(null);
   let choosing = $state(false);
   let pickAnchor: HTMLButtonElement | undefined = $state();
   /** The editable ontologies it can go to. */
   const ontologies = $derived(ws.infos().filter((info) => ws.documents.get(info.id)?.editable ?? info.origin.type === "Project"));
   const docName = (doc: number) => ws.documents.get(doc)?.name ?? ws.fileName(doc);
-  const request = $derived<NewEntityDto>({ kind, name, iri: edited, parent, doc: chosen });
+  const request = $derived<NewEntityDto>({ kind, name, iri: edited, parent, doc: chosen, created: null });
 
   onMount(() => input?.focus());
 
@@ -86,7 +86,8 @@
   const shownBlockers = $derived(name.trim() === "" && edited === null ? blockers.filter((b) => b.code !== "NameMissing") : blockers);
   /** Only a preview of the fields as they are now lets it be created. */
   const ready = $derived(checked.current !== null && checked.current.checks.every((c) => !c.blocker));
-  const target = $derived(chosen ?? preview?.doc ?? ws.current);
+  /** Where it goes; `null` if that is to be chosen. */
+  const target = $derived(chosen ?? (preview ? preview.doc : ws.current));
 
   async function create() {
     if (!ready) return;
@@ -100,7 +101,8 @@
       if (shown === null) return;
       let made;
       try {
-        made = await call(commands.newEntity(asked, shown.revision, shown.key));
+        // The time shown is the one written.
+        made = await call(commands.newEntity({ ...asked, created: shown.created }, shown.revision, shown.key));
       } catch (err) {
         if (!previewChanged(err)) throw err;
         // Nothing was made: the user looks at what these fields mean now.
@@ -162,7 +164,6 @@
       />
       <label class="gen"><input type="checkbox" checked={generate} onchange={(e) => setGenerate((e.currentTarget as HTMLInputElement).checked)} /> {t("new-generate")}</label>
     </div>
-    <!-- A null choice follows the current ontology; the popup offers editable targets. -->
     <div class="into">
       {t("new-in")}
       <button
@@ -176,7 +177,7 @@
         disabled={ontologies.length === 0}
         onclick={() => (choosing = !choosing)}
         >{#if target !== null && target !== undefined}<span class="od {ws.tagClass(target)}"></span><span class="ont strong">{docName(target)}</span>
-          {#if target === ws.current}<span class="muted">{t("new-current")}</span>{/if}{:else}<span class="muted">{t("new-no-current")}</span>{/if}<span class="car"
+          {#if target === ws.current}<span class="muted">{t("new-current")}</span>{/if}{:else}<span class="muted">{t(ws.current === null ? "new-no-current" : "new-choose")}</span>{/if}<span class="car"
           >{@html icons.caretDown}</span
         ></button
       >
@@ -193,7 +194,7 @@
         }))}
         extra={[]}
         anchor={pickAnchor}
-        onpick={(item) => (chosen = item.id === ws.current ? null : item.id)}
+        onpick={(item) => (chosen = item.id)}
         onclose={() => {
           choosing = false;
           pickAnchor?.focus();

@@ -2520,15 +2520,17 @@ export type NewEntityDto = {
 	iri: string | null,
 	/**  The entity it goes below, from the context the dialog was opened in (same kind). */
 	parent: string | null,
-	/**  The ontology it goes to; `None` for the current one. */
+	/**  The ontology it goes to; `None` for the one the settings name for the kind, else the current one. */
 	doc?: DocIdDto | null,
+	/**  When it is made, as the preview gave it; `None` for now. */
+	created?: string | null,
 };
 
 /**  What a new entity would be. */
 export type NewEntityPreview = {
 	/**  The revision it was planned on. */
 	revision: RevisionDto,
-	/**  The ontology it goes to: the chosen one, else the current one. */
+	/**  The ontology it goes to: the chosen one, else that of the settings for the kind, else the current one. */
 	doc: DocIdDto | null,
 	/**  The IRI the settings make of the name, if they make one. */
 	generated: string | null,
@@ -2541,6 +2543,8 @@ export type NewEntityPreview = {
 	iri: string | null,
 	/**  The components it would add, as the rows show them. */
 	axioms: TokenDto[][],
+	/**  When it is made, if that is added: goes along with the request to make it, so that what was shown is written. */
+	created: string | null,
 	/**  What blocks it or should be known. */
 	checks: Check[],
 	/**
@@ -3512,15 +3516,17 @@ export type SettingSpecDto = {
 	/**
 	 *  The form of its value: `bool`, `int`, `millis`, `choice`, `theme`, `text`, `text-list`, `text-map`, `rules`,
 	 *  `flags`, `targets`, or a list or table with entries of its own form: `files`, `languages`, `names`,
-	 *  `namespaces`.
+	 *  `namespaces`, `first-ids`, `kind-cases`, `kind-ontologies`.
 	 */
 	kind: string,
 	/**  The least and greatest valid number, for `int` and `millis`. */
 	range: [number, number] | null,
 	/**  What its number counts, for `int` and `millis`: „ms“, „days“. */
 	unit: Message | null,
-	/**  What to choose from, for `choice` and `theme`. */
+	/**  What to choose from, for `choice` and `theme`, and for the values of `kind-cases`. */
 	choices: SettingChoiceDto[],
+	/**  The names the entries of a table can have, for `kind-cases` and `kind-ontologies`; empty where any can be. */
+	names: SettingChoiceDto[],
 	/**  The value without any setting; `None` for kinds that show entry by entry. */
 	default: SettingValueDto | null,
 	/**  Its name. */

@@ -207,6 +207,15 @@ expression: pages
           "new_entities.creator_iri",
           "new_entities.created"
         ]
+      },
+      {
+        "title": {
+          "id": "settings-section-target",
+          "args": {}
+        },
+        "options": [
+          "new_entities.targets"
+        ]
       }
     ]
   },

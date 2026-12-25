@@ -2304,3 +2304,103 @@ fn entries_of_file_lists_tell_whether_the_project_has_a_file() {
         );
     }
 }
+
+/// The numbers of one person stay on their computer.
+#[test]
+fn a_range_goes_to_the_local_file_and_stays_out_of_git() {
+    let f = fixture();
+    let (core, _events) = core_with(UserSettings::none());
+    open(&core, &f.project, false);
+    let key = options::NEW_ENTITIES_ID_RANGE.key();
+    let set = |layer| SettingChangeDto {
+        layer,
+        key: key.to_owned(),
+        entry: None,
+        value: Some(SettingValueDto::Text("2000-2999".to_owned())),
+    };
+    for layer in [SettingLayer::Project, SettingLayer::User] {
+        let refused = core.change_settings(Some(&f.project), vec![set(layer)], &[]);
+        assert!(refused.is_err(), "{layer:?}: {refused:?}");
+    }
+    core.change_settings(Some(&f.project), vec![set(SettingLayer::ProjectLocal)], &[])
+        .unwrap_or_else(|e| panic!("{e}"));
+    let local = f.project.join(".noesis/settings.local.toml");
+    let text = fs::read_to_string(&local).unwrap_or_default();
+    assert!(text.contains("id_range = \"2000-2999\""), "{text}");
+    assert!(!project_settings(&f.project).exists());
+    let ignore = fs::read_to_string(f.project.join(".noesis/.gitignore")).unwrap_or_default();
+    assert!(ignore.contains("settings.local.toml"), "{ignore}");
+    let range = || core.settings().get(&options::NEW_ENTITIES_ID_RANGE);
+    assert_eq!(range().as_deref(), Some("2000-2999"));
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(range(), None);
+}
+
+/// What the options of new entities take, and what not, is the same when a file is read, a value typed and one set.
+#[test]
+fn each_new_check_holds_for_reading_and_setting() {
+    let text = |text: &str| SettingValueDto::Text(text.to_owned());
+    let entry = |name: &str, of: &str| SettingValueDto::Map(vec![(name.to_owned(), of.to_owned())]);
+    let (project, local, user) = (Layer::Project, Layer::ProjectLocal, Layer::User);
+    for (layer, key, good, wrong) in [
+        (project, "first_id", text("MFG_01"), text("MFG_")),
+        (project, "first_id", text("a1"), text("a b1")),
+        (project, "first_ids", entry("o", "M1"), entry("o", "M")),
+        (local, "id_range", text("7 - 7"), text("3-2")),
+        (
+            project,
+            "name_case",
+            entry("class", "lower"),
+            entry("classes", "lower"),
+        ),
+        (
+            project,
+            "name_case",
+            entry("datatype", "as_typed"),
+            entry("class", "Lower"),
+        ),
+        (
+            project,
+            "targets",
+            entry("individual", "a.ttl"),
+            entry("thing", "a.ttl"),
+        ),
+        (project, "label_language", text("en-GB"), text("en_GB")),
+        (user, "creator_iri", text("https://e.org/me"), text("me")),
+    ] {
+        let key = format!("new_entities.{key}");
+        for (value, fits) in [(good, true), (wrong, false)] {
+            let checked = api::check_setting(&key, value.clone());
+            assert_eq!(checked.faults.is_empty(), fits, "{key}: {checked:?}");
+            // Setting.
+            let f = fixture();
+            let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+            open(&core, &f.project, false);
+            let set = core.set_setting(layer, &key, Some(value.clone()));
+            assert_eq!(set.is_ok(), fits, "{key}: {set:?}");
+            // Reading.
+            let written = match &value {
+                SettingValueDto::Map(map) => {
+                    format!("version = 1\n[{key}]\n{} = \"{}\"\n", map[0].0, map[0].1)
+                }
+                SettingValueDto::Text(text) => format!("version = 1\n{key} = \"{text}\"\n"),
+                _ => String::new(),
+            };
+            let f = fixture();
+            let file = match layer {
+                Layer::User => f.user.clone(),
+                Layer::ProjectLocal => f.project.join(".noesis/settings.local.toml"),
+                _ => project_settings(&f.project),
+            };
+            write(&file, &written);
+            let (core, _events) = core_with(UserSettings::at(f.user.clone()));
+            open(&core, &f.project, false);
+            let state = core.settings_state();
+            let problems = &option(&state, &key).problems;
+            assert_eq!(problems.is_empty(), fits, "{key}: {problems:?}");
+            if fits {
+                assert_eq!(option(&state, &key).value, checked.value, "{key}");
+            }
+        }
+    }
+}

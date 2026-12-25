@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
   import { tick } from "svelte";
-  import type { SettingSpecDto, SettingValueDto, Theme } from "../api/bindings";
+  import type { SettingLayer, SettingSpecDto, SettingValueDto, Theme } from "../api/bindings";
   import { t, worded } from "../i18n/i18n.svelte";
   import Hit from "../tools/Hit.svelte";
   import { hitRange } from "../tools/hit";
@@ -20,7 +20,7 @@
   let { draft, spec, waits = null, files = [], documents = [] }: { draft: SettingsDraft; spec: SettingSpecDto; waits?: SettingSpecDto | null; files?: string[]; documents?: string[] } = $props();
 
   /** The kinds whose control stands below the title, in the width of the row. */
-  const WIDE = ["theme", "text-list", "text-map", "files", "languages", "names", "namespaces", "targets"];
+  const WIDE = ["theme", "text-list", "text-map", "files", "languages", "names", "namespaces", "first-ids", "kind-cases", "kind-ontologies", "targets"];
   const THEMES: Theme[] = ["System", "Dark", "Light"];
   const id = $props.id();
 
@@ -34,8 +34,8 @@
   const wrong = $derived(draft.wrong(spec.key, layer));
   const own = $derived(draft.own(spec.key, layer) !== null);
   const project = $derived(layer === "User" && layers.includes("Project") ? draft.own(spec.key, "Project") : null);
-  /** What only counts on this computer, as set and as the file says. */
-  const local = $derived(draft.own(spec.key, "ProjectLocal"));
+  /** What only counts on this computer, as set and as the file says, unless the row is about it. */
+  const local = $derived(layer === "ProjectLocal" ? null : draft.own(spec.key, "ProjectLocal"));
   const savedLocal = $derived(draft.savedLocal(spec.key));
   /** Entry by entry, each with notes of its own. */
   const single = $derived(spec.kind === "targets");
@@ -53,11 +53,20 @@
     const control = row?.querySelector<HTMLElement>(":is([role=radio][aria-checked=true], input[type=radio]:checked, input:not([type=radio]), select, .add, .targets button):not(:disabled)");
     (control ?? row?.closest<HTMLElement>("[role=dialog]"))?.focus();
   }
+  /** Whether what the file of `of` says of the option can only be removed, by a note. */
+  const stray = (of: SettingLayer) => !layers.some((layer) => layer === of) && ((of === "ProjectLocal" && local === null) || of === "Project");
   const themeOf = (name: SettingValueDto | null) => THEMES.find((theme) => theme.toLowerCase() === name?.value) ?? "System";
 </script>
 
-{#snippet resetLocal()}
-  {#if draft.locked("ProjectLocal") === null}<button type="button" class="act" aria-label={t("settings-reset-local-named", { option: spec.title })} onclick={() => act(() => draft.setEntry(spec.key, "ProjectLocal", null, null))}>{t("settings-reset")}</button>{/if}
+{#snippet resetOn(of: SettingLayer)}
+  {#if draft.locked(of) === null}<button type="button" class="act" aria-label={t(of === "Project" ? "settings-reset-project-named" : "settings-reset-local-named", { option: spec.title })} onclick={() => act(() => draft.setEntry(spec.key, of, null, null))}>{t("settings-reset")}</button>{/if}
+{/snippet}
+
+{#snippet goes(of: SettingLayer, says: string)}
+  <Note>
+    <span>{says}</span>
+    <button type="button" class="act" aria-label={t(of === "Project" ? "settings-keep-project-named" : "settings-keep-local-named", { option: spec.title })} onclick={() => act(() => draft.discard(spec.key, of))}>{t("settings-keep")}</button>
+  </Note>
 {/snippet}
 
 {#snippet label()}<Hit text={title} query={draft.query} />{/snippet}
@@ -130,6 +139,8 @@
       <LayerSwitch {draft} title={spec.title} {layer} edited={(of) => draft.edited(spec.key, of)} onchoose={(of) => draft.chooseLayer(spec, of)} />
     {:else if layer === "Project"}
       <span class="only" title={t("settings-for-project-tip")}>{t("settings-project-only")}</span>
+    {:else if layer === "ProjectLocal"}
+      <span class="only" title={t("settings-for-here-tip")}>{t("settings-here-only")}</span>
     {/if}
   </div>
   {#if spec.kind === "theme"}<ThemeCards value={themeOf(value)} disabled={off} describedby="{id}-about" onchange={(theme) => set({ type: "Text", value: theme.toLowerCase() })} />{/if}
@@ -151,19 +162,17 @@
     {#if wrong}<Note kind="error"><Prose text={worded(draft.named(wrong))} /></Note>{/if}
     {#if risky}<Note kind="warn"><span>{worded(risky)}</span></Note>{/if}
     {#each problems as problem, at (at)}
-      <Note kind="error"><Prose text={problemText(problem.layer, draft.named(problem.message))} />{#if problem.layer === "ProjectLocal" && local === null}{@render resetLocal()}{/if}</Note>
+      <Note kind="error"><Prose text={problemText(problem.layer, draft.named(problem.message))} />{#if stray(problem.layer)}{@render resetOn(problem.layer)}{/if}</Note>
     {/each}
     {#if local !== null}
       <Note kind="warn">
         <span>{t("settings-only-here", { value: valueText(spec, local) })}</span>
-        {@render resetLocal()}
+        {@render resetOn("ProjectLocal")}
       </Note>
-    {:else if draft.edited(spec.key, "ProjectLocal")}
-      <Note>
-        <span>{savedLocal === null ? t("settings-invalid-goes") : t("settings-here-goes", { value: valueText(spec, savedLocal) })}</span>
-        <button type="button" class="act" aria-label={t("settings-keep-local-named", { option: spec.title })} onclick={() => act(() => draft.discard(spec.key, "ProjectLocal"))}>{t("settings-keep")}</button>
-      </Note>
+    {:else if layer !== "ProjectLocal" && draft.edited(spec.key, "ProjectLocal")}
+      {@render goes("ProjectLocal", savedLocal === null ? t("settings-invalid-goes") : t("settings-here-goes", { value: valueText(spec, savedLocal) }))}
     {/if}
+    {#if stray("Project") && draft.edited(spec.key, "Project")}{@render goes("Project", t("settings-stray-goes"))}{/if}
     {#if spec.applies === "restart"}<Note>{t("settings-restart")}</Note>{/if}
     {#if project}<Note>{t("settings-project-uses", { value: valueText(spec, project) })}</Note>{/if}
     {#if locked === null && !single && draft.changedElsewhere(spec.key, layer)}
@@ -174,7 +183,7 @@
     {/if}
     {#if locked === null && !single && draft.resettable(spec.key, layer)}
       <Note>
-        {#if own}<span>{t(layer === "User" ? "settings-set-by-user" : "settings-set-in-project")}</span>{/if}
+        {#if own}<span>{t({ User: "settings-set-by-user" as const, Project: "settings-set-in-project" as const, ProjectLocal: "settings-set-here" as const }[layer])}</span>{/if}
         <button type="button" class="act" title={t("settings-reset-tip")} aria-label={t("settings-reset-named", { option: spec.title })} onclick={() => act(() => draft.reset(spec, layer))}>{t("settings-reset")}</button>
       </Note>
     {:else if layer === "Project" && layers.length > 1 && draft.own(spec.key, "User") !== null}

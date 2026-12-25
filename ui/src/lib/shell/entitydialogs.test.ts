@@ -66,7 +66,7 @@ describe("New Entity", () => {
     const asked: NewEntityDto[] = [];
     const made: NewEntityDto[] = [];
     /** What the core goes by now; a test changes it as another window or a settings file would. */
-    const now = { revision: 4, namespace: "http://e/mfg#" };
+    const now = { revision: 4, namespace: "http://e/mfg#", targets: {} as Partial<Record<string, number>>, created: null as string | null };
     /** The keys and revisions `new_entity` was called with, accepted or not. */
     const sent: { key: string; expected: number }[] = [];
     const keyOf = (request: NewEntityDto) => `key:${now.namespace}:${request.name}:${request.iri ?? ""}:${request.doc ?? ""}`;
@@ -78,11 +78,12 @@ describe("New Entity", () => {
         const generated = `${now.namespace}${fragment.charAt(0).toUpperCase()}${fragment.slice(1)}`;
         const preview: NewEntityPreview = {
           revision: now.revision,
-          doc: request.doc ?? 1,
+          doc: request.doc ?? now.targets[request.kind] ?? 1,
           generated,
           generated_shown: generated.replace("http://e/mfg#", "mfg:"),
           iri: request.iri?.replace("mfg:", "http://e/mfg#") ?? generated,
           axioms: [[{ type: "Keyword", text: "Declaration" }]],
+          created: now.created,
           checks: request.name.trim() === "" ? [{ code: "NameMissing", blocker: true, message: foreign("Enter a name") }] : [],
           key: keyOf(request),
         };
@@ -142,6 +143,7 @@ describe("New Entity", () => {
       const iri = doc === 1 ? "http://e/mfg#Drill" : null;
       return {
         revision: 4, doc, generated: iri, generated_shown: iri, iri, axioms: [],
+        created: null,
         checks: iri ? [] : [{ code: "NoNamespace", blocker: true, message: foreign("No namespace") }], key: `key:${doc}`,
       };
     });
@@ -185,6 +187,61 @@ describe("New Entity", () => {
     create?.click();
     await until10(() => made.length === 1);
     expect(made[0].doc).toBe(2);
+  });
+
+  it("the_target_follows_the_kind_until_one_is_chosen", async () => {
+    const { now, asked } = mountNew({ type: "any", kind: "Class" });
+    now.targets = { NamedIndividual: 2 };
+    const pick = () => document.querySelector<HTMLButtonElement>('button[aria-label="Target Ontology"]')!;
+    const kind = (at: number) => {
+      document.querySelectorAll<HTMLButtonElement>('[role="radio"]')[at].click();
+      flushSync();
+    };
+    input(document.querySelector('input[aria-label="Name"]'), "press");
+    kind(4);
+    await until10(() => pick().textContent!.includes("mfg-de"));
+    kind(0);
+    await until10(() => pick().textContent!.includes("Current Ontology"));
+    pick().click();
+    flushSync();
+    document.querySelectorAll<HTMLButtonElement>(".mopt")[1].click();
+    flushSync();
+    kind(1);
+    await until10(() => asked.at(-1)?.kind === "ObjectProperty");
+    expect(asked.at(-1)?.doc).toBe(2);
+    expect(pick().textContent).toContain("mfg-de");
+  });
+
+  it("the_current_ontology_can_be_chosen_over_a_fixed_target", async () => {
+    const { now, asked, made } = mountNew({ type: "kind", kind: "Class" });
+    now.targets = { Class: 2 };
+    const pick = () => document.querySelector<HTMLButtonElement>('button[aria-label="Target Ontology"]')!;
+    input(document.querySelector('input[aria-label="Name"]'), "press");
+    await until10(() => pick().textContent!.includes("mfg-de"));
+    pick().click();
+    flushSync();
+    document.querySelectorAll<HTMLButtonElement>(".mopt")[0].click();
+    await until10(() => asked.at(-1)?.doc === 1);
+    expect(pick().textContent).toContain("Current Ontology");
+    const create = [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Create")!;
+    await until10(() => !create.disabled);
+    create.click();
+    await until10(() => made.length === 1);
+    expect(made[0].doc).toBe(1);
+  });
+
+  it("the_time_of_the_preview_is_sent_along", async () => {
+    const { now, asked, made } = mountNew({ type: "kind", kind: "Class" });
+    now.created = "2026-01-02T03:04:05Z";
+    input(document.querySelector('input[aria-label="Name"]'), "press");
+    const create = [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Create")!;
+    await until10(() => !create.disabled);
+    now.created = "2026-01-02T03:04:06Z";
+    create.click();
+    await until10(() => made.length === 1);
+    expect(made[0].created).toBe("2026-01-02T03:04:05Z");
+    // Each preview is about its own moment.
+    expect(asked.every((request) => request.created === null)).toBe(true);
   });
 
   it("focus_returns_after_esc", async () => {

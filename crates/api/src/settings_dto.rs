@@ -9,15 +9,15 @@ use model::vocab::RDFS_LABEL;
 use model::wellformed::is_full_iri;
 use serde::{Deserialize, Serialize};
 use settings::{
-    Applies, At, Change, FileKey, Kind, LanguageTarget, Layer, RuleSetting, Settings, Spec,
-    TargetSides, Value, Wrong,
+    Applies, At, Change, Choice, FileKey, Kind, LanguageTarget, Layer, NameCase, RuleSetting,
+    Settings, Spec, TargetSides, Value, Wrong,
 };
 use specta::Type;
 
 use crate::diagnostic::language::Unusable;
 use crate::error::ApiError;
 use crate::language::TargetSide;
-use crate::message::{Message, msg};
+use crate::message::{Message, kind_case, msg};
 use crate::settings_checks::CHECKS;
 use crate::view::{NameLang, NameSource};
 
@@ -408,14 +408,16 @@ pub struct SettingSpecDto {
     pub key: String,
     /// The form of its value: `bool`, `int`, `millis`, `choice`, `theme`, `text`, `text-list`, `text-map`, `rules`,
     /// `flags`, `targets`, or a list or table with entries of its own form: `files`, `languages`, `names`,
-    /// `namespaces`.
+    /// `namespaces`, `first-ids`, `kind-cases`, `kind-ontologies`.
     pub kind: String,
     /// The least and greatest valid number, for `int` and `millis`.
     pub range: Option<(i32, i32)>,
     /// What its number counts, for `int` and `millis`: „ms“, „days“.
     pub unit: Option<Message>,
-    /// What to choose from, for `choice` and `theme`.
+    /// What to choose from, for `choice` and `theme`, and for the values of `kind-cases`.
     pub choices: Vec<SettingChoiceDto>,
+    /// The names the entries of a table can have, for `kind-cases` and `kind-ontologies`; empty where any can be.
+    pub names: Vec<SettingChoiceDto>,
     /// The value without any setting; `None` for kinds that show entry by entry.
     pub default: Option<SettingValueDto>,
     /// Its name.
@@ -853,9 +855,21 @@ fn words(spec: &Spec, part: &str) -> Message {
     Message::new(id, [])
 }
 
+/// What to choose from for `spec`, by the names in the files.
+fn choices_of(spec: &Spec, names: &[&str]) -> Vec<SettingChoiceDto> {
+    let choice = |name: &&str| SettingChoiceDto {
+        value: (*name).to_owned(),
+        label: words(spec, &format!("-value-{name}")),
+    };
+    names.iter().map(choice).collect()
+}
+
 /// The form of the entries of the list or table `spec`.
 fn entries_kind(spec: &Spec) -> &'static str {
-    use settings::options::{NEW_ENTITIES_NAMESPACES, PROJECT_LANGUAGES, RENDERING_NAMES};
+    use settings::options::{
+        NEW_ENTITIES_FIRST_IDS, NEW_ENTITIES_NAME_CASE, NEW_ENTITIES_NAMESPACES,
+        NEW_ENTITIES_TARGETS, PROJECT_LANGUAGES, RENDERING_NAMES,
+    };
     if settings::names_files(spec.key) {
         return "files";
     }
@@ -863,6 +877,9 @@ fn entries_kind(spec: &Spec) -> &'static str {
         key if key == RENDERING_NAMES.key() => "names",
         key if key == PROJECT_LANGUAGES.key() => "languages",
         key if key == NEW_ENTITIES_NAMESPACES.key() => "namespaces",
+        key if key == NEW_ENTITIES_FIRST_IDS.key() => "first-ids",
+        key if key == NEW_ENTITIES_NAME_CASE.key() => "kind-cases",
+        key if key == NEW_ENTITIES_TARGETS.key() => "kind-ontologies",
         _ if spec.kind == Kind::TextMap => "text-map",
         _ => "text-list",
     }
@@ -881,16 +898,17 @@ fn spec_dto(spec: &Spec) -> SettingSpecDto {
                 "choice"
             },
             None,
-            names
-                .iter()
-                .map(|name| SettingChoiceDto {
-                    value: (*name).to_owned(),
-                    label: words(spec, &format!("-value-{name}")),
-                })
-                .collect(),
+            choices_of(spec, names),
         ),
         Kind::Text => ("text", None, Vec::new()),
-        Kind::TextList | Kind::TextMap => (entries_kind(spec), None, Vec::new()),
+        Kind::TextList | Kind::TextMap => {
+            let kind = entries_kind(spec);
+            let cases = match kind {
+                "kind-cases" => choices_of(spec, NameCase::NAMES),
+                _ => Vec::new(),
+            };
+            (kind, None, cases)
+        }
         Kind::Rules => ("rules", None, Vec::new()),
         Kind::Flags => ("flags", None, Vec::new()),
         Kind::Targets => ("targets", None, Vec::new()),
@@ -905,6 +923,15 @@ fn spec_dto(spec: &Spec) -> SettingSpecDto {
             _ => None,
         },
         choices,
+        names: match kind {
+            "kind-cases" | "kind-ontologies" => crate::new_entity::kinds()
+                .map(|(name, kind)| SettingChoiceDto {
+                    value: name.to_owned(),
+                    label: msg!("kind-title", kind = case(kind_case(kind))),
+                })
+                .collect(),
+            _ => Vec::new(),
+        },
         default: SettingValueDto::of(spec, &(spec.default)()),
         title: words(spec, "-title"),
         description: words(spec, ""),
