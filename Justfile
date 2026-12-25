@@ -13,9 +13,9 @@ default: check
 exe := if os_family() == "windows" { ".exe" } else { "" }
 bin := "./target/debug/"
 
-# Format, lints, tests, license checks (Rust and UI), UI checks and the tests of the CI scripts. Before a change is
-# done and in CI; while working, `quick`.
-check: fmt clippy test machete deny ui ci-test
+# Format, lints, tests, license checks (Rust, UI and website), UI checks, the tests of the CI scripts and the website.
+# Before a change is done and in CI; while working, `quick`.
+check: fmt clippy test machete deny ui ci-test site-check
 
 # The steps of `check` the changes of the branch need (`ci/quick.mjs`): Rust tests of the changed packages and those
 # depending on them, `deny`, UI and CI script tests only when their files changed. `--dry-run` lists the steps.
@@ -77,6 +77,22 @@ ui:
 # as in ci.yml.
 ci-test:
     node --test "ci/*.test.mjs"
+
+# Build the website and show it at http://127.0.0.1:4321/noesis/ until Ctrl+C. The built pages, not a development server,
+# which has no search.
+site: site-build
+    pnpm -C site preview
+
+# Build the website into `site/dist`.
+site-build:
+    pnpm -C site install
+    pnpm -C site build
+
+# Check the licenses of the packages of the website and build it.
+site-check:
+    pnpm -C site install
+    pnpm -C site licenses:check
+    pnpm -C site build
 
 # The WebDriver of the UI flows and scenes: `tauri-driver` in this version, and the driver of
 # the system (`ci/webdriver.sh`: msedgedriver of the installed WebView2 below `target/webdriver/`; Linux checks for

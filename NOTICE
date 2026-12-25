@@ -158,3 +158,30 @@ JetBrains Mono (@fontsource/jetbrains-mono)
   Font files bundled with the user interface. https://github.com/JetBrains/JetBrainsMono
   Copyright 2020 The JetBrains Mono Project Authors.
   Licensed under the SIL Open Font License, Version 1.1 (OFL-1.1).
+
+=============================================================================================================
+5. Packages of the website
+=============================================================================================================
+
+Scripts and styles of these packages are in the pages built from site/, not in the application. The packages in the
+"dependencies" of site/package.json are checked against this list by ui/scripts/check-licenses.mjs.
+
+Astro: astro
+  Builds the pages. https://github.com/withastro/astro
+  Copyright (c) 2021 Fred K. Schott.
+  Licensed under the MIT License.
+
+Starlight: @astrojs/starlight
+  Layout, navigation and themes. https://github.com/withastro/starlight
+  Copyright (c) 2023 Astro contributors.
+  Licensed under the MIT License.
+
+Expressive Code (@expressive-code/core, astro-expressive-code)
+  Shows the code blocks. https://github.com/expressive-code/expressive-code
+  Copyright (c) 2023 Tibor Schiemann.
+  Licensed under the MIT License.
+
+Pagefind (pagefind, @pagefind/default-ui)
+  The search. https://github.com/Pagefind/pagefind
+  Copyright (c) Pagefind.
+  Licensed under the MIT License.
