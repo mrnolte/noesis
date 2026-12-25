@@ -356,7 +356,7 @@ describe("one register for every place", () => {
       ["imports and ontologies", ["ontology.open", "catalog.open", "import.showPaths", "import.refresh", "ontology.makeCurrent", "file.reveal"]],
       ["entities", ["file.newEntity", "entity.newBelow", "entity.newOfKind", "tree.open", "tree.copyIris", "tree.delete"]],
       ["files", ["file.newOntology", "file.newFolder", "file.newTextFile", "file.newCatalog", "file.copyRelativePath"]],
-      ["problems", ["nav.nextProblem", "nav.previousProblem", "edit.quickFixes", "edit.applyFirstFix", "problem.suppressHere", "problem.suppressInFile", "problem.disableRule", "problem.editRule", "problem.copyMessage"]],
+      ["problems", ["nav.nextProblem", "nav.previousProblem", "edit.quickFixes", "edit.applyFirstFix", "problem.suppressHere", "problem.suppressInFile", "problem.disableRule", "problem.editRule", "problem.learnMore", "problem.copyMessage"]],
       ["settings, help, offline", ["file.settings", "help.documentation", "help.shortcuts", "help.showLog", "cache.offline"]],
     ];
     const ids = new Set(ALL_ACTIONS.map((a) => a.id));
@@ -668,11 +668,28 @@ describe("settings, help and tools", () => {
     expect(ws.settingsOpen).toBe(true);
   });
 
-  it("documentation_opens_the_repository", async () => {
+  it("documentation_opens_the_website", async () => {
+    app.info = { ...app.info, developer: true };
     const calls: [string, unknown][] = [];
     const { ws, own } = setup(calls);
-    item(menu(ws, own, "Help"), "Documentation").run();
+    const entry = item(menu(ws, own, "Help"), "Documentation");
+    expect(entry.title).toBe("http://127.0.0.1:4321/noesis/");
+    entry.run();
+    await vi.waitFor(() => expect(calls).toContainEqual(["open_link", { href: "http://127.0.0.1:4321/noesis/" }]));
+  });
+
+  it("without_a_published_website_documentation_opens_the_repository", async () => {
+    const calls: [string, unknown][] = [];
+    const { ws, own } = setup(calls);
+    const entry = item(menu(ws, own, "Help"), "Documentation");
+    expect(entry.title).toBe("https://github.com/mrnolte/noesis");
+    entry.run();
     await vi.waitFor(() => expect(calls).toContainEqual(["open_link", { href: "https://github.com/mrnolte/noesis" }]));
+  });
+
+  it("the_log_opens_in_the_file_manager", async () => {
+    const calls: [string, unknown][] = [];
+    const { ws, own } = setup(calls);
     item(menu(ws, own, "Help"), "Show Log in Explorer").run();
     await vi.waitFor(() => expect(calls.map(([cmd]) => cmd)).toContain("reveal_log"));
   });

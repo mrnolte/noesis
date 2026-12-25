@@ -1,5 +1,5 @@
 <!--
-  Context-popup diagnostics, fixes and suppression. Pinned mode selects fixes with arrow keys,
+  Context-popup diagnostics, fixes, suppression and the page of each rule. Pinned mode selects fixes with arrow keys,
   applies with Enter and closes with Escape; the selected Change fix has a delayed inline preview.
 -->
 <script lang="ts">
@@ -11,7 +11,9 @@
   import { applyFirstFix, quickFixes } from "../actions/edit";
   import { actionKey } from "../actions/menus";
   import { nextProblem } from "../actions/view";
+  import { rulePage } from "../docs";
   import { icons } from "../icons";
+  import LearnMore from "../LearnMore.svelte";
   import Tokens from "../row/Tokens.svelte";
   import type { Workspace } from "../shell/workspace.svelte";
   import Message from "./Message.svelte";
@@ -176,6 +178,7 @@
           <!-- Asked for with Show Quick Fixes: it says there is none; a hover shows the problem alone. -->
           <div class="nofix">{worded(NO_QUICK_FIXES)}</div>
         {/if}
+        <LearnMore href={rulePage(d.rule)} topic={d.message} onfail={(err) => ws.report(err)} />
       </div>
     {/each}
     {#if !all && diagnostics.length > MAX}

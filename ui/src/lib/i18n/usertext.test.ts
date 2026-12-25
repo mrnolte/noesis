@@ -59,6 +59,7 @@ const ALLOWED: { why: string; texts: Record<string, string[]> }[] = [
       "lib/row/OntologyEntry.svelte": ["ro cycle"],
       "lib/scroll/overlay.ts": ["ovs-mark ovs-mark-{}", "ovs-rail ovs-{}{}{}"],
       "lib/settings/ListEditor.svelte": [":is(input, select, button):not(:disabled)"],
+      "lib/settings/SettingRow.svelte": ["{}-says {}-about"],
       "lib/shell/EditorArea.svelte": ["translate({}px, {}px)"],
       "lib/shell/modal.ts": ["button, [href], input:not([type='hidden']), select, textarea, [tabindex]:not([tabindex='-1'])"],
       "lib/source/SourceEditor.svelte": ['<span class="od"></span>', "ont {} ref cm-tag"],

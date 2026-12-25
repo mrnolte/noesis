@@ -1,8 +1,10 @@
-// The actions on a problem: its fixes, suppressing it, disabling its rule or changing its settings, and copying its
-// message, as the menu of a problem in the Problems tool window and in the source text lists them. The pinned popup of a
+// The actions on a problem: its fixes, suppressing it, disabling its rule or changing its settings, the page of
+// its rule, and copying its message, as the menu of a problem in the Problems tool window and in the source text lists them. The pinned popup of a
 // view or the source shows the same fixes and suppressions in its own form.
 
-import type { Diagnostic } from "../api/bindings";
+import { commands, type Diagnostic } from "../api/bindings";
+import { call } from "../api/core";
+import { rulePage } from "../docs";
 import { msg, worded } from "../i18n/i18n.svelte";
 import { NO_QUICK_FIXES, runFix, suppress, switchRuleOff } from "../problems/quickfix";
 import type { MenuEntry } from "../shell/menu";
@@ -70,6 +72,19 @@ export const editRule = defineAction<ProblemContext>({
   run: (c) => c.ws.editRule(c.d.rule),
 });
 
+export const learnMore = defineAction<ProblemContext>({
+  id: "problem.learnMore",
+  name: msg("learn-more"),
+  group: msg("menu-problems"),
+  scope: "app",
+  shown: (c) => rulePage(c.d.rule) !== null,
+  tip: msg("tip-learn-more"),
+  run: (c) => {
+    const page = rulePage(c.d.rule);
+    if (page !== null) void call(commands.openLink(page)).catch((err) => c.ws.report(err));
+  },
+});
+
 export const copyMessage = defineAction<ProblemContext>({
   id: "problem.copyMessage",
   name: msg("action-copy-message"),
@@ -81,7 +96,7 @@ export const copyMessage = defineAction<ProblemContext>({
 /** The menu of one problem. */
 export const PROBLEM_MENU: MenuLayout<ProblemContext> = {
   keys: [],
-  items: [{ inline: fixesList }, "-", suppressHere, suppressInFile, disableRule, editRule, "-", copyMessage],
+  items: [{ inline: fixesList }, "-", suppressHere, suppressInFile, disableRule, editRule, "-", learnMore, copyMessage],
 };
 
 /** The context menu of problems `diagnostics`: the menu of each, under a heading of its message where there are

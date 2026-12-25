@@ -8,6 +8,7 @@ import { problemMenu } from "../actions/problem";
 import { applyFirstFixAt, FIX_GONE, switchRuleOff, problemIds, runFix, showFixesAt } from "./quickfix";
 import { ProjectSession } from "../shell/session.svelte";
 import ViewHost from "../shell/ViewHost.svelte";
+import { app } from "../actions/platform.svelte";
 import { cleanUp, mountTest, noticeText, until } from "../../test/helpers";
 
 let ws: Workspace | null = null;
@@ -326,6 +327,20 @@ describe("quick fixes", () => {
     expect(off).toMatchObject({ disabled: true, title: "Can Only Be Suppressed in the Whole File" });
     ws!.project = { revision: 4, root: "/p/a.ttl", documents: [], current: 3, name: "a.ttl", has_settings: false };
     expect(shown(problemMenu(ws!, [d]))).toEqual(["Remove Import", "—", "Copy Message"]);
+  });
+
+  it("the_menu_of_a_problem_opens_the_page_of_its_rule", async () => {
+    app.info = { ...app.info, developer: true };
+    const opened: unknown[] = [];
+    setup((cmd, args) => {
+      if (cmd === "open_link") opened.push(args);
+      return undefined;
+    });
+    const d = { ...diagnostic({ title: title("Remove Import"), kind: { type: "Change", components: 1 } }), rule: "import.unused" };
+    const more = problemMenu(ws!, [d]).find((e) => e.kind === "item" && e.label === "Learn More");
+    if (more?.kind === "item") more.run();
+    await until(() => opened.length > 0);
+    expect(opened).toEqual([{ href: "http://127.0.0.1:4321/noesis/problems/import-unused/" }]);
   });
 });
 

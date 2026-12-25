@@ -37,7 +37,7 @@ export interface Action<C> {
   /** Only in a development build. */
   readonly developer?: boolean;
   /** A tooltip that says more than the title. */
-  readonly tip?: Message;
+  readonly tip?: Message | (() => Message);
   readonly enabled?: (ctx: C) => Enabled;
   /** „✓“ for a switch that is on, „●“ for the choice made, else nothing. */
   readonly checked?: (ctx: C) => "✓" | "●" | "";

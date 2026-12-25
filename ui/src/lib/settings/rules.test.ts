@@ -4,6 +4,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync } from "svelte";
 import { afterEach, expect, it } from "vitest";
 import type { SettingChangeDto, SettingEntryDto, SettingLayer, SettingsStateDto, SettingValueDto, SuppressionDto } from "../api/bindings";
+import { app } from "../actions/platform.svelte";
 import { foreign, msg } from "../i18n/i18n.svelte";
 import { uiSettings } from "../settings.svelte";
 import { Workspace } from "../shell/workspace.svelte";
@@ -260,6 +261,24 @@ it("rules_of_a_group_turned_off_keep_their_value_and_say_why", async () => {
   expect(about).toContain("The group is turned off");
   click(box("prefixes"));
   expect(select(UNUSED).disabled).toBe(false);
+});
+
+it("learn_more_opens_the_page_of_a_rule_from_the_dialog", async () => {
+  app.info = { ...app.info, developer: true };
+  await opened();
+  const hrefs: unknown[] = [];
+  mockIPC((cmd, args) => {
+    if (cmd === "open_link") hrefs.push((args as { href: string }).href);
+    return null;
+  });
+  const link = document.querySelector<HTMLElement>(`[data-rule="${UNUSED}"] [role=link]`)!;
+  expect(link.getAttribute("aria-label")).toBe("Learn More: Unused prefix");
+  click(link);
+  await until(() => hrefs.length === 1);
+  expect(hrefs).toEqual(["http://127.0.0.1:4321/noesis/problems/prefix-unused/"]);
+  const about = select(UNUSED).getAttribute("aria-describedby")!.split(" ").map((id) => words(document.getElementById(id)));
+  expect(about[0]).toBe("A prefix no IRI of the document starts with.");
+  expect(about.join(" ")).not.toContain("Learn More");
 });
 
 it("a_value_of_this_computer_shows_and_can_be_removed", async () => {

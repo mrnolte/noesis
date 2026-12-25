@@ -6,6 +6,7 @@ import { clearMocks } from "@tauri-apps/api/mocks";
 import { type Component, type ComponentType, mount, type MountOptions, type SvelteComponent, tick, unmount } from "svelte";
 import { expect, vi } from "vitest";
 import type { ProjectWindow } from "../lib/actions/context";
+import { app } from "../lib/actions/platform.svelte";
 import { windowKeydown } from "../lib/actions/registry";
 import type { CoreEventKind, Message, UiSettingsDto } from "../lib/api/bindings";
 import { worded } from "../lib/i18n/i18n.svelte";
@@ -79,7 +80,7 @@ export async function unmountTest(component: Mounted): Promise<void> {
 /**
  * After each test (`afterEach(cleanUp)`): unmounts what `mountTest` mounted, runs `afterUnmount` (e.g. stopping a
  * workspace), lets pending callbacks of the components run out, removes the Tauri mocks, forgets the user's settings
- * and empties the page.
+ * and that it was a development build, and empties the page.
  */
 export async function cleanUp({ afterUnmount }: { afterUnmount?: () => void } = {}): Promise<void> {
   for (const component of [...mounted]) await unmount(component);
@@ -89,6 +90,7 @@ export async function cleanUp({ afterUnmount }: { afterUnmount?: () => void } = 
   await new Promise((resolve) => setTimeout(resolve, 10));
   clearMocks();
   uiSettings.current = null;
+  app.info = { ...app.info, developer: false };
   document.body.innerHTML = "";
 }
 

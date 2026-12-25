@@ -151,3 +151,28 @@ describe("welcome window", () => {
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("settings.toml: access denied");
   });
 });
+
+describe("learn", () => {
+  const learn = () => [...document.querySelectorAll<HTMLButtonElement>("nav button")].find((b) => b.textContent === "Learn");
+
+  it("learn_opens_the_website_from_the_welcome_window", async () => {
+    app.info = { ...app.info, developer: true };
+    const refuse = () => {
+      throw { diagnostics: [], code: "Other", message: foreign("no browser"), rejection: null, field: null, unsaved: null, path: null };
+    };
+    const calls = welcome([], { open_link: refuse });
+    // What the window asks for when it opens comes first.
+    await until(() => calls.some(([cmd]) => cmd === "welcome_error"));
+    await tick();
+    learn()?.click();
+    await until(() => calls.some(([cmd]) => cmd === "open_link"));
+    expect(calls).toContainEqual(["open_link", { href: "http://127.0.0.1:4321/noesis/" }]);
+    await until(() => document.querySelector('[role="alert"]')?.textContent?.includes("no browser") === true);
+  });
+
+  it("learn_is_hidden_without_a_website", () => {
+    welcome([]);
+    flushSync();
+    expect(learn()).toBeUndefined();
+  });
+});

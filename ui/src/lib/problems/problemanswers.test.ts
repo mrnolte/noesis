@@ -4,6 +4,7 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync, tick } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { app } from "../actions/platform.svelte";
 import type { Diagnostic, QuickFixPreview, ViewProblem } from "../api/bindings";
 import { foreign } from "../i18n/i18n.svelte";
 import { Workspace } from "../shell/workspace.svelte";
@@ -247,6 +248,33 @@ describe("problem area of a pinned popup", () => {
     box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     await settle();
     expect(calls).toContain("apply_quick_fix");
+  });
+
+  /** The popup with two problems; the addresses it opened, and its links by their names. */
+  async function links() {
+    const opened: unknown[] = [];
+    const space = setup((cmd, args) => {
+      if (cmd === "diagnostics_by_id") return [{ ...diagnostic("d1"), rule: "import.unused" }, { ...diagnostic("d2"), rule: "owl.deprecated-usage" }];
+      if (cmd === "open_link") opened.push((args as { href: string }).href);
+      return null;
+    });
+    mountTest(ProblemArea, { target: document.body, props: { ws: space, ids: ["d1", "d2"], revision: 4, pinned: true } });
+    await settle();
+    expect(document.querySelectorAll(".pd")).toHaveLength(2);
+    return { opened, found: [...document.querySelectorAll<HTMLElement>(".pd [role=link]")] };
+  }
+
+  it("learn_more_opens_the_page_of_the_rule", async () => {
+    app.info = { ...app.info, developer: true };
+    const { opened, found } = await links();
+    expect(found.map((link) => link.getAttribute("aria-label"))).toEqual(["Learn More: d1", "Learn More: d2"]);
+    found[1].click();
+    await settle();
+    expect(opened).toEqual(["http://127.0.0.1:4321/noesis/problems/owl-deprecated-usage/"]);
+  });
+
+  it("learn_more_is_hidden_without_a_website", async () => {
+    expect((await links()).found).toEqual([]);
   });
 });
 

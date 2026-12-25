@@ -11,6 +11,7 @@
   import { onMount } from "svelte";
   import { commands, events, type Message, type RecentProject, type Theme } from "../lib/api/bindings";
   import { call, messageOf } from "../lib/api/core";
+  import { docsHome } from "../lib/docs";
   import { t, worded } from "../lib/i18n/i18n.svelte";
   import { icons } from "../lib/icons";
   import { overlayScroll } from "../lib/scroll/overlay";
@@ -35,6 +36,7 @@
   let error = $state<Message | null>(null);
   const shown = $derived(matching(recent, query));
   const mac = $derived(app.info.platform === "macos");
+  const website = $derived(docsHome());
 
   async function refresh() {
     recentHeard = false;
@@ -65,6 +67,15 @@
     try {
       const path = await call(commands.chooseProject(openDialogWords(t("open-dialog-title"))));
       if (path !== null) await openPath(path);
+    } catch (err) {
+      error = messageOf(err);
+    }
+  }
+
+  async function learn(page: string) {
+    error = null;
+    try {
+      await call(commands.openLink(page));
     } catch (err) {
       error = messageOf(err);
     }
@@ -142,6 +153,7 @@
       </div>
       <button type="button" class="wn" class:on={page === "projects"} onclick={() => (page = "projects")}>{t("title-projects")}</button>
       <button type="button" class="wn" class:on={page === "customize"} onclick={() => (page = "customize")}>{t("welcome-customize")}</button>
+      {#if website !== null}<button type="button" class="wn" title={website} onclick={() => void learn(website)}>{t("welcome-learn")}</button>{/if}
       <span class="sp"></span>
       <button type="button" class="ib" aria-label={t("welcome-customize")} title={t("welcome-customize")} onclick={() => (page = "customize")}>{@html icons.gear}</button>
     </nav>

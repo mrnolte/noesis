@@ -5,7 +5,9 @@
 <script lang="ts">
   import { tick } from "svelte";
   import type { SettingLayer, SettingSpecDto, SettingValueDto, Theme } from "../api/bindings";
+  import { optionPage } from "../docs";
   import { t, worded } from "../i18n/i18n.svelte";
+  import LearnMore from "../LearnMore.svelte";
   import Hit from "../tools/Hit.svelte";
   import { hitRange } from "../tools/hit";
   import { type SettingsDraft, valueText } from "./draft.svelte";
@@ -23,6 +25,8 @@
   const WIDE = ["theme", "text-list", "text-map", "files", "languages", "names", "namespaces", "first-ids", "kind-cases", "kind-ontologies", "targets"];
   const THEMES: Theme[] = ["System", "Dark", "Light"];
   const id = $props.id();
+  /** The description and the notes, without the link between them. */
+  const about = `${id}-says ${id}-about`;
 
   const layers = $derived(draft.layersOf(spec));
   const layer = $derived(draft.layerOf(spec));
@@ -79,7 +83,7 @@
           type="checkbox"
           checked={value?.value === true}
           disabled={off}
-          aria-describedby="{id}-about"
+          aria-describedby={about}
           onchange={(e) => set({ type: "Bool", value: e.currentTarget.checked })}
         />
         <span>{@render label()}</span>
@@ -88,7 +92,7 @@
       <span class="themes" id="{id}-title">{@render label()}</span>
     {:else if spec.kind === "choice" && spec.choices.length <= 3}
       <span class="name" id="{id}-title">{@render label()}</span>
-      <div class="radios" role="radiogroup" aria-labelledby="{id}-title" aria-describedby="{id}-about">
+      <div class="radios" role="radiogroup" aria-labelledby="{id}-title" aria-describedby={about}>
         {#each spec.choices as choice (choice.value)}
           <label class="check">
             <input
@@ -109,7 +113,7 @@
         id="{id}-field"
         value={value?.value}
         disabled={off}
-        aria-describedby="{id}-about"
+        aria-describedby={about}
         onchange={(e) => set({ type: "Text", value: e.currentTarget.value })}
       >
         {#each spec.choices as choice (choice.value)}<option value={choice.value}>{worded(choice.label)}</option>{/each}
@@ -128,7 +132,7 @@
           autocomplete="off"
           disabled={off}
           aria-invalid={wrong !== null}
-          aria-describedby="{id}-about"
+          aria-describedby={about}
           oninput={(e) => draft.type(spec, layer, e.currentTarget.value)}
           onblur={() => draft.typed()}
         />
@@ -143,52 +147,54 @@
       <span class="only" title={t("settings-for-here-tip")}>{t("settings-here-only")}</span>
     {/if}
   </div>
-  {#if spec.kind === "theme"}<ThemeCards value={themeOf(value)} disabled={off} describedby="{id}-about" onchange={(theme) => set({ type: "Text", value: theme.toLowerCase() })} />{/if}
+  {#if spec.kind === "theme"}<ThemeCards value={themeOf(value)} disabled={off} describedby={about} onchange={(theme) => set({ type: "Text", value: theme.toLowerCase() })} />{/if}
   {#if spec.kind === "targets"}
-    <TargetsSetting {draft} {documents} disabled={off} labelledby="{id}-title" describedby="{id}-about" />
+    <TargetsSetting {draft} {documents} disabled={off} labelledby="{id}-title" describedby={about} />
   {:else if WIDE.includes(spec.kind) && spec.kind !== "theme"}
-    {#key layer}<ListSetting {draft} {spec} {layer} {files} disabled={off} labelledby="{id}-title" describedby="{id}-about" />{/key}
+    {#key layer}<ListSetting {draft} {spec} {layer} {files} disabled={off} labelledby="{id}-title" describedby={about} />{/key}
   {/if}
-  <div class="about" class:under={spec.kind === "bool"} id="{id}-about">
-    <div class="says"><Prose text={description} query={draft.query} /></div>
-    {#if byKey}<div class="key"><Hit text={spec.key} query={draft.query} /></div>{/if}
-    {#if locked}
-      <Note>
-        <Prose text={worded(draft.named(locked))} />
-        {#if draft.edited(spec.key, layer)}<button type="button" class="act" onclick={() => act(() => draft.discard(spec.key, layer))}>{t("settings-discard")}</button>{/if}
-      </Note>
-    {/if}
-    {#if waits}<Note>{t("settings-waits", { option: waits.title })}</Note>{/if}
-    {#if wrong}<Note kind="error"><Prose text={worded(draft.named(wrong))} /></Note>{/if}
-    {#if risky}<Note kind="warn"><span>{worded(risky)}</span></Note>{/if}
-    {#each problems as problem, at (at)}
-      <Note kind="error"><Prose text={problemText(problem.layer, draft.named(problem.message))} />{#if stray(problem.layer)}{@render resetOn(problem.layer)}{/if}</Note>
-    {/each}
-    {#if local !== null}
-      <Note kind="warn">
-        <span>{t("settings-only-here", { value: valueText(spec, local) })}</span>
-        {@render resetOn("ProjectLocal")}
-      </Note>
-    {:else if layer !== "ProjectLocal" && draft.edited(spec.key, "ProjectLocal")}
-      {@render goes("ProjectLocal", savedLocal === null ? t("settings-invalid-goes") : t("settings-here-goes", { value: valueText(spec, savedLocal) }))}
-    {/if}
-    {#if stray("Project") && draft.edited(spec.key, "Project")}{@render goes("Project", t("settings-stray-goes"))}{/if}
-    {#if spec.applies === "restart"}<Note>{t("settings-restart")}</Note>{/if}
-    {#if project}<Note>{t("settings-project-uses", { value: valueText(spec, project) })}</Note>{/if}
-    {#if locked === null && !single && draft.changedElsewhere(spec.key, layer)}
-      <Note kind="warn" icon={false}>
-        <span>{t("settings-elsewhere", { value: valueText(spec, draft.savedOf(spec, layer)) })}</span>
-        <button type="button" class="act" onclick={() => act(() => draft.discard(spec.key, layer))}>{t("settings-take-over")}</button>
-      </Note>
-    {/if}
-    {#if locked === null && !single && draft.resettable(spec.key, layer)}
-      <Note>
-        {#if own}<span>{t({ User: "settings-set-by-user" as const, Project: "settings-set-in-project" as const, ProjectLocal: "settings-set-here" as const }[layer])}</span>{/if}
-        <button type="button" class="act" title={t("settings-reset-tip")} aria-label={t("settings-reset-named", { option: spec.title })} onclick={() => act(() => draft.reset(spec, layer))}>{t("settings-reset")}</button>
-      </Note>
-    {:else if layer === "Project" && layers.length > 1 && draft.own(spec.key, "User") !== null}
-      <Note>{t("settings-from-user")}</Note>
-    {/if}
+  <div class="about" class:under={spec.kind === "bool"}>
+    <div class="says"><span id="{id}-says"><Prose text={description} query={draft.query} /></span> <LearnMore href={optionPage(spec.key)} topic={spec.title} onfail={(err) => draft.report(err)} /></div>
+    <div id="{id}-about">
+      {#if byKey}<div class="key"><Hit text={spec.key} query={draft.query} /></div>{/if}
+      {#if locked}
+        <Note>
+          <Prose text={worded(draft.named(locked))} />
+          {#if draft.edited(spec.key, layer)}<button type="button" class="act" onclick={() => act(() => draft.discard(spec.key, layer))}>{t("settings-discard")}</button>{/if}
+        </Note>
+      {/if}
+      {#if waits}<Note>{t("settings-waits", { option: waits.title })}</Note>{/if}
+      {#if wrong}<Note kind="error"><Prose text={worded(draft.named(wrong))} /></Note>{/if}
+      {#if risky}<Note kind="warn"><span>{worded(risky)}</span></Note>{/if}
+      {#each problems as problem, at (at)}
+        <Note kind="error"><Prose text={problemText(problem.layer, draft.named(problem.message))} />{#if stray(problem.layer)}{@render resetOn(problem.layer)}{/if}</Note>
+      {/each}
+      {#if local !== null}
+        <Note kind="warn">
+          <span>{t("settings-only-here", { value: valueText(spec, local) })}</span>
+          {@render resetOn("ProjectLocal")}
+        </Note>
+      {:else if layer !== "ProjectLocal" && draft.edited(spec.key, "ProjectLocal")}
+        {@render goes("ProjectLocal", savedLocal === null ? t("settings-invalid-goes") : t("settings-here-goes", { value: valueText(spec, savedLocal) }))}
+      {/if}
+      {#if stray("Project") && draft.edited(spec.key, "Project")}{@render goes("Project", t("settings-stray-goes"))}{/if}
+      {#if spec.applies === "restart"}<Note>{t("settings-restart")}</Note>{/if}
+      {#if project}<Note>{t("settings-project-uses", { value: valueText(spec, project) })}</Note>{/if}
+      {#if locked === null && !single && draft.changedElsewhere(spec.key, layer)}
+        <Note kind="warn" icon={false}>
+          <span>{t("settings-elsewhere", { value: valueText(spec, draft.savedOf(spec, layer)) })}</span>
+          <button type="button" class="act" onclick={() => act(() => draft.discard(spec.key, layer))}>{t("settings-take-over")}</button>
+        </Note>
+      {/if}
+      {#if locked === null && !single && draft.resettable(spec.key, layer)}
+        <Note>
+          {#if own}<span>{t({ User: "settings-set-by-user" as const, Project: "settings-set-in-project" as const, ProjectLocal: "settings-set-here" as const }[layer])}</span>{/if}
+          <button type="button" class="act" title={t("settings-reset-tip")} aria-label={t("settings-reset-named", { option: spec.title })} onclick={() => act(() => draft.reset(spec, layer))}>{t("settings-reset")}</button>
+        </Note>
+      {:else if layer === "Project" && layers.length > 1 && draft.own(spec.key, "User") !== null}
+        <Note>{t("settings-from-user")}</Note>
+      {/if}
+    </div>
   </div>
 </div>
 

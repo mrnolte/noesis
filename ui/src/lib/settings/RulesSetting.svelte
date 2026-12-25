@@ -6,7 +6,9 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import type { Message, RuleDto, RuleGroupDto, SettingLayer, SettingSpecDto } from "../api/bindings";
+  import { optionPage, rulePage } from "../docs";
   import { msg, oneOf, t, worded } from "../i18n/i18n.svelte";
+  import LearnMore from "../LearnMore.svelte";
   import Hit from "../tools/Hit.svelte";
   import type { SettingsDraft } from "./draft.svelte";
   import LayerSwitch from "./LayerSwitch.svelte";
@@ -114,6 +116,7 @@
   <div class="about">
     <Prose text={worded(spec.description)} query={draft.query} />
     <span id="{id}-groups"><Prose text={worded(draft.description(GROUPS))} query={draft.query} /></span>
+    <LearnMore href={optionPage(spec.key)} topic={spec.title} onfail={(err) => draft.report(err)} />
     {#if locked}
       <Note>
         <Prose text={worded(draft.named(locked))} />
@@ -152,17 +155,20 @@
               value={ruleChosen(draft, rule, layer)}
               disabled={!on || locked !== null}
               title={on ? undefined : t("settings-group-off")}
-              aria-describedby="{on ? '' : `${id}-${group.id}-off `}{field}-about"
+              aria-describedby="{on ? '' : `${id}-${group.id}-off `}{field}-says {field}-about"
               onchange={(e) => setRule(draft, rule, layer, e.currentTarget.value as Choice | typeof UNSET)}
             >
               {#if layer === "Project"}<option value={UNSET}>{t("settings-rule-unset", { severity: msg("settings-rule-choice", { choice: oneOf(ruleBefore(draft, rule)) }) })}</option>{/if}
               {#each CHOICES as choice (choice)}<option value={choice}>{choiceText(rule, choice)}</option>{/each}
             </select>
           </div>
-          <div class="about" id="{field}-about">
-            <Prose text={worded(rule.description)} query={draft.query} />
-            <div class="key"><Hit text={rule.pitfall ? `${rule.id} · ${rule.pitfall}` : rule.id} query={draft.query} /></div>
-            {@render notes(ofRule(rule), rule.title, rule)}
+          <div class="about">
+            <span id="{field}-says"><Prose text={worded(rule.description)} query={draft.query} /></span>
+            <LearnMore href={rulePage(rule.id)} topic={rule.title} onfail={(err) => draft.report(err)} />
+            <div id="{field}-about">
+              <div class="key"><Hit text={rule.pitfall ? `${rule.id} · ${rule.pitfall}` : rule.id} query={draft.query} /></div>
+              {@render notes(ofRule(rule), rule.title, rule)}
+            </div>
           </div>
         </div>
       {/each}

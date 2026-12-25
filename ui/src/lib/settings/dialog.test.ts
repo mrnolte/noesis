@@ -2,6 +2,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync } from "svelte";
 import { afterEach, expect, it } from "vitest";
 import type { SettingChangeDto, SettingLayer, SettingSpecDto, SettingsPageDto, SettingsStateDto, SettingValueDto, SuppressionDto } from "../api/bindings";
+import { app } from "../actions/platform.svelte";
 import { foreign, msg, worded } from "../i18n/i18n.svelte";
 import { uiSettings } from "../settings.svelte";
 import { Workspace } from "../shell/workspace.svelte";
@@ -161,6 +162,9 @@ async function opened(files = new Files()) {
 const row = (key: string) => document.querySelector<HTMLElement>(`[data-key="${key}"]`);
 const input = (key: string) => row(key)!.querySelector("input")!;
 const words = (element: Element | null) => (element?.textContent ?? "").replace(/\s+/g, " ").trim();
+/** What `aria-describedby` of `element` says. */
+const described = (element: Element) =>
+  (element.getAttribute("aria-describedby") ?? "").split(" ").map((id) => words(document.getElementById(id))).join(" ").trim();
 const pages = () => [...document.querySelectorAll<HTMLElement>("[data-page]")].map((e) => e.dataset.page);
 const search = () => document.querySelector<HTMLInputElement>('input[placeholder]')!;
 
@@ -707,22 +711,60 @@ it("every_control_has_its_title_and_what_is_said_about_it", async () => {
     for (const control of document.querySelectorAll<HTMLElement>("[data-key] :is(input, select, [role=radio])")) {
       const group = control.closest('[role="radiogroup"]');
       if (group?.hasAttribute("aria-label")) {
-        expect(words(document.getElementById(group.getAttribute("aria-describedby") ?? ""))).not.toBe("");
+        expect(described(group)).not.toBe("");
         continue;
       }
       // A field of an entry says which entry and what it holds.
       if (control.closest("li")) {
         expect(control.getAttribute("aria-label")).toMatch(/Entry \d/);
-        expect(words(document.getElementById(control.getAttribute("aria-describedby")!))).not.toBe("");
+        expect(described(control)).not.toBe("");
         continue;
       }
       const named = group ?? control;
       const title = group ? document.getElementById(group.getAttribute("aria-labelledby")!) : (control as HTMLInputElement).labels?.[0];
       expect(words(title ?? null)).not.toBe("");
-      const about = named.getAttribute("aria-describedby")!.split(" ").map((id) => words(document.getElementById(id)));
-      expect(about.join("")).not.toBe("");
+      expect(described(named)).not.toBe("");
     }
   }
+});
+
+it("learn_more_opens_the_place_of_the_option", async () => {
+  app.info = { ...app.info, developer: true };
+  const hrefs: unknown[] = [];
+  let refuse = false;
+  const files = realFiles();
+  await opened(files);
+  mockIPC((cmd, args) => {
+    if (cmd !== "open_link") return null;
+    hrefs.push((args as { href: string }).href);
+    return refuse ? Promise.reject(refused("no browser")) : null;
+  });
+  const link = (key: string) => row(key)!.querySelector<HTMLElement>("[role=link]")!;
+  show("formatting");
+  expect(link("write.read_back").getAttribute("aria-label")).toBe("Learn More: Read Documents Back Before Writing");
+  link("write.read_back").click();
+  await until(() => hrefs.length === 1);
+  expect(hrefs).toEqual(["http://127.0.0.1:4321/noesis/reference/settings/#write-read-back"]);
+  // The link is not part of what is said about the control.
+  expect(described(input("write.read_back"))).toContain("is read back before it is written");
+  expect(described(input("write.read_back"))).not.toContain("Learn More");
+  refuse = true;
+  link("write.read_back").click();
+  await until(() => words(document.querySelector("[role=dialog]")).includes("no browser"));
+});
+
+it("every_option_has_a_link_to_its_place_only_with_a_website", async () => {
+  await opened(realFiles());
+  const missing = () =>
+    pages().flatMap((id) => {
+      show(id!);
+      return [...document.querySelectorAll<HTMLElement>("[data-key]")].filter((option) => option.querySelector("[role=link]") === null).map((option) => option.dataset.key);
+    });
+  const all = missing();
+  expect(all.length).toBeGreaterThan(40);
+  app.info = { ...app.info, developer: true };
+  flushSync();
+  expect(missing()).toEqual([]);
 });
 
 it("the_page_is_the_last_one_when_the_dialog_opens_again", async () => {

@@ -718,6 +718,8 @@ export interface Messages {
   "language-targets-of-named": "name" | "side";
   "language-targets-tip": "side";
   "language-window": never;
+  "learn-more": never;
+  "learn-more-about": "topic";
   "list-add": never;
   "list-and": never;
   "list-case": never;
@@ -1783,6 +1785,7 @@ export interface Messages {
   "tip-apply-again": never;
   "tip-compact-empty": never;
   "tip-find": never;
+  "tip-learn-more": never;
   "tip-mark-declared": never;
   "tip-offline": never;
   "tip-pin-iri": never;
@@ -1942,6 +1945,7 @@ export interface Messages {
   "welcome": never;
   "welcome-color-theme": never;
   "welcome-customize": never;
+  "welcome-learn": never;
   "welcome-missing": "name";
   "welcome-no-match": never;
   "welcome-open-tip": never;

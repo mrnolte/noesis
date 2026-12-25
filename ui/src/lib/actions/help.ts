@@ -7,10 +7,8 @@ import type { Workspace } from "../shell/workspace.svelte";
 import { defineAction } from "./action";
 import { type AppContext, hasProject } from "./context";
 import { fileManager } from "./file";
+import * as docs from "../docs";
 import { foreign, msg } from "../i18n/i18n.svelte";
-
-/** The project page with the documentation of Noesis. */
-const DOCUMENTATION_URL = "https://github.com/mrnolte/noesis";
 
 export const dataViewBench = defineAction<AppContext>({
   id: "dev.dataViewBench",
@@ -28,8 +26,8 @@ export const documentation = defineAction<{ ws: Workspace }>({
   name: msg("action-documentation"),
   group: msg("menu-help"),
   scope: "app",
-  tip: foreign(DOCUMENTATION_URL),
-  run: (c) => void call(commands.openLink(DOCUMENTATION_URL)).catch((err) => c.ws.report(err)),
+  tip: () => foreign(docs.documentation()),
+  run: (c) => void call(commands.openLink(docs.documentation())).catch((err) => c.ws.report(err)),
 });
 
 export const shortcuts = defineAction<AppContext>({

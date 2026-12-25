@@ -17,8 +17,8 @@ export interface MenuLayout<C> {
 }
 
 /** The tooltip of an entry: why it is off, else its tip. */
-function tipOf(tip: Message | undefined, enabled: Enabled): string | undefined {
-  const says = enabled === true ? tip : enabled;
+function tipOf(tip: AnyAction["tip"], enabled: Enabled): string | undefined {
+  const says = enabled !== true ? enabled : typeof tip === "function" ? tip() : tip;
   return says && worded(says);
 }
 
