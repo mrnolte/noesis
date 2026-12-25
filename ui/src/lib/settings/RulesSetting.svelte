@@ -12,7 +12,7 @@
   import LayerSwitch from "./LayerSwitch.svelte";
   import Note from "./Note.svelte";
   import Prose from "./Prose.svelte";
-  import { CHOICES, type Choice, type EntryOf, entryText, fromUser, groupOn, GROUPS, ofGroup, ofRule, personal, problemText, ruleOn, RULES, setGroup, setRule } from "./rules";
+  import { CHOICES, type Choice, type EntryOf, entryText, fromUser, groupOn, GROUPS, ofGroup, ofRule, personal, problemText, ruleBefore, ruleChosen, RULES, setGroup, setRule, UNSET } from "./rules";
 
   let {
     draft,
@@ -67,11 +67,12 @@
 </script>
 
 {#snippet resetHere(of: EntryOf, title: Message)}
-  <button type="button" class="act" aria-label={t("settings-reset-local-named", { option: title })} onclick={(e) => act(e, () => draft.setEntry(of.key, "ProjectLocal", of.name, null))}>{t("settings-reset")}</button>
+  {#if draft.locked("ProjectLocal") === null}<button type="button" class="act" aria-label={t("settings-reset-local-named", { option: title })} onclick={(e) => act(e, () => draft.setEntry(of.key, "ProjectLocal", of.name, null))}>{t("settings-reset")}</button>{/if}
 {/snippet}
 
 {#snippet notes(of: EntryOf, title: Message, rule: RuleDto | null)}
   {@const local = draft.own(of.key, "ProjectLocal", of.name)}
+  {@const saved = draft.saved(of.key, "ProjectLocal", of.name)}
   {#each draft.problemsOf(of.key, of.name) as problem, at (at)}
     <Note kind="error"><Prose text={problemText(problem.layer, draft.named(problem.message))} />{#if problem.layer === "ProjectLocal" && local === null}{@render resetHere(of, title)}{/if}</Note>
   {/each}
@@ -79,6 +80,11 @@
     <Note kind="warn">
       <span>{t("settings-only-here", { value: entryText(local, rule) })}</span>
       {@render resetHere(of, title)}
+    </Note>
+  {:else if draft.editedEntry(of.key, "ProjectLocal", of.name)}
+    <Note>
+      <span>{saved === null ? t("settings-invalid-goes") : t("settings-here-goes", { value: entryText(saved, rule) })}</span>
+      <button type="button" class="act" aria-label={t("settings-keep-local-named", { option: title })} onclick={(e) => act(e, () => draft.discard(of.key, "ProjectLocal", of.name))}>{t("settings-keep")}</button>
     </Note>
   {/if}
   {#if layer === "User" && draft.own(of.key, "Project", of.name) !== null}
@@ -118,7 +124,7 @@
     {#each whole as { key, layer: of, message } (`${key} ${of}`)}
       <Note kind="error">
         <Prose text={problemText(of, draft.named(message))} />
-        <button type="button" class="act" onclick={(e) => act(e, () => draft.setEntry(key, of, null, null))}>{t("settings-reset")}</button>
+        {#if draft.locked(of) === null}<button type="button" class="act" onclick={(e) => act(e, () => draft.setEntry(key, of, null, null))}>{t("settings-reset")}</button>{/if}
       </Note>
     {/each}
   </div>
@@ -143,12 +149,13 @@
             <select
               class="in"
               id={field}
-              value={ruleOn(draft, rule, layer)}
+              value={ruleChosen(draft, rule, layer)}
               disabled={!on || locked !== null}
               title={on ? undefined : t("settings-group-off")}
               aria-describedby="{on ? '' : `${id}-${group.id}-off `}{field}-about"
-              onchange={(e) => setRule(draft, rule, layer, e.currentTarget.value as Choice)}
+              onchange={(e) => setRule(draft, rule, layer, e.currentTarget.value as Choice | typeof UNSET)}
             >
+              {#if layer === "Project"}<option value={UNSET}>{t("settings-rule-unset", { severity: msg("settings-rule-choice", { choice: oneOf(ruleBefore(draft, rule)) }) })}</option>{/if}
               {#each CHOICES as choice (choice)}<option value={choice}>{choiceText(rule, choice)}</option>{/each}
             </select>
           </div>

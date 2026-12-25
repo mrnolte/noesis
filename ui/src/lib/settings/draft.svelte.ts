@@ -70,6 +70,7 @@ export class SettingsDraft {
   /** The suppressions of the project. */
   readonly suppressed = new Suppressed();
   private edits = new SvelteMap<string, Edit>();
+  /** The layer each row shows, from the first reading on: what the files say later moves no row to another. */
   private layers = new SvelteMap<string, EditedLayer>();
   /** The text in the field being typed into, until it is left: what it means may read otherwise (nothing typed means
    *  the value without an entry). */
@@ -120,15 +121,21 @@ export class SettingsDraft {
   }
 
   private take(state: SettingsStateDto) {
-    const other = this.state !== null && this.state.project !== state.project;
+    const first = this.state === null;
+    const other = !first && this.state?.project !== state.project;
     this.state = state;
     if (other) {
       this.typing = null;
       this.suppressed.clear();
-      for (const [key, layer] of [...this.layers]) if (layer === "Project") this.layers.delete(key);
     }
     for (const [id, edit] of [...this.edits]) {
       if ((other && edit.layer !== "User") || this.isStand(edit)) this.edits.delete(id);
+    }
+    if (!first && !other) return;
+    for (const spec of this.specs.values()) {
+      // A row with a change of the user stays with it.
+      const keys = spec.kind === "rules" ? [RULES, GROUPS] : [spec.key];
+      if (!this.editedAny(keys, "User")) this.layers.set(spec.key, this.firstLayer(spec));
     }
   }
 
@@ -212,16 +219,21 @@ export class SettingsDraft {
     return spec.levels.filter(isEdited);
   }
 
-  /** The layer the row of `spec` shows: the one chosen, else the one its value comes from; for the rules, whose
-   *  entries come from several, the project if it says something. */
+  /** The layer the row of `spec` shows. */
   layerOf(spec: SettingSpecDto): EditedLayer {
+    return this.layers.get(spec.key) ?? this.firstLayer(spec);
+  }
+
+  /** The layer the row of `spec` starts with: the one its value comes from; for the rules, whose entries come from
+   *  several, the project if it says something. */
+  private firstLayer(spec: SettingSpecDto): EditedLayer {
     const layers = this.layersOf(spec);
     if (spec.kind === "rules") {
       const inProject = [RULES, GROUPS].some((key) => this.option(key)?.entries.some(({ layer }) => layer === "Project"));
-      return this.layers.get(spec.key) ?? (inProject ? "Project" : "User");
+      return inProject ? "Project" : "User";
     }
     const origin = this.option(spec.key)?.origin;
-    return this.layers.get(spec.key) ?? layers.find((layer) => layer === origin) ?? layers[0] ?? "User";
+    return layers.find((layer) => layer === origin) ?? layers[0] ?? "User";
   }
 
   chooseLayer(spec: SettingSpecDto, layer: EditedLayer) {
@@ -313,6 +325,12 @@ export class SettingsDraft {
   /** Whether the option is changed on `layer`. */
   edited(key: string, layer: EditedLayer): boolean {
     const edit = this.edit(key, layer);
+    return edit !== undefined && !this.isStand(edit);
+  }
+
+  /** Whether the entry `entry` of the option `key` is changed on `layer`. */
+  editedEntry(key: string, layer: SettingLayer, entry: string): boolean {
+    const edit = this.edit(key, layer, entry);
     return edit !== undefined && !this.isStand(edit);
   }
 
@@ -471,6 +489,7 @@ export class SettingsDraft {
     const unsuppress = $state.snapshot(this.suppressed.pending);
     try {
       await call(commands.changeSettings(this.state.project, changes, unsuppress));
+      this.suppressed.done();
     } catch (err) {
       this.unsaved = messageOf(err);
     }
@@ -530,8 +549,13 @@ export class SettingsDraft {
       .filter((group) => group.rules.length > 0);
   }
 
-  /** How many options and rules the search finds. */
-  count = $derived(this.hits.flatMap(({ rows }) => rows).reduce((sum, { groups }) => sum + (groups?.reduce((of, { rules }) => of + rules.length, 0) ?? 1), 0));
+  /** How many options and rules the search finds, the suppressions as one. */
+  count = $derived(
+    this.hits.reduce((sum, { rows, suppressed }) => {
+      const found = rows.map(({ groups }) => groups?.reduce((of, { rules }) => of + rules.length, 0) ?? 1);
+      return sum + found.reduce((all, of) => all + of, 0) + (suppressed ? 1 : 0);
+    }, 0),
+  );
 
   private finds(words: Message[]): boolean {
     return this.query.trim() === "" || words.some((message) => hitRange(worded(message), this.query) !== null);

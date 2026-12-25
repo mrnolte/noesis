@@ -10,6 +10,8 @@ const USER_RULES = "diagnostics.user_rules";
 
 /** What a rule can be set to: a severity, or off. */
 export type Choice = "Off" | Severity;
+/** No entry in the project: the layers before decide. */
+export const UNSET = "";
 export const CHOICES: Choice[] = ["Off", "Info", "WeakWarning", "Warning", "Error"];
 
 /** An entry of the table of rules or of groups. */
@@ -43,20 +45,26 @@ export const ruleOn = (draft: SettingsDraft, rule: RuleDto, layer: EditedLayer):
 export const groupOn = (draft: SettingsDraft, group: RuleGroupDto, layer: EditedLayer): boolean =>
   (draft.own(GROUPS, layer, group.id) ?? before(draft, ofGroup(group), layer))?.value !== false;
 
-/** Sets an entry on `layer` to `value`. The user needs none that says what Noesis does by itself (`isDefault`). One of
- *  the project stays then, as users may say otherwise; only back to what counts without it, it gets none. */
-function set(draft: SettingsDraft, { key, name }: EntryOf, layer: EditedLayer, value: SettingValueDto, isDefault: boolean, asBefore: boolean) {
-  const none = layer === "User" ? isDefault : asBefore && draft.saved(key, layer, name) === null;
-  draft.setEntry(key, layer, name, none ? null : value);
+/** What `rule` is set to on `layer` as its field shows it: in the project also that it is not set. */
+export const ruleChosen = (draft: SettingsDraft, rule: RuleDto, layer: EditedLayer): Choice | typeof UNSET =>
+  layer === "Project" && draft.own(RULES, layer, rule.id) === null ? UNSET : ruleOn(draft, rule, layer);
+
+/** What `rule` comes to in the project without an entry there. */
+export const ruleBefore = (draft: SettingsDraft, rule: RuleDto): Choice => choice(rule, before(draft, ofRule(rule), "Project"));
+
+/** Sets an entry on `layer` to `value`. The user needs none that says what Noesis does by itself (`isDefault`); the
+ *  project gets one, as users may say otherwise. */
+function set(draft: SettingsDraft, { key, name }: EntryOf, layer: EditedLayer, value: SettingValueDto, isDefault: boolean) {
+  draft.setEntry(key, layer, name, layer === "User" && isDefault ? null : value);
 }
 
-export function setRule(draft: SettingsDraft, rule: RuleDto, layer: EditedLayer, to: Choice) {
-  const value: SettingValueDto = to === "Off" ? { type: "Bool", value: false } : { type: "Text", value: to };
-  set(draft, ofRule(rule), layer, value, to === rule.severity, to === choice(rule, before(draft, ofRule(rule), layer)));
+export function setRule(draft: SettingsDraft, rule: RuleDto, layer: EditedLayer, to: Choice | typeof UNSET) {
+  if (to === UNSET) return draft.setEntry(RULES, layer, rule.id, null);
+  set(draft, ofRule(rule), layer, to === "Off" ? { type: "Bool", value: false } : { type: "Text", value: to }, to === rule.severity);
 }
 
 export function setGroup(draft: SettingsDraft, group: RuleGroupDto, layer: EditedLayer, on: boolean) {
-  set(draft, ofGroup(group), layer, { type: "Bool", value: on }, on, on === (before(draft, ofGroup(group), layer)?.value !== false));
+  set(draft, ofGroup(group), layer, { type: "Bool", value: on }, on);
 }
 
 /** The value of an entry in words. */

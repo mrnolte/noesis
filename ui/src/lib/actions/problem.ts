@@ -1,6 +1,6 @@
-// The actions on a problem: its fixes, suppressing it, disabling its rule or changing its settings, and copying its message, as the menu of a
-// problem in the Problems tool window and in the source text lists them. The pinned popup of a view or the source
-// shows the same fixes and suppressions in its own form.
+// The actions on a problem: its fixes, suppressing it, disabling its rule or changing its settings, and copying its
+// message, as the menu of a problem in the Problems tool window and in the source text lists them. The pinned popup of a
+// view or the source shows the same fixes and suppressions in its own form.
 
 import type { Diagnostic } from "../api/bindings";
 import { msg, worded } from "../i18n/i18n.svelte";

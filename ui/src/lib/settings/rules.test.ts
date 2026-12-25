@@ -47,16 +47,18 @@ class Files {
   entries: Entry[] = [];
   problems: { layer: SettingLayer; key: string; entry: string | null }[] = [];
   userRules = true;
+  /** The layers whose files cannot be changed. */
+  locked: SettingLayer[] = [];
   suppressions: SuppressionDto[] = [];
   /** Whether the suppressions cannot be read. */
   unreadable = false;
   sent: { changes: SettingChangeDto[]; unsuppress: SuppressionDto[] }[] = [];
 
   state(): SettingsStateDto {
-    const file = (layer: SettingLayer) => ({ layer, path: "/s.toml", locked: null });
+    const file = (layer: SettingLayer) => ({ layer, path: "/s.toml", locked: this.locked.includes(layer) ? foreign("broken") : null });
     return {
       project: "/p",
-      files: [file("User"), file("Project")],
+      files: [file("User"), file("Project"), file("ProjectLocal")],
       options: core.SCHEMA.map(({ key, default: value }) => {
         const personal = key === "diagnostics.user_rules" && !this.userRules ? bool(false) : null;
         return {
@@ -79,7 +81,11 @@ class Files {
       if (key === "diagnostics.user_rules") this.userRules = value?.value !== false;
       else if (value !== null && entry !== null) this.entries.push(at(layer, key, entry, value));
     }
-    this.suppressions = this.suppressions.filter((of) => !unsuppress.some((gone) => gone.rule === of.rule && gone.file === of.file));
+    // One entry for each given, as the core does it: others alike stay.
+    for (const gone of unsuppress) {
+      const at = this.suppressions.findIndex((of) => gone.rule === of.rule && gone.file === of.file);
+      if (at >= 0) this.suppressions = this.suppressions.toSpliced(at, 1);
+    }
   }
 }
 
@@ -116,6 +122,8 @@ async function opened(files = new Files(), prepare: (ws: Workspace) => void = (w
 const words = (element: Element | null) => (element?.textContent ?? "").replace(/\s+/g, " ").trim();
 const row = (name: string) => document.querySelector<HTMLElement>(`[data-entry="${name}"]`);
 const select = (rule: string) => row(rule)!.querySelector("select")!;
+/** The words of what a rule is set to. */
+const shown = (rule: string) => words(select(rule).selectedOptions[0]);
 const box = (group: string) => row(group)!.querySelector<HTMLInputElement>("input")!;
 const said = (name: string) => words(row(name));
 
@@ -165,7 +173,7 @@ it("the_project_keeps_a_default_against_the_user", async () => {
   files.entries = [at("User", RULES, UNUSED, bool(false)), at("User", GROUPS, "modeling", bool(false))];
   await opened(files);
   inProject();
-  expect(select(UNUSED).value).toBe("Off");
+  expect(shown(UNUSED)).toBe("Not Set (Off)");
   expect(said(UNUSED)).toContain("From your settings");
   choose(UNUSED, "Warning");
   click(box("modeling"));
@@ -180,12 +188,52 @@ it("the_project_keeps_a_default_against_the_user", async () => {
   inProject();
   press("Reset", row(UNUSED)!);
   await until(() => document.activeElement === select(UNUSED));
-  expect(select(UNUSED).value).toBe("Off");
+  expect(shown(UNUSED)).toBe("Not Set (Off)");
   expect((await apply(files)).changes).toEqual([changeOf("Project", RULES, UNUSED, null)]);
-  // Back to what counts without an entry there is nothing to save.
+  // Back to no entry there is nothing to save.
   choose(UNUSED, "Info");
-  choose(UNUSED, "Off");
+  choose(UNUSED, "");
   expect(button("Apply").disabled).toBe(true);
+});
+
+it("a_project_sets_a_default_that_counts_already", async () => {
+  const { files } = await opened();
+  inProject();
+  expect(shown(UNUSED)).toBe("Not Set (Warning)");
+  choose(UNUSED, "Warning");
+  expect(shown(UNUSED)).toBe("Warning (Default)");
+  expect(said(UNUSED)).toContain("Set in the project");
+  // A group by its box, turned off and on again.
+  click(box("modeling"));
+  click(box("modeling"));
+  expect((await apply(files)).changes).toEqual([changeOf("Project", RULES, UNUSED, text("Warning")), changeOf("Project", GROUPS, "modeling", bool(true))]);
+  choose(UNUSED, "");
+  press("Reset", row("modeling")!);
+  expect((await apply(files)).changes).toEqual([changeOf("Project", RULES, UNUSED, null), changeOf("Project", GROUPS, "modeling", null)]);
+});
+
+const layerShown = () => words(document.querySelector(`[data-key="${RULES}"] .layers [aria-pressed="true"]`));
+
+it("the_layer_shown_stays_when_its_last_entry_goes", async () => {
+  const files = new Files();
+  files.entries = [at("Project", RULES, UNUSED, text("Error"))];
+  await opened(files);
+  expect(layerShown()).toBe("This Project");
+  press("Reset", row(UNUSED)!);
+  await apply(files);
+  expect(layerShown()).toBe("This Project");
+  choose(UNUSED, "Info");
+  expect((await apply(files)).changes).toEqual([changeOf("Project", RULES, UNUSED, text("Info"))]);
+});
+
+it("the_layer_shown_stays_when_the_project_changes_elsewhere", async () => {
+  const { files } = await opened();
+  choose(UNUSED, "Error");
+  files.entries = [at("Project", RULES, "import.unused", bool(false))];
+  await emitCore("SettingsChanged", { keys: [RULES], layers: [RULES] });
+  await until(() => said("import.unused").includes("The project uses: Off"));
+  expect(layerShown()).toBe("For Me");
+  expect(select(UNUSED).value).toBe("Error");
 });
 
 it("a_project_that_leaves_personal_rules_out_says_so", async () => {
@@ -197,7 +245,7 @@ it("a_project_that_leaves_personal_rules_out_says_so", async () => {
   click(document.querySelector<HTMLElement>('[data-key="diagnostics.user_rules"] input')!);
   expect(words(table)).toContain("This project does not use personal rule settings");
   inProject();
-  expect(select(UNUSED).value).toBe("Warning");
+  expect(shown(UNUSED)).toBe("Not Set (Warning)");
   expect(said(UNUSED)).not.toContain("From your settings");
   expect((await apply(files)).changes).toEqual([{ layer: "Project", key: "diagnostics.user_rules", entry: null, value: bool(false) }]);
 });
@@ -225,6 +273,36 @@ it("a_value_of_this_computer_shows_and_can_be_removed", async () => {
   for (const name of [UNUSED, "import.unused"]) click(row(name)!.querySelector<HTMLElement>('[aria-label$="on This Computer"]')!);
   expect(said(UNUSED)).not.toContain("Only on this computer");
   expect((await apply(files)).changes).toEqual([changeOf("ProjectLocal", RULES, UNUSED, null), changeOf("ProjectLocal", RULES, "import.unused", null)]);
+});
+
+it("the_removal_of_a_value_of_this_computer_can_be_taken_back", async () => {
+  const files = new Files();
+  files.entries = [at("ProjectLocal", RULES, UNUSED, bool(false))];
+  await opened(files);
+  press("Reset", row(UNUSED)!);
+  expect(said(UNUSED)).toContain("Goes with Apply: the value on this computer (Off)");
+  await until(() => document.activeElement === select(UNUSED));
+  press("Keep", row(UNUSED)!);
+  expect(said(UNUSED)).toContain("Only on this computer: Off");
+  expect(said(UNUSED)).not.toContain("Goes with Apply");
+  expect(button("Apply").disabled).toBe(true);
+});
+
+it("a_file_that_cannot_be_changed_offers_no_reset_of_its_values", async () => {
+  const files = new Files();
+  files.entries = [at("ProjectLocal", RULES, UNUSED, bool(false))];
+  files.problems = [
+    { layer: "ProjectLocal", key: RULES, entry: "import.unused" },
+    { layer: "Project", key: RULES, entry: null },
+    { layer: "User", key: GROUPS, entry: null },
+  ];
+  files.locked = ["Project", "ProjectLocal"];
+  await opened(files);
+  expect(said(UNUSED)).toContain("Only on this computer: Off");
+  const resets = (within: Element | null) => [...within!.querySelectorAll("button")].filter((b) => words(b) === "Reset").length;
+  expect([resets(row(UNUSED)), resets(row("import.unused"))]).toEqual([0, 0]);
+  // Of the tables as a whole only that of the user, whose file can be changed.
+  expect(resets(document.querySelector(`[data-key="${RULES}"] > .about`))).toBe(1);
 });
 
 it("entries_that_name_no_rule_are_listed_and_removed", async () => {
@@ -274,6 +352,7 @@ it("the_search_finds_rules_by_id_and_title", async () => {
   expect(find("Modeling (OOPS!)")).toEqual(core.CATALOG.find(({ id }) => id === "modeling")!.rules.map(({ id }) => id));
   expect(find("suppressed problems")).toEqual([]);
   expect(document.querySelector("#suppressed-title")).not.toBeNull();
+  expect(words(document.querySelector('[role="status"]'))).toContain("1");
 });
 
 it("the_dialog_opens_at_a_rule_once", async () => {
@@ -316,6 +395,40 @@ it("suppressions_are_marked_and_kept_until_apply", async () => {
   const sent = await apply(files);
   expect(sent.changes).toEqual([]);
   expect(sent.unsuppress.map(({ file }) => file)).toEqual(["a.ttl", "b.ttl"]);
+});
+
+const marks = () => entries().map((e) => words(e) === "Keep");
+
+it("a_suppression_alike_stays_when_the_marked_one_goes", async () => {
+  const files = new Files();
+  files.suppressions = [suppressed(UNUSED, "a.ttl"), suppressed(UNUSED, "a.ttl"), suppressed(UNUSED, "a.ttl")];
+  await opened(files);
+  await until(() => entries().length === 3);
+  click(entries()[0]);
+  expect((await apply(files)).unsuppress).toHaveLength(1);
+  expect(marks()).toEqual([false, false]);
+  // One goes elsewhere: that was the one marked, for all one can tell.
+  click(entries()[0]);
+  files.suppressions = [suppressed(UNUSED, "a.ttl")];
+  await emitCore("DiagnosticsChanged", ALL);
+  await until(() => entries().length === 1);
+  expect(marks()).toEqual([false]);
+  expect(button("Apply").disabled).toBe(true);
+});
+
+it("a_suppression_no_longer_orphaned_is_kept_unless_marked_itself", async () => {
+  const files = new Files();
+  const orphaned = (file: string) => suppressed(UNUSED, file, { stale: msg("settings-none") });
+  files.suppressions = [orphaned("a.ttl"), orphaned("b.ttl"), orphaned("c.ttl")];
+  await opened(files);
+  await until(() => entries().length === 3);
+  click(entries()[0]);
+  press("Remove Orphaned");
+  expect(marks()).toEqual([true, true, true]);
+  files.suppressions = [suppressed(UNUSED, "a.ttl"), suppressed(UNUSED, "b.ttl"), orphaned("c.ttl")];
+  await emitCore("DiagnosticsChanged", ALL);
+  await until(() => !marks()[1]);
+  expect(marks()).toEqual([true, false, true]);
 });
 
 it("the_focus_goes_on_when_its_suppression_is_gone", async () => {

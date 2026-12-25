@@ -11,33 +11,57 @@ export interface Suppression {
   of: SuppressionDto;
 }
 
+/** What tells one suppression from those not alike. */
+const whatOf = (of: SuppressionDto) => JSON.stringify([of.rule, of.file, of.at]);
+
+/** How many there are of each. */
+function countOf(rows: Suppression[]): Map<string, number> {
+  const count = new Map<string, number>();
+  for (const { of } of rows) count.set(whatOf(of), (count.get(whatOf(of)) ?? 0) + 1);
+  return count;
+}
+
 export class Suppressed {
   /** The suppressions of the project; `null` until the first answer. */
   rows = $state.raw<Suppression[] | null>(null);
   /** Why they could not be read. */
   error = $state.raw<Message | null>(null);
   private marked = new SvelteSet<string>();
+  /** Those marked together as orphaned: none that is not orphaned any more goes for that. */
+  private together = new Set<string>();
   private requests = new Requests();
 
   /** Those to remove. */
   pending = $derived((this.rows ?? []).filter(({ id }) => this.marked.has(id)).map(({ of }) => of));
 
-  /** Reads them again; one marked that is gone needs no removing any more. */
+  /** Reads them again. One marked that is gone needs no removing any more; of several alike, whichever went, the marked
+   *  ones count as gone first, so that none goes that was to stay. */
   async load(): Promise<void> {
     const ticket = this.requests.next();
     try {
       const listed = await call(commands.suppressions());
       if (!ticket.current) return;
+      const before = countOf(this.rows ?? []);
       const seen = new Map<string, number>();
-      this.rows = listed.map((of) => {
-        const what = JSON.stringify([of.rule, of.file, of.at]);
-        const nth = seen.get(what) ?? 0;
-        seen.set(what, nth + 1);
-        return { id: `${nth} ${what}`, of };
+      const rows = listed.map((of) => {
+        const nth = seen.get(whatOf(of)) ?? 0;
+        seen.set(whatOf(of), nth + 1);
+        return { id: `${nth} ${whatOf(of)}`, of };
       });
+      for (const [what, count] of before) {
+        const gone = count - (seen.get(what) ?? 0);
+        if (gone <= 0) continue;
+        const marked = (this.rows ?? []).flatMap(({ id, of }) => (whatOf(of) === what && this.marked.has(id) ? [id] : []));
+        const together = marked.some((id) => this.together.has(id));
+        this.unmark(marked);
+        for (let nth = 0; nth < marked.length - gone; nth++) {
+          this.marked.add(`${nth} ${what}`);
+          if (together) this.together.add(`${nth} ${what}`);
+        }
+      }
+      this.rows = rows;
       this.error = null;
-      const ids = new Set(this.rows.map(({ id }) => id));
-      for (const id of [...this.marked]) if (!ids.has(id)) this.marked.delete(id);
+      this.unmark(rows.filter(({ id, of }) => of.stale === null && this.together.has(id)).map(({ id }) => id));
     } catch (err) {
       if (ticket.current) this.error = messageOf(err);
     }
@@ -48,7 +72,21 @@ export class Suppressed {
   }
 
   toggle(id: string) {
-    if (!this.marked.delete(id)) this.marked.add(id);
+    if (this.marked.has(id)) this.unmark([id]);
+    else this.marked.add(id);
+  }
+
+  private unmark(ids: string[]) {
+    for (const id of ids) {
+      this.marked.delete(id);
+      this.together.delete(id);
+    }
+  }
+
+  /** Those `pending` are in the files now as asked: their marks are done with. */
+  done() {
+    this.marked.clear();
+    this.together.clear();
   }
 
   /** Whether one is orphaned and not marked yet. */
@@ -57,7 +95,11 @@ export class Suppressed {
   }
 
   markOrphaned() {
-    for (const { id, of } of this.rows ?? []) if (of.stale !== null) this.marked.add(id);
+    for (const { id, of } of this.rows ?? []) {
+      if (of.stale === null || this.marked.has(id)) continue;
+      this.marked.add(id);
+      this.together.add(id);
+    }
   }
 
   /** Another project: nothing of the one before counts. */
@@ -65,7 +107,7 @@ export class Suppressed {
     this.requests.drop();
     this.rows = null;
     this.error = null;
-    this.marked.clear();
+    this.done();
   }
 
   /** The dialog closed: no answer counts any more. */
