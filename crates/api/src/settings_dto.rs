@@ -542,7 +542,8 @@ impl SettingsStateDto {
             project: settings.project().map(|project| project.root().to_string()),
             files: vec![
                 file(Layer::User, msg!("error-no-user-settings")),
-                file(Layer::Project, no_project),
+                file(Layer::Project, no_project.clone()),
+                file(Layer::ProjectLocal, no_project),
             ],
             options: settings::SCHEMA
                 .iter()

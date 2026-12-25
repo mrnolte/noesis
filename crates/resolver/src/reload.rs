@@ -142,6 +142,19 @@ pub fn reload(
             catalog_files.insert(path.clone());
         }
     }
+    let cased = match &previous.single_file {
+        Some(_) => Cased::default(),
+        None => {
+            let known = previous
+                .known
+                .iter()
+                .filter(|known| !matches!(known.origin, Origin::Web(_)));
+            let new = candidates.iter().chain(&previous.failed);
+            Cased::of(&root, known, &keep, new.chain(&catalog_files))
+        }
+    };
+    candidates.retain(|path| !cased.other.contains(path));
+    catalog_files.retain(|path| !cased.other.contains(path));
     let (web, mut loader) = setup(
         options,
         root,
@@ -184,7 +197,8 @@ pub fn reload(
     let mut resolve = Vec::new();
     let mut moved = Vec::new();
     for mut known in previous.known {
-        if (affected(&known.path) || renamed.contains(&known.path)) && !known.path.is_file() {
+        let missing = affected(&known.path) || renamed.contains(&known.path);
+        if cased.gone.contains(&known.path) || (missing && !known.path.is_file()) {
             gone.push(known);
             continue;
         }
@@ -213,7 +227,8 @@ pub fn reload(
     }
 
     // New project files: under a changed path, or failed before.
-    candidates.extend(previous.failed.into_iter().filter(|path| path.is_file()));
+    let failed = previous.failed.into_iter();
+    candidates.extend(failed.filter(|path| path.is_file() && !cased.other.contains(path)));
     candidates.retain(|path| !loader.by_path.contains_key(path) && loader.admits(path));
 
     // A gone file whose bytes are in a new one moved there.
@@ -331,6 +346,76 @@ pub fn reload(
     sort_problems(&mut problems);
     out.problems = problems;
     Ok(out)
+}
+
+/// The names that differ in case alone. Where the volume ignores case, a file renamed that way or below a folder
+/// renamed that way still answers to its old name, so the folders are asked how they spell it.
+#[derive(Default)]
+struct Cased {
+    /// Files of documents that go by another spelling now, with their bytes kept.
+    gone: BTreeSet<Utf8PathBuf>,
+    /// Names that are no files of their own: another one counts for the file.
+    other: BTreeSet<Utf8PathBuf>,
+}
+
+impl Cased {
+    /// The names among the files of `known` and `new` below `root`; those `keep` stay by the name they have.
+    fn of<'a>(
+        root: &Utf8Path,
+        known: impl Iterator<Item = &'a Known>,
+        keep: &BTreeSet<Utf8PathBuf>,
+        new: impl Iterator<Item = &'a Utf8PathBuf>,
+    ) -> Cased {
+        let known: HashMap<&Utf8PathBuf, &Known> = known.map(|of| (&of.path, of)).collect();
+        let mut alike: HashMap<String, BTreeSet<&Utf8PathBuf>> = HashMap::new();
+        for path in known.keys().copied().chain(new) {
+            if path.starts_with(root) {
+                let names = alike.entry(path.as_str().to_lowercase()).or_default();
+                names.insert(path);
+            }
+        }
+        let mut out = Cased::default();
+        for names in alike.into_values().filter(|names| names.len() > 1) {
+            let (right, wrong): (Vec<_>, Vec<_>) =
+                names.into_iter().partition(|path| is_spelt(root, path));
+            for path in wrong {
+                let Some(known) = known.get(path) else {
+                    out.other.insert(path.clone());
+                    continue;
+                };
+                let same = |now: &&Utf8PathBuf| {
+                    fs::read(now)
+                        .is_ok_and(|bytes| ContentHash::of(&bytes) == known.parsed.file.hash)
+                };
+                if !keep.contains(path) && right.first().is_some_and(same) {
+                    out.gone.insert(path.clone());
+                    out.other.insert(path.clone());
+                } else {
+                    // Its bytes changed as well, or it is to stay: first the document, by the name it has.
+                    out.other.extend(right.iter().map(|path| (*path).clone()));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Whether the folders from `root` on spell the names of `path` as it does; one that cannot be read does not say
+/// otherwise.
+fn is_spelt(root: &Utf8Path, path: &Utf8Path) -> bool {
+    let Ok(rest) = path.strip_prefix(root) else {
+        return true;
+    };
+    let mut folder = root.to_owned();
+    rest.components().all(|name| {
+        let found = fs::read_dir(&folder).map_or(true, |entries| {
+            entries
+                .flatten()
+                .any(|entry| entry.file_name().to_str() == Some(name.as_str()))
+        });
+        folder.push(name);
+        found
+    })
 }
 
 /// The files `paths` that can be read by their bytes, the first of those alike.

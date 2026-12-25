@@ -2196,3 +2196,35 @@ fn a_user_value_below_a_project_value_is_told() {
     assert!(broken.layers.contains(&"cache.offline".to_owned()));
     assert!(!broken.layers.contains(&"project.name".to_owned()));
 }
+
+/// The dialog offers no change of a file that cannot be changed, also of that of this computer.
+#[test]
+fn a_locked_file_of_this_computer_is_told() {
+    let f = fixture();
+    let local = project_settings(&f.project).with_file_name("settings.local.toml");
+    let locked = |core: &Core| {
+        let files = core.settings_state().files;
+        let file = files
+            .into_iter()
+            .find(|file| file.layer == SettingLayer::ProjectLocal)
+            .unwrap_or_else(|| panic!("the file of this computer"));
+        (
+            file.path.map(Utf8PathBuf::from),
+            file.locked.map(|why| why.id.to_string()),
+        )
+    };
+    let (core, _events) = core_with(UserSettings::none());
+    assert_eq!(
+        locked(&core),
+        (None, Some("settings-without-project".to_owned()))
+    );
+    write(&local, "version = 99\n");
+    open(&core, &f.project, false);
+    let (path, why) = locked(&core);
+    assert_eq!(path.as_ref(), Some(&local));
+    assert!(why.is_some());
+    write(&local, "version = 1\n");
+    let (core, _events) = core_with(UserSettings::none());
+    open(&core, &f.project, false);
+    assert_eq!(locked(&core).1, None);
+}

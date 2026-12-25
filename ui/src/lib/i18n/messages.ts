@@ -436,6 +436,7 @@ export interface Messages {
   "error-read-only": "file";
   "error-reload": "why";
   "error-rollback": "files" | "why";
+  "error-rule-set-here": "file" | "rule";
   "error-setting-layer": "key";
   "error-setting-value": "key";
   "error-settings": "why";
@@ -1507,9 +1508,12 @@ export interface Messages {
   "settings-group-off": never;
   "settings-group-ontologies": never;
   "settings-group-tools": never;
+  "settings-here-goes": "value";
   "settings-hits": "count";
   "settings-invalid": never;
+  "settings-invalid-goes": never;
   "settings-keep": never;
+  "settings-keep-local-named": "option";
   "settings-keep-named": "file" | "place" | "rule";
   "settings-layer": "option";
   "settings-locked": never;
@@ -1547,6 +1551,7 @@ export interface Messages {
   "settings-rule-choice": "choice";
   "settings-rule-default": never;
   "settings-rule-is-default": "severity";
+  "settings-rule-unset": "severity";
   "settings-rules-not-used": never;
   "settings-rules-other": never;
   "settings-search": never;

@@ -720,11 +720,14 @@ impl Settings {
         out
     }
 
-    /// The problems of every file.
+    /// The problems of every file, but for those with what the user says of rules where the project leaves that out.
     pub fn problems(&self) -> impl Iterator<Item = &Problem> {
-        self.files()
-            .into_iter()
-            .flat_map(|file| file.problems.iter())
+        self.files().into_iter().flat_map(|file| {
+            file.problems.iter().filter(|problem| {
+                let key = problem.key.as_deref();
+                key.is_none_or(|key| self.counts(key, file.layer))
+            })
+        })
     }
 
     /// The value of `setting`.
@@ -812,6 +815,14 @@ impl Settings {
         let key = options::DIAGNOSTICS_RULES.key();
         self.counts(key, Layer::User)
             && matches!(self.value_at(key, Layer::User), Some(Value::Rules(rules)) if rules.contains_key(rule))
+    }
+
+    /// Whether the settings of this computer say something of the rule `rule`.
+    pub fn of_this_computer(&self, rule: &str) -> bool {
+        matches!(
+            self.value_at(options::DIAGNOSTICS_RULES.key(), Layer::ProjectLocal),
+            Some(Value::Rules(rules)) if rules.contains_key(rule)
+        )
     }
 
     /// Whether what `layer` says of the option `key` counts: the project may leave out what its user says of rules.

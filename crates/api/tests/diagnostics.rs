@@ -1883,6 +1883,44 @@ fn a_suppressed_axiom_stays_suppressed_when_its_file_moves() {
     }
 }
 
+/// A folder renamed takes the entries of its files along, and a name that differs in case alone is another name.
+#[test]
+fn a_suppressed_axiom_stays_suppressed_when_its_folder_or_case_changes() {
+    use api::SuppressScope;
+    for (from, to, file, moved) in [
+        ("sub", "other/deep", "sub/main.ttl", "other/deep/main.ttl"),
+        ("sub", "Sub", "sub/main.ttl", "Sub/main.ttl"),
+        (
+            "sub/main.ttl",
+            "sub/Main.ttl",
+            "sub/main.ttl",
+            "sub/Main.ttl",
+        ),
+    ] {
+        let f = fixture();
+        for folder in ["sub", "other"] {
+            fs::create_dir_all(f.project.join(folder)).unwrap_or_else(|e| panic!("{e}"));
+        }
+        fs::rename(f.project.join("main.ttl"), f.project.join(file))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let (core, _) = open(&f.project);
+        let shown = |core: &Core| find(core, rules::OWL_UNDECLARED_ENTITY);
+        let undeclared = shown(&core).unwrap_or_else(|| panic!("undeclared"));
+        core.suppress_diagnostic(&undeclared.id, SuppressScope::Here)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let before = fs::read_to_string(suppressions_file(&f)).unwrap_or_default();
+        assert!(before.contains(&format!("axiom:{file}#")), "{before}");
+        let (old, new) = (f.project.join(from), f.project.join(to));
+        fs::rename(&old, &new).unwrap_or_else(|e| panic!("{e}"));
+        core.reload(&[old, new], &api::ReloadOptions::default())
+            .unwrap_or_else(|e| panic!("{e}"));
+        let after = fs::read_to_string(suppressions_file(&f)).unwrap_or_default();
+        assert_eq!(after, before.replace(file, moved), "{from} to {to}");
+        assert!(shown(&core).is_none(), "{from} to {to}: shown again");
+        assert_eq!(suppressed(&core)[0].stale, None, "{from} to {to}");
+    }
+}
+
 #[test]
 fn the_file_of_a_suppressed_axiom_is_the_one_its_entry_names() {
     use api::SuppressScope;
@@ -2215,6 +2253,55 @@ fn a_project_can_leave_out_what_its_user_says_of_rules() {
     assert!(find(&core, rules::PREFIX_UNUSED).is_none() && !modeling(&core));
 }
 
+/// What is wrong with rules of the user that the project leaves out is no problem of the project: its problems are the
+/// same on every computer.
+#[test]
+fn rules_of_the_user_left_out_have_no_problems_in_the_project() {
+    let f = fixture();
+    let file = f.project.with_file_name("user.toml");
+    fs::write(
+        &file,
+        "[diagnostics.rules]\n\"prefix.unused\" = \"Nope\"\n[diagnostics.groups]\nmodeling = 5\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let invalid = |core: &Core| {
+        let all = check(core);
+        all.iter().filter(|d| d.rule == "settings.invalid").count()
+    };
+    let (core, _) = open_as(&f.project, &api::UserSettings::at(file));
+    assert_eq!(invalid(&core), 2);
+    let leave_out = SettingChangeDto {
+        layer: SettingLayer::Project,
+        key: "diagnostics.user_rules".to_owned(),
+        entry: None,
+        value: Some(SettingValueDto::Bool(false)),
+    };
+    change(&core, vec![leave_out], &[]);
+    assert_eq!(invalid(&core), 0);
+}
+
+/// The settings of this computer count over those of the project: a change there would seem to work and do nothing.
+#[test]
+fn a_rule_set_on_this_computer_is_not_switched_in_the_project() {
+    let f = fixture();
+    let local = f.project.join(".noesis/settings.local.toml");
+    fs::create_dir_all(f.project.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        &local,
+        "[diagnostics.rules]\n\"prefix.unused\" = \"Error\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let (core, _) = open(&f.project);
+    let refused = core
+        .set_diagnostic_rule("prefix.unused", false, None)
+        .err()
+        .map(|err| err.message().id.to_string());
+    assert_eq!(refused.as_deref(), Some("error-rule-set-here"));
+    assert!(!f.project.join(".noesis/settings.toml").exists());
+    core.set_diagnostic_rule("import.unused", false, None)
+        .unwrap_or_else(|e| panic!("{e}"));
+}
+
 #[test]
 fn a_rule_of_the_user_counts_in_every_open_project_at_once() {
     let (one, two) = (fixture(), fixture());
@@ -2510,6 +2597,31 @@ fn a_file_not_loaded_is_not_judged() {
         places(&core),
         expected.map(|place| (place.to_owned(), None))
     );
+}
+
+/// The text of a locked file is mapped only when it is shown; until then nobody knows whether parts of it do not read.
+#[test]
+fn a_locked_file_not_mapped_yet_is_not_judged() {
+    let f = fixture();
+    let broken = format!("{PLACED}\n@prefix late: <http://e/late#> .\nlate:a late:b ;;; [ .\n");
+    fs::write(f.project.join("locked.ttl"), broken).unwrap_or_else(|e| panic!("{e}"));
+    let rule = rules::PREFIX_UNUSED;
+    let at = format!("axiom:locked.ttl#{}", "0".repeat(64));
+    write_suppressions(
+        &f,
+        &[
+            (rule, "locked.ttl", Some("entity:http://e/late#a")),
+            (rule, "locked.ttl", Some(at.as_str())),
+        ],
+    );
+    fs::write(
+        f.project.join(".noesis/settings.toml"),
+        "[project]\nlocked = [\"locked.ttl\"]\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let (core, _) = open(&f.project);
+    let stale: Vec<_> = suppressed(&core).into_iter().map(|of| of.stale).collect();
+    assert_eq!(stale, [None, None]);
 }
 
 #[test]

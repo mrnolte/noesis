@@ -747,8 +747,10 @@ impl Core {
     }
 
     /// Switches rule `rule` on or off and sets its severity in the project settings; `enabled: true` without a
-    /// severity restores the default, with an entry only where the user's settings say otherwise. One undoable step on `.noesis/settings.toml`; none if the settings say so
-    /// already (the answer has no effect). Sends [`Event::DiagnosticsChanged`] with `all`.
+    /// severity restores the default, with an entry only where the user's settings say otherwise. One undoable step on
+    /// `.noesis/settings.toml`; none if the settings say so already (the answer has no effect). Refused where the
+    /// settings of this computer set the rule, as theirs would still count. Sends [`Event::DiagnosticsChanged`] with
+    /// `all`.
     pub fn set_diagnostic_rule(
         &self,
         rule: &str,
@@ -760,6 +762,13 @@ impl Core {
         let info = analysis::rule_info(rule).ok_or_else(|| {
             ApiError::Invalid(msg!("error-no-rule", rule = text(rule.to_owned())))
         })?;
+        if state.settings().of_this_computer(rule) {
+            return Err(ApiError::Invalid(msg!(
+                "error-rule-set-here",
+                rule = message(crate::diagnostic::rule_words::title(info.id)),
+                file = file(state.root.join(settings::LOCAL_SETTINGS))
+            )));
+        }
         let setting = match (enabled, severity) {
             (false, _) => Some(settings::RuleSetting::Enabled(false)),
             (true, severity) => {
@@ -840,9 +849,11 @@ impl Core {
                     }
                     _ => None,
                 };
-                let whole = document.is_none_or(|(doc, _)| {
-                    !self.partial(&sources, [doc])
-                        && sources.get(doc).is_none_or(|text| text.broken().is_empty())
+                // What of a file did not read is known once its text is mapped, for a read-only one maybe never; a
+                // format without a source text reads as a whole or not at all.
+                let whole = document.is_none_or(|(doc, document)| match sources.get(doc) {
+                    Some(text) => text.broken().is_empty(),
+                    None => syntax::SyntaxLanguage::for_format(document.format()).is_none(),
                 });
                 let document = document.map(|(_, document)| &**document);
                 Ok(crate::diagnostic::suppress::shown(

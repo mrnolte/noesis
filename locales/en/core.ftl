@@ -967,6 +967,7 @@ task-save = Save { $file }
 task-save-documents = Save { $count } Documents
 error-no-hash = { $hash } is no hash of a file
 error-no-findings = no findings
+error-rule-set-here = “{ $rule }” is set in { $file }, the settings of this computer, which count over those of the project. Reset it there first.
 error-no-rule = no rule { $rule }
 error-no-problem = no diagnostic { $id }
 undo-enable-rule = Enable Rule { $rule }

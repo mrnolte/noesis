@@ -7,8 +7,9 @@
 
 use camino::{Utf8Path, Utf8PathBuf};
 use std::collections::{BTreeMap, HashSet};
+use std::ops::Range;
 
-use toml_edit::{ArrayOfTables, DocumentMut, Item, Key, Table, TableLike, Value};
+use toml_edit::{ArrayOfTables, Document, DocumentMut, Item, Key, Table, TableLike, Value};
 
 use crate::entries::set_table;
 use crate::project::{SettingsError, read_text};
@@ -55,17 +56,58 @@ pub(crate) struct SettingsDocument {
 /// says where they belong.
 pub(crate) const ANCHOR: &str = "#\u{E000}";
 
-/// `text` (line ends `\n`) with an [`ANCHOR`] before each line that is not empty; `None` if it cannot have them.
+/// The numbers of the lines of `text` (line ends `\n`) that start within a text over several lines: they are part of the
+/// value, whatever they look like.
+fn lines_in_texts(text: &str) -> HashSet<usize> {
+    fn of_value(value: &Value, out: &mut Vec<Range<usize>>) {
+        match value {
+            Value::String(_) => out.extend(value.span()),
+            Value::Array(array) => array.iter().for_each(|value| of_value(value, out)),
+            Value::InlineTable(table) => table.iter().for_each(|(_, value)| of_value(value, out)),
+            _ => {}
+        }
+    }
+    fn of_table(table: &Table, out: &mut Vec<Range<usize>>) {
+        for (_, item) in table {
+            match item {
+                Item::Value(value) => of_value(value, out),
+                Item::Table(table) => of_table(table, out),
+                Item::ArrayOfTables(tables) => tables.iter().for_each(|table| of_table(table, out)),
+                Item::None => {}
+            }
+        }
+    }
+    let mut texts = Vec::new();
+    if let Ok(doc) = Document::parse(text) {
+        of_table(doc.as_table(), &mut texts);
+    }
+    texts.retain(|range| {
+        text.get(range.clone())
+            .is_some_and(|text| text.contains('\n'))
+    });
+    let starts = std::iter::once(0).chain(text.match_indices('\n').map(|(at, _)| at + 1));
+    starts
+        .enumerate()
+        .filter(|(_, start)| {
+            let mut within = texts.iter();
+            within.any(|range| range.start < *start && *start < range.end)
+        })
+        .map(|(line, _)| line)
+        .collect()
+}
+
+/// `text` (line ends `\n`) with an [`ANCHOR`] before each line that is neither empty nor in a text over several lines;
+/// `None` if it cannot have them.
 fn anchored(text: &str) -> Option<DocumentMut> {
     // A byte order mark counts only at the start.
     let text = text.trim_start_matches('\u{FEFF}');
-    // In a string over several lines, an anchor would be part of the value.
-    if text.contains(ANCHOR) || text.contains("\"\"\"") || text.contains("'''") {
+    if text.contains(ANCHOR) {
         return None;
     }
+    let in_texts = lines_in_texts(text);
     let mut out = String::with_capacity(text.len() * 2);
     for (at, line) in text.split_inclusive('\n').enumerate() {
-        if !line.trim().is_empty() {
+        if !line.trim().is_empty() && !in_texts.contains(&at) {
             out.push_str(&format!("{ANCHOR}{at}\n"));
         }
         out.push_str(line);
@@ -88,13 +130,16 @@ fn anchor(line: &str) -> Option<usize> {
 fn without_anchors(doc: &DocumentMut, original: &str, left: &BTreeMap<usize, String>) -> String {
     let text = doc.to_string();
     let there: HashSet<usize> = text.lines().filter_map(anchor).collect();
-    let before: Vec<&str> = original.trim_start_matches('\u{FEFF}').lines().collect();
+    let original_text = original.trim_start_matches('\u{FEFF}');
+    let in_texts = lines_in_texts(original_text);
+    let before: Vec<&str> = original_text.lines().collect();
     // The lost comments, each with the number of the line it goes before.
     let mut lost: Vec<(usize, usize)> = before
         .iter()
         .enumerate()
         .filter(|(at, line)| {
-            (line.trim_start().starts_with('#') || left.contains_key(at)) && !there.contains(at)
+            let comment = line.trim_start().starts_with('#') && !in_texts.contains(at);
+            (comment || left.contains_key(at)) && !there.contains(at)
         })
         .map(|(at, _)| {
             let next = (at..before.len()).find(|at| there.contains(at));

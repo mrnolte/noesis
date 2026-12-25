@@ -1066,6 +1066,10 @@ settings-empty = Empty
 settings-wrong-local = On this computer: { $why }
 settings-only-here = Only on this computer: { $value }
 settings-reset-local-named = Reset { $option } on This Computer
+settings-here-goes = Goes with Apply: the value on this computer ({ $value })
+settings-invalid-goes = Goes with Apply: the value on this computer that does not fit
+settings-keep-local-named = Keep { $option } on This Computer
+settings-rule-unset = Not Set ({ $severity })
 settings-rule-choice = { $choice ->
     [Off] Off
     [Info] Info

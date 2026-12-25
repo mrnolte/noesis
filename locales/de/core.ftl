@@ -968,6 +968,7 @@ task-save = { $file } speichern
 task-save-documents = { $count } Dokumente speichern
 error-no-hash = { $hash } ist kein Hash einer Datei
 error-no-findings = Keine Befunde
+error-rule-set-here = „{ $rule }“ ist in { $file } festgelegt, den Einstellungen dieses Rechners, die mehr zählen als die des Projekts. Erst dort zurücksetzen.
 error-no-rule = Es gibt keine Regel { $rule }
 error-no-problem = Es gibt kein Problem { $id }
 undo-enable-rule = Regel { $rule } einschalten

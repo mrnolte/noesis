@@ -779,3 +779,43 @@ fn a_file_that_is_gone_says_nothing_about_its_rights() {
     let rights = resolver::editable(&path, &resolver::Origin::Project);
     assert!(rights.is_ok_and(|rights| rights == model::Editable::default()));
 }
+
+/// A volume that ignores case still finds a file by its old name; the folders say how it is spelt now.
+#[test]
+fn a_name_changed_in_case_alone_is_a_move() {
+    for (from, to, old, new) in [
+        ("sub", "Sub", "sub/a.ttl", "Sub/a.ttl"),
+        ("sub/a.ttl", "sub/A.ttl", "sub/a.ttl", "sub/A.ttl"),
+    ] {
+        for reported in [&[to][..], &[from, to]] {
+            let setup = Setup::new();
+            let path = |name: &str| setup.project.path.join(name);
+            std::fs::create_dir_all(path("sub")).unwrap_or_else(|e| panic!("{e}"));
+            let file = setup.project.write(old, &ontology("http://e/a", &[]));
+            let project = setup.open();
+            std::fs::rename(path(from), path(to)).unwrap_or_else(|e| panic!("{e}"));
+            let changed: Vec<Utf8PathBuf> = reported.iter().map(|name| path(name)).collect();
+            let changed: Vec<&Utf8Path> = changed.iter().map(Utf8PathBuf::as_path).collect();
+            let found = setup.reload(&project, &changed);
+            let moved: Vec<_> = found.moved.iter().map(|m| (&m.from, &m.to)).collect();
+            assert_eq!(moved, [(&file, &path(new))], "{from} to {to}");
+            assert!(found.added.is_empty() && found.removed.is_empty() && found.changed.is_empty());
+        }
+    }
+}
+
+/// With other bytes as well, the document is read again by the name it has and is never there twice.
+#[cfg(windows)]
+#[test]
+fn a_file_changed_with_the_case_of_its_name_is_read_once() {
+    let setup = Setup::new();
+    let old = setup.project.write("a.ttl", &ontology("http://e/a", &[]));
+    let project = setup.open();
+    let new = setup.project.path.join("A.ttl");
+    std::fs::rename(&old, &new).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(&new, ontology("http://e/b", &[])).unwrap_or_else(|e| panic!("{e}"));
+    let found = setup.reload(&project, &[&old, &new]);
+    let changed: Vec<_> = found.changed.iter().map(|doc| &doc.path).collect();
+    assert_eq!(changed, [&old]);
+    assert!(found.added.is_empty() && found.removed.is_empty() && found.moved.is_empty());
+}

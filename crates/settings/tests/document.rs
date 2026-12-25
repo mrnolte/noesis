@@ -1075,3 +1075,31 @@ fn a_language_target_changes_beside_other_options() {
         },
     );
 }
+
+/// A text over several lines keeps no comment from staying; what looks like one in the text is none.
+#[test]
+fn comments_stay_beside_a_text_over_several_lines() {
+    for quotes in ["\"\"\"", "'''"] {
+        let name = format!("name = {quotes}\n# no comment\n\nend{quotes} # name\n");
+        assert_changed(
+            PROJECT_SETTINGS,
+            &format!(
+                "version = 1\n[project]\n{name}\n[diagnostics.rules]\n# why\n\"import.unused\" = false\n\"prefix.unused\" = false\n"
+            ),
+            &format!(
+                "version = 1\n[project]\n{name}\n[diagnostics.rules]\n# why\n\n\"prefix.unused\" = false\n"
+            ),
+            |root| settings::with_project_rule(root, "import.unused", None).unwrap(),
+        );
+        // The text itself goes: only the comment that is one stays.
+        assert_changed(
+            PROJECT_SETTINGS,
+            &format!("version = 1\n[project]\n# ours\n{name}exclude = [\"a.ttl\"]\n"),
+            "version = 1\n[project]\n# ours\n\nexclude = [\"a.ttl\"]\n",
+            |root| {
+                let gone = [Change::of("project.name", None)];
+                settings::plan_values(&root.join(PROJECT_SETTINGS), Some(root), &gone).unwrap()
+            },
+        );
+    }
+}
