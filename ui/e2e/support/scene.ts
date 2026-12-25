@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { compare, describe } from "./compare";
-import { checked, idle } from "./ui";
+import { idle, undisturbed } from "./ui";
 import type { Language } from "./words";
 
 type Browser = WebdriverIO.Browser;
@@ -84,19 +84,21 @@ export async function shoot(browser: Browser, name: string) {
     .catch(() => {
       throw new Error(`${name}: the window does not get the focus (another window in front?); its focus rings would differ`);
     });
-  await checked(browser);
   await fix(browser);
   await browser.execute(async () => {
     document.documentElement.style.setProperty("pointer-events", "none", "important");
     await document.fonts.ready;
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   });
-  // Late paints (trees that fill, a view that lays out its rows).
-  await browser.pause(400);
   // WebView2 takes the scale of the screen the window is on (a second monitor may have another), so the references
   // are kept per scale: `app/100/`, `app/200/`.
   const scale = Math.round((await browser.execute(() => window.devicePixelRatio)) * 100);
-  const picture = async () => Buffer.from(await browser.takeScreenshot(), "base64");
+  const taken = async () => {
+    // Late paints (trees that fill, a view that lays out its rows).
+    await browser.pause(400);
+    return browser.takeScreenshot();
+  };
+  const picture = async () => Buffer.from(await undisturbed(browser, taken), "base64");
   let verdict = compare(name, await picture(), `app/${scale}`);
   if (verdict.kind === "mismatch") {
     // A second picture a second later: now and then a single frame was caught mid-paint (the placeholder of the

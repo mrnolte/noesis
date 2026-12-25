@@ -1,7 +1,7 @@
 // The helpers of the flows that decide whether a test goes on.
 
 import { describe, expect, it } from "vitest";
-import { checked, idle } from "./ui";
+import { checked, idle, undisturbed } from "./ui";
 
 /** A browser whose status bar, or whose view, shows the text `running` for the first `polls` questions (`Infinity`: always). */
 function statusBar(polls: number, running = "Check  Language\nTargets"): WebdriverIO.Browser {
@@ -44,5 +44,34 @@ describe("checked", () => {
 
   it("a_check_of_a_view_that_never_ends_fails", async () => {
     await expect(checked(statusBar(Infinity), 20)).rejects.toThrow("the view is still being checked");
+  });
+});
+
+describe("undisturbed", () => {
+  /** A view in which something runs as long as `busy` says so. */
+  const view = (busy: () => boolean) => ({ ...statusBar(0), $: () => ({ isExisting: async () => busy(), getProperty: async () => "" }) }) as unknown as WebdriverIO.Browser;
+
+  it("what_was_taken_while_a_check_began_is_taken_again", async () => {
+    let running = 0;
+    let taken = 0;
+    const picture = await undisturbed(view(() => running-- > 0), async () => {
+      // A check begins with the first picture and shows for a while.
+      if (++taken === 1) running = 3;
+      return taken;
+    });
+    expect(picture).toBe(2);
+  });
+
+  it("a_quiet_view_is_taken_once", async () => {
+    let taken = 0;
+    await undisturbed(view(() => false), async () => ++taken);
+    expect(taken).toBe(1);
+  });
+
+  it("a_view_that_never_comes_to_rest_fails", async () => {
+    let running = false;
+    const restless = view(() => running);
+    const take = async () => (running = true);
+    await expect(undisturbed(restless, take, 20)).rejects.toThrow(/still/);
   });
 });

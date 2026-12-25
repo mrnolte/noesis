@@ -149,9 +149,23 @@ export async function idle(browser: Browser, ms = 60_000) {
 /** Waits until the counted problems of the open view are complete. The view takes the last results a moment after the
  *  task that found them has ended, so `idle` alone comes too early. */
 export async function checked(browser: Browser, ms = 60_000) {
+  await until(browser, async () => !(await checking(browser)), "the view is still being checked", ms);
+}
+
+function checking(browser: Browser): Promise<boolean> {
   const names = [say("problems-checking"), say("problems-still-checking")];
-  const pending = browser.$(names.map((name) => `[aria-label="${name}"]`).join(", "));
-  await until(browser, async () => !(await pending.isExisting()), "the view is still being checked", ms);
+  return browser.$(names.map((name) => `[aria-label="${name}"]`).join(", ")).isExisting();
+}
+
+/** What `take` gives while no task runs and the view is checked. Another check may begin after both were waited for:
+ *  what was taken meanwhile is taken again. */
+export async function undisturbed<T>(browser: Browser, take: () => Promise<T>, ms = 60_000): Promise<T> {
+  for (;;) {
+    await idle(browser, ms);
+    await checked(browser, ms);
+    const taken = await take();
+    if (!(await browser.$(`button[title="${say("status-running")}"]`).isExisting()) && !(await checking(browser))) return taken;
+  }
 }
 
 /** A menu item (also a submenu or a radio item) of an open menu, by its label. */
