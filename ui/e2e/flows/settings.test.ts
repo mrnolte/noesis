@@ -206,6 +206,7 @@ test("tab_goes_through_the_dialog_and_space_uses_its_controls", async () => {
   await until(b, async () => (await checked()) === false, "the option is off");
   await goes([Key.Tab], "For Me");
   await goes([Key.Tab], "This Project");
+  await goes([Key.Tab], "Learn More");
   await goes([Key.Tab], "Reset");
   await goes([" "], "write.read_back");
   expect(await checked()).toBe(true);
