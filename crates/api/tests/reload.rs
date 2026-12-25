@@ -1927,6 +1927,11 @@ fn exclude_b(folder: &Folder, events: &Receiver<Event>) {
         ".noesis/settings.toml",
         "[project]\nexclude = [\"b.ttl\"]\n",
     );
+    settings_count(events);
+}
+
+/// Waits until changed settings count, as `events` tell.
+fn settings_count(events: &Receiver<Event>) {
     let changed = |event: Event| matches!(event, Event::SettingsChanged(_));
     while !changed(events.recv_timeout(GUARD).unwrap_or_else(|e| panic!("{e}"))) {}
 }
@@ -2053,7 +2058,7 @@ fn an_excluded_file_stays_in_its_tab_while_it_is_typed_in() {
     assert!(!is_loaded(&core, b));
 }
 
-/// Saved, it goes at once, and what goes with it of the history of others is told.
+/// It goes with its last tab, and what goes with it of the history of others is told.
 #[test]
 fn an_excluded_file_tells_whose_steps_go_with_it() {
     let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
@@ -2076,6 +2081,8 @@ fn an_excluded_file_tells_whose_steps_go_with_it() {
     exclude_b(&folder, &events);
     let report = save(&core, b);
     assert_eq!(report.saved, vec![b.into()], "{:?}", report.failed);
+    assert!(is_loaded(&core, b), "its tab shows it");
+    show(&core, &[a]);
     assert!(!is_loaded(&core, b));
     let told: Vec<_> = external(&events)
         .into_iter()
@@ -2085,6 +2092,271 @@ fn an_excluded_file_tells_whose_steps_go_with_it() {
     assert_eq!(told, [a.into()]);
     let steps = core.undo_state().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!((steps.undo_len, steps.redo_len), (0, 0), "{steps:?}");
+}
+
+/// Types `text` for the characters `from` to `to` of the version `base` in the editor `editor` of `owner`.
+fn type_in(
+    core: &Core,
+    (editor, owner): (api::source::EditorId, &str),
+    (seq, base): (u64, RevisionDto),
+    (from, to): (usize, usize),
+    text: &str,
+) -> api::source::InputResult {
+    let input = InputDto {
+        editor,
+        seq,
+        base,
+        edits: vec![TextEditDto {
+            from,
+            to,
+            text: text.to_owned(),
+        }],
+    };
+    core.input_text(input, owner)
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Saving, by itself or asked for, and merging take nothing from who is still at work in a tab: what the core did not
+/// take of the input is in its editor alone, and the steps to redo are there. Its last tab closed, it goes.
+#[test]
+fn an_excluded_file_stays_in_its_tab_when_it_is_saved() {
+    for way in ["focus", "idle", "asked", "merge"] {
+        let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+        let user = common::folder();
+        let idle = "[save]\non_focus_loss = false\nafter_idle = true\nidle_seconds = 1\n";
+        let settings = user.write("settings.toml", if way == "idle" { idle } else { "" });
+        let core = Core::with(api::CoreOptions {
+            user_settings: api::UserSettings::at(settings),
+            ..api::CoreOptions::default()
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+        let info = open(&core, &folder, true);
+        let b = doc(&info, "b.ttl");
+        show(&core, &[b]);
+        let editor = |owner| {
+            let opened = core.open_source(b, owner, None);
+            opened.unwrap_or_else(|e| panic!("{e}"))
+        };
+        let (mine, other) = (editor("main"), editor("other"));
+        let version = mine.view.version;
+        let at = B_TTL.find(":C a").unwrap_or_else(|| panic!("C"));
+        // Two steps, the second undone; then input into what another window replaced, which is not taken.
+        let first = type_in(
+            &core,
+            (other.editor, "other"),
+            (1, version),
+            (at, at + 2),
+            ":X",
+        );
+        assert!(first.applied, "{first:?}");
+        exclude_b(&folder, &core.subscribe());
+        change(&core, b);
+        undo(&core);
+        let refused = type_in(
+            &core,
+            (mine.editor, "main"),
+            (1, version),
+            (at + 1, at + 2),
+            "Y",
+        );
+        assert!(!refused.applied, "{refused:?}");
+        match way {
+            "asked" => {
+                save(&core, b);
+            }
+            "merge" => {
+                reload(&core, &[&folder.write("b.ttl", &with_d(B_TTL))]);
+                let merged = core.merge_external(&[b]).unwrap_or_else(|e| panic!("{e}"));
+                assert_eq!(merged.failed, []);
+                save(&core, b);
+            }
+            _ => {
+                if way == "focus" {
+                    core.focus_lost();
+                }
+                let until = Instant::now() + GUARD;
+                while core.auto_save_rounds() < 1 {
+                    assert!(Instant::now() < until, "{way}: never saved by itself");
+                    thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
+        assert!(is_loaded(&core, b), "{way}: its tab shows it");
+        let view = core.view_document(b).unwrap_or_else(|e| panic!("{e}"));
+        assert!(view.doc.editable && !view.doc.dirty, "{way}: {view:?}");
+        if way != "merge" {
+            redo(&core);
+            undo(&core);
+        }
+        // The same editor goes on, with what it held.
+        let now = core.open_source(b, "main", Some(mine.editor));
+        let now = now.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(now.editor, mine.editor, "{way}: a new editor has lost it");
+        let end = now.view.text.encode_utf16().count();
+        let again = type_in(
+            &core,
+            (mine.editor, "main"),
+            (2, now.view.version),
+            (end, end),
+            "# Y",
+        );
+        assert!(again.applied, "{way}: {again:?}");
+        save(&core, b);
+        show(&core, &[]);
+        assert!(!is_loaded(&core, b), "{way}: nothing keeps it");
+    }
+}
+
+/// Left out while a tab shows it or a step to redo needs it, it stays for that, also without unsaved changes.
+#[test]
+fn a_file_stays_for_its_tab_and_its_steps_to_redo_when_it_is_excluded() {
+    let exclude = |core: &Core, files: &[&str]| {
+        set_files(core, options::PROJECT_EXCLUDE.key(), files);
+    };
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, true);
+    let (a, b) = (doc(&info, "a.ttl"), doc(&info, "b.ttl"));
+    show(&core, &[a, b]);
+    exclude(&core, &["b.ttl"]);
+    let editable = |core: &Core, doc| {
+        let view = core.view_document(doc);
+        view.unwrap_or_else(|e| panic!("{e}")).doc.editable
+    };
+    assert!(is_loaded(&core, b) && editable(&core, b));
+    // Other reloads leave it as it is, and take what changes in its file.
+    reload(&core, &[&folder.write("a.ttl", &with_d(A_TTL))]);
+    reload(&core, &[&folder.write("b.ttl", &with_d(B_TTL))]);
+    assert!(is_loaded(&core, b) && editable(&core, b));
+    assert_eq!(text(&core, b), with_d(B_TTL));
+    show(&core, &[a]);
+    assert!(!is_loaded(&core, b));
+    // A step to redo.
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    let info = open(&core, &folder, true);
+    let b = doc(&info, "b.ttl");
+    change(&core, b);
+    undo(&core);
+    exclude_b(&folder, &core.subscribe());
+    assert!(is_loaded(&core, b) && editable(&core, b));
+    redo(&core);
+    assert!(has_prefix(&core, b));
+}
+
+/// The entry of a renamed file follows it: under its new name it is left out anew, and its tab and its step to redo
+/// count as before.
+#[test]
+fn an_excluded_file_stays_in_its_tab_when_it_is_renamed() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, true);
+    let (a, b) = (doc(&info, "a.ttl"), doc(&info, "b.ttl"));
+    show(&core, &[a, b]);
+    change(&core, b);
+    exclude_b(&folder, &core.subscribe());
+    undo(&core);
+    assert!(is_loaded(&core, b));
+    let events = core.subscribe();
+    let (old, new) = (folder.path.join("b.ttl"), folder.path.join("c.ttl"));
+    fs::rename(&old, &new).unwrap_or_else(|e| panic!("{e}"));
+    reload(&core, &[&old, &new]);
+    settings_count(&events);
+    let settings = fs::read_to_string(folder.path.join(".noesis/settings.toml"));
+    assert!(settings.is_ok_and(|text| text.contains("\"c.ttl\"")));
+    let view = core.view_document(b).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(view.doc.path.path(), new);
+    assert!(view.doc.editable && !view.doc.gone);
+    show(&core, &[a]);
+    assert!(is_loaded(&core, b), "a step to redo needs it");
+    redo(&core);
+    save(&core, b);
+    assert!(!is_loaded(&core, b));
+}
+
+/// A tab that opens while the project takes the exclusion over counts as one that was open before.
+#[test]
+fn a_tab_that_opens_while_its_file_is_being_excluded_keeps_it() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    let hold = tasks::pause::hold("reload.started");
+    let excluding = {
+        let core = core.clone();
+        thread::spawn(move || {
+            set_files(&core, options::PROJECT_EXCLUDE.key(), &["b.ttl"]);
+        })
+    };
+    assert!(hold.reached(GUARD));
+    show(&core, &[b]);
+    hold.release();
+    assert!(excluding.join().is_ok());
+    let view = core.view_document(b).unwrap_or_else(|e| panic!("{e}"));
+    assert!(view.doc.editable);
+    show(&core, &[]);
+    assert!(!is_loaded(&core, b));
+}
+
+/// Of two windows that tell their tabs at the same time, the one that asked later has the last word.
+#[test]
+fn the_tabs_asked_for_last_count() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    change(&core, b);
+    set_files(&core, options::PROJECT_EXCLUDE.key(), &["b.ttl"]);
+    let (asked, waits) = std::sync::mpsc::channel();
+    let (told, hears) = std::sync::mpsc::channel::<()>();
+    let earlier = {
+        let core = core.clone();
+        thread::spawn(move || {
+            core.show_documents(|| {
+                let _ = asked.send(());
+                // The later one waits for this answer; if it does not, it is done first.
+                let _ = hears.recv_timeout(Duration::from_millis(500));
+                std::collections::BTreeSet::new()
+            })
+        })
+    };
+    assert!(waits.recv_timeout(GUARD).is_ok());
+    show(&core, &[b]);
+    let _ = told.send(());
+    assert!(earlier.join().is_ok_and(|shown| shown.is_ok()));
+    change_back(&core, b);
+    assert!(is_loaded(&core, b), "the later answer shows it");
+}
+
+/// An import from outside takes no steps any more: those it had go when it becomes one, so that older ones of other
+/// ontologies can still be undone.
+#[test]
+fn an_import_that_leaves_the_project_does_not_block_undo() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let file = folder.path.join("b.ttl").as_str().replace('\\', "/");
+    let by_path = format!("<file:///{}>", file.trim_start_matches('/'));
+    folder.write("a.ttl", &A_TTL.replace("<http://example.org/b>", &by_path));
+    let core = core();
+    let info = open(&core, &folder, true);
+    let (a, b) = (doc(&info, "a.ttl"), doc(&info, "b.ttl"));
+    show(&core, &[a, b]);
+    change(&core, a);
+    change(&core, b);
+    let events = core.subscribe();
+    exclude_b(&folder, &events);
+    save(&core, b);
+    show(&core, &[a]);
+    let view = core.view_document(b).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!view.doc.editable, "an import from outside");
+    undo(&core);
+    assert!(!has_prefix(&core, a) && has_prefix(&core, b));
+    let steps = core.undo_state().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((steps.undo_len, steps.redo_len), (0, 1), "{steps:?}");
+    let told: Vec<_> = external(&events)
+        .into_iter()
+        .flat_map(|e| e.undo_forgotten)
+        .collect();
+    assert_eq!(told, [b.into()]);
 }
 
 /// Another ontology imports it, by its path or through a catalog: with unsaved changes it can still be changed and

@@ -383,7 +383,7 @@ impl Core {
         // The step is done on disk: the project follows it either way.
         let reloaded = self.after_files(session, &done);
         // The step took the place of those to redo.
-        self.let_go(&BTreeSet::new());
+        self.let_go();
         if !recorded? {
             return Err(ApiError::TaskFailed(msg!(
                 "error-done-not-undoable",

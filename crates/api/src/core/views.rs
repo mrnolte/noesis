@@ -366,7 +366,7 @@ impl Core {
     pub fn input_text(&self, input: InputDto, owner: &str) -> Result<InputResult, ApiError> {
         let result = self.take_input(input, owner)?;
         if result.applied {
-            self.let_go(&BTreeSet::new());
+            self.let_go();
         }
         Ok(result)
     }

@@ -622,7 +622,7 @@ export class Workspace {
   }
 
   /** Tells the app which ontologies the tabs show, one list after the other: while a tab shows one, it stays when
-   *  another program deletes its file. */
+   *  another program deletes its file or the settings leave it out. Source the core did not take is in a tab only. */
   private tellShown() {
     if (this.project === null) return;
     const session = this.session;

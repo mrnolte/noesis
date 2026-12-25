@@ -90,13 +90,7 @@ impl Core {
     /// are taken before the files are read, so that a file saved meanwhile is never merged as an older read.
     pub fn merge_external(&self, docs: &[DocId]) -> Result<MergeReport, ApiError> {
         let report = self.merge(docs)?;
-        self.let_go(
-            &report
-                .merged
-                .iter()
-                .map(|merged| merged.doc.into())
-                .collect(),
-        );
+        self.let_go();
         Ok(report)
     }
 
@@ -567,7 +561,7 @@ impl Core {
             }
             self.read_changed_since(state, &changed_since);
             // Also those a save that failed kept, and those whose tabs closed meanwhile.
-            self.let_go(&report.saved.iter().map(|doc| (*doc).into()).collect());
+            self.let_go();
             // The question is about the version known last, as every other window is told.
             let versions = state.session.disk_versions();
             let latest = self.inner.snapshots.latest();

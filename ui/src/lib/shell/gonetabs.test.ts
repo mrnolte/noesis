@@ -170,6 +170,35 @@ describe("tabs of deleted ontologies", () => {
     expect(host.shown.slice(1)).toEqual([[0, 1, 2], [1, 2]]);
   });
 
+  it("input_the_core_did_not_take_keeps_its_ontology_shown", async () => {
+    const host = new Host();
+    mockIPC((cmd, args) => host.answer(cmd, args), { shouldMockEvents: true });
+    mockWindows("main");
+    const w = (ws = new Workspace());
+    w.project = project();
+    w.know([0, 1, 2].map((id) => host.ref(id)));
+    w.openTab({ type: "ontology", doc: 0 });
+    w.openTab({ type: "ontology", doc: 1 });
+    await w.listen();
+    const refuse = async () => ({ diagnostics: [], seq: 1, version: 5, applied: false, resync: null, joined: [], drafts: [], message: foreign("no") });
+    const queue = new InputQueue(1, 1, 5, refuse, () => false);
+    w.inputs.add(queue);
+    w.sourceInputs.set("doc:1", queue);
+    queue.push(ChangeSet.of({ from: 0, insert: "d" }, 0), Text.empty);
+    await expect(queue.settle()).rejects.toThrow("Input Not Taken");
+    expect(queue.holdsUntaken()).toBe(true);
+    // Its tab goes only after the user agreed to lose it; until then the app knows it as shown.
+    w.closeTab("doc:1");
+    await until(() => w.saving.dialog?.type === "closeUntaken");
+    await until(() => host.shown.length > 0);
+    expect(host.shown).toEqual([[0, 1]]);
+    w.saving.answerCloseUntaken();
+    await until(() => host.shown.length === 2);
+    expect(host.shown[1]).toEqual([0]);
+    expect(w.tab("doc:1")).toBeUndefined();
+    expect(queue.holdsUntaken() && w.inputs.has(queue)).toBe(false);
+  });
+
   it("closing_its_last_tab_asks_and_saving_creates_the_file", async () => {
     const host = new Host();
     const w = await deletedElsewhere(host);

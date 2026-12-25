@@ -71,7 +71,7 @@ pub struct ChangeSet {
     /// change of their content, so no part of [`documents`](ChangeSet::documents).
     pub saved: BTreeSet<DocId>,
     /// Documents whose undo steps went because their files changed outside the writer, or because a step changed a
-    /// document that was removed too: the UI shows it.
+    /// document that left the project too: the UI shows it.
     /// Not a change of the model.
     pub undo_forgotten: BTreeSet<DocId>,
 }

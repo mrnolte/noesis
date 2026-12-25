@@ -21,7 +21,7 @@ impl Core {
         paths: &[Utf8PathBuf],
         options: &ReloadOptions,
     ) -> Result<ReloadReport, ApiError> {
-        self.reload_with(paths, BTreeSet::new(), None, options, &BTreeSet::new())
+        self.reload_with(paths, BTreeSet::new(), None, options)
     }
 
     /// Reloads the documents `docs` from their files like [`reload`](Core::reload); with `discard_unsaved` also when
@@ -49,7 +49,7 @@ impl Core {
         } else {
             BTreeSet::new()
         };
-        self.reload_with(&paths, reread, None, options, &BTreeSet::new())
+        self.reload_with(&paths, reread, None, options)
     }
 
     /// Tells the windows which folders changed.
@@ -83,15 +83,18 @@ impl Core {
 
     /// The windows show the documents `docs` in tabs, for the open project: if another program deletes the file of one,
     /// the document stays, marked gone ([`DocRef::gone`](crate::view::DocRef::gone)), until its last tab closes; one
-    /// with changes of its own stays as ever. So does one the settings leave out ([`leaving`](Core::leaving)). `docs`
-    /// is asked while the last answer is locked, so that of two calls at the same time the later answer counts.
+    /// with changes of its own stays as ever. So does one the settings leave out ([`InUse`]). `docs` is asked while the
+    /// last answer is locked, so that of two calls at the same time the later answer counts.
     pub fn show_documents(&self, docs: impl FnOnce() -> BTreeSet<DocId>) -> Result<(), ApiError> {
         let state = self.project()?;
-        *state.session.lock_tabs() = docs();
-        let done = BTreeSet::new();
+        {
+            // Locked first: an assignment through the lock would ask before it.
+            let mut tabs = state.session.lock_tabs();
+            *tabs = docs();
+        }
         let mut left = self.left_gone(&state);
-        left.extend(self.leaving(&state, &done));
-        self.unload(left, &done)
+        left.extend(self.leaving(&state));
+        self.unload(left)
     }
 
     /// The documents whose files are gone and that nothing keeps: no tab shows them, no save is writing them and they
@@ -109,79 +112,58 @@ impl Core {
             .collect()
     }
 
-    /// The documents that leave the project now, with their files: the settings leave out their files, and nothing the
-    /// user could lose hangs on them any more. That is unsaved changes, a save that is writing them, a tab that shows
-    /// them (what passes the saved state in it goes on), and a step to redo. With those of `done`, which were just saved
-    /// or merged, the user is through: neither tab nor redo keeps them. One whose file is gone stays while a tab shows
-    /// it, as ever ([`left_gone`](Core::left_gone)).
-    fn leaving(
-        &self,
-        state: &ProjectState,
-        done: &BTreeSet<DocId>,
-    ) -> BTreeMap<DocId, Utf8PathBuf> {
-        if state.left_out.is_empty() {
+    /// The documents of the project that leave it now, with their files: the settings leave out their files, and
+    /// nothing keeps them ([`InUse`]). Those whose files are gone go by [`left_gone`](Core::left_gone).
+    fn leaving(&self, state: &ProjectState) -> BTreeMap<DocId, Utf8PathBuf> {
+        let excluded = project::excluded(&state.settings());
+        let left_out: Vec<DocId> = state
+            .documents
+            .iter()
+            .filter(|info| info.origin == project::Origin::Project && excluded.contains(&info.path))
+            .map(|info| info.id)
+            .collect();
+        if left_out.is_empty() {
             return BTreeMap::new();
         }
-        // Before the snapshot: a save that ended has recorded what it wrote.
-        let saving = state.session.saved_now();
+        let used = self.in_use(&state.session);
         let snapshot = self.inner.snapshots.latest();
-        let used = self.in_use(state, done);
-        state
-            .left_out
-            .iter()
-            .filter(|doc| !saving.contains(doc) && !used.contains(doc))
-            .filter_map(|doc| snapshot.document(*doc))
-            .filter(|document| !document.edited() && !document.gone())
+        left_out
+            .into_iter()
+            .filter_map(|doc| snapshot.document(doc))
+            .filter(|document| !used.keeps(document) && !document.gone())
             .map(|document| (document.id(), document.path().to_owned()))
             .collect()
     }
 
-    /// The documents the settings leave out that a tab shows or a step to redo needs, without those of `done`.
-    fn in_use(&self, state: &ProjectState, done: &BTreeSet<DocId>) -> BTreeSet<DocId> {
-        let asked: BTreeSet<DocId> = state.left_out.difference(done).copied().collect();
-        if asked.is_empty() {
-            return asked;
-        }
+    /// What is in use in `session`: take the snapshot to judge afterwards, for a save that ended by now has recorded
+    /// what it wrote.
+    fn in_use(&self, session: &Session) -> InUse {
         // Without a writer nothing is left to redo.
         let redo = self
             .request(|reply| Request::RedoDocuments { reply })
             .unwrap_or_default();
-        let shown = state.session.lock_tabs();
-        asked
-            .into_iter()
-            .filter(|doc| shown.contains(doc) || redo.contains(doc))
-            .collect()
+        session.in_use(redo)
     }
 
-    /// Unloads the documents the settings leave out that nothing keeps any more ([`leaving`](Core::leaving)): called
-    /// after each step that can take away what kept them. `done`: those just saved or merged. Like any reload it tells
-    /// their tabs and forgets their undo steps; one that another ontology imports stays, as an import.
-    pub(super) fn let_go(&self, done: &BTreeSet<DocId>) {
+    /// Unloads the documents the settings leave out that nothing keeps any more ([`InUse`]): called after each step
+    /// that can take away what kept them. Like any reload it tells their tabs and forgets their undo steps; one that
+    /// another ontology imports stays, as an import.
+    pub(super) fn let_go(&self) {
         let Ok(state) = self.project() else {
             return;
         };
-        if let Err(err) = self.unload(self.leaving(&state, done), done) {
+        if let Err(err) = self.unload(self.leaving(&state)) {
             tracing::warn!(%err, "cannot unload the files the settings leave out");
         }
     }
 
     /// Reads the files of `docs` again, so that those nothing keeps go.
-    fn unload(
-        &self,
-        docs: BTreeMap<DocId, Utf8PathBuf>,
-        done: &BTreeSet<DocId>,
-    ) -> Result<(), ApiError> {
+    fn unload(&self, docs: BTreeMap<DocId, Utf8PathBuf>) -> Result<(), ApiError> {
         if docs.is_empty() {
             return Ok(());
         }
         let paths: Vec<Utf8PathBuf> = docs.into_values().collect();
-        self.reload_with(
-            &paths,
-            BTreeSet::new(),
-            None,
-            &ReloadOptions::default(),
-            done,
-        )?;
+        self.reload(&paths, &ReloadOptions::default())?;
         Ok(())
     }
 
@@ -217,36 +199,28 @@ impl Core {
             BTreeSet::new(),
             Some(refreshed),
             &ReloadOptions::default(),
-            &BTreeSet::new(),
         )
     }
 
-    /// [`reload`](Core::reload), with the files `reread` read again also if their bytes are as before, the web import
-    /// `refreshed`, and `done` for [`leaving`](Core::leaving).
+    /// [`reload`](Core::reload), with the files `reread` read again also if their bytes are as before, and the web
+    /// import `refreshed`.
     fn reload_with(
         &self,
         paths: &[Utf8PathBuf],
         reread: BTreeSet<Utf8PathBuf>,
         refreshed: Option<Refreshed>,
         options: &ReloadOptions,
-        done: &BTreeSet<DocId>,
     ) -> Result<ReloadReport, ApiError> {
         let _one = self
             .inner
             .reloading
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let (mut report, mut again) = self.reload_once(paths, reread, refreshed, options, done)?;
+        let (mut report, mut again) = self.reload_once(paths, reread, refreshed, options)?;
         while !again.is_empty() {
             let paths: Vec<Utf8PathBuf> = again.values().cloned().collect();
             // Without discarding: what was typed since was not agreed to go.
-            let next = self.reload_once(
-                &paths,
-                BTreeSet::new(),
-                None,
-                &ReloadOptions::default(),
-                &BTreeSet::new(),
-            );
+            let next = self.reload_once(&paths, BTreeSet::new(), None, &ReloadOptions::default());
             let (next, more) = match next {
                 Ok(next) => next,
                 Err(err) => {
@@ -275,7 +249,6 @@ impl Core {
         reread: BTreeSet<Utf8PathBuf>,
         refreshed: Option<Refreshed>,
         options: &ReloadOptions,
-        done: &BTreeSet<DocId>,
     ) -> Result<(ReloadReport, BTreeMap<DocId, Utf8PathBuf>), ApiError> {
         let state = self.project()?;
         if refreshed
@@ -290,8 +263,7 @@ impl Core {
             .collect();
         let settings = state.settings();
         let excluded = project::excluded(&settings);
-        // Before the snapshot: a save that ended has recorded what it wrote.
-        let saving = state.session.saved_now();
+        let used = self.in_use(&state.session);
         let snapshot = self.inner.snapshots.latest();
         // What a discard is about: the documents of the files it names, by these names: one by another spelling may be
         // another document. The others are held as ever.
@@ -316,23 +288,20 @@ impl Core {
                 .map(|doc| doc.path().to_owned()),
         );
         // One being saved gets its file back.
-        let shown: BTreeSet<DocId> = state
-            .session
-            .lock_tabs()
-            .union(&saving)
+        let shown: BTreeSet<DocId> = used
+            .shown
+            .union(&used.saving)
             .filter(|doc| !discarded.contains(doc))
             .copied()
             .collect();
         // The documents of the project that stay in it whatever the settings leave out, and those that go.
-        let used = self.in_use(&state, done);
         let (held, going): (Vec<&DocumentRecord>, Vec<&DocumentRecord>) = state
             .documents
             .iter()
             .filter(|info| info.origin == project::Origin::Project)
             .partition(|info| {
-                let doc = &info.id;
-                let edited = || snapshot.document(*doc).is_some_and(|d| d.edited());
-                !discarded.contains(doc) && (edited() || saving.contains(doc) || used.contains(doc))
+                let document = snapshot.document(info.id);
+                !discarded.contains(&info.id) && document.is_some_and(|d| used.keeps(d))
             });
         let held: BTreeSet<Utf8PathBuf> = held.into_iter().map(|info| info.path.clone()).collect();
         let going: BTreeSet<DocId> = going
@@ -456,20 +425,16 @@ impl Core {
                 let agreed = discarded.clone();
                 let session = Arc::clone(&state.session);
                 let (tried, kept_back) = (going.clone(), Arc::clone(&kept_back));
-                let redone: BTreeSet<DocId> = state.left_out.difference(done).copied().collect();
                 let build: BuildExternal = Box::new(move |snapshot, redo| {
+                    let change = reload::discarding(make(snapshot), snapshot, &agreed);
+                    let discards = change.unsaved == commands::Unsaved::Discard;
                     // A save that begins after this sees the document as it is here: without changes to write.
-                    let saving = session.saved_now();
+                    let used = session.in_use(redo);
                     let kept: BTreeSet<DocId> = tried
                         .into_iter()
-                        .filter(|doc| !agreed.contains(doc))
-                        .filter(|doc| {
-                            snapshot.document(*doc).is_some_and(|d| d.edited())
-                                || saving.contains(doc)
-                                || redo.contains(doc) && redone.contains(doc)
-                        })
+                        .filter(|doc| !(discards && agreed.contains(doc)))
+                        .filter(|doc| snapshot.document(*doc).is_some_and(|d| used.keeps(d)))
                         .collect();
-                    let change = reload::discarding(make(snapshot), snapshot, &agreed);
                     let change = reload::holding(change, snapshot, &kept);
                     *kept_back.lock().unwrap_or_else(PoisonError::into_inner) = kept;
                     change
@@ -493,9 +458,7 @@ impl Core {
         let kept_back =
             std::mem::take(&mut *kept_back.lock().unwrap_or_else(PoisonError::into_inner));
         plan.hold(&kept_back);
-        let mut again = self.reloaded(
-            &state, &mut plan, &applied, &after, &asked, &skipped, &excluded,
-        )?;
+        let mut again = self.reloaded(&state, &mut plan, &applied, &after, &asked, &skipped)?;
         again.extend(self.report_external(&state, &skipped, seen));
         // Resolved without them: once more, now that they stay.
         let paths = kept_back.iter().filter_map(|doc| after.document(*doc));
@@ -504,7 +467,7 @@ impl Core {
         again.extend(self.left_gone(&state));
         if let Ok(state) = self.project_of(&state.session) {
             // Not those this pass let go already: another would find nothing else.
-            let left = self.leaving(&state, &BTreeSet::new());
+            let left = self.leaving(&state);
             again.extend(left.into_iter().filter(|(doc, _)| !going.contains(doc)));
         }
         let report = ReloadReport {
@@ -547,9 +510,8 @@ impl Core {
 
     /// Takes over what the writer applied of `plan` for the project `state`, leaving `snapshot`: the new project
     /// state, the source texts to map, caches and watched files. `asked`: what was asked about the files before they
-    /// were read. `kept`: the documents left with their own changes. `excluded`: the files the settings left out.
-    /// Returns the documents to read again, with their files: a newer version of theirs was found since.
-    #[allow(clippy::too_many_arguments)]
+    /// were read. `kept`: the documents left with their own changes. Returns the documents to read again, with their
+    /// files: a newer version of theirs was found since.
     fn reloaded(
         &self,
         state: &Arc<ProjectState>,
@@ -558,7 +520,6 @@ impl Core {
         snapshot: &model::Snapshot,
         asked: &BTreeMap<DocId, FileVersion>,
         kept: &BTreeSet<DocId>,
-        excluded: &BTreeSet<Utf8PathBuf>,
     ) -> Result<BTreeMap<DocId, Utf8PathBuf>, ApiError> {
         let changed = &applied.changed;
         // Where moved files were and are, for the settings entries that name them.
@@ -612,11 +573,6 @@ impl Core {
         });
         let (names, languages, project_languages) =
             crate::project::naming(&state.settings(), &state.options.system_languages);
-        let left_out = documents
-            .iter()
-            .filter(|info| info.origin == project::Origin::Project && excluded.contains(&info.path))
-            .map(|info| info.id)
-            .collect();
         let next = Arc::new(ProjectState {
             web: Arc::clone(&state.web),
             closed: Arc::clone(&state.closed),
@@ -625,7 +581,6 @@ impl Core {
             shown: Arc::default(),
             root: state.root.clone(),
             documents,
-            left_out,
             problems: std::mem::take(&mut plan.problems),
             catalogs: std::mem::take(&mut plan.catalogs)
                 .into_iter()
@@ -908,5 +863,37 @@ impl Core {
         self.settings_written(&state, &paths);
         self.diagnostics_reset();
         Ok(())
+    }
+}
+
+/// What is still in use of the documents ([`Session::in_use`]). It decides alone which documents stay in the project
+/// although the settings leave out their files: before a reload, when the writer applies it, and after each step that can
+/// end a use. Only unsaved changes discarded on purpose count for nothing.
+pub(super) struct InUse {
+    /// Those a save is writing.
+    saving: BTreeSet<DocId>,
+    /// Those a tab shows. It holds input the core did not take and goes on from any state, also a saved one.
+    shown: BTreeSet<DocId>,
+    /// Those a step to redo changes.
+    redo: BTreeSet<DocId>,
+}
+
+impl InUse {
+    /// Whether the user could lose something with `document`: unsaved changes, or what is in use.
+    fn keeps(&self, document: &model::Document) -> bool {
+        let doc = document.id();
+        let used = [&self.saving, &self.shown, &self.redo];
+        document.edited() || used.iter().any(|docs| docs.contains(&doc))
+    }
+}
+
+impl Session {
+    /// What is in use now, with `redo`, the documents the steps to redo change.
+    fn in_use(&self, redo: BTreeSet<DocId>) -> InUse {
+        InUse {
+            saving: self.saved_now(),
+            shown: self.lock_tabs().clone(),
+            redo,
+        }
     }
 }

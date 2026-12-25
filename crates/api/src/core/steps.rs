@@ -40,7 +40,7 @@ impl Core {
     /// ([`let_go`](Core::let_go)), also without an effect: steps may have been dropped on the way.
     fn moved_through(&self, side: Side) -> Result<AppliedDto, ApiError> {
         let result = self.history_step(side);
-        self.let_go(&BTreeSet::new());
+        self.let_go();
         result
     }
 
@@ -224,7 +224,7 @@ impl Core {
             }
         };
         self.applied(&applied);
-        self.let_go(&BTreeSet::new());
+        self.let_go();
         Ok(AppliedDto::of(&applied))
     }
 

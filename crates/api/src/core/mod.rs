@@ -373,7 +373,7 @@ type CachedImport = (Arc<model::Document>, Arc<ParsedOntology>);
 type InputReply = (Result<Applied, Rejection>, Option<Arc<SourceText>>);
 
 /// Makes the change of a [`Request::External`].
-type BuildExternal = Box<dyn FnOnce(&model::Snapshot, &BTreeSet<DocId>) -> ExternalChange + Send>;
+type BuildExternal = Box<dyn FnOnce(&model::Snapshot, BTreeSet<DocId>) -> ExternalChange + Send>;
 
 /// What the writer thread does for the other threads.
 enum Request {

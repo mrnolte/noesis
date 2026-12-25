@@ -10,7 +10,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use camino::Utf8PathBuf;
 use model::{
     AxiomId, Change, DocId, Document, Editable, FileState, ParsedOntology, Prefixes, ReadOnly,
-    Revision, Snapshot, Workspace,
+    ReadOnlyReason, Revision, Snapshot, Workspace,
 };
 use syntax::{
     DocChange, Fingerprint, LoadedSource, PendingSource, PrefixChange, SourceText, Sources, Text,
@@ -239,9 +239,10 @@ impl Writer {
     /// the base of the dirty flag. Its source text goes: the new one is mapped as a task and attached with
     /// [`attach_source`](Writer::attach_source) if [`Reloaded::pending`] says so. Its undo steps go
     /// ([`forget_undo`](Writer::forget_undo)); [`ChangeSet::undo_forgotten`] names the documents that lost
-    /// steps, also to a removed one. A reloaded document whose file is the one the writer knows and that has no unsaved
-    /// changes is left as it is: its own write or a touch. A document whose file is gone or there again is only marked
-    /// so. Moved documents keep their id and undo steps; removed ones go as in
+    /// steps, also to a removed one. So do the steps of a moved document that leaves the project: an import from outside
+    /// takes none, and one on top would keep all others from being undone. A reloaded document whose file is the one the
+    /// writer knows and that has no unsaved changes is left as it is: its own write or a touch. A document whose file is
+    /// gone or there again is only marked so. Other moved documents keep their id and undo steps; removed ones go as in
     /// [`remove_documents`](Writer::remove_documents).
     pub fn apply_external(
         &mut self,
@@ -314,6 +315,7 @@ impl Writer {
             }
             reloaded.push((doc, r.pending));
         }
+        let mut outside = BTreeSet::new();
         for moved in &external.moved {
             let known = change
                 .document(moved.doc)
@@ -321,6 +323,10 @@ impl Writer {
             if (known.path() != moved.path || known.editable() != moved.editable)
                 && let Some(document) = change.document_mut(moved.doc)
             {
+                let is_outside = |e: Editable| e.contains(ReadOnlyReason::OutsideProject);
+                if is_outside(moved.editable) && !is_outside(document.editable()) {
+                    outside.insert(moved.doc);
+                }
                 document.set_path(moved.path.clone());
                 document.set_editable(moved.editable);
                 changed.moved.insert(moved.doc);
@@ -404,7 +410,8 @@ impl Writer {
         }
         self.pending.extend(added_pending);
         let docs: BTreeSet<DocId> = reloaded.iter().map(|(doc, _)| *doc).collect();
-        let without: BTreeSet<DocId> = docs.union(&changed.documents_removed).copied().collect();
+        let mut without = outside;
+        without.extend(docs.iter().chain(&changed.documents_removed));
         let (_, forgotten) = self.undo.forget_documents(&without);
         changed.undo_forgotten = forgotten
             .into_iter()

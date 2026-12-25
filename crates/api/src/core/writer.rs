@@ -262,7 +262,7 @@ pub(super) fn run_writer(
                 let _ = reply.send(writer.redo_documents());
             }
             Request::External { build, reply } => {
-                let change = build(&writer.snapshot(), &writer.redo_documents());
+                let change = build(&writer.snapshot(), writer.redo_documents());
                 let result = writer.apply_external(change);
                 if let Ok(applied) = &result {
                     changed(

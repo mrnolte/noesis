@@ -2,7 +2,6 @@
 //! as the schema says for each changed option; [`Event::SettingsChanged`] names what changed. Every change goes this
 //! way, whether it was made here, in another window or in an editor.
 
-use std::collections::BTreeSet;
 use std::sync::{Arc, MutexGuard, PoisonError};
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -193,7 +192,7 @@ impl Core {
         }
         if changed.contains(&options::EDITOR_UNDO_DEPTH.key()) {
             // The steps to redo that went may have kept some.
-            self.let_go(&BTreeSet::new());
+            self.let_go();
         }
         // Also after a reload: one that finds nothing to load leaves the problems as they were. The problems of the
         // settings files themselves are among the project's.
