@@ -124,6 +124,22 @@ pub enum Wrong {
         /// The entry.
         namespace: String,
     },
+    /// An entry of the option `key` is no first ID.
+    #[error("`{id}` in `{key}` is no first ID, like `MFG_0000001`.")]
+    NoFirstId {
+        /// The option.
+        key: String,
+        /// The entry.
+        id: String,
+    },
+    /// The value of the option `key` is no range of numbers.
+    #[error("`{range}` in `{key}` is no range, like `2000-2999`.")]
+    NoRange {
+        /// The option.
+        key: String,
+        /// The value.
+        range: String,
+    },
     /// An entry of the table `key` is for no kind of entity.
     #[error(
         "`{name}` in `{key}` is no kind of entity: `class`, `object_property`, `data_property`, `annotation_property`, \

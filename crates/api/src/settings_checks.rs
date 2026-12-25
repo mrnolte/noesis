@@ -3,12 +3,17 @@
 
 use settings::{At, Checks, Choice, Form, NameCase, Value, Wrong};
 
+use crate::new_entity::{FirstId, NumberRange};
+
 /// The checks of every value, read or to be set.
 pub(crate) const CHECKS: Checks = Checks(&[
     ("project.languages", languages),
     ("rendering.names", names),
     ("new_entities.namespace", namespaces),
     ("new_entities.namespaces", namespaces),
+    ("new_entities.first_id", first_ids),
+    ("new_entities.first_ids", first_ids),
+    ("new_entities.id_range", id_range),
     ("new_entities.name_case", name_cases),
     ("diagnostics.rules", rules),
     ("diagnostics.groups", groups),
@@ -78,6 +83,41 @@ fn namespaces(value: &Value) -> Vec<(At, Wrong)> {
             .iter()
             .filter_map(|(name, text)| found(At::Key(name.clone()), of, text))
             .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// First IDs, one for all or one for each ontology, that are none.
+fn first_ids(value: &Value) -> Vec<(At, Wrong)> {
+    let found = |at: At, key: &str, id: &str| {
+        let wrong = Wrong::NoFirstId {
+            key: key.to_owned(),
+            id: id.to_owned(),
+        };
+        FirstId::parse(id).is_none().then_some((at, wrong))
+    };
+    let (all, of) = (
+        settings::options::NEW_ENTITIES_FIRST_ID.key(),
+        settings::options::NEW_ENTITIES_FIRST_IDS.key(),
+    );
+    match value {
+        Value::Text(id) if !id.is_empty() => found(At::Whole, all, id).into_iter().collect(),
+        Value::Map(map) => map
+            .iter()
+            .filter_map(|(name, id)| found(At::Key(name.clone()), of, id))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// A `new_entities.id_range` that is no range.
+fn id_range(value: &Value) -> Vec<(At, Wrong)> {
+    match value {
+        Value::Text(range) if !range.is_empty() && NumberRange::parse(range).is_none() => {
+            let key = settings::options::NEW_ENTITIES_ID_RANGE.key().to_owned();
+            let range = range.clone();
+            vec![(At::Whole, Wrong::NoRange { key, range })]
+        }
         _ => Vec::new(),
     }
 }

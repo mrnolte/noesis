@@ -18,6 +18,7 @@ use syntax::Sources;
 use crate::dto::{AxiomIdDto, DocIdDto, RevisionDto};
 use crate::error::ApiError;
 use crate::message::{Message, kind_case, msg};
+use crate::new_entity::{NoNumber, Numbering};
 use crate::project::ProjectState;
 use crate::view::{EntityKindDto, Imports, TokenDto, document_name, token_dtos};
 
@@ -155,6 +156,8 @@ pub struct NewEntityRules {
     pub label: bool,
     /// How the words join in the fragment.
     pub separator: Separator,
+    /// How new entities are numbered; `None` if their IRIs come from their names.
+    pub numbering: Option<Numbering>,
     /// How names begin in the fragment, by the name of the kind.
     pub name_case: Vec<(String, String)>,
     /// What to do when the IRI is taken.
@@ -187,6 +190,7 @@ impl NewEntityRules {
         };
         NewEntityRules {
             separator: settings.get(&NEW_ENTITIES_SEPARATOR),
+            numbering: Numbering::from_settings(settings),
             name_case: settings.get(&NEW_ENTITIES_NAME_CASE),
             collision: settings.get(&NEW_ENTITIES_COLLISION),
             label_case: settings.get(&NEW_ENTITIES_LABEL_CASE),
@@ -318,6 +322,14 @@ pub(crate) fn is_namespace_text(text: &str) -> bool {
     }
 }
 
+/// Whether the settings mean `document` by `key`: its ontology IRI, file name or name without extension.
+fn is_named(document: &Document, key: &str) -> bool {
+    let file = document.path().file_name().unwrap_or_default();
+    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+    let mut ids = document.store().ontology_ids();
+    key == file || key == stem || ids.any(|(_, id)| id.iri.as_deref() == Some(key))
+}
+
 /// Where the IRIs of new entities in `target` begin by the settings: the entry of `namespaces` for `target` if there
 /// is one, else `namespace`. `ontology` is the target's own namespace ([`namespace`]); a prefix (`SOMA:`) is that of
 /// the target, else of any loaded document. `Err` names a prefix nobody declares.
@@ -326,16 +338,10 @@ fn namespace_for(
     snapshot: &Snapshot,
     target: &Document,
 ) -> Result<Option<String>, Message> {
-    let file = target.path().file_name().unwrap_or_default();
-    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
-    let iri = target
-        .store()
-        .ontology_ids()
-        .find_map(|(_, id)| id.iri.as_ref().map(ToString::to_string));
     let value = rules
         .namespaces
         .iter()
-        .find(|(key, _)| key == file || key == stem || iri.as_deref() == Some(key.as_str()))
+        .find(|(key, _)| is_named(target, key))
         .map_or(rules.namespace.as_str(), |(_, value)| value.as_str());
     let prefix = match NamespaceText::of(value) {
         NamespaceText::Ontology => return Ok(namespace(target)),
@@ -470,8 +476,29 @@ fn plan(
             namespace(target)
         }
     };
-    let mut generated = namespace.as_deref().map(|ns| format!("{ns}{fragment}"));
-    if rules.collision == Collision::Number
+    let mut unnumbered = false;
+    let mut generated = match (&rules.numbering, &namespace) {
+        (Some(numbering), Some(ns)) => {
+            let iris = snapshot.documents().flat_map(|d| d.store().iris());
+            match numbering.next_id(|key| is_named(target, key), ns, iris.map(AsRef::as_ref)) {
+                Ok(id) => Some(format!("{ns}{id}")),
+                Err(why) => {
+                    unnumbered = true;
+                    if !typed {
+                        checks.push(Check::blocker(
+                            CheckCode::Settings,
+                            no_number(why, document_name(target)),
+                        ));
+                    }
+                    None
+                }
+            }
+        }
+        (None, Some(ns)) => Some(format!("{ns}{fragment}")),
+        (_, None) => None,
+    };
+    if rules.numbering.is_none()
+        && rules.collision == Collision::Number
         && !name.is_empty()
         && let Some(taken) = &generated
         && let Some((_, document)) = declared_kinds(snapshot, taken)
@@ -492,7 +519,7 @@ fn plan(
         }
         generated = Some(free);
     }
-    if generated.is_none() && request.iri.is_none() {
+    if generated.is_none() && request.iri.is_none() && !unnumbered {
         checks.push(Check::blocker(
             CheckCode::NoNamespace,
             msg!("check-no-namespace", file = text(document_name(target))),
@@ -612,6 +639,16 @@ fn plan(
         preview,
         components,
     })
+}
+
+/// Why a new entity of the ontology in the file `file` gets no number.
+fn no_number(why: NoNumber, file: String) -> Message {
+    match why {
+        NoNumber::NoFirstId => msg!("check-no-first-id", file = text(file)),
+        NoNumber::UnreadRange => msg!("check-range-unread"),
+        NoNumber::FullRange(range) => msg!("check-range-full", range = text(range)),
+        NoNumber::UsedUp(last) => msg!("check-digits-used-up", last = text(last)),
+    }
 }
 
 /// Why the IRI of a new entity is not an absolute IRI: the typed IRI, else the namespace (when any name would

@@ -143,15 +143,29 @@ const PAGES: &[Page] = &[
     Page {
         id: "new-entities",
         group: Some("ontologies"),
-        sections: &[only(&[
-            options::NEW_ENTITIES_NAMESPACE.key(),
-            options::NEW_ENTITIES_NAMESPACES.key(),
-            options::NEW_ENTITIES_SEPARATOR.key(),
-            options::NEW_ENTITIES_NAME_CASE.key(),
-            options::NEW_ENTITIES_COLLISION.key(),
-            options::NEW_ENTITIES_LABEL_CASE.key(),
-            options::NEW_ENTITIES_IRI_DISPLAY.key(),
-        ])],
+        sections: &[
+            section(
+                "iris",
+                &[
+                    options::NEW_ENTITIES_NAMESPACE.key(),
+                    options::NEW_ENTITIES_NAMESPACES.key(),
+                    options::NEW_ENTITIES_SEPARATOR.key(),
+                    options::NEW_ENTITIES_NAME_CASE.key(),
+                    options::NEW_ENTITIES_COLLISION.key(),
+                    options::NEW_ENTITIES_IRI_DISPLAY.key(),
+                ],
+            ),
+            section(
+                "numbers",
+                &[
+                    options::NEW_ENTITIES_AUTO_ID.key(),
+                    options::NEW_ENTITIES_FIRST_ID.key(),
+                    options::NEW_ENTITIES_FIRST_IDS.key(),
+                    options::NEW_ENTITIES_ID_RANGE.key(),
+                ],
+            ),
+            section("annotations", &[options::NEW_ENTITIES_LABEL_CASE.key()]),
+        ],
     },
     Page {
         id: "formatting",

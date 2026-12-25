@@ -45,6 +45,7 @@ macro_rules! options {
 const USER: Levels = Levels::USER;
 const PROJECT: Levels = Levels::PROJECT;
 const USER_AND_PROJECT: Levels = Levels::USER.and(Levels::PROJECT);
+const PROJECT_LOCAL: Levels = Levels::PROJECT_LOCAL;
 const PROJECT_AND_LOCAL: Levels = Levels::PROJECT.and(Levels::PROJECT_LOCAL);
 const USER_PROJECT_AND_LOCAL: Levels = Levels::USER.and(PROJECT_AND_LOCAL);
 
@@ -294,6 +295,42 @@ options! {
         kind: Kind::TextMap,
         levels: PROJECT,
         applies: Applies::OnRead,
+    };
+
+    /// Whether the IRIs of new entities get the next number instead of the name.
+    pub const NEW_ENTITIES_AUTO_ID: bool = false => {
+        key: "new_entities.auto_id",
+        kind: Kind::Bool,
+        levels: PROJECT,
+        applies: Applies::OnRead,
+    };
+
+    /// The first ID of new entities, `MFG_0000001`: what stands before the number, its digits and where counting
+    /// starts.
+    pub const NEW_ENTITIES_FIRST_ID: Option<String> = None => {
+        key: "new_entities.first_id",
+        kind: Kind::Text,
+        levels: PROJECT,
+        applies: Applies::OnRead,
+        when: "new_entities.auto_id",
+    };
+
+    /// The first ID of new entities for single ontologies.
+    pub const NEW_ENTITIES_FIRST_IDS: Vec<(String, String)> = Vec::new() => {
+        key: "new_entities.first_ids",
+        kind: Kind::TextMap,
+        levels: PROJECT,
+        applies: Applies::OnRead,
+        when: "new_entities.auto_id",
+    };
+
+    /// The numbers this person gives, `2000-2999`; it is each one's own, so it is never shared.
+    pub const NEW_ENTITIES_ID_RANGE: Option<String> = None => {
+        key: "new_entities.id_range",
+        kind: Kind::Text,
+        levels: PROJECT_LOCAL,
+        applies: Applies::OnRead,
+        when: "new_entities.auto_id",
     };
 
     /// How the names of new entities begin in their IRIs, by kind.

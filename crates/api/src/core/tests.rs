@@ -611,7 +611,8 @@ fn two_new_entities_at_once_never_share_an_iri() {
     let (_dir, root) = folder(&[("a.ttl", A_TTL)]);
     fs::create_dir(root.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
     // Of two kinds and with two labels, nothing else would tell them apart.
-    let settings = "[new_entities]\nlabel_case = \"as_typed\"\nname_case = { individual = \"upper\" }\n";
+    let settings =
+        "[new_entities]\nlabel_case = \"as_typed\"\nname_case = { individual = \"upper\" }\n";
     fs::write(root.join(".noesis/settings.toml"), settings).unwrap_or_else(|e| panic!("{e}"));
     let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
     let info = core

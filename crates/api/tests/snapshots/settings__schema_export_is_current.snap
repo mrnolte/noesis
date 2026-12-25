@@ -417,6 +417,106 @@ expression: schema
     "applies": "on-read"
   },
   {
+    "key": "new_entities.auto_id",
+    "kind": "bool",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "default": {
+      "type": "Bool",
+      "value": false
+    },
+    "title": {
+      "id": "option-new-entities-auto-id-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-auto-id",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "Project"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "new_entities.first_id",
+    "kind": "text",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "default": {
+      "type": "Text",
+      "value": ""
+    },
+    "title": {
+      "id": "option-new-entities-first-id-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-first-id",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "Project"
+    ],
+    "when": "new_entities.auto_id",
+    "applies": "on-read"
+  },
+  {
+    "key": "new_entities.first_ids",
+    "kind": "text-map",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "default": {
+      "type": "Map",
+      "value": []
+    },
+    "title": {
+      "id": "option-new-entities-first-ids-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-first-ids",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "Project"
+    ],
+    "when": "new_entities.auto_id",
+    "applies": "on-read"
+  },
+  {
+    "key": "new_entities.id_range",
+    "kind": "text",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "default": {
+      "type": "Text",
+      "value": ""
+    },
+    "title": {
+      "id": "option-new-entities-id-range-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-id-range",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "ProjectLocal"
+    ],
+    "when": "new_entities.auto_id",
+    "applies": "on-read"
+  },
+  {
     "key": "new_entities.name_case",
     "kind": "text-map",
     "range": null,

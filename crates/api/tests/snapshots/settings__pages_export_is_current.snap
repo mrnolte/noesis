@@ -169,15 +169,38 @@ expression: pages
     },
     "sections": [
       {
-        "title": null,
+        "title": {
+          "id": "settings-section-iris",
+          "args": {}
+        },
         "options": [
           "new_entities.namespace",
           "new_entities.namespaces",
           "new_entities.separator",
           "new_entities.name_case",
           "new_entities.collision",
-          "new_entities.label_case",
           "new_entities.iri_display"
+        ]
+      },
+      {
+        "title": {
+          "id": "settings-section-numbers",
+          "args": {}
+        },
+        "options": [
+          "new_entities.auto_id",
+          "new_entities.first_id",
+          "new_entities.first_ids",
+          "new_entities.id_range"
+        ]
+      },
+      {
+        "title": {
+          "id": "settings-section-annotations",
+          "args": {}
+        },
+        "options": [
+          "new_entities.label_case"
         ]
       }
     ]
