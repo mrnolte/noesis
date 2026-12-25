@@ -75,6 +75,19 @@ test("scripts_workflows_recipes_and_ui_sources_run_the_script_tests", () => {
   }
 });
 
+test("a_change_of_the_website_builds_it", () => {
+  assert.deepEqual(steps(["site/astro.config.mjs"]), ["fmt", "ci-test", "site-check"]);
+  assert.deepEqual(steps(["ci/site-links.mjs"]), ["fmt", "ci-test", "site-check"]);
+  assert.ok(steps(["ui/scripts/check-licenses.mjs"]).includes("site-check"));
+  assert.ok(!steps(["ui/src/App.svelte"]).includes("site-check"));
+  // The pages with the settings and the rules are written and compared by a test of the core, the one with the
+  // shortcuts by a test of the UI.
+  for (const page of ["src/content/docs/problems/import-unused.md", "src/content/docs/reference/settings.md", "src/problems.json"]) {
+    assert.ok(steps([`site/${page}`]).includes("nextest rdeps(api) | binary(architecture)"), page);
+  }
+  assert.deepEqual(steps(["site/src/content/docs/reference/shortcuts.md"]), ["fmt", "ui", "ci-test", "site-check"]);
+});
+
 test("a_step_is_a_recipe_or_nextest_over_the_workspace", () => {
   assert.deepEqual(commandOf({ recipe: "lint" }), ["just", ["lint"]]);
   assert.deepEqual(commandOf({ nextest: "rdeps(model)" }), [
@@ -127,7 +140,7 @@ test("a_moved_or_removed_package_needs_every_test", () => {
 });
 
 test("without_a_branch_point_every_step_runs", () => {
-  assert.deepEqual(steps(null), ["fmt", "ui-build", "lint", "nextest all", "machete", "deny", "ui", "ci-test"]);
+  assert.deepEqual(steps(null), ["fmt", "ui-build", "lint", "nextest all", "machete", "deny", "ui", "ci-test", "site-check"]);
   assert.equal(
     firstBase(["origin/master", "master"], (rev) => rev === "master"),
     "master",

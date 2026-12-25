@@ -169,3 +169,24 @@ jobs:
       # The scripts in `ci/` and `corpus/fetch.sh` run on every system; the pattern takes every test, also a new one.
       - name: CI scripts
         run: node --test "ci/*.test.mjs"
+
+  # Builds the website and checks its links; nothing is published. That its generated pages are current is a test of the
+  # jobs above.
+  site:
+    name: Website
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: site/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.22.0
+          cache: pnpm
+          cache-dependency-path: site/pnpm-lock.yaml
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - run: pnpm -C site install --frozen-lockfile
+      - run: just site-check

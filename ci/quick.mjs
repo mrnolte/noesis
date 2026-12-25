@@ -17,11 +17,13 @@ const WHOLE_WORKSPACE = [
   /^\.?(clippy|rustfmt)\.toml$/,
   /^corpus\//,
 ];
-/** Files outside a package that the tests of a package read: the generated bindings, the license notices. */
+/** Files outside a package that the tests of a package read: the generated bindings, the license notices, the words, the
+ *  generated pages of the website. */
 const READ_BY = [
   [/^ui\/src\/lib\/api\/bindings\.ts$/, "app"],
   [/^(NOTICE|LICENSE)$/, "api"],
   [/^locales\//, "api"],
+  [/^site\/src\/(problems\.json$|content\/docs\/(problems\/|reference\/settings\.md$))/, "api"],
 ];
 /** Where packages live: a path there that belongs to none (a package moved or removed) concerns the workspace. */
 const PACKAGE_DIRS = /^(crates|grammars)\//;
@@ -29,7 +31,7 @@ const PACKAGE_DIRS = /^(crates|grammars)\//;
 const DENY = [/(^|\/)Cargo\.toml$/, /^Cargo\.lock$/, /^deny\.toml$/];
 /** Files the tests of `ci/` read: the scripts, the UI build (its scripts, pages and configuration), the corpus download,
  *  the workflows, the recipes, the settings of Cargo and nextest, the UI sources whose rules they check (tokens, request
- *  tickets), and the Rust tests, whose ignored ones must run somewhere. */
+ *  tickets), the website, and the Rust tests, whose ignored ones must run somewhere. */
 const CI = [
   /^ci\//,
   /^ui\/scripts\//,
@@ -37,12 +39,18 @@ const CI = [
   /^ui\/[^/]+\.html$/,
   /^ui\/vite\.config\.ts$/,
   /^corpus\/fetch\.sh$/,
+  /^site\//,
   /^\.github\//,
   /^Justfile$/,
   /^\.cargo\/config\.toml$/,
   /^\.config\/nextest\.toml$/,
   /^(app|crates\/[^/]+)\/tests\//,
 ];
+
+/** What the website is built and checked with. */
+const SITE = [/^site\//, /^ci\/site-links\.mjs$/, /^ui\/scripts\/check-licenses\.mjs$/];
+/** The page of the website a test of the UI writes and compares. */
+const SITE_PAGE_OF_THE_UI = "site/src/content/docs/reference/shortcuts.md";
 
 /**
  * The steps for the changed `files` (paths relative to the repository, `/`-separated); `null` for files unknown,
@@ -62,6 +70,7 @@ export function stepsFor(files, packages, uiBuilt) {
       { recipe: "deny" },
       { recipe: "ui" },
       { recipe: "ci-test" },
+      { recipe: "site-check" },
     ];
   }
   const matches = (rules) => files.some((f) => rules.some((r) => r.test(f)));
@@ -81,7 +90,7 @@ export function stepsFor(files, packages, uiBuilt) {
     }
   }
   const rust = whole || changed.size > 0;
-  const ui = files.some((f) => f.startsWith("ui/") || f.startsWith("locales/"));
+  const ui = files.some((f) => f.startsWith("ui/") || f.startsWith("locales/") || f === SITE_PAGE_OF_THE_UI);
   const steps = [{ recipe: "fmt" }];
   if (rust) {
     // The app embeds `ui/dist`; a built one serves until the UI changes.
@@ -108,6 +117,9 @@ export function stepsFor(files, packages, uiBuilt) {
   }
   if (matches(CI)) {
     steps.push({ recipe: "ci-test" });
+  }
+  if (matches(SITE)) {
+    steps.push({ recipe: "site-check" });
   }
   return steps;
 }
