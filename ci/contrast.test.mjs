@@ -82,6 +82,8 @@ const MARKS = [
   { colors: ["--accent"], grounds: AREAS },
   { colors: ["--squiggle-error", "--squiggle-warning", "--squiggle-weak"], grounds: CONTENT },
   { colors: ["--folder-fill", "--file-catalog", "--file-other"], grounds: [...hovered("--bg-island", "--bg-popup"), "--bg-env", "--bg-select"] },
+  // The edges of the fields.
+  { colors: ["--border-input"], grounds: [...AREAS, "--bg-hover"] },
 ];
 
 /** Surfaces and what lies beneath them: the tab bar in the frame, what is chosen, what is under the pointer. */

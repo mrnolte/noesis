@@ -79,6 +79,8 @@
   --border-row: #222326;
   --border-field: #3a3c41;
   --border-field-hover: #4e5157;
+  /* The edge of a field to type in or choose from, seen on every ground. */
+  --border-input: #727680;
   --border-popup: #43454a;
   --border-tree: #55585e;
   --separator: #393b40;
@@ -187,6 +189,7 @@
     --border-row: #eeeff1;
     --border-field: #d3d5da;
     --border-field-hover: #c4c7cc;
+    --border-input: #7b818f;
     --border-popup: #d3d5da;
     --border-tree: #b9bcc2;
     --separator: #e1e3e7;
@@ -274,6 +277,7 @@
   --border-row: #eeeff1;
   --border-field: #d3d5da;
   --border-field-hover: #c4c7cc;
+  --border-input: #7b818f;
   --border-popup: #d3d5da;
   --border-tree: #b9bcc2;
   --separator: #e1e3e7;
@@ -449,7 +453,7 @@ button {
 .in {
   height: 26px;
   background: var(--bg-island);
-  border: 1px solid var(--border-field);
+  border: 1px solid var(--border-input);
   border-radius: var(--radius-control);
   color: var(--text);
   padding: 0 8px;
