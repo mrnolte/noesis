@@ -1011,6 +1011,7 @@ problems-count = { $severity ->
     [one] { $count } Warning
    *[other] { $count } Warnings
     }
+    [Info] { $count } Information
    *[WeakWarning] { $count ->
     [one] { $count } Weak Warning
    *[other] { $count } Weak Warnings

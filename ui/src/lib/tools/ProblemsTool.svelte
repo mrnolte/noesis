@@ -19,7 +19,7 @@
   import { entityScope, everything, filters, scopeLabel, scopeMenu } from "../shell/scope";
   import { icons } from "../icons";
   import VirtualList from "../list/VirtualList.svelte";
-  import { msg, searchOf, t, worded } from "../i18n/i18n.svelte";
+  import { msg, oneOf, searchOf, t, worded } from "../i18n/i18n.svelte";
   import Message from "../problems/Message.svelte";
   import { openLocation } from "../problems/navigate";
   import { alsoAt, placeOf } from "../problems/place";
@@ -474,6 +474,9 @@
 
   const SEVERITY_ICON: Record<Severity, string> = { Error: icons.xCircle, Warning: icons.warning, WeakWarning: icons.info, Info: icons.info };
 
+  /** The severities in the counts of a group. */
+  const COUNT_OF: Record<Severity, keyof SeverityCounts> = { Error: "error", Warning: "warning", WeakWarning: "weak_warning", Info: "info" };
+
   /** The list, which takes the focus of the window. */
   let listRoot: HTMLElement | undefined = $state();
 </script>
@@ -559,10 +562,13 @@
               <span class="car" class:rot={r.open}>{@html icons.caretRight}</span>
               <span class="gt">{r.group.key.type === "Project" ? t("problems-of-the-project") : r.group.title}</span>
               <span class="cnts">
-                {#if r.group.counts.error > 0}<span class="c e">{r.group.counts.error}</span>{/if}
-                {#if r.group.counts.warning > 0}<span class="c w">{r.group.counts.warning}</span>{/if}
-                {#if r.group.counts.weak_warning > 0}<span class="c i">{r.group.counts.weak_warning}</span>{/if}
-                {#if r.group.counts.info > 0}<span class="c n">{r.group.counts.info}</span>{/if}
+                {#each SEVERITIES as { severity } (severity)}
+                  {@const count = r.group.counts[COUNT_OF[severity]]}
+                  {#if count > 0}
+                    {@const name = t("problems-count", { severity: oneOf(severity), count })}
+                    <span class="c {severity}" role="img" aria-label={name} title={name}>{@html SEVERITY_ICON[severity]}{count}</span>
+                  {/if}
+                {/each}
               </span>
             </button>
           {:else if r.type === "problem"}
@@ -700,19 +706,26 @@
     margin-left: auto;
   }
   .c {
-    padding: 0 6px;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 0 6px 0 4px;
     border-radius: var(--radius-popup);
     background: var(--bg-hover);
     font-size: var(--size-badge);
     font-weight: 400;
   }
-  .c.e {
+  .c :global(svg) {
+    width: 11px;
+    height: 11px;
+  }
+  .c.Error {
     color: var(--squiggle-error);
   }
-  .c.w {
+  .c.Warning {
     color: var(--squiggle-warning);
   }
-  .c.i {
+  .c.WeakWarning {
     color: var(--squiggle-weak);
   }
   /* The underline of a reference under Ctrl/Cmd must not be cut off by the one-line field. */

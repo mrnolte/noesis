@@ -1040,6 +1040,10 @@ problems-count = { $severity ->
     [one] { $count } Warnung
    *[other] { $count } Warnungen
     }
+    [Info] { $count ->
+    [one] { $count } Hinweis
+   *[other] { $count } Hinweise
+    }
    *[WeakWarning] { $count ->
     [one] { $count } schwache Warnung
    *[other] { $count } schwache Warnungen

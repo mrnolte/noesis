@@ -2,7 +2,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import { quickFixes } from "../actions/edit";
-import type { Diagnostic } from "../api/bindings";
+import type { Diagnostic, SeverityCounts } from "../api/bindings";
 import { foreign, msg, worded } from "../i18n/i18n.svelte";
 import { uiSettings } from "../settings.svelte";
 import { Workspace } from "../shell/workspace.svelte";
@@ -33,7 +33,7 @@ const asked: { text?: string | null }[] = [];
 /** The filters the groups of the foreground tabs were asked with. */
 const tabAsked: { text?: string | null }[] = [];
 
-async function mountTool(partial: boolean, calls: string[] = []) {
+async function mountTool(partial: boolean, calls: string[] = [], counts: Partial<SeverityCounts> = {}) {
   asked.length = 0;
   tabAsked.length = 0;
   mockIPC(
@@ -61,7 +61,7 @@ async function mountTool(partial: boolean, calls: string[] = []) {
         const group = (file: string, doc: number | null, warning: number) => ({
           key: { type: "File", path: `/p/${file}`, doc },
           title: file,
-          counts: { error: 0, warning, weak_warning: 0, info: 0 },
+          counts: { error: 0, warning, weak_warning: 0, info: 0, ...counts },
         });
         return { revision: 4, stand: 1, partial, groups: [group("a.ttl", 3, 3), ...extraGroups.map(([file, doc, n]) => group(file, doc, n))] };
       }
@@ -95,6 +95,17 @@ describe("problems tool", () => {
     // What is found shows, a bar says the check goes on; no skeleton in place of the list.
     expect(document.querySelector('[role="progressbar"]')).not.toBeNull();
     expect(document.querySelector(".grp")?.textContent).toContain("a.ttl");
+  });
+
+  it("the_counts_of_a_group_show_the_sign_and_name_of_their_severity", async () => {
+    await mountTool(false, [], { error: 2, warning: 1, weak_warning: 3, info: 1 });
+    const counts = [...document.querySelectorAll('.grp .cnts [role="img"]')];
+    expect(counts.map((c) => c.getAttribute("aria-label"))).toEqual(["2 Errors", "1 Warning", "3 Weak Warnings", "1 Information"]);
+    expect(counts.map((c) => c.getAttribute("title"))).toEqual(counts.map((c) => c.getAttribute("aria-label")));
+    expect(counts.map((c) => c.textContent)).toEqual(["2", "1", "3", "1"]);
+    expect(counts.every((c) => c.querySelector("svg") !== null)).toBe(true);
+    // An error and a warning differ without their color.
+    expect(counts[0].querySelector("svg")?.innerHTML).not.toBe(counts[1].querySelector("svg")?.innerHTML);
   });
 
   it("no_bar_once_the_check_is_done", async () => {
