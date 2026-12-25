@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { GAPS } from "../ui/src/lib/theme/contrast-gaps.ts";
-import { asSeen, contrast, difference, labDifference, palettes, parse, seen, SIGHTS } from "./support/colors.mjs";
+import { asSeen, contrast, difference, labDifference, palettes, parse, rule, seen, SIGHTS } from "./support/colors.mjs";
 
 const root = join(fileURLToPath(import.meta.url), "..", "..");
 const sources = join(root, "ui", "src");
@@ -295,4 +295,23 @@ test("every_ground_is_checked", () => {
   const known = new Set([...listed.flatMap(layers), ...Object.keys(NO_GROUND)]);
   const grounds = [...dark.keys()].filter((name) => /^--(bg-|hover-tint$|toggle-on$)/.test(name));
   assert.deepEqual(grounds.filter((name) => !known.has(name)), []);
+});
+
+/** The style of each component, by file. */
+const styles = () =>
+  new Map(
+    readdirSync(sources, { recursive: true, encoding: "utf8" })
+      .filter((file) => file.endsWith(".svelte"))
+      .map((file) => [file.replaceAll("\\", "/"), read(file).match(/<style>([\s\S]*)<\/style>/)?.[1] ?? ""]),
+  );
+
+test("what_is_disabled_looks_different_from_what_works", () => {
+  const works = { ".ib:disabled": [css, ".ib"], ".cc.rod": [styles().get("lib/row/Characteristics.svelte"), ".cc"], ".mopt:disabled": [styles().get("lib/shell/PickPopup.svelte"), ".mopt"] };
+  for (const [disabled, [style, active]] of Object.entries(works)) {
+    for (const [theme, tokens] of Object.entries(themes)) {
+      const color = (selector) => seen(["var(--bg-island)", rule(style, selector).get("color") ?? "var(--text)"], tokens);
+      const apart = difference(color(disabled), color(active));
+      assert.ok(apart >= APART, `${theme}: ${disabled} is ${apart.toFixed(1)} from ${active}`);
+    }
+  }
 });

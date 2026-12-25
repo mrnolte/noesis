@@ -61,6 +61,7 @@
     color: var(--text-strong);
   }
   .cc.rod {
+    color: var(--text-dim);
     cursor: not-allowed;
   }
   .lk {

@@ -168,7 +168,7 @@
     font-size: var(--size-small);
   }
   .mopt:disabled {
-    color: var(--text-faint);
+    color: var(--text-dim);
     cursor: default;
   }
   .mopt.plain {

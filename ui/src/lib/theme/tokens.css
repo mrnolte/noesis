@@ -387,9 +387,9 @@ button {
   background: var(--hover-tint);
   color: var(--text);
 }
-/* Disabled buttons stay faint without a hover fill. */
+/* Disabled buttons are dimmer than any text, without a hover fill. */
 .ib:disabled {
-  color: var(--text-faint);
+  color: var(--text-dim);
   cursor: default;
 }
 /* A pressed toggle or the button of an open menu: neutral; in the accent color only where it stands for the focused
