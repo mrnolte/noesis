@@ -108,6 +108,36 @@ impl Core {
             .collect()
     }
 
+    /// Unloads the documents that only unsaved changes kept in the project after the settings left out their files, and
+    /// that have none any more: called after each step that can take them away. Like any reload it tells their tabs and
+    /// forgets their undo steps; one that another ontology imports stays, as an import. One whose file is gone stays
+    /// while a tab shows it, as ever.
+    pub(super) fn unload_excluded(&self) {
+        let Ok(state) = self.project() else {
+            return;
+        };
+        let excluded = project::excluded(&state.settings());
+        if excluded.is_empty() {
+            return;
+        }
+        let snapshot = self.inner.snapshots.latest();
+        let paths: Vec<Utf8PathBuf> = state
+            .documents
+            .iter()
+            .filter(|info| info.origin == project::Origin::Project && excluded.contains(&info.path))
+            .filter(|info| {
+                let document = snapshot.document(info.id);
+                document.is_some_and(|document| !document.edited() && !document.gone())
+            })
+            .map(|info| info.path.clone())
+            .collect();
+        if !paths.is_empty()
+            && let Err(err) = self.reload(&paths, &ReloadOptions::default())
+        {
+            tracing::warn!(%err, "cannot unload the files the settings leave out");
+        }
+    }
+
     /// The documents with unsaved changes whose files changed on disk and were not reloaded.
     pub fn externally_changed(&self) -> Vec<DocId> {
         self.session()

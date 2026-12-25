@@ -1919,6 +1919,119 @@ fn excluding_a_file_with_unsaved_changes_keeps_them() {
     assert!(!is_loaded(&core, b));
 }
 
+/// Another program leaves `b.ttl` out in the settings, which makes no step to undo; `events` tells once it counts.
+fn exclude_b(folder: &Folder, events: &Receiver<Event>) {
+    fs::create_dir_all(folder.path.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+    folder.write(
+        ".noesis/settings.toml",
+        "[project]\nexclude = [\"b.ttl\"]\n",
+    );
+    let changed = |event: Event| matches!(event, Event::SettingsChanged(_));
+    while !changed(events.recv_timeout(GUARD).unwrap_or_else(|e| panic!("{e}"))) {}
+}
+
+/// An excluded file stays loaded for its unsaved changes alone, also while a tab shows it.
+#[test]
+fn an_excluded_file_goes_once_its_changes_are_undone() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, true);
+    let (a, b) = (doc(&info, "a.ttl"), doc(&info, "b.ttl"));
+    show(&core, &[a, b]);
+    // A step of another ontology below its own.
+    change(&core, a);
+    change(&core, b);
+    let events = core.subscribe();
+    exclude_b(&folder, &events);
+    assert!(is_loaded(&core, b), "it has unsaved changes");
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(!is_loaded(&core, b));
+    // Told as removed, which closes its tab; its step is on neither stack, the one of the other ontology still is.
+    let removed: Vec<_> = external(&events)
+        .into_iter()
+        .flat_map(|e| e.documents_removed)
+        .collect();
+    assert_eq!(removed, [b.into()]);
+    let steps = core.undo_state().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((steps.undo_len, steps.redo_len), (1, 0), "{steps:?}");
+    let nothing = core.redo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(!nothing.effect && !is_loaded(&core, b));
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(!has_prefix(&core, a));
+    let text = fs::read_to_string(folder.path.join("b.ttl")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(text, B_TTL);
+}
+
+/// One whose file changed too: its version on disk was asked about until nothing was left to decide.
+#[test]
+fn an_excluded_file_that_changed_on_disk_goes_once_its_changes_are_undone() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, true);
+    let b = doc(&info, "b.ttl");
+    change(&core, b);
+    let path = folder.write("b.ttl", &with_d(B_TTL));
+    reload(&core, &[&path]);
+    let events = core.subscribe();
+    exclude_b(&folder, &events);
+    let kept = core.view_document(b).unwrap_or_else(|e| panic!("{e}"));
+    assert!(kept.doc.dirty, "it has unsaved changes");
+    assert!(kept.doc.editable, "which can still be saved");
+    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(!is_loaded(&core, b));
+}
+
+/// A change back by hand leaves nothing to save either.
+#[test]
+fn an_excluded_file_goes_once_it_is_changed_back() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    change(&core, b);
+    set_files(&core, settings::options::PROJECT_EXCLUDE.key(), &["b.ttl"]);
+    assert!(is_loaded(&core, b));
+    core.execute(TransactionDto {
+        label: api::foreign("Remove prefix"),
+        commands: vec![CommandDto::RemovePrefix {
+            doc: b.into(),
+            prefix: "ex".to_owned(),
+        }],
+        expected: latest(&core),
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    let text = fs::read_to_string(folder.path.join("b.ttl")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(text, B_TTL);
+    assert!(!is_loaded(&core, b));
+}
+
+/// The settings leave a file out while it is written: it goes once the save is recorded.
+#[test]
+fn a_file_excluded_while_it_is_saved_goes() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    change(&core, b);
+    let hold = core.hold_saving();
+    let saver = {
+        let core = core.clone();
+        thread::spawn(move || save(&core, b))
+    };
+    let until = Instant::now() + GUARD;
+    let path = folder.path.join("b.ttl");
+    while fs::read_to_string(&path).is_ok_and(|text| text == B_TTL) {
+        assert!(Instant::now() < until, "never written");
+        thread::sleep(Duration::from_millis(5));
+    }
+    set_files(&core, settings::options::PROJECT_EXCLUDE.key(), &["b.ttl"]);
+    assert!(is_loaded(&core, b));
+    drop(hold);
+    let report = saver.join().unwrap_or_else(|_| panic!("save panicked"));
+    assert_eq!(report.saved, vec![b.into()], "{:?}", report.failed);
+    assert!(!is_loaded(&core, b));
+}
+
 #[test]
 fn locking_a_file_in_the_settings_makes_it_read_only() {
     let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);

@@ -89,6 +89,12 @@ impl Core {
     /// format, read without errors), and one that fails later does not take back those merged before it. The bases
     /// are taken before the files are read, so that a file saved meanwhile is never merged as an older read.
     pub fn merge_external(&self, docs: &[DocId]) -> Result<MergeReport, ApiError> {
+        let report = self.merge(docs)?;
+        self.unload_excluded();
+        Ok(report)
+    }
+
+    fn merge(&self, docs: &[DocId]) -> Result<MergeReport, ApiError> {
         let _one = self
             .inner
             .reloading
@@ -530,19 +536,11 @@ impl Core {
                 .collect();
             group.finish();
             let mut changed_since = Vec::new();
-            let left_out = crate::project::resolver_options(&state.options, &state.settings());
-            let excluded = |doc: DocId, path: &Utf8PathBuf| {
-                left_out.excluded.contains(path)
-                    && state.documents.iter().any(|info| {
-                        info.id == doc && info.origin == crate::project::Origin::Project
-                    })
-            };
             for (doc, path, handle, slot) in handles {
                 match crate::task::settled(&handle, &slot) {
                     Ok(true) => {
                         report.saved.push(doc.into());
-                        // Nothing keeps one the settings leave out any more, once it is saved.
-                        if !self.knows_disk(&state.session, doc) || excluded(doc, &path) {
+                        if !self.knows_disk(&state.session, doc) {
                             changed_since.push(path);
                         }
                     }
@@ -558,6 +556,7 @@ impl Core {
                 }
             }
             self.read_changed_since(state, &changed_since);
+            self.unload_excluded();
             // The question is about the version known last, as every other window is told.
             let versions = state.session.disk_versions();
             let latest = self.inner.snapshots.latest();
@@ -580,9 +579,9 @@ impl Core {
         Ok(report)
     }
 
-    /// Reads the files `paths` of documents just saved, or refused, that the settings leave out by now or that hold
-    /// something else than the core knows: another program wrote one before its save was recorded, when a reload took it
-    /// for settled or for the write under way. Reloading saves nothing, so this happens once per save.
+    /// Reads the files `paths` of documents just saved, or refused, that hold something else than the core
+    /// knows: another program wrote one before its save was recorded, when a reload took it for settled or for the write
+    /// under way. Reloading saves nothing, so this happens once per save.
     fn read_changed_since(&self, state: &ProjectState, paths: &[Utf8PathBuf]) {
         if paths.is_empty() || self.project_of(&state.session).is_err() {
             return;

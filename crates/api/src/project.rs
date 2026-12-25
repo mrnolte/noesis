@@ -1,6 +1,6 @@
 //! An open project: its documents in the writer, import closure, settings and diagnostics.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -233,6 +233,15 @@ pub(crate) fn load(
     Ok(project)
 }
 
+/// The files `settings` leave out of the project.
+pub(crate) fn excluded(settings: &settings::Settings) -> BTreeSet<Utf8PathBuf> {
+    let Some(project) = settings.project() else {
+        return BTreeSet::new();
+    };
+    let files = settings.excluded_files().into_iter();
+    files.map(|file| file.path(project.root())).collect()
+}
+
 /// The options of the resolver for opening and reloading with `options`; the excluded files from `settings`.
 pub(crate) fn resolver_options(
     options: &OpenOptions,
@@ -240,16 +249,7 @@ pub(crate) fn resolver_options(
 ) -> ProjectOptions {
     let WebAccess { web, cache } = web_options(options, settings);
     ProjectOptions {
-        excluded: settings
-            .project()
-            .map(|project| {
-                settings
-                    .excluded_files()
-                    .into_iter()
-                    .map(|file| file.path(project.root()))
-                    .collect()
-            })
-            .unwrap_or_default(),
+        excluded: excluded(settings),
         web,
         cache,
     }

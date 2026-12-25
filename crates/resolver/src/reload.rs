@@ -61,7 +61,8 @@ pub struct Previous {
     /// (the user took the external changes).
     pub reread: BTreeSet<Utf8PathBuf>,
     /// Files of documents whose content is kept as it is although they changed, or are gone under another name: documents
-    /// with unsaved changes. Their imports resolve as before. One renamed in letter case alone still moves.
+    /// with unsaved changes. Their imports resolve as before, and those of the project stay in it, also excluded ones. One
+    /// renamed in letter case alone still moves.
     pub keep: BTreeSet<Utf8PathBuf>,
     /// Files of documents kept as they are when their files are gone: documents the user has open. One whose bytes are
     /// in a new file moved there all the same.
@@ -230,9 +231,13 @@ pub fn reload(
         let now = renames.remove(&from);
         let read_again = read_again || (now.is_some() && !keep.contains(&from));
         known.path = now.unwrap_or(known.path);
-        // The role of a file follows from its place now, not from what it was (an exclusion changed).
+        // The role of a file follows from its place now, not from what it was (an exclusion changed). A file of the project
+        // whose content is kept stays one, so that its changes can still be saved or undone.
         if !matches!(known.origin, Origin::Web(_)) {
-            let origin = loader.origin_of(&known.path);
+            let origin = match &known.origin {
+                Origin::Project if keep.contains(&from) => Origin::Project,
+                _ => loader.origin_of(&known.path),
+            };
             if origin != known.origin || known.path != from {
                 moved.push(Moved {
                     from: from.clone(),

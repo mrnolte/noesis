@@ -364,6 +364,14 @@ impl Core {
     /// not fit, a read-only document) the answer carries the core's text for the editor to take. A planning task that
     /// fails or stops is an error.
     pub fn input_text(&self, input: InputDto, owner: &str) -> Result<InputResult, ApiError> {
+        let result = self.take_input(input, owner)?;
+        if result.applied {
+            self.unload_excluded();
+        }
+        Ok(result)
+    }
+
+    fn take_input(&self, input: InputDto, owner: &str) -> Result<InputResult, ApiError> {
         self.inner.tasks.user_input();
         let state = self.project()?;
         let editor = input.editor;

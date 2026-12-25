@@ -216,6 +216,7 @@ impl Core {
             }
         };
         self.applied(&applied);
+        self.unload_excluded();
         Ok(AppliedDto::of(&applied))
     }
 
@@ -339,6 +340,7 @@ impl Core {
         )))
     }
 
+    /// The answer to an undo or a redo that `applied` something or nothing, at `revision`.
     pub(super) fn step(
         &self,
         applied: Option<Applied>,
@@ -347,6 +349,7 @@ impl Core {
         Ok(match applied {
             Some(applied) => {
                 self.applied(&applied);
+                self.unload_excluded();
                 AppliedDto::of(&applied)
             }
             None => AppliedDto::none(revision),
