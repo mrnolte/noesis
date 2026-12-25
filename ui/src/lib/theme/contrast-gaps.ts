@@ -10,7 +10,7 @@ export interface Gap {
   was: number;
 }
 
-export const GAPS: readonly Gap[] = [
+const COLORS: readonly Gap[] = [
   { theme: "dark", of: "text", color: "--text-muted", was: 4.19 },
   { theme: "dark", of: "text", color: "--text-faint", was: 2.73 },
   { theme: "dark", of: "text", color: "--link", was: 2.86 },
@@ -34,7 +34,6 @@ export const GAPS: readonly Gap[] = [
   { theme: "dark", of: "text", color: "--text-dim", was: 3.68 },
   { theme: "dark", of: "text", color: "--accent", was: 4.06 },
   { theme: "dark", of: "text", color: "--text-on-accent", was: 3.59 },
-  { theme: "dark", of: "text", color: "--badge-letter", was: 3.2 },
   { theme: "dark", of: "text", color: "--source-keyword", was: 4.43 },
   { theme: "dark", of: "text", color: "--source-comment", was: 2.82 },
   { theme: "light", of: "text", color: "--text-muted", was: 4.29 },
@@ -64,7 +63,6 @@ export const GAPS: readonly Gap[] = [
   { theme: "light", of: "text", color: "--text-dim", was: 2.68 },
   { theme: "light", of: "text", color: "--accent", was: 4.27 },
   { theme: "light", of: "text", color: "--text-on-accent", was: 3.59 },
-  { theme: "light", of: "text", color: "--badge-letter", was: 1.69 },
   { theme: "light", of: "text", color: "--source-comment", was: 3 },
   { theme: "light", of: "text", color: "--source-keyword", was: 4.45 },
   { theme: "dark", of: "mark", color: "--accent", was: 2.28 },
@@ -80,3 +78,11 @@ export const GAPS: readonly Gap[] = [
   { theme: "light", of: "surface", color: "--bg-ref-hover on --bg-env", was: 1.04 },
   { theme: "light", of: "surface", color: "--bg-ref-hover on --bg-popup", was: 1.06 },
 ];
+
+/** The letters on the badges of the kinds and of projects. */
+const BADGES: readonly Gap[] = [
+  { theme: "dark", of: "text", color: "--badge-letter", was: 3.2 },
+  { theme: "light", of: "text", color: "--badge-letter", was: 1.69 },
+];
+
+export const GAPS: readonly Gap[] = [...COLORS, ...BADGES];

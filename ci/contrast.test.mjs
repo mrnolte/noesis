@@ -168,7 +168,8 @@ test("chosen_and_hovered_rows_differ_from_their_ground", () => {
 test("a_known_gap_that_is_closed_must_go", () => {
   const found = { text: short([...TEXT, HIGHLIGHTED, LOCKED], TEXT_LIMIT), mark: short(MARKS, MARK_LIMIT), surface: flat() };
   const now = Object.entries(found).flatMap(([of, misses]) => misses.map(({ theme, color, has }) => ({ theme, of, color, was: Math.floor(has * 100) / 100 })));
-  assert.deepEqual([...GAPS], now);
+  const sorted = (gaps) => gaps.map(({ theme, of, color, was }) => `${theme} ${of} ${color} ${was}`).sort();
+  assert.deepEqual(sorted(GAPS), sorted(now));
 });
 
 /** The variables the UI draws text in: `color` in styles and style objects. */
