@@ -1914,6 +1914,9 @@ fn excluding_a_file_with_unsaved_changes_keeps_them() {
     assert_eq!(report.saved, vec![b.into()], "{:?}", report.failed);
     let text = fs::read_to_string(folder.path.join("b.ttl")).unwrap_or_else(|e| panic!("{e}"));
     assert!(text.contains("@prefix ex:"), "{text}");
+    // Saved, nothing keeps it any more.
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    assert!(!is_loaded(&core, b));
 }
 
 #[test]
