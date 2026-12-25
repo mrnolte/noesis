@@ -73,14 +73,12 @@ impl Core {
             .chain(loaded)
             .map(|file| settings::FileKey::of(&state.root, file))
             .collect();
-        Ok(entries
-            .iter()
-            .map(|entry| {
-                files
-                    .iter()
-                    .any(|file| settings::entry_names(key, &state.root, entry, file))
-            })
-            .collect())
+        Ok(settings::entries_with_file(
+            key,
+            &state.root,
+            entries,
+            &files,
+        ))
     }
 
     /// The loaded files outside the project folder, on disk and from the web.

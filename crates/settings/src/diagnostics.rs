@@ -12,7 +12,7 @@
 //! `exclude` (in `[diagnostics]`) names folders whose files are not checked; without it, every folder is checked.
 //! The values are read with the other options ([`crate::Settings::diagnostics`]); this module plans changes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use camino::Utf8Path;
 
@@ -59,7 +59,7 @@ impl DiagnosticSettings {
 pub(crate) fn matches_any(patterns: &[String], relative: &str) -> bool {
     let parts: Vec<&str> = relative.split('/').collect();
     patterns.iter().any(|pattern| {
-        let pattern = pattern.trim().trim_matches('/');
+        let pattern = as_pattern(pattern);
         if pattern.is_empty() {
             false
         } else if pattern.contains('/') {
@@ -80,14 +80,33 @@ pub fn names_files(option: &str) -> bool {
     .contains(&option)
 }
 
-/// Whether `entry` of the list `option` ([`names_files`]) names `file` of the project in `root`, read as the option
-/// reads it: excluded files by their path, the others also by folder or name.
-pub fn entry_names(option: &str, root: &Utf8Path, entry: &str, file: &FileKey) -> bool {
+/// For each of `entries` of the list `option` ([`names_files`]) whether it names one of `files` of the project in
+/// `root`, read as the option reads it: excluded files by their path, the others also by folder or name.
+pub fn entries_with_file(
+    option: &str,
+    root: &Utf8Path,
+    entries: &[String],
+    files: &BTreeSet<FileKey>,
+) -> Vec<bool> {
     if option == PROJECT_EXCLUDE.key() {
-        FileKey::of_entry(root, entry) == *file
-    } else {
-        file.is_inside() && matches_any(&[entry.to_owned()], file.as_str())
+        let there = |entry: &String| files.contains(&FileKey::of_entry(root, entry));
+        return entries.iter().map(there).collect();
     }
+    // What a pattern may be: a file or folder by its path, or by its name.
+    let mut named = BTreeSet::new();
+    for file in files.iter().filter(|file| file.is_inside()) {
+        let path = file.as_str();
+        named.extend(path.split('/'));
+        named.extend(path.match_indices('/').map(|(at, _)| &path[..at]));
+        named.insert(path);
+    }
+    let there = |entry: &String| named.contains(as_pattern(entry));
+    entries.iter().map(there).collect()
+}
+
+/// `pattern` without the space and slashes around it.
+fn as_pattern(pattern: &str) -> &str {
+    pattern.trim().trim_matches('/')
 }
 
 /// The settings file of the project in `root` with what it says about rule `rule`; `None` removes it (the default:
@@ -121,6 +140,41 @@ mod tests {
             std::fs::write(&path, bytes).unwrap_or_else(|e| panic!("{e}"));
         }
         Ok(())
+    }
+
+    #[test]
+    fn entries_name_files_as_the_patterns_match_them() {
+        let files = ["a.ttl", "sub/a.ttl", "sub/deep/c.ttl", "/far/away/x.ttl"];
+        let keys: BTreeSet<FileKey> = files
+            .iter()
+            .map(|file| FileKey::of(Utf8Path::new("/p"), Utf8Path::new(file)))
+            .collect();
+        let entries = [
+            "a.ttl",
+            "sub",
+            "sub/",
+            " sub/deep ",
+            "deep",
+            "deep/c.ttl",
+            "sub/a",
+            "sub/a.ttl",
+            "su",
+            "",
+            "/",
+            "x.ttl",
+            "far",
+            "sub/deep/c.ttl",
+            "c.ttl/",
+            "b.ttl",
+        ]
+        .map(str::to_owned);
+        let found = entries_with_file(PROJECT_LOCKED.key(), Utf8Path::new("/p"), &entries, &keys);
+        for (entry, found) in entries.iter().zip(found) {
+            let pattern = std::slice::from_ref(entry);
+            let mut inside = keys.iter().filter(|key| key.is_inside());
+            let expected = inside.any(|key| matches_any(pattern, key.as_str()));
+            assert_eq!(found, expected, "{entry}");
+        }
     }
 
     fn set_project_rule(
