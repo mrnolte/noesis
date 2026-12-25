@@ -50,14 +50,14 @@ const PAGE: LanguagePage = {
   ],
 };
 
-function mountTool(ui: Partial<Workspace["languageUi"]> = {}): { ws: Workspace; asked: { doc: unknown; filter: unknown }[]; paged: { n: number } } {
+function mountTool(ui: Partial<Workspace["languageUi"]> = {}, pending = false): { ws: Workspace; asked: { doc: unknown; filter: unknown }[]; paged: { n: number } } {
   const asked: { doc: unknown; filter: unknown }[] = [];
   const paged = { n: 0 };
   mockIPC((cmd, args) => {
     const a = args as Record<string, unknown>;
     if (cmd === "language_details") {
       asked.push({ doc: a.doc, filter: a.filter });
-      return details(a.doc as number, (a.filter as { views: unknown[] | null }).views !== null);
+      return { ...details(a.doc as number, (a.filter as { views: unknown[] | null }).views !== null), pending };
     }
     if (cmd === "language_page") {
       paged.n++;
@@ -412,5 +412,19 @@ describe("pages of the language window as the model changes", () => {
     later.resolve({ revision: 5, pending: false, total: 1, items: [item("elsewhere", 9)] });
     await until(() => noticeText(ws) === "Item No Longer Exists");
     expect(ws.tabs.length).toBe(0);
+  });
+});
+
+describe("figures that are computed again", () => {
+  it("a_bar_shows_while_the_explanation_is_computed_again", async () => {
+    mountTool({ doc: 3 }, true);
+    await until(() => document.querySelector(".grp") !== null);
+    expect(document.querySelector('[role="progressbar"]')?.getAttribute("aria-label")).toBe("Computing");
+  });
+
+  it("no_bar_once_the_explanation_stands", async () => {
+    mountTool({ doc: 3 });
+    await until(() => document.querySelector(".grp") !== null);
+    expect(document.querySelector('[role="progressbar"]')).toBeNull();
   });
 });

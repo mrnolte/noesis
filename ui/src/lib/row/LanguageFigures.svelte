@@ -6,6 +6,7 @@
   import { call, messageOf } from "../api/core";
   import { Requests } from "../async/requests";
   import { tab } from "../view/context";
+  import ProgressBar from "../shell/ProgressBar.svelte";
   import { motion } from "../shell/tabbar";
   import Warning from "./icons/Warning.svelte";
   import DlName from "./DlName.svelte";
@@ -99,7 +100,11 @@
   }
 </script>
 
-<div class="lang" role="table" aria-label={t("language-figures")} class:pending={language?.pending}>
+<div class="lang" role="table" aria-label={t("language-figures")}>
+  <!-- The figures from before stay; a bar says that they are computed again. Without any, their bones say it. -->
+  {#if language?.pending && (language.document || language.closure)}
+    <div class="chk"><ProgressBar value={null} label={t("computing")} track={false} /></div>
+  {/if}
   <span role="columnheader"></span>
   {#each columns as column (column.label)}
     <span class="h" role="columnheader">{column.label}</span>
@@ -187,7 +192,16 @@
 {/if}
 
 <style>
+  .chk {
+    position: absolute;
+    top: -1px;
+    left: 0;
+    right: 0;
+    height: 2px;
+    overflow: hidden;
+  }
   .lang {
+    position: relative;
     grid-column: 1 / -1;
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
@@ -212,9 +226,6 @@
     flex-wrap: wrap;
     gap: 4px;
     min-height: 18px;
-  }
-  .pending .v {
-    color: var(--text-muted);
   }
   button.lk {
     border: 0;

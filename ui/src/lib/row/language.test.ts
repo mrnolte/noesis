@@ -93,6 +93,17 @@ describe("dia_10 expressivity and profiles in the metrics", () => {
     expect(document.querySelector(".lang .bone")).toBeNull();
   });
 
+  it("a_bar_shows_while_the_figures_are_computed_again", async () => {
+    let answer = { ...READY, pending: true };
+    await mountMfg(() => answer);
+    await until(() => document.querySelector(".lang .dl") !== null);
+    // The figures from before stay, a bar says that new ones come.
+    expect(document.querySelector('.lang [role="progressbar"]')?.getAttribute("aria-label")).toBe("Computing");
+    answer = READY;
+    await emitCore("LanguageChanged", { doc: 3 });
+    await until(() => document.querySelector('.lang [role="progressbar"]') === null);
+  });
+
   it("ignores LanguageChanged of other documents", async () => {
     const calls = await mountMfg(() => READY);
     await until(() => document.querySelector(".lang .dl") !== null);

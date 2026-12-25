@@ -29,6 +29,7 @@
   import { holdFocus } from "./focus";
   import type { ToolLayout } from "./layout.svelte";
   import ToolWindow from "./ToolWindow.svelte";
+  import ProgressBar from "../shell/ProgressBar.svelte";
 
   let { ws, layout }: { ws: Workspace; layout: ToolLayout } = $props();
 
@@ -512,6 +513,10 @@
     >
   {/snippet}
   <div class="body">
+    <!-- What was computed before shows on; a bar beneath the head says that it is computed again. -->
+    {#if doc !== null && !failed && details?.pending}
+      <div class="chk"><ProgressBar value={null} label={t("computing")} track={false} /></div>
+    {/if}
     {#if doc === null}
       <div class="empty">{t("language-no-ontology")}</div>
     {:else}
@@ -592,7 +597,18 @@
 
 <style>
   /* Keep the controls above the scrolling tree. */
+  .chk {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 4;
+    height: 2px;
+    overflow: hidden;
+    background: var(--bg-hover);
+  }
   .body {
+    position: relative;
     height: 100%;
     display: flex;
     flex-direction: column;
