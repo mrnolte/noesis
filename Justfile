@@ -88,11 +88,12 @@ site-build:
     pnpm -C site install
     pnpm -C site build
 
-# Check the licenses of the packages of the website and build it.
+# Check the licenses of the packages of the website, build it and check its links.
 site-check:
     pnpm -C site install
     pnpm -C site licenses:check
     pnpm -C site build
+    node ci/site-links.mjs site/dist https://mrnolte.github.io/noesis/
 
 # The WebDriver of the UI flows and scenes: `tauri-driver` in this version, and the driver of
 # the system (`ci/webdriver.sh`: msedgedriver of the installed WebView2 below `target/webdriver/`; Linux checks for
