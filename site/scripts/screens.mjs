@@ -3,6 +3,7 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isEntry } from "../../ui/scripts/entry.mjs";
 
 const SITE = fileURLToPath(new URL("..", import.meta.url));
 const PAGES = join(SITE, "src/content/docs");
@@ -30,7 +31,7 @@ export function screensOf(scene, images, required) {
   return null;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isEntry(import.meta.url)) {
   const source = process.argv[2] ? resolve(process.argv[2]) : SOURCE;
   mkdirSync(TARGET, { recursive: true });
   const missing = namedScenes()

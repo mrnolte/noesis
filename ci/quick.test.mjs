@@ -88,6 +88,41 @@ test("a_change_of_the_website_builds_it", () => {
   assert.deepEqual(steps(["site/src/content/docs/reference/shortcuts.md"]), ["fmt", "ui", "ci-test", "site-check"]);
 });
 
+test("the_notices_run_every_license_check", () => {
+  assert.deepEqual(steps(["NOTICE"]), [
+    "fmt",
+    "ui-build",
+    "lint",
+    "nextest rdeps(api) | binary(architecture)",
+    "machete",
+    "ui",
+    "ci-test",
+    "site-check",
+  ]);
+});
+
+test("the_icon_belongs_to_the_app_the_ui_and_the_website", () => {
+  assert.deepEqual(steps(["app/icons/Noesis.svg"]), [
+    "fmt",
+    "ui-build",
+    "lint",
+    "nextest rdeps(app) | binary(architecture)",
+    "machete",
+    "ui",
+    "ci-test",
+  ]);
+});
+
+test("a_scene_runs_the_test_that_the_pages_name_scenes_there_are", () => {
+  assert.deepEqual(steps(["ui/e2e/scenes/welcome.test.ts"]), ["fmt", "ui", "ci-test"]);
+});
+
+test("the_generated_pages_run_the_tests_of_the_ui_that_look_there", () => {
+  for (const page of ["problems/import-unused.md", "reference/settings.md"]) {
+    assert.ok(steps([`site/src/content/docs/${page}`]).includes("ui"), page);
+  }
+});
+
 test("a_step_is_a_recipe_or_nextest_over_the_workspace", () => {
   assert.deepEqual(commandOf({ recipe: "lint" }), ["just", ["lint"]]);
   assert.deepEqual(commandOf({ nextest: "rdeps(model)" }), [
@@ -122,7 +157,6 @@ test("files_outside_packages_run_the_tests_that_read_them", () => {
     "ui",
     "ci-test",
   ]);
-  assert.deepEqual(steps(["NOTICE"]), ["fmt", "lint", "nextest rdeps(api) | binary(architecture)", "machete"]);
 });
 
 test("tool_settings_need_every_test", () => {

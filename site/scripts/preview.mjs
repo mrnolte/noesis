@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isEntry } from "../../ui/scripts/entry.mjs";
 
 /** What a development build of the app links to. */
 export const ADDRESS = "http://127.0.0.1:4321/noesis/";
@@ -46,7 +47,7 @@ export function serve(dir, address) {
   });
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isEntry(import.meta.url)) {
   try {
     await serve(fileURLToPath(new URL("../dist", import.meta.url)), ADDRESS);
     console.log(`${ADDRESS}  (Ctrl+C ends it)`);

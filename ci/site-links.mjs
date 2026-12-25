@@ -3,7 +3,7 @@
 // with a `#`, to a place on it. Links to other sites are left alone: whether they answer depends on the network.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { isEntry } from "../ui/scripts/entry.mjs";
 
 const ENTITIES = { "&amp;": "&", "&quot;": '"', "&#39;": "'", "&lt;": "<", "&gt;": ">" };
 const unescaped = (text) => text.replace(/&(?:amp|quot|#39|lt|gt);/g, (entity) => ENTITIES[entity]);
@@ -36,8 +36,8 @@ export function brokenLinks(dir, address) {
     if (url.origin !== base.origin) return null;
     if (!url.pathname.startsWith(base.pathname)) return `leads out of ${address}`;
     const path = decodeURIComponent(url.pathname.slice(base.pathname.length));
-    // The page for whatever is missing names itself by an address that is missing too.
-    const file = path === "404/" ? "404.html" : path === "" || path.endsWith("/") ? `${path}index.html` : path;
+    // The page for whatever is missing names itself by an address that is missing too; no other page may.
+    const file = page === "404.html" && path === "404/" ? "404.html" : path === "" || path.endsWith("/") ? `${path}index.html` : path;
     if (!files.has(file)) return "leads to no file";
     const place = decodeURIComponent(url.hash.slice(1));
     return place === "" || places.get(file)?.has(place) ? null : "has no such place";
@@ -50,7 +50,7 @@ export function brokenLinks(dir, address) {
   );
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isEntry(import.meta.url)) {
   const [dir, address] = process.argv.slice(2);
   if (!dir || !address) {
     console.error("usage: node ci/site-links.mjs <folder> <address>");

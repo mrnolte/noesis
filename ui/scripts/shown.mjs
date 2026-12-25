@@ -7,6 +7,7 @@ import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { children, parsed, SOURCES, sourceFiles } from "./user-text.mjs";
+import { isEntry } from "./entry.mjs";
 
 const ui = join(dirname(fileURLToPath(import.meta.url)), "..");
 const copy = join(ui, ".shown");
@@ -57,7 +58,7 @@ export function guarded(file, text) {
   return out + text.slice(done);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isEntry(import.meta.url)) {
   rmSync(copy, { recursive: true, force: true });
   mkdirSync(copy);
   cpSync(SOURCES, join(copy, "src"), { recursive: true, filter: (path) => !/\.test\.ts$/.test(path) });

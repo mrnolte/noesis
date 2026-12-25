@@ -49,6 +49,27 @@ test("the_preview_is_where_a_development_build_of_the_app_looks", () => {
   assert.ok(read("ui/src/lib/docs.ts").includes(`PREVIEW = "${ADDRESS}"`));
 });
 
+/** Whether the source of `docs.ts` links to no website yet, or to the one that `config` builds. */
+function published(docs, config) {
+  const [, address] = /^const PUBLISHED: string \| null = (null|"[^"]*");$/m.exec(docs) ?? [];
+  const [site, base] = ["site", "base"].map((name) => new RegExp(`^  ${name}: "([^"]*)",$`, "m").exec(config)?.[1]);
+  assert.ok(address && site && base);
+  return address === "null" || JSON.parse(address) === `${site}${base}/`;
+}
+
+test("a_release_links_to_the_website_as_it_is_built_or_to_none", () => {
+  const config = read("site/astro.config.mjs");
+  assert.ok(published(read("ui/src/lib/docs.ts"), config));
+  const linking = (address) => published(`const PUBLISHED: string | null = ${address};`, config);
+  assert.ok(linking("null"));
+  assert.ok(linking('"https://mrnolte.github.io/noesis/"'));
+  for (const wrong of ["https://mrnolte.github.io/noesis", "https://mrnolte.github.io/", "http://mrnolte.github.io/noesis/"]) {
+    assert.ok(!linking(JSON.stringify(wrong)), wrong);
+  }
+  // What the links of the built website are checked against.
+  assert.ok(read("Justfile").includes("site-links.mjs site/dist https://mrnolte.github.io/noesis/"));
+});
+
 test("the_preview_serves_pages_as_the_web_does", async () => {
   const html = "text/html; charset=utf-8";
   assert.deepEqual(await ask("/noesis/"), [200, html, "start"]);

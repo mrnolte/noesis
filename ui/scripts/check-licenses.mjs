@@ -9,6 +9,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isEntry } from "./entry.mjs";
 
 const root = join(fileURLToPath(import.meta.url), "..", "..", "..");
 
@@ -96,7 +97,7 @@ export function licenseProblems(packages, manifest, notice) {
   return [...problems, ...unnamed.map((name) => `${name} is bundled (dependencies) but not named in NOTICE`)];
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isEntry(import.meta.url)) {
   const folder = join(root, process.argv[2] ?? "ui");
   const packages = installedPackages(folder);
   const manifest = JSON.parse(readFileSync(join(folder, "package.json"), "utf8"));

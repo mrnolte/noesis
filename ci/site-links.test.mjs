@@ -55,6 +55,14 @@ test("links_to_other_sites_are_left_alone", () => {
   assert.deepEqual(broken({ "index.html": page, "404.html": '<link rel="canonical" href="https://example.org/noesis/404/">' }), []);
 });
 
+test("only_the_page_for_what_is_missing_may_name_itself", () => {
+  const link = '<a href="/noesis/404/">x</a>';
+  assert.deepEqual(broken({ "index.html": link, "a/index.html": '<a href="../404/">x</a>', "404.html": link }), [
+    "a/index.html: ../404/ leads to no file",
+    "index.html: /noesis/404/ leads to no file",
+  ]);
+});
+
 test("a_website_without_pages_is_no_website", () => {
   assert.throws(() => broken({ "a.txt": "" }), /no pages/);
 });
