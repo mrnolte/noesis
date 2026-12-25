@@ -8,9 +8,11 @@ const PUBLISHED: string | null = null;
 /** What `just site` shows; a development build links to it. */
 const PREVIEW = "http://127.0.0.1:4321/noesis/";
 const REPOSITORY = "https://github.com/mrnolte/noesis";
+/** The website a release links to; the tests say themselves whether there is one. */
+export const website: { address: string | null } = { address: PUBLISHED };
 
 /** The start page of the website; `null` while this build has none to link to. */
-export const docsHome = (): string | null => (app.info.developer ? PREVIEW : PUBLISHED);
+export const docsHome = (): string | null => (app.info.developer ? PREVIEW : website.address);
 
 /** Where the documentation is: the website, else the repository. */
 export const documentation = (): string => docsHome() ?? REPOSITORY;

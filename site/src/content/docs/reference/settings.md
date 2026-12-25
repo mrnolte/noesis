@@ -13,7 +13,7 @@ Every option of Noesis, in the order of the settings dialog (**File › Settings
 
 The dialog writes these files, and you can edit them as text. The later ones in the list win over the earlier ones.
 
-- For you: `settings.toml` in the folder `%APPDATA%\noesis` on Windows, `~/.config/noesis` on Linux and `~/Library/Application Support/noesis` on macOS
+- For you: `settings.toml` in the folder `%APPDATA%\noesis` on Windows, `$XDG_CONFIG_HOME/noesis` or else `~/.config/noesis` on Linux and `~/Library/Application Support/noesis` on macOS
 - For the project: `.noesis/settings.toml` in the project folder, shared with everyone who works on it
 - For the project on this computer: `.noesis/settings.local.toml` in the project folder, kept out of version control
 

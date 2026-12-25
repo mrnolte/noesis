@@ -9,9 +9,13 @@ import type { ProjectWindow } from "../lib/actions/context";
 import { app } from "../lib/actions/platform.svelte";
 import { windowKeydown } from "../lib/actions/registry";
 import type { CoreEventKind, Message, UiSettingsDto } from "../lib/api/bindings";
+import { website } from "../lib/docs";
 import { worded } from "../lib/i18n/i18n.svelte";
 import { uiSettings } from "../lib/settings.svelte";
 import type { Workspace } from "../lib/shell/workspace.svelte";
+
+// As before it is published, whatever this build links to; a test of the links says otherwise.
+website.address = null;
 
 type Mounted = Record<string, unknown>;
 
@@ -79,8 +83,8 @@ export async function unmountTest(component: Mounted): Promise<void> {
 
 /**
  * After each test (`afterEach(cleanUp)`): unmounts what `mountTest` mounted, runs `afterUnmount` (e.g. stopping a
- * workspace), lets pending callbacks of the components run out, removes the Tauri mocks, forgets the user's settings
- * and that it was a development build, and empties the page.
+ * workspace), lets pending callbacks of the components run out, removes the Tauri mocks, forgets the user's settings,
+ * that it was a development build and the website, and empties the page.
  */
 export async function cleanUp({ afterUnmount }: { afterUnmount?: () => void } = {}): Promise<void> {
   for (const component of [...mounted]) await unmount(component);
@@ -91,6 +95,7 @@ export async function cleanUp({ afterUnmount }: { afterUnmount?: () => void } = 
   clearMocks();
   uiSettings.current = null;
   app.info = { ...app.info, developer: false };
+  website.address = null;
   document.body.innerHTML = "";
 }
 

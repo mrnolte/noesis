@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { cleanUp } from "../test/helpers";
 import { app } from "./actions/platform.svelte";
-import { docsHome, documentation, optionPage, rulePage } from "./docs";
+import { docsHome, documentation, optionPage, rulePage, website } from "./docs";
 
 const SITE = "http://127.0.0.1:4321/noesis/";
 
@@ -37,4 +37,15 @@ test("a_build_without_a_website_has_no_pages", () => {
   app.info = { ...app.info, developer: false };
   expect([docsHome(), rulePage("import.unused"), optionPage("write.read_back")]).toEqual([null, null, null]);
   expect(documentation()).toBe("https://github.com/mrnolte/noesis");
+});
+
+test("a_release_links_to_the_published_website", () => {
+  app.info = { ...app.info, developer: false };
+  website.address = "https://example.org/docs/";
+  expect([docsHome(), documentation(), rulePage("import.unused"), optionPage("write.read_back")]).toEqual([
+    "https://example.org/docs/",
+    "https://example.org/docs/",
+    "https://example.org/docs/problems/import-unused/",
+    "https://example.org/docs/reference/settings/#write-read-back",
+  ]);
 });

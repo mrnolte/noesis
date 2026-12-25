@@ -370,8 +370,8 @@ fn settings_page() -> String {
          ## Files\n\n\
          The dialog writes these files, and you can edit them as text. The later ones in the list win over the earlier \
          ones.\n\n\
-         - For you: `{user}` in the folder `%APPDATA%\\noesis` on Windows, `~/.config/noesis` on Linux and \
-         `~/Library/Application Support/noesis` on macOS\n\
+         - For you: `{user}` in the folder `%APPDATA%\\noesis` on Windows, `$XDG_CONFIG_HOME/noesis` or else \
+         `~/.config/noesis` on Linux and `~/Library/Application Support/noesis` on macOS\n\
          - For the project: `{project}` in the project folder, shared with everyone who works on it\n\
          - For the project on this computer: `{local}` in the project folder, kept out of version control\n\n\
          The part of a key before the last dot is the table, the rest the name in it. `write.read_back` is written \
