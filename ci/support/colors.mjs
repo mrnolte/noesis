@@ -1,5 +1,5 @@
-// The colors of the UI as the tests compute with them: the palettes of the token file, colors laid over each other, and
-// the contrast WCAG defines.
+// The colors of the UI as the tests compute with them: the palettes of the token file, colors laid over each other, the
+// contrast WCAG defines, and how far apart two colors look, also to the color-blind.
 
 /** The rules of `css` in their order: the selectors and the declarations by property. */
 function rules(css) {
@@ -69,9 +69,67 @@ export function contrast(a, b, tokens = new Map()) {
   const [r, g, bl, alpha] = Array.isArray(a) ? a : parse(a, tokens);
   const top = [r, g, bl].map((c, i) => c * alpha + ground[i] * (1 - alpha));
   const luminance = (rgb) => {
-    const [red, green, blue] = rgb.slice(0, 3).map((c) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4));
+    const [red, green, blue] = rgb.slice(0, 3).map(linear);
     return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
   };
   const [dark, light] = [luminance(top), luminance(ground)].sort((x, y) => x - y);
   return (light + 0.05) / (dark + 0.05);
+}
+
+const linear = (c) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4);
+
+/** How people see colors: all of them, or without the cones for green or for red (Machado, Oliveira and Fernandes 2009,
+ *  at full strength; on linear light). */
+export const SIGHTS = {
+  full: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+  "without green": [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.01182, 0.04294, 0.968881]],
+  "without red": [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
+};
+
+/** An opaque color (red, green, blue, 0 to 255) as `sight` of `SIGHTS` sees it. */
+export function asSeen(color, sight) {
+  const light = color.slice(0, 3).map(linear);
+  return SIGHTS[sight].map((row) => {
+    const c = Math.min(1, Math.max(0, row.reduce((sum, part, i) => sum + part * light[i], 0)));
+    return 255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
+  });
+}
+
+/** An opaque color in CIELAB, under D65. */
+function lab(color) {
+  const [r, g, b] = color.slice(0, 3).map(linear);
+  const f = (t) => (t > 216 / 24389 ? Math.cbrt(t) : (t * 24389) / 27 / 116 + 16 / 116);
+  const x = f((0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / 0.95047);
+  const y = f(0.2126729 * r + 0.7151522 * g + 0.072175 * b);
+  const z = f((0.0193339 * r + 0.119192 * g + 0.9503041 * b) / 1.08883);
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+}
+
+/** How far apart two opaque colors look (CIEDE2000): about 1 is the least that can be seen side by side. */
+export function difference(one, other) {
+  return labDifference(lab(one), lab(other));
+}
+
+/** CIEDE2000 of two colors in CIELAB. */
+export function labDifference([l1, a1, b1], [l2, a2, b2]) {
+  const rad = Math.PI / 180;
+  const seventh = (c) => Math.sqrt(c ** 7 / (c ** 7 + 25 ** 7));
+  const stretch = 1 + 0.5 * (1 - seventh((Math.hypot(a1, b1) + Math.hypot(a2, b2)) / 2));
+  const [c1, c2] = [Math.hypot(a1 * stretch, b1), Math.hypot(a2 * stretch, b2)];
+  const hue = (a, b) => (a === 0 && b === 0 ? 0 : (Math.atan2(b, a) / rad + 360) % 360);
+  const [h1, h2] = [hue(a1 * stretch, b1), hue(a2 * stretch, b2)];
+  const grey = c1 * c2 === 0;
+  let turn = grey ? 0 : h2 - h1;
+  if (turn > 180) turn -= 360;
+  else if (turn < -180) turn += 360;
+  const l = (l1 + l2) / 2;
+  const c = (c1 + c2) / 2;
+  let h = grey ? h1 + h2 : (h1 + h2) / 2;
+  if (!grey && Math.abs(h1 - h2) > 180) h += h1 + h2 < 360 ? 180 : -180;
+  const t = 1 - 0.17 * Math.cos((h - 30) * rad) + 0.24 * Math.cos(2 * h * rad) + 0.32 * Math.cos((3 * h + 6) * rad) - 0.2 * Math.cos((4 * h - 63) * rad);
+  const dl = (l2 - l1) / (1 + (0.015 * (l - 50) ** 2) / Math.sqrt(20 + (l - 50) ** 2));
+  const dc = (c2 - c1) / (1 + 0.045 * c);
+  const dh = (2 * Math.sqrt(c1 * c2) * Math.sin((turn / 2) * rad)) / (1 + 0.015 * c * t);
+  const rotation = -2 * seventh(c) * Math.sin(60 * Math.exp(-(((h - 275) / 25) ** 2)) * rad);
+  return Math.sqrt(dl ** 2 + dc ** 2 + dh ** 2 + rotation * dc * dh);
 }

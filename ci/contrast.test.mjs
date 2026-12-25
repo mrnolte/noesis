@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { GAPS } from "../ui/src/lib/theme/contrast-gaps.ts";
-import { contrast, palettes, parse, rule, seen } from "./support/colors.mjs";
+import { asSeen, contrast, difference, labDifference, palettes, parse, seen } from "./support/colors.mjs";
 
 const root = join(fileURLToPath(import.meta.url), "..", "..");
 const sources = join(root, "ui", "src");
@@ -35,12 +35,11 @@ const AREAS = ["--bg-env", "--bg-island", "--bg-editor", "--bg-popup", "--bg-pop
 const ROWS = ["--bg-child", "--bg-stale", "--bg-add", "--bg-focus", "--bg-warning"];
 /** Boxes, fields and marked text; a chosen row takes no tint of the pointer. */
 const BOXES = ["--bg-select", "--bg-hover", "--bg-control", "--bg-sunken", "--bg-edit", "--bg-hit"];
-const CODE = ["--bg-editor + --code-bg", "--bg-island + --code-bg", "--bg-popup + --code-bg"];
 /** The rows of a fix preview, in a dialog. */
 const CHANGED = ["--bg-island + --bg-removed", "--bg-island + --bg-added"];
 
 const EVERYWHERE = [...hovered(...AREAS, ...ROWS), ...BOXES, ...AREAS.map((area) => `${area} + --bg-pill`), "--bg-tabbar"];
-const CONTENT = [...hovered("--bg-island", "--bg-editor", "--bg-popup", "--bg-popup-problem", ...ROWS), ...BOXES, ...CODE, ...CHANGED];
+const CONTENT = [...hovered("--bg-island", "--bg-editor", "--bg-popup", "--bg-popup-problem", ...ROWS), ...BOXES, ...CHANGED];
 /** Where problems are listed and explained. */
 const PROBLEMS = [...hovered("--bg-island", "--bg-popup", "--bg-popup-problem"), "--bg-select", "--bg-hover"];
 
@@ -48,8 +47,9 @@ const KINDS = ["class", "object", "data", "individual", "annotation", "datatype"
 
 /** The text colors and the grounds they stand on. */
 const TEXT = [
-  { colors: ["--text", "--text-strong", "--text-soft", "--text-muted"], grounds: [...EVERYWHERE, "--bg-tabbar + --hover-tint"] },
-  { colors: ["--text-faint", "--link", "--link-hover"], grounds: EVERYWHERE },
+  { colors: ["--text", "--text-strong", "--text-soft", "--text-muted"], grounds: [...EVERYWHERE, "--bg-tabbar + --hover-tint", "--bg-error"] },
+  { colors: ["--text-strong"], grounds: ["--bg-tabbar + --toggle-on"] },
+  { colors: ["--text-faint", "--link", "--link-hover"], grounds: [...EVERYWHERE, "--bg-error"] },
   { colors: KINDS, grounds: CONTENT },
   { colors: ["--squiggle-error", "--squiggle-warning", "--squiggle-weak"], grounds: PROBLEMS },
   { colors: ["--diff-removed", "--diff-added"], grounds: ["--bg-popup", ...CHANGED] },
@@ -66,14 +66,24 @@ const TEXT = [
   { colors: ["--badge-letter-dark"], grounds: ["--badge-class", "--badge-data", "--badge-annotation"] },
 ];
 
-/** Text colors that need no contrast, with the reason. */
-const EXEMPT = { "--text-dim": "of what is disabled" };
+/** Colors of `color` that need no contrast of text, with the reason. */
+const EXEMPT = {
+  "--text-dim": "of what is disabled",
+  "--folder-fill": "of an icon, a mark",
+  "--file-catalog": "of an icon, a mark",
+  "--file-other": "of an icon, a mark",
+};
+/** Backgrounds nothing has to stand out from, with the reason. */
+const NO_GROUND = {
+  "--bg-dim": "over what a dialog blocks",
+  "--bg-drop": "no stronger than the tint of the pointer",
+};
 
-/** The colors of highlighted source, where it stands: a plain and the active line, a line that cannot be changed, the
- *  selection, code blocks. */
+/** The colors of highlighted source, where it stands: a plain and the active line, a line that cannot be changed,
+ *  text that is not taken, the selection, code blocks. */
 const HIGHLIGHTED = {
   colors: [...new Set([...read("lib/source/highlight.css").matchAll(/(?<![\w-])color: ([^;]+);/g)].map((m) => m[1].match(/^var\((--[\w-]+)\)$/)[1]))],
-  grounds: ["--bg-editor", "--bg-hover", "--bg-child", "--bg-select", ...CODE],
+  grounds: ["--bg-editor", "--bg-hover", "--bg-child", "--bg-error", "--bg-select", "--bg-control"],
 };
 
 /** What is no text but must be seen, and where. */
@@ -81,7 +91,7 @@ const MARKS = [
   { colors: ["--focus"], grounds: [...AREAS, "--bg-tabbar", ...ROWS, "--bg-select", "--bg-hover", "--bg-edit"] },
   // Progress, and where a drag would land.
   { colors: ["--accent"], grounds: AREAS },
-  { colors: ["--squiggle-error", "--squiggle-warning", "--squiggle-weak"], grounds: CONTENT },
+  { colors: ["--squiggle-error", "--squiggle-warning", "--squiggle-weak"], grounds: [...CONTENT, "--bg-error"] },
   { colors: ["--folder-fill", "--file-catalog", "--file-other"], grounds: [...hovered("--bg-island", "--bg-popup"), "--bg-env", "--bg-select"] },
   // The edges of the fields.
   { colors: ["--border-input"], grounds: [...AREAS, "--bg-hover"] },
@@ -140,6 +150,30 @@ test("a_translucent_color_counts_as_it_looks_on_its_ground", () => {
   assert.throws(() => parse("var(--missing)", tokens), /not a color/);
 });
 
+test("how_far_colors_look_apart_agrees_with_the_published_formula", () => {
+  // Values of the test data of Sharma, Wu and Dalal (2005), which reach every branch of CIEDE2000.
+  for (const [one, other, apart] of [
+    [[50, 2.6772, -79.7751], [50, 0, -82.7485], 2.0425],
+    [[50, 0, 0], [50, -1, 2], 2.3669],
+    [[50, 2.49, -0.001], [50, -2.49, 0.0009], 7.1792],
+    [[50, 2.5, 0], [50, 0, -2.5], 4.3065],
+    [[60.2574, -34.0099, 36.2677], [60.4626, -34.1751, 39.4387], 1.2644],
+    [[22.7233, 20.0904, -46.694], [23.0331, 14.973, -42.5619], 2.0373],
+    [[2.0776, 0.0795, -1.135], [0.9033, -0.0636, -0.5514], 0.9082],
+  ]) {
+    assert.equal(labDifference(one, other).toFixed(4), apart.toFixed(4));
+    assert.equal(labDifference(other, one).toFixed(4), apart.toFixed(4));
+  }
+  assert.equal(difference([255, 255, 255], [0, 0, 0]).toFixed(1), "100.0");
+  const [red, green] = [parse("#b04a00"), parse("#6b7300")];
+  for (const sight of ["without green", "without red"]) {
+    // Greys stay what they are; red and green come close.
+    asSeen([120, 120, 120], sight).forEach((c) => assert.ok(Math.abs(c - 120) < 1));
+    assert.ok(difference(asSeen(red, sight), asSeen(green, sight)) < difference(red, green) / 2, sight);
+  }
+  asSeen(red, "full").forEach((c, i) => assert.ok(Math.abs(c - red[i]) < 1e-6));
+});
+
 test("both_light_palettes_are_the_same", () => {
   const { light, "light by the system": system } = palettes(css);
   assert.deepEqual(Object.fromEntries(system), Object.fromEntries(light));
@@ -184,7 +218,15 @@ function textColors() {
 test("every_text_color_is_checked", () => {
   const used = textColors();
   const text = [...TEXT, HIGHLIGHTED].flatMap(({ colors }) => colors);
-  const known = new Set([...text, ...MARKS.flatMap(({ colors }) => colors), ...Object.keys(EXEMPT)]);
+  const known = new Set([...text, ...Object.keys(EXEMPT)]);
   assert.deepEqual([...used].filter(([name]) => !known.has(name)).map(([name, file]) => `${name} (${file})`), []);
   assert.deepEqual([...text, ...Object.keys(EXEMPT)].filter((name) => !used.has(name)), [], "listed, but no text has it");
+});
+
+test("every_ground_is_checked", () => {
+  const { dark } = palettes(css);
+  const listed = [...TEXT, HIGHLIGHTED, ...MARKS].flatMap(({ grounds }) => grounds).concat(SURFACES.flatMap(({ above, beneath }) => [above, ...beneath]));
+  const known = new Set([...listed.flatMap(layers), ...Object.keys(NO_GROUND)]);
+  const grounds = [...dark.keys()].filter((name) => /^--(bg-|hover-tint$|toggle-on$)/.test(name));
+  assert.deepEqual(grounds.filter((name) => !known.has(name)), []);
 });

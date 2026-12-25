@@ -11,19 +11,25 @@ export interface Unjudged {
   scene: string;
   /** The element the text is in. */
   within: string;
+  /** Why axe cannot judge it, in its words (`messageKey`); for any other reason the text still fails. */
+  reason: string;
   why: string;
 }
 
 const UNJUDGED: readonly Unjudged[] = [
-  { scene: "settings-target-popup-", within: ".dlg", why: "behind the layer that closes the popup; `settings-targets` shows it uncovered" },
-  { scene: "settings-small-", within: ".side", why: "a page cut off at the edge of the list" },
+  { scene: "settings-target-popup-", within: ".dlg", reason: "bgOverlap", why: "behind the layer that closes the popup; `settings-targets` shows it uncovered" },
+  { scene: "settings-target-popup-", within: ".dlg input", reason: "emptyValue", why: "the search field behind the same layer" },
+  { scene: "settings-small-", within: ".side", reason: "elmPartiallyObscured", why: "a page cut off at the edge of the list" },
 ];
+
+/** What the names of the scenes without any text start with. */
+const NO_TEXT: readonly string[] = [];
 
 const LIMIT = { expected: 4.5 };
 /** Single letters and signs count as text; large text has no limit of its own. The types of axe lack `checks`. */
 const OPTIONS: RunOptions & { checks: Record<string, { options: object }> } = {
   runOnly: ["color-contrast"],
-  resultTypes: ["violations", "incomplete"],
+  resultTypes: ["violations", "incomplete", "passes"],
   elementRef: true,
   checks: { "color-contrast": { options: { ignoreLength: true, ignoreUnicode: false, contrastRatio: { normal: LIMIT, large: LIMIT } } } },
 };
@@ -36,8 +42,9 @@ interface Finding {
   contrastRatio?: number;
 }
 
-/** The text of the page that cannot be read or judged, in words; `scene` is the name of the picture. */
-export async function unreadable(scene: string, unjudged: readonly Unjudged[] = UNJUDGED): Promise<string[]> {
+/** The text of the page that cannot be read or judged, in words; `scene` is the name of the picture. A page on which no
+ *  text was judged is a problem too: its check would hold for anything. */
+export async function unreadable(scene: string, unjudged: readonly Unjudged[] = UNJUDGED, noText: readonly string[] = NO_TEXT): Promise<string[]> {
   const restore = plain();
   const result = await axe.run(document, OPTIONS).finally(restore);
   const known = gapColors();
@@ -48,15 +55,19 @@ export async function unreadable(scene: string, unjudged: readonly Unjudged[] = 
     for (const node of list.flatMap((rule) => rule.nodes)) {
       const element = node.element;
       if (!element) throw new Error(`${scene}: no element for ${node.html}`);
-      const exception = judged ? undefined : here.find(({ within }) => element.closest(within));
+      const found = (node.any[0]?.data ?? {}) as Finding;
+      const exception = judged ? undefined : here.find(({ within, reason }) => reason === found.messageKey && element.closest(within));
       if (exception) hit.add(exception);
       if (exception || known.has(getComputedStyle(element).color)) continue;
-      const found = (node.any[0]?.data ?? {}) as Finding;
       const what = judged ? `${found.fgColor} on ${found.bgColor} has ${found.contrastRatio}:1` : `cannot be judged (${found.messageKey})`;
       problems.push(`${node.target.flat().join(" ")} “${(element.textContent ?? "").trim().slice(0, 40)}”: ${what}`);
     }
   }
   for (const { within, why } of here.filter((exception) => !hit.has(exception))) problems.push(`no text in ${within} needs the exception: ${why}`);
+  const without = noText.find((start) => scene.startsWith(start));
+  const some = [...result.passes, ...result.violations].some((rule) => rule.nodes.length > 0);
+  if (!some && without === undefined) problems.push("no text was judged");
+  if (some && without !== undefined) problems.push(`text was judged, so the scene needs no exception: ${without}`);
   return problems;
 }
 

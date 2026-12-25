@@ -138,7 +138,6 @@
   --kind-iri: #7fa7f9;
   --source-comment: #a5a8ad;
   --source-keyword: #c9a0d8;
-  --code-bg: rgba(255, 255, 255, 0.06);
   --ontology-1: #548af7;
   --ontology-2: #3fb5a3;
   --ontology-3: #b07cd8;
@@ -231,7 +230,6 @@
     --kind-iri: #104cc6;
     --source-comment: #5e6167;
     --source-keyword: #85419e;
-    --code-bg: rgba(0, 0, 0, 0.06);
     --ontology-1: #104cc6;
     --ontology-2: #339283;
     --ontology-3: #7432a6;
@@ -319,7 +317,6 @@
   --kind-iri: #104cc6;
   --source-comment: #5e6167;
   --source-keyword: #85419e;
-  --code-bg: rgba(0, 0, 0, 0.06);
   --ontology-1: #104cc6;
   --ontology-2: #339283;
   --ontology-3: #7432a6;
