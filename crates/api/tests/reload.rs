@@ -1527,6 +1527,77 @@ fn a_changed_ontology_whose_file_got_another_name_is_asked_about_in_either_order
     }
 }
 
+/// A file renamed in letter case alone, or changed as well: from then on only its new name is reported.
+#[test]
+fn an_ontology_renamed_in_case_follows_changes_of_its_new_name() {
+    for edited in [false, true] {
+        let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+        let (path, renamed) = (folder.path.join("b.ttl"), folder.path.join("B.ttl"));
+        let same_file = renamed.exists();
+        let core = core();
+        let info = open(&core, &folder, false);
+        let b = doc(&info, "b.ttl");
+        show(&core, &[b]);
+        if edited {
+            change(&core, b);
+        }
+        fs::rename(&path, &renamed).unwrap_or_else(|e| panic!("{e}"));
+        folder.write("B.ttl", &with_d(B_TTL));
+        if same_file {
+            reload(&core, &[&renamed]);
+        } else {
+            reload(&core, &[&path, &renamed]);
+        }
+        let asked = if edited { vec![b] } else { Vec::new() };
+        assert_eq!(core.externally_changed(), asked);
+        if edited {
+            assert!(has_prefix(&core, b));
+            let discard = ReloadOptions {
+                discard_unsaved: true,
+            };
+            core.reload_documents(&[b], &discard)
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        folder.write("B.ttl", &with_d(&with_d(B_TTL)).replace(":D a", ":E a"));
+        reload(&core, &[&renamed]);
+        let info = core.project_info().unwrap_or_else(|e| panic!("{e}"));
+        let of = |id: DocId| info.documents.iter().find(|d| d.id == id);
+        if same_file {
+            assert_eq!(info.documents.len(), 2, "one document of the file");
+            assert_eq!(of(b).map(|d| d.path.path()), Some(renamed.as_path()));
+        }
+        let now = doc(&info, "B.ttl");
+        assert!(text(&core, now).contains(":E a owl:Class"), "{edited}");
+    }
+}
+
+/// Also if the file has another format by now, which makes a new document of it.
+#[test]
+fn entries_follow_a_file_renamed_in_case_and_changed() {
+    for text in [C_OWX.to_owned(), C_OWL.replace("c#X", "c#Y")] {
+        let folder = project(&[("c.owl", C_OWL)]);
+        let (path, renamed) = (folder.path.join("c.owl"), folder.path.join("C.owl"));
+        if !renamed.exists() {
+            return;
+        }
+        fs::create_dir_all(folder.path.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+        let settings = folder.write(
+            ".noesis/settings.toml",
+            "[[language.target]]\nfile = \"c.owl\"\nontology = \"EL\"\n",
+        );
+        let core = core();
+        open(&core, &folder, false);
+        fs::rename(&path, &renamed).unwrap_or_else(|e| panic!("{e}"));
+        folder.write("C.owl", &text);
+        reload(&core, &[&renamed]);
+        let info = core.project_info().unwrap_or_else(|e| panic!("{e}"));
+        let paths: Vec<_> = info.documents.iter().map(|d| d.path.path()).collect();
+        assert_eq!(paths, [&renamed]);
+        let written = fs::read_to_string(&settings).unwrap_or_else(|e| panic!("{e}"));
+        assert!(written.contains("file = \"C.owl\""), "{written}");
+    }
+}
+
 /// Whether `doc` has changes of its own, as a step of the user made them.
 fn has_prefix(core: &Core, doc: DocId) -> bool {
     core.snapshots()

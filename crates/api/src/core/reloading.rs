@@ -199,6 +199,10 @@ impl Core {
             .iter()
             .map(|path| resolver::absolute(path).unwrap_or_else(|_| path.clone()))
             .collect();
+        // A document may have its file's name from before it was renamed in case alone.
+        let files = state.documents.iter().map(|info| info.path.as_path());
+        let respelt = resolver::also_concerned(&state.root, files, &changed);
+        changed.extend(respelt);
         let snapshot = self.inner.snapshots.latest();
         // What a discard is about: the documents of the files it names. The others are held as ever.
         let discarded: BTreeSet<DocId> = state
@@ -206,8 +210,7 @@ impl Core {
             .iter()
             .filter(|info| {
                 options.discard_unsaved
-                    && (reread.contains(&info.path)
-                        || changed.iter().any(|path| info.path.starts_with(path)))
+                    && (reread.contains(&info.path) || resolver::covers(&changed, &info.path))
             })
             .map(|info| info.id)
             .collect();
@@ -232,7 +235,7 @@ impl Core {
             .into_iter()
             .filter(|path| {
                 !reread.contains(path)
-                    && changed.iter().any(|c| path.starts_with(c))
+                    && resolver::covers(&changed, path)
                     && fs::read(path)
                         .is_ok_and(|bytes| self.inner.own_writes.contains(path, &bytes))
             })
@@ -253,8 +256,7 @@ impl Core {
             if !document.edited() || own.contains(&info.path) || discarded.contains(&info.id) {
                 continue;
             }
-            let affected = reread.contains(&info.path)
-                || changed.iter().any(|path| info.path.starts_with(path));
+            let affected = reread.contains(&info.path) || resolver::covers(&changed, &info.path);
             if !affected {
                 unreported.push(info.path.clone());
                 continue;
@@ -309,7 +311,7 @@ impl Core {
             .map_err(project::open_error)?;
             let mut plan = reload::Plan::new(&state, found, &snapshot);
             plan.follow_files(&state, &snapshot, &shown, |path| {
-                changed.iter().any(|c| path.starts_with(c))
+                resolver::covers(&changed, path)
             });
             // Catalogs and resolver problems can change without changing any OWL component.
             // Still install the freshly resolved project state in that case.
@@ -417,7 +419,10 @@ impl Core {
                 .iter()
                 .filter(|info| changed.moved.contains(&info.id))
                 .filter_map(|info| {
-                    let now = snapshot.document(info.id)?.path();
+                    let now = match snapshot.document(info.id) {
+                        Some(document) => document.path(),
+                        None => plan.replaced_at(info.id)?,
+                    };
                     (now != info.path).then(|| {
                         (
                             settings::FileKey::of(root, &info.path),

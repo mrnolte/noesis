@@ -207,7 +207,8 @@ impl Plan {
         };
         for loaded in found.changed {
             let parsed = with_prefixes(loaded.parsed, &loaded.source);
-            match id(&loaded.path) {
+            let before = found.moved.iter().find(|moved| moved.to == loaded.path);
+            match id(before.map_or(&loaded.path, |moved| &moved.from)) {
                 Some(doc)
                     if snapshot
                         .document(doc)
@@ -341,6 +342,13 @@ impl Plan {
                 self.gone.insert(info.id, missing);
             }
         }
+    }
+
+    /// The file of the new document that takes the place of `doc`, which had another format.
+    pub(crate) fn replaced_at(&self, doc: DocId) -> Option<&Utf8Path> {
+        let mut added = self.added.iter();
+        let new = added.find(|new| new.replaces == Some(doc))?;
+        Some(&new.path)
     }
 
     /// The origin of the renamed document `doc` at its new place.

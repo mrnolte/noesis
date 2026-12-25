@@ -4,7 +4,8 @@
 //! project files and files that failed before are read, and catalogs are read again; then every import is resolved
 //! anew, which costs no parse. Ontologies an import now reaches are loaded, those nothing reaches any more go. A
 //! file whose bytes are as before is not read again; a deleted file and a new one with its bytes are a
-//! move, also when only the new one was reported. A file loaded before that fails to read again keeps its document and is
+//! move, also when only the new one was reported, and so is a file whose name changed in letter case alone where the
+//! volume ignores case, whatever its bytes. A file loaded before that fails to read again keeps its document and is
 //! reported; a deleted one the user has open keeps it too, whether or not an import still leads to it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -23,6 +24,7 @@ use crate::project::{
     Before, Import, LoadedDocument, Loader, OpenError, Origin, ProjectOptions, Resolution, State,
     cache_folder, editable, loaded_document, setup, sort_documents, sort_problems,
 };
+use crate::spelling::{Disk, Spelling, covers};
 
 /// A document loaded before.
 #[derive(Clone, Debug)]
@@ -66,8 +68,8 @@ pub struct Previous {
     pub open: BTreeSet<Utf8PathBuf>,
 }
 
-/// A file renamed with its bytes kept, or one whose role changed where it is: the document stays, with the place and
-/// role of its path now.
+/// A file renamed with its bytes kept or in letter case alone, or one whose role changed where it is: the document stays,
+/// with the place and role of its path now. One renamed in case alone may be in [`Reload::changed`] too, by its new path.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Moved {
     /// The file before.
@@ -90,7 +92,7 @@ pub struct Reload {
     pub added: Vec<LoadedDocument>,
     /// Files of documents loaded before that are gone or that nothing imports any more, sorted.
     pub removed: Vec<Utf8PathBuf>,
-    /// Files renamed with their bytes kept, and files whose role changed in place (`from` is `to`), sorted.
+    /// Files renamed, and files whose role changed in place (`from` is `to`), sorted.
     pub moved: Vec<Moved>,
     /// Every import of every loaded document and how it resolved, as after opening.
     pub imports: Vec<Import>,
@@ -116,9 +118,15 @@ pub fn reload(
         .map(|path| absolute(path).unwrap_or_else(|_| path.clone()))
         .collect();
     let (reread, keep, open) = (previous.reread, previous.keep, previous.open);
+    let mut spelling = Spelling::new(&root, Disk);
+    let files = || {
+        let known = previous.known.iter();
+        known.filter(|known| !matches!(known.origin, Origin::Web(_)))
+    };
+    let respelt = spelling.concerned(files().map(|known| known.path.as_path()), &changed);
     let affected = |path: &Utf8Path| {
         !keep.contains(path)
-            && (reread.contains(path) || changed.iter().any(|c| path.starts_with(c)))
+            && (reread.contains(path) || respelt.contains(path) || covers(&changed, path))
     };
     // What lies under the changed paths; a single file is the project whatever else changed.
     let mut candidates: BTreeSet<Utf8PathBuf> = BTreeSet::new();
@@ -142,25 +150,43 @@ pub fn reload(
             catalog_files.insert(path.clone());
         }
     }
-    let cased = match &previous.single_file {
-        Some(_) => Cased::default(),
-        None => {
-            let known = previous
-                .known
-                .iter()
-                .filter(|known| !matches!(known.origin, Origin::Web(_)));
-            let new = candidates.iter().chain(&previous.failed);
-            Cased::of(&root, known, &keep, new.chain(&catalog_files))
-        }
+    // One name for each new file and catalog: the one it has.
+    let aliases = {
+        let names = files().map(|known| &known.path).chain(&candidates);
+        let names = names.chain(&catalog_files).chain(&previous.failed);
+        spelling.aliases(names.map(Utf8PathBuf::as_path))
     };
-    candidates.retain(|path| !cased.other.contains(path));
-    catalog_files.retain(|path| !cased.other.contains(path));
+    let real = |path: Utf8PathBuf| aliases.get(&path).cloned().unwrap_or(path);
+    candidates = candidates.into_iter().map(real).collect();
+    let catalog_files: BTreeSet<Utf8PathBuf> = catalog_files.into_iter().map(real).collect();
     let (web, mut loader) = setup(
         options,
-        root,
+        root.clone(),
         previous.single_file.is_some(),
         &catalog_files,
     )?;
+
+    // A document goes along to the name its file has now, unless it is to stay as it is, the project does not take the
+    // file by that name, or another document has it already (a catalog may spell a file in its own way). It then answers
+    // for the file, which is no new one.
+    let mut renames: BTreeMap<Utf8PathBuf, Utf8PathBuf> = BTreeMap::new();
+    let mut answered: BTreeSet<Utf8PathBuf> = BTreeSet::new();
+    {
+        let known: BTreeSet<&Utf8Path> = previous.known.iter().map(|k| k.path.as_path()).collect();
+        for path in files().map(|known| &known.path) {
+            let Some(now) = aliases.get(path) else {
+                continue;
+            };
+            if !known.contains(now.as_path())
+                && answered.insert(now.clone())
+                && !keep.contains(path)
+                && loader.admits(now)
+            {
+                renames.insert(path.clone(), now.clone());
+            }
+        }
+    }
+    candidates.retain(|path| !answered.contains(path));
 
     // A renamed file may be reported under its new name first. The old one is gone then, whether reported or not. Only
     // files of the project's folder are looked for: elsewhere a missing one may be out of reach (a network folder).
@@ -197,17 +223,22 @@ pub fn reload(
     let mut resolve = Vec::new();
     let mut moved = Vec::new();
     for mut known in previous.known {
-        let missing = affected(&known.path) || renamed.contains(&known.path);
-        if cased.gone.contains(&known.path) || (missing && !known.path.is_file()) {
+        let read_again = affected(&known.path);
+        if (read_again || renamed.contains(&known.path)) && !known.path.is_file() {
             gone.push(known);
             continue;
         }
+        let forced = reread.contains(&known.path);
+        let from = known.path.clone();
+        let now = renames.remove(&from);
+        let read_again = read_again || now.is_some();
+        known.path = now.unwrap_or(known.path);
         // The role of a file follows from its place now, not from what it was (an exclusion changed).
         if !matches!(known.origin, Origin::Web(_)) {
             let origin = loader.origin_of(&known.path);
-            if origin != known.origin {
+            if origin != known.origin || known.path != from {
                 moved.push(Moved {
-                    from: known.path.clone(),
+                    from: from.clone(),
                     to: known.path.clone(),
                     editable: editable(&known.path, &origin).unwrap_or_default(),
                     origin: origin.clone(),
@@ -215,9 +246,7 @@ pub fn reload(
                 known.origin = origin;
             }
         }
-        let read_again = affected(&known.path);
-        let forced = reread.contains(&known.path);
-        let unit = loader.known(known);
+        let unit = loader.known(known, from);
         loader.units[unit].reread = forced;
         if read_again {
             pending.push(unit);
@@ -227,14 +256,14 @@ pub fn reload(
     }
 
     // New project files: under a changed path, or failed before.
-    let failed = previous.failed.into_iter();
-    candidates.extend(failed.filter(|path| path.is_file() && !cased.other.contains(path)));
+    let failed = previous.failed.into_iter().map(real);
+    candidates.extend(failed.filter(|path| path.is_file() && !answered.contains(path)));
     candidates.retain(|path| !loader.by_path.contains_key(path) && loader.admits(path));
 
     // A gone file whose bytes are in a new one moved there.
     if !gone.is_empty() {
         let mut hashes = by_hash(&candidates);
-        gone.retain(|known| match hashes.remove(&known.parsed.file.hash) {
+        gone.retain(|known| match take_alike(&mut hashes, known) {
             Some(path) => {
                 candidates.remove(&path);
                 let origin = match &known.origin {
@@ -248,14 +277,12 @@ pub fn reload(
                     origin: origin.clone(),
                 });
                 // Its role follows from its new place.
-                let unit = loader.known(Known {
+                let now = Known {
                     path,
                     origin,
                     parsed: Arc::clone(&known.parsed),
-                });
-                if let Some(before) = &mut loader.units[unit].before {
-                    before.path = known.path.clone();
-                }
+                };
+                let unit = loader.known(now, known.path.clone());
                 resolve.push(unit);
                 false
             }
@@ -267,7 +294,8 @@ pub fn reload(
         .into_iter()
         .partition(|known| open.contains(&known.path));
     for known in stay {
-        let unit = loader.known(known);
+        let from = known.path.clone();
+        let unit = loader.known(known, from);
         loader.kept.insert(unit);
         resolve.push(unit);
     }
@@ -348,99 +376,40 @@ pub fn reload(
     Ok(out)
 }
 
-/// The names that differ in case alone. Where the volume ignores case, a file renamed that way or below a folder
-/// renamed that way still answers to its old name, so the folders are asked how they spell it.
-#[derive(Default)]
-struct Cased {
-    /// Files of documents that go by another spelling now, with their bytes kept.
-    gone: BTreeSet<Utf8PathBuf>,
-    /// Names that are no files of their own: another one counts for the file.
-    other: BTreeSet<Utf8PathBuf>,
-}
-
-impl Cased {
-    /// The names among the files of `known` and `new` below `root`; those `keep` stay by the name they have.
-    fn of<'a>(
-        root: &Utf8Path,
-        known: impl Iterator<Item = &'a Known>,
-        keep: &BTreeSet<Utf8PathBuf>,
-        new: impl Iterator<Item = &'a Utf8PathBuf>,
-    ) -> Cased {
-        let known: HashMap<&Utf8PathBuf, &Known> = known.map(|of| (&of.path, of)).collect();
-        let mut alike: HashMap<String, BTreeSet<&Utf8PathBuf>> = HashMap::new();
-        for path in known.keys().copied().chain(new) {
-            if path.starts_with(root) {
-                let names = alike.entry(path.as_str().to_lowercase()).or_default();
-                names.insert(path);
-            }
-        }
-        let mut out = Cased::default();
-        for names in alike.into_values().filter(|names| names.len() > 1) {
-            let (right, wrong): (Vec<_>, Vec<_>) =
-                names.into_iter().partition(|path| is_spelt(root, path));
-            for path in wrong {
-                let Some(known) = known.get(path) else {
-                    out.other.insert(path.clone());
-                    continue;
-                };
-                let same = |now: &&Utf8PathBuf| {
-                    fs::read(now)
-                        .is_ok_and(|bytes| ContentHash::of(&bytes) == known.parsed.file.hash)
-                };
-                if !keep.contains(path) && right.first().is_some_and(same) {
-                    out.gone.insert(path.clone());
-                    out.other.insert(path.clone());
-                } else {
-                    // Its bytes changed as well, or it is to stay: first the document, by the name it has.
-                    out.other.extend(right.iter().map(|path| (*path).clone()));
-                }
-            }
-        }
-        out
-    }
-}
-
-/// Whether the folders from `root` on spell the names of `path` as it does; one that cannot be read does not say
-/// otherwise.
-fn is_spelt(root: &Utf8Path, path: &Utf8Path) -> bool {
-    let Ok(rest) = path.strip_prefix(root) else {
-        return true;
-    };
-    let mut folder = root.to_owned();
-    rest.components().all(|name| {
-        let found = fs::read_dir(&folder).map_or(true, |entries| {
-            entries
-                .flatten()
-                .any(|entry| entry.file_name().to_str() == Some(name.as_str()))
-        });
-        folder.push(name);
-        found
-    })
-}
-
-/// The files `paths` that can be read by their bytes, the first of those alike.
+/// The files `paths` that can be read by their bytes, those alike in the order given.
 fn by_hash<'a>(
     paths: impl IntoIterator<Item = &'a Utf8PathBuf>,
-) -> HashMap<ContentHash, Utf8PathBuf> {
-    let mut hashes = HashMap::new();
+) -> HashMap<ContentHash, Vec<Utf8PathBuf>> {
+    let mut hashes: HashMap<ContentHash, Vec<Utf8PathBuf>> = HashMap::new();
     for path in paths {
         if let Ok(bytes) = fs::read(path) {
-            hashes
-                .entry(ContentHash::of(&bytes))
-                .or_insert_with(|| path.clone());
+            let alike = hashes.entry(ContentHash::of(&bytes)).or_default();
+            alike.push(path.clone());
         }
     }
     hashes
 }
 
+/// Takes the file with the bytes of `known` out of `hashes`: of several alike the one of its name, as in a folder that was
+/// renamed, else the first.
+fn take_alike(
+    hashes: &mut HashMap<ContentHash, Vec<Utf8PathBuf>>,
+    known: &Known,
+) -> Option<Utf8PathBuf> {
+    let alike = hashes.get_mut(&known.parsed.file.hash)?;
+    let name = known.path.file_name();
+    let at = alike.iter().position(|path| path.file_name() == name);
+    (!alike.is_empty()).then(|| alike.remove(at.unwrap_or(0)))
+}
+
 impl Loader {
-    /// The unit of the document `known` loaded before, at its path.
-    fn known(&mut self, known: Known) -> usize {
+    /// The unit of the document `known` loaded before, at its path now; `from` was its path then.
+    fn known(&mut self, known: Known, from: Utf8PathBuf) -> usize {
         let (unit, _) = self.unit(known.path.clone(), known.origin);
         let u = &mut self.units[unit];
         u.state = State::Known(Arc::clone(&known.parsed));
         u.before = Some(Before {
-            path: known.path,
+            path: from,
             parsed: known.parsed,
         });
         unit

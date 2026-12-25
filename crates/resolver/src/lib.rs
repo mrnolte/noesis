@@ -13,6 +13,7 @@ mod path;
 mod problem;
 mod project;
 mod reload;
+mod spelling;
 pub mod watch;
 mod web;
 
@@ -28,4 +29,5 @@ pub use project::{
     editable, open,
 };
 pub use reload::{Known, Moved, Previous, Reload, reload};
+pub use spelling::{also_concerned, covers};
 pub use web::{DEFAULT_MAX_AGE, DEFAULT_TIMEOUT, Web, WebOptions};

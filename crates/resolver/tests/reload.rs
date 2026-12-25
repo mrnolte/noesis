@@ -804,18 +804,167 @@ fn a_name_changed_in_case_alone_is_a_move() {
     }
 }
 
-/// With other bytes as well, the document is read again by the name it has and is never there twice.
-#[cfg(windows)]
-#[test]
-fn a_file_changed_with_the_case_of_its_name_is_read_once() {
+/// Whether the volume of `folder` finds a file by its name in another letter case.
+fn ignores_case(folder: &Folder) -> bool {
+    folder.write("probe", "");
+    let ignores = folder.path.join("PROBE").exists();
+    std::fs::remove_file(folder.path.join("probe")).unwrap_or_else(|e| panic!("{e}"));
+    ignores
+}
+
+/// The project with `from`, loaded, renamed to `to` and given other bytes.
+fn renamed_and_changed(from: &str, to: &str) -> (Setup, Project, Utf8PathBuf, Utf8PathBuf) {
     let setup = Setup::new();
-    let old = setup.project.write("a.ttl", &ontology("http://e/a", &[]));
+    let old = setup.project.write(from, &ontology("http://e/a", &[]));
     let project = setup.open();
-    let new = setup.project.path.join("A.ttl");
+    let new = setup.project.path.join(to);
     std::fs::rename(&old, &new).unwrap_or_else(|e| panic!("{e}"));
     std::fs::write(&new, ontology("http://e/b", &[])).unwrap_or_else(|e| panic!("{e}"));
-    let found = setup.reload(&project, &[&old, &new]);
-    let changed: Vec<_> = found.changed.iter().map(|doc| &doc.path).collect();
-    assert_eq!(changed, [&old]);
+    (setup, project, old, new)
+}
+
+fn reload_from(setup: &Setup, before: Previous, changed: &[&Utf8PathBuf]) -> Reload {
+    let changed = changed.iter().map(|path| (*path).clone()).collect();
+    let group = setup.tasks.group("Reload", tasks::TaskKind::Load, true);
+    reload(before, &changed, &options(&setup.cache.path), &group)
+        .unwrap_or_else(|e| panic!("reload: {e}"))
+}
+
+fn moves(found: &Reload) -> Vec<(&Utf8Path, &Utf8Path)> {
+    let moved = found.moved.iter();
+    moved.map(|m| (m.from.as_path(), m.to.as_path())).collect()
+}
+
+/// With other bytes as well it is the same file where the volume ignores case, moved and read again; elsewhere one file
+/// is gone and another is new.
+#[test]
+fn a_file_changed_with_the_case_of_its_name_is_read_once() {
+    for failed_before in [false, true] {
+        let (setup, project, old, new) = renamed_and_changed("a.ttl", "A.ttl");
+        let mut before = previous(&project);
+        if failed_before {
+            before.failed.push(new.clone());
+        }
+        let reported = [&old, &new];
+        let reported = &reported[..if failed_before { 1 } else { 2 }];
+        let found = reload_from(&setup, before, reported);
+        if ignores_case(&setup.project) {
+            assert_eq!(moves(&found), [(old.as_path(), new.as_path())]);
+            assert_eq!(paths(&found.changed), [&new]);
+            assert!(found.added.is_empty() && found.removed.is_empty());
+        } else {
+            assert_eq!(paths(&found.added), [&new], "failed: {failed_before}");
+            assert_eq!(found.removed, [old]);
+            assert!(found.changed.is_empty() && found.moved.is_empty());
+        }
+    }
+}
+
+/// A document kept for its unsaved changes keeps its name; the file by the other name is no second document where it is
+/// the same file.
+#[test]
+fn a_kept_file_changed_with_the_case_of_its_name_is_there_once() {
+    let (setup, project, old, new) = renamed_and_changed("a.ttl", "A.ttl");
+    let mut before = previous(&project);
+    before.keep.insert(old.clone());
+    let found = reload_from(&setup, before, &[&old, &new]);
+    let added: &[&Utf8PathBuf] = if ignores_case(&setup.project) {
+        &[]
+    } else {
+        &[&new]
+    };
+    assert_eq!(paths(&found.added), added);
+    assert!(found.changed.is_empty() && found.removed.is_empty() && found.moved.is_empty());
+}
+
+/// Only the name a file has now is reported from then on, also to a document that still has the one before.
+#[test]
+fn a_document_by_a_name_in_another_case_follows_its_file() {
+    for (from, to) in [("a.ttl", "A.ttl"), ("sub/a.ttl", "Sub/a.ttl")] {
+        let setup = Setup::new();
+        std::fs::create_dir_all(setup.project.path.join("sub")).unwrap_or_else(|e| panic!("{e}"));
+        if !ignores_case(&setup.project) {
+            return;
+        }
+        let old = setup.project.write(from, &ontology("http://e/a", &[]));
+        let project = setup.open();
+        let path = |name: &str| setup.project.path.join(name);
+        match from.split_once('/') {
+            Some((folder, _)) => std::fs::rename(path(folder), path("Sub")),
+            None => std::fs::rename(&old, path(to)),
+        }
+        .unwrap_or_else(|e| panic!("{e}"));
+        let new = path(to);
+        std::fs::write(&new, two_classes("http://e/a", &[])).unwrap_or_else(|e| panic!("{e}"));
+        let found = setup.reload(&project, &[&new]);
+        assert_eq!(moves(&found), [(old.as_path(), new.as_path())]);
+        assert_eq!(paths(&found.changed), [&new]);
+        assert_eq!(classes(&found.changed[0]), 2);
+        assert!(found.added.is_empty() && found.removed.is_empty());
+    }
+}
+
+/// A catalog that spells a file otherwise than its folder: where the volume ignores case, both names are loaded and stay
+/// so, and both follow the file.
+#[test]
+fn a_file_loaded_by_two_spellings_stays_loaded_by_both() {
+    let setup = Setup::new();
+    let named = setup.project.path.join("B.ttl");
+    setup
+        .project
+        .write(resolver::CATALOG_FILE, &catalog(&named));
+    setup
+        .project
+        .write("a.ttl", &ontology("http://e/a", &["http://e/x"]));
+    let b = setup.project.write("b.ttl", &ontology("http://e/x", &[]));
+    let c = setup.project.write("c.ttl", &ontology("http://e/c", &[]));
+    let project = setup.open();
+    let twice = ignores_case(&setup.project);
+    assert_eq!(project.documents.len(), if twice { 4 } else { 3 });
+    setup
+        .project
+        .write("c.ttl", &two_classes("http://e/c", &[]));
+    // The folder too, as after lost events.
+    for reported in [&c, &setup.project.path] {
+        let found = setup.reload(&project, &[reported]);
+        assert_eq!(paths(&found.changed), [&c], "{reported}");
+        assert!(found.added.is_empty(), "{:?}", paths(&found.added));
+        assert!(found.removed.is_empty(), "{:?}", found.removed);
+        assert!(found.moved.is_empty(), "{:?}", found.moved);
+    }
+    setup
+        .project
+        .write("b.ttl", &two_classes("http://e/x", &[]));
+    let found = setup.reload(&project, &[&b]);
+    let changed: &[&Utf8PathBuf] = if twice { &[&named, &b] } else { &[&b] };
+    assert_eq!(paths(&found.changed), changed);
     assert!(found.added.is_empty() && found.removed.is_empty() && found.moved.is_empty());
+}
+
+/// Files with the same bytes go each to its own new name.
+#[test]
+fn files_alike_in_a_renamed_folder_all_move() {
+    for to in ["Sub", "other"] {
+        for reported in [&[to][..], &["sub", to]] {
+            let setup = Setup::new();
+            let path = |name: &str| setup.project.path.join(name);
+            std::fs::create_dir_all(path("sub")).unwrap_or_else(|e| panic!("{e}"));
+            let text = ontology("http://e/a", &[]);
+            let names = ["a.ttl", "b.ttl", "c.ttl"];
+            let old = names.map(|name| setup.project.write(&format!("sub/{name}"), &text));
+            let project = setup.open();
+            std::fs::rename(path("sub"), path(to)).unwrap_or_else(|e| panic!("{e}"));
+            let new = names.map(|name| path(to).join(name));
+            let changed: Vec<Utf8PathBuf> = reported.iter().map(|name| path(name)).collect();
+            let found = reload_from(
+                &setup,
+                previous(&project),
+                &changed.iter().collect::<Vec<_>>(),
+            );
+            let expected: Vec<_> = old.iter().zip(&new).collect();
+            let moved: Vec<_> = found.moved.iter().map(|m| (&m.from, &m.to)).collect();
+            assert_eq!(moved, expected, "sub to {to}, {reported:?}");
+            assert!(found.added.is_empty() && found.removed.is_empty() && found.changed.is_empty());
+        }
+    }
 }
