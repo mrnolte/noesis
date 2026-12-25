@@ -176,7 +176,7 @@ detail-duplicate-statement = Both read as the same triples, except that a blank 
 detail-block-left-out = Only the block from line { $line } is left out; the rest of the document is loaded.
 detail-target-unusable = { $why }. Set the target again in the metrics of the ontology or on the page “Project” of the settings, or remove it.
 target-no-file = the project has no such file
-target-no-name = „{ $text }“ is no profile or description logic name: { $why }
+target-no-name = “{ $text }” is no profile or description logic name: { $why }
 target-several-names = more than one description logic name
 detail-language-check-failed = An internal error. Findings for this target may be missing; it runs again after the next change.
 detail-outside-dl = DL reasoners accept only OWL 2 DL; outside it most tools read the ontology as OWL 2 Full.
@@ -537,9 +537,9 @@ rule-modeling-synonym-classes = Synonyms as classes
 rule-modeling-synonym-classes-description = Named classes of one namespace declared equivalent: probably synonyms of one concept.
 rule-modeling-synonym-classes-why = Equivalent classes in one namespace usually repeat one concept under two names; the duplicate confuses users and invites diverging annotations. A synonym is better a second label of one class.
 
-rule-modeling-is-relationship = Relationship „is“
-rule-modeling-is-relationship-description = An object property named „is“ instead of subclass, type or sameAs.
-rule-modeling-is-relationship-why = A reasoner treats „is“ as an ordinary relation and draws nothing from it; subclass, type or sameAs carry the meaning that was intended.
+rule-modeling-is-relationship = Relationship “is”
+rule-modeling-is-relationship-description = An object property named “is” instead of subclass, type or sameAs.
+rule-modeling-is-relationship-why = A reasoner treats “is” as an ordinary relation and draws nothing from it; subclass, type or sameAs carry the meaning that was intended.
 
 rule-modeling-unconnected = Unconnected element
 rule-modeling-unconnected-description = A class or property that no axiom relates to anything.
@@ -554,8 +554,8 @@ rule-modeling-class-cycle-description = Classes that are subclasses of each othe
 rule-modeling-class-cycle-why = Classes that are subclasses of each other are equivalent, which is rarely meant; the hierarchy no longer says which is more general.
 
 rule-modeling-merged-concepts = Merged concepts
-rule-modeling-merged-concepts-description = A class whose name joins concepts with „And“ or „Or“.
-rule-modeling-merged-concepts-why = A class for „A and B“ or „A or B“ mixes two concepts; two classes, combined by intersection or union where needed, can each be reused.
+rule-modeling-merged-concepts-description = A class whose name joins concepts with “And” or “Or”.
+rule-modeling-merged-concepts-why = A class for “A and B” or “A or B” mixes two concepts; two classes, combined by intersection or union where needed, can each be reused.
 
 rule-modeling-missing-disjointness = Missing disjointness
 rule-modeling-missing-disjointness-description = An ontology with classes, but no disjointness axiom.
@@ -582,7 +582,7 @@ rule-modeling-misused-annotation-description = A label longer than the comment, 
 rule-modeling-misused-annotation-why = Label and comment have different jobs, a short name and an explanation; swapped, equal or empty texts leave readers without an explanation.
 
 rule-modeling-miscellaneous-class = Miscellaneous class
-rule-modeling-miscellaneous-class-description = A class for everything its siblings do not cover („Other…“, „Misc…“).
+rule-modeling-miscellaneous-class-description = A class for everything its siblings do not cover (“Other…”, “Misc…”).
 rule-modeling-miscellaneous-class-why = A catch-all class has no meaning of its own: it collects what does not fit elsewhere and changes meaning whenever its siblings change.
 
 rule-modeling-naming-convention = Mixed naming conventions

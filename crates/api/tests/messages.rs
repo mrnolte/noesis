@@ -231,6 +231,22 @@ fn no_words_of_the_core_are_unused() {
     assert!(unused.is_empty(), "{unused:?}");
 }
 
+/// English opens with “ and closes with ”; the opening mark of German is none of its own.
+#[test]
+fn english_words_have_english_quotation_marks() {
+    let mut wrong = Vec::new();
+    for file in ["core.ftl", "ui.ftl"] {
+        let text = read(&root().join("locales/en").join(file));
+        for (at, line) in text.lines().enumerate() {
+            let marks: String = line.chars().filter(|c| "„“”‚‘«»".contains(*c)).collect();
+            if !marks.replace("“”", "").is_empty() {
+                wrong.push(format!("{file}:{}: {line}", at + 1));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// The fields that hold a text all the same, and what it is.
 const ALLOWED: &[(&str, &str)] = &[
     ("AddedFile.source", "a path"),
