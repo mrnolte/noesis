@@ -57,7 +57,7 @@ class Project {
           origin: own ? "Project" : "Default",
           set: own ? [{ layer: "Project", value: own }] : [],
           entries: [],
-          problems: this.problems.filter((p) => p.key === key).map(({ index }) => ({ layer: "Project", index, entry: null, message: foreign("does not fit") })),
+          problems: this.problems.filter((p) => p.key === key).map(({ index }) => ({ layer: "Project", index, entry: null, side: null, message: foreign("does not fit") })),
         };
       }),
     };

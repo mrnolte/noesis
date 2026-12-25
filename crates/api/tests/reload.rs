@@ -1890,3 +1890,51 @@ fn saving_a_changed_deleted_ontology_after_its_question_creates_the_file() {
         assert_eq!(marks(&core, b), (false, false));
     }
 }
+
+fn set_files(core: &Core, option: &str, files: &[&str]) {
+    let files = files.iter().map(|file| (*file).to_owned()).collect();
+    core.set_setting(
+        settings::Layer::Project,
+        option,
+        Some(api::SettingValueDto::List(files)),
+    )
+    .unwrap_or_else(|e| panic!("{option}: {e}"));
+}
+
+#[test]
+fn excluding_a_file_with_unsaved_changes_keeps_them() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    change(&core, b);
+    set_files(&core, settings::options::PROJECT_EXCLUDE.key(), &["b.ttl"]);
+    assert!(is_loaded(&core, b) && has_prefix(&core, b));
+    let report = save(&core, b);
+    assert_eq!(report.saved, vec![b.into()], "{:?}", report.failed);
+    let text = fs::read_to_string(folder.path.join("b.ttl")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(text.contains("@prefix ex:"), "{text}");
+}
+
+#[test]
+fn locking_a_file_in_the_settings_makes_it_read_only() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    let set = || {
+        core.execute(TransactionDto {
+            label: api::foreign("Set prefix"),
+            commands: vec![CommandDto::SetPrefix {
+                doc: b.into(),
+                prefix: "ex".to_owned(),
+                namespace: "http://example.org/ex#".to_owned(),
+            }],
+            expected: latest(&core),
+        })
+    };
+    set_files(&core, settings::options::PROJECT_LOCKED.key(), &["b.ttl"]);
+    assert!(set().is_err());
+    set_files(&core, settings::options::PROJECT_LOCKED.key(), &[]);
+    set().unwrap_or_else(|e| panic!("{e}"));
+}

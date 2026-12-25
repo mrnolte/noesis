@@ -557,6 +557,7 @@ export interface Messages {
   "fix-remove-prefix": "prefix";
   "fix-remove-subclass": "class" | "parent";
   "fix-remove-symmetric": never;
+  "fix-remove-target": never;
   "fix-remove-transitive": never;
   "fix-remove-unused-prefixes": "count";
   "fix-replace-with": "entity";
@@ -1537,6 +1538,7 @@ export interface Messages {
   "settings-page-inspections": never;
   "settings-page-languages": never;
   "settings-page-new-entities": never;
+  "settings-page-project": never;
   "settings-page-rendering": never;
   "settings-pages": never;
   "settings-project-only": never;

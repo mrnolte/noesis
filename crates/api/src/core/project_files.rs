@@ -53,6 +53,36 @@ impl Core {
             .collect())
     }
 
+    /// For each of `entries` of the option `key`, a list that names files, whether it names an ontology file of the
+    /// project. One that does not is valid all the same: the file may come.
+    pub fn entries_with_file(&self, key: &str, entries: &[String]) -> Result<Vec<bool>, ApiError> {
+        let state = self.project()?;
+        let cache = crate::project::web_options(&state.options, &state.settings()).cache;
+        // A cache folder the user does not have leaves nothing out.
+        let aside = cache.unwrap_or_else(|| state.root.join(".noesis"));
+        let (files, _) =
+            resolver::project_files(&state.root, &aside).map_err(|source| ApiError::Io {
+                path: state.root.clone(),
+                source,
+            })?;
+        // A document may be loaded by an import from a file that is no ontology by its name.
+        let loaded = state.documents.iter().map(|info| info.path.as_path());
+        let files: BTreeSet<_> = files
+            .iter()
+            .map(Utf8PathBuf::as_path)
+            .chain(loaded)
+            .map(|file| settings::FileKey::of(&state.root, file))
+            .collect();
+        Ok(entries
+            .iter()
+            .map(|entry| {
+                files
+                    .iter()
+                    .any(|file| settings::entry_names(key, &state.root, entry, file))
+            })
+            .collect())
+    }
+
     /// The loaded files outside the project folder, on disk and from the web.
     pub fn project_external(&self) -> Result<files::ExternalFiles, ApiError> {
         let state = self.project()?;

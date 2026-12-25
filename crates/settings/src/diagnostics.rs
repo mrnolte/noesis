@@ -18,7 +18,8 @@ use camino::Utf8Path;
 
 use crate::change::{Change, plan_values};
 use crate::document::Planned;
-use crate::options::DIAGNOSTICS_RULES;
+use crate::key::FileKey;
+use crate::options::{DIAGNOSTICS_EXCLUDE, DIAGNOSTICS_RULES, PROJECT_EXCLUDE, PROJECT_LOCKED};
 use crate::project::{PROJECT_SETTINGS, SettingsError};
 use crate::value::Value;
 
@@ -67,6 +68,26 @@ pub(crate) fn matches_any(patterns: &[String], relative: &str) -> bool {
             parts.contains(&pattern)
         }
     })
+}
+
+/// Whether the entries of the list `option` name files of the project.
+pub fn names_files(option: &str) -> bool {
+    [
+        PROJECT_EXCLUDE.key(),
+        PROJECT_LOCKED.key(),
+        DIAGNOSTICS_EXCLUDE.key(),
+    ]
+    .contains(&option)
+}
+
+/// Whether `entry` of the list `option` ([`names_files`]) names `file` of the project in `root`, read as the option
+/// reads it: excluded files by their path, the others also by folder or name.
+pub fn entry_names(option: &str, root: &Utf8Path, entry: &str, file: &FileKey) -> bool {
+    if option == PROJECT_EXCLUDE.key() {
+        FileKey::of_entry(root, entry) == *file
+    } else {
+        file.is_inside() && matches_any(&[entry.to_owned()], file.as_str())
+    }
 }
 
 /// The settings file of the project in `root` with what it says about rule `rule`; `None` removes it (the default:

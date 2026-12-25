@@ -1275,6 +1275,7 @@ settings-page-imports = Imports & Catalogs
 settings-page-inspections = Inspections
 settings-page-cache = Online & Cache
 settings-page-languages = Languages
+settings-page-project = Project
 settings-section-popups = Popups and Notifications
 settings-section-views = Tabs and Views
 settings-section-saving = Saving

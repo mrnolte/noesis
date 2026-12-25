@@ -67,7 +67,7 @@ class Files {
           origin: personal ? "Project" : "Default",
           set: personal ? [{ layer: "Project", value: personal }] : [],
           entries: this.entries.filter((entry) => entry.key === key).map(({ layer, name, value }) => ({ layer, name, value })),
-          problems: this.problems.filter((p) => p.key === key).map(({ layer, entry }) => ({ layer, index: null, entry, message: foreign("does not fit") })),
+          problems: this.problems.filter((p) => p.key === key).map(({ layer, entry }) => ({ layer, index: null, entry, side: null, message: foreign("does not fit") })),
         };
       }),
     };

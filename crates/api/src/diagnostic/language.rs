@@ -21,8 +21,8 @@ use tasks::{Task, TaskCtx, TaskError, TaskKind};
 
 use super::{Diagnostic, Severity, locate::Locator, rules};
 use crate::error::ApiError;
-use crate::language::Computed;
 use crate::language::key::{Closure, ModelKey, Place};
+use crate::language::{Computed, TargetSide};
 use crate::language_details::place_in;
 use crate::message::{Message, msg};
 use crate::project::ProjectState;
@@ -69,8 +69,17 @@ struct Hit {
 pub(crate) struct Targets {
     /// Each project document's ontology and closure targets.
     by_doc: BTreeMap<DocId, (Vec<Target>, Vec<Target>)>,
-    /// Entries that do not apply: the file and why.
-    unusable: Vec<(settings::FileKey, Message)>,
+    /// Entries that do not apply.
+    unusable: Vec<Unusable>,
+}
+
+/// Why the entry of a file does not apply.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Unusable {
+    pub(crate) file: settings::FileKey,
+    /// The side that is wrong; an entry with two has one of these for each. `None` for the entry as a whole.
+    pub(crate) side: Option<TargetSide>,
+    pub(crate) why: Message,
 }
 
 impl Targets {
@@ -86,21 +95,35 @@ impl Targets {
                 .documents()
                 .find(|d| settings::FileKey::of(root, d.path()) == entry.file);
             let Some(doc) = doc else {
-                targets.unusable.push((entry.file, msg!("target-no-file")));
+                targets.unusable.push(Unusable {
+                    file: entry.file,
+                    side: None,
+                    why: msg!("target-no-file"),
+                });
                 continue;
             };
             match read_entry(&entry) {
                 Ok(read) => {
                     targets.by_doc.insert(doc.id(), read);
                 }
-                Err(why) => targets.unusable.push((entry.file, why)),
+                Err(_) => {
+                    for (side, texts) in [
+                        (TargetSide::Ontology, &entry.ontology),
+                        (TargetSide::Closure, &entry.closure),
+                    ] {
+                        if let Err(why) = read_side(texts) {
+                            let (file, side) = (entry.file.clone(), Some(side));
+                            targets.unusable.push(Unusable { file, side, why });
+                        }
+                    }
+                }
             }
         }
         targets
     }
 
-    /// The files of the entries that do not apply, each with why.
-    pub(crate) fn unusable(&self) -> &[(settings::FileKey, Message)] {
+    /// The entries that do not apply, those of a file one after the other.
+    pub(crate) fn unusable(&self) -> &[Unusable] {
         &self.unusable
     }
 
@@ -114,22 +137,24 @@ impl Targets {
 pub(crate) fn read_entry(
     entry: &settings::LanguageTarget,
 ) -> Result<(Vec<Target>, Vec<Target>), Message> {
-    let read = |texts: &[String]| {
-        let targets = texts
-            .iter()
-            .map(|t| {
-                t.parse::<Target>().map_err(|e| {
-                    msg!(
-                        "target-no-name",
-                        text = text(t.clone()),
-                        why = message(crate::refusal::target(&e))
-                    )
-                })
+    Ok((read_side(&entry.ontology)?, read_side(&entry.closure)?))
+}
+
+/// The targets `texts` name, in their order.
+fn read_side(texts: &[String]) -> Result<Vec<Target>, Message> {
+    let targets = texts
+        .iter()
+        .map(|t| {
+            t.parse::<Target>().map_err(|e| {
+                msg!(
+                    "target-no-name",
+                    text = text(t.clone()),
+                    why = message(crate::refusal::target(&e))
+                )
             })
-            .collect::<Result<Vec<Target>, Message>>()?;
-        order(targets)
-    };
-    Ok((read(&entry.ontology)?, read(&entry.closure)?))
+        })
+        .collect::<Result<Vec<Target>, Message>>()?;
+    order(targets)
 }
 
 /// `targets` in their order (profiles DL, EL, QL, RL, then the name), each once; more than one description logic name
@@ -389,8 +414,14 @@ impl LanguageFindings {
         let locator = Locator { snapshot, sources };
         let found = self.lock();
         let mut out = Vec::new();
-        for (file, why) in &found.frame.targets.unusable {
-            out.push(unusable(state, file, why));
+        // One for each entry, as its fix removes all of it.
+        for of in found
+            .frame
+            .targets
+            .unusable
+            .chunk_by(|a, b| a.file == b.file)
+        {
+            out.extend(of.first().map(|of| unusable(state, &of.file, &of.why)));
         }
         // Read-only imports: once per import, owner and target.
         let mut imports: BTreeMap<(DocId, DocId, String), (BTreeSet<AxiomId>, Hit)> =

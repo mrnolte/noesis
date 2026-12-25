@@ -211,6 +211,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             problems::view_problem_group,
             files::file_target,
             files::paths_below,
+            files::entries_with_file,
             problems::rule_catalog,
             problems::set_diagnostic_rule,
             problems::preview_quick_fix,

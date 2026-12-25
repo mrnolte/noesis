@@ -55,7 +55,7 @@ expression: schema
   },
   {
     "key": "project.exclude",
-    "kind": "text-list",
+    "kind": "files",
     "range": null,
     "unit": null,
     "choices": [],
@@ -80,7 +80,7 @@ expression: schema
   },
   {
     "key": "project.locked",
-    "kind": "text-list",
+    "kind": "files",
     "range": null,
     "unit": null,
     "choices": [],
@@ -491,7 +491,7 @@ expression: schema
   },
   {
     "key": "diagnostics.exclude",
-    "kind": "text-list",
+    "kind": "files",
     "range": null,
     "unit": null,
     "choices": [],

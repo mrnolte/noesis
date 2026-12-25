@@ -2228,3 +2228,79 @@ fn a_locked_file_of_this_computer_is_told() {
     open(&core, &f.project, false);
     assert_eq!(locked(&core).1, None);
 }
+
+/// Each side of a target that is wrong is told by itself, so that the dialog can say which one is mended.
+#[test]
+fn a_wrong_side_of_a_target_is_told_with_its_entry() {
+    let f = fixture();
+    write(
+        &project_settings(&f.project),
+        "[[language.target]]\nfile = \"main.ttl\"\nontology = \"ALX\"\nclosure = [\"NO\", \"EL\"]\n\n\
+         [[language.target]]\nfile = \"gone.ttl\"\nontology = \"EL\"\nclosure = 5\n",
+    );
+    let (core, _events) = core_with(UserSettings::none());
+    open(&core, &f.project, false);
+    let state = core.settings_state();
+    let mut told: Vec<_> = option(&state, options::LANGUAGE_TARGETS.key())
+        .problems
+        .iter()
+        .map(|p| {
+            (
+                p.entry.as_deref().unwrap_or(""),
+                p.side.map(|side| format!("{side:?}")),
+                &*p.message.id,
+            )
+        })
+        .collect();
+    told.sort();
+    let side = |name: &str| Some(name.to_owned());
+    assert_eq!(
+        told,
+        [
+            ("gone.ttl", None, "target-no-file"),
+            ("gone.ttl", side("Closure"), "setting-entry"),
+            ("main.ttl", side("Closure"), "target-no-name"),
+            ("main.ttl", side("Ontology"), "target-no-name"),
+        ]
+    );
+    let unusable = |d: &&api::Diagnostic| d.rule == "project.target-unusable";
+    let found = core.check().unwrap_or_else(|e| panic!("{e}")).diagnostics;
+    assert_eq!(found.iter().filter(unusable).count(), 2, "{found:#?}");
+}
+
+#[test]
+fn entries_of_file_lists_tell_whether_the_project_has_a_file() {
+    let f = fixture();
+    write(
+        &f.project.join("sub/c.ttl"),
+        "<http://e/c> a <http://www.w3.org/2002/07/owl#Ontology> .",
+    );
+    let (core, _events) = core_with(UserSettings::none());
+    open(&core, &f.project, false);
+    let there = |option: &str, entries: &[&str]| {
+        let entries: Vec<_> = entries.iter().map(|entry| (*entry).to_owned()).collect();
+        core.entries_with_file(option, &entries)
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    // An excluded file is one file; the others are also folders, or names anywhere.
+    assert_eq!(
+        there(
+            options::PROJECT_EXCLUDE.key(),
+            &["sub/c.ttl", "./sub/c.ttl", "c.ttl", "sub"]
+        ),
+        [true, true, false, false]
+    );
+    for option in [
+        options::PROJECT_LOCKED.key(),
+        options::DIAGNOSTICS_EXCLUDE.key(),
+    ] {
+        assert_eq!(
+            there(
+                option,
+                &["sub/c.ttl", "c.ttl", "sub", "sub/", "su", "x/c.ttl", ""]
+            ),
+            [true, true, true, true, false, false, false],
+            "{option}"
+        );
+    }
+}

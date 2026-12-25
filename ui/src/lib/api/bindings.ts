@@ -455,6 +455,8 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 	fileTarget: (path: string) => typedError<FileTarget, ErrorDto>(__TAURI_INVOKE("file_target", { path })),
 	/**  For each of `paths` whether it lies in one of `roots` or is one. */
 	pathsBelow: (paths: string[], roots: string[]) => typedError<boolean[], ErrorDto>(__TAURI_INVOKE("paths_below", { paths, roots })),
+	/**  For each of `entries` of the option `key`, a list that names files, whether it names an ontology file of the project. */
+	entriesWithFile: (key: string, entries: string[]) => typedError<boolean[], ErrorDto>(__TAURI_INVOKE("entries_with_file", { key, entries })),
 	/**  Every rule of the diagnostics by its group. */
 	ruleCatalog: () => __TAURI_INVOKE<RuleGroupDto[]>("rule_catalog"),
 	/**  Switches a rule on or off and sets its severity; one undoable step. */
@@ -3495,6 +3497,8 @@ export type SettingProblemDto = {
 	index: number | null,
 	/**  The name of the entry it is about, as [`SettingEntryDto`] has it; `None` for the option as a whole. */
 	entry: string | null,
+	/**  The side of the entry of a language target it is about; `None` for the entry as a whole. */
+	side: TargetSide | null,
 	/**  What is wrong. */
 	message: Message,
 };
@@ -3505,7 +3509,8 @@ export type SettingSpecDto = {
 	key: string,
 	/**
 	 *  The form of its value: `bool`, `int`, `millis`, `choice`, `theme`, `text`, `text-list`, `text-map`, `rules`,
-	 *  `flags`, `targets`, or a list or table with entries of its own form: `languages`, `names`, `namespaces`.
+	 *  `flags`, `targets`, or a list or table with entries of its own form: `files`, `languages`, `names`,
+	 *  `namespaces`.
 	 */
 	kind: string,
 	/**  The least and greatest valid number, for `int` and `millis`. */

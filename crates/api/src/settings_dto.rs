@@ -10,11 +10,13 @@ use model::wellformed::is_full_iri;
 use serde::{Deserialize, Serialize};
 use settings::{
     Applies, At, Change, FileKey, Kind, LanguageTarget, Layer, RuleSetting, Settings, Spec,
-    TargetSides, Value,
+    TargetSides, Value, Wrong,
 };
 use specta::Type;
 
+use crate::diagnostic::language::Unusable;
 use crate::error::ApiError;
+use crate::language::TargetSide;
 use crate::message::{Message, msg};
 use crate::settings_checks::CHECKS;
 use crate::view::{NameLang, NameSource};
@@ -405,7 +407,8 @@ pub struct SettingSpecDto {
     /// The key, with `.` between its tables: `write.read_back`.
     pub key: String,
     /// The form of its value: `bool`, `int`, `millis`, `choice`, `theme`, `text`, `text-list`, `text-map`, `rules`,
-    /// `flags`, `targets`, or a list or table with entries of its own form: `languages`, `names`, `namespaces`.
+    /// `flags`, `targets`, or a list or table with entries of its own form: `files`, `languages`, `names`,
+    /// `namespaces`.
     pub kind: String,
     /// The least and greatest valid number, for `int` and `millis`.
     pub range: Option<(i32, i32)>,
@@ -518,6 +521,8 @@ pub struct SettingProblemDto {
     pub index: Option<u32>,
     /// The name of the entry it is about, as [`SettingEntryDto`] has it; `None` for the option as a whole.
     pub entry: Option<String>,
+    /// The side of the entry of a language target it is about; `None` for the entry as a whole.
+    pub side: Option<TargetSide>,
     /// What is wrong.
     pub message: Message,
 }
@@ -557,15 +562,16 @@ impl SettingsStateDto {
 }
 
 impl SettingsStateDto {
-    /// Adds the targets that do not apply, each a file with why, to the problems.
-    pub(crate) fn add_unusable(&mut self, targets: &[(FileKey, Message)]) {
+    /// Adds the targets that do not apply to the problems.
+    pub(crate) fn add_unusable(&mut self, targets: &[Unusable]) {
         let key = settings::options::LANGUAGE_TARGETS.key();
         if let Some(option) = self.options.iter_mut().find(|option| option.key == key) {
-            let problem = |(file, why): &(FileKey, Message)| SettingProblemDto {
+            let problem = |unusable: &Unusable| SettingProblemDto {
                 layer: SettingLayer::Project,
                 index: None,
-                entry: Some(file.to_string()),
-                message: why.clone(),
+                entry: Some(unusable.file.to_string()),
+                side: unusable.side,
+                message: unusable.why.clone(),
             };
             option.problems.extend(targets.iter().map(problem));
         }
@@ -658,7 +664,18 @@ fn option_state(settings: &Settings, spec: &Spec) -> SettingStateDto {
                             .and_then(|value| index_in(value, &problem.at))
                             .and_then(|at| u32::try_from(at).ok()),
                         entry: match (&problem.at, spec.kind) {
-                            (At::Key(name), Kind::Rules | Kind::Flags) => Some(name.clone()),
+                            (At::Key(name), Kind::Rules | Kind::Flags | Kind::Targets) => {
+                                Some(name.clone())
+                            }
+                            _ => None,
+                        },
+                        side: match (&problem.wrong, spec.kind) {
+                            (Wrong::Entry { name, .. }, Kind::Targets) if name == "ontology" => {
+                                Some(TargetSide::Ontology)
+                            }
+                            (Wrong::Entry { name, .. }, Kind::Targets) if name == "closure" => {
+                                Some(TargetSide::Closure)
+                            }
                             _ => None,
                         },
                         message: crate::refusal::wrong_setting(&problem.wrong),
@@ -826,6 +843,9 @@ fn words(spec: &Spec, part: &str) -> Message {
 /// The form of the entries of the list or table `spec`.
 fn entries_kind(spec: &Spec) -> &'static str {
     use settings::options::{NEW_ENTITIES_NAMESPACES, PROJECT_LANGUAGES, RENDERING_NAMES};
+    if settings::names_files(spec.key) {
+        return "files";
+    }
     match spec.key {
         key if key == RENDERING_NAMES.key() => "names",
         key if key == PROJECT_LANGUAGES.key() => "languages",

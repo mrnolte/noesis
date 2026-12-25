@@ -616,7 +616,8 @@ impl Reader<'_> {
                 crate::language::target_texts(table.get(name), |value| {
                     let (key, name) = (key.to_owned(), name.to_owned());
                     let form = Form::Texts;
-                    bad.push((value.span(), At::Whole, Wrong::Entry { key, name, form }));
+                    let at = At::Key(file_key.to_string());
+                    bad.push((value.span(), at, Wrong::Entry { key, name, form }));
                 })
             };
             let entry = TargetEntry {

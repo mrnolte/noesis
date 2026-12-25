@@ -58,6 +58,25 @@ expression: pages
     ]
   },
   {
+    "id": "project",
+    "title": {
+      "id": "settings-page-project",
+      "args": {}
+    },
+    "group": null,
+    "sections": [
+      {
+        "title": null,
+        "options": [
+          "project.name",
+          "project.exclude",
+          "project.locked",
+          "language.target"
+        ]
+      }
+    ]
+  },
+  {
     "id": "editor-general",
     "title": {
       "id": "settings-page-editor-general",
@@ -217,7 +236,8 @@ expression: pages
         "options": [
           "diagnostics.user_rules",
           "diagnostics.groups",
-          "diagnostics.rules"
+          "diagnostics.rules",
+          "diagnostics.exclude"
         ]
       }
     ]

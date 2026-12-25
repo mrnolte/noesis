@@ -88,6 +88,21 @@ pub async fn paths_below(
     .await
 }
 
+/// For each of `entries` of the option `key`, a list that names files, whether it names an ontology file of the project.
+#[tauri::command]
+#[specta::specta]
+pub async fn entries_with_file(
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    key: String,
+    entries: Vec<String>,
+) -> Result<Vec<bool>, ErrorDto> {
+    blocking(&windows, &window, move |core| {
+        core.entries_with_file(&key, &entries)
+    })
+    .await
+}
+
 /// The entries of `folder` of the project, relative with `/`.
 #[tauri::command]
 #[specta::specta]

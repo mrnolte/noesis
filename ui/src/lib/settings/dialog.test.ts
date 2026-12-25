@@ -96,7 +96,7 @@ class Files {
           origin: project ? "Project" : own ? "User" : "Default",
           set: [...(own ? [{ layer: "User" as const, value: own }] : []), ...(project ? [{ layer: "Project" as const, value: project }] : [])],
           entries: [],
-          problems: this.problems.filter((p) => p.key === key).map(({ layer, index = null }) => ({ layer, index, entry: null, message: this.why })),
+          problems: this.problems.filter((p) => p.key === key).map(({ layer, index = null }) => ({ layer, index, entry: null, side: null, message: this.why })),
         };
       }),
     };

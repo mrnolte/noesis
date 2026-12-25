@@ -81,6 +81,16 @@ const PAGES: &[Page] = &[
         ])],
     },
     Page {
+        id: "project",
+        group: None,
+        sections: &[only(&[
+            options::PROJECT_NAME.key(),
+            options::PROJECT_EXCLUDE.key(),
+            options::PROJECT_LOCKED.key(),
+            options::LANGUAGE_TARGETS.key(),
+        ])],
+    },
+    Page {
         id: "editor-general",
         group: Some("editor"),
         sections: &[
@@ -163,6 +173,7 @@ const PAGES: &[Page] = &[
             options::DIAGNOSTICS_USER_RULES.key(),
             options::DIAGNOSTICS_GROUPS.key(),
             options::DIAGNOSTICS_RULES.key(),
+            options::DIAGNOSTICS_EXCLUDE.key(),
         ])],
     },
 ];
@@ -198,22 +209,12 @@ mod tests {
 
     use super::*;
 
-    /// The options without a control for them yet, so on no page.
-    const WAITING: &[&str] = &[
-        options::PROJECT_NAME.key(),
-        options::PROJECT_EXCLUDE.key(),
-        options::PROJECT_LOCKED.key(),
-        options::DIAGNOSTICS_EXCLUDE.key(),
-        options::LANGUAGE_TARGETS.key(),
-    ];
-
     #[test]
-    fn every_option_is_on_one_page_or_waits_for_one() {
+    fn every_option_is_on_one_page() {
         let mut placed: Vec<&str> = PAGES
             .iter()
             .flat_map(|page| page.sections)
             .flat_map(|section| section.options)
-            .chain(WAITING)
             .copied()
             .collect();
         placed.sort_unstable();
