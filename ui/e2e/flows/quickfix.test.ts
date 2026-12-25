@@ -45,7 +45,7 @@ test("flow_quickfix", async () => {
   await (await byText(b, "button.fix", "Tag as @en")).click();
   await gone(b, NO_LANGUAGE);
 
-  // „Create Inverse …“ changes two axioms: the preview shows first, Apply runs it. The missing inverse is a
+  // „Create Inverse …“ adds several axioms: the preview shows first, Apply runs it. The missing inverse is a
   // problem of an entity, not of the ontology header in the foreground: all problems again, narrowed by the filter.
   await (await toolButton(b, "Problems", "Automatically Filter by the Foreground Tabs")).click();
   await contextMenu(b, await problemRow(b, "controls", NO_INVERSE));

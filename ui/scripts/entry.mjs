@@ -3,7 +3,8 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 /** Whether the module `url` (its `import.meta.url`) is the script Node was started with, whatever link led there: Node
- *  resolves the links in the address of a module, but not in what it was called by. */
+ *  resolves the links in the address of a module, but not in what it was called by.
+ *  @param {string} url */
 export function isEntry(url) {
   const called = process.argv[1];
   if (!called) return false;
