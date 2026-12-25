@@ -774,7 +774,6 @@ export interface Messages {
   "menu-tools": never;
   "menu-view": never;
   "menu-window": never;
-  "merge-applied": never;
   "merge-applied-to": "files";
   "merge-undo-cleared": "what";
   "metric-annotation-properties": never;
@@ -1876,6 +1875,7 @@ export interface Messages {
   "undo-set-current": never;
   "undo-set-targets": "targets";
   "undo-settings-follow": never;
+  "undo-steps-gone": "files";
   "undo-suppress": "rule";
   "undo-typing": never;
   "undo-unmake-characteristic": "characteristic" | "entity";

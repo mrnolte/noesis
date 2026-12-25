@@ -61,9 +61,11 @@ pub struct Previous {
     /// (the user took the external changes).
     pub reread: BTreeSet<Utf8PathBuf>,
     /// Files of documents whose content is kept as it is although they changed, or are gone under another name: documents
-    /// with unsaved changes. Their imports resolve as before, and those of the project stay in it, also excluded ones. One
-    /// renamed in letter case alone still moves.
+    /// with unsaved changes. Their imports resolve as before. One renamed in letter case alone still moves.
     pub keep: BTreeSet<Utf8PathBuf>,
+    /// Files of documents of the project that stay in it, also where the project leaves their files out by now:
+    /// whatever their files hold, so that what is unsaved can still be saved or undone.
+    pub held: BTreeSet<Utf8PathBuf>,
     /// Files of documents kept as they are when their files are gone: documents the user has open. One whose bytes are
     /// in a new file moved there all the same.
     pub open: BTreeSet<Utf8PathBuf>,
@@ -118,7 +120,7 @@ pub fn reload(
         .chain(previous.refreshed.values().map(|(entry, _)| &entry.content))
         .map(|path| absolute(path).unwrap_or_else(|_| path.clone()))
         .collect();
-    let (reread, keep, open) = (previous.reread, previous.keep, previous.open);
+    let (reread, keep, held, open) = (previous.reread, previous.keep, previous.held, previous.open);
     let mut spelling = Spelling::new(&root, Disk);
     let files = || {
         let known = previous.known.iter();
@@ -231,11 +233,10 @@ pub fn reload(
         let now = renames.remove(&from);
         let read_again = read_again || (now.is_some() && !keep.contains(&from));
         known.path = now.unwrap_or(known.path);
-        // The role of a file follows from its place now, not from what it was (an exclusion changed). A file of the project
-        // whose content is kept stays one, so that its changes can still be saved or undone.
+        // The role of a file follows from its place now, not from what it was (an exclusion changed), unless it is held.
         if !matches!(known.origin, Origin::Web(_)) {
             let origin = match &known.origin {
-                Origin::Project if keep.contains(&from) => Origin::Project,
+                Origin::Project if held.contains(&from) => Origin::Project,
                 _ => loader.origin_of(&known.path),
             };
             if origin != known.origin || known.path != from {

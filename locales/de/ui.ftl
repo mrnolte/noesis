@@ -695,9 +695,9 @@ save-text-unsaved = Die Datei hat ungespeicherte Änderungen. Sie gehen beim Sch
 save-input-why = Die Ontologie hat Eingaben im Quelltext nicht übernommen. Fortfahren verwirft sie; Abbrechen lässt sie weiter bearbeiten.
 save-auto-failed = Automatisches Speichern gescheitert: { $files }
 save-input-not-saved = Nicht übernommene Eingaben sind nicht gespeichert: { $files }
-merge-applied = Externe Änderungen übernommen
 merge-applied-to = Externe Änderungen übernommen: { $files }
 merge-undo-cleared = { $what }; Rückgängig-Verlauf geleert
+undo-steps-gone = Rückgängig-Schritte entfernt: { $files }
 
 ## Benachrichtigungen
 

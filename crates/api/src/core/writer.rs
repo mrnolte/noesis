@@ -258,8 +258,11 @@ pub(super) fn run_writer(
             Request::UndoState { reply } => {
                 let _ = reply.send((writer.undo_state(), writer.revision()));
             }
+            Request::RedoDocuments { reply } => {
+                let _ = reply.send(writer.redo_documents());
+            }
             Request::External { build, reply } => {
-                let change = build(&writer.snapshot());
+                let change = build(&writer.snapshot(), &writer.redo_documents());
                 let result = writer.apply_external(change);
                 if let Ok(applied) = &result {
                     changed(

@@ -28,12 +28,20 @@ impl Core {
 
     /// Undoes the latest step; without one, the answer has no effect and names the current revision.
     pub fn undo(&self) -> Result<AppliedDto, ApiError> {
-        self.history_step(Side::Undo)
+        self.moved_through(Side::Undo)
     }
 
     /// Redoes the latest undone step, with the same ids.
     pub fn redo(&self) -> Result<AppliedDto, ApiError> {
-        self.history_step(Side::Redo)
+        self.moved_through(Side::Redo)
+    }
+
+    /// [`history_step`](Core::history_step); then the documents nothing keeps any more go
+    /// ([`let_go`](Core::let_go)), also without an effect: steps may have been dropped on the way.
+    fn moved_through(&self, side: Side) -> Result<AppliedDto, ApiError> {
+        let result = self.history_step(side);
+        self.let_go(&BTreeSet::new());
+        result
     }
 
     /// Undoes or redoes the latest step. A step on files is reserved, does its work on the files, and the writer
@@ -216,7 +224,7 @@ impl Core {
             }
         };
         self.applied(&applied);
-        self.unload_excluded();
+        self.let_go(&BTreeSet::new());
         Ok(AppliedDto::of(&applied))
     }
 
@@ -349,7 +357,6 @@ impl Core {
         Ok(match applied {
             Some(applied) => {
                 self.applied(&applied);
-                self.unload_excluded();
                 AppliedDto::of(&applied)
             }
             None => AppliedDto::none(revision),

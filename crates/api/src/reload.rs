@@ -39,6 +39,7 @@ pub(crate) fn previous(
     snapshot: &Snapshot,
     reread: BTreeSet<Utf8PathBuf>,
     keep: BTreeSet<Utf8PathBuf>,
+    held: BTreeSet<Utf8PathBuf>,
     open: BTreeSet<Utf8PathBuf>,
 ) -> resolver::Previous {
     let known = state
@@ -80,6 +81,7 @@ pub(crate) fn previous(
             .collect(),
         reread,
         keep,
+        held,
         open,
     }
 }
@@ -344,6 +346,11 @@ impl Plan {
         }
     }
 
+    /// Forgets the new places of `docs`, which the writer left as they were ([`holding`]).
+    pub(crate) fn hold(&mut self, docs: &BTreeSet<DocId>) {
+        self.moved.retain(|(moved, _)| !docs.contains(&moved.doc));
+    }
+
     /// The file of the new document that takes the place of `doc`, which had another format.
     pub(crate) fn replaced_at(&self, doc: DocId) -> Option<&Utf8Path> {
         let mut added = self.added.iter();
@@ -535,6 +542,22 @@ pub(crate) fn discarding(
         true => Unsaved::Keep,
         false => Unsaved::Discard,
     };
+    change
+}
+
+/// `change` without what makes the documents `docs` leave the project: they stay in `snapshot`, with the rights they
+/// have there.
+pub(crate) fn holding(
+    mut change: ExternalChange,
+    snapshot: &Snapshot,
+    docs: &BTreeSet<DocId>,
+) -> ExternalChange {
+    change.removed.retain(|doc| !docs.contains(doc));
+    for moved in change.moved.iter_mut().filter(|m| docs.contains(&m.doc)) {
+        if let Some(document) = snapshot.document(moved.doc) {
+            moved.editable = document.editable();
+        }
+    }
     change
 }
 

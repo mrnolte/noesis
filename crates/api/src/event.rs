@@ -192,7 +192,8 @@ pub struct ModelChanged {
     pub documents_removed: Vec<DocIdDto>,
     /// Documents whose files were renamed, are gone or there again, or whose lock changed.
     pub documents_moved: Vec<DocIdDto>,
-    /// Documents whose undo steps went because their files changed on disk: the UI shows it.
+    /// Documents whose undo steps went because their files changed on disk, or because a step changed a document that
+    /// left the project too: the UI shows it.
     pub undo_forgotten: Vec<DocIdDto>,
     /// The axioms whose rows changed: the UI patches only these.
     pub axioms: AxiomChanges,

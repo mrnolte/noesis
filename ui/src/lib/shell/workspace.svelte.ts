@@ -776,9 +776,16 @@ export class Workspace {
       const docs = [...new Set([...event.changed_docs, ...event.documents_added, ...moved])].filter((doc) => now.has(doc));
       if (docs.length === 0 && event.undo_forgotten.length === 0) return;
       // Taken over silently (no unsaved changes) and the undo steps that went: said in the status bar.
-      const files = docs.map((doc) => this.fileName(doc));
-      const shown = files.length > 3 ? `${files.slice(0, 3).join(", ")} +${files.length - 3}` : files.join(", ");
-      const applied = files.length > 0 ? msg("merge-applied-to", { files: shown }) : msg("merge-applied");
+      const named = (docs: number[]) => {
+        const files = docs.map((doc) => this.fileName(doc));
+        return files.length > 3 ? `${files.slice(0, 3).join(", ")} +${files.length - 3}` : files.join(", ");
+      };
+      // An ontology that left the project took steps of others along; no file of theirs changed.
+      if (docs.length === 0) {
+        this.notify({ kind: "info", text: msg("undo-steps-gone", { files: named(event.undo_forgotten) }) });
+        return;
+      }
+      const applied = msg("merge-applied-to", { files: named(docs) });
       this.notify({ kind: "info", text: event.undo_forgotten.length > 0 ? msg("merge-undo-cleared", { what: applied }) : applied });
     });
   }

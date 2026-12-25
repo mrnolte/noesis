@@ -70,7 +70,8 @@ pub struct ChangeSet {
     /// Documents written to their files: new file state, and clean unless they changed meanwhile. Not a
     /// change of their content, so no part of [`documents`](ChangeSet::documents).
     pub saved: BTreeSet<DocId>,
-    /// Documents whose undo steps went because their files changed outside the writer: the UI shows it.
+    /// Documents whose undo steps went because their files changed outside the writer, or because a step changed a
+    /// document that was removed too: the UI shows it.
     /// Not a change of the model.
     pub undo_forgotten: BTreeSet<DocId>,
 }

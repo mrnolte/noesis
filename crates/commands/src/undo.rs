@@ -367,6 +367,12 @@ impl UndoStack {
         (removed, touched)
     }
 
+    /// The documents the steps to redo change.
+    pub(crate) fn redo_documents(&self) -> BTreeSet<DocId> {
+        let documents = self.redo.iter().flat_map(|entry| &entry.documents);
+        documents.copied().collect()
+    }
+
     /// The top undo entry.
     #[cfg(test)]
     pub(crate) fn top(&self) -> Option<&Entry> {

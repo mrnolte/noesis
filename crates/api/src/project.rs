@@ -126,6 +126,9 @@ pub(crate) struct ProjectState {
     pub(crate) web: Arc<crate::diagnostic::web::Probes>,
     pub(crate) root: Utf8PathBuf,
     pub(crate) documents: Vec<DocumentRecord>,
+    /// Those of `documents` whose files the settings leave out: they are still part of the project for the work of the
+    /// user that hangs on them ([`Core`](crate::Core) lets them go after it).
+    pub(crate) left_out: BTreeSet<DocId>,
     pub(crate) problems: Vec<resolver::Problem>,
     /// The texts of the catalogs, for the columns of their problems.
     pub(crate) catalogs: HashMap<Utf8PathBuf, String>,
@@ -497,6 +500,7 @@ impl ProjectState {
             default_name: crate::names::default_project_name(&target),
             root: loaded.root.clone(),
             documents: Vec::new(),
+            left_out: BTreeSet::new(),
             problems: std::mem::take(&mut loaded.problems),
             catalogs: std::mem::take(&mut loaded.catalogs)
                 .into_iter()

@@ -249,6 +249,8 @@ pub(crate) struct Session {
     externally_changed: Mutex<BTreeMap<DocId, FileVersion>>,
     /// The documents the windows show in tabs ([`Core::show_documents`]).
     tabs: Mutex<BTreeSet<DocId>>,
+    /// The documents being saved, each as often as a save of it is under way ([`Session::saving`]).
+    saves: Mutex<Vec<DocId>>,
     /// What the user decided about saving documents.
     choices: Mutex<Choices>,
     /// The last transaction refused for something the user decides about, until they do
@@ -370,6 +372,9 @@ type CachedImport = (Arc<model::Document>, Arc<ParsedOntology>);
 /// The writer's answer to input: the result and the text of the document after it.
 type InputReply = (Result<Applied, Rejection>, Option<Arc<SourceText>>);
 
+/// Makes the change of a [`Request::External`].
+type BuildExternal = Box<dyn FnOnce(&model::Snapshot, &BTreeSet<DocId>) -> ExternalChange + Send>;
+
 /// What the writer thread does for the other threads.
 enum Request {
     Load {
@@ -434,9 +439,12 @@ enum Request {
         done: bool,
         reply: Sender<()>,
     },
-    /// Applies files changed on disk: `build` makes the change on the writer's latest snapshot.
+    /// The documents the steps to redo change.
+    RedoDocuments { reply: Sender<BTreeSet<DocId>> },
+    /// Applies files changed on disk: `build` makes the change on the writer's latest snapshot, knowing the documents
+    /// the steps to redo change.
     External {
-        build: Box<dyn FnOnce(&model::Snapshot) -> ExternalChange + Send>,
+        build: BuildExternal,
         /// With what the writer applied, the snapshot it left.
         reply: Sender<Result<(ExternalApplied, model::Snapshot), ExternalRejection>>,
     },

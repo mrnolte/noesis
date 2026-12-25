@@ -89,6 +89,7 @@ fn previous(project: &Project) -> Previous {
             .collect(),
         reread: BTreeSet::new(),
         keep: BTreeSet::new(),
+        held: BTreeSet::new(),
         open: BTreeSet::new(),
     }
 }
@@ -678,6 +679,35 @@ fn excluding_an_imported_project_file_makes_it_external_in_place() {
     assert!(reload.removed.is_empty(), "{:?}", reload.removed);
 }
 
+/// Whether its file changed or not, and whether its content is kept or read again.
+#[test]
+fn a_held_document_stays_in_the_project_that_excludes_it() {
+    let s = Setup::new();
+    let b = s.project.write("b.ttl", &ontology("http://e/b", &[]));
+    let iri = resolver::file_iri(&b);
+    s.project.write("a.ttl", &ontology("http://e/a", &[&iri]));
+    let project = s.open();
+    let mut excluding = options(&s.cache.path);
+    excluding.excluded.insert(b.clone());
+    for (changed_too, keep) in [(false, false), (true, false), (true, true)] {
+        if changed_too {
+            s.project.write("b.ttl", &ontology("http://e/b2", &[]));
+        }
+        let mut before = previous(&project);
+        before.held.insert(b.clone());
+        if keep {
+            before.keep.insert(b.clone());
+        }
+        let group = s.tasks.group("Reload", tasks::TaskKind::Load, true);
+        let changed = BTreeSet::from([s.project.path.clone()]);
+        let reload =
+            reload(before, &changed, &excluding, &group).unwrap_or_else(|e| panic!("reload: {e}"));
+        assert!(reload.moved.is_empty(), "{:?}", reload.moved);
+        assert!(reload.removed.is_empty(), "{:?}", reload.removed);
+        assert_eq!(reload.changed.len(), usize::from(changed_too && !keep));
+    }
+}
+
 #[test]
 fn a_single_file_that_failed_loads_once_fixed() {
     let s = Setup::new();
@@ -695,6 +725,7 @@ fn a_single_file_that_failed_loads_once_fixed() {
         failed: vec![file.clone()],
         reread: BTreeSet::new(),
         keep: BTreeSet::new(),
+        held: BTreeSet::new(),
         open: BTreeSet::new(),
     };
     let group = s.tasks.group("Reload", tasks::TaskKind::Load, true);

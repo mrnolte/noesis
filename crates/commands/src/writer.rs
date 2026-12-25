@@ -239,9 +239,10 @@ impl Writer {
     /// the base of the dirty flag. Its source text goes: the new one is mapped as a task and attached with
     /// [`attach_source`](Writer::attach_source) if [`Reloaded::pending`] says so. Its undo steps go
     /// ([`forget_undo`](Writer::forget_undo)); [`ChangeSet::undo_forgotten`] names the documents that lost
-    /// steps. A reloaded document whose file is the one the writer knows and that has no unsaved changes is left as
-    /// it is: its own write or a touch. A document whose file is gone or there again is only marked so. Moved
-    /// documents keep their id and undo steps; removed ones go as in [`remove_documents`](Writer::remove_documents).
+    /// steps, also to a removed one. A reloaded document whose file is the one the writer knows and that has no unsaved
+    /// changes is left as it is: its own write or a touch. A document whose file is gone or there again is only marked
+    /// so. Moved documents keep their id and undo steps; removed ones go as in
+    /// [`remove_documents`](Writer::remove_documents).
     pub fn apply_external(
         &mut self,
         external: ExternalChange,
@@ -403,12 +404,12 @@ impl Writer {
         }
         self.pending.extend(added_pending);
         let docs: BTreeSet<DocId> = reloaded.iter().map(|(doc, _)| *doc).collect();
-        let (_, forgotten) = self.undo.forget_documents(&docs);
+        let without: BTreeSet<DocId> = docs.union(&changed.documents_removed).copied().collect();
+        let (_, forgotten) = self.undo.forget_documents(&without);
         changed.undo_forgotten = forgotten
             .into_iter()
             .filter(|doc| snapshot.document(*doc).is_some())
             .collect();
-        self.undo.forget(&changed.documents_removed);
         tracing::debug!(
             reloaded = ?docs,
             added = ?changed.documents_added,
@@ -676,6 +677,11 @@ impl Writer {
         );
         applied.changed.saved.insert(doc);
         Ok(merge::Merged { applied, conflicts })
+    }
+
+    /// The documents the steps to redo change.
+    pub fn redo_documents(&self) -> BTreeSet<DocId> {
+        self.undo.redo_documents()
     }
 
     /// Removes the undo and redo steps that change one of `docs`, after those documents changed outside the

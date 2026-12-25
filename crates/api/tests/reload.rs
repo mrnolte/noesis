@@ -10,6 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use api::dto::{CommandDto, RevisionDto, TransactionDto};
+use api::source::{InputDto, TextEditDto};
 use api::{
     ApiError, CloseOptions, Core, DocId, Event, Layer, ModelChanged, OpenOptions, ProjectInfo,
     ReloadOptions, SettingValueDto, options,
@@ -1930,9 +1931,276 @@ fn exclude_b(folder: &Folder, events: &Receiver<Event>) {
     while !changed(events.recv_timeout(GUARD).unwrap_or_else(|e| panic!("{e}"))) {}
 }
 
-/// An excluded file stays loaded for its unsaved changes alone, also while a tab shows it.
+/// Takes back the change of [`change`] by hand.
+fn change_back(core: &Core, doc: DocId) {
+    core.execute(TransactionDto {
+        label: api::foreign("Remove prefix"),
+        commands: vec![CommandDto::RemovePrefix {
+            doc: doc.into(),
+            prefix: "ex".to_owned(),
+        }],
+        expected: latest(core),
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+}
+
+fn undo(core: &Core) {
+    let applied = core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(applied.effect);
+}
+
+fn redo(core: &Core) {
+    let applied = core.redo().unwrap_or_else(|e| panic!("{e}"));
+    assert!(applied.effect, "nothing to redo");
+}
+
+/// Undo passes the saved state without closing the tab, and redo goes on from there; no other reload takes the
+/// ontology away meanwhile.
 #[test]
-fn an_excluded_file_goes_once_its_changes_are_undone() {
+fn an_excluded_file_stays_in_its_tab_while_undo_and_redo_pass_the_saved_state() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, true);
+    let (a, b) = (doc(&info, "a.ttl"), doc(&info, "b.ttl"));
+    show(&core, &[a, b]);
+    change(&core, b);
+    exclude_b(&folder, &core.subscribe());
+    undo(&core);
+    assert!(is_loaded(&core, b), "its tab shows it");
+    reload(&core, &[&folder.write("a.ttl", &with_d(A_TTL))]);
+    let kept = core.view_document(b).unwrap_or_else(|e| panic!("{e}"));
+    assert!(kept.doc.editable && !kept.doc.dirty);
+    redo(&core);
+    assert!(has_prefix(&core, b));
+    undo(&core);
+    // Its last tab closed, the step to redo still needs it, until another step takes that away.
+    show(&core, &[a]);
+    assert!(is_loaded(&core, b));
+    change(&core, a);
+    assert!(!is_loaded(&core, b));
+    undo(&core);
+    assert!(!has_prefix(&core, a));
+}
+
+/// Without a tab too, the step to redo keeps it; what empties the redo stack lets it go.
+#[test]
+fn an_excluded_file_stays_as_long_as_a_step_to_redo_needs_it() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, true);
+    let b = doc(&info, "b.ttl");
+    change(&core, b);
+    exclude_b(&folder, &core.subscribe());
+    for _ in 0..2 {
+        undo(&core);
+        assert!(is_loaded(&core, b));
+        redo(&core);
+        assert!(has_prefix(&core, b));
+    }
+    undo(&core);
+    // A step on files is one like any other.
+    core.set_setting(
+        Layer::Project,
+        options::PROJECT_NAME.key(),
+        Some(SettingValueDto::Text("other".to_owned())),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!is_loaded(&core, b));
+}
+
+/// Typing passes the saved state too: the tab stays and takes what follows. Its last tab closed, it goes.
+#[test]
+fn an_excluded_file_stays_in_its_tab_while_it_is_typed_in() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, true);
+    let b = doc(&info, "b.ttl");
+    show(&core, &[b]);
+    let opened = core
+        .open_source(b, "main", None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let end = opened.view.text.encode_utf16().count();
+    let mut base = opened.view.version;
+    let mut seq = 0;
+    let mut typed = |from: usize, to: usize, text: &str| {
+        seq += 1;
+        let result = core
+            .input_text(
+                InputDto {
+                    editor: opened.editor,
+                    seq,
+                    base,
+                    edits: vec![TextEditDto {
+                        from,
+                        to,
+                        text: text.to_owned(),
+                    }],
+                },
+                "main",
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(result.applied && result.resync.is_none(), "{result:?}");
+        base = result.version;
+    };
+    typed(end, end, "# x");
+    exclude_b(&folder, &core.subscribe());
+    typed(end, end + 3, "");
+    assert!(is_loaded(&core, b), "its tab shows it");
+    typed(end, end, "# y");
+    assert_eq!(text(&core, b), format!("{B_TTL}# y"));
+    typed(end, end + 3, "");
+    show(&core, &[]);
+    assert!(!is_loaded(&core, b));
+}
+
+/// Saved, it goes at once, and what goes with it of the history of others is told.
+#[test]
+fn an_excluded_file_tells_whose_steps_go_with_it() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, true);
+    let (a, b) = (doc(&info, "a.ttl"), doc(&info, "b.ttl"));
+    show(&core, &[a, b]);
+    let commands = [a, b].map(|doc| CommandDto::SetPrefix {
+        doc: doc.into(),
+        prefix: "ex".to_owned(),
+        namespace: "http://example.org/ex#".to_owned(),
+    });
+    core.execute(TransactionDto {
+        label: api::foreign("Set prefixes"),
+        commands: commands.to_vec(),
+        expected: latest(&core),
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    let events = core.subscribe();
+    exclude_b(&folder, &events);
+    let report = save(&core, b);
+    assert_eq!(report.saved, vec![b.into()], "{:?}", report.failed);
+    assert!(!is_loaded(&core, b));
+    let told: Vec<_> = external(&events)
+        .into_iter()
+        .filter(|e| e.documents_removed == [b.into()])
+        .flat_map(|e| e.undo_forgotten)
+        .collect();
+    assert_eq!(told, [a.into()]);
+    let steps = core.undo_state().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((steps.undo_len, steps.redo_len), (0, 0), "{steps:?}");
+}
+
+/// Another ontology imports it, by its path or through a catalog: with unsaved changes it can still be changed and
+/// saved; then it is an import from outside like any other.
+#[test]
+fn an_excluded_import_can_be_saved_as_long_as_it_has_unsaved_changes() {
+    const CATALOG: &str = "<?xml version=\"1.0\"?>\n\
+        <catalog xmlns=\"urn:oasis:names:tc:entity:xmlns:xml:catalog\">\n\
+        <uri name=\"http://example.org/b\" uri=\"b.ttl\"/>\n</catalog>\n";
+    for by_catalog in [true, false] {
+        let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+        if by_catalog {
+            folder.write("catalog-v001.xml", CATALOG);
+        } else {
+            let file = folder.path.join("b.ttl").as_str().replace('\\', "/");
+            let by_path = format!("<file:///{}>", file.trim_start_matches('/'));
+            folder.write("a.ttl", &A_TTL.replace("<http://example.org/b>", &by_path));
+        }
+        let core = core();
+        let info = open(&core, &folder, false);
+        let b = doc(&info, "b.ttl");
+        change(&core, b);
+        set_files(&core, settings::options::PROJECT_EXCLUDE.key(), &["b.ttl"]);
+        let view = || core.view_document(b).unwrap_or_else(|e| panic!("{e}"));
+        assert!(view().doc.dirty && view().doc.editable, "{by_catalog}");
+        let report = save(&core, b);
+        assert_eq!(report.saved, vec![b.into()], "{:?}", report.failed);
+        let saved = fs::read_to_string(folder.path.join("b.ttl"));
+        assert!(saved.is_ok_and(|text| text.contains("@prefix ex:")));
+        assert!(!view().doc.dirty && !view().doc.editable, "{by_catalog}");
+    }
+}
+
+/// Changed while the project was already taking the exclusion over, it is as if it had been changed before.
+#[test]
+fn an_import_changed_while_it_is_being_excluded_can_be_saved() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let file = folder.path.join("b.ttl").as_str().replace('\\', "/");
+    let by_path = format!("<file:///{}>", file.trim_start_matches('/'));
+    folder.write("a.ttl", &A_TTL.replace("<http://example.org/b>", &by_path));
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    let hold = tasks::pause::hold("reload.started");
+    let excluding = {
+        let core = core.clone();
+        thread::spawn(move || {
+            set_files(&core, settings::options::PROJECT_EXCLUDE.key(), &["b.ttl"]);
+        })
+    };
+    assert!(hold.reached(GUARD));
+    change(&core, b);
+    hold.release();
+    assert!(excluding.join().is_ok());
+    let view = || core.view_document(b).unwrap_or_else(|e| panic!("{e}"));
+    assert!(view().doc.dirty && view().doc.editable);
+    let report = save(&core, b);
+    assert_eq!(report.saved, vec![b.into()], "{:?}", report.failed);
+    assert!(!view().doc.editable, "an import from outside by now");
+}
+
+/// Merged with its file, which changed on disk, it stays for what is still unsaved.
+#[test]
+fn an_excluded_file_merges_what_changed_on_disk() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, false);
+    let b = doc(&info, "b.ttl");
+    change(&core, b);
+    reload(&core, &[&folder.write("b.ttl", &with_d(B_TTL))]);
+    set_files(&core, settings::options::PROJECT_EXCLUDE.key(), &["b.ttl"]);
+    let before = components(&core, b);
+    let report = core.merge_external(&[b]).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report.failed, []);
+    assert_eq!(components(&core, b), before + 1);
+    assert_eq!(marks(&core, b), (false, true));
+    save(&core, b);
+    assert!(!is_loaded(&core, b));
+}
+
+/// Changed back while a save writes the change: the ontology stays until the save is over, and then as the file does
+/// not hold what it holds.
+#[test]
+fn an_excluded_file_changed_back_while_it_is_saved_stays() {
+    let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
+    let core = core();
+    let info = open(&core, &folder, true);
+    let b = doc(&info, "b.ttl");
+    change(&core, b);
+    exclude_b(&folder, &core.subscribe());
+    let hold = tasks::pause::hold("save.prepared");
+    let saver = {
+        let core = core.clone();
+        thread::spawn(move || save(&core, b))
+    };
+    assert!(hold.reached(GUARD));
+    change_back(&core, b);
+    assert!(is_loaded(&core, b), "it is being saved");
+    // Nor does another reload take it.
+    reload(&core, &[&folder.write("a.ttl", &with_d(A_TTL))]);
+    assert!(is_loaded(&core, b), "it is being saved");
+    hold.release();
+    let report = saver.join().unwrap_or_else(|_| panic!("save panicked"));
+    assert_eq!(report.saved, vec![b.into()], "{:?}", report.failed);
+    let read = || fs::read_to_string(folder.path.join("b.ttl")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(read().contains("@prefix ex:"));
+    assert_eq!(marks(&core, b), (false, true), "the file holds the change");
+    // Saved once more, both hold the same, and it goes.
+    save(&core, b);
+    assert_eq!(read(), B_TTL);
+    assert!(!is_loaded(&core, b));
+}
+
+/// An excluded file stays loaded for its unsaved changes alone; discarded, they go, also while a tab shows it.
+#[test]
+fn an_excluded_file_goes_once_its_changes_are_discarded() {
     let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
     let core = core();
     let info = open(&core, &folder, true);
@@ -1944,7 +2212,11 @@ fn an_excluded_file_goes_once_its_changes_are_undone() {
     let events = core.subscribe();
     exclude_b(&folder, &events);
     assert!(is_loaded(&core, b), "it has unsaved changes");
-    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    let discard = ReloadOptions {
+        discard_unsaved: true,
+    };
+    core.reload_documents(&[b], &discard)
+        .unwrap_or_else(|e| panic!("{e}"));
     assert!(!is_loaded(&core, b));
     // Told as removed, which closes its tab; its step is on neither stack, the one of the other ontology still is.
     let removed: Vec<_> = external(&events)
@@ -1962,9 +2234,9 @@ fn an_excluded_file_goes_once_its_changes_are_undone() {
     assert_eq!(text, B_TTL);
 }
 
-/// One whose file changed too: its version on disk was asked about until nothing was left to decide.
+/// One whose file changed too can still be saved; read again, no step to redo is left that needs it.
 #[test]
-fn an_excluded_file_that_changed_on_disk_goes_once_its_changes_are_undone() {
+fn an_excluded_file_that_changed_on_disk_goes_once_it_is_read_again() {
     let folder = project(&[("a.ttl", A_TTL), ("b.ttl", B_TTL)]);
     let core = core();
     let info = open(&core, &folder, true);
@@ -1977,7 +2249,9 @@ fn an_excluded_file_that_changed_on_disk_goes_once_its_changes_are_undone() {
     let kept = core.view_document(b).unwrap_or_else(|e| panic!("{e}"));
     assert!(kept.doc.dirty, "it has unsaved changes");
     assert!(kept.doc.editable, "which can still be saved");
-    core.undo().unwrap_or_else(|e| panic!("{e}"));
+    undo(&core);
+    assert!(is_loaded(&core, b));
+    reload(&core, &[&path]);
     assert!(!is_loaded(&core, b));
 }
 
@@ -1991,15 +2265,7 @@ fn an_excluded_file_goes_once_it_is_changed_back() {
     change(&core, b);
     set_files(&core, settings::options::PROJECT_EXCLUDE.key(), &["b.ttl"]);
     assert!(is_loaded(&core, b));
-    core.execute(TransactionDto {
-        label: api::foreign("Remove prefix"),
-        commands: vec![CommandDto::RemovePrefix {
-            doc: b.into(),
-            prefix: "ex".to_owned(),
-        }],
-        expected: latest(&core),
-    })
-    .unwrap_or_else(|e| panic!("{e}"));
+    change_back(&core, b);
     let text = fs::read_to_string(folder.path.join("b.ttl")).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(text, B_TTL);
     assert!(!is_loaded(&core, b));

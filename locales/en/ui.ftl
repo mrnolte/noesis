@@ -695,9 +695,9 @@ save-text-unsaved = The file has unsaved changes. They are lost if you close it 
 save-input-why = The ontology did not take your source edits. Continue to discard them, or cancel to keep editing.
 save-auto-failed = Auto-Save Failed: { $files }
 save-input-not-saved = Input Not Taken Is Not Saved: { $files }
-merge-applied = External Changes Applied
 merge-applied-to = External Changes Applied: { $files }
 merge-undo-cleared = { $what }; Undo History Cleared
+undo-steps-gone = Undo Steps Removed: { $files }
 
 ## Notifications
 

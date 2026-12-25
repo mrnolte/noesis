@@ -461,6 +461,17 @@ describe("workspace", () => {
     expect(w.undoForgotten).toEqual([]);
   });
 
+  it("steps_that_went_with_another_ontology_are_noted_with_whose_they_were", async () => {
+    mockIPC((cmd) => (cmd === "undo_state" ? undoState(7, null) : null), { shouldMockEvents: true });
+    mockWindows("main");
+    ws = opened();
+    ws.listen();
+    await emitCore("ModelChanged", externalChange(7, { documents_removed: [1], undo_forgotten: [0] }));
+    const w = ws;
+    await until(() => w.notice !== null);
+    expect(noticeText(w)).toBe("Undo Steps Removed: o0.ttl");
+  });
+
   it("silent_external_change_is_noted_in_the_status_bar", async () => {
     mockIPC((cmd) => (cmd === "undo_state" ? undoState(7, "Edit") : null), { shouldMockEvents: true });
     mockWindows("main");

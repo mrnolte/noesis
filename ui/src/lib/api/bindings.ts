@@ -2370,7 +2370,10 @@ export type ModelChanged = {
 	documents_removed: DocIdDto[],
 	/**  Documents whose files were renamed, are gone or there again, or whose lock changed. */
 	documents_moved: DocIdDto[],
-	/**  Documents whose undo steps went because their files changed on disk: the UI shows it. */
+	/**
+	 *  Documents whose undo steps went because their files changed on disk, or because a step changed a document that
+	 *  left the project too: the UI shows it.
+	 */
 	undo_forgotten: DocIdDto[],
 	/**  The axioms whose rows changed: the UI patches only these. */
 	axioms: AxiomChanges,

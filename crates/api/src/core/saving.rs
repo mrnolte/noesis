@@ -90,7 +90,13 @@ impl Core {
     /// are taken before the files are read, so that a file saved meanwhile is never merged as an older read.
     pub fn merge_external(&self, docs: &[DocId]) -> Result<MergeReport, ApiError> {
         let report = self.merge(docs)?;
-        self.unload_excluded();
+        self.let_go(
+            &report
+                .merged
+                .iter()
+                .map(|merged| merged.doc.into())
+                .collect(),
+        );
         Ok(report)
     }
 
@@ -129,12 +135,16 @@ impl Core {
             .filter(|info| others.contains(&info.id) && !wanted.contains(&info.id))
             .map(|info| info.path.clone())
             .collect();
+        // Merging makes nothing leave the project, also not what the settings leave out by now.
+        let of_project = |info: &&DocumentRecord| info.origin == project::Origin::Project;
+        let held = state.documents.iter().filter(of_project);
+        let held = held.map(|info| info.path.clone()).collect();
         let open = snapshot
             .documents()
             .filter(|document| document.gone())
             .map(|document| document.path().to_owned())
             .collect();
-        let previous = reload::previous(&state, &snapshot, paths.clone(), keep, open);
+        let previous = reload::previous(&state, &snapshot, paths.clone(), keep, held, open);
         let name = self.display_name(&state);
         let group = self.inner.tasks.group(
             msg!("task-merge", name = text(name)),
@@ -556,7 +566,8 @@ impl Core {
                 }
             }
             self.read_changed_since(state, &changed_since);
-            self.unload_excluded();
+            // Also those a save that failed kept, and those whose tabs closed meanwhile.
+            self.let_go(&report.saved.iter().map(|doc| (*doc).into()).collect());
             // The question is about the version known last, as every other window is told.
             let versions = state.session.disk_versions();
             let latest = self.inner.snapshots.latest();
@@ -595,6 +606,8 @@ impl Core {
     /// changes.
     fn save_one(&self, session: &Arc<Session>, doc: DocId) -> Result<bool, ApiError> {
         let state = self.project_of(session)?;
+        // Before the snapshot, until the save is recorded: nothing unloads the document meanwhile.
+        let _saving = session.saving(doc);
         // Before the snapshot: a save of the file under way is recorded by then.
         let _turn = self.inner.turns.take([path_of(&state, doc)?]);
         let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
@@ -624,6 +637,7 @@ impl Core {
         let path = job.path.clone();
         let hash = ContentHash::of(&job.bytes);
         self.inner.own_writes.insert(&path, hash);
+        tasks::pause::point("save.prepared");
         let result = commands::save::write(&job, &options)
             .map_err(ApiError::from)
             .and_then(|file| {
@@ -651,6 +665,41 @@ impl Core {
         self.project()
             .map(|state| Arc::clone(&state.session))
             .unwrap_or_default()
+    }
+}
+
+impl Session {
+    /// Notes that `doc` is being saved, until the guard goes.
+    fn saving(self: &Arc<Self>, doc: DocId) -> Saving {
+        self.lock_saves().push(doc);
+        Saving {
+            session: Arc::clone(self),
+            doc,
+        }
+    }
+
+    /// The documents being saved.
+    pub(super) fn saved_now(&self) -> BTreeSet<DocId> {
+        self.lock_saves().iter().copied().collect()
+    }
+
+    fn lock_saves(&self) -> std::sync::MutexGuard<'_, Vec<DocId>> {
+        self.saves.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A save under way ([`Session::saving`]).
+struct Saving {
+    session: Arc<Session>,
+    doc: DocId,
+}
+
+impl Drop for Saving {
+    fn drop(&mut self) {
+        let mut saves = self.session.lock_saves();
+        if let Some(at) = saves.iter().position(|doc| *doc == self.doc) {
+            saves.swap_remove(at);
+        }
     }
 }
 
