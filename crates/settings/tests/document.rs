@@ -1117,6 +1117,12 @@ fn a_cleared_side_of_a_target_goes_whatever_it_held() {
             &sides(Some(&["QL"]), None),
             Some("ontology = \"QL\"\nclosure = [7]\n"),
         ),
+        // Written although it has the text already, since it holds something else besides.
+        (
+            "ontology = [\"EL\", 7]\n",
+            &sides(Some(&["EL"]), None),
+            Some("ontology = \"EL\"\n"),
+        ),
     ] {
         let after = after.map_or("version = 1\n".to_owned(), |after| {
             format!("{entry}{after}")

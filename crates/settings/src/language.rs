@@ -131,15 +131,21 @@ pub(crate) fn target_texts(item: Option<&Item>, mut other: impl FnMut(&Value)) -
         .collect()
 }
 
-/// Whether `item`, a side of an entry, holds anything, be it no text.
-fn holds_something(item: &Item) -> bool {
+/// The targets `item`, a side of an entry, holds, and whether it holds anything else.
+fn held(item: &Item) -> (Vec<String>, bool) {
     let mut other = item.as_value().is_none();
     let texts = target_texts(Some(item), |_| other = true);
+    (texts, other)
+}
+
+/// Whether `item`, a side of an entry, holds anything, be it no text.
+fn holds_something(item: &Item) -> bool {
+    let (texts, other) = held(item);
     other || !texts.is_empty()
 }
 
 /// Sets the given `sides` of the targets of `file` in `doc`; one that is `None` stays as it is written, as does one that
-/// has its targets already. The entry goes if no side holds anything then. `false` if nothing changes.
+/// has its targets already and nothing else. The entry goes if no side holds anything then. `false` if nothing changes.
 pub(crate) fn set_sides(
     doc: &mut SettingsDocument,
     root: &Utf8Path,
@@ -202,7 +208,8 @@ pub(crate) fn set_sides(
         .ok_or_else(|| syntax(root, Unfit::LostEntry("language.target".to_owned())))?;
     for (key, texts) in sides {
         let Some(texts) = texts else { continue };
-        if !texts.is_empty() && target_texts(table.get(key), |_| {}) == *texts {
+        let is = table.get(key).map(held);
+        if !texts.is_empty() && is.is_some_and(|(is, other)| !other && is == *texts) {
             continue;
         }
         match texts.as_slice() {
