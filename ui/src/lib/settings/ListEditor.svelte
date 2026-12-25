@@ -33,6 +33,7 @@
     clean,
     named,
     fault = () => null,
+    hint = () => null,
     onchange,
     row,
   }: {
@@ -48,6 +49,8 @@
     named: (entry: T) => string;
     /** What does not fit in the entry at the place `at` of `value`. */
     fault?: (at: number) => string | null;
+    /** What is worth knowing of the entry `entry`, though it fits. */
+    hint?: (entry: T) => string | null;
     onchange: (value: T[]) => void;
     row: Snippet<[Shown]>;
   } = $props();
@@ -133,6 +136,7 @@
       {@const place = places[at]}
       {@const why = place === null ? null : fault(place)}
       {@const entry = named(of.entry)}
+      {@const told = why === null && place !== null ? hint(value[place]) : null}
       <li onkeydown={(event) => onkeydown(event, at)}>
         <div class="row">
           <div class="entry">
@@ -141,7 +145,7 @@
               set: (entry) => put(rows.map((other) => (other.key === of.key ? { ...other, entry } : other))),
               place: at + 1,
               bad: why !== null,
-              describedby: why === null ? describedby : `${id}-${of.key} ${describedby}`,
+              describedby: why === null && told === null ? describedby : `${id}-${of.key} ${describedby}`,
             })}
           </div>
           <div class="acts">
@@ -151,6 +155,7 @@
           </div>
         </div>
         {#if why !== null}<div class="bad" id="{id}-{of.key}">{@html icons.warningCircle}<Prose text={why} /></div>{/if}
+        {#if told !== null}<div class="told" id="{id}-{of.key}">{told}</div>{/if}
       </li>
     {/each}
   </ul>
@@ -198,6 +203,11 @@
     font-size: var(--size-list);
     color: var(--error-text);
     overflow-wrap: anywhere;
+  }
+  .told {
+    margin: 2px 0;
+    font-size: var(--size-list);
+    color: var(--text-muted);
   }
   .bad :global(svg) {
     flex: none;

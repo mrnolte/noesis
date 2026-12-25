@@ -1,0 +1,319 @@
+// The page of the project in the settings dialog: its lists of files and the language targets of its ontologies.
+
+import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { flushSync } from "svelte";
+import { afterEach, expect, it } from "vitest";
+import type { SettingChangeDto, SettingLayer, SettingsStateDto, SettingValueDto, TargetSide } from "../api/bindings";
+import { foreign } from "../i18n/i18n.svelte";
+import { uiSettings } from "../settings.svelte";
+import { Workspace } from "../shell/workspace.svelte";
+import * as core from "../../test/settings";
+import { cleanUp, emitCore, mountTest, uiSettingsOf, until } from "../../test/helpers";
+import SettingsDialog from "./SettingsDialog.svelte";
+
+const TARGETS = "language.target";
+const LOCKED = "project.locked";
+const EXCLUDE = "project.exclude";
+
+let ws: Workspace | null = null;
+let closed = 0;
+afterEach(() =>
+  cleanUp({
+    afterUnmount: () => {
+      ws?.stop();
+      ws = null;
+      closed = 0;
+    },
+  }),
+);
+
+const list = (...value: string[]): SettingValueDto => ({ type: "List", value });
+const sides = (ontology: string[] | null, closure: string[] | null): SettingValueDto => ({ type: "Targets", value: { ontology, closure } });
+
+interface Wrong {
+  layer: SettingLayer;
+  key: string;
+  entry: string | null;
+  side: TargetSide | null;
+}
+
+/** The settings files of a project. */
+class Files {
+  targets: Record<string, [ontology: string[], closure: string[]]> = {};
+  lists: { layer: SettingLayer; key: string; value: SettingValueDto }[] = [];
+  problems: Wrong[] = [];
+  /** The entries of lists that name a file. */
+  there: string[] = [];
+  sent: SettingChangeDto[] = [];
+
+  state(): SettingsStateDto {
+    const file = (layer: SettingLayer) => ({ layer, path: "/s.toml", locked: null });
+    return {
+      project: "/p",
+      files: [file("User"), file("Project"), file("ProjectLocal")],
+      options: core.SCHEMA.map(({ key, default: value }) => {
+        const set = this.lists.filter((of) => of.key === key).map(({ layer, value }) => ({ layer, value }));
+        return {
+          key,
+          value: set.at(-1)?.value ?? value,
+          origin: set.at(-1)?.layer ?? "Default",
+          set,
+          entries: key === TARGETS ? Object.entries(this.targets).map(([name, [ontology, closure]]) => ({ layer: "Project", name, value: sides(ontology, closure) })) : [],
+          problems: this.problems.filter((of) => of.key === key).map(({ layer, entry, side }) => ({ layer, index: null, entry, side, message: foreign(`${side ?? "all"} does not fit`) })),
+        };
+      }),
+    };
+  }
+
+  change({ layer, key, entry, value }: SettingChangeDto) {
+    if (key !== TARGETS || entry === null) {
+      this.lists = this.lists.filter((of) => of.key !== key || of.layer !== layer);
+      this.problems = this.problems.filter((of) => of.key !== key || of.layer !== layer);
+      if (value !== null) this.lists.push({ layer, key, value });
+      return;
+    }
+    const set = value?.type === "Targets" ? value.value : { ontology: [], closure: [] };
+    const [ontology, closure] = this.targets[entry] ?? [[], []];
+    this.targets[entry] = [set.ontology ?? ontology, set.closure ?? closure];
+    if (this.targets[entry].every((side) => side.length === 0)) delete this.targets[entry];
+    const mended = (side: TargetSide | null) => value === null || (side === "Ontology" && set.ontology !== null) || (side === "Closure" && set.closure !== null);
+    this.problems = this.problems.filter((of) => of.entry !== entry || !mended(of.side));
+  }
+}
+
+/** The dialog open on the page `page` over the project of `files`. */
+async function opened(files = new Files(), page = "project") {
+  mockIPC(
+    (cmd, args) => {
+      if (cmd === "settings_schema") return core.SCHEMA;
+      if (cmd === "settings_pages") return core.PAGES;
+      if (cmd === "rule_catalog") return core.CATALOG;
+      if (cmd === "suppressions") return [];
+      if (cmd === "settings_state") return structuredClone(files.state());
+      if (cmd === "check_setting") return { value: (args as { value: SettingValueDto }).value, faults: [] };
+      if (cmd === "entries_with_file") return (args as { entries: string[] }).entries.map((entry) => files.there.includes(entry));
+      if (cmd === "read_language_target") return (args as { text: string }).text.toUpperCase();
+      if (cmd === "change_settings") {
+        const { changes } = structuredClone(args) as unknown as { changes: SettingChangeDto[] };
+        files.sent.push(...changes);
+        for (const change of changes) files.change(change);
+      }
+      return null;
+    },
+    { shouldMockEvents: true },
+  );
+  mockWindows("main");
+  uiSettings.current ??= uiSettingsOf();
+  ws = new Workspace();
+  const doc = (key: string, origin: "Project" | "External") => ({ id: 0, path: { path: key, shown: key }, key, origin: { type: origin }, name: "", format: "Turtle" });
+  ws.project = { revision: 1, root: "/p", documents: [doc("sub/b.ttl", "Project"), doc("a.ttl", "Project"), doc("/x/far.ttl", "External")], current: null, name: "p", has_settings: true } as unknown as Workspace["project"];
+  ws.settingsPage = page;
+  await ws.listen();
+  mountTest(SettingsDialog, { target: document.body, props: { ws, onclose: () => closed++ } });
+  await until(() => document.querySelector("[data-key]") !== null);
+  return files;
+}
+
+const words = (element: Element | null | undefined) => (element?.textContent ?? "").replace(/\s+/g, " ").trim();
+const option = (key: string) => document.querySelector<HTMLElement>(`[data-key="${key}"]`)!;
+const row = (file: string) => option(TARGETS).querySelector<HTMLElement>(`[data-entry="${file}"]`);
+const cells = (file: string) => [...row(file)!.querySelectorAll<HTMLButtonElement>("td .pill")];
+const shown = (file: string) => cells(file).map(words);
+const popup = () => document.querySelector<HTMLElement>(".tpop");
+
+function button(name: string, within: ParentNode = document): HTMLButtonElement {
+  const found = [...within.querySelectorAll("button")].find((b) => words(b) === name);
+  if (!found) throw new Error(`no button ${name}`);
+  return found;
+}
+function press(name: string, within: ParentNode = document) {
+  button(name, within).focus();
+  button(name, within).click();
+  flushSync();
+}
+/** Turns the profiles `titles` on or off for a side of `file`. */
+async function choose(file: string, side: 0 | 1, ...titles: string[]) {
+  cells(file)[side].focus();
+  cells(file)[side].click();
+  await until(() => popup() !== null);
+  for (const title of titles) {
+    [...popup()!.querySelectorAll<HTMLElement>("[role=menuitemcheckbox]")].find((item) => words(item).endsWith(title))!.click();
+    flushSync();
+  }
+  press("OK", popup()!);
+  await until(() => popup() === null);
+}
+async function apply(files: Files) {
+  press("Apply");
+  await until(() => files.sent.length > 0 && button("Apply").disabled && !document.querySelector("[inert] .content"));
+}
+
+it("chosen_targets_wait_for_apply_and_send_the_side_changed", async () => {
+  const files = new Files();
+  files.targets = { "a.ttl": [["EL"], ["DL"]] };
+  await opened(files);
+  expect([...option(TARGETS).querySelectorAll<HTMLElement>("[data-entry]")].map((e) => e.dataset.entry)).toEqual(["a.ttl", "sub/b.ttl"]);
+  expect([shown("a.ttl"), shown("sub/b.ttl")]).toEqual([["EL", "DL"], ["none", "none"]]);
+  await choose("a.ttl", 0, "OWL 2 EL", "OWL 2 QL");
+  await choose("sub/b.ttl", 1, "OWL 2 RL");
+  expect([shown("a.ttl"), shown("sub/b.ttl")]).toEqual([["QL", "DL"], ["none", "RL"]]);
+  expect(files.sent).toEqual([]);
+  await apply(files);
+  expect(files.sent).toEqual([
+    { layer: "Project", key: TARGETS, entry: "a.ttl", value: sides(["QL"], null) },
+    { layer: "Project", key: TARGETS, entry: "sub/b.ttl", value: sides(null, ["RL"]) },
+  ]);
+  expect(shown("a.ttl")).toEqual(["QL", "DL"]);
+});
+
+it("targets_set_back_are_no_change", async () => {
+  const files = new Files();
+  files.targets = { "a.ttl": [["EL", "QL"], []] };
+  await opened(files);
+  await choose("a.ttl", 0, "OWL 2 EL");
+  await choose("a.ttl", 1, "OWL 2 DL");
+  expect(button("Apply").disabled).toBe(false);
+  await choose("a.ttl", 1, "OWL 2 DL");
+  await choose("a.ttl", 0, "OWL 2 EL");
+  expect(button("Apply").disabled).toBe(true);
+});
+
+it("escape_closes_the_choice_of_targets_alone", async () => {
+  await opened();
+  const cell = cells("a.ttl")[1];
+  cell.focus();
+  cell.click();
+  await until(() => popup()?.contains(document.activeElement) ?? false);
+  const escape = () => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  escape();
+  await until(() => popup() === null);
+  expect(closed).toBe(0);
+  await until(() => document.activeElement === cell);
+  escape();
+  expect(closed).toBe(1);
+});
+
+it("a_side_that_is_wrong_shows_until_it_is_set", async () => {
+  const files = new Files();
+  files.targets = { "a.ttl": [["EL"], ["ALX"]] };
+  files.problems = [{ layer: "Project", key: TARGETS, entry: "a.ttl", side: "Closure" }];
+  await opened(files);
+  const why = "In the project: Closure does not fit";
+  expect(words(row("a.ttl"))).toContain(why);
+  // The other side does not mend it, neither before nor after it is saved.
+  await choose("a.ttl", 0, "OWL 2 QL");
+  expect(words(row("a.ttl"))).toContain(why);
+  await apply(files);
+  expect(files.sent[0].value).toEqual(sides(["EL", "QL"], null));
+  expect(words(row("a.ttl"))).toContain(why);
+  cells("a.ttl")[1].click();
+  await until(() => popup() !== null);
+  const name = popup()!.querySelector("input")!;
+  name.value = "";
+  name.dispatchEvent(new Event("input", { bubbles: true }));
+  flushSync();
+  await until(() => !button("OK", popup()!).disabled);
+  press("OK", popup()!);
+  await until(() => popup() === null);
+  expect(words(row("a.ttl"))).not.toContain("does not fit");
+  files.sent = [];
+  await apply(files);
+  expect(files.sent[0].value).toEqual(sides(null, []));
+});
+
+it("targets_that_do_not_fit_can_be_removed", async () => {
+  const files = new Files();
+  files.targets = { "gone.ttl": [["EL"], []], "a.ttl": [["ALX"], ["DL"]], "/x/far.ttl": [["QL"], []] };
+  files.problems = [
+    { layer: "Project", key: TARGETS, entry: "gone.ttl", side: null },
+    { layer: "Project", key: TARGETS, entry: "a.ttl", side: "Ontology" },
+  ];
+  await opened(files);
+  // An ontology loaded from elsewhere has its targets like the project's own.
+  expect(shown("/x/far.ttl")).toEqual(["QL", "none"]);
+  expect(row("gone.ttl")!.querySelector(".pill")).toBeNull();
+  expect(words(row("gone.ttl"))).toContain("Ontology: EL; Imports Closure: none");
+  press("Remove", row("gone.ttl")!);
+  expect(row("gone.ttl")).toBeNull();
+  press("Remove", row("a.ttl")!);
+  expect([shown("a.ttl"), words(row("a.ttl")).includes("does not fit")]).toEqual([["none", "none"], false]);
+  await until(() => document.activeElement === cells("a.ttl")[0]);
+  // Set again, the entry is one of its own: nothing of the one before stays.
+  await choose("a.ttl", 0, "OWL 2 EL");
+  await apply(files);
+  expect(files.sent.map(({ entry, value }) => [entry, value])).toEqual([
+    ["gone.ttl", null],
+    ["a.ttl", sides(["EL"], [])],
+  ]);
+});
+
+it("targets_changed_elsewhere_say_so_for_the_side_changed_here", async () => {
+  const files = await opened();
+  const elsewhere = async (ontology: string[], closure: string[]) => {
+    files.targets = { "a.ttl": [ontology, closure] };
+    await emitCore("SettingsChanged", { keys: [TARGETS], layers: [TARGETS] });
+  };
+  await choose("a.ttl", 0, "OWL 2 EL");
+  await elsewhere([], ["DL"]);
+  await until(() => shown("a.ttl").join() === "EL,DL");
+  expect(words(row("a.ttl"))).not.toContain("Changed elsewhere");
+  // Changed only now, the other side is compared with what it was then.
+  await choose("a.ttl", 1, "OWL 2 QL");
+  expect(words(row("a.ttl"))).not.toContain("Changed elsewhere");
+  await elsewhere(["RL"], ["DL"]);
+  await until(() => words(row("a.ttl")).includes("Changed elsewhere: Ontology: RL; Imports Closure: DL"));
+  expect(words(document.querySelector(".elsewhere"))).toContain("Language Targets");
+  press("Use That Value", row("a.ttl")!);
+  expect(shown("a.ttl")).toEqual(["RL", "DL"]);
+  expect(button("Apply").disabled).toBe(true);
+});
+
+it("a_path_without_a_file_says_so_and_is_saved_all_the_same", async () => {
+  const files = new Files();
+  files.lists = [{ layer: "Project", key: EXCLUDE, value: list("old.ttl", "a.ttl") }];
+  files.there = ["a.ttl"];
+  await opened(files);
+  const items = () => [...option(EXCLUDE).querySelectorAll<HTMLElement>("li")];
+  await until(() => words(items()[0]).includes("No such file in the project"));
+  expect(words(items()[1])).toBe("");
+  const field = items()[0].querySelector("input")!;
+  const named = field.getAttribute("aria-describedby")!.split(" ").map((id) => words(document.getElementById(id)));
+  expect(named[0]).toBe("No such file in the project");
+  expect(field.getAttribute("aria-invalid")).toBe("false");
+  field.value = "older.ttl";
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  flushSync();
+  await until(() => words(items()[0]).includes("No such file"));
+  await apply(files);
+  expect(files.sent[0].value).toEqual(list("older.ttl", "a.ttl"));
+});
+
+it("files_locked_on_this_computer_alone_show_and_can_be_reset", async () => {
+  const files = new Files();
+  files.lists = [
+    { layer: "Project", key: LOCKED, value: list("vendor") },
+    { layer: "ProjectLocal", key: LOCKED, value: list("a.ttl", "sub") },
+  ];
+  await opened(files);
+  expect(option(LOCKED).querySelector<HTMLInputElement>("li input")!.value).toBe("vendor");
+  const note = () => [...option(LOCKED).querySelectorAll<HTMLElement>(".note")].find((of) => words(of).includes("a.ttl, sub"))!;
+  expect(words(note())).toContain("Only on this computer: a.ttl, sub");
+  press("Reset", note());
+  expect(words(note())).toContain("Goes with Apply: the value on this computer (a.ttl, sub)");
+  press("Keep", note());
+  expect(button("Apply").disabled).toBe(true);
+  press("Reset", note());
+  await apply(files);
+  expect(files.sent).toEqual([{ layer: "ProjectLocal", key: LOCKED, entry: null, value: null }]);
+});
+
+it("a_wrong_value_of_this_computer_can_be_reset", async () => {
+  const files = new Files();
+  files.problems = [{ layer: "ProjectLocal", key: "diagnostics.exclude", entry: null, side: null }];
+  await opened(files, "inspections");
+  expect(words(option("diagnostics.exclude"))).toContain("On this computer: all does not fit");
+  press("Reset", option("diagnostics.exclude"));
+  expect(words(option("diagnostics.exclude"))).toContain("Goes with Apply");
+  await apply(files);
+  expect(files.sent).toEqual([{ layer: "ProjectLocal", key: "diagnostics.exclude", entry: null, value: null }]);
+});

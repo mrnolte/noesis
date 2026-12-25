@@ -1098,6 +1098,8 @@ settings-reset-local-named = { $option } auf diesem Rechner zurücksetzen
 settings-here-goes = Entfällt beim Anwenden: der Wert auf diesem Rechner ({ $value })
 settings-invalid-goes = Entfällt beim Anwenden: der Wert auf diesem Rechner, der nicht passt
 settings-keep-local-named = { $option } auf diesem Rechner behalten
+settings-no-such-file = Keine solche Datei im Projekt
+settings-target-file = Datei
 settings-rule-unset = Nicht festgelegt ({ $severity })
 settings-rule-choice = { $choice ->
     [Off] Aus

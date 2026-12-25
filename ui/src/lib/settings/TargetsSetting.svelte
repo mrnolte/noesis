@@ -1,0 +1,168 @@
+<!--
+  The language targets: a row for each ontology of the project with those of the ontology and of its imports closure,
+  each a button that opens their choice. Entries of files the project does not have follow below, to be removed.
+-->
+<script lang="ts">
+  import { tick } from "svelte";
+  import type { TargetSide } from "../api/bindings";
+  import { oneOf, t } from "../i18n/i18n.svelte";
+  import TagPill from "../row/TagPill.svelte";
+  import TargetPopup from "../row/TargetPopup.svelte";
+  import type { SettingsDraft } from "./draft.svelte";
+  import Note from "./Note.svelte";
+  import Prose from "./Prose.svelte";
+  import { SIDES, sideTitle, TARGETS, targetsWords } from "./targets";
+
+  let {
+    draft,
+    documents,
+    disabled,
+    labelledby,
+    describedby,
+  }: {
+    draft: SettingsDraft;
+    /** The files of the project's own ontologies, as the settings name them. */
+    documents: string[];
+    disabled: boolean;
+    labelledby: string;
+    describedby: string;
+  } = $props();
+
+  const id = $props.id();
+  /** The files of entries that name none of the project. */
+  const gone = $derived(draft.targetFiles().filter((file) => !documents.includes(file) && draft.problemsOf(TARGETS, file).some(({ side }) => side === null)));
+  /** The project's own ontologies, then others it has loaded. */
+  const files = $derived([...documents, ...draft.targetFiles().filter((file) => !documents.includes(file) && !gone.includes(file))]);
+  let editing = $state.raw<{ file: string; side: TargetSide; anchor: HTMLElement } | null>(null);
+
+  let root: HTMLElement | undefined = $state();
+  /** Does what a button says. The button goes with it, so the focus moves to its row, or to the next control. */
+  async function act(event: MouseEvent, what: () => void) {
+    const row = (event.currentTarget as HTMLElement).closest("[data-entry]");
+    what();
+    await tick();
+    const control = (row?.isConnected ? row : root)?.querySelector<HTMLElement>("button:not(:disabled)");
+    (control ?? root?.closest<HTMLElement>("[role=dialog]"))?.focus();
+  }
+</script>
+
+{#snippet notes(file: string)}
+  {@const problems = draft.problemsOf(TARGETS, file)}
+  {#each problems as problem, at (at)}
+    <Note kind="error">
+      <Prose text={t("settings-wrong-project", { why: draft.named(problem.message) })} />
+      {#if at === problems.length - 1 && !disabled}<button type="button" class="act" aria-label={t("list-remove-named", { entry: file })} onclick={(e) => act(e, () => draft.setEntry(TARGETS, "Project", file, null))}>{t("list-remove")}</button>{/if}
+    </Note>
+  {/each}
+  {#if !disabled && draft.changedElsewhere(TARGETS, "Project", file)}
+    <Note kind="warn" icon={false}>
+      <span>{t("settings-elsewhere", { value: targetsWords(draft.saved(TARGETS, "Project", file)) })}</span>
+      <button type="button" class="act" onclick={(e) => act(e, () => draft.discard(TARGETS, "Project", file))}>{t("settings-take-over")}</button>
+    </Note>
+  {/if}
+{/snippet}
+
+<div class="targets" bind:this={root}>
+  {#if files.length > 0}
+    <table aria-labelledby={labelledby} aria-describedby={describedby}>
+      <thead>
+        <tr>
+          <th scope="col">{t("settings-target-file")}</th>
+          {#each SIDES as side (side)}<th scope="col">{sideTitle(side)}</th>{/each}
+        </tr>
+      </thead>
+      {#each files as file (file)}
+        {@const targets = draft.targetsOf(file)}
+        {@const told = draft.problemsOf(TARGETS, file).length > 0 || draft.changedElsewhere(TARGETS, "Project", file)}
+        <tbody data-entry={file}>
+          <tr>
+            <th scope="row" id="{id}-{file}">{file}</th>
+            {#each SIDES as side (side)}
+              {@const text = targets[side].join(", ")}
+              <td>
+                <TagPill
+                  text={text || t("language-targets-none")}
+                  none={text === ""}
+                  open={editing?.file === file && editing.side === side}
+                  {disabled}
+                  title={t("language-targets-tip", { side: oneOf(side) })}
+                  label={`${t("language-targets-of-named", { side: oneOf(side), name: file })}: ${text || t("language-targets-none")}`}
+                  onclick={(e) => (editing = { file, side, anchor: e.currentTarget as HTMLElement })}
+                />
+              </td>
+            {/each}
+          </tr>
+          {#if told}<tr><td class="notes" colspan="3">{@render notes(file)}</td></tr>{/if}
+        </tbody>
+      {/each}
+    </table>
+  {:else if gone.length === 0}
+    <div class="none">{t("list-none")}</div>
+  {/if}
+  {#each gone as file (file)}
+    <div class="gone" data-entry={file}>
+      <div><code>{file}</code> <span class="is">{targetsWords(draft.own(TARGETS, "Project", file))}</span></div>
+      <div class="notes">{@render notes(file)}</div>
+    </div>
+  {/each}
+</div>
+{#if editing}
+  {@const { file, side, anchor } = editing}
+  {#key editing}
+    <TargetPopup
+      heading={t("language-targets-of", { side: oneOf(side) })}
+      current={draft.targetsOf(file)[side]}
+      {anchor}
+      onapply={async (targets) => {
+        draft.setTargets(file, side, targets);
+        return null;
+      }}
+      onclose={() => (editing = null)}
+    />
+  {/key}
+{/if}
+
+<style>
+  .targets {
+    margin: 2px 0 6px;
+  }
+  table {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+  }
+  th,
+  td {
+    padding: 3px 8px 3px 0;
+    text-align: left;
+    vertical-align: baseline;
+    font-weight: normal;
+  }
+  thead th {
+    border-bottom: 1px solid var(--border);
+    font-size: var(--size-badge);
+    color: var(--text-faint);
+  }
+  thead th:not(:first-child) {
+    width: 24%;
+  }
+  tbody th,
+  code {
+    font-family: var(--font-mono);
+    font-size: var(--size-list);
+    overflow-wrap: anywhere;
+  }
+  .notes {
+    padding-top: 0;
+    font-size: var(--size-list);
+    line-height: 1.4;
+  }
+  .gone {
+    padding: 6px 0 2px;
+  }
+  .is,
+  .none {
+    font-size: var(--size-list);
+    color: var(--text-faint);
+  }
+</style>

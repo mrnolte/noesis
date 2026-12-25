@@ -1,8 +1,8 @@
 // The settings dialog without its elements: what the settings files say, what is changed in the dialog and not saved
 // yet, and the search. Of the changes only the difference to the files is kept, for each layer and option, or entry of a
-// table of rules or groups.
+// table of rules or groups or of the language targets.
 
-import { type Arg, commands, type Message, type RuleGroupDto, type SettingCheckDto, type SettingFaultDto, type SettingLayer, type SettingSpecDto, type SettingsPageDto, type SettingsStateDto, type SettingStateDto, type SettingValueDto } from "../api/bindings";
+import { type Arg, commands, type Message, type RuleGroupDto, type SettingCheckDto, type SettingFaultDto, type SettingLayer, type SettingSpecDto, type SettingsPageDto, type SettingsStateDto, type SettingStateDto, type SettingValueDto, type TargetSide } from "../api/bindings";
 import { call, messageOf } from "../api/core";
 import { Requests } from "../async/requests";
 import { SvelteMap } from "svelte/reactivity";
@@ -11,6 +11,7 @@ import { hitRange } from "../tools/hit";
 import { entriesText } from "./entries";
 import { type EntryOf, GROUPS, RULES } from "./rules";
 import { Suppressed } from "./suppressed.svelte";
+import { alike, changeOfSides, SIDES, sidesOf, type Targets, TARGETS, targetsWords } from "./targets";
 
 /** The layers the dialog writes. */
 export type EditedLayer = Extract<SettingLayer, "User" | "Project">;
@@ -18,10 +19,10 @@ export type EditedLayer = Extract<SettingLayer, "User" | "Project">;
 /** A change of one option, or of one entry of it, on one layer. */
 interface Edit {
   key: string;
-  /** The rule or group; `null` for the option as a whole. */
+  /** The rule, the group or the file of targets; `null` for the option as a whole. */
   entry: string | null;
   layer: SettingLayer;
-  /** The value to set; `null` removes the entry. */
+  /** The value to set, of targets the sides changed; `null` removes the entry. */
   value: SettingValueDto | null;
   /** What was typed into its field if that is no value (`wrong`). */
   typed: string | null;
@@ -31,8 +32,8 @@ interface Edit {
   normal: SettingValueDto | null;
   /** What does not fit in a list or table, as the core said last. */
   faults: SettingFaultDto[];
-  /** What the file said when the change began (`stand`). */
-  began: string;
+  /** What the file said when the change began (`stand`); of targets, for each side by itself (`sideStand`). */
+  began: string | Partial<Record<TargetSide, string>>;
 }
 
 /** An option on the page shown. */
@@ -169,6 +170,11 @@ export class SettingsDraft {
   /** Whether the file already says what `edit` would write. */
   private isStand({ key, entry, layer, value, normal, wrong }: Edit): boolean {
     if (wrong !== null) return false;
+    if (value?.type === "Targets") {
+      const [is, set] = [sidesOf(this.setAt(key, layer, entry)), sidesOf(value)];
+      // A side that is wrong may read as it is set and yet hold something else.
+      return SIDES.every((side) => set[side] === undefined || (alike(set[side], is[side] ?? []) && !this.wrongAt(key, layer, entry).some((problem) => problem.side === side)));
+    }
     if (value !== null) return same(normal ?? value, this.setAt(key, layer, entry));
     return this.setAt(key, layer, entry) === null && this.wrongAt(key, layer, entry).length === 0;
   }
@@ -184,6 +190,48 @@ export class SettingsDraft {
     const edit: Edit = { key, entry, layer, value, typed: null, wrong: null, normal: null, faults: [], began };
     if (this.isStand(edit)) this.edits.delete(id);
     else this.edits.set(id, edit);
+  }
+
+  /** The targets the file `name` has on `side`, as the settings file says. */
+  private sideStand(name: string, side: TargetSide): string {
+    const set = this.setAt(TARGETS, "Project", name);
+    return JSON.stringify(sidesOf(set)[side] ?? []);
+  }
+
+  /** Sets the targets of the file `name` on `side`. The other side stays as the file has it, unless it is changed too. */
+  setTargets(name: string, side: TargetSide, targets: string[]) {
+    const before = this.edit(TARGETS, "Project", name);
+    // An entry to be removed has no targets on the other side either.
+    const removed = before?.value === null;
+    const sides: Partial<Targets> = removed ? { Ontology: [], Closure: [] } : sidesOf(before?.value ?? null);
+    const now = Object.fromEntries(SIDES.map((of) => [of, this.sideStand(name, of)]));
+    const kept = typeof before?.began === "object" ? before.began : {};
+    const began = removed ? now : { ...kept, [side]: sides[side] === undefined ? now[side] : kept[side] };
+    this.setSides(name, { ...sides, [side]: targets }, removed, began);
+  }
+
+  /** Changes the entry of the file `name` to `sides`; one that says what the file says is no change, unless the entry
+   *  was `removed` before. */
+  private setSides(name: string, sides: Partial<Targets>, removed: boolean, began: Partial<Record<TargetSide, string>>) {
+    const edit = (of: Partial<Targets>): Edit => ({ key: TARGETS, entry: name, layer: "Project", value: changeOfSides(of), typed: null, wrong: null, normal: null, faults: [], began });
+    const changed = Object.fromEntries(Object.entries(sides).filter(([side, targets]) => removed || !this.isStand(edit({ [side]: targets }))));
+    const id = idOf(TARGETS, "Project", name);
+    if (this.isStand(edit(changed))) this.edits.delete(id);
+    else this.edits.set(id, edit(changed));
+  }
+
+  /** The targets of the file `name` with the changes of the dialog. */
+  targetsOf(name: string): Targets {
+    const own = sidesOf(this.own(TARGETS, "Project", name));
+    return { Ontology: own.Ontology ?? [], Closure: own.Closure ?? [] };
+  }
+
+  /** The files with an entry for their targets, be it one that does not count, once the changes are saved. */
+  targetFiles(): string[] {
+    const option = this.option(TARGETS);
+    const pending = [...this.edits.values()].flatMap(({ key, entry }) => (key === TARGETS ? (entry ?? []) : []));
+    const found = [...(option?.entries ?? []).map(({ name }) => name), ...this.problems(TARGETS).flatMap(({ entry }) => entry ?? []), ...pending];
+    return [...new Set(found)].filter((name) => this.resettable(TARGETS, "Project", name)).sort();
   }
 
   private put(key: string, layer: EditedLayer, value: SettingValueDto | null, typed: string | null = null, wrong: Message | null = null) {
@@ -248,6 +296,7 @@ export class SettingsDraft {
   /** The value `layer` gives, or gives the entry `entry`, with the changes of the dialog; `null` without one. */
   own(key: string, layer: SettingLayer, entry: string | null = null): SettingValueDto | null {
     const edit = this.edit(key, layer, entry) ?? this.edit(key, layer);
+    if (edit?.value?.type === "Targets") return changeOfSides({ ...sidesOf(this.setAt(key, layer, entry)), ...sidesOf(edit.value) });
     return edit ? edit.value : this.setAt(key, layer, entry);
   }
 
@@ -323,7 +372,7 @@ export class SettingsDraft {
   }
 
   /** Whether the option is changed on `layer`. */
-  edited(key: string, layer: EditedLayer): boolean {
+  edited(key: string, layer: SettingLayer): boolean {
     const edit = this.edit(key, layer);
     return edit !== undefined && !this.isStand(edit);
   }
@@ -363,12 +412,18 @@ export class SettingsDraft {
 
   /** The problems still there once the changes are saved, without those the entries of `shown` say themselves. */
   problemsLeft(key: string, shown: EditedLayer): SettingStateDto["problems"] {
-    return this.problems(key).filter(({ layer, index }) => (!isEdited(layer) || this.edit(key, layer) === undefined) && (index === null || layer !== shown));
+    return this.problems(key).filter(({ layer, index }) => this.edit(key, layer) === undefined && (index === null || layer !== shown));
   }
 
-  /** The problems of the entry `entry` of a table, or of the table as a whole, still there once the changes are saved. */
+  /** The problems of the entry `entry` of a table, or of the table as a whole, still there once the changes are saved.
+   *  Setting one side of the targets of a file mends that side alone. */
   problemsOf(key: string, entry: string | null): SettingStateDto["problems"] {
-    return this.problems(key).filter((problem) => problem.entry === entry && !this.edit(key, problem.layer, entry) && !this.edit(key, problem.layer));
+    return this.problems(key).filter((problem) => {
+      if (problem.entry !== entry || this.edit(key, problem.layer)) return false;
+      const value = this.edit(key, problem.layer, entry)?.value;
+      if (value?.type !== "Targets") return value === undefined;
+      return problem.side === null || sidesOf(value)[problem.side] === undefined;
+    });
   }
 
   /** The entries of the files for rules and groups that cannot be set, with something of them left to remove. */
@@ -403,7 +458,11 @@ export class SettingsDraft {
   /** Whether the file of `layer` says something else of the option or the entry than when its change here began. */
   changedElsewhere(key: string, layer: SettingLayer, entry: string | null = null): boolean {
     const edit = this.edit(key, layer, entry);
-    return edit !== undefined && edit.began !== this.stand(key, layer, entry);
+    if (edit === undefined) return false;
+    const { began } = edit;
+    if (typeof began === "string") return began !== this.stand(key, layer, entry);
+    const set = sidesOf(edit.value);
+    return SIDES.some((side) => set[side] !== undefined && began[side] !== this.sideStand(entry ?? "", side));
   }
 
   /** The value of the files on `layer`, without the changes: the one that counts there. */
@@ -414,6 +473,11 @@ export class SettingsDraft {
   /** The value the file of `layer` gives an entry; `null` without one. */
   saved(key: string, layer: SettingLayer, entry: string): SettingValueDto | null {
     return this.setAt(key, layer, entry);
+  }
+
+  /** The value the file of this computer gives the option; `null` without one. */
+  savedLocal(key: string): SettingValueDto | null {
+    return this.setAt(key, "ProjectLocal");
   }
 
   /** Gives up the change of the option or the entry on `layer`. */
@@ -471,7 +535,8 @@ export class SettingsDraft {
   /** The titles of the options changed here and elsewhere, on whatever page and layer, that Apply would set. */
   get elsewhere(): Message[] {
     const changed = this.pending.filter((edit) => this.locked(edit.layer) === null && this.changedElsewhere(edit.key, edit.layer, edit.entry));
-    const named = new Map(changed.map((edit) => [idOf(edit.key, "Default", edit.entry), edit]));
+    // The targets of several files are one option.
+    const named = new Map(changed.map((edit) => [idOf(edit.key, "Default", edit.key === TARGETS ? null : edit.entry), edit]));
     return [...named.values()].flatMap(({ key, entry }) => {
       const group = key === GROUPS ? this.catalog.find(({ id }) => id === entry) : undefined;
       return group?.title ?? (key === RULES && entry !== null ? this.ruleTitle(entry) : (this.specs.get(key)?.title ?? []));
@@ -579,7 +644,7 @@ export function valueText(spec: SettingSpecDto, value: SettingValueDto | null): 
     const choice = spec.choices.find((c) => c.value === value.value);
     return choice ? worded(choice.label) : value.value === "" ? t("settings-empty") : value.value;
   }
-  return entriesText(value) ?? "";
+  return value.type === "Targets" ? targetsWords(value) : (entriesText(value) ?? "");
 }
 
 /** How many entries a list or table has; `null` for another value. */

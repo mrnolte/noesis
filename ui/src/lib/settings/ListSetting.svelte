@@ -1,8 +1,10 @@
 <!-- The control of a list or table option: its entries, each with the fields of its form. -->
 <script lang="ts">
-  import type { NameSourceDto, SettingSpecDto } from "../api/bindings";
+  import { commands, type NameSourceDto, type SettingSpecDto } from "../api/bindings";
+  import { call } from "../api/core";
   import { t, worded } from "../i18n/i18n.svelte";
   import { languageName } from "../i18n/languageName";
+  import { checkedInput } from "../shell/checked.svelte";
   import { type EditedLayer, type SettingsDraft } from "./draft.svelte";
   import { sourceText } from "./entries";
   import ListEditor from "./ListEditor.svelte";
@@ -34,6 +36,24 @@
     const why = faults.get(at);
     return why ? worded(draft.named(why)) : null;
   };
+
+  /** The paths to look for in the project, if it is a list of files. */
+  const paths = $derived.by(() => {
+    // Files come and go: what the settings say is read again then.
+    void draft.state;
+    return spec.kind === "files" && value?.type === "List" ? value.value : [];
+  });
+  const found = checkedInput(
+    () => paths,
+    async (asked) => {
+      const there = asked.length === 0 ? [] : await call(commands.entriesWithFile(spec.key, asked));
+      return new Set(asked.filter((_, at) => !there[at]));
+    },
+    // Without a project there is nothing to look for.
+    () => {},
+    150,
+  );
+  const hint = (entry: string) => (found.last?.has(entry) ? t("settings-no-such-file") : null);
   const shared = $derived({ labelledby, describedby, disabled, fault });
   const label = (at: number) => t("list-entry", { option: spec.title, at: String(at) });
 
@@ -108,6 +128,7 @@
     value={value.value}
     blank={() => ""}
     clean={cleanText}
+    {hint}
     named={(entry) => entry.trim() || t("list-new")}
     onchange={(value) => draft.set(spec, layer, { type: "List", value })}
   >

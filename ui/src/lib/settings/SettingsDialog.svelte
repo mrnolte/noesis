@@ -58,8 +58,10 @@
     untrack(() => void draft.load());
   });
 
-  /** The names of the files of the project's own ontologies, each once. */
-  const files = $derived([...new Set((ws.project?.documents ?? []).filter((doc) => doc.origin.type === "Project").map((doc) => doc.key.slice(doc.key.lastIndexOf("/") + 1)))].sort());
+  /** The files of the project's own ontologies, as the settings name them. */
+  const documents = $derived((ws.project?.documents ?? []).flatMap((doc) => (doc.origin.type === "Project" ? [doc.key] : [])).sort());
+  /** Their names without the folder, each once. */
+  const files = $derived([...new Set(documents.map((key) => key.slice(key.lastIndexOf("/") + 1)))].sort());
 
   const blocked = $derived(draft.blocked());
 
@@ -164,7 +166,7 @@
         <h2>{#if page.group}<span class="crumb">{worded(page.group)}</span><span class="crumb" aria-hidden="true">›</span>{/if}<span>{worded(page.title)}</span></h2>
         {#each rows as { spec, heading, waits, groups } (spec.key)}
           {#if heading}<h3><Hit text={worded(heading)} query={draft.query} /></h3>{/if}
-          {#if groups}<RulesSetting {draft} {spec} {groups} {takeRule} />{:else}<SettingRow {draft} {spec} {waits} {files} />{/if}
+          {#if groups}<RulesSetting {draft} {spec} {groups} {takeRule} />{:else}<SettingRow {draft} {spec} {waits} {files} {documents} />{/if}
         {/each}
         {#if suppressed}<SuppressedSetting {draft} {ws} />{/if}
       {:else if draft.state !== null}

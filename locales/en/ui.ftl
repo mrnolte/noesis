@@ -1069,6 +1069,8 @@ settings-reset-local-named = Reset { $option } on This Computer
 settings-here-goes = Goes with Apply: the value on this computer ({ $value })
 settings-invalid-goes = Goes with Apply: the value on this computer that does not fit
 settings-keep-local-named = Keep { $option } on This Computer
+settings-no-such-file = No such file in the project
+settings-target-file = File
 settings-rule-unset = Not Set ({ $severity })
 settings-rule-choice = { $choice ->
     [Off] Off

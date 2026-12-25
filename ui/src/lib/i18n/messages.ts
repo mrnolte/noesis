@@ -1518,6 +1518,7 @@ export interface Messages {
   "settings-keep-named": "file" | "place" | "rule";
   "settings-layer": "option";
   "settings-locked": never;
+  "settings-no-such-file": never;
   "settings-none": never;
   "settings-none-suppressed": never;
   "settings-number": "number" | "unit";
@@ -1565,6 +1566,7 @@ export interface Messages {
   "settings-set-in-project": never;
   "settings-suppressed": never;
   "settings-take-over": never;
+  "settings-target-file": never;
   "settings-title": never;
   "settings-try-again": never;
   "settings-unsuppress": never;
