@@ -2,7 +2,7 @@
 //! its line and its comments, also where it changes places; one that takes the place of another takes its comments
 //! over; the comments of one that goes stay. What is no text is not among the entries shown, so it stays where it is.
 
-use toml_edit::{Array, Item, RawString, Table, Value};
+use toml_edit::{Array, Item, Key, RawString, Table, Value};
 
 use crate::document::{ANCHOR, line_of};
 
@@ -323,10 +323,29 @@ pub(crate) fn set_table(table: &mut Table, new: &[(String, String)]) -> Vec<(usi
     }
     old.into_iter()
         .flatten()
-        .filter_map(|(key, item)| {
-            let comment = text(item.as_value()?.decor().suffix()).trim();
-            let line = line_of(text(key.leaf_decor().prefix()))?;
-            comment.starts_with('#').then(|| (line, comment.to_owned()))
-        })
+        .filter_map(|(key, item)| comment_behind(&key, &item))
         .collect()
+}
+
+/// The comment behind the entry `key` of a table on its line, with the number of that line, for the document to keep when
+/// the entry goes ([`SettingsDocument::leave`](crate::document::SettingsDocument::leave)).
+pub(crate) fn comment_behind(key: &Key, item: &Item) -> Option<(usize, String)> {
+    let line = line_of(text(key.leaf_decor().prefix()))?;
+    comment_on(line, item.as_value()?.decor().suffix())
+}
+
+/// The comments behind the header of `table`, one of an array of tables, and behind its entries, as
+/// [`comment_behind`].
+pub(crate) fn comments_in(table: &Table) -> Vec<(usize, String)> {
+    let header = line_of(text(table.decor().prefix()))
+        .and_then(|line| comment_on(line, table.decor().suffix()));
+    let entries = table
+        .iter()
+        .filter_map(|(name, item)| comment_behind(table.key(name)?, item));
+    header.into_iter().chain(entries).collect()
+}
+
+fn comment_on(line: usize, behind: Option<&RawString>) -> Option<(usize, String)> {
+    let comment = text(behind).trim();
+    comment.starts_with('#').then(|| (line, comment.to_owned()))
 }

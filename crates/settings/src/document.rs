@@ -292,8 +292,13 @@ impl SettingsDocument {
         entries: &[(String, String)],
     ) -> Result<(), SettingsError> {
         let left = set_table(self.table_mut(keys)?, entries);
-        self.left.extend(left);
+        self.leave(left);
         Ok(())
+    }
+
+    /// Keeps `comments`, each behind an entry that went, by the number of its line: they stay on a line of their own.
+    pub(crate) fn leave(&mut self, comments: impl IntoIterator<Item = (usize, String)>) {
+        self.left.extend(comments);
     }
 
     /// The array of tables `key` in the table `parent`, created where missing.

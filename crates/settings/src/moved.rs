@@ -4,6 +4,7 @@ use camino::Utf8Path;
 use toml_edit::{Item, Key, value};
 
 use crate::document::{Planned, SettingsDocument, set};
+use crate::entries::{comment_behind, comments_in};
 use crate::key::FileKey;
 use crate::language::move_targets;
 use crate::project::{PROJECT_SETTINGS, SettingsError};
@@ -124,18 +125,28 @@ impl<'a> NameMoves<'a> {
 }
 
 /// Lets the entries of `[new_entities]` that name an ontology by its file follow `moves`: the names of the first IDs
-/// and of the namespaces, and what the targets name. An entry the new name had goes: the moved one takes its place.
+/// and of the namespaces, and what the targets name. An entry the new name had goes: the moved one takes its place, and
+/// its comments stay.
 fn new_entity_names(
     doc: &mut SettingsDocument,
     moves: &NameMoves<'_>,
 ) -> Result<bool, SettingsError> {
     let mut changed = false;
     for list in ["first_ids", "namespaces", "targets"] {
-        // What is no table names nothing; the settings report it.
+        // Looked at first: a table nothing follows in stays as it is written. What is no table names nothing; the
+        // settings report it.
         let entries = doc.doc().get("new_entities").and_then(|t| t.get(list));
-        if !entries.is_some_and(Item::is_table_like) {
+        let follows = entries.and_then(Item::as_table_like).is_some_and(|table| {
+            let mut names = table.iter().filter_map(|(name, item)| match list {
+                "targets" => item.as_str(),
+                _ => Some(name),
+            });
+            names.any(|name| moves.new_name(name.trim()).is_some())
+        });
+        if !follows {
             continue;
         }
+        changed = true;
         let Some(table) = doc.existing_table_mut(&["new_entities", list])? else {
             continue;
         };
@@ -147,31 +158,30 @@ fn new_entity_names(
                     let decor = old.decor().clone();
                     *old = to.into();
                     *old.decor_mut() = decor;
-                    changed = true;
                 }
             }
             continue;
         }
         let old: Vec<String> = table.iter().map(|(name, _)| name.to_owned()).collect();
         let new: Vec<Option<&str>> = old.iter().map(|name| moves.new_name(name.trim())).collect();
-        if new.iter().all(Option::is_none) {
-            continue;
-        }
-        changed = true;
         let entries: Vec<_> = old
             .iter()
             .filter_map(|name| table.remove_entry(name))
             .collect();
+        let mut left = Vec::new();
         for ((key, item), to) in entries.into_iter().zip(&new) {
+            let gives_way = to.is_none() && new.contains(&Some(key.get().trim()));
             let key = match to {
                 Some(to) => Key::new(*to).with_leaf_decor(key.leaf_decor().clone()),
-                None if new.contains(&Some(key.get().trim())) => continue,
                 None => key,
             };
-            if !table.contains_key(key.get()) {
+            if gives_way || table.contains_key(key.get()) {
+                left.extend(comment_behind(&key, &item));
+            } else {
                 table.insert_formatted(&key, item);
             }
         }
+        doc.leave(left);
     }
     Ok(changed)
 }
@@ -188,7 +198,17 @@ fn project_settings(
     let mut doc = SettingsDocument::open(&path)?;
     let mut changed = move_targets(&mut doc, root, moves)?;
     changed |= new_entity_names(&mut doc, &NameMoves::new(moves, files))?;
-    if let Some(project) = doc.existing_table_mut(&["project"])?
+    // As above: looked at first.
+    let excludes = doc.doc().get("project").and_then(|t| t.get("exclude"));
+    let follows = excludes.is_some_and(|item| match item.as_array() {
+        Some(array) => {
+            let mut texts = array.iter().filter_map(toml_edit::Value::as_str);
+            texts.any(|text| moved_to(root, moves, text).is_some())
+        }
+        None => true,
+    });
+    if follows
+        && let Some(project) = doc.existing_table_mut(&["project"])?
         && let Some(item) = project.get_mut("exclude")
     {
         let array = item.as_array_mut().ok_or_else(|| SettingsError::Syntax {
@@ -352,9 +372,12 @@ fn suppressions(
             kept.push(fields);
         }
     }
+    let mut left = Vec::new();
     for at in gone.into_iter().rev() {
+        left.extend(entries.get(at).map(comments_in).unwrap_or_default());
         entries.remove(at);
     }
+    doc.leave(left);
     doc.planned().map(Some)
 }
 
@@ -638,6 +661,74 @@ mod tests {
         ] {
             assert!(settings.contains(part), "{part}: {settings}");
         }
+    }
+
+    /// The moved entry takes the place of the one the new name had; the comments of that one stay, above it and behind
+    /// it, as those of an exclusion that goes do.
+    #[test]
+    fn comments_of_an_entry_that_gives_way_stay() {
+        let before = "a = \"1\" # of a\n# above b\nb = \"2\" # of b\n# end\nc = \"3\"\n";
+        assert_eq!(
+            first_ids(before, &[("a.ttl", "b.ttl")], &["b.ttl", "c.ttl"]),
+            "b = \"1\" # of a\n# above b\n# of b\n\n# end\nc = \"3\"\n"
+        );
+        let settings = "version = 1\n[[language.target]]\nfile = \"a.ttl\"\nontology = \"EL\" # of a\n\n\
+             # above b\n[[language.target]] # b\nfile = \"b.ttl\"\nontology = \"QL\" # small\n";
+        let suppressions = "version = 1\n[[suppress]]\nrule = \"r\"\nfile = \"b.ttl\"\n\n\
+             # above a\n[[suppress]]\nrule = \"r\" # why\nfile = \"a.ttl\"\n";
+        let (_dir, root) = root(settings, suppressions);
+        let followed = moved(&root, "a.ttl", "b.ttl");
+        assert_eq!(
+            text(followed.settings),
+            "version = 1\n[[language.target]]\nfile = \"b.ttl\"\nontology = \"EL\" # of a\n\n\
+             # above b\n# b\n# small\n"
+        );
+        assert_eq!(
+            text(followed.suppressions),
+            "version = 1\n[[suppress]]\nrule = \"r\"\nfile = \"b.ttl\"\n\n# above a\n# why\n"
+        );
+    }
+
+    /// Tables in another form stay as they are where nothing of theirs follows, and so does the whole file if nothing
+    /// follows at all.
+    #[test]
+    fn tables_nothing_follows_in_stay_as_they_are_written() {
+        let target = "[[language.target]]\nfile = \"a.ttl\"\nontology = \"EL\"\n";
+        let inline = "[new_entities]\nfirst_ids = { c = \"X_1\" } # ids\nnamespaces = { c = \"http://e/\" }\n\
+             targets = { class = \"c\" }\n";
+        let settings = format!("version = 1\n{target}\n{inline}");
+        let (_dir, root) = root(&settings, "");
+        assert_eq!(
+            text(moved(&root, "a.ttl", "b.ttl").settings),
+            settings.replace("a.ttl", "b.ttl")
+        );
+        // Also where one of them does.
+        let one = settings.replace("class = \"c\"", "class = \"a\"");
+        let (_dir, root) = self::root(&one, "");
+        let after = text(moved(&root, "a.ttl", "b.ttl").settings);
+        for part in [
+            "first_ids = { c = \"X_1\" } # ids",
+            "namespaces = { c = \"http://e/\" }",
+            "\"b\"",
+        ] {
+            assert!(after.contains(part), "{part}: {after}");
+        }
+        // The other entries of the files, too.
+        let others = "version = 1\nlanguage = { target = [{ file = \"c.ttl\", ontology = \"EL\" }] }\n\
+             project = { exclude = [\"a.ttl\"] }\nnew_entities = { targets = { class = \"c\" } }\n";
+        let quiet = "version = 1\nsuppress = [{ rule = \"r\", file = \"c.ttl\" }]\n";
+        let (_dir, root) = self::root(others, quiet);
+        let followed = moved(&root, "a.ttl", "b.ttl");
+        assert_eq!(followed.suppressions, None);
+        let after = text(followed.settings);
+        for part in [
+            "language = { target = [{ file = \"c.ttl\", ontology = \"EL\" }] }",
+            "new_entities = { targets = { class = \"c\" } }",
+        ] {
+            assert!(after.contains(part), "{part}: {after}");
+        }
+        assert!(after.contains("\"b.ttl\""), "{after}");
+        assert!(moved(&root, "x.ttl", "y.ttl").is_empty());
     }
 
     #[test]

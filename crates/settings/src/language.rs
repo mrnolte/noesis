@@ -12,7 +12,7 @@
 use camino::Utf8Path;
 use toml_edit::{Item, Table, TableLike, Value, value};
 
-use crate::document::{Planned, SettingsDocument, set};
+use crate::document::{Planned, SettingsDocument, set, tables};
 use crate::key::FileKey;
 use crate::project::{PROJECT_SETTINGS, SettingsError};
 use crate::value::TargetSides;
@@ -239,6 +239,18 @@ pub(crate) fn move_targets(
     root: &Utf8Path,
     moves: &[(&FileKey, &FileKey)],
 ) -> Result<bool, SettingsError> {
+    // Looked at first: a list nothing follows in stays as it is written.
+    let written = LANGUAGE
+        .iter()
+        .chain([&TARGET])
+        .try_fold(doc.doc().as_item(), |item, key| item.get(key));
+    let moves_one = |table: &&dyn TableLike| {
+        let file = entry_file(root, *table);
+        file.is_some_and(|file| moves.iter().any(|(from, _)| **from == file))
+    };
+    if !tables(written).iter().any(moves_one) {
+        return Ok(false);
+    }
     let Some(list) = doc.existing_tables_mut(&LANGUAGE, TARGET)? else {
         return Ok(false);
     };
@@ -267,9 +279,13 @@ pub(crate) fn move_targets(
     });
     let decided: Vec<bool> = keep.by_ref().collect();
     let mut index = 0;
-    list.retain(|_| {
+    let mut left = Vec::new();
+    list.retain(|table| {
         let stays = decided[index];
         index += 1;
+        if !stays {
+            left.extend(crate::entries::comments_in(table));
+        }
         stays
     });
     for table in list.iter_mut() {
@@ -277,6 +293,7 @@ pub(crate) fn move_targets(
             set(table, "file", value(to.as_str()));
         }
     }
+    doc.leave(left);
     Ok(true)
 }
 
