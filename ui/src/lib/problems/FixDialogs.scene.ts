@@ -1,5 +1,5 @@
 // The dialogs of a quick fix: the preview with removed and added rows, other
-// changes and the files; the input of a text; the input of a file path with „Browse…“; in both themes and languages.
+// changes and the files, the same with warnings; the input of a text; the input of a file path with „Browse…“; in both themes and languages.
 
 import { createRawSnippet, tick } from "svelte";
 import { expect, test } from "vitest";
@@ -26,6 +26,11 @@ const preview = (): QuickFixPreview => ({
   warnings: [],
   confirm: true,
 });
+/** What the check of a new entity warns of: its IRI is taken, and its creator is unknown. */
+const WARNINGS = [
+  msg("check-entity-numbered", { entity: { type: "Text", value: "controlledBy" }, file: { type: "Text", value: "mfg.ttl" }, new: { type: "Text", value: "controlledBy2" } }),
+  msg("check-no-creator"),
+];
 
 test("a_save_question_parks_the_rename_dialog_until_it_is_dismissed", async () => {
   mockApp(LOOKS[0], coreMock);
@@ -82,6 +87,10 @@ for (const look of LOOKS) {
     await mounted(ViewHost, { ws, children: createRawSnippet(() => ({ render: () => "<main></main>" })) }, async () => {
       await settled();
       await shoot(page.getByRole("dialog"), `fix-preview-${look.name}`);
+      ws.dialog.replace({ type: "quickfixPreview", value: { type: "preview", title: foreign(made("Create Inverse", "Inverse anlegen")), preview: { ...preview(), warnings: WARNINGS }, changed: false, resolve: () => {} } });
+      await tick();
+      await settled();
+      await shoot(page.getByRole("dialog"), `fix-preview-warned-${look.name}`);
       ws.dialog.replace({ type: "quickfixInput", value: { type: "input", title: msg("fix-add-comment"), prompt: msg("prompt-comment"), kind: "Text", initial: "", resolve: async () => {} } });
       await tick();
       await settled();

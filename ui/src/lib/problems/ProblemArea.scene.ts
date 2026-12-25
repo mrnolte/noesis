@@ -1,9 +1,11 @@
 // The problem part of the context popup: pinned by F2 („Problem 2 of 7“), four
-// problems of every severity with their fixes, one more than it shows at once („+1 More“), in both themes and languages.
+// problems of every severity with their fixes, one more than it shows at once („+1 More“); one whose fix warns of
+// something; in both themes and languages.
 
 import { expect, test } from "vitest";
 import { page } from "vitest/browser";
-import type { Arg, Diagnostic, Message, QuickFix } from "../api/bindings";
+import type { Arg, Diagnostic, Message, QuickFix, QuickFixPreview } from "../api/bindings";
+import { entity as token } from "../fixtures";
 import { msg, oneOf, t } from "../i18n/i18n.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import ProblemArea from "./ProblemArea.svelte";
@@ -47,6 +49,41 @@ for (const look of LOOKS) {
       await expect.element(page.getByText("prov:").last()).toBeVisible();
       await settled();
       await shoot(page.getByRole("group", { name: t("menu-problems") }), `problem-area-${look.name}`);
+    });
+    ws.stop();
+  });
+}
+
+// Beside the chosen fix stands what it changes and what it warns of.
+const INVERSE = diagnostic("d5", "modeling.missing-inverse", "WeakWarning", msg("problem-missing-inverse", { kind: oneOf("ObjectProperty"), entity: entity(`${MFG}controls`) }), [
+  { title: msg("fix-create-inverse", { entity: { type: "Code", value: "controlledBy" } }), kind: { type: "Change", components: 1 } },
+]);
+const PREVIEW: QuickFixPreview = {
+  files: [location.file],
+  key: "k",
+  label: INVERSE.fixes[0].title,
+  added: [[token("controls", `${MFG}controls`), { type: "Space", text: " " }, { type: "Keyword", text: "InverseOf" }, { type: "Space", text: " " }, token("controlledBy2", `${MFG}controlledBy2`)]],
+  removed: [],
+  other: [],
+  warnings: [
+    msg("check-entity-numbered", { entity: { type: "Text", value: "controlledBy" }, file: { type: "Text", value: "mfg.ttl" }, new: { type: "Text", value: "controlledBy2" } }),
+    msg("check-no-creator"),
+  ],
+  confirm: true,
+};
+
+for (const look of LOOKS) {
+  test(`scene_problem_area_warned_${look.name}`, async () => {
+    mockApp(look, (cmd, args) => (cmd === "diagnostics_by_id" ? [INVERSE] : cmd === "preview_quick_fix" ? PREVIEW : coreMock(cmd, args)));
+    const ws = new Workspace();
+    ws.project = projectInfo();
+    ws.current = 3;
+    const props = { ws, ids: [INVERSE.id], revision: 4, pinned: true, position: { n: 1, of: 1 }, onclose: () => {} };
+    await mounted(ProblemArea, props, async () => {
+      (document.getElementById("app") as HTMLElement).style.width = "440px";
+      await expect.element(page.getByText(t("check-no-creator"))).toBeVisible();
+      await settled();
+      await shoot(page.getByRole("group", { name: t("menu-problems") }), `problem-area-warned-${look.name}`);
     });
     ws.stop();
   });
