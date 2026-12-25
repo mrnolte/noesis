@@ -20,6 +20,7 @@ function stateOf(mine: Values, shared: Values, broken: string | null): SettingsS
     files: [
       { layer: "User", path: "/u/settings.toml", locked: null },
       { layer: "Project", path: "/p/acme-mfg/.noesis/settings.toml", locked: null },
+      { layer: "ProjectLocal", path: "/p/acme-mfg/.noesis/settings.local.toml", locked: null },
     ],
     options: SCHEMA.map(({ key, default: value }) => ({
       key,
@@ -31,7 +32,7 @@ function stateOf(mine: Values, shared: Values, broken: string | null): SettingsS
       entries: [],
       problems:
         key === broken
-          ? [{ layer: "Project", index: null, entry: null, message: msg("setting-form", { key: { type: "Code", value: key }, form: msg("form-choice", { names: "`reject`", last: "`accept`" }) }) }]
+          ? [{ layer: "Project", index: null, entry: null, side: null, message: msg("setting-form", { key: { type: "Code", value: key }, form: msg("form-choice", { names: "`reject`", last: "`accept`" }) }) }]
           : [],
     })),
   };
@@ -59,12 +60,44 @@ function ofRules(): SettingsStateDto {
     entry("Project", "prefix.unused", "Error"),
   ];
   rules.problems = [
-    { layer: "Project", index: null, entry: "no.such-rule", message: msg("setting-no-rule", { rule: { type: "Code", value: "no.such-rule" } }) },
-    { layer: "ProjectLocal", index: null, entry: "prefix.unused", message: foreign("„Nope“") },
+    { layer: "Project", index: null, entry: "no.such-rule", side: null, message: msg("setting-no-rule", { rule: { type: "Code", value: "no.such-rule" } }) },
+    { layer: "ProjectLocal", index: null, entry: "prefix.unused", side: null, message: foreign("„Nope“") },
   ];
   option("diagnostics.groups").entries = [entry("Project", "prefixes", false), entry("ProjectLocal", "prefixes", false)];
   return state;
 }
+
+/** Files and language targets of the project, some without a file or wrong. */
+function ofProject(): SettingsStateDto {
+  const list = (...value: string[]): SettingValueDto => ({ type: "List", value });
+  const state = stateOf(
+    {},
+    {
+      "project.exclude": list("drafts/old-machines.ttl", "vendor/a-very-long-folder-name-of-a-supplier/ontologies/modules/measurement-and-calibration.rdf"),
+      "project.locked": list("imports"),
+      "diagnostics.exclude": list("imports", "drafts"),
+    },
+    null,
+  );
+  const option = (key: string) => {
+    const found = state.options.find((option) => option.key === key);
+    if (!found) throw new Error(`no option ${key}`);
+    return found;
+  };
+  option("project.locked").set.push({ layer: "ProjectLocal", value: list("imports", "ontologies/mfg.ttl") });
+  const targets = option("language.target");
+  const entry = (name: string, ontology: string[], closure: string[]): SettingEntryDto => ({ layer: "Project", name, value: { type: "Targets", value: { ontology, closure } } });
+  targets.entries = [entry("ontologies/mfg.ttl", ["DL", "ALCROIQ(D)"], ["ALX"]), entry("ontologies/moved-to-another-folder.ttl", ["EL"], [])];
+  const why = msg("target-no-name", { text: { type: "Text", value: "ALX" }, why: { type: "Message", value: msg("name-letter") } });
+  targets.problems = [
+    { layer: "Project", index: null, entry: "ontologies/mfg.ttl", side: "Closure", message: why },
+    { layer: "Project", index: null, entry: "ontologies/moved-to-another-folder.ttl", side: null, message: msg("target-no-file") },
+  ];
+  return state;
+}
+
+/** Waits until the excluded files say that they are not there: that moves what follows. */
+const withoutFile = () => until(() => document.querySelectorAll('[data-key="project.exclude"] .told').length === 2, "the entries without a file");
 
 /** The dialog on `page` as the look has it, photographed as `name`. */
 async function scene(look: Look, page: string, name: string, state = stateOf({}, {}, null), act: (ws: Workspace) => Promise<void> = async () => {}, pages = PAGES, suppressions: SuppressionDto[] = []) {
@@ -74,6 +107,8 @@ async function scene(look: Look, page: string, name: string, state = stateOf({},
     if (cmd === "rule_catalog") return CATALOG;
     if (cmd === "suppressions") return suppressions;
     if (cmd === "check_setting") return { value: (args as { value: SettingValueDto }).value, faults: [] };
+    if (cmd === "entries_with_file") return (args as { entries: string[] }).entries.map((entry) => entry === "imports");
+    if (cmd === "read_language_target") return (args as { text: string }).text;
     if (cmd === "settings_state") return structuredClone(state);
     return undefined;
   });
@@ -174,7 +209,7 @@ for (const look of LOOKS) {
     const state = stateOf({}, { "rendering.names": names }, null);
     const key = { type: "Code" as const, value: "rendering.names" };
     const option = state.options.find((option) => option.key === "rendering.names");
-    option?.problems.push({ layer: "Project", index: 2, entry: null, message: msg("setting-no-name-source", { entry: { type: "Code", value: "lable@en" }, key }) });
+    option?.problems.push({ layer: "Project", index: 2, entry: null, side: null, message: msg("setting-no-name-source", { entry: { type: "Code", value: "lable@en" }, key }) });
     await scene(look, "rendering", "sources", state);
   });
 
@@ -192,16 +227,39 @@ for (const look of LOOKS) {
     });
   });
 
-  // Lists of files, as a page of the project shows them.
+  // Lists of files: long paths, some that name no file, and one that only counts on this computer.
   test(`scene_settings_files_${look.name}`, async () => {
     await screen.viewport(1000, 700);
-    const options = ["project.exclude", "project.locked", "diagnostics.exclude"];
-    const files: Values = {
-      "project.exclude": { type: "List", value: ["drafts/old-machines.ttl", "vendor/a-very-long-folder-name-of-a-supplier/ontologies/modules/measurement-and-calibration.rdf"] },
-      "project.locked": { type: "List", value: ["vendor"] },
-    };
-    const page = { id: "files", title: PAGES[0].title, group: null, sections: [{ title: null, options }] };
-    await scene(look, "files", "files", stateOf({}, files, null), undefined, [page]);
+    await scene(look, "project", "files", ofProject(), withoutFile);
+  });
+
+  // The targets of the ontologies, one side wrong, and below them those of a file that is gone.
+  test(`scene_settings_targets_${look.name}`, async () => {
+    await screen.viewport(1000, 700);
+    await scene(look, "project", "targets", ofProject(), async () => {
+      await withoutFile();
+      document.querySelector('[data-key="language.target"]')?.scrollIntoView({ block: "end" });
+    });
+  });
+
+  test(`scene_settings_target_popup_${look.name}`, async () => {
+    await screen.viewport(1000, 700);
+    await scene(look, "project", "target-popup", ofProject(), async () => {
+      await withoutFile();
+      document.querySelector('[data-key="language.target"]')?.scrollIntoView({ block: "end" });
+      document.querySelectorAll<HTMLElement>('[data-entry="ontologies/mfg.ttl"] .pill')[0]?.click();
+      await until(() => document.querySelector(".tpop .read:not(:empty)") !== null, "the choice of targets");
+    });
+  });
+
+  // The folders that are not checked, between the rules and the suppressions.
+  test(`scene_settings_unchecked_${look.name}`, async () => {
+    await screen.viewport(1000, 700);
+    await scene(look, "inspections", "unchecked", ofProject(), async () => {
+      await until(() => document.querySelector(".suppressed .none") !== null, "the suppressions");
+      await until(() => document.querySelector('[data-key="diagnostics.exclude"] .told') !== null, "the entry without a file");
+      document.querySelector('[data-key="diagnostics.exclude"]')?.scrollIntoView({ block: "center" });
+    });
   });
 
   // Rules of the project over those of the user, one with a value of this computer, and a group turned off.

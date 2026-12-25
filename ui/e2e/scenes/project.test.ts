@@ -97,6 +97,22 @@ for (const look of LOOKS) {
       await closeAll(b);
     });
 
+    // The rules of the diagnostics, and the files and language targets of the project.
+    for (const [page, key] of [
+      ["inspections", "diagnostics.rules"],
+      ["project", "language.target"],
+    ]) {
+      test(`scene_settings_${page}_${look.name}`, async () => {
+        const b = app.browser;
+        await shortcut(b, [Key.Ctrl, Key.Alt, "s"]);
+        await b.$(`[role="dialog"] [data-page="${page}"]`).waitForDisplayed({ timeout: 10_000 });
+        await b.$(`[role="dialog"] [data-page="${page}"]`).click();
+        await b.$(`[role="dialog"] [data-key="${key}"]`).waitForDisplayed({ timeout: 5_000 });
+        await shoot(b, `settings-${page}-${look.name}`);
+        await closeAll(b);
+      });
+    }
+
     // The entity view of Machine beside the ontology's tab: two tabs, so the tab bar shows.
     test(`scene_entity_view_${look.name}`, async () => {
       const b = app.browser;

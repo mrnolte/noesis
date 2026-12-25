@@ -5,7 +5,7 @@ import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { type App, startApp } from "../support/app";
-import { leaveFocusMode, openEntity, tabTitles, treeRow } from "../support/project";
+import { leaveFocusMode, openEntity, openFromProject, tabTitles, treeRow } from "../support/project";
 import { byLabel, byText, choose, dialogButton, dialogClosed, fileHolds, Key, mainMenu, shortcut, switchTo, switchToShowing, textOf, type, until } from "../support/ui";
 import { say, speaks } from "../support/words";
 
@@ -269,4 +269,26 @@ test("unsaved_text_of_the_settings_file_and_the_dialog_lose_nothing_of_each_othe
   await press(b, "Reload");
   await dialogClosed(b);
   await until(b, async () => /offline\s*=\s*true/.test(await textOf(await editor.getElement())), "the text of the file");
+});
+
+test("a_target_set_in_the_dialog_shows_in_the_metrics", async () => {
+  const b = app.browser;
+  await switchTo(b, "main");
+  await openFromProject(b, "mfg-de.ttl");
+  const pill = (targets: string) => b.$(`[role="table"] button[aria-label="${say("language-targets-are", { side: "Ontology", targets })}"]`);
+  await pill(say("none")).waitForExist({ timeout: 30_000 });
+  const before = textOfFile(projectFile());
+  await openSettings(b, "project");
+  await b.$(`${option("language.target")} [data-entry="ontologies/mfg-de.ttl"] td button`).click();
+  await (await byText(b, ".tpop button", "OWL 2 EL")).click();
+  await b.$(".tpop .btn.pri").click();
+  await until(b, async () => !(await b.$(".tpop").isExisting()), "the choice closed");
+  expect(textOfFile(projectFile())).toBe(before);
+  await press(b, "OK");
+  await dialogClosed(b);
+  await fileHolds(b, projectFile(), (text) => text.includes('file = "ontologies/mfg-de.ttl"') && /ontology\s*=\s*"EL"/.test(text), "the target is set");
+  await pill("EL").waitForExist({ timeout: 30_000 });
+  await shortcut(b, [Key.Ctrl, "z"]);
+  await pill(say("none")).waitForExist({ timeout: 30_000 });
+  expect(textOfFile(projectFile())).toBe(before);
 });
