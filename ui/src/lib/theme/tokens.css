@@ -122,8 +122,10 @@
   /* Ontologies stay distinct from the blue of object properties. */
   --badge-ontology: #6e56cf;
   --badge-catalog: #2f8f80;
-  /* The letter on a badge. */
+  --badge-iri: #4e5157;
+  /* The letter on a badge, and on a bright one. */
   --badge-letter: #ffffff;
+  --badge-letter-dark: #0f1012;
   --kind-class: #d9a04a;
   --kind-object: #63b0e4;
   --kind-data: #5cbf6c;
@@ -217,6 +219,7 @@
     --bg-added: color-mix(in srgb, var(--diff-added) 12%, transparent);
     --bg-popup-problem: #f4f5f7;
     --info-text: #8131b7;
+    --badge-iri: #6b6f76;
     --kind-class: #82591c;
     --kind-object: #1a669a;
     --kind-data: #2c6e36;
@@ -304,6 +307,7 @@
   --bg-added: color-mix(in srgb, var(--diff-added) 12%, transparent);
   --bg-popup-problem: #f4f5f7;
   --info-text: #8131b7;
+  --badge-iri: #6b6f76;
   --kind-class: #82591c;
   --kind-object: #1a669a;
   --kind-data: #2c6e36;
@@ -517,18 +521,21 @@ button {
 }
 .kb-Class {
   background: var(--badge-class);
+  color: var(--badge-letter-dark);
 }
 .kb-ObjectProperty {
   background: var(--badge-object);
 }
 .kb-DataProperty {
   background: var(--badge-data);
+  color: var(--badge-letter-dark);
 }
 .kb-NamedIndividual {
   background: var(--badge-individual);
 }
 .kb-AnnotationProperty {
   background: var(--badge-annotation);
+  color: var(--badge-letter-dark);
 }
 .kb-Datatype {
   background: var(--badge-datatype);
@@ -548,7 +555,7 @@ button {
   mask: url("@phosphor-icons/core/assets/fill/books-fill.svg") center / contain no-repeat;
 }
 .kb-Iri {
-  background: var(--border-field-hover);
+  background: var(--badge-iri);
   border-radius: var(--radius-pill);
 }
 

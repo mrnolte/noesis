@@ -13,9 +13,6 @@ export interface Gap {
 const COLORS: readonly Gap[] = [];
 
 /** The letters on the badges of the kinds and of projects. */
-const BADGES: readonly Gap[] = [
-  { theme: "dark", of: "text", color: "--badge-letter", was: 3.2 },
-  { theme: "light", of: "text", color: "--badge-letter", was: 1.69 },
-];
+const BADGES: readonly Gap[] = [];
 
 export const GAPS: readonly Gap[] = [...COLORS, ...BADGES];
