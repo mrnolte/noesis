@@ -3078,7 +3078,9 @@ export type QuickFixPreview = {
 	removed: TokenDto[][],
 	/**  Other changes in words: prefixes, ontology and version IRI. */
 	other: Message[],
-	/**  Whether the UI asks before applying: more than one component changes. */
+	/**  What the user should know before applying it, such as another IRI than usual. */
+	warnings: Message[],
+	/**  Whether the UI asks before applying: more than one component changes, or it warns. */
 	confirm: boolean,
 };
 

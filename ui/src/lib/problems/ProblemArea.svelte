@@ -165,10 +165,11 @@
                   <span class="bulb">{@html icons.lightbulb}</span><span class="ft"><Message text={fix.title} /></span>
                   {#if di === 0 && fi === 0}<span class="key">{actionKey(applyFirstFix)}</span>{/if}
                 </button>
-                {#if pinned && at === chosen && side && (side.added.length > 0 || side.removed.length > 0)}
+                {#if pinned && at === chosen && side && (side.added.length > 0 || side.removed.length > 0 || side.warnings.length > 0)}
                   <div class="pv">
                     {#each side.removed as tokens, i (i)}<div class="l rm"><span>−</span><Tokens {tokens} /></div>{/each}
                     {#each side.added as tokens, i (i)}<div class="l ad"><span>+</span><Tokens {tokens} /></div>{/each}
+                    {#each side.warnings as warning, i (i)}<div class="warned"><Message text={warning} /></div>{/each}
                   </div>
                 {/if}
               </li>
@@ -315,6 +316,10 @@
   .ad {
     color: var(--diff-added);
     font-weight: 600;
+  }
+  .warned {
+    color: var(--warning-text);
+    font-family: var(--font-ui);
   }
   .more {
     margin: 0 12px 6px;

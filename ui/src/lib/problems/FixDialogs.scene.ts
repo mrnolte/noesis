@@ -23,6 +23,7 @@ const preview = (): QuickFixPreview => ({
   ],
   removed: [[entity("controls", `${MFG}controls`), ...keyword("Range"), entity("Machine", `${MFG}Machine`)]],
   other: [foreign(made("Prefix prov: removed", "Präfix prov: entfernt"))],
+  warnings: [],
   confirm: true,
 });
 

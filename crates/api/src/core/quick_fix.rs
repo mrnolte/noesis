@@ -14,6 +14,8 @@ pub(super) struct PlannedFix {
     change: Change,
     /// When the entity it makes says it was made, if it does.
     created: Option<String>,
+    /// What the user should know before applying it.
+    warnings: Vec<Message>,
 }
 
 /// What a planned fix changes.
@@ -24,14 +26,18 @@ enum Change {
 }
 
 impl PlannedFix {
-    /// The key of the preview of this change, with the time it writes: applying plans it anew, later, and must write
-    /// what the preview showed ([`created_in`]).
+    /// The key of the preview of this change and what it warns of, with the time it writes: applying plans it anew,
+    /// later, and must write what the preview showed ([`created_in`]).
     fn key(&self) -> String {
         let key = match &self.change {
             Change::Model(commands) => {
                 crate::diagnostic::fixes::change_key(&self.snapshot, &self.title, commands)
             }
             Change::Files(_, step) => crate::diagnostic::external::step_key(step, &self.title),
+        };
+        let key = match &self.warnings[..] {
+            [] => key,
+            warnings => crate::refactor::preview_key(&format!("{key}{warnings:?}")),
         };
         match &self.created {
             Some(created) => format!("{key} {created}"),
@@ -104,7 +110,7 @@ impl Core {
             .map(|p| (p.fix.title, p.action)))
         })??;
         let (title, action) = planned.ok_or(ApiError::PreviewChanged)?;
-        let mut made = None;
+        let (mut made, mut warnings) = (None, Vec::new());
         let commands = match action {
             crate::diagnostic::fixes::Action::External(operation) => {
                 let step =
@@ -114,6 +120,7 @@ impl Core {
                     snapshot,
                     change: Change::Files(Arc::clone(&state.session), step),
                     created: None,
+                    warnings,
                 });
             }
             crate::diagnostic::fixes::Action::Commands(commands) => commands,
@@ -122,15 +129,15 @@ impl Core {
                 property,
                 name,
             } => {
-                let (commands, created) = crate::diagnostic::fixes::plan_inverse(
+                let inverse = crate::diagnostic::fixes::plan_inverse(
                     &state,
                     &snapshot,
                     &sources,
                     (doc, &property, name),
                     created.map(str::to_owned),
                 )?;
-                made = created;
-                commands
+                (made, warnings) = (inverse.created, inverse.warnings);
+                inverse.commands
             }
             crate::diagnostic::fixes::Action::Input { then, .. } => {
                 crate::diagnostic::fixes::plan_input(&snapshot, &then, input.unwrap_or_default())?
@@ -148,6 +155,7 @@ impl Core {
             snapshot,
             change: Change::Model(commands),
             created: made,
+            warnings,
         })
     }
 
@@ -166,7 +174,12 @@ impl Core {
                 crate::diagnostic::fixes::preview(&planned.snapshot, planned.title, commands)
             }
         };
-        Ok(crate::diagnostic::QuickFixPreview { key, ..preview })
+        Ok(crate::diagnostic::QuickFixPreview {
+            key,
+            confirm: preview.confirm || !planned.warnings.is_empty(),
+            warnings: planned.warnings,
+            ..preview
+        })
     }
 
     /// Applies the quick fix with the key `fix` of the diagnostic `id` as one step with undo, if it still changes

@@ -43,7 +43,7 @@ function setup(handler: (cmd: string, args: unknown) => unknown): Workspace {
   return ws;
 }
 
-const preview = (): QuickFixPreview => ({ key: "p", files: [], label: foreign("Fix"), added: [], removed: [], other: [], confirm: false });
+const preview = (): QuickFixPreview => ({ key: "p", files: [], label: foreign("Fix"), added: [], removed: [], other: [], warnings: [], confirm: false });
 
 function diagnostic(id: string, severity: Diagnostic["severity"] = "Warning"): Diagnostic {
   return {
@@ -175,6 +175,16 @@ describe("problem area of a pinned popup", () => {
     const box = document.querySelector(".pa");
     expect(box).not.toBeNull();
     expect(document.activeElement).toBe(box);
+  });
+
+  it("shows_beside_the_chosen_fix_what_it_warns_of", async () => {
+    const answers: Record<string, unknown> = {
+      diagnostics_by_id: [diagnostic("d1")],
+      preview_quick_fix: { ...preview(), warnings: [foreign("isPartOf exists already")] },
+    };
+    const space = setup((cmd) => answers[cmd]);
+    mountTest(ProblemArea, { target: document.body, props: { ws: space, ids: ["d1"], revision: 4, pinned: true } });
+    await vi.waitFor(() => expect(document.querySelector(".warned")?.textContent).toBe("isPartOf exists already"));
   });
 
   it("leaves_the_focus_where_the_user_went_while_its_diagnostics_came", async () => {

@@ -482,11 +482,13 @@ fn declare_used(
     }
 }
 
+/// `named`: the name for the label, if it is not the one `request` gives the IRI.
 fn plan(
     state: &ProjectState,
     snapshot: &Snapshot,
     sources: &Sources,
     request: &NewEntityDto,
+    named: Option<&str>,
     rules: &NewEntityRules,
 ) -> Result<Planned, ApiError> {
     let kind = EntityKind::from(request.kind);
@@ -687,12 +689,15 @@ fn plan(
     };
     let mut components = vec![declaration(kind, &iri)];
     if rules.label && !name.is_empty() {
-        let language = rules.label_language.as_ref();
-        let value_type = match language.or(state.project_languages.first()) {
-            Some(lang) => ValueType::Language(lang.clone()),
+        let value_type = match label_language(state, rules) {
+            Some(lang) => ValueType::Language(lang.to_owned()),
             None => ValueType::Plain,
         };
-        let named = ann::build(RDFS_LABEL, &label(name, rules.label_case), &value_type);
+        let named = ann::build(
+            RDFS_LABEL,
+            &label(named.unwrap_or(name), rules.label_case),
+            &value_type,
+        );
         let named = read_in(target, ann::assertion(&iri, named));
         components.extend(Some(named).filter(|c| !stated(c)));
     }
@@ -824,7 +829,8 @@ pub(crate) fn preview_new_entity(
     sources: &Sources,
     request: &NewEntityDto,
 ) -> Result<NewEntityPreview, ApiError> {
-    let mut preview = plan(state, snapshot, sources, request, &state.new_entities())?.preview;
+    let rules = state.new_entities();
+    let mut preview = plan(state, snapshot, sources, request, None, &rules)?.preview;
     preview.key = new_entity_key(&preview);
     Ok(preview)
 }
@@ -850,14 +856,20 @@ pub(crate) struct Made {
     pub(crate) commands: Vec<Command>,
     /// When it says it was made, if the settings have it say so.
     pub(crate) created: Option<String>,
+    /// What the checks warn of.
+    pub(crate) warnings: Vec<Message>,
 }
 
 impl Planned {
     /// What makes the entity; the message of the first check that blocks it as an error.
     fn made(self) -> Result<Made, ApiError> {
         let preview = self.preview;
-        if let Some(blocker) = preview.checks.into_iter().find(|c| c.blocker) {
-            return Err(ApiError::Invalid(blocker.message));
+        let mut warnings = Vec::new();
+        for check in preview.checks {
+            if check.blocker {
+                return Err(ApiError::Invalid(check.message));
+            }
+            warnings.push(check.message);
         }
         let (Some(doc), Some(iri)) = (preview.doc, preview.iri) else {
             return Err(ApiError::Invalid(msg!("error-nothing-to-make")));
@@ -868,19 +880,32 @@ impl Planned {
             iri,
             commands: add_commands(doc, &self.components),
             created: preview.created,
+            warnings,
         })
     }
 }
 
 /// What makes the new entity `request` on `snapshot` as the settings say, as part of a larger step; an error if a check
-/// blocks it.
+/// blocks it. `named` is the name for its label, given the language that is written in, if it is not the one `request`
+/// gives the IRI.
 pub(crate) fn make(
     state: &ProjectState,
     snapshot: &Snapshot,
     sources: &Sources,
     request: &NewEntityDto,
+    named: impl FnOnce(Option<&str>) -> Option<String>,
 ) -> Result<Made, ApiError> {
-    plan(state, snapshot, sources, request, &state.new_entities())?.made()
+    let rules = state.new_entities();
+    let named = named(label_language(state, &rules));
+    plan(state, snapshot, sources, request, named.as_deref(), &rules)?.made()
+}
+
+/// The language the label of a new entity is written in; `None`: without one.
+fn label_language<'a>(state: &'a ProjectState, rules: &'a NewEntityRules) -> Option<&'a str> {
+    let language = rules.label_language.as_ref();
+    language
+        .or(state.project_languages.first())
+        .map(String::as_str)
 }
 
 /// The transaction of a new entity and its IRI; an error if a check blocks it, and [`ApiError::PreviewChanged`] if
@@ -893,7 +918,8 @@ pub(crate) fn plan_new_entity(
     expected: RevisionDto,
     key: &str,
 ) -> Result<(Transaction, String), ApiError> {
-    let planned = plan(state, snapshot, sources, request, &state.new_entities())?;
+    let rules = state.new_entities();
+    let planned = plan(state, snapshot, sources, request, None, &rules)?;
     if new_entity_key(&planned.preview) != key {
         return Err(ApiError::PreviewChanged);
     }

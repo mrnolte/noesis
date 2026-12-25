@@ -28,7 +28,7 @@ function diagnostic(fix: Omit<QuickFix, "key">, key = "k"): Diagnostic {
   return { id: "d1", rule: "r", severity: "Warning", locations: [location], message: foreign(""), detail: null, related: [], fixes: [{ ...fix, key }], suppressible: true };
 }
 
-const preview = (over: Partial<QuickFixPreview> = {}): QuickFixPreview => ({ key: "p", files: [], label: foreign("Fix"), added: [], removed: [], other: [], confirm: false, ...over });
+const preview = (over: Partial<QuickFixPreview> = {}): QuickFixPreview => ({ key: "p", files: [], label: foreign("Fix"), added: [], removed: [], other: [], warnings: [], confirm: false, ...over });
 const changedError = { diagnostics: [], code: "PreviewChanged", message: foreign("changed"), rejection: null, field: null, unsaved: null, path: null };
 const title = foreign;
 const question = () => ws?.dialog.find("quickfixInput")?.value ?? ws?.dialog.find("quickfixPreview")?.value ?? null;
@@ -142,6 +142,17 @@ describe("quick fixes", () => {
     for (let i = 0; i < 50 && question() === null; i++) await new Promise((r) => setTimeout(r, 5));
     expect(question()).not.toBeNull();
     ws!.session.end();
+    expect(await running).toBe(false);
+  });
+
+  it("the_preview_of_a_fix_shows_what_it_warns_of", async () => {
+    setup((cmd) => (cmd === "preview_quick_fix" ? preview({ confirm: true, warnings: [foreign("isPartOf exists already")] }) : undefined));
+    const w = ws!;
+    mountTest(ViewHost, { target: document.body, props: { ws: w, children: createRawSnippet(() => ({ render: () => "<main></main>" })) } });
+    const running = runFix(w, diagnostic({ title: title("Create Inverse"), kind: { type: "Change", components: 0 } }), 0);
+    await until(() => document.querySelector(".warned") !== null);
+    expect(document.querySelector(".warned")?.textContent).toBe("isPartOf exists already");
+    w.dialog.find("quickfixPreview")?.value.resolve(null);
     expect(await running).toBe(false);
   });
 

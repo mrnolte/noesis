@@ -477,6 +477,7 @@ pub(crate) fn preview(step: &FileStep, title: Message) -> super::QuickFixPreview
         added,
         removed,
         other,
+        warnings: Vec::new(),
         confirm: true,
     }
 }

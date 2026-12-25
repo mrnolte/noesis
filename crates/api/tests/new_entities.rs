@@ -1036,6 +1036,86 @@ fn an_inverse_the_rules_do_not_allow_is_refused_with_the_reason() {
     assert_eq!(why, Err("The settings name no first ID for o".to_owned()));
 }
 
+/// What the check of a new entity warns of, the fix that makes one says as well, before it applies.
+#[test]
+fn the_preview_of_an_inverse_shows_what_the_rules_warn_of() {
+    let more = format!("{O_TTL}:isPartOf a owl:ObjectProperty .\n");
+    let settings = "[new_entities]\ncollision = \"number\"\ncreator = true\n";
+    let open = open_as(&[("o.ttl", &more), (".noesis/settings.toml", settings)], "");
+    let found = open.core.check().unwrap_or_else(|e| panic!("{e}"));
+    let missing = |d: &&api::Diagnostic| d.rule == "modeling.missing-inverse";
+    let problem = found
+        .diagnostics
+        .iter()
+        .filter(missing)
+        .find(|d| d.fixes[0].title.english().contains("isPartOf"))
+        .unwrap_or_else(|| panic!("{:#?}", found.diagnostics));
+    let shown = open
+        .core
+        .preview_quick_fix(&problem.id, &problem.fixes[0].key, None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let warned: Vec<String> = shown.warnings.iter().map(|w| w.english()).collect();
+    assert_eq!(warned.len(), 2, "{warned:?}");
+    assert!(warned[0].contains("isPartOf2"), "{warned:?}");
+    assert!(warned[1].contains("creator"), "{warned:?}");
+    assert!(shown.confirm);
+    open.core
+        .apply_quick_fix(&problem.id, &problem.fixes[0].key, None, &shown.key)
+        .unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// The label of an inverse comes from the label of its property, in the language it is written in if there is one; its
+/// IRI from the property's, as the title of the fix says.
+#[test]
+fn the_label_of_an_inverse_follows_the_label_of_its_property() {
+    let cases = [
+        ("BFO_0000051", "", "inverse of BFO 0000051"),
+        ("BFO_0000051", "\"has part\"@en", "is part of"),
+        ("BFO_0000050", "\"is part of\"", "has part"),
+        ("BFO_0000050", "\"Part of\"@en", "inverse of Part of"),
+        (
+            "BFO_0000051",
+            "\"a\"@de, \"has part\"@en, \"b\"",
+            "is part of",
+        ),
+        ("BFO_0000051", "\"Has Part\"@de", "Is Part of"),
+        ("BFO_0000051", "\"  \"@en", "inverse of BFO 0000051"),
+        ("hasPart", "\"hat Teil\"@de", "inverse of hat Teil"),
+    ];
+    for (name, label, expected) in cases {
+        let labelled = match label {
+            "" => String::new(),
+            label => format!(" ; <http://www.w3.org/2000/01/rdf-schema#label> {label}"),
+        };
+        let text = O_TTL.replace(
+            ":hasPart a owl:ObjectProperty",
+            &format!(":{name} a owl:ObjectProperty{labelled}"),
+        );
+        let settings =
+            "[project]\nlanguages = [\"en\"]\n[new_entities]\nlabel_case = \"as_typed\"\n";
+        let open = open_as(&[("o.ttl", &text), (".noesis/settings.toml", settings)], "");
+        let o = doc(&open, "o.ttl");
+        let before = components(&open, o);
+        let (problem, fix) = create_inverse(&open);
+        let shown = open
+            .core
+            .preview_quick_fix(&problem, &fix, None)
+            .unwrap_or_else(|e| panic!("{e}"));
+        open.core
+            .apply_quick_fix(&problem, &fix, None, &shown.key)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let after = components(&open, o);
+        let new: Vec<&String> = after.difference(&before).collect();
+        let has = |part: &str| new.iter().any(|c| c.contains(part));
+        assert!(has(&format!("\"{expected}\"")), "{name} {label}: {new:#?}");
+        let iri = match name {
+            "hasPart" => "o#isPartOf",
+            _ => "o#inverseOfBFO",
+        };
+        assert!(has(iri), "{name} {label}: {new:#?}");
+    }
+}
+
 /// Content languages and the language of the setting are written as they are spelt, where the format keeps that.
 #[test]
 fn the_label_keeps_the_spelling_of_its_language() {

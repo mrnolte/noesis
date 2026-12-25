@@ -101,7 +101,9 @@ pub struct QuickFixPreview {
     pub removed: Vec<Vec<TokenDto>>,
     /// Other changes in words: prefixes, ontology and version IRI.
     pub other: Vec<Message>,
-    /// Whether the UI asks before applying: more than one component changes.
+    /// What the user should know before applying it, such as another IRI than usual.
+    pub warnings: Vec<Message>,
+    /// Whether the UI asks before applying: more than one component changes, or it warns.
     pub confirm: bool,
 }
 
@@ -552,15 +554,68 @@ pub(crate) fn plan_input(
     })
 }
 
-/// The commands of [`Action::Inverse`], and when they say the property was made, if they do: `created`, or now. An
-/// error if the property cannot be made.
+/// The label of the inverse of a property labelled `label`, as [`inverse_name`] names it: `has part` → `is part of`,
+/// `is part of` → `has part`, else `inverse of …`.
+fn inverse_label(label: &str) -> String {
+    let capital = label.starts_with(char::is_uppercase);
+    let is = if capital { "Is" } else { "is" };
+    let has = if capital { "Has" } else { "has" };
+    let after = |start: &str| {
+        let (first, rest) = label.split_once(' ')?;
+        (first == start && !rest.trim().is_empty()).then(|| rest.trim())
+    };
+    if let Some(rest) = after(has) {
+        format!("{is} {rest} of")
+    } else if let Some(rest) = after(is)
+        .and_then(|rest| rest.strip_suffix(" of").or(rest.strip_suffix(" Of")))
+        .filter(|rest| !rest.trim().is_empty())
+    {
+        format!("{has} {}", rest.trim())
+    } else {
+        format!("inverse of {label}")
+    }
+}
+
+/// The label of `iri` that one in `language` is made from: one in that language, else the one its name comes from.
+/// `None` without a label.
+fn label_for(
+    state: &crate::project::ProjectState,
+    snapshot: &Snapshot,
+    iri: &Iri,
+    language: Option<&str>,
+) -> Option<String> {
+    let mut properties = state.names.properties();
+    if !properties.contains(&model::vocab::RDFS_LABEL) {
+        properties.push(model::vocab::RDFS_LABEL);
+    }
+    let labels: Vec<(String, Option<String>)> = snapshot
+        .documents()
+        .flat_map(|document| model::label::labels_of(document.store(), iri, &properties))
+        .filter(|label| !label.text.trim().is_empty())
+        .map(|label| (label.text.trim().to_owned(), label.lang.map(str::to_owned)))
+        .collect();
+    let same = |lang: &Option<String>| match (lang, language) {
+        (Some(lang), Some(language)) => lang.eq_ignore_ascii_case(language),
+        (lang, language) => lang.is_none() && language.is_none(),
+    };
+    labels
+        .iter()
+        .filter(|(_, lang)| same(lang))
+        .map(|(text, _)| text.as_str())
+        .min()
+        .or_else(|| state.names.pick(&labels))
+        .map(str::to_owned)
+}
+
+/// What [`Action::Inverse`] makes, the inverse axiom among the commands; made at `created`, or now. The label comes from
+/// the one of `property`, if it has one, else from `name`, as the IRI does. An error if the property cannot be made.
 pub(crate) fn plan_inverse(
     state: &crate::project::ProjectState,
     snapshot: &Snapshot,
     sources: &syntax::Sources,
     (doc, property, name): (DocId, &Iri, String),
     created: Option<String>,
-) -> Result<(Vec<Command>, Option<String>), ApiError> {
+) -> Result<crate::refactor::Made, ApiError> {
     let request = crate::refactor::NewEntityDto {
         kind: crate::view::EntityKindDto::ObjectProperty,
         name,
@@ -569,10 +624,14 @@ pub(crate) fn plan_inverse(
         doc: Some(doc.into()),
         created,
     };
-    let made = crate::refactor::make(state, snapshot, sources, &request)?;
-    let mut commands = made.commands;
-    commands.push(add(doc, build::inverse(property, &made.iri)));
-    Ok((commands, made.created))
+    let mut made = crate::refactor::make(state, snapshot, sources, &request, |language| {
+        Some(inverse_label(&label_for(
+            state, snapshot, property, language,
+        )?))
+    })?;
+    let inverse = build::inverse(property, &made.iri);
+    made.commands.push(add(doc, inverse));
+    Ok(made)
 }
 
 /// What `commands` would change in `snapshot`.
@@ -651,6 +710,7 @@ pub(crate) fn preview(
         added,
         removed,
         other,
+        warnings: Vec::new(),
         confirm: components > 1,
     }
 }

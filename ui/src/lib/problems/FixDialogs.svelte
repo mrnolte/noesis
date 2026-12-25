@@ -79,6 +79,7 @@
       {#if preview.removed.length === 0 && preview.added.length === 0 && preview.other.length === 0}
         <div class="note">{t("fix-no-axioms")}</div>
       {/if}
+      {#each preview.warnings as warning, i (i)}<div class="warned">{worded(warning)}</div>{/each}
       {#if preview.files.length > 0}
         <div class="files">
           {#each preview.files as file (file)}
@@ -151,6 +152,9 @@
   }
   .note {
     color: var(--text-muted);
+  }
+  .warned {
+    color: var(--warning-text);
   }
   .files {
     display: flex;
