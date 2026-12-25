@@ -2362,6 +2362,7 @@ fn a_local_value_is_listed_and_can_be_reset() {
         layer,
         name: name.to_owned(),
         value,
+        outside: false,
     };
     let text = |text: &str| SettingValueDto::Text(text.to_owned());
     let (project, here) = (SettingLayer::Project, SettingLayer::ProjectLocal);
@@ -3812,4 +3813,85 @@ fn each_second_mapping_of_an_iri_is_a_problem_of_its_own() {
         core.preview_quick_fix(&problem.id, &fix.key, None)
             .unwrap_or_else(|e| panic!("{e}"));
     }
+}
+
+/// What stands in the settings of this computer in vain can be removed there, though it cannot be set there.
+#[test]
+fn an_option_that_does_not_belong_in_a_file_of_the_project_can_be_removed_from_it() {
+    let f = fixture();
+    let (shared, local) = (
+        f.project.join(".noesis/settings.toml"),
+        f.project.join(".noesis/settings.local.toml"),
+    );
+    fs::create_dir_all(f.project.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        &local,
+        "version = 1\n[project]\nname = \"P\"\nexclude = [\"b.ttl\"]\n[[language.target]]\nfile = \"a.ttl\"\nontology = \"EL\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let (core, _) = open(&f.project);
+    let of_local = |key: &str, value| SettingChangeDto {
+        layer: SettingLayer::ProjectLocal,
+        key: key.to_owned(),
+        entry: None,
+        value,
+    };
+    let set = of_local(
+        "project.exclude",
+        Some(SettingValueDto::List(vec!["b.ttl".to_owned()])),
+    );
+    let refused = core.change_settings(Some(&f.project), vec![set], &[]);
+    assert!(refused.is_err(), "{refused:?}");
+    let keys = ["project.name", "project.exclude", "language.target"];
+    let left = || {
+        let state = core.settings_state();
+        let of_them = |option: &&api::SettingStateDto| keys.contains(&option.key.as_str());
+        let found = state.options.iter().filter(of_them);
+        found.map(|option| option.problems.len()).sum::<usize>()
+    };
+    assert_eq!(left(), 3);
+    let removals = keys.map(|key| of_local(key, None)).to_vec();
+    assert!(change(&core, removals, &[]).effect);
+    assert_eq!(left(), 0);
+    assert!(!shared.exists());
+}
+
+/// The targets of a file outside the project folder cannot be set, only removed, and are told apart.
+#[test]
+fn targets_outside_the_project_can_only_be_removed() {
+    let f = fixture();
+    let far = f.project.with_file_name("far.ttl").to_string();
+    fs::create_dir_all(f.project.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        f.project.join(".noesis/settings.toml"),
+        format!(
+            "[[language.target]]\nfile = \"a.ttl\"\nontology = \"EL\"\n\n[[language.target]]\nfile = '{far}'\nontology = 5\n"
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let (core, _) = open(&f.project);
+    let entries = || {
+        let state = core.settings_state();
+        let found = state
+            .options
+            .into_iter()
+            .find(|o| o.key == "language.target");
+        let entries = found.map(|option| option.entries).unwrap_or_default();
+        let told = entries.into_iter().map(|entry| (entry.name, entry.outside));
+        told.collect::<Vec<_>>()
+    };
+    let key = far.replace('\\', "/");
+    assert_eq!(
+        entries(),
+        [("a.ttl".to_owned(), false), (key.clone(), true)]
+    );
+    let to = SettingValueDto::Targets {
+        ontology: Some(vec!["QL".to_owned()]),
+        closure: None,
+    };
+    let set = vec![entry("language.target", &key, Some(to))];
+    let refused = core.change_settings(Some(&f.project), set, &[]);
+    assert!(refused.is_err(), "{refused:?}");
+    change(&core, vec![entry("language.target", &key, None)], &[]);
+    assert_eq!(entries(), [("a.ttl".to_owned(), false)]);
 }

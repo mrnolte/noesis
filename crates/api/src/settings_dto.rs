@@ -510,6 +510,8 @@ pub struct SettingEntryDto {
     pub name: String,
     /// The value: whether it is on, for a rule the name of its severity, or the targets.
     pub value: SettingValueDto,
+    /// Whether it is about a file outside the project folder: it can only be removed.
+    pub outside: bool,
 }
 
 /// What is wrong with an option in a file.
@@ -645,6 +647,8 @@ fn option_state(settings: &Settings, spec: &Spec) -> SettingStateDto {
             .flat_map(|(layer, value)| {
                 let entry = move |(name, value)| SettingEntryDto {
                     layer: layer.into(),
+                    outside: spec.kind == Kind::Targets
+                        && !FileKey::of(root, Utf8Path::new(&name)).is_inside(),
                     name,
                     value,
                 };
@@ -698,22 +702,31 @@ fn settable(layer: Layer, key: &str) -> Result<&'static Spec, ApiError> {
     Ok(spec)
 }
 
+/// The option `key`, if it can be removed on `layer`: in the files of the project whatever belongs there, so that what
+/// stands in one of them in vain can go.
+fn removable(layer: Layer, key: &str) -> Result<&'static Spec, ApiError> {
+    match settings::options::spec(key) {
+        Some(spec) if matches!(layer, Layer::Project | Layer::ProjectLocal) => Ok(spec),
+        _ => settable(layer, key),
+    }
+}
+
 /// `value` for the option `key` on `layer`, checked as reading it from a file does; `None` removes it there.
 pub(crate) fn checked(
     layer: Layer,
     key: &str,
     value: Option<SettingValueDto>,
 ) -> Result<Change, ApiError> {
+    let Some(value) = value else {
+        return Ok(Change::of(removable(layer, key)?.key, None));
+    };
     let spec = settable(layer, key)?;
-    let value = value
-        .map(|value| value.into_checked(spec))
-        .transpose()
-        .map_err(|faults| {
-            let first = faults.into_iter().next().map(|fault| fault.message);
-            let none = || msg!("error-setting-value", key = code(spec.key));
-            ApiError::Invalid(first.unwrap_or_else(none))
-        })?;
-    Ok(Change::of(spec.key, value))
+    let value = value.into_checked(spec).map_err(|faults| {
+        let first = faults.into_iter().next().map(|fault| fault.message);
+        let none = || msg!("error-setting-value", key = code(spec.key));
+        ApiError::Invalid(first.unwrap_or_else(none))
+    })?;
+    Ok(Change::of(spec.key, Some(value)))
 }
 
 /// As [`checked`], for the entry `name` of a table of rules or groups or of the targets in the project folder `root`. Any
