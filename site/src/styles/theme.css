@@ -4,15 +4,15 @@
   --sl-color-white: #f0f1f3; /* --text-strong */
   --sl-color-gray-1: #f0f1f3; /* --text-strong */
   --sl-color-gray-2: #dfe1e5; /* --text */
-  --sl-color-gray-3: #a8adb4; /* --text-muted */
+  --sl-color-gray-3: #b4b9bf; /* --text-muted */
   --sl-color-gray-4: #55585e; /* --border-tree */
   --sl-color-gray-5: #393b40; /* --separator */
   --sl-color-gray-6: #26282c; /* --bg-env */
   --sl-color-black: #191a1c; /* --bg-island */
-  --sl-color-accent-low: #2e436e; /* --bg-select */
-  --sl-color-accent: #3574f0; /* --accent */
-  --sl-color-accent-high: #548af7; /* --link */
-  --sl-color-text-accent: #548af7; /* --link */
+  --sl-color-accent-low: #2a3d64; /* --bg-select */
+  --sl-color-accent: #2e6fef; /* --accent */
+  --sl-color-accent-high: #7fa7f9; /* --link */
+  --sl-color-text-accent: #7fa7f9; /* --link */
   --sl-color-text-invert: #191a1c; /* --bg-island */
   --sl-color-bg-inline-code: #2b2d30; /* --bg-popup */
 }
@@ -21,13 +21,13 @@
   --sl-color-white: #0f1012; /* --text-strong */
   --sl-color-gray-1: #0f1012; /* --text-strong */
   --sl-color-gray-2: #1e1f22; /* --text */
-  --sl-color-gray-3: #5f6369; /* --text-muted */
+  --sl-color-gray-3: #4f5358; /* --text-muted */
   --sl-color-gray-4: #b9bcc2; /* --border-tree */
   --sl-color-gray-5: #d3d5da; /* --border-field */
   --sl-color-gray-6: #e6e7ea; /* --border */
   --sl-color-gray-7: #eceef1; /* --bg-env */
   --sl-color-black: #ffffff; /* --bg-island */
-  --sl-color-accent-low: #d8e0f0; /* --bg-select */
+  --sl-color-accent-low: #d6dff0; /* --bg-select */
   --sl-color-accent: #104cc6; /* --link */
   --sl-color-accent-high: #1151d2; /* --link-hover */
   --sl-color-text-accent: #104cc6; /* --link */

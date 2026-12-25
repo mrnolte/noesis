@@ -816,6 +816,8 @@
   }
   /* Rows of a selection of several. */
   .cell.selected {
+    /* A chosen row keeps its color under the pointer. */
+    --hover-tint: transparent;
     background: var(--bg-select);
   }
   /* The grip of a row that moves in the text: at the left, on hover. */
@@ -844,7 +846,7 @@
   /* Title rows have no focus color, only hover; the keyboard's focus shows as a bar at the left. */
   .cell:focus-visible :global(.sec-h),
   .cell:focus-visible :global(.grp-h) {
-    box-shadow: inset 2px 0 0 var(--accent);
+    box-shadow: inset 2px 0 0 var(--focus);
   }
   /* No line under the last row of a group or section: the next title row follows; none at the top of the
      list. A little room before the next section shows where the groups belong. */

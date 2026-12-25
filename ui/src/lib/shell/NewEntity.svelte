@@ -347,7 +347,7 @@
     cursor: pointer;
   }
   .pick:hover:not(:disabled) {
-    background: var(--bg-hover);
+    background: var(--hover-tint);
   }
   .pick .car {
     color: var(--text-faint);

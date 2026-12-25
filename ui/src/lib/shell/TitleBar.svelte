@@ -88,7 +88,7 @@
   }
   .wid:hover,
   .wid[aria-expanded="true"] {
-    background: var(--bg-ref-hover);
+    background: var(--hover-tint);
   }
   .car {
     display: inline-flex;

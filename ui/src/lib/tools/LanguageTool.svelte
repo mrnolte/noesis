@@ -645,7 +645,7 @@
     cursor: pointer;
   }
   .ltab:focus-visible {
-    outline: 1px solid var(--accent);
+    outline: 1px solid var(--focus);
     outline-offset: -1px;
     border-radius: var(--radius-small);
   }
@@ -679,7 +679,7 @@
     outline: none;
   }
   .tree.pending {
-    opacity: 0.75;
+    cursor: progress;
   }
   .grp {
     display: flex;
@@ -702,7 +702,7 @@
   }
   .grp:hover:not(:disabled),
   .it:hover {
-    background: var(--bg-hover);
+    background: var(--hover-tint);
   }
   .grp.sel,
   .it.sel {
@@ -710,7 +710,7 @@
   }
   .tree:focus-within .grp.sel,
   .tree:focus-within .it.sel {
-    box-shadow: inset 0 0 0 1px var(--accent);
+    box-shadow: inset 0 0 0 1px var(--focus);
   }
   .car {
     display: inline-flex;
@@ -728,7 +728,7 @@
     display: inline-flex;
     width: 12px;
     height: 12px;
-    color: var(--success, var(--accent));
+    color: var(--success);
   }
   .gt {
     white-space: nowrap;

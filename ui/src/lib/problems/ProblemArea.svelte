@@ -273,9 +273,11 @@
     text-align: left;
     cursor: pointer;
   }
-  .fix:hover,
+  .fix:hover {
+    background: var(--hover-tint);
+  }
   .fix.sel {
-    background: var(--bg-hover);
+    background: var(--bg-select);
   }
   .bulb {
     display: inline-flex;
@@ -371,7 +373,7 @@
     cursor: pointer;
   }
   .smenu button:hover {
-    background: var(--bg-hover);
+    background: var(--hover-tint);
   }
   .x {
     position: absolute;
@@ -387,7 +389,7 @@
   }
   .x:hover {
     color: var(--text);
-    background: var(--bg-hover);
+    background: var(--hover-tint);
   }
   .x :global(svg) {
     width: 12px;

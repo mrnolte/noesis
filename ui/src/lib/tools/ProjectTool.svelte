@@ -408,7 +408,9 @@
     font-style: italic;
     color: var(--text-soft);
   }
-  .tt.off,
+  .tt.off {
+    color: var(--text-faint);
+  }
   .kb.off {
     opacity: 0.55;
   }

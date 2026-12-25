@@ -80,7 +80,7 @@
   }
   :global(.cell.focused) .tr:not(.th) {
     background: var(--bg-focus);
-    box-shadow: inset 2px 0 0 var(--accent);
+    box-shadow: inset 2px 0 0 var(--focus);
   }
   /* The header row: as high as a group's title row, the titles muted. */
   .th {

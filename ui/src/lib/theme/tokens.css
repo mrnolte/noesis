@@ -40,9 +40,6 @@
   --shadow-menu: 0 8px 24px rgba(0, 0, 0, calc(0.8 * var(--shadow)));
   --shadow-popup: 0 14px 36px rgba(0, 0, 0, var(--shadow));
   --shadow-dialog: 0 24px 70px rgba(0, 0, 0, calc(0.6 * var(--shadow)));
-  /* Removed and added text of a fix preview. */
-  --diff-removed: #e5484d;
-  --diff-added: #30a46c;
   /* The height of the editor's tab bar and of the tool windows' heads, their lines at the same height. */
   --head-height: 32px;
   /* Room kept free at the right edge of text, fields and boxes for the overlay scroll bar; lines and
@@ -72,9 +69,8 @@
   --bg-control: #2b2d30;
   --bg-control-hover: #393b40;
   --bg-sunken: #1f2023;
-  --bg-select: #2e436e;
-  --bg-ref-hover: #34363b;
-  --bg-warning: #3d3523;
+  --bg-select: #2a3d64;
+  --bg-warning: #332c1d;
   --bg-error: #3a2326;
   --bg-info: #2f2638;
   --bg-dim: rgba(0, 0, 0, 0.42);
@@ -89,22 +85,29 @@
   --text: #dfe1e5;
   --text-strong: #f0f1f3;
   --text-soft: #c9ccd1;
-  --text-muted: #a8adb4;
-  --text-faint: #868a91;
+  --text-muted: #b4b9bf;
+  --text-faint: #a5a8ad;
   --text-dim: #6b6f77;
   --text-on-accent: #ffffff;
-  --accent: #3574f0;
-  --accent-hover: #4682fa;
-  --link: #548af7;
+  --accent: #2e6fef;
+  --accent-hover: #1f5fe0;
+  /* The line around what has the focus, seen on every ground, also on a chosen row. */
+  --focus: #4c84f2;
+  --link: #7fa7f9;
   --link-hover: #8fb4ff;
   --warning: #e8c77e;
-  --success: #5fb865;
+  --success: #65bb6b;
   --warning-text: #f2d38a;
-  --error: #f0797b;
+  --error: #f28a8c;
   --error-text: #f29a9a;
-  --squiggle-error: #f26d6d;
+  --squiggle-error: #f58989;
   --squiggle-warning: #f2c55c;
-  --squiggle-weak: rgba(110, 160, 255, 0.75);
+  --squiggle-weak: #81a8f2;
+  /* Removed and added text of a fix preview, and its rows. */
+  --diff-removed: #ea6c70;
+  --diff-added: #31a76e;
+  --bg-removed: color-mix(in srgb, var(--diff-removed) 16%, transparent);
+  --bg-added: color-mix(in srgb, var(--diff-added) 16%, transparent);
   --bg-popup-problem: #232427;
   --info-text: #d7b8ec;
   /* Entity kinds: badges and text. */
@@ -120,16 +123,16 @@
   /* The letter on a badge. */
   --badge-letter: #ffffff;
   --kind-class: #d9a04a;
-  --kind-object: #4aa3e0;
+  --kind-object: #63b0e4;
   --kind-data: #5cbf6c;
-  --kind-individual: #b77cb2;
+  --kind-individual: #c79ac3;
   --kind-annotation: #e8973a;
-  --kind-datatype: #d0636d;
-  --kind-literal: #6aab73;
+  --kind-datatype: #df949b;
+  --kind-literal: #7cb584;
   --kind-keyword: #c9ccd1;
-  --kind-punct: #9a9ea6;
-  --kind-iri: #548af7;
-  --source-comment: #868a91;
+  --kind-punct: #a4a8af;
+  --kind-iri: #7fa7f9;
+  --source-comment: #a5a8ad;
   --source-keyword: #c9a0d8;
   --code-bg: rgba(255, 255, 255, 0.06);
   --ontology-1: #548af7;
@@ -141,7 +144,7 @@
   --folder-fill: #d9a948;
   --file-catalog: #3fbfa9;
   --file-other: #b4b9c1;
-  --bg-hit: #4a4220;
+  --bg-hit: #3d3619;
   --border-hit: #6d5f22;
   /* Translucent, so that they suit every background beneath: hover, a pressed toggle, the
      area a drag would land in, the overlay scroll bar. */
@@ -163,7 +166,7 @@
     --bg-env: #eceef1;
     --bg-island: #ffffff;
     --bg-editor: #ffffff;
-    --bg-tabbar: #eef0f2;
+    --bg-tabbar: #d9dce1;
     --bg-hover: #f5f6f8;
     --bg-focus: #e3e8f4;
     --bg-child: #f7f8fa;
@@ -174,8 +177,7 @@
     --bg-control: #eef0f2;
     --bg-control-hover: #e1e3e7;
     --bg-sunken: #f2f3f5;
-    --bg-select: #d8e0f0;
-    --bg-ref-hover: #e7e9ec;
+    --bg-select: #d6dff0;
     --bg-warning: #f4efe3;
     --bg-error: #f4e3e5;
     --bg-info: #ece3f4;
@@ -191,33 +193,38 @@
     --text: #1e1f22;
     --text-strong: #0f1012;
     --text-soft: #3c3f44;
-    --text-muted: #5f6369;
-    --text-faint: #7a7e85;
+    --text-muted: #4f5358;
+    --text-faint: #5e6167;
     --text-dim: #9a9ea6;
     --text-on-accent: #ffffff;
+    --focus: var(--accent);
     --link: #104cc6;
     --link-hover: #1151d2;
-    --warning: #ba8b21;
-    --success: #3c8a41;
-    --warning-text: #ca9416;
-    --error: #c61619;
-    --error-text: #c91a1a;
-    --squiggle-error: #c81212;
-    --squiggle-warning: #b07400;
-    --squiggle-weak: #2f6fd0;
-    --bg-popup-problem: #e2e5e9;
+    --warning: #7b5c16;
+    --success: #306e34;
+    --warning-text: #7d5c0e;
+    --error: #c11518;
+    --error-text: #c01919;
+    --squiggle-error: #c21111;
+    --squiggle-warning: #865800;
+    --squiggle-weak: #285fb3;
+    --diff-removed: #cb1d23;
+    --diff-added: #23764d;
+    --bg-removed: color-mix(in srgb, var(--diff-removed) 12%, transparent);
+    --bg-added: color-mix(in srgb, var(--diff-added) 12%, transparent);
+    --bg-popup-problem: #f4f5f7;
     --info-text: #8131b7;
-    --kind-class: #aa7524;
-    --kind-object: #1e75b1;
-    --kind-data: #3a9348;
+    --kind-class: #82591c;
+    --kind-object: #1a669a;
+    --kind-data: #2c6e36;
     --kind-individual: #874a82;
-    --kind-annotation: #b86d16;
+    --kind-annotation: #8d5311;
     --kind-datatype: #a1303b;
-    --kind-literal: #498251;
+    --kind-literal: #3c6b43;
     --kind-keyword: #3c3f44;
-    --kind-punct: #6f737a;
+    --kind-punct: #5e6167;
     --kind-iri: #104cc6;
-    --source-comment: #7a7e85;
+    --source-comment: #5e6167;
     --source-keyword: #85419e;
     --code-bg: rgba(0, 0, 0, 0.06);
     --ontology-1: #104cc6;
@@ -225,7 +232,7 @@
     --ontology-3: #7432a6;
     --ontology-4: #6f737a;
     --ontology-5: #c81212;
-    --folder-fill: #b8861f;
+    --folder-fill: #a3771c;
     --file-catalog: #208a78;
     --file-other: #6b7078;
     --bg-hit: #f4f0e1;
@@ -246,7 +253,7 @@
   --bg-env: #eceef1;
   --bg-island: #ffffff;
   --bg-editor: #ffffff;
-  --bg-tabbar: #eef0f2;
+  --bg-tabbar: #d9dce1;
   --bg-hover: #f5f6f8;
   --bg-focus: #e3e8f4;
   --bg-child: #f7f8fa;
@@ -257,8 +264,7 @@
   --bg-control: #eef0f2;
   --bg-control-hover: #e1e3e7;
   --bg-sunken: #f2f3f5;
-  --bg-select: #d8e0f0;
-  --bg-ref-hover: #e7e9ec;
+  --bg-select: #d6dff0;
   --bg-warning: #f4efe3;
   --bg-error: #f4e3e5;
   --bg-info: #ece3f4;
@@ -274,32 +280,37 @@
   --text: #1e1f22;
   --text-strong: #0f1012;
   --text-soft: #3c3f44;
-  --text-muted: #5f6369;
-  --text-faint: #7a7e85;
+  --text-muted: #4f5358;
+  --text-faint: #5e6167;
   --text-dim: #9a9ea6;
+  --focus: var(--accent);
   --link: #104cc6;
   --link-hover: #1151d2;
-  --warning: #ba8b21;
-  --success: #3c8a41;
-  --warning-text: #ca9416;
-  --error: #c61619;
-  --error-text: #c91a1a;
-  --squiggle-error: #c81212;
-  --squiggle-warning: #b07400;
-  --squiggle-weak: #2f6fd0;
-  --bg-popup-problem: #e2e5e9;
+  --warning: #7b5c16;
+  --success: #306e34;
+  --warning-text: #7d5c0e;
+  --error: #c11518;
+  --error-text: #c01919;
+  --squiggle-error: #c21111;
+  --squiggle-warning: #865800;
+  --squiggle-weak: #285fb3;
+  --diff-removed: #cb1d23;
+  --diff-added: #23764d;
+  --bg-removed: color-mix(in srgb, var(--diff-removed) 12%, transparent);
+  --bg-added: color-mix(in srgb, var(--diff-added) 12%, transparent);
+  --bg-popup-problem: #f4f5f7;
   --info-text: #8131b7;
-  --kind-class: #aa7524;
-  --kind-object: #1e75b1;
-  --kind-data: #3a9348;
+  --kind-class: #82591c;
+  --kind-object: #1a669a;
+  --kind-data: #2c6e36;
   --kind-individual: #874a82;
-  --kind-annotation: #b86d16;
+  --kind-annotation: #8d5311;
   --kind-datatype: #a1303b;
-  --kind-literal: #498251;
+  --kind-literal: #3c6b43;
   --kind-keyword: #3c3f44;
-  --kind-punct: #6f737a;
+  --kind-punct: #5e6167;
   --kind-iri: #104cc6;
-  --source-comment: #7a7e85;
+  --source-comment: #5e6167;
   --source-keyword: #85419e;
   --code-bg: rgba(0, 0, 0, 0.06);
   --ontology-1: #104cc6;
@@ -307,7 +318,7 @@
   --ontology-3: #7432a6;
   --ontology-4: #6f737a;
   --ontology-5: #c81212;
-  --folder-fill: #b8861f;
+  --folder-fill: #a3771c;
   --file-catalog: #208a78;
   --file-other: #6b7078;
   --bg-hit: #f4f0e1;
@@ -348,7 +359,7 @@ button {
 }
 
 :focus-visible {
-  outline: 1px solid var(--accent);
+  outline: 1px solid var(--focus);
   outline-offset: -1px;
 }
 
@@ -414,7 +425,7 @@ button {
   white-space: nowrap;
 }
 .btn:hover {
-  background: var(--bg-control);
+  background: var(--hover-tint);
 }
 .btn:disabled {
   opacity: 0.5;
@@ -427,6 +438,11 @@ button {
 }
 .btn.pri:hover {
   background: var(--accent-hover);
+}
+/* The line of the focus would not be seen on the color of the button. */
+.btn.pri:focus-visible {
+  outline-color: var(--text-on-accent);
+  outline-offset: -3px;
 }
 
 /* Fields of popups and tools; `lg` in dialogs. */
@@ -443,8 +459,11 @@ button {
 }
 .in:focus {
   outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
+  border-color: var(--focus);
+  box-shadow: 0 0 0 1px var(--focus);
+}
+::placeholder {
+  color: var(--text-faint);
 }
 /* The fields of dialogs. */
 .in.lg {

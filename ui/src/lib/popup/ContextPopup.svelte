@@ -179,7 +179,7 @@
     cursor: pointer;
   }
   .back:hover {
-    background: var(--bg-hover);
+    background: var(--hover-tint);
   }
   .pop-f {
     display: flex;

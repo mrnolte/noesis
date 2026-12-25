@@ -126,11 +126,11 @@
     font-family: var(--font-mono);
   }
   .rm {
-    background: color-mix(in srgb, var(--diff-removed) 26%, transparent);
+    background: var(--bg-removed);
     box-shadow: inset 3px 0 0 var(--diff-removed);
   }
   .ad {
-    background: color-mix(in srgb, var(--diff-added) 28%, transparent);
+    background: var(--bg-added);
     box-shadow: inset 3px 0 0 var(--diff-added);
   }
   .sign {

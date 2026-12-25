@@ -58,7 +58,7 @@
     color: var(--text-faint);
   }
   .tag.on {
-    border-color: var(--accent);
+    border-color: var(--focus);
     color: var(--text-strong);
   }
 </style>

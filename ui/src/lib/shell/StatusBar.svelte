@@ -161,7 +161,7 @@
     font-size: var(--size-list);
   }
   .curo:hover:not(:disabled) {
-    background: var(--bg-ref-hover);
+    background: var(--hover-tint);
   }
   .curo:disabled {
     cursor: default;
@@ -195,7 +195,7 @@
   }
   .task:hover,
   .offline:hover {
-    background: var(--bg-ref-hover);
+    background: var(--hover-tint);
   }
   .offline {
     display: inline-flex;

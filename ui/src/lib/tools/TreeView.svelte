@@ -272,7 +272,7 @@
     background: var(--bg-select);
   }
   .tree:focus-within .trow.sel {
-    box-shadow: inset 0 0 0 1px var(--accent);
+    box-shadow: inset 0 0 0 1px var(--focus);
     border-radius: var(--radius-small);
   }
   .tchev {
@@ -336,7 +336,7 @@
     margin-left: 8px;
     border: none;
     background: none;
-    color: var(--accent);
+    color: var(--link);
     font: inherit;
     font-size: var(--size-ui);
     cursor: pointer;

@@ -153,7 +153,7 @@
     white-space: nowrap;
   }
   .mopt:hover:not(:disabled) {
-    background: var(--bg-ref-hover);
+    background: var(--hover-tint);
   }
   .mopt.on {
     background: var(--bg-select);

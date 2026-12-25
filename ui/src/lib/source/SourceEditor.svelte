@@ -816,7 +816,6 @@
   }
   .host :global(.cm-ro-line) {
     background: var(--bg-child);
-    opacity: 0.85;
   }
   .host :global(.cm-lock) {
     display: inline-flex;

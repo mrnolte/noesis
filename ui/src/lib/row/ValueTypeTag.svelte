@@ -249,7 +249,7 @@ ${editable ? t("value-type-change") : t("value-type")}`}
     flex: none;
   }
   .topt:hover {
-    background: var(--bg-ref-hover);
+    background: var(--hover-tint);
   }
   .topt.on {
     background: var(--bg-select);

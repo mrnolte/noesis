@@ -57,12 +57,11 @@
   }
   .cc.on {
     background: var(--bg-select);
-    border-color: var(--accent);
+    border-color: var(--focus);
     color: var(--text-strong);
   }
   .cc.rod {
     cursor: not-allowed;
-    opacity: 0.75;
   }
   .lk {
     display: inline-flex;

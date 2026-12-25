@@ -214,8 +214,7 @@
     min-height: 18px;
   }
   .pending .v {
-    opacity: 0.7;
-    transition: opacity 0.2s;
+    color: var(--text-muted);
   }
   button.lk {
     border: 0;

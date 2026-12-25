@@ -267,7 +267,7 @@
     padding-left: 18px;
   }
   .page:hover {
-    background: var(--bg-ref-hover);
+    background: var(--hover-tint);
   }
   .page.on {
     background: var(--bg-select);

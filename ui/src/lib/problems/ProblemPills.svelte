@@ -221,7 +221,7 @@
   }
   .item:hover,
   .more:hover {
-    background: var(--bg-hover);
+    background: var(--hover-tint);
   }
   .msg {
     min-width: 0;

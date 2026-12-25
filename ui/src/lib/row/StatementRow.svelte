@@ -425,16 +425,13 @@
   .row:focus,
   :global(.cell.focused) .row {
     background: var(--bg-focus);
-    box-shadow: inset 2px 0 0 var(--accent);
+    box-shadow: inset 2px 0 0 var(--focus);
   }
   .row.child {
     background: var(--bg-child);
   }
   .row.stale {
     background: var(--bg-stale);
-  }
-  .row.stale .axb {
-    opacity: 0.6;
   }
   .row.add {
     background: var(--bg-add);
@@ -580,7 +577,7 @@
     cursor: pointer;
   }
   button.ont:hover {
-    box-shadow: inset 0 0 0 1px var(--accent);
+    box-shadow: inset 0 0 0 1px var(--focus);
   }
   .ont.cur {
     background: transparent;

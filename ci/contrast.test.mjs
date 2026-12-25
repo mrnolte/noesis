@@ -37,7 +37,7 @@ const ROWS = ["--bg-child", "--bg-stale", "--bg-add", "--bg-focus", "--bg-warnin
 const BOXES = ["--bg-select", "--bg-hover", "--bg-control", "--bg-sunken", "--bg-edit", "--bg-hit"];
 const CODE = ["--bg-editor + --code-bg", "--bg-island + --code-bg", "--bg-popup + --code-bg"];
 /** The rows of a fix preview, in a dialog. */
-const CHANGED = ["--bg-island + color-mix(in srgb, var(--diff-removed) 26%, transparent)", "--bg-island + color-mix(in srgb, var(--diff-added) 28%, transparent)"];
+const CHANGED = ["--bg-island + --bg-removed", "--bg-island + --bg-added"];
 
 const EVERYWHERE = [...hovered(...AREAS, ...ROWS), ...BOXES, ...AREAS.map((area) => `${area} + --bg-pill`), "--bg-tabbar"];
 const CONTENT = [...hovered("--bg-island", "--bg-editor", "--bg-popup", "--bg-popup-problem", ...ROWS), ...BOXES, ...CODE, ...CHANGED];
@@ -57,18 +57,16 @@ const TEXT = [
   { colors: ["--warning-text", "--error-text"], grounds: [...hovered("--bg-env", "--bg-island", "--bg-editor", "--bg-popup"), "--bg-hover", "--bg-select", "--bg-error"] },
   { colors: ["--error"], grounds: [...hovered("--bg-env", "--bg-island", "--bg-popup"), "--bg-select"] },
   { colors: ["--success"], grounds: [...hovered("--bg-island", "--bg-editor", "--bg-focus"), "--bg-hover", "--bg-select"] },
-  // The text of a row out of date fades.
-  { colors: ["--text", "--text-soft", ...KINDS], grounds: hovered("--bg-stale"), opacity: 0.6 },
-  // The numbers of the lines of a source text.
-  { colors: ["--text-dim"], grounds: ["--bg-editor"] },
   { colors: ["--info-text"], grounds: ["--bg-island", "--bg-popup", "--bg-info"] },
-  { colors: ["--accent"], grounds: ["--bg-island"] },
   { colors: ["--text-on-accent"], grounds: ["--accent", "--accent-hover", "--close-hover"] },
   {
     colors: ["--badge-letter"],
     grounds: ["--badge-class", "--badge-object", "--badge-data", "--badge-individual", "--badge-annotation", "--badge-datatype", "--badge-ontology", "--border-field-hover"],
   },
 ];
+
+/** Text colors that need no contrast, with the reason. */
+const EXEMPT = { "--text-dim": "of what is disabled" };
 
 /** The colors of highlighted source, where it stands: a plain and the active line, a line that cannot be changed, the
  *  selection, code blocks. */
@@ -77,12 +75,11 @@ const HIGHLIGHTED = {
   grounds: ["--bg-editor", "--bg-hover", "--bg-child", "--bg-select", ...CODE],
 };
 
-/** The same on a line that cannot be changed, which fades. */
-const LOCKED = { ...HIGHLIGHTED, grounds: ["--bg-child"], opacity: 0.85 };
-
 /** What is no text but must be seen, and where. */
 const MARKS = [
-  { colors: ["--accent"], grounds: [...AREAS, "--bg-tabbar", ...ROWS, "--bg-select", "--bg-hover", "--bg-edit"] },
+  { colors: ["--focus"], grounds: [...AREAS, "--bg-tabbar", ...ROWS, "--bg-select", "--bg-hover", "--bg-edit"] },
+  // Progress, and where a drag would land.
+  { colors: ["--accent"], grounds: AREAS },
   { colors: ["--squiggle-error", "--squiggle-warning", "--squiggle-weak"], grounds: CONTENT },
   { colors: ["--folder-fill", "--file-catalog", "--file-other"], grounds: [...hovered("--bg-island", "--bg-popup"), "--bg-env", "--bg-select"] },
 ];
@@ -90,11 +87,8 @@ const MARKS = [
 /** Surfaces and what lies beneath them: the tab bar in the frame, what is chosen, what is under the pointer. */
 const SURFACES = [
   { above: "--bg-tabbar", beneath: ["--bg-env"], limit: SURFACE_LIMIT },
-  { above: "--bg-hover", beneath: ["--bg-popup-problem"], limit: SURFACE_LIMIT },
-  { above: "--bg-select", beneath: ["--bg-env", "--bg-island", "--bg-editor", "--bg-popup"], limit: SURFACE_LIMIT },
-  { above: "--hover-tint", beneath: ["--bg-env", "--bg-island", "--bg-editor", "--bg-tabbar"], limit: HOVER_LIMIT },
-  { above: "--bg-hover", beneath: ["--bg-island", "--bg-popup"], limit: HOVER_LIMIT },
-  { above: "--bg-ref-hover", beneath: ["--bg-env", "--bg-popup"], limit: HOVER_LIMIT },
+  { above: "--bg-select", beneath: ["--bg-env", "--bg-island", "--bg-editor", "--bg-popup", "--bg-popup-problem"], limit: SURFACE_LIMIT },
+  { above: "--hover-tint", beneath: [...AREAS, "--bg-tabbar"], limit: HOVER_LIMIT },
   { above: "--bg-control-hover", beneath: ["--bg-env"], limit: HOVER_LIMIT },
 ];
 
@@ -103,11 +97,11 @@ function short(list, limit) {
   const found = [];
   for (const [theme, tokens] of Object.entries(themes)) {
     const lowest = new Map();
-    for (const { colors, grounds, opacity = 1 } of list) {
+    for (const { colors, grounds } of list) {
       for (const color of colors) {
-        const [r, g, b, a] = parse(`var(${color})`, tokens);
+        const ink = parse(`var(${color})`, tokens);
         for (const ground of grounds) {
-          const has = contrast([r, g, b, a * opacity], on(tokens, ground));
+          const has = contrast(ink, on(tokens, ground));
           if (has < limit && has < (lowest.get(color)?.has ?? limit)) lowest.set(color, { theme, color, ground, has });
         }
       }
@@ -154,7 +148,7 @@ test("text_is_readable_on_every_ground_it_stands_on", () => {
 
 test("highlighted_source_is_readable_on_plain_and_active_lines", () => {
   assert.ok(HIGHLIGHTED.colors.length > 4);
-  assert.deepEqual(unknown("text", short([HIGHLIGHTED, LOCKED], TEXT_LIMIT)), []);
+  assert.deepEqual(unknown("text", short([HIGHLIGHTED], TEXT_LIMIT)), []);
 });
 
 test("marks_and_focus_stand_out", () => {
@@ -166,7 +160,7 @@ test("chosen_and_hovered_rows_differ_from_their_ground", () => {
 });
 
 test("a_known_gap_that_is_closed_must_go", () => {
-  const found = { text: short([...TEXT, HIGHLIGHTED, LOCKED], TEXT_LIMIT), mark: short(MARKS, MARK_LIMIT), surface: flat() };
+  const found = { text: short([...TEXT, HIGHLIGHTED], TEXT_LIMIT), mark: short(MARKS, MARK_LIMIT), surface: flat() };
   const now = Object.entries(found).flatMap(([of, misses]) => misses.map(({ theme, color, has }) => ({ theme, of, color, was: Math.floor(has * 100) / 100 })));
   const sorted = (gaps) => gaps.map(({ theme, of, color, was }) => `${theme} ${of} ${color} ${was}`).sort();
   assert.deepEqual(sorted(GAPS), sorted(now));
@@ -187,7 +181,7 @@ function textColors() {
 test("every_text_color_is_checked", () => {
   const used = textColors();
   const text = [...TEXT, HIGHLIGHTED].flatMap(({ colors }) => colors);
-  const known = new Set([...text, ...MARKS.flatMap(({ colors }) => colors)]);
+  const known = new Set([...text, ...MARKS.flatMap(({ colors }) => colors), ...Object.keys(EXEMPT)]);
   assert.deepEqual([...used].filter(([name]) => !known.has(name)).map(([name, file]) => `${name} (${file})`), []);
-  assert.deepEqual(text.filter((name) => !used.has(name)), [], "listed, but no text has it");
+  assert.deepEqual([...text, ...Object.keys(EXEMPT)].filter((name) => !used.has(name)), [], "listed, but no text has it");
 });

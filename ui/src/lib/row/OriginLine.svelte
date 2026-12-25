@@ -83,7 +83,7 @@
     opacity: 1;
   }
   .cp:hover {
-    background: var(--bg-hover);
+    background: var(--hover-tint);
     color: var(--text);
   }
   .why {

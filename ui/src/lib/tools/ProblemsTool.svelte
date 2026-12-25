@@ -663,7 +663,7 @@
     box-shadow: inset 0 0 0 1px var(--border-pill);
   }
   .sevb[aria-pressed="false"]:hover {
-    background: var(--bg-hover);
+    background: var(--hover-tint);
   }
   .grp {
     display: flex;
@@ -681,7 +681,7 @@
     cursor: pointer;
   }
   .grp:hover {
-    background: var(--bg-hover);
+    background: var(--hover-tint);
   }
   .car {
     display: inline-flex;
@@ -729,7 +729,7 @@
     cursor: default;
   }
   .pr:hover {
-    background: var(--bg-hover);
+    background: var(--hover-tint);
   }
   .pr.sel,
   .grp.sel {

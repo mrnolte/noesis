@@ -282,7 +282,7 @@
     color: var(--text);
   }
   .wn:hover {
-    background: var(--bg-ref-hover);
+    background: var(--hover-tint);
   }
   .wn.on {
     background: var(--bg-select);
@@ -365,7 +365,7 @@
     background: var(--bg-select);
   }
   .wrow:has(.wproj.missing):hover {
-    background: var(--bg-hover);
+    background: var(--hover-tint);
   }
   .wproj {
     display: flex;

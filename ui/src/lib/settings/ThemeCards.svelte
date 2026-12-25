@@ -65,8 +65,8 @@
     border-color: var(--border-field-hover);
   }
   .thc.on {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 1px var(--accent);
+    border-color: var(--focus);
+    box-shadow: 0 0 0 1px var(--focus);
   }
   .tht {
     font-size: var(--size-mono);
@@ -137,7 +137,7 @@
     background: #fff;
   }
   .thp-l em {
-    background: #a36d14;
+    background: #82591c;
   }
   .thp-l u {
     background: #b9bcc2;

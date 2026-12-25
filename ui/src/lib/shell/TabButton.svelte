@@ -92,7 +92,7 @@
     cursor: pointer;
   }
   .tbtn:focus-visible {
-    outline: 1px solid var(--accent);
+    outline: 1px solid var(--focus);
     outline-offset: -1px;
     border-radius: var(--radius-small);
   }
@@ -115,7 +115,7 @@
     max-width: 220px;
     overflow: hidden;
     text-overflow: ellipsis;
-    color: var(--text-faint);
+    color: var(--text-muted);
     font-size: var(--size-small);
   }
   .lk {
