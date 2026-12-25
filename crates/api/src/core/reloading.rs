@@ -199,12 +199,9 @@ impl Core {
             .iter()
             .map(|path| resolver::absolute(path).unwrap_or_else(|_| path.clone()))
             .collect();
-        // A document may have its file's name from before it was renamed in case alone.
-        let files = state.documents.iter().map(|info| info.path.as_path());
-        let respelt = resolver::also_concerned(&state.root, files, &changed);
-        changed.extend(respelt);
         let snapshot = self.inner.snapshots.latest();
-        // What a discard is about: the documents of the files it names. The others are held as ever.
+        // What a discard is about: the documents of the files it names, by these names: one by another spelling may be
+        // another document. The others are held as ever.
         let discarded: BTreeSet<DocId> = state
             .documents
             .iter()
@@ -214,6 +211,10 @@ impl Core {
             })
             .map(|info| info.id)
             .collect();
+        // A document may have its file's name from before it was renamed in case alone.
+        let files = state.documents.iter().map(|info| info.path.as_path());
+        let respelt = resolver::also_concerned(&state.root, files, &changed);
+        changed.extend(respelt);
         // Files gone before are looked for each time: the new place of a renamed one may be reported later.
         changed.extend(
             snapshot
@@ -410,8 +411,8 @@ impl Core {
         applied: &ExternalApplied,
         snapshot: &model::Snapshot,
         asked: &BTreeMap<DocId, FileVersion>,
-    ) -> Result<BTreeMap<DocId, Utf8PathBuf>, ApiError> {
         kept: &BTreeSet<DocId>,
+    ) -> Result<BTreeMap<DocId, Utf8PathBuf>, ApiError> {
         let changed = &applied.changed;
         // Where moved files were and are, for the settings entries that name them.
         let moves: Vec<(settings::FileKey, settings::FileKey)> = match state.settings_root() {
@@ -532,8 +533,8 @@ impl Core {
             touched
                 .iter()
                 .copied()
-                .filter(|doc| {
                 .filter(|doc| !kept.contains(doc))
+                .filter(|doc| {
                     content.contains(doc)
                         || before.get(doc).copied() != snapshot.document(*doc).map(|d| d.path())
                 })

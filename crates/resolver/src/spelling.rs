@@ -99,7 +99,8 @@ impl<'a, V: Volume> Spelling<'a, V> {
         out
     }
 
-    /// Those of `files` that lie at or under a path of `changed` that names them in another case.
+    /// Those of `files` that lie at or under a path of `changed` that names them in another case. One that is there has to
+    /// lie there by its own name too; of one that is gone, no name is left to compare.
     pub(crate) fn concerned<'p>(
         &mut self,
         files: impl Iterator<Item = &'p Utf8Path>,
@@ -115,9 +116,11 @@ impl<'a, V: Volume> Spelling<'a, V> {
             let mut above = lower(file);
             loop {
                 for path in by_lower.get(&above).into_iter().flatten() {
-                    let at = self.real(path);
-                    let real = self.real(file);
-                    if at.zip(real).is_some_and(|(at, real)| real.starts_with(at)) {
+                    let concerned = match self.real(file) {
+                        None => true,
+                        Some(real) => self.real(path).is_some_and(|at| real.starts_with(at)),
+                    };
+                    if concerned {
                         out.insert(file.to_owned());
                     }
                 }
@@ -167,8 +170,8 @@ pub fn covers(changed: &BTreeSet<Utf8PathBuf>, path: &Utf8Path) -> bool {
 }
 
 /// Those of `files` below `root` that a change of the files or folders `changed` concerns although these name them in
-/// another letter case: on a volume that ignores case, a change is reported under the name a file has now, which may not
-/// be the one it was loaded by.
+/// another letter case: on a volume that ignores case, a change is reported under the name a file has now, or had when it
+/// was deleted, which may not be the one it was loaded by.
 pub fn also_concerned<'a>(
     root: &Utf8Path,
     files: impl IntoIterator<Item = &'a Utf8Path>,
@@ -245,9 +248,32 @@ mod tests {
             on(&["/p/A.ttl"], true).concerned(paths(&old), &changed),
             set(&old)
         );
-        for there in [&["/p/A.ttl"][..], &names] {
-            let found = on(there, false).concerned(paths(&old), &changed);
-            assert!(found.is_empty(), "{there:?}");
+        assert!(
+            on(&names, false)
+                .concerned(paths(&old), &changed)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_file_that_is_gone_is_concerned_by_its_name_in_any_case() {
+        let listed = RefCell::default();
+        for ignores_case in [true, false] {
+            let volume = Fake {
+                files: &["/p/c.ttl", "/p/subs/a.ttl"],
+                ignores_case,
+                listed: &listed,
+            };
+            let mut spelling = Spelling::new(Utf8Path::new("/p"), volume);
+            let files = [
+                "/p/a.ttl",
+                "/p/sub/b.ttl",
+                "/p/c.ttl",
+                "/p/subs/a.ttl",
+                "/p/d.ttl",
+            ];
+            let found = spelling.concerned(paths(&files), &set(&["/p/A.ttl", "/p/Sub"]));
+            assert_eq!(found, set(&["/p/a.ttl", "/p/sub/b.ttl"]), "{ignores_case}");
         }
     }
 
