@@ -346,6 +346,11 @@ impl Core {
         key: &str,
     ) -> Result<crate::refactor::NewEntityApplied, ApiError> {
         self.inner.tasks.user_input();
+        let session = Arc::clone(&self.project()?.session);
+        let _one = session
+            .new_entity
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let state = self.project()?;
         let (tx, iri) = crate::refactor::plan_new_entity(
             &state,
@@ -354,6 +359,7 @@ impl Core {
             expected,
             key,
         )?;
+        tasks::pause::point("new_entity.planned");
         Ok(crate::refactor::NewEntityApplied {
             applied: self.apply(tx)?,
             iri,

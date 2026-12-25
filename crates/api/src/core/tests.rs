@@ -9,6 +9,7 @@ use camino::Utf8PathBuf;
 
 use super::*;
 use crate::dto::TaskEventDto;
+use crate::view::EntityKindDto;
 
 /// Upper bound for every wait; reached only if a test hangs.
 const GUARD: Duration = Duration::from_secs(20);
@@ -602,4 +603,54 @@ fn handed_out_fixes_hold_no_spare_room() {
     for d in &all {
         assert_eq!(d.fixes.capacity(), d.fixes.len(), "{}", d.rule);
     }
+}
+
+/// Two windows that show the same IRI: while one makes its entity, the other waits, and is asked again.
+#[test]
+fn two_new_entities_at_once_never_share_an_iri() {
+    let (_dir, root) = folder(&[("a.ttl", A_TTL)]);
+    fs::create_dir(root.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+    // Of two kinds and with two labels, nothing else would tell them apart.
+    let settings = "[new_entities]\nlabel_case = \"as_typed\"\nname_case = { individual = \"upper\" }\n";
+    fs::write(root.join(".noesis/settings.toml"), settings).unwrap_or_else(|e| panic!("{e}"));
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    let info = core
+        .open_project(&root, &options(&root))
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    let make = |kind, name: &str| {
+        let request = crate::refactor::NewEntityDto {
+            kind,
+            name: name.to_owned(),
+            iri: None,
+            parent: None,
+            doc: Some(info.documents[0].id.into()),
+            created: None,
+        };
+        let shown = core
+            .preview_new_entity(&request)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            shown.iri.as_deref(),
+            Some("http://example.org/a#CuttingTool")
+        );
+        let core = core.clone();
+        move || core.new_entity(&request, shown.revision, &shown.key)
+    };
+    let one = make(EntityKindDto::Class, "cutting tool");
+    let two = make(EntityKindDto::NamedIndividual, "cuttingTool");
+    let hold = tasks::pause::hold("new_entity.planned");
+    let one = thread::spawn(one);
+    assert!(hold.reached(GUARD));
+    let two = thread::spawn(two);
+    // Time for the second to get ahead of the first, if nothing keeps it.
+    let until = Instant::now() + Duration::from_millis(300);
+    while !two.is_finished() && Instant::now() < until {
+        thread::yield_now();
+    }
+    hold.release();
+    let one = one.join().unwrap_or_else(|_| panic!("joins"));
+    let two = two.join().unwrap_or_else(|_| panic!("joins"));
+    assert!(one.is_ok(), "{one:?}");
+    assert!(matches!(two, Err(ApiError::PreviewChanged)), "{two:?}");
 }

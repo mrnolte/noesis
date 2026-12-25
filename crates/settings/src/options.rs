@@ -127,6 +127,28 @@ choice! {
 }
 
 choice! {
+    /// How the first letter of a name is written in the IRI fragment of a new entity.
+    pub enum NameCase {
+        /// `CuttingTool`.
+        Upper = "upper",
+        /// `cuttingTool`; an acronym all small.
+        Lower = "lower",
+        /// As it is typed.
+        AsTyped = "as_typed",
+    }
+}
+
+choice! {
+    /// What to do when an entity of the same kind has the IRI made for a new one.
+    pub enum Collision {
+        /// Make none.
+        Block = "block",
+        /// Add the smallest number that makes the IRI a new one: `Tool2`.
+        Number = "number",
+    }
+}
+
+choice! {
     /// How the label of a new entity is written.
     pub enum LabelCase {
         /// `Cutting Tool`.
@@ -270,6 +292,22 @@ options! {
     pub const NEW_ENTITIES_NAMESPACES: Vec<(String, String)> = Vec::new() => {
         key: "new_entities.namespaces",
         kind: Kind::TextMap,
+        levels: PROJECT,
+        applies: Applies::OnRead,
+    };
+
+    /// How the names of new entities begin in their IRIs, by kind.
+    pub const NEW_ENTITIES_NAME_CASE: Vec<(String, String)> = Vec::new() => {
+        key: "new_entities.name_case",
+        kind: Kind::TextMap,
+        levels: PROJECT,
+        applies: Applies::OnRead,
+    };
+
+    /// What to do when the IRI made for a new entity is taken.
+    pub const NEW_ENTITIES_COLLISION: Collision = Collision::Block => {
+        key: "new_entities.collision",
+        kind: Kind::Choice(<Collision as crate::value::Choice>::NAMES),
         levels: PROJECT,
         applies: Applies::OnRead,
     };

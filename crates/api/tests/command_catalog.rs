@@ -10,7 +10,7 @@ use api::dto::{AxiomIdDto, CommandDto, DocIdDto, RevisionDto, TransactionDto};
 use api::edit::{FieldEditDto, FieldTarget, FieldValueDto, TextItemDto};
 use api::refactor::{
     CheckCode, LabelCase, MovePreview, NewEntityDto, NewEntityPreview, ReparentDto, Separator,
-    fragment, label,
+    default_case, fragment, label,
 };
 use api::source::{InputDto, TextEditDto};
 use api::view::{EntityKindDto, ValueTypeDto};
@@ -365,6 +365,7 @@ fn every_catalog_command_via_api_undoes_and_redoes() {
                 iri: None,
                 parent: None,
                 doc: None,
+                created: None,
             },
             revision(open),
         )
@@ -417,20 +418,32 @@ fn move_in_text_changes_the_text_only() {
 #[test]
 fn name_scheme_camel_case_per_kind() {
     assert_eq!(
-        fragment(EntityKind::Class, "cutting tool", Separator::Camel),
+        fragment(
+            default_case(EntityKind::Class),
+            "cutting tool",
+            Separator::Camel
+        ),
         "CuttingTool"
     );
     assert_eq!(
-        fragment(EntityKind::ObjectProperty, "has part", Separator::Camel),
+        fragment(
+            default_case(EntityKind::ObjectProperty),
+            "has part",
+            Separator::Camel
+        ),
         "hasPart"
     );
     assert_eq!(
-        fragment(EntityKind::DataProperty, "Serial Number", Separator::Camel),
+        fragment(
+            default_case(EntityKind::DataProperty),
+            "Serial Number",
+            Separator::Camel
+        ),
         "serialNumber"
     );
     assert_eq!(
         fragment(
-            EntityKind::AnnotationProperty,
+            default_case(EntityKind::AnnotationProperty),
             "editor note",
             Separator::Camel
         ),
@@ -438,24 +451,32 @@ fn name_scheme_camel_case_per_kind() {
     );
     // Individuals and datatypes use lowerCamelCase too.
     assert_eq!(
-        fragment(EntityKind::NamedIndividual, "press 7", Separator::Camel),
+        fragment(
+            default_case(EntityKind::NamedIndividual),
+            "press 7",
+            Separator::Camel
+        ),
         "press7"
     );
     assert_eq!(
-        fragment(EntityKind::Datatype, "positive Int", Separator::Camel),
+        fragment(
+            default_case(EntityKind::Datatype),
+            "positive Int",
+            Separator::Camel
+        ),
         "positiveInt"
     );
     // The rest of each word stays as typed; white space of any kind joins.
     assert_eq!(
         fragment(
-            EntityKind::Class,
+            default_case(EntityKind::Class),
             "  CNC   machineX\tunit ",
             Separator::Camel
         ),
         "CNCMachineXUnit"
     );
     assert_eq!(
-        fragment(EntityKind::Class, "Machine", Separator::Camel),
+        fragment(default_case(EntityKind::Class), "Machine", Separator::Camel),
         "Machine"
     );
 }
@@ -464,19 +485,35 @@ fn name_scheme_camel_case_per_kind() {
 fn fragment_follows_camel_case_acronyms_and_full_stops() {
     // camelCase in the name gives the same fragment as words.
     assert_eq!(
-        fragment(EntityKind::Class, "cuttingTool", Separator::Camel),
+        fragment(
+            default_case(EntityKind::Class),
+            "cuttingTool",
+            Separator::Camel
+        ),
         "CuttingTool"
     );
     assert_eq!(
-        fragment(EntityKind::ObjectProperty, "HasPart", Separator::Camel),
+        fragment(
+            default_case(EntityKind::ObjectProperty),
+            "HasPart",
+            Separator::Camel
+        ),
         "hasPart"
     );
     assert_eq!(
-        fragment(EntityKind::ObjectProperty, "HTTP server", Separator::Camel),
+        fragment(
+            default_case(EntityKind::ObjectProperty),
+            "HTTP server",
+            Separator::Camel
+        ),
         "httpServer"
     );
     assert_eq!(
-        fragment(EntityKind::Class, "Dr. Smith", Separator::Camel),
+        fragment(
+            default_case(EntityKind::Class),
+            "Dr. Smith",
+            Separator::Camel
+        ),
         "DrSmith"
     );
 }
@@ -484,15 +521,27 @@ fn fragment_follows_camel_case_acronyms_and_full_stops() {
 #[test]
 fn fragment_underscore_separator() {
     assert_eq!(
-        fragment(EntityKind::Class, "cutting tool", Separator::Underscore),
+        fragment(
+            default_case(EntityKind::Class),
+            "cutting tool",
+            Separator::Underscore
+        ),
         "Cutting_Tool"
     );
     assert_eq!(
-        fragment(EntityKind::ObjectProperty, "hasPart", Separator::Underscore),
+        fragment(
+            default_case(EntityKind::ObjectProperty),
+            "hasPart",
+            Separator::Underscore
+        ),
         "has_Part"
     );
     assert_eq!(
-        fragment(EntityKind::Class, "Machine", Separator::Underscore),
+        fragment(
+            default_case(EntityKind::Class),
+            "Machine",
+            Separator::Underscore
+        ),
         "Machine"
     );
 }
@@ -543,6 +592,7 @@ fn prefixed_iri_is_expanded() {
             iri: Some(":Tool".to_owned()),
             parent: None,
             doc: None,
+            created: None,
         })
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(p.iri.as_deref(), Some("http://example.org/o#Tool"));
@@ -580,6 +630,7 @@ fn preview(open: &Open, kind: EntityKindDto, name: &str, parent: Option<&str>) -
             iri: None,
             parent: parent.map(str::to_owned),
             doc: None,
+            created: None,
         })
         .unwrap_or_else(|e| panic!("preview: {e}"))
 }
@@ -619,6 +670,7 @@ fn edited_iri_wins() {
         iri: Some("http://example.org/other/Tool".to_owned()),
         parent: None,
         doc: None,
+        created: None,
     };
     let p = open
         .core
@@ -671,6 +723,7 @@ fn generated_iri_with_invalid_namespace_is_blocked() {
         iri: None,
         parent: None,
         doc: None,
+        created: None,
     };
     assert!(create(&open, &request, before).is_err());
     assert_eq!(revision(&open), before);
@@ -712,6 +765,7 @@ fn preview_typed(open: &Open, iri: &str) -> NewEntityPreview {
             iri: Some(iri.to_owned()),
             parent: None,
             doc: None,
+            created: None,
         })
         .unwrap_or_else(|e| panic!("preview: {e}"))
 }
@@ -750,6 +804,7 @@ fn label_in_first_content_language() {
             iri: None,
             parent: None,
             doc: None,
+            created: None,
         },
         revision(&open),
     )
@@ -777,6 +832,7 @@ fn creating_an_entity_respects_the_preview_after_a_namespace_change() {
         iri: None,
         parent: None,
         doc: None,
+        created: None,
     };
     let shown = open
         .core
@@ -822,6 +878,7 @@ fn creating_an_entity_asks_again_once_the_label_rules_change() {
         iri: Some("http://example.org/o#Typed".to_owned()),
         parent: None,
         doc: None,
+        created: None,
     };
     let (shown, fresh) = made_only_as_previewed_after(
         &open,
@@ -876,6 +933,7 @@ fn creating_an_entity_asks_again_once_the_separator_changes() {
         iri: None,
         parent: None,
         doc: None,
+        created: None,
     };
     let (shown, fresh) = made_only_as_previewed_after(
         &open,
@@ -897,6 +955,7 @@ fn creating_an_entity_asks_again_only_once_the_namespace_of_its_own_ontology_cha
         iri: None,
         parent: None,
         doc: Some(doc(&open, file).into()),
+        created: None,
     };
     let other = open
         .core
@@ -936,6 +995,7 @@ fn new_entity_goes_to_current_ontology() {
             iri: None,
             parent: None,
             doc: None,
+            created: None,
         },
         revision(&open),
     )
@@ -960,6 +1020,7 @@ fn no_current_ontology_blocks() {
             iri: None,
             parent: None,
             doc: None,
+            created: None,
         },
         revision(&open),
     );
@@ -1011,6 +1072,7 @@ fn new_entity_is_one_undo_step() {
             iri: None,
             parent: Some(format!("{O}B")),
             doc: None,
+            created: None,
         },
         revision(&open),
     )
@@ -1043,6 +1105,7 @@ fn a_new_entity_keeps_what_its_ontology_says_about_it_already() {
         iri: Some(format!("{O}Drill")),
         parent: Some(format!("{O}B")),
         doc: None,
+        created: None,
     };
     let shown = preview(&open, EntityKindDto::Class, "drill", Some(&format!("{O}B")));
     assert_eq!(blockers(&shown), Vec::<&str>::new());
@@ -1095,6 +1158,7 @@ fn new_entity_parent_per_kind() {
         iri: None,
         parent: Some(format!("{O}p")),
         doc: None,
+        created: None,
     });
     assert!(matches!(wrong, Err(ApiError::Invalid(_))), "{wrong:?}");
 }
@@ -1815,6 +1879,7 @@ fn new_entity_into_a_chosen_ontology() {
         iri: None,
         parent: None,
         doc: Some(o2.into()),
+        created: None,
     };
     let p = open
         .core
@@ -1850,6 +1915,7 @@ fn namespace_default_and_per_ontology() {
                 iri: None,
                 parent: None,
                 doc: Some(doc(&open, file).into()),
+                created: None,
             })
             .unwrap_or_else(|e| panic!("{e}"));
         p.iri.unwrap_or_default()
@@ -1880,6 +1946,7 @@ fn refactor_on_closed_document_reports_not_loaded() {
         iri: None,
         parent: None,
         doc: Some(gone.into()),
+        created: None,
     };
     not_loaded(
         open.core

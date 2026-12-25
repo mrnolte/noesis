@@ -174,6 +174,8 @@ expression: pages
           "new_entities.namespace",
           "new_entities.namespaces",
           "new_entities.separator",
+          "new_entities.name_case",
+          "new_entities.collision",
           "new_entities.label_case",
           "new_entities.iri_display"
         ]

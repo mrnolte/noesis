@@ -417,6 +417,71 @@ expression: schema
     "applies": "on-read"
   },
   {
+    "key": "new_entities.name_case",
+    "kind": "text-map",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "default": {
+      "type": "Map",
+      "value": []
+    },
+    "title": {
+      "id": "option-new-entities-name-case-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-name-case",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "Project"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "new_entities.collision",
+    "kind": "choice",
+    "range": null,
+    "unit": null,
+    "choices": [
+      {
+        "value": "block",
+        "label": {
+          "id": "option-new-entities-collision-value-block",
+          "args": {}
+        }
+      },
+      {
+        "value": "number",
+        "label": {
+          "id": "option-new-entities-collision-value-number",
+          "args": {}
+        }
+      }
+    ],
+    "default": {
+      "type": "Text",
+      "value": "block"
+    },
+    "title": {
+      "id": "option-new-entities-collision-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-collision",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "Project"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
     "key": "diagnostics.user_rules",
     "kind": "bool",
     "range": null,

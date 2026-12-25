@@ -124,6 +124,17 @@ pub enum Wrong {
         /// The entry.
         namespace: String,
     },
+    /// An entry of the table `key` is for no kind of entity.
+    #[error(
+        "`{name}` in `{key}` is no kind of entity: `class`, `object_property`, `data_property`, `annotation_property`, \
+         `individual` or `datatype`."
+    )]
+    NoKind {
+        /// The option.
+        key: String,
+        /// The name of the entry.
+        name: String,
+    },
     /// No rule has this id.
     #[error("Noesis has no rule `{0}`.")]
     NoRule(String),

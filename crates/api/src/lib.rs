@@ -27,6 +27,7 @@ pub mod literal;
 mod mapping;
 pub mod message;
 mod names;
+mod new_entity;
 pub mod paths;
 mod project;
 pub mod refactor;

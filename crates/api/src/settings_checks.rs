@@ -1,7 +1,7 @@
 //! What the core checks in settings values beyond their kind, because only it knows the rules, their groups and the
 //! grammar of name sources. Every settings file is read with [`CHECKS`], and a value is checked by them before it is set.
 
-use settings::{At, Checks, Value, Wrong};
+use settings::{At, Checks, Choice, Form, NameCase, Value, Wrong};
 
 /// The checks of every value, read or to be set.
 pub(crate) const CHECKS: Checks = Checks(&[
@@ -9,6 +9,7 @@ pub(crate) const CHECKS: Checks = Checks(&[
     ("rendering.names", names),
     ("new_entities.namespace", namespaces),
     ("new_entities.namespaces", namespaces),
+    ("new_entities.name_case", name_cases),
     ("diagnostics.rules", rules),
     ("diagnostics.groups", groups),
     ("cache.folder", absolute_folder),
@@ -79,6 +80,44 @@ fn namespaces(value: &Value) -> Vec<(At, Wrong)> {
             .collect(),
         _ => Vec::new(),
     }
+}
+
+/// The entries of the table `value` for a kind of entity, the option `key`, that are for none.
+fn no_kinds(key: &str, value: &Value) -> Vec<(At, Wrong)> {
+    let Value::Map(map) = value else {
+        return Vec::new();
+    };
+    map.iter()
+        .filter(|(name, _)| crate::new_entity::kind_named(name).is_none())
+        .map(|(name, _)| {
+            let (key, name) = (key.to_owned(), name.clone());
+            (At::Key(name.clone()), Wrong::NoKind { key, name })
+        })
+        .collect()
+}
+
+/// Entries of `new_entities.name_case` for no kind, or with no way to write a name.
+fn name_cases(value: &Value) -> Vec<(At, Wrong)> {
+    let key = settings::options::NEW_ENTITIES_NAME_CASE.key();
+    let mut found = no_kinds(key, value);
+    if let Value::Map(map) = value {
+        found.extend(
+            map.iter()
+                .filter(|(name, case)| {
+                    crate::new_entity::kind_named(name).is_some()
+                        && NameCase::of_name(case).is_none()
+                })
+                .map(|(name, _)| {
+                    let wrong = Wrong::Entry {
+                        key: key.to_owned(),
+                        name: name.clone(),
+                        form: Form::Choice(NameCase::NAMES),
+                    };
+                    (At::Key(name.clone()), wrong)
+                }),
+        );
+    }
+    found
 }
 
 /// Rules of `diagnostics.rules` that Noesis does not have.

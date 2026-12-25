@@ -157,6 +157,11 @@ pub(crate) fn wrong_setting(wrong: &Wrong) -> Message {
             namespace = same(named(namespace)),
             key = same(named(key))
         ),
+        Wrong::NoKind { key, name } => msg!(
+            "setting-no-kind",
+            name = same(named(name)),
+            key = same(named(key))
+        ),
         Wrong::NoRule(rule) => msg!("setting-no-rule", rule = same(named(rule))),
         Wrong::NoGroup(group) => msg!("setting-no-group", group = same(named(group))),
     }

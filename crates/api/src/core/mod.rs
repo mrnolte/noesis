@@ -287,6 +287,8 @@ pub(crate) struct Session {
     keys: KeyCache,
     /// The steps on files of the undo and redo stacks, by token; freed when the writer drops their entries.
     file_steps: Mutex<HashMap<u64, crate::fileops::FileStep>>,
+    /// Held while a new entity is planned and made, so that two at once never get the same IRI.
+    new_entity: Mutex<()>,
     /// Held while undo or redo moves through the history, or a step on files is made: one at a time.
     history: Mutex<()>,
     /// The settings entries that followed moved files last, or could not, until taken back: a later move replaces

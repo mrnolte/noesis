@@ -147,6 +147,8 @@ const PAGES: &[Page] = &[
             options::NEW_ENTITIES_NAMESPACE.key(),
             options::NEW_ENTITIES_NAMESPACES.key(),
             options::NEW_ENTITIES_SEPARATOR.key(),
+            options::NEW_ENTITIES_NAME_CASE.key(),
+            options::NEW_ENTITIES_COLLISION.key(),
             options::NEW_ENTITIES_LABEL_CASE.key(),
             options::NEW_ENTITIES_IRI_DISPLAY.key(),
         ])],

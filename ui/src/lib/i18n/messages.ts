@@ -224,6 +224,7 @@ export interface Messages {
   "characteristics": never;
   "check-cannot-keep": never;
   "check-entity-exists": "entity" | "file";
+  "check-entity-numbered": "entity" | "file" | "new";
   "check-file-exists": "file";
   "check-folder-outside": never;
   "check-gone": "file";
@@ -948,6 +949,10 @@ export interface Messages {
   "option-language-target-title": never;
   "option-load-map-read-only-on-demand": never;
   "option-load-map-read-only-on-demand-title": never;
+  "option-new-entities-collision": never;
+  "option-new-entities-collision-title": never;
+  "option-new-entities-collision-value-block": never;
+  "option-new-entities-collision-value-number": never;
   "option-new-entities-iri-display": never;
   "option-new-entities-iri-display-title": never;
   "option-new-entities-iri-display-value-full": never;
@@ -957,6 +962,8 @@ export interface Messages {
   "option-new-entities-label-case-value-as-typed": never;
   "option-new-entities-label-case-value-lower": never;
   "option-new-entities-label-case-value-title": never;
+  "option-new-entities-name-case": never;
+  "option-new-entities-name-case-title": never;
   "option-new-entities-namespace": never;
   "option-new-entities-namespace-title": never;
   "option-new-entities-namespaces": never;
@@ -1482,6 +1489,7 @@ export interface Messages {
   "setting-newer": "version";
   "setting-no-file": "key";
   "setting-no-group": "group";
+  "setting-no-kind": "key" | "name";
   "setting-no-language": "key" | "tag";
   "setting-no-name-source": "entry" | "key";
   "setting-no-namespace": "key" | "namespace";

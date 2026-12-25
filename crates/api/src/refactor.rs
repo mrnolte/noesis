@@ -11,6 +11,7 @@ use model::vocab::RDFS_LABEL;
 use model::wellformed::{Malformed, is_absolute_iri, is_full_iri};
 use model::{AxiomId, Comp, DocId, Document, EntityKind, Snapshot, component_iris, tokens};
 use serde::{Deserialize, Serialize};
+use settings::{Choice, Collision};
 use specta::Type;
 use syntax::Sources;
 
@@ -106,6 +107,9 @@ pub struct NewEntityDto {
     /// The ontology it goes to; `None` for the current one.
     #[serde(default)]
     pub doc: Option<DocIdDto>,
+    /// When it is made, as the preview gave it; `None` for now.
+    #[serde(default)]
+    pub created: Option<String>,
 }
 
 /// What a new entity would be.
@@ -124,6 +128,8 @@ pub struct NewEntityPreview {
     pub iri: Option<String>,
     /// The components it would add, as the rows show them.
     pub axioms: Vec<Vec<TokenDto>>,
+    /// When it is made, if that is added: goes along with the request to make it, so that what was shown is written.
+    pub created: Option<String>,
     /// What blocks it or should be known.
     pub checks: Vec<Check>,
     /// What the preview shows, as a key: [`Core::new_entity`](crate::Core::new_entity) makes the entity only while
@@ -140,7 +146,7 @@ pub struct NewEntityApplied {
     pub iri: String,
 }
 
-pub use settings::{LabelCase, Separator};
+pub use settings::{LabelCase, NameCase, Separator};
 
 /// Naming and display rules from the project settings `[new_entities]`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -149,6 +155,10 @@ pub struct NewEntityRules {
     pub label: bool,
     /// How the words join in the fragment.
     pub separator: Separator,
+    /// How names begin in the fragment, by the name of the kind.
+    pub name_case: Vec<(String, String)>,
+    /// What to do when the IRI is taken.
+    pub collision: Collision,
     /// How the label is written.
     pub label_case: LabelCase,
     /// Whether the dialog shows IRIs as prefixed names where it can.
@@ -171,17 +181,35 @@ impl NewEntityRules {
     /// The rules `settings` give.
     pub(crate) fn from_settings(settings: &settings::Settings) -> NewEntityRules {
         use settings::options::{
-            NEW_ENTITIES_IRI_DISPLAY, NEW_ENTITIES_LABEL_CASE, NEW_ENTITIES_NAMESPACE,
-            NEW_ENTITIES_NAMESPACES, NEW_ENTITIES_SEPARATOR,
+            NEW_ENTITIES_COLLISION, NEW_ENTITIES_IRI_DISPLAY, NEW_ENTITIES_LABEL_CASE,
+            NEW_ENTITIES_NAME_CASE, NEW_ENTITIES_NAMESPACE, NEW_ENTITIES_NAMESPACES,
+            NEW_ENTITIES_SEPARATOR,
         };
         NewEntityRules {
             separator: settings.get(&NEW_ENTITIES_SEPARATOR),
+            name_case: settings.get(&NEW_ENTITIES_NAME_CASE),
+            collision: settings.get(&NEW_ENTITIES_COLLISION),
             label_case: settings.get(&NEW_ENTITIES_LABEL_CASE),
             prefixed: settings.get(&NEW_ENTITIES_IRI_DISPLAY) == settings::IriDisplay::Prefixed,
             namespace: settings.get(&NEW_ENTITIES_NAMESPACE),
             namespaces: settings.get(&NEW_ENTITIES_NAMESPACES),
             label: true,
         }
+    }
+
+    /// How the name of an entity of `kind` begins in its fragment.
+    fn case_of(&self, kind: EntityKind) -> NameCase {
+        crate::new_entity::for_kind(&self.name_case, kind)
+            .and_then(NameCase::of_name)
+            .unwrap_or_else(|| default_case(kind))
+    }
+}
+
+/// How the name of an entity of `kind` begins in its fragment without a setting.
+pub fn default_case(kind: EntityKind) -> NameCase {
+    match kind {
+        EntityKind::Class => NameCase::Upper,
+        _ => NameCase::Lower,
     }
 }
 
@@ -200,20 +228,19 @@ fn with_first(word: &str, upper: bool) -> String {
     out
 }
 
-/// The IRI fragment of the name `name` for an entity of `kind` (scheme `name`): the first
-/// word with a capital for classes, else small (an acronym all small); every further word
-/// with a capital; the rest of each word as typed. Joined as `separator` says.
-pub fn fragment(kind: EntityKind, name: &str, separator: Separator) -> String {
+/// The IRI fragment of the name `name`: the first word begins as `case` says (small, an acronym is all small), every
+/// further word with a capital; the rest of each word as typed. Joined as `separator` says.
+pub fn fragment(case: NameCase, name: &str, separator: Separator) -> String {
     let parts: Vec<String> = words(name)
         .into_iter()
         .enumerate()
         .map(|(index, word)| {
-            if index > 0 || kind == EntityKind::Class {
-                with_first(word, true)
-            } else if is_acronym(word) {
-                word.to_lowercase()
-            } else {
-                with_first(word, false)
+            let case = if index > 0 { NameCase::Upper } else { case };
+            match case {
+                NameCase::Upper => with_first(word, true),
+                NameCase::Lower if is_acronym(word) => word.to_lowercase(),
+                NameCase::Lower => with_first(word, false),
+                NameCase::AsTyped => word.to_owned(),
             }
         })
         .collect();
@@ -357,6 +384,25 @@ fn declared_kinds(snapshot: &Snapshot, iri: &str) -> BTreeMap<String, (EntityKin
     found
 }
 
+/// `iri`, which is taken, with the smallest number from 2 that no loaded document mentions; after a digit it is set
+/// apart.
+fn with_free_number(snapshot: &Snapshot, iri: &str) -> String {
+    let apart = if iri.ends_with(char::is_numeric) {
+        "_"
+    } else {
+        ""
+    };
+    let mut number = 2_u64;
+    loop {
+        let numbered = format!("{iri}{apart}{number}");
+        let as_iri = model::iri(&numbered);
+        if !snapshot.documents().any(|d| d.store().mentions(&as_iri)) {
+            return numbered;
+        }
+        number += 1;
+    }
+}
+
 /// The components and checks of a new entity: the plan of [`preview_new_entity`] and [`plan_new_entity`].
 struct Planned {
     preview: NewEntityPreview,
@@ -388,6 +434,7 @@ fn plan(
         generated_shown: None,
         iri: None,
         axioms: Vec::new(),
+        created: None,
         checks: Vec::new(),
         key: String::new(),
     };
@@ -408,8 +455,14 @@ fn plan(
             msg!("check-read-only", file = text(document_name(target))),
         ));
     }
+    let typed_text = request
+        .iri
+        .as_deref()
+        .map(str::trim)
+        .filter(|iri| !iri.is_empty());
+    let typed = typed_text.is_some();
     let name = request.name.trim();
-    let fragment = fragment(kind, name, rules.separator);
+    let fragment = fragment(rules.case_of(kind), name, rules.separator);
     let namespace = match namespace_for(rules, snapshot, target) {
         Ok(ns) => ns,
         Err(message) => {
@@ -417,7 +470,28 @@ fn plan(
             namespace(target)
         }
     };
-    let generated = namespace.as_deref().map(|ns| format!("{ns}{fragment}"));
+    let mut generated = namespace.as_deref().map(|ns| format!("{ns}{fragment}"));
+    if rules.collision == Collision::Number
+        && !name.is_empty()
+        && let Some(taken) = &generated
+        && let Some((_, document)) = declared_kinds(snapshot, taken)
+            .into_values()
+            .find(|(other, _)| *other == kind)
+    {
+        let free = with_free_number(snapshot, taken);
+        if !typed {
+            checks.push(Check::warning(
+                CheckCode::Exists,
+                msg!(
+                    "check-entity-numbered",
+                    entity = text(tokens::short_name(taken, target.prefixes())),
+                    file = text(document),
+                    new = text(tokens::short_name(&free, target.prefixes()))
+                ),
+            ));
+        }
+        generated = Some(free);
+    }
     if generated.is_none() && request.iri.is_none() {
         checks.push(Check::blocker(
             CheckCode::NoNamespace,
@@ -430,12 +504,6 @@ fn plan(
             msg!("check-name-missing"),
         ));
     }
-    let typed_text = request
-        .iri
-        .as_deref()
-        .map(str::trim)
-        .filter(|iri| !iri.is_empty());
-    let typed = typed_text.is_some();
     // A typed IRI is read as a field reads one, so that the same text means the same entity in both; one that does
     // not read gives no IRI, not the generated one.
     let iri = match typed_text {
