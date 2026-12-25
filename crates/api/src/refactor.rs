@@ -7,7 +7,7 @@ use commands::{Command, Transaction, ViolationKind};
 use model::annotation::{self as ann, ValueType};
 use model::hierarchy::{declaration, sub_entity_of};
 use model::names::{is_acronym, words};
-use model::vocab::RDFS_LABEL;
+use model::vocab::{DCTERMS_CREATED, DCTERMS_CREATOR, RDFS_LABEL};
 use model::wellformed::{Malformed, is_absolute_iri, is_full_iri};
 use model::{AxiomId, Comp, DocId, Document, EntityKind, Snapshot, component_iris, tokens};
 use serde::{Deserialize, Serialize};
@@ -154,6 +154,14 @@ pub use settings::{LabelCase, NameCase, Separator};
 pub struct NewEntityRules {
     /// Whether the name becomes an `rdfs:label`.
     pub label: bool,
+    /// The language of the label; `None` for the first content language of the project.
+    pub label_language: Option<String>,
+    /// Whether `dcterms:creator` is added.
+    pub creator: bool,
+    /// The IRI of the user, who is the creator.
+    pub creator_iri: Option<String>,
+    /// Whether `dcterms:created` is added.
+    pub created: bool,
     /// How the words join in the fragment.
     pub separator: Separator,
     /// How new entities are numbered; `None` if their IRIs come from their names.
@@ -184,9 +192,10 @@ impl NewEntityRules {
     /// The rules `settings` give.
     pub(crate) fn from_settings(settings: &settings::Settings) -> NewEntityRules {
         use settings::options::{
-            NEW_ENTITIES_COLLISION, NEW_ENTITIES_IRI_DISPLAY, NEW_ENTITIES_LABEL_CASE,
-            NEW_ENTITIES_NAME_CASE, NEW_ENTITIES_NAMESPACE, NEW_ENTITIES_NAMESPACES,
-            NEW_ENTITIES_SEPARATOR,
+            NEW_ENTITIES_COLLISION, NEW_ENTITIES_CREATED, NEW_ENTITIES_CREATOR,
+            NEW_ENTITIES_CREATOR_IRI, NEW_ENTITIES_IRI_DISPLAY, NEW_ENTITIES_LABEL,
+            NEW_ENTITIES_LABEL_CASE, NEW_ENTITIES_LABEL_LANGUAGE, NEW_ENTITIES_NAME_CASE,
+            NEW_ENTITIES_NAMESPACE, NEW_ENTITIES_NAMESPACES, NEW_ENTITIES_SEPARATOR,
         };
         NewEntityRules {
             separator: settings.get(&NEW_ENTITIES_SEPARATOR),
@@ -197,7 +206,11 @@ impl NewEntityRules {
             prefixed: settings.get(&NEW_ENTITIES_IRI_DISPLAY) == settings::IriDisplay::Prefixed,
             namespace: settings.get(&NEW_ENTITIES_NAMESPACE),
             namespaces: settings.get(&NEW_ENTITIES_NAMESPACES),
-            label: true,
+            label: settings.get(&NEW_ENTITIES_LABEL),
+            label_language: settings.get(&NEW_ENTITIES_LABEL_LANGUAGE),
+            creator: settings.get(&NEW_ENTITIES_CREATOR),
+            creator_iri: settings.get(&NEW_ENTITIES_CREATOR_IRI),
+            created: settings.get(&NEW_ENTITIES_CREATED),
         }
     }
 
@@ -415,13 +428,68 @@ struct Planned {
     components: Vec<model::Component>,
 }
 
+/// Adds the declarations of the annotation properties `used` that neither `target` nor its imports closure declares
+/// to `components`: without them, some formats read the annotations back as something else. Tells where one is a
+/// property of another kind there.
+fn declare_used(
+    imports: &Imports<'_>,
+    snapshot: &Snapshot,
+    target: &Document,
+    used: &[&str],
+    components: &mut Vec<model::Component>,
+    checks: &mut Vec<Check>,
+) {
+    if used.is_empty() {
+        return;
+    }
+    let closure = imports.closure(target.id());
+    for property in used {
+        let iri = model::iri(property);
+        let mut kinds = BTreeMap::new();
+        for document in closure.iter().filter_map(|doc| snapshot.document(*doc)) {
+            for (kind, _) in document.store().declarations(&iri) {
+                kinds.entry(kind).or_insert_with(|| document_name(document));
+            }
+        }
+        let declares = declaration(EntityKind::AnnotationProperty, property);
+        if kinds.contains_key(&EntityKind::AnnotationProperty) || components.contains(&declares) {
+            continue;
+        }
+        components.push(declares);
+        for kind in [EntityKind::ObjectProperty, EntityKind::DataProperty] {
+            checks.extend(kinds.remove(&kind).map(|file| {
+                Check::warning(
+                    CheckCode::Punning,
+                    msg!(
+                        "check-punning",
+                        entity = text(tokens::short_name(property, target.prefixes())),
+                        file = text(file),
+                        kind = case(kind_case(kind))
+                    ),
+                )
+            }));
+        }
+    }
+}
+
 fn plan(
     state: &ProjectState,
     snapshot: &Snapshot,
+    sources: &Sources,
     request: &NewEntityDto,
     rules: &NewEntityRules,
 ) -> Result<Planned, ApiError> {
     let kind = EntityKind::from(request.kind);
+    let created = match &request.created {
+        Some(time) if !crate::new_entity::is_time(time) => {
+            return Err(ApiError::Invalid(msg!(
+                "error-no-time",
+                time = text(time.clone())
+            )));
+        }
+        Some(time) => time.clone(),
+        None => crate::new_entity::now(),
+    };
     let mut checks = Vec::new();
     let target = match request.doc {
         Some(doc) => Some(
@@ -440,7 +508,7 @@ fn plan(
         generated_shown: None,
         iri: None,
         axioms: Vec::new(),
-        created: None,
+        created: rules.created.then(|| created.clone()),
         checks: Vec::new(),
         key: String::new(),
     };
@@ -591,12 +659,46 @@ fn plan(
     };
     let mut components = vec![declaration(kind, &iri)];
     if rules.label && !name.is_empty() {
-        let value_type = match state.project_languages.first() {
+        let language = rules.label_language.as_ref();
+        let value_type = match language.or(state.project_languages.first()) {
+            // RDF reads tags in lower case, and what is written must read back as itself.
+            Some(lang) if target.format().is_rdf() => {
+                ValueType::Language(lang.to_ascii_lowercase())
+            }
             Some(lang) => ValueType::Language(lang.clone()),
             None => ValueType::Plain,
         };
         let named = ann::build(RDFS_LABEL, &label(name, rules.label_case), &value_type);
         components.extend(Some(ann::assertion(&iri, named)).filter(|c| !stated(c)));
+    }
+    if !rules.label && rules.numbering.is_some() && !name.is_empty() {
+        checks.push(Check::warning(CheckCode::Settings, msg!("check-name-lost")));
+    }
+    if rules.creator && rules.creator_iri.is_none() {
+        checks.push(Check::warning(
+            CheckCode::Settings,
+            msg!("check-no-creator"),
+        ));
+    }
+    let creator = rules.creator_iri.as_ref().filter(|_| rules.creator);
+    let date = ValueType::Datatype(model::xsd!("dateTime").to_owned());
+    let mut used = Vec::new();
+    for (property, value, value_type) in [
+        (DCTERMS_CREATOR, creator, &ValueType::Iri),
+        (
+            DCTERMS_CREATED,
+            Some(&created).filter(|_| rules.created),
+            &date,
+        ),
+    ] {
+        let Some(value) = value else {
+            continue;
+        };
+        let said = ann::assertion(&iri, ann::build(property, value, value_type));
+        if !stated(&said) {
+            components.push(said);
+            used.push(property);
+        }
     }
     if let Some(parent) = request.parent.as_deref() {
         let parent_kinds = declared_kinds(snapshot, parent);
@@ -609,6 +711,15 @@ fn plan(
         }
         components.extend(sub_entity_of(kind, &iri, parent).filter(|c| !stated(c)));
     }
+    let imports = Imports::new(state, snapshot, sources);
+    declare_used(
+        &imports,
+        snapshot,
+        target,
+        &used,
+        &mut components,
+        &mut checks,
+    );
     // What applying checks before anything changes blocks here too.
     let draft = Transaction {
         label: commands::Label::default(),
@@ -681,9 +792,10 @@ fn add_commands(doc: DocId, components: &[model::Component]) -> Vec<Command> {
 pub(crate) fn preview_new_entity(
     state: &ProjectState,
     snapshot: &Snapshot,
+    sources: &Sources,
     request: &NewEntityDto,
 ) -> Result<NewEntityPreview, ApiError> {
-    let mut preview = plan(state, snapshot, request, &state.new_entities())?.preview;
+    let mut preview = plan(state, snapshot, sources, request, &state.new_entities())?.preview;
     preview.key = new_entity_key(&preview);
     Ok(preview)
 }
@@ -707,11 +819,12 @@ pub(crate) fn preview_key(shown: &str) -> String {
 pub(crate) fn plan_new_entity(
     state: &ProjectState,
     snapshot: &Snapshot,
+    sources: &Sources,
     request: &NewEntityDto,
     expected: RevisionDto,
     key: &str,
 ) -> Result<(Transaction, String), ApiError> {
-    let planned = plan(state, snapshot, request, &state.new_entities())?;
+    let planned = plan(state, snapshot, sources, request, &state.new_entities())?;
     if new_entity_key(&planned.preview) != key {
         return Err(ApiError::PreviewChanged);
     }

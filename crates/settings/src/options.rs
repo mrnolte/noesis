@@ -271,6 +271,7 @@ options! {
         kind: Kind::Choice(<LabelCase as crate::value::Choice>::NAMES),
         levels: PROJECT,
         applies: Applies::OnRead,
+        when: "new_entities.label",
     };
 
     /// How the dialog for a new entity shows its IRI.
@@ -346,6 +347,48 @@ options! {
         key: "new_entities.collision",
         kind: Kind::Choice(<Collision as crate::value::Choice>::NAMES),
         levels: PROJECT,
+        applies: Applies::OnRead,
+    };
+
+    /// Whether the name of a new entity becomes its label.
+    pub const NEW_ENTITIES_LABEL: bool = true => {
+        key: "new_entities.label",
+        kind: Kind::Bool,
+        levels: PROJECT,
+        applies: Applies::OnRead,
+    };
+
+    /// The language of the labels of new entities; unset, the first content language of the project.
+    pub const NEW_ENTITIES_LABEL_LANGUAGE: Option<String> = None => {
+        key: "new_entities.label_language",
+        kind: Kind::Text,
+        levels: PROJECT,
+        applies: Applies::OnRead,
+        when: "new_entities.label",
+    };
+
+    /// Whether new entities name who made them.
+    pub const NEW_ENTITIES_CREATOR: bool = false => {
+        key: "new_entities.creator",
+        kind: Kind::Bool,
+        levels: USER_AND_PROJECT,
+        applies: Applies::OnRead,
+    };
+
+    /// The IRI that stands for the user.
+    pub const NEW_ENTITIES_CREATOR_IRI: Option<String> = None => {
+        key: "new_entities.creator_iri",
+        kind: Kind::Text,
+        levels: USER,
+        applies: Applies::OnRead,
+        when: "new_entities.creator",
+    };
+
+    /// Whether new entities say when they were made.
+    pub const NEW_ENTITIES_CREATED: bool = false => {
+        key: "new_entities.created",
+        kind: Kind::Bool,
+        levels: USER_AND_PROJECT,
         applies: Applies::OnRead,
     };
 

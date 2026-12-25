@@ -80,6 +80,8 @@ oxrdf = "0.3"
 # Reference RDF/XML parser for syntax tests; already used by Horned-OWL.
 oxrdfxml = "0.2"
 oxttl = "0.2"
+# Date and time in UTC, checked and written after RFC 3339 (`api`); already used by tracing-appender.
+time = { version = "0.3", default-features = false, features = ["std", "formatting", "parsing"] }
 tracing = "0.1"
 # Daily app logs filtered through `NOESIS_LOG`; disable ANSI colour codes in files.
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "std", "smallvec", "tracing-log"] }

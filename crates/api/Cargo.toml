@@ -21,6 +21,7 @@ similar.workspace = true
 serde.workspace = true
 specta.workspace = true
 thiserror.workspace = true
+time.workspace = true
 tracing.workspace = true
 model.workspace = true
 syntax.workspace = true

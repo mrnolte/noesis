@@ -121,7 +121,7 @@ pub const POPUP_ANNOTATIONS: [&str; 14] = [
     model::rdfs!("comment"),
     "http://purl.org/dc/terms/description",
     "http://purl.org/dc/elements/1.1/description",
-    "http://purl.org/dc/terms/creator",
+    model::vocab::DCTERMS_CREATOR,
     "http://purl.org/dc/elements/1.1/creator",
     "http://purl.org/dc/terms/contributor",
     "http://purl.org/dc/elements/1.1/contributor",

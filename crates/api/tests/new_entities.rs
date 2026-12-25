@@ -7,9 +7,9 @@ use std::collections::BTreeSet;
 use std::fs;
 
 use api::dto::{CommandDto, DocIdDto, TransactionDto};
-use api::refactor::{Check, NewEntityDto, NewEntityPreview};
+use api::refactor::{Check, CheckCode, NewEntityDto, NewEntityPreview};
 use api::view::EntityKindDto;
-use api::{ApiError, Core, DocId, OpenOptions, ProjectInfo};
+use api::{ApiError, Core, DocId, OpenOptions, ProjectInfo, SaveRequest};
 use common::{Folder, folder};
 
 const O: &str = "http://example.org/o#";
@@ -496,4 +496,269 @@ fn undo_frees_the_number_and_redo_brings_the_same_iri_back() {
     open.core.redo().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(components(&open, o), made);
     assert_eq!(iri(&open, &class("c")), id("0000003"));
+}
+
+const ME: &str = "https://orcid.org/0000-0002-1825-0097";
+const DCTERMS: &str = "http://purl.org/dc/terms/";
+
+/// The user adds themself and the date.
+fn signing() -> String {
+    format!("[new_entities]\ncreator = true\ncreated = true\ncreator_iri = \"{ME}\"\n")
+}
+
+#[test]
+fn without_labels_only_the_declaration_is_made() {
+    let open = open("[new_entities]\nlabel = false\n");
+    let (shown, _) = make(&open, &class("drill"));
+    assert_eq!(shown.axioms.len(), 1, "{shown:?}");
+    assert_eq!(warnings(&shown), Vec::<String>::new());
+    let all = components(&open, doc(&open, "o.ttl"));
+    let of_it: Vec<&String> = all.iter().filter(|c| c.contains("#Drill")).collect();
+    assert_eq!(of_it.len(), 1, "{of_it:?}");
+}
+
+#[test]
+fn the_label_takes_the_language_of_the_setting() {
+    let open =
+        open("[project]\nlanguages = [\"de\"]\n\n[new_entities]\nlabel_language = \"en-GB\"\n");
+    make(&open, &class("drill"));
+    let all = components(&open, doc(&open, "o.ttl"));
+    // A Turtle document reads tags in lower case.
+    let label = |c: &String| c.contains("\"Drill\"") && c.contains("lang: \"en-gb\"");
+    assert!(all.iter().any(label), "{all:#?}");
+}
+
+#[test]
+fn a_number_without_a_label_warns_that_the_name_is_lost() {
+    let open = numbered(&format!("{NUMBERED}label = false\n"), "", "");
+    let shown = preview(&open, &class("drill"));
+    assert_eq!(warnings(&shown), ["The name is not kept: labels are off"]);
+    assert_eq!(blockers(&shown), Vec::<String>::new());
+    let unnamed = preview(&open, &class(""));
+    assert_eq!(warnings(&unnamed), Vec::<String>::new());
+}
+
+#[test]
+fn creator_and_date_are_added_as_previewed() {
+    let open = open_as(&[("o.ttl", O_TTL)], &signing());
+    let o = doc(&open, "o.ttl");
+    let before = components(&open, o);
+    let (shown, _) = make(&open, &class("drill"));
+    // The class, its label, both annotations and the declarations of their properties.
+    assert_eq!(shown.axioms.len(), 6, "{shown:#?}");
+    let all = components(&open, o);
+    let new: Vec<&String> = all.difference(&before).collect();
+    assert_eq!(new.len(), 6, "{new:#?}");
+    let at = shown.created.unwrap_or_default();
+    let has = |parts: &[&str]| {
+        let all_of = |c: &&&String| parts.iter().all(|part| c.contains(part));
+        new.iter().find(all_of).is_some()
+    };
+    assert!(has(&["#Drill", "terms/creator", ME]), "{new:#?}");
+    let date = ["#Drill", "terms/created", &at, "XMLSchema#dateTime"];
+    assert!(!at.is_empty() && has(&date), "{new:#?}");
+    // One step for all of it, the declarations too.
+    open.core.undo().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(components(&open, o), before);
+}
+
+#[test]
+fn the_time_shown_is_the_time_written() {
+    let open = open_as(&[("o.ttl", O_TTL)], &signing());
+    let now = preview(&open, &class("drill")).created.unwrap_or_default();
+    assert!(now.len() == 20 && now.ends_with('Z'), "{now}");
+    // However late it is made.
+    let early = NewEntityDto {
+        created: Some("2024-02-29T23:59:59Z".to_owned()),
+        ..class("drill")
+    };
+    let shown = preview(&open, &early);
+    assert_eq!(shown.created, early.created);
+    open.core
+        .new_entity(&early, shown.revision, &shown.key)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let all = components(&open, doc(&open, "o.ttl"));
+    assert!(all.iter().any(|c| c.contains("\"2024-02-29T23:59:59Z\"")));
+    for wrong in [
+        "",
+        "today",
+        "2025-02-29T00:00:00Z",
+        "2025-02-28",
+        "2025-02-28T00:00:00",
+        "2025-02-28T00:00:00.5Z",
+        "2025-02-28T00:00:00+01:00",
+        " 2025-02-28T00:00:00Z",
+    ] {
+        let request = NewEntityDto {
+            created: Some(wrong.to_owned()),
+            ..class("saw")
+        };
+        let refused = open.core.preview_new_entity(&request);
+        assert!(
+            matches!(refused, Err(ApiError::Invalid(_))),
+            "{wrong}: {refused:?}"
+        );
+    }
+    // Without the option there is no time to send along.
+    let plain = self::open("");
+    assert_eq!(preview(&plain, &class("drill")).created, None);
+}
+
+#[test]
+fn a_creator_without_an_iri_warns_and_is_left_out() {
+    let open = open_as(&[("o.ttl", O_TTL)], "[new_entities]\ncreator = true\n");
+    let shown = preview(&open, &class("drill"));
+    assert_eq!(blockers(&shown), Vec::<String>::new());
+    assert_eq!(
+        warnings(&shown),
+        ["No creator is added: your settings have no IRI for you"]
+    );
+    assert_eq!(shown.axioms.len(), 2);
+}
+
+#[test]
+fn the_project_switches_the_creator_off_for_everyone() {
+    let settings = "[new_entities]\ncreator = false\ncreated = false\n";
+    let files = [("o.ttl", O_TTL), (".noesis/settings.toml", settings)];
+    let shown = preview(&open_as(&files, &signing()), &class("drill"));
+    assert_eq!((shown.axioms.len(), shown.created), (2, None));
+    assert_eq!(shown.checks, []);
+}
+
+/// `o.ttl` that imports `o2.ttl`, which says `more`.
+fn importing(more: &str) -> Open {
+    let importing = "a owl:Ontology ; owl:imports <http://example.org/o2>";
+    let o = O_TTL.replace("a owl:Ontology", importing);
+    let o2 = format!("{O2_TTL}\n{more}");
+    open_as(&[("o.ttl", &o), ("o2.ttl", &o2)], &signing())
+}
+
+/// How many annotation properties with `iri` in their IRI `o.ttl` declares.
+fn declarations_of(open: &Open, iri: &str) -> usize {
+    let snapshot = open.core.snapshots().latest();
+    let document = snapshot
+        .document(doc(open, "o.ttl"))
+        .unwrap_or_else(|| panic!("loaded"));
+    let declared = document.store().declared_iris();
+    declared
+        .filter(|(kind, of)| *kind == model::EntityKind::AnnotationProperty && of.contains(iri))
+        .count()
+}
+
+#[test]
+fn a_property_nobody_declares_is_declared_along() {
+    let open = open_as(&[("o.ttl", O_TTL)], &signing());
+    for (name, axioms) in [("a", 6), ("b", 4)] {
+        assert_eq!(make(&open, &class(name)).0.axioms.len(), axioms);
+        assert_eq!(declarations_of(&open, DCTERMS), 2);
+    }
+    // The property itself as the new entity is declared once.
+    let open = open_as(&[("o.ttl", O_TTL)], &signing());
+    let itself = NewEntityDto {
+        iri: Some(format!("{DCTERMS}creator")),
+        ..named(EntityKindDto::AnnotationProperty, "creator")
+    };
+    assert_eq!(make(&open, &itself).0.axioms.len(), 5);
+    assert_eq!(declarations_of(&open, DCTERMS), 2);
+}
+
+#[test]
+fn a_property_an_import_declares_is_not_declared_again() {
+    let both = format!(
+        "<{DCTERMS}creator> a owl:AnnotationProperty .\n<{DCTERMS}created> a owl:AnnotationProperty .\n"
+    );
+    let open = importing(&both);
+    let (shown, _) = make(&open, &class("a"));
+    assert_eq!(shown.axioms.len(), 4, "{shown:?}");
+    assert_eq!(declarations_of(&open, DCTERMS), 0);
+    // Loaded, but not imported, it does not count.
+    let o2 = format!("{O2_TTL}\n{both}");
+    let open = open_as(&[("o.ttl", O_TTL), ("o2.ttl", &o2)], &signing());
+    make(&open, &class("a"));
+    assert_eq!(declarations_of(&open, DCTERMS), 2);
+}
+
+#[test]
+fn a_property_declared_as_another_kind_warns() {
+    let open = importing(&format!("<{DCTERMS}creator> a owl:ObjectProperty .\n"));
+    let shown = preview(&open, &class("a"));
+    let found: Vec<CheckCode> = shown.checks.iter().map(|check| check.code).collect();
+    assert_eq!(found, [CheckCode::Punning], "{shown:?}");
+    // It is made all the same, as shown.
+    assert_eq!(make(&open, &class("a")).0.axioms.len(), 6);
+    let text = shown.checks[0].message.english();
+    assert!(
+        text.contains("terms/creator") && text.contains(" in o2 "),
+        "{text}"
+    );
+}
+
+/// The file its format's writer changed reads back to the same components with the reader that opens it.
+#[test]
+fn creator_and_date_read_back_in_every_format() {
+    let owl = "http://www.w3.org/2002/07/owl#";
+    let rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+    let empty = [
+        (
+            "o.ttl",
+            format!("@prefix owl: <{owl}> .\n\n<http://example.org/o> a owl:Ontology .\n"),
+        ),
+        (
+            "o.nt",
+            format!("<http://example.org/o> <{rdf}type> <{owl}Ontology> .\n"),
+        ),
+        (
+            "o.owl",
+            format!(
+                "<?xml version=\"1.0\"?>\n<rdf:RDF xmlns:rdf=\"{rdf}\" xmlns:owl=\"{owl}\">\n  <owl:Ontology rdf:about=\"http://example.org/o\"/>\n</rdf:RDF>\n"
+            ),
+        ),
+        ("o.omn", "Ontology: <http://example.org/o>\n".to_owned()),
+        ("o.ofn", "Ontology(<http://example.org/o>\n)\n".to_owned()),
+        (
+            "o.owx",
+            format!(
+                "<?xml version=\"1.0\"?>\n<Ontology xmlns=\"{owl}\" ontologyIRI=\"http://example.org/o\">\n</Ontology>\n"
+            ),
+        ),
+        ("o.obo", "format-version: 1.2\nontology: o\n".to_owned()),
+    ];
+    for (file, text) in &empty {
+        let files = [(*file, text.as_str()), (".noesis/settings.toml", NUMBERED)];
+        let open = open_as(&files, &signing());
+        let o = doc(&open, file);
+        set_current(&open, o);
+        let before = components(&open, o);
+        for kind in [
+            EntityKindDto::Class,
+            EntityKindDto::ObjectProperty,
+            EntityKindDto::NamedIndividual,
+        ] {
+            make(&open, &named(kind, "drill"));
+        }
+        let made = components(&open, o);
+        assert_eq!(made.len(), before.len() + 3 * 4 + 2, "{file}: {made:#?}");
+        let request = SaveRequest {
+            allow_rewrite: true,
+        };
+        let saved = open
+            .core
+            .save(&[o], &request)
+            .unwrap_or_else(|e| panic!("{file}: {e}"));
+        let written = fs::read_to_string(open.project.path.join(file)).unwrap_or_default();
+        assert!(written.contains(ME), "{file}: {saved:?}\n{written}");
+        let Open {
+            core,
+            project,
+            other,
+            ..
+        } = open;
+        drop(core);
+        let again = open_folder(project, other);
+        let read = components(&again, doc(&again, file));
+        // OBO says the ID of every term besides.
+        let lost: Vec<&String> = made.difference(&read).collect();
+        assert!(lost.is_empty(), "{file}: {lost:#?}\n{written}");
+        assert!(*file == "o.obo" || read == made, "{file}: {read:#?}");
+    }
 }

@@ -200,7 +200,12 @@ expression: pages
           "args": {}
         },
         "options": [
-          "new_entities.label_case"
+          "new_entities.label",
+          "new_entities.label_case",
+          "new_entities.label_language",
+          "new_entities.creator",
+          "new_entities.creator_iri",
+          "new_entities.created"
         ]
       }
     ]

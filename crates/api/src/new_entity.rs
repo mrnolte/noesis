@@ -5,6 +5,8 @@ use std::ops::RangeInclusive;
 use model::EntityKind;
 use model::wellformed::is_absolute_iri;
 use settings::{At, Layer, Settings, options};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 /// The names of the kinds in tables of the settings.
 const KINDS: [(&str, EntityKind); 6] = [
@@ -29,6 +31,22 @@ pub(crate) fn for_kind(map: &[(String, String)], kind: EntityKind) -> Option<&st
     map.iter()
         .find(|(name, _)| kind_named(name) == Some(kind))
         .map(|(_, value)| value.as_str())
+}
+
+/// The time now as an `xsd:dateTime` in UTC, in whole seconds.
+pub(crate) fn now() -> String {
+    // Only a year of five digits has no such form.
+    written(OffsetDateTime::now_utc()).unwrap_or_default()
+}
+
+fn written(time: OffsetDateTime) -> Option<String> {
+    time.replace_nanosecond(0).ok()?.format(&Rfc3339).ok()
+}
+
+/// Whether `text` is a time as [`now`] writes it.
+pub(crate) fn is_time(text: &str) -> bool {
+    let read = OffsetDateTime::parse(text, &Rfc3339).ok();
+    text.ends_with('Z') && read.and_then(written).as_deref() == Some(text)
 }
 
 /// The most digits a number has: with them every number and the one after it fit in 64 bits.

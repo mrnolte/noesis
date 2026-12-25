@@ -323,7 +323,7 @@ expression: schema
     "levels": [
       "Project"
     ],
-    "when": null,
+    "when": "new_entities.label",
     "applies": "on-read"
   },
   {
@@ -576,6 +576,133 @@ expression: schema
     },
     "warning": null,
     "levels": [
+      "Project"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "new_entities.label",
+    "kind": "bool",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "default": {
+      "type": "Bool",
+      "value": true
+    },
+    "title": {
+      "id": "option-new-entities-label-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-label",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "Project"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "new_entities.label_language",
+    "kind": "text",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "default": {
+      "type": "Text",
+      "value": ""
+    },
+    "title": {
+      "id": "option-new-entities-label-language-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-label-language",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "Project"
+    ],
+    "when": "new_entities.label",
+    "applies": "on-read"
+  },
+  {
+    "key": "new_entities.creator",
+    "kind": "bool",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "default": {
+      "type": "Bool",
+      "value": false
+    },
+    "title": {
+      "id": "option-new-entities-creator-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-creator",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "User",
+      "Project"
+    ],
+    "when": null,
+    "applies": "on-read"
+  },
+  {
+    "key": "new_entities.creator_iri",
+    "kind": "text",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "default": {
+      "type": "Text",
+      "value": ""
+    },
+    "title": {
+      "id": "option-new-entities-creator-iri-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-creator-iri",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "User"
+    ],
+    "when": "new_entities.creator",
+    "applies": "on-read"
+  },
+  {
+    "key": "new_entities.created",
+    "kind": "bool",
+    "range": null,
+    "unit": null,
+    "choices": [],
+    "default": {
+      "type": "Bool",
+      "value": false
+    },
+    "title": {
+      "id": "option-new-entities-created-title",
+      "args": {}
+    },
+    "description": {
+      "id": "option-new-entities-created",
+      "args": {}
+    },
+    "warning": null,
+    "levels": [
+      "User",
       "Project"
     ],
     "when": null,

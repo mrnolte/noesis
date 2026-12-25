@@ -124,6 +124,14 @@ pub enum Wrong {
         /// The entry.
         namespace: String,
     },
+    /// The value of the option `key` is no absolute IRI.
+    #[error("`{iri}` in `{key}` is no absolute IRI, like `https://orcid.org/0000-0002-1825-0097`.")]
+    NoIri {
+        /// The option.
+        key: String,
+        /// The value.
+        iri: String,
+    },
     /// An entry of the option `key` is no first ID.
     #[error("`{id}` in `{key}` is no first ID, like `MFG_0000001`.")]
     NoFirstId {

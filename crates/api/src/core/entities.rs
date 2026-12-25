@@ -333,7 +333,8 @@ impl Core {
         request: &crate::refactor::NewEntityDto,
     ) -> Result<crate::refactor::NewEntityPreview, ApiError> {
         let state = self.project()?;
-        crate::refactor::preview_new_entity(&state, &self.inner.snapshots.latest(), request)
+        let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
+        crate::refactor::preview_new_entity(&state, &snapshot, &sources, request)
     }
 
     /// Makes a new entity in the ontology `request` names, else in the current one, as one transaction, just as its
@@ -352,13 +353,9 @@ impl Core {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let state = self.project()?;
-        let (tx, iri) = crate::refactor::plan_new_entity(
-            &state,
-            &self.inner.snapshots.latest(),
-            request,
-            expected,
-            key,
-        )?;
+        let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
+        let (tx, iri) =
+            crate::refactor::plan_new_entity(&state, &snapshot, &sources, request, expected, key)?;
         tasks::pause::point("new_entity.planned");
         Ok(crate::refactor::NewEntityApplied {
             applied: self.apply(tx)?,

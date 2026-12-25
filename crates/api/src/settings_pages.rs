@@ -164,7 +164,17 @@ const PAGES: &[Page] = &[
                     options::NEW_ENTITIES_ID_RANGE.key(),
                 ],
             ),
-            section("annotations", &[options::NEW_ENTITIES_LABEL_CASE.key()]),
+            section(
+                "annotations",
+                &[
+                    options::NEW_ENTITIES_LABEL.key(),
+                    options::NEW_ENTITIES_LABEL_CASE.key(),
+                    options::NEW_ENTITIES_LABEL_LANGUAGE.key(),
+                    options::NEW_ENTITIES_CREATOR.key(),
+                    options::NEW_ENTITIES_CREATOR_IRI.key(),
+                    options::NEW_ENTITIES_CREATED.key(),
+                ],
+            ),
         ],
     },
     Page {

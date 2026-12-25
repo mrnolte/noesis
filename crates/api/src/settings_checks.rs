@@ -15,6 +15,8 @@ pub(crate) const CHECKS: Checks = Checks(&[
     ("new_entities.first_ids", first_ids),
     ("new_entities.id_range", id_range),
     ("new_entities.name_case", name_cases),
+    ("new_entities.label_language", language),
+    ("new_entities.creator_iri", creator),
     ("diagnostics.rules", rules),
     ("diagnostics.groups", groups),
     ("cache.folder", absolute_folder),
@@ -51,6 +53,32 @@ fn languages(value: &Value) -> Vec<(At, Wrong)> {
             (At::Index(at), Wrong::NoLanguage { key, tag })
         })
         .collect()
+}
+
+/// A `new_entities.label_language` that is no language tag.
+fn language(value: &Value) -> Vec<(At, Wrong)> {
+    match value {
+        Value::Text(tag) if !tag.is_empty() && !model::annotation::is_language_tag(tag) => {
+            let key = settings::options::NEW_ENTITIES_LABEL_LANGUAGE
+                .key()
+                .to_owned();
+            let tag = tag.clone();
+            vec![(At::Whole, Wrong::NoLanguage { key, tag })]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// A `new_entities.creator_iri` that is no absolute IRI.
+fn creator(value: &Value) -> Vec<(At, Wrong)> {
+    match value {
+        Value::Text(iri) if !iri.is_empty() && !model::wellformed::is_absolute_iri(iri) => {
+            let key = settings::options::NEW_ENTITIES_CREATOR_IRI.key().to_owned();
+            let iri = iri.clone();
+            vec![(At::Whole, Wrong::NoIri { key, iri })]
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// Entries of `rendering.names` that name no source.

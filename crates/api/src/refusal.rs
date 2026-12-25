@@ -157,6 +157,11 @@ pub(crate) fn wrong_setting(wrong: &Wrong) -> Message {
             namespace = same(named(namespace)),
             key = same(named(key))
         ),
+        Wrong::NoIri { key, iri } => msg!(
+            "setting-no-iri",
+            iri = same(named(iri)),
+            key = same(named(key))
+        ),
         Wrong::NoFirstId { key, id } => msg!(
             "setting-no-first-id",
             text = same(named(id)),

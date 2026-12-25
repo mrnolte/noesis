@@ -232,9 +232,11 @@ export interface Messages {
   "check-import-cycle": "file" | "name";
   "check-iri-not-absolute": never;
   "check-name-characters": never;
+  "check-name-lost": never;
   "check-name-missing": never;
   "check-name-separator": never;
   "check-namespace-not-absolute": "namespace";
+  "check-no-creator": never;
   "check-no-current-ontology": never;
   "check-no-first-id": "file";
   "check-no-namespace": "file";
@@ -417,6 +419,7 @@ export interface Messages {
   "error-no-rule": "rule";
   "error-no-setting": "key";
   "error-no-target": "why";
+  "error-no-time": "time";
   "error-no-user-settings": never;
   "error-no-user-settings-to-change": never;
   "error-no-web-import": "address";
@@ -959,6 +962,12 @@ export interface Messages {
   "option-new-entities-collision-title": never;
   "option-new-entities-collision-value-block": never;
   "option-new-entities-collision-value-number": never;
+  "option-new-entities-created": never;
+  "option-new-entities-created-title": never;
+  "option-new-entities-creator": never;
+  "option-new-entities-creator-iri": never;
+  "option-new-entities-creator-iri-title": never;
+  "option-new-entities-creator-title": never;
   "option-new-entities-first-id": never;
   "option-new-entities-first-id-title": never;
   "option-new-entities-first-ids": never;
@@ -969,11 +978,15 @@ export interface Messages {
   "option-new-entities-iri-display-title": never;
   "option-new-entities-iri-display-value-full": never;
   "option-new-entities-iri-display-value-prefixed": never;
+  "option-new-entities-label": never;
   "option-new-entities-label-case": never;
   "option-new-entities-label-case-title": never;
   "option-new-entities-label-case-value-as-typed": never;
   "option-new-entities-label-case-value-lower": never;
   "option-new-entities-label-case-value-title": never;
+  "option-new-entities-label-language": never;
+  "option-new-entities-label-language-title": never;
+  "option-new-entities-label-title": never;
   "option-new-entities-name-case": never;
   "option-new-entities-name-case-title": never;
   "option-new-entities-namespace": never;
@@ -1502,6 +1515,7 @@ export interface Messages {
   "setting-no-file": "key";
   "setting-no-first-id": "key" | "text";
   "setting-no-group": "group";
+  "setting-no-iri": "iri" | "key";
   "setting-no-kind": "key" | "name";
   "setting-no-language": "key" | "tag";
   "setting-no-name-source": "entry" | "key";
