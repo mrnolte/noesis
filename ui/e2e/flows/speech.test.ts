@@ -21,7 +21,7 @@ afterAll(async () => {
 async function speakIn(b: WebdriverIO.Browser, language: Language) {
   const failed = await b.execute(async (value: string) => {
     const { invoke } = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args: object) => Promise<unknown> } }).__TAURI_INTERNALS__;
-    return invoke("change_settings", { project: null, changes: [{ layer: "User", key: "appearance.language", value: { type: "Text", value } }] }).then(
+    return invoke("change_settings", { project: null, changes: [{ layer: "User", key: "appearance.language", entry: null, value: { type: "Text", value } }], unsuppress: [] }).then(
       () => null,
       (err) => JSON.stringify(err),
     );
