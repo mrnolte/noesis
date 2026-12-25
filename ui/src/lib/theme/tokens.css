@@ -122,8 +122,10 @@
   /* Ontologies stay distinct from the blue of object properties. */
   --badge-ontology: #6e56cf;
   --badge-catalog: #2f8f80;
-  /* The letter on a badge. */
+  --badge-iri: #4e5157;
+  /* The letter on a badge, and on a bright one. */
   --badge-letter: #ffffff;
+  --badge-letter-dark: #0f1012;
   --kind-class: #d9a04a;
   --kind-object: #63b0e4;
   --kind-data: #5cbf6c;
@@ -243,6 +245,7 @@
     --hover-tint: rgba(0, 0, 0, 0.05);
     --toggle-on: rgba(0, 0, 0, 0.09);
     --bg-drop: rgba(0, 0, 0, 0.05);
+    --badge-iri: #6b6f76;
     --scroll-thumb: rgba(110, 113, 120, 0.3);
     --scroll-thumb-hover: rgba(110, 113, 120, 0.5);
     --bg-pill: rgba(0, 0, 0, 0.035);
@@ -330,6 +333,7 @@
   --hover-tint: rgba(0, 0, 0, 0.05);
   --toggle-on: rgba(0, 0, 0, 0.09);
   --bg-drop: rgba(0, 0, 0, 0.05);
+  --badge-iri: #6b6f76;
   --scroll-thumb: rgba(110, 113, 120, 0.3);
   --scroll-thumb-hover: rgba(110, 113, 120, 0.5);
   --bg-pill: rgba(0, 0, 0, 0.035);
@@ -517,18 +521,21 @@ button {
 }
 .kb-Class {
   background: var(--badge-class);
+  color: var(--badge-letter-dark);
 }
 .kb-ObjectProperty {
   background: var(--badge-object);
 }
 .kb-DataProperty {
   background: var(--badge-data);
+  color: var(--badge-letter-dark);
 }
 .kb-NamedIndividual {
   background: var(--badge-individual);
 }
 .kb-AnnotationProperty {
   background: var(--badge-annotation);
+  color: var(--badge-letter-dark);
 }
 .kb-Datatype {
   background: var(--badge-datatype);
@@ -548,7 +555,7 @@ button {
   mask: url("@phosphor-icons/core/assets/fill/books-fill.svg") center / contain no-repeat;
 }
 .kb-Iri {
-  background: var(--border-field-hover);
+  background: var(--badge-iri);
   border-radius: var(--radius-pill);
 }
 
