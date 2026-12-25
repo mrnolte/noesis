@@ -1,6 +1,6 @@
 <!--
-  Creates an entity in the ontology the settings name for its kind, else the current one, or in the one chosen here. Context can fix
-  its kind and parent. The core previews generated/custom IRIs, axioms and checks; creation opens its tab.
+  Creates an entity in the ontology the settings name for its kind, else the current one, or in the one chosen
+  here. Context can fix its kind and parent. The core previews generated/custom IRIs, axioms and checks; creation opens its tab.
 -->
 <script lang="ts" module>
   /** Preview expansion is shared by dialog instances for this session. */

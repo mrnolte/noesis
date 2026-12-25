@@ -50,6 +50,7 @@ function ofRules(): SettingsStateDto {
     layer,
     name,
     value: typeof value === "string" ? { type: "Text", value } : { type: "Bool", value },
+    outside: false,
   });
   const rules = option("diagnostics.rules");
   rules.entries = [
@@ -226,6 +227,32 @@ for (const look of LOOKS) {
       document.querySelector('[data-key="new_entities.namespaces"]')?.scrollIntoView({ block: "end" });
     });
   });
+
+  // What new entities get, with numbers on: the first IDs, the range of this computer, kinds and their ontologies.
+  for (const [name, end] of [
+    ["numbers", "new_entities.id_range"],
+    ["annotations", "new_entities.targets"],
+  ]) {
+    test(`scene_settings_${name}_${look.name}`, async () => {
+      await screen.viewport(1000, 700);
+      const on: SettingValueDto = { type: "Bool", value: true };
+      const map = (...value: [string, string][]): SettingValueDto => ({ type: "Map", value });
+      const user: Values = { "new_entities.creator": on, "new_entities.created": on, "new_entities.creator_iri": { type: "Text", value: "https://orcid.org/0000-0002-1825-0097" } };
+      const project: Values = {
+        "new_entities.auto_id": on,
+        "new_entities.first_id": { type: "Text", value: "ACME_0000001" },
+        "new_entities.first_ids": map(["https://w3id.org/acme/measurement-and-calibration", "MEASURE_00100"]),
+        "new_entities.name_case": map(["individual", "upper"], ["annotation_property", "as_typed"]),
+        "new_entities.targets": map(["individual", "acme-mfg.ttl"], ["data_property", "measurement-and-calibration.rdf"]),
+      };
+      const state = stateOf(user, project, null);
+      const range = state.options.find(({ key }) => key === "new_entities.id_range");
+      range?.set.push({ layer: "ProjectLocal", value: { type: "Text", value: "2000-2999" } });
+      await scene(look, "new-entities", name, state, async () => {
+        document.querySelector(`[data-key="${end}"]`)?.scrollIntoView({ block: "end" });
+      });
+    });
+  }
 
   // Lists of files: long paths, some that name no file, and one that only counts on this computer.
   test(`scene_settings_files_${look.name}`, async () => {

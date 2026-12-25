@@ -280,6 +280,17 @@ test("a_target_set_in_the_dialog_shows_in_the_metrics", async () => {
   const before = textOfFile(projectFile());
   await openSettings(b, "project");
   await b.$(`${option("language.target")} [data-entry="ontologies/mfg-de.ttl"] td button`).click();
+  // Tab goes round in the choice, so Escape closes it and never the dialog behind it.
+  const inChoice = () => b.execute(() => document.querySelector(".tpop")?.contains(document.activeElement) ?? false);
+  await until(b, inChoice, "the focus in the choice");
+  await shortcut(b, [Key.Shift, Key.Tab]);
+  expect(await inChoice()).toBe(true);
+  await shortcut(b, [Key.Tab]);
+  expect(await inChoice()).toBe(true);
+  await shortcut(b, [Key.Escape]);
+  await until(b, async () => !(await b.$(".tpop").isExisting()), "the choice closed by its key");
+  expect(await b.$(option("language.target")).isExisting()).toBe(true);
+  await b.$(`${option("language.target")} [data-entry="ontologies/mfg-de.ttl"] td button`).click();
   await (await byText(b, ".tpop button", "OWL 2 EL")).click();
   await b.$(".tpop .btn.pri").click();
   await until(b, async () => !(await b.$(".tpop").isExisting()), "the choice closed");
@@ -291,4 +302,48 @@ test("a_target_set_in_the_dialog_shows_in_the_metrics", async () => {
   await shortcut(b, [Key.Ctrl, "z"]);
   await pill(say("none")).waitForExist({ timeout: 30_000 });
   expect(textOfFile(projectFile())).toBe(before);
+});
+
+test("flow_numbered_entities_with_a_range", async () => {
+  const b = app.browser;
+  await switchTo(b, "main");
+  const localFile = join(app.project as string, ".noesis", "settings.local.toml");
+  await openSettings(b, "new-entities");
+  await b.$(`${option("new_entities.auto_id")} input`).click();
+  for (const [key, text] of [
+    ["new_entities.first_id", "ACME_0000001"],
+    ["new_entities.id_range", "2000-2999"],
+  ]) {
+    const field = b.$(`${option(key)} input`);
+    await field.waitForDisplayed({ timeout: 5_000 });
+    await field.click();
+    await type(b, text);
+  }
+  await press(b, "OK");
+  await dialogClosed(b);
+  await fileHolds(b, projectFile(), (text) => /first_id\s*=\s*"ACME_0000001"/.test(text) && !text.includes("id_range"), "the first ID for everybody");
+  await fileHolds(b, localFile, (text) => /id_range\s*=\s*"2000-2999"/.test(text), "the range on this computer");
+
+  /** Opens the dialog, waits until it shows the number `next`, and makes the entity `name` with it, or none. */
+  const numbered = async (next: string, name: string | null) => {
+    await mainMenu(b, "File", "file.new", "file.newEntity");
+    const iri = b.$('[role="dialog"] input[aria-label="IRI"]');
+    await until(b, async () => (await iri.getValue()).endsWith(`ACME_${next}`), `the number ${next}`);
+    if (name === null) {
+      await press(b, "Cancel");
+    } else {
+      await (await byLabel(b, "Name")).click();
+      await type(b, name);
+      await press(b, "Create");
+    }
+    await dialogClosed(b);
+  };
+  await numbered("0002000", "Numbered First");
+  await numbered("0002001", "Numbered Second");
+  await treeRow(b, "Classes", "Numbered Second", "Numbered Second");
+  await mainMenu(b, "Edit", "edit.undo");
+  await numbered("0002001", null);
+  await mainMenu(b, "Edit", "edit.redo");
+  await numbered("0002002", null);
+  await treeRow(b, "Classes", "Numbered Second", "Numbered Second");
 });
