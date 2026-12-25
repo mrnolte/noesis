@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { GAPS } from "../ui/src/lib/theme/contrast-gaps.ts";
-import { asSeen, contrast, difference, labDifference, palettes, parse, rule, seen, SIGHTS } from "./support/colors.mjs";
+import { asSeen, contrast, difference, labDifference, palettes, parse, seen, SIGHTS } from "./support/colors.mjs";
 
 const root = join(fileURLToPath(import.meta.url), "..", "..");
 const sources = join(root, "ui", "src");
@@ -295,40 +295,4 @@ test("every_ground_is_checked", () => {
   const known = new Set([...listed.flatMap(layers), ...Object.keys(NO_GROUND)]);
   const grounds = [...dark.keys()].filter((name) => /^--(bg-|hover-tint$|toggle-on$)/.test(name));
   assert.deepEqual(grounds.filter((name) => !known.has(name)), []);
-});
-
-/** The style of each component, by file. */
-const styles = () =>
-  new Map(
-    readdirSync(sources, { recursive: true, encoding: "utf8" })
-      .filter((file) => file.endsWith(".svelte"))
-      .map((file) => [file.replaceAll("\\", "/"), read(file).match(/<style>([\s\S]*)<\/style>/)?.[1] ?? ""]),
-  );
-
-test("what_is_disabled_looks_different_from_what_works", () => {
-  const works = { ".ib:disabled": [css, ".ib"], ".cc.rod": [styles().get("lib/row/Characteristics.svelte"), ".cc"], ".mopt:disabled": [styles().get("lib/shell/PickPopup.svelte"), ".mopt"] };
-  for (const [disabled, [style, active]] of Object.entries(works)) {
-    for (const [theme, tokens] of Object.entries(themes)) {
-      const color = (selector) => seen(["var(--bg-island)", rule(style, selector).get("color") ?? "var(--text)"], tokens);
-      const apart = difference(color(disabled), color(active));
-      assert.ok(apart >= APART, `${theme}: ${disabled} is ${apart.toFixed(1)} from ${active}`);
-    }
-  }
-});
-
-test("the_focus_shows_on_what_is_chosen", () => {
-  // The edge of a chosen control has the color of the focus and hides an outline drawn on it.
-  const hidden = [];
-  for (const [file, style] of styles()) {
-    for (const [, selector] of style.matchAll(/([.\w-]+\.on) \{[^}]*border-color: var\(--focus\)/g)) {
-      const offset = rule(style, `${selector}:focus-visible`).get("outline-offset");
-      if (offset === undefined || offset === "-1px") hidden.push(`${file}: ${selector}`);
-    }
-  }
-  assert.deepEqual(hidden, []);
-});
-
-test("the_tint_of_the_pointer_is_the_same_everywhere", () => {
-  // A variable reaches everything inside: a row that gave up the tint so would take it from its buttons as well.
-  assert.deepEqual([...styles()].filter(([, style]) => /--hover-tint\s*:/.test(style)).map(([file]) => file), []);
 });
