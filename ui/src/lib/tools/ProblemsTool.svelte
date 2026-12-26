@@ -430,8 +430,10 @@
 
   /** Opens the problem of `row`, as it is now. */
   async function openRow(row: Extract<Row, { type: "problem" }>) {
+    ws.dropPlaces();
+    const ticket = ws.session.places.next();
     const d = await current(row);
-    if (d) open(d);
+    if (d && ticket.current) open(d);
   }
 
   /** The element of the row `key`. */
@@ -441,7 +443,7 @@
   const selectedRow = () => problemRows.find((r) => r.key === selected) ?? null;
 
   /** Edit › Show Quick Fixes (Alt+Enter) and Apply First Quick Fix (Alt+Shift+Enter) on the selected problem, as it is
-   *  now: its menu below it, or its first fix. */
+   *  now: its menu below it, or its only fix. */
   const quickFixes: NonNullable<Place["quickFixes"]> = {
     enabled: () => (selectedRow() ? true : NO_PROBLEM_SELECTED),
     show: () => {
@@ -455,7 +457,11 @@
       // A slow lookup for an earlier request (the selection moved on, a menu opened) does not act after a newer one.
       const ticket = menus.next();
       void current(row).then((d) => {
-        if (d && ticket.current) void applyFirstFixOf(ws, [d]);
+        if (!d || !ticket.current) return;
+        void applyFirstFixOf(ws, [d], () => {
+          const anchor = rowElement(row.key);
+          if (anchor) menu = { entries: problemMenu(ws, [d]), ...menuAt(null, anchor), label: t("problems-problem") };
+        });
       });
     },
   };

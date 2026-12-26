@@ -49,7 +49,8 @@ export type NewEntityContext =
   | { type: "kind"; kind: EntityKindDto }
   | { type: "below"; kind: EntityKindDto; parent: string; name: string };
 import { holdPage } from "./modal";
-import { transferOf } from "./transfer";
+import type { ToolOpenEvent } from "../api/bindings";
+import { toolTargetOf, transferOf } from "./transfer";
 import type { MenuEntry } from "./menu";
 import { applyTabDrop, type TabDrop } from "./tabdrop";
 import { pointer, scopeMenu, type ScopeSetting } from "./scope";
@@ -95,6 +96,8 @@ export interface Tab {
   preview: boolean;
   /** Editor or source text, kept per tab. */
   mode: "editor" | "source";
+  /** The mode before a jump to a problem changed it: what the tab shows next has it again. */
+  modeBefore?: "editor" | "source";
   title: string;
   kind: TabKind;
   readOnly: boolean;
@@ -326,8 +329,9 @@ export class Workspace {
   set pendingLine(line: Pending<{ path: string; line: number }> | null) {
     this.session.pendingLine = line;
   }
-  /** The user goes elsewhere: no place still on its way takes them back. */
-  private dropPlaces() {
+  /** A new destination cancels lookups and places waiting for their editor. */
+  dropPlaces() {
+    this.session.places.drop();
     this.pendingReveal = null;
     this.pendingLine = null;
   }
@@ -504,7 +508,7 @@ export class Workspace {
     return this.session.sources;
   }
   /** In a tool window in its own window: tabs open in the project window instead. */
-  redirect: ((target: TabTarget, title?: string, kind?: TabKind) => void) | null = null;
+  redirect: ((destination: ToolOpenEvent) => void) | null = null;
   /** Set by a measurement to learn when patches are painted. */
   onPatched: ((timing: PatchTiming) => void) | null = null;
   /** Listeners to one kind of event; a view gives the tab it is of (`Listeners`). */
@@ -948,16 +952,28 @@ export class Workspace {
 
   /** Walks to the next (or previous) problem of the active editor tab, a view or a source text. */
   steppers = new Map<string, (forward: boolean) => void>();
+  // Both editors can stay mounted when a source has input the core has not taken.
+  sourceSteppers = new Map<string, (forward: boolean) => void>();
+  get problemStepper() {
+    const tab = this.tab(this.active);
+    return tab && (tab.mode === "source" ? this.sourceSteppers : this.steppers).get(tab.id);
+  }
   stepProblem(forward: boolean): void {
-    const step = this.active === null ? undefined : this.steppers.get(this.active);
-    step?.(forward);
+    this.problemStepper?.(forward);
   }
 
   /** Opens the tab of `reveal.view` and has it show the place; one in the source text in its source. */
   revealProblem(reveal: Reveal) {
+    if (this.redirect) {
+      this.dropPlaces();
+      this.redirect({ type: "Problem", reveal });
+      return;
+    }
     const { view } = reveal;
     this.openTab(view.type === "Entity" ? { type: "entity", iri: view.iri } : { type: "ontology", doc: view.doc }, undefined, undefined, (tab) => {
-      if (reveal.text) tab.mode = "source";
+      const mode = reveal.text ? "source" : "editor";
+      if (tab.mode !== mode) tab.modeBefore ??= tab.mode;
+      tab.mode = mode;
       this.pendingReveal = { ...reveal, tab: tab.id };
     });
   }
@@ -1311,11 +1327,10 @@ export class Workspace {
   openTab(target: TabTarget, title?: string, kind?: TabKind, then?: (tab: Tab) => void) {
     this.dropPlaces();
     if (this.redirect) {
-      this.redirect(target, title, kind);
+      this.redirect({ type: "Tab", target: toolTargetOf(target, title, kind), line: null });
       return;
     }
     if (this.focusMode) {
-      this.session.selecting.drop();
       this.showFocused({ target, title, kind }, "new", then);
       return;
     }
@@ -1662,6 +1677,7 @@ export class Workspace {
       this.closed = [...this.closed, closed].slice(-CLOSED_MAX);
     }
     if (tab.target.type === "file" && !this.showsFile(tab.target.path, id)) this.texts.release(tab.target.path);
+    if (this.pendingReveal?.tab === id || this.pendingLine?.tab === id) this.dropPlaces();
     delete this.tabScopes[id];
     this.tabs = this.tabs.filter((t) => t.id !== id);
     this.editors.remove(id, collapse);
@@ -1915,7 +1931,6 @@ export class Workspace {
   /** A single click on a row of Entities or Project: remembered, and the preview tab
    *  shows it; without one, it opens if the user's settings say so and no tab shows the selection yet. */
   select(target: TabTarget, title?: string, kind?: TabKind) {
-    this.session.selecting.drop();
     this.dropPlaces();
     if (this.redirectSelect) {
       this.redirectSelect({ target, title, kind });
@@ -1965,8 +1980,8 @@ export class Workspace {
     return tab.id;
   }
 
-  /** The preview tab (or the tab of the focus mode) shows `shown` now, in its mode: the same tab with another target; its view loads anew, and
-   *  folding, scroll position and focus start anew. */
+  /** The preview tab (or the tab of the focus mode) shows `shown` now, in the mode the user chose for it: the same tab
+   *  with another target; its view loads anew, and folding, scroll position and focus start anew. */
   private retarget(preview: Tab, shown: Selection) {
     const before = preview.target;
     const next = this.newTab(shown.target, shown.title, shown.kind);
@@ -1980,6 +1995,8 @@ export class Workspace {
     preview.folding = next.folding;
     preview.scrollTop = 0;
     preview.focus = null;
+    preview.mode = preview.modeBefore ?? preview.mode;
+    preview.modeBefore = undefined;
     if (before.type === "file") this.unshown(before.path);
     else if (this.goneOntology(before) && !this.shows(targetKey(before))) this.openBehind(before);
   }
@@ -2018,6 +2035,7 @@ export class Workspace {
   }
 
   private enterFocusNow() {
+    this.dropPlaces();
     this.focusBack = [];
     this.focusForward = [];
     const active = this.tab(this.editors.active);
@@ -2026,6 +2044,7 @@ export class Workspace {
         ...this.newTab(active.target, active.title, active.kind),
         id: FOCUS,
         mode: active.mode,
+        modeBefore: active.modeBefore,
         folding: copyFolding(active.folding),
         scrollTop: active.scrollTop,
       };
@@ -2051,6 +2070,7 @@ export class Workspace {
   }
 
   private exitFocusNow() {
+    this.dropPlaces();
     const shown = this.focusTab;
     this.focusMode = false;
     this.focusTab = null;
@@ -2066,7 +2086,6 @@ export class Workspace {
     else this.enterFocus();
   }
 
-  /** In the focus mode: its surface shows `shown` now, in the mode it has. */
   /** The focus mode shows `shown`, once nothing typed in the source it leaves would be lost; `then` gets its tab. */
   private showFocused(shown: Selection, step: "new" | "back" | "forward" = "new", then?: (tab: Tab) => void) {
     this.dropPlaces();
@@ -2194,23 +2213,28 @@ export class Workspace {
 
   /** Opens the file `path` as a text tab; not if it does not open as text, which the status bar says. */
   async openFile(path: string, line: number | null = null) {
+    this.dropPlaces();
+    if (this.redirect) {
+      this.redirect({ type: "Tab", target: { type: "File", path }, line });
+      return;
+    }
+    const ticket = this.session.places.next();
     const session = this.session;
     const then = (tab: Tab) => {
       if (line !== null) this.pendingLine = { tab: tab.id, path, line };
     };
-    if ((await session.texts.open(path)) && session.alive) this.openTab({ type: "file", path }, undefined, undefined, then);
-    else if (!this.showsFile(path)) session.texts.release(path);
+    if ((await session.texts.open(path, false, ticket)) && ticket.current) this.openTab({ type: "file", path }, undefined, undefined, then);
   }
 
   /** A click on a file in the Project tool window: the preview tab or the focus mode shows it as text. */
   async selectFile(path: string) {
+    this.dropPlaces();
     const session = this.session;
     session.sourceNavigation.drop();
-    const ticket = session.selecting.next();
-    const opened = await session.texts.open(path);
+    const ticket = session.places.next();
+    const opened = await session.texts.open(path, false, ticket);
     // A later selection or another project came meanwhile: this one does not select.
     if (opened && ticket.current) this.select({ type: "file", path });
-    else if (opened && !this.showsFile(path)) session.texts.release(path);
   }
 
   /** Hold the origin only once the user has answered any question about leaving the source. */
@@ -2322,8 +2346,15 @@ export class Workspace {
   /** Switches editor and source view of the active tab (Ctrl+Alt+E). */
   toggleMode() {
     const tab = this.tab(this.active);
-    // A text tab has one view only.
-    if (tab && tab.target.type !== "file") tab.mode = tab.mode === "editor" ? "source" : "editor";
+    if (tab) this.setMode(tab, tab.mode === "editor" ? "source" : "editor");
+  }
+
+  /** The user chooses the view of `tab`; a text tab has one only. */
+  setMode(tab: Tab, mode: "editor" | "source") {
+    if (tab.target.type === "file") return;
+    this.dropPlaces();
+    tab.mode = mode;
+    tab.modeBefore = undefined;
   }
 
   /** Opens „Move Axioms“ for `ids`. */

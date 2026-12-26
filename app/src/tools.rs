@@ -81,10 +81,47 @@ pub struct ToolStartup {
     pub active: Option<ToolTarget>,
 }
 
-/// To a project window: open `target` in a tab (a click in one of its tool windows).
-#[derive(Clone, Debug, Serialize, Type, Event)]
-#[serde(transparent)]
-pub struct ToolOpenEvent(pub ToolTarget);
+/// A place in the latest source text, identified by its diagnostic.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct SourceText {
+    /// The diagnostic.
+    pub id: String,
+    /// Index among related places, absent for the primary place.
+    pub related: Option<usize>,
+}
+
+/// A problem to show in a view or its source.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+pub struct Reveal {
+    /// The view to open.
+    pub view: api::view::ViewRef,
+    /// The item in the view.
+    pub anchor: Option<api::Anchor>,
+    /// Diagnostics for the popup.
+    pub ids: Vec<String>,
+    /// Fallback file for an entity outside the view.
+    pub file: Option<String>,
+    /// The place in the source when no item stands for it.
+    pub text: Option<SourceText>,
+}
+
+/// What a detached tool asks the project window to show.
+#[derive(Clone, Debug, Serialize, Deserialize, Type, Event)]
+#[serde(tag = "type")]
+pub enum ToolOpenEvent {
+    /// Open a tab.
+    Tab {
+        /// The item or file.
+        target: ToolTarget,
+        /// One-based line for a text file.
+        line: Option<usize>,
+    },
+    /// Open a diagnostic at its place.
+    Problem {
+        /// The place and its popup.
+        reveal: Reveal,
+    },
+}
 
 /// To a project window: `target` was selected in one of its tool windows; its preview tab shows it.
 #[derive(Clone, Debug, Serialize, Type, Event)]
@@ -228,12 +265,12 @@ pub fn open_from_tool(
     app: AppHandle,
     window: WebviewWindow,
     windows: State<'_, Windows>,
-    target: ToolTarget,
+    target: ToolOpenEvent,
 ) -> Result<(), ErrorDto> {
     let tool = windows
         .tool(window.label())
         .ok_or_else(|| internal(format!("{} is no tool window", window.label())))?;
-    ToolOpenEvent(target)
+    target
         .emit_to(&app, tool.owner.as_str())
         .map_err(|err| internal(err.to_string()))?;
     focus(&app, &tool.owner);

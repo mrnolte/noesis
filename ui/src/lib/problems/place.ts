@@ -1,6 +1,6 @@
 // Model-place labels; locations without a model anchor retain their file and line.
 
-import type { Location } from "../api/bindings";
+import type { Diagnostic, Location } from "../api/bindings";
 import { around, GAP, msg, segments, type Segment } from "../i18n/i18n.svelte";
 import { fileName } from "../paths";
 
@@ -23,6 +23,24 @@ export function placeOf(at: Location): Segment[] {
       // A row of an entity's view: that entity; a row of the ontology view (annotation, import, general axiom).
       return at.view?.type === "Entity" ? [{ type: "Entity", value: at.view.iri }] : segments(msg("kind-ontology"));
   }
+}
+
+/** Related places not already listed as occurrences of the problem. */
+export function relatedPlaces(d: Diagnostic): Location[] {
+  const key = (at: Location) => JSON.stringify([at.file, at.doc, at.range ? [at.range.start, at.range.end] : [at.line, at.column, at.anchor]]);
+  const seen = new Set(d.locations.map(key));
+  return d.related.filter((at) => {
+    const id = key(at);
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+}
+
+/** A file and line distinguish related statements even when both belong to the document as a whole. */
+export function relatedLabel(at: Location): string {
+  if (at.line !== null) return fileName(at.file) + ":" + at.line;
+  return placeOf(at).map((part) => part.value).join("");
 }
 
 /** „also at“ a further place: its place, with the file when it lies in another one than the main place. */

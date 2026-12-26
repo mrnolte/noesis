@@ -1,6 +1,6 @@
 // Problem navigation in core-provided view order, with source-file fallback.
 
-import type { Anchor, Diagnostic, Location, ViewProblem, ViewRef } from "../api/bindings";
+import type { Anchor, Diagnostic, Location, SourceText, ViewProblem } from "../api/bindings";
 import { openFile } from "../popup/links";
 import type { Workspace } from "../shell/workspace.svelte";
 
@@ -32,25 +32,7 @@ export function nextProblem(problems: ViewProblem[], from: number | null, forwar
   return (next ?? (forward ? counted[0] : counted[counted.length - 1])).p;
 }
 
-/** What a place asks the tab to show: the problem, and the diagnostics at it for the popup. */
-export interface Reveal {
-  view: ViewRef;
-  anchor: Anchor | null;
-  /** The diagnostics the popup shows pinned. */
-  ids: string[];
-  /** The file of the place: the tab shows it as text if its view does not know the entity. */
-  file: string | null;
-  /** The place is in the source text of the view's ontology: the tab shows its source, there. */
-  text: SourceText | null;
-}
-
-/** A place in a source text, named by its problem: the core finds it in the latest text. */
-export interface SourceText {
-  /** The problem. */
-  id: string;
-  /** Which of its related places; `null` for where the problem itself is. */
-  related: number | null;
-}
+export type { Reveal } from "../api/bindings";
 
 /** A place on its way to the tab that shows it. */
 export type Pending<T> = T & {

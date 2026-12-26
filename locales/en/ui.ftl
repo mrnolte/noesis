@@ -299,6 +299,8 @@ status-saved-here = New Axioms and Annotations Are Saved Here
 status-editable = Editable
 status-imported = Imported · Read-Only
 status-tasks = Tasks
+status-under-minute = less than a minute left
+status-minutes-left = about { $minutes } min left
 status-running = Running Tasks
 status-cancel = Cancel { $task }
 status-go-online = Go Online
@@ -881,6 +883,7 @@ tab-gone = { $name } (Deleted on Disk)
 ## Problems and the language
 
 problem-place-prefix = Prefix { $name }
+place-related = See also: { $place }
 place-also = also at { $place }
 place-also-in = also at { $place } in { $file }
 problems-severity = { $severity ->

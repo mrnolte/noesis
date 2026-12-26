@@ -67,6 +67,28 @@ describe("status bar", () => {
     expect(document.body.textContent).toContain("UTF-8");
   });
 
+  it("a_running_task_says_how_long_it_still_takes", () => {
+    mockIPC(() => null, { shouldMockEvents: true });
+    mockWindows("main");
+    const ws = new Workspace();
+    const running = task(1, "Open go", null, 0.25);
+    ws.tasks = [{ ...running, eta_ms: 115_000 }];
+    mountTest(StatusBar, { target: document.body, props: { ws, format: null } });
+    flushSync();
+    const button = document.querySelector<HTMLButtonElement>(".task")!;
+    expect(button.title).toContain("about 2 min left");
+    button.click();
+    flushSync();
+    expect(document.querySelector(".trow")?.textContent).toContain("about 2 min left");
+    ws.tasks = [{ ...running, eta_ms: 12_000 }];
+    flushSync();
+    expect(button.title).toContain("less than a minute left");
+    ws.tasks = [running];
+    flushSync();
+    expect(button.title).not.toContain("left");
+    expect(document.querySelector(".trow .tt")?.textContent).toBe("Open go");
+  });
+
   it("status_bar_lists_and_cancels_tasks", async () => {
     const cancelled: number[] = [];
     mockIPC(

@@ -242,6 +242,25 @@ describe("problem area of a pinned popup", () => {
     expect(enter.defaultPrevented).toBe(false);
   });
 
+  it("related_places_are_listed_once_and_open_at_their_target", async () => {
+    const d = diagnostic("d1");
+    const at = (line: number) => ({
+      file: "/p/other.ttl", line, column: 1, range: null, doc: 3, axiom: null, anchor: null,
+      view: { type: "Ontology" as const, doc: 3 },
+    });
+    d.locations = [at(1)];
+    d.related = [at(1), at(12), at(12)];
+    const space = setup((cmd) => cmd === "diagnostics_by_id" ? [d] : null);
+    const jump = vi.spyOn(space, "revealProblem").mockImplementation(() => {});
+    mountTest(ProblemArea, { target: document.body, props: { ws: space, ids: ["d1"], revision: 4, pinned: true } });
+    await settle();
+    const links = document.querySelectorAll<HTMLButtonElement>(".pa .related");
+    expect(links).toHaveLength(1);
+    expect(links[0].textContent).toContain("other.ttl:12");
+    links[0].click();
+    expect(jump).toHaveBeenCalledWith(expect.objectContaining({ view: at(12).view }));
+  });
+
   it("enter_on_the_area_applies_the_chosen_fix", async () => {
     const calls: string[] = [];
     const space = setup((cmd) => {
@@ -259,6 +278,23 @@ describe("problem area of a pinned popup", () => {
     box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     await settle();
     expect(calls).toContain("apply_quick_fix");
+  });
+
+  it("the_key_beside_the_first_fix_works_in_the_pinned_popup", async () => {
+    const applied: string[] = [];
+    const space = setup((cmd, args) => {
+      if (cmd === "diagnostics_by_id") return [diagnostic("d1"), diagnostic("d2")];
+      if (cmd === "apply_quick_fix") applied.push((args as { id: string }).id);
+      return cmd === "preview_quick_fix" ? preview() : null;
+    });
+    vi.spyOn(space, "loadUndo").mockResolvedValue(undefined);
+    mountTest(ProblemArea, { target: document.body, props: { ws: space, ids: ["d1", "d2"], revision: 4, pinned: true } });
+    await settle();
+    const area = document.querySelector(".pa")!;
+    area.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    area.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", altKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    await settle();
+    expect(applied).toEqual(["d1"]);
   });
 
   it("the_chosen_fix_stays_chosen_when_another_goes_and_none_takes_its_place", async () => {

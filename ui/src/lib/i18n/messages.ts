@@ -1085,6 +1085,7 @@ export interface Messages {
   "place-header": never;
   "place-ontology": never;
   "place-prefix": "prefix";
+  "place-related": "place";
   "popup-axioms": never;
   "popup-back": never;
   "popup-click-opens": never;
@@ -1703,10 +1704,12 @@ export interface Messages {
   "status-format": never;
   "status-go-online": never;
   "status-imported": never;
+  "status-minutes-left": "minutes";
   "status-offline": never;
   "status-running": never;
   "status-saved-here": never;
   "status-tasks": never;
+  "status-under-minute": never;
   "suppression-place-axiom": never;
   "suppression-place-default-prefix": never;
   "suppression-place-entity": "entity";

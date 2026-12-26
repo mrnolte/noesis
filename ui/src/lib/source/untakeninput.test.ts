@@ -13,14 +13,12 @@ import { Workspace, type Tab } from "../shell/workspace.svelte";
 import SourceEditor from "./SourceEditor.svelte";
 import { untakenRanges } from "./untaken";
 import { draftsOf, removeDraft } from "./drafts";
-import { cleanUp, emitCore, mountTest, unmountTest, until } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, stubRangeLayout, unmountTest, until } from "../../test/helpers";
 import { foreign, worded } from "../i18n/i18n.svelte";
 
 // The editor measures text when it scrolls to a selection; jsdom lays nothing out.
 beforeAll(() => {
-  const empty = { length: 0, item: () => null, [Symbol.iterator]: [][Symbol.iterator] };
-  Range.prototype.getClientRects ??= () => empty as unknown as DOMRectList;
-  Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+  stubRangeLayout();
   // Svelte asks an element for its running animations when it goes.
   Element.prototype.getAnimations ??= () => [];
 });

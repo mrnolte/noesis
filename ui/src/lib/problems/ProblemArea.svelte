@@ -16,6 +16,8 @@
   import LearnMore from "../LearnMore.svelte";
   import Tokens from "../row/Tokens.svelte";
   import type { Workspace } from "../shell/workspace.svelte";
+  import { relatedLabel, relatedPlaces } from "./place";
+  import { openLocation } from "./navigate";
   import Message from "./Message.svelte";
   import { NO_QUICK_FIXES, switchRuleOff, runFix, suppress } from "./quickfix";
   import { oneOf, t, worded } from "../i18n/i18n.svelte";
@@ -142,6 +144,11 @@
       const at = flat.findIndex((f) => f.name === chosen);
       const next = event.key === "ArrowDown" ? at + 1 : at < 0 ? flat.length - 1 : at - 1;
       if (flat.length > 0) chosen = flat[(next + flat.length) % flat.length].name;
+    } else if (event.key === "Enter" && event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      const fix = flat[0];
+      if (fix && !event.repeat) void apply(fix.d, fix.fi);
     } else if (event.key === "Enter" && event.target === box) {
       // Enter on a button inside (Suppress, Close, More, a menu) is that button's.
       event.preventDefault();
@@ -158,13 +165,18 @@
     {#if pinned}
       <button type="button" class="x" title={t("button-close-esc")} aria-label={t("button-close")} onclick={() => onclose?.()}>{@html icons.x}</button>
     {/if}
-    {#each shown as d, di (d.id)}
+    {#each shown as d (d.id)}
       <div class="pd">
         <div class="ph">
           <span class="ip-sev sev-{d.severity}">{t("problems-severity", { severity: oneOf(d.severity) })}</span>
           <Message text={d.message} />
         </div>
         {#if d.detail}<div class="pdet"><Message text={d.detail} /></div>{/if}
+        {#each relatedPlaces(d) as at}
+          <button type="button" class="related" onclick={() => { onclose?.(); openLocation(ws, at, d); }}>
+            {t("place-related", { place: relatedLabel(at) })}
+          </button>
+        {/each}
         {#if d.fixes.length > 0}
           <ul class="fixes">
             {#each d.fixes as fix, fi (nameOf(d, fi))}
@@ -172,7 +184,7 @@
               <li>
                 <button type="button" class="fix" class:sel={pinned && name === chosen} onclick={() => void apply(d, fi)} onpointerenter={() => (chosen = name)}>
                   <span class="bulb">{@html icons.lightbulb}</span><span class="ft"><Message text={fix.title} /></span>
-                  {#if di === 0 && fi === 0}<span class="key">{actionKey(applyFirstFix)}</span>{/if}
+                  {#if flat[0]?.d.id === d.id && fi === 0}<span class="key">{actionKey(applyFirstFix)}</span>{/if}
                 </button>
                 {#if pinned && name === chosen && side && (side.added.length > 0 || side.removed.length > 0 || side.warnings.length > 0)}
                   <div class="pv">
@@ -259,6 +271,17 @@
     margin-top: 3px;
     color: var(--text-muted);
     font-size: var(--size-list);
+  }
+  .related {
+    color: var(--link);
+    background: none;
+    border: 0;
+    min-height: 24px;
+    display: block;
+    margin-top: 3px;
+    text-align: left;
+    text-decoration: underline;
+    overflow-wrap: anywhere;
   }
   .nofix {
     margin-top: 6px;

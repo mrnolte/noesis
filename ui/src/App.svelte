@@ -190,8 +190,9 @@
     const listening = ws.listen().catch((err) => ws.report(err));
     ws.openTool = openTool;
     const toolOpen = events.toolOpenEvent(getCurrentWebviewWindow()).listen(({ payload }) => {
-      const { target, title, kind } = targetOf(payload);
-      if (target.type === "file") void ws.openFile(target.path);
+      if (payload.type === "Problem") return ws.revealProblem(payload.reveal);
+      const { target, title, kind } = targetOf(payload.target);
+      if (target.type === "file") void ws.openFile(target.path, payload.line);
       else ws.openTab(target, title, kind);
     });
     // A selection in a tool window in its own window: the preview tab shows it.

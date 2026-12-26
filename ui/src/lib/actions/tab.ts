@@ -7,6 +7,7 @@ import { changeUiSetting } from "../settings.svelte";
 import { wideTablesMenu } from "../shell/menu";
 import { type BarTab, type CloseWhich, tabsToClose } from "../shell/tabbar";
 import type { Tab, Workspace } from "../shell/workspace.svelte";
+import { focusMode } from "./view";
 import { defineAction } from "./action";
 import { hasProject, type TabContext } from "./context";
 import type { MenuLayout } from "./menus";
@@ -342,11 +343,12 @@ export const TAB_MENU: MenuLayout<TabMenuContext> = {
     wideTables,
     "-",
     maximizeEditor,
+    focusMode,
   ],
 };
 
 /** The ⋮ menu of the focus mode: what the tab shows, no tab commands. */
 export const FOCUS_MENU: MenuLayout<BarContext> = {
   keys: ["app"],
-  items: [copyTabIri, copyPath, "-", wideTables, "-", maximizeEditor],
+  items: [copyTabIri, copyPath, selectInProject, selectInEntities, "-", wideTables, "-", maximizeEditor, focusMode],
 };

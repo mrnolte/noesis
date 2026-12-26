@@ -23,7 +23,7 @@
       <button type="button" class="ib sm" title={t("focus-forward")} aria-label={t("focus-forward")} onclick={() => ws.focusGoForward()}>{@html icons.arrowRight}</button>
     {/if}
     <!-- A text tab has one view only. -->
-    {#if tab && tab.target.type !== "file"}<ViewToggle {tab} />{/if}
+    {#if tab && tab.target.type !== "file"}<ViewToggle {ws} {tab} />{/if}
     {#if entries.length > 0}
       <Popup {entries} label={t("focus-actions")}>
         {#snippet button({ open, toggle })}

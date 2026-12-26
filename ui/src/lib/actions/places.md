@@ -30,7 +30,7 @@
 | Problems | `view.tool.problems` | Alt+6 | Main Menu › View | yes |
 | Language | `view.tool.language` | – | Main Menu › View | yes |
 | Show Source / Show Editor | `tab.toggleSource` | Ctrl+Alt+E | Main Menu › View | yes |
-| Focus Mode | `view.focusMode` | Ctrl+Shift+F11 | Main Menu › View | yes |
+| Focus Mode | `view.focusMode` | Ctrl+Shift+F11 | Main Menu › View, Tab Actions, Focus Mode Actions | yes |
 | Restore Default Layout | `view.restoreLayout` | – | Main Menu › View | yes |
 | Wide Tables | `view.wideTables` | – | Main Menu › View, Tab Actions, Focus Mode Actions, View | yes |
 | Compact Empty Sections | `view.compactEmptySections` | – | Main Menu › View | yes |
@@ -41,8 +41,8 @@
 | Appearance | `view.theme` | – | Main Menu › View | yes |
 | Next Problem | `nav.nextProblem` | F2 | Main Menu › Navigate | yes |
 | Previous Problem | `nav.previousProblem` | Shift+F2 | Main Menu › Navigate | yes |
-| Select in Project Window | `file.selectInProject` | – | Main Menu › Navigate, Tab Actions, Path (mouse only), Catalog (mouse only) | yes |
-| Select in Entities Window | `entity.selectInEntities` | – | Main Menu › Navigate, Tab Actions | yes |
+| Select in Project Window | `file.selectInProject` | – | Main Menu › Navigate, Tab Actions, Focus Mode Actions, Path (mouse only), Catalog (mouse only) | yes |
+| Select in Entities Window | `entity.selectInEntities` | – | Main Menu › Navigate, Tab Actions, Focus Mode Actions | yes |
 | Move Axioms to Ontology… | `axioms.move` | – | Main Menu › Refactor, Row, Selected Rows | yes |
 | Work Offline | `cache.offline` | – | Main Menu › Tools | yes |
 | Data View Benchmark | `dev.dataViewBench` | – | Main Menu › Tools | yes |

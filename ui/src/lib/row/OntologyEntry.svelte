@@ -425,6 +425,10 @@
     font-size: var(--size-mono);
   }
   .ttl {
+    display: inline-block;
+    max-width: calc(100% - 8px);
+    overflow-wrap: normal;
+    white-space: normal;
     margin-left: 8px;
     color: var(--text-faint);
     font-family: var(--font-ui, inherit);

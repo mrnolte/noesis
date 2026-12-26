@@ -85,8 +85,11 @@ test("the_keyboard_goes_on_after_a_field_a_deleted_row_and_a_new_prefix", async 
     await b.execute(() => document.querySelector(".editor .viewport")?.scrollBy(0, 200));
     return false;
   }, "the prefixes are in sight");
-  await add.scrollIntoView({ block: "center" });
-  await add.moveTo();
+  // The button accepts pointer events only while its heading is hovered.
+  const heading = add.parentElement();
+  await heading.scrollIntoView({ block: "center" });
+  await heading.moveTo();
+  await add.waitForDisplayed();
   await add.click();
   await until(b, async () => (await label()) === "Prefix Name", "name field focused");
   await type(b, "flowtest");

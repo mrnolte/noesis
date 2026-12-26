@@ -110,7 +110,7 @@ pub struct Location {
 }
 
 /// What a place is in a view.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
 #[serde(tag = "type")]
 pub enum Anchor {
     /// A row; with `iri`, every token of that IRI in it, with `literal`, the literal token of that lexical form

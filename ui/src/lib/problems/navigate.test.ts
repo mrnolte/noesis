@@ -1,19 +1,21 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { EditorView } from "@codemirror/view";
 import { createRawSnippet, flushSync, getAllContexts, tick } from "svelte";
-import { afterEach, describe, expect, it } from "vitest";
-import type { Anchor, Diagnostic, Location, SourcePlace, SourceView, ViewProblem } from "../api/bindings";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import type { Anchor, Diagnostic, InputDto, Location, SourcePlace, SourceView, ViewProblem } from "../api/bindings";
 import { shownAt } from "../fixtures";
 import { foreign } from "../i18n/i18n.svelte";
 import ViewHost from "../shell/ViewHost.svelte";
 import { Workspace } from "../shell/workspace.svelte";
 import SourceEditor from "../source/SourceEditor.svelte";
 import TextEditor from "../text/TextEditor.svelte";
-import { cleanUp, emitCore, mountTest, until } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, stubRangeLayout, until } from "../../test/helpers";
 import { anchorKey, nextProblem, openLocation } from "./navigate";
+import { PROBLEM_GONE } from "./quickfix";
 import { stripeMarks } from "./stripe";
 
 let ws: Workspace | null = null;
+beforeAll(stubRangeLayout);
 
 afterEach(() =>
   cleanUp({
@@ -88,6 +90,14 @@ describe("the way to a problem", () => {
         if (cmd === "source_place") {
           asked.push(args);
           return place();
+        }
+        if (cmd === "source_next_problem") {
+          asked.push(args);
+          return { from: FROM, to: TO, severity: "Error", ids: ["d1"] };
+        }
+        if (cmd === "input_text") {
+          const { seq, base } = (args as { input: InputDto }).input;
+          return { diagnostics: [], seq, version: base, applied: false, resync: null, joined: [], drafts: [], message: foreign("Unknown class") };
         }
         if (cmd === "diagnostics_by_id") return (args as { ids: string[] }).ids.map((id) => ({ ...broken(inText()), id, message: foreign(`Told by ${id}`) }));
         if (cmd === "file_target") return { type: "Text", path: "notes.md" };
@@ -201,10 +211,160 @@ describe("the way to a problem", () => {
 
   it("a_problem_of_a_row_still_opens_the_view", () => {
     const { w } = open(() => at());
+    openLocation(w, inText(), broken(inText()));
+    expect(w.tab(w.active)?.mode).toBe("source");
     const place = inText({ anchor: row(7) });
     openLocation(w, place, broken(place));
     expect(shownTab(w)).toMatchObject({ mode: "editor", target: { type: "ontology", doc: 3 } });
     expect(w.pendingReveal).toMatchObject({ anchor: row(7), ids: ["d1"], text: null });
+  });
+
+  it("a_detached_tool_sends_the_place_to_the_project_window", async () => {
+    const { w } = open(() => at());
+    const sent: unknown[] = [];
+    w.redirect = (destination) => void sent.push(destination);
+    openLocation(w, inText(), broken(inText()));
+    await w.openFile("notes.md", 2);
+    expect(sent).toMatchObject([
+      { type: "Problem", reveal: { view: { type: "Ontology", doc: 3 }, text: { id: "d1" } } },
+      { type: "Tab", target: { type: "File", path: "notes.md" }, line: 2 },
+    ]);
+    expect(w.active).toBeNull();
+  });
+
+  it("opening_another_tab_cancels_a_file_still_being_read", async () => {
+    const { w } = open(() => at());
+    const reading = w.openFile("notes.md", 2);
+    w.openTab({ type: "ontology", doc: 3 });
+    await reading;
+    expect(w.tab(w.active)?.target).toEqual({ type: "ontology", doc: 3 });
+    expect(w.pendingLine).toBeNull();
+  });
+
+  it("a_cancelled_jump_keeps_unsaved_text_in_focus_mode", async () => {
+    const { w } = open(() => at());
+    w.enterFocus();
+    await w.openFile("notes.md");
+    w.texts.edit("notes.md", "mine");
+    w.openTab({ type: "ontology", doc: 3 });
+    expect(w.texts.get("notes.md")?.text).toBe("mine");
+    const first = w.openFile("notes.md", 2);
+    w.openTab({ type: "entity", iri: "http://e/A" });
+    await first;
+    expect(w.texts.get("notes.md")?.text).toBe("mine");
+  });
+
+  it("two_jumps_to_one_file_keep_the_buffer_of_the_later_one", async () => {
+    const { w } = open(() => at());
+    await Promise.all([w.openFile("notes.md", 1), w.openFile("notes.md", 2)]);
+    expect(w.pendingLine?.line).toBe(2);
+    expect(w.texts.get("notes.md")?.text).toBe("one\ntwo\nthree");
+  });
+
+  it("closing_the_tab_drops_its_pending_place", () => {
+    const { w } = open(() => at());
+    openLocation(w, inText(), broken(inText()));
+    w.closeTab(w.active!);
+    expect(w.pendingReveal).toBeNull();
+  });
+
+  it("f2_returns_to_the_view_even_while_the_source_is_mounted", () => {
+    const { w } = open(() => at());
+    openLocation(w, inText(), broken(inText()));
+    const steps: boolean[] = [];
+    w.steppers.set(w.active!, (forward) => void steps.push(forward));
+    shownTab(w);
+    flushSync();
+    const rowPlace = inText({ anchor: row(7) });
+    openLocation(w, rowPlace, broken(rowPlace));
+    w.stepProblem(true);
+    expect(steps).toEqual([true]);
+  });
+
+  it("a_place_is_found_in_a_text_with_refused_input", async () => {
+    const { w, asked } = open(() => at());
+    w.openTab({ type: "ontology", doc: 3 });
+    const tab = w.tab(w.active)!;
+    tab.mode = "source";
+    shownTab(w);
+    await until(() => w.sources.has(tab.id));
+    w.sources.get(tab.id)!.dispatch({ changes: { from: 0, insert: "typed" } });
+    // Asked for while the input is still on its way.
+    openLocation(w, inText(), broken(inText()));
+    await until(() => chosen(w)?.[0] === FROM + 5);
+    expect(chosen(w)).toEqual([FROM + 5, TO + 5]);
+    expect(w.pendingReveal).toBeNull();
+    // And once it is refused.
+    openLocation(w, inText(), broken(inText()));
+    await until(() => asked.length === 2 && w.pendingReveal === null);
+    expect(chosen(w)).toEqual([FROM + 5, TO + 5]);
+  });
+
+  it("the_next_problem_is_found_in_a_text_with_refused_input", async () => {
+    const { w, asked } = open(() => at());
+    w.openTab({ type: "ontology", doc: 3 });
+    const tab = w.tab(w.active)!;
+    tab.mode = "source";
+    shownTab(w);
+    await until(() => w.sources.has(tab.id));
+    const refused = vi.spyOn(w, "rejectedWith");
+    w.sources.get(tab.id)!.dispatch({ changes: { from: 0, insert: "typed" }, selection: { anchor: 9 } });
+    await until(() => refused.mock.calls.length > 0);
+    w.stepProblem(true);
+    await until(() => chosen(w)?.[1] === TO + 5);
+    expect(chosen(w)).toEqual([FROM + 5, TO + 5]);
+    // The caret stands at 4 in the text the core has.
+    expect(asked).toEqual([{ doc: 3, offset: 4, forward: true }]);
+  });
+
+  it("a_problem_that_is_gone_from_the_text_is_said", async () => {
+    const { w } = open(() => ({ type: "Gone" }));
+    const said = vi.spyOn(w, "notify");
+    openLocation(w, inText(), broken(inText()));
+    shownTab(w);
+    await until(() => said.mock.calls.length > 0);
+    expect(said).toHaveBeenCalledWith({ kind: "info", text: PROBLEM_GONE });
+  });
+
+  it("a_jump_changes_the_mode_of_the_focus_mode_only_for_what_it_shows", () => {
+    const { w } = open(() => at());
+    const entity = (name: string) => w.select({ type: "entity", iri: `http://e/${name}` });
+    w.enterFocus();
+    entity("A");
+    openLocation(w, inText(), broken(inText()));
+    expect(w.focusTab?.mode).toBe("source");
+    entity("B");
+    expect(w.focusTab?.mode).toBe("editor");
+    // Chosen by hand, a mode stays.
+    w.toggleMode();
+    const place = inText({ anchor: row(7) });
+    openLocation(w, place, broken(place));
+    expect(w.focusTab?.mode).toBe("editor");
+    entity("A");
+    expect(w.focusTab?.mode).toBe("source");
+    openLocation(w, inText(), broken(inText()));
+    w.toggleMode();
+    entity("B");
+    expect(w.focusTab?.mode).toBe("editor");
+  });
+
+  it("switching_the_mode_or_the_focus_mode_drops_a_waiting_place", () => {
+    const { w } = open(() => at());
+    for (const leave of [() => w.toggleMode(), () => w.enterFocus(), () => void w.exitFocus()]) {
+      openLocation(w, inText(), broken(inText()));
+      expect(w.pendingReveal).not.toBeNull();
+      leave();
+      expect(w.pendingReveal).toBeNull();
+    }
+  });
+
+  it("moving_the_caret_cancels_a_pending_jump", async () => {
+    const { w, asked } = open(() => ({ type: "Later" }));
+    openLocation(w, inText(), broken(inText()));
+    const tab = shownTab(w);
+    await until(() => asked.length > 0);
+    w.sources.get(tab.id)?.dispatch({ selection: { anchor: 2 } });
+    expect(w.pendingReveal).toBeNull();
   });
 });
 

@@ -122,7 +122,7 @@ export const commands = {
 	active: ToolTarget | null,
 } | null>("tool_startup"),
 	/**  A click in this tool window: its project window opens `target` and comes to the front. */
-	openFromTool: (target: ToolTarget) => typedError<null, ErrorDto>(__TAURI_INVOKE("open_from_tool", { target })),
+	openFromTool: (target: ToolOpenEvent) => typedError<null, ErrorDto>(__TAURI_INVOKE("open_from_tool", { target })),
 	/**  A selection in this tool window: its project window's preview tab shows `target`; the focus stays here. */
 	selectFromTool: (target: ToolTarget) => typedError<null, ErrorDto>(__TAURI_INVOKE("select_from_tool", { target })),
 	/**  The ⋮ menu of this tool window: the change goes to the layout of its project window. */
@@ -3305,6 +3305,20 @@ export type ReparentDto = {
 	from: string | null,
 };
 
+/**  A problem to show in a view or its source. */
+export type Reveal = {
+	/**  The view to open. */
+	view: ViewRef,
+	/**  The item in the view. */
+	anchor: Anchor | null,
+	/**  Diagnostics for the popup. */
+	ids: string[],
+	/**  Fallback file for an entity outside the view. */
+	file: string | null,
+	/**  The place in the source when no item stands for it. */
+	text: SourceText | null,
+};
+
 /**  A revision of the workspace ([`Revision`]); newer ones are greater. */
 export type RevisionDto = number;
 
@@ -3819,6 +3833,14 @@ to: number } |
 /**  The problem is gone, or has no such place in a source text. */
 { type: "Gone" };
 
+/**  A place in the latest source text, identified by its diagnostic. */
+export type SourceText = {
+	/**  The diagnostic. */
+	id: string,
+	/**  Index among related places, absent for the primary place. */
+	related: number | null,
+};
+
 /**  The source text of a document. */
 export type SourceView = {
 	/**  The version of the text: it changes when the text of this document changes, not when another one does. */
@@ -4325,8 +4347,18 @@ export type ToolChangeEvent = {
 	change: ToolChange,
 };
 
-/**  To a project window: open `target` in a tab (a click in one of its tool windows). */
-export type ToolOpenEvent = ToolTarget;
+/**  What a detached tool asks the project window to show. */
+export type ToolOpenEvent = 
+/**  Open a tab. */
+{ type: "Tab"; 
+/**  The item or file. */
+target: ToolTarget; 
+/**  One-based line for a text file. */
+line: number | null } | 
+/**  Open a diagnostic at its place. */
+{ type: "Problem"; 
+/**  The place and its popup. */
+reveal: Reveal };
 
 /**  Where a tool window is and how it shows. */
 export type ToolPart = {

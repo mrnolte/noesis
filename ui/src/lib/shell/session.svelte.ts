@@ -61,8 +61,8 @@ export class ProjectSession {
   closed: ClosedTab[] = $state([]);
   /** What was selected last in Entities or Project. */
   selection: Selection | null = $state(null);
-  /** The file selections asked for; only the latest one of the session selects. */
-  readonly selecting = new Requests();
+  /** Only the latest navigation may choose a destination. */
+  readonly places = new Requests();
   readonly sourceNavigation = new Requests();
   /** What the focus mode shows: a tab outside the groups, whose target follows each choice; `null` with nothing. */
   focusTab: Tab | null = $state(null);
@@ -143,7 +143,7 @@ export class ProjectSession {
   end() {
     this.alive = false;
     this.dialogs.end();
-    this.selecting.end();
+    this.places.end();
     this.sourceNavigation.end();
     for (const input of this.inputs) input.end();
     this.inputs.clear();
