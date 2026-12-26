@@ -754,7 +754,7 @@ describe("saving", () => {
     flushSync();
     expect(asked).toEqual([{ docs: [2], agreed: [] }]);
     expect(title()).toBe("a.ttl Not Merged");
-    expect(document.body.textContent).toContain("not taken yet");
+    expect(document.body.textContent).toContain("what you typed in the source text is not taken yet; merge again once it is, or undo it");
     expect(w.externallyChanged).toEqual([1]);
     expect(queue.holdsUntaken()).toBe(true);
   });
