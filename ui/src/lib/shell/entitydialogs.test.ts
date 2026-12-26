@@ -835,6 +835,33 @@ describe("files of the Project tool window", () => {
     expect(made).toEqual(["notes.md"]);
   });
 
+  it.each([
+    ["Turtle", 200],
+    ["Functional", 200],
+    ["Functional", 10],
+  ])("enter_waits_for_the_formats_of_a_new_ontology: %s after %i ms", async (first, wait) => {
+    const made: { name: string; format: string }[] = [];
+    mockIPC(async (cmd, args) => {
+      const { request } = (args ?? {}) as { request: { name: string; format: string } };
+      if (cmd === "new_file_formats") {
+        await new Promise((resolve) => setTimeout(resolve, wait));
+        return [{ format: first, name: first }];
+      }
+      if (cmd === "preview_new_file") return { path: `mods/${request.name}`, suggested_iri: "http://e/o", checks: [], key: `${request.name}:${request.format}` };
+      if (cmd === "new_file") made.push(request);
+      return null;
+    });
+    const NewFile = (await import("./NewFile.svelte")).default;
+    component = mountTest(NewFile, { target: document.body, props: { ws: workspace(), kind: "Ontology", folder: "mods", onclose: () => {} } });
+    flushSync();
+    const name = document.querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
+    input(name, "tools");
+    name.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    flushSync();
+    await until10(() => made.length > 0);
+    expect(made.map((file) => [file.name, file.format])).toEqual([["tools", first]]);
+  });
+
   it("new_folder_closes_without_error", async () => {
     for (const kind of ["Folder", "Text", "Catalog"] as const) {
       mockIPC((cmd) => {

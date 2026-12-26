@@ -1,7 +1,8 @@
 <!--
   Button-anchored menu or panel with an outside-press backdrop. Escape closes it, also while the focus is still on
   the button, and gives the focus back to the button. Opened with the keyboard, its first entry takes the focus;
-  opened with the pointer, the focus stays on the button, as in the menus of the title bar.
+  opened with the pointer, the button has it, as in the menus of the title bar, and the arrows go from there into the
+  menu.
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";
@@ -42,6 +43,7 @@
   let at: { button: HTMLElement; left: number; top: number; keyboard: boolean } | null = $state(null);
   let anchor: HTMLSpanElement | undefined = $state();
   let panel: HTMLDivElement | undefined = $state();
+  let level: HTMLDivElement | undefined = $state();
 
   interface Trigger {
     "aria-haspopup": "menu" | "dialog";
@@ -56,6 +58,8 @@
     }
     const button = event.currentTarget as HTMLElement;
     const rect = button.getBoundingClientRect();
+    // WebKit gives a pressed button no focus; without it the keys would go to what is behind the menu.
+    button.focus({ preventScroll: true });
     // Opened with Enter or Space (no pointer): the first entry takes the focus.
     at = { button, left: rect.left, top: rect.bottom + 4, keyboard: event.detail === 0 };
   }
@@ -66,7 +70,7 @@
   }
 
   function buttons(): HTMLButtonElement[] {
-    return [...(panel?.querySelectorAll<HTMLButtonElement>("button:not(:disabled):not([aria-disabled='true'])") ?? [])];
+    return [...((panel ?? level)?.querySelectorAll<HTMLButtonElement>("button:not(:disabled):not([aria-disabled='true'])") ?? [])];
   }
 
   function onpanelkey(event: KeyboardEvent) {
@@ -85,12 +89,17 @@
       close();
     }
   }
+
+  function onbuttonkey(event: KeyboardEvent) {
+    if (at && role === "menu" && !event.defaultPrevented && arrowFocus(buttons(), event)) event.stopPropagation();
+    else onleave(event);
+  }
 </script>
 
 <svelte:window onkeydown={onleave} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<span class="anchor" bind:this={anchor} onkeydown={onleave}>{@render button({ open: at !== null, trigger: { "aria-haspopup": role, "aria-expanded": at !== null, onclick: toggle } })}</span>
+<span class="anchor" bind:this={anchor} onkeydown={onbuttonkey}>{@render button({ open: at !== null, trigger: { "aria-haspopup": role, "aria-expanded": at !== null, onclick: toggle } })}</span>
 {#if at}
   {#if content}
     <AnchoredPopup
@@ -110,7 +119,7 @@
   {:else}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="back" onmousedown={close}></div>
-    <div class="level" style:--menu-width={width ? `${width}px` : null}>
+    <div class="level" bind:this={level} style:--menu-width={width ? `${width}px` : null}>
       <MenuList {entries} left={at.left} top={at.top} {label} focusFirst={at.keyboard} onclose={close} />
     </div>
   {/if}

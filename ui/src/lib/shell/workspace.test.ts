@@ -581,6 +581,26 @@ describe("workspace", () => {
     expect(noticeText(w)).toBe("External Changes Applied: o8.ttl");
   });
 
+  it("an_import_from_the_web_in_place_of_a_file_that_went_is_told", async () => {
+    mockIPC(
+      (cmd) => {
+        if (cmd === "undo_state") return undoState(7, "Edit");
+        if (cmd !== "project_info") return null;
+        const now = project(7, "/a", [0, 6]);
+        now.documents[1].origin = { type: "Web", iri: "http://e/six", fetched: 0 } as never;
+        return now;
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("main");
+    ws = opened();
+    const w = ws;
+    ws.listen();
+    await emitCore("ModelChanged", externalChange(7, { documents_added: [6], documents_removed: [1] }));
+    await until(() => w.notice !== null);
+    expect(noticeText(w)).toBe("External Changes Applied: o6.ttl");
+  });
+
   it("a_change_of_the_rights_alone_is_no_external_change_of_the_file", async () => {
     let now = project(7, "/a", [0, 1]);
     const loaded: number[] = [];

@@ -87,7 +87,8 @@ export function checkedInput<Input, Answer>(
 /**
  * For the Enter that comes before the answer (`onearly` of a dialog): it counts once the answer to the input as it was
  * then is there, and `clear()` says that nothing speaks against it; then it does `submit`. Another input meanwhile drops
- * it. Created inside a component (it runs an effect).
+ * it: `pending` is what the user entered while something is still to come for it, the same object as long as they
+ * enter nothing else. Created inside a component (it runs an effect).
  */
 export function onceChecked<Input>(checked: { readonly pending: Input | null }, clear: () => boolean, submit: () => void): () => void {
   let kept = $state.raw<Input | null>(null);

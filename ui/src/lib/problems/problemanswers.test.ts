@@ -188,6 +188,46 @@ describe("problem area of a pinned popup", () => {
     await vi.waitFor(() => expect(document.querySelector(".note.warn")?.textContent?.trim()).toBe("isPartOf exists already"));
   });
 
+  it("a_menu_opened_with_the_pointer_takes_the_keys_from_the_area", async () => {
+    const two = diagnostic("d1");
+    two.fixes.push({ ...two.fixes[0], title: foreign("Other"), key: "k2" });
+    const space = setup((cmd) => (cmd === "diagnostics_by_id" ? [two] : null));
+    space.project = { revision: 4, root: "/p", documents: [], current: null, name: "p", has_settings: true };
+    let closed = 0;
+    mountTest(ProblemArea, { target: document.body, props: { ws: space, ids: ["d1"], revision: 4, pinned: true, onclose: () => closed++ } });
+    await vi.waitFor(() => expect(document.querySelector(".sbtn")).not.toBeNull());
+    await settle();
+    const button = document.querySelector<HTMLElement>(".sbtn")!;
+    const key = (name: string) => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
+      flushSync();
+    };
+    // As where a press does not give a button the focus.
+    const open = () => {
+      document.querySelector<HTMLElement>(".pa")!.focus();
+      button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+      flushSync();
+      expect(document.querySelector('[role="menu"]')).not.toBeNull();
+    };
+    const chosen = () => document.querySelector(".fix.sel")?.textContent;
+    const before = chosen();
+    expect(before).toContain("Fix");
+    open();
+    key("ArrowDown");
+    expect(chosen()).toBe(before);
+    const entries = [...document.querySelectorAll('[role="menuitem"]')];
+    expect(document.activeElement).toBe(entries[0]);
+    key("Escape");
+    open();
+    key("ArrowUp");
+    expect(document.activeElement).toBe(entries.length > 0 ? [...document.querySelectorAll('[role="menuitem"]')].at(-1) : null);
+    key("Escape");
+    open();
+    key("Escape");
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(closed).toBe(0);
+  });
+
   it("leaves_the_focus_where_the_user_went_while_its_diagnostics_came", async () => {
     const found = deferred<Diagnostic[]>();
     const space = setup((cmd) => (cmd === "diagnostics_by_id" ? found.promise : null));

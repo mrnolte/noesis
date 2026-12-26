@@ -24,7 +24,7 @@
   let name = $state(kind === "Catalog" ? "catalog-v001.xml" : "");
   let format = $state<NewFileFormat>("Turtle");
   /** Whether the user chose a format; until then the core's default (its first) is chosen once the list comes. */
-  let picked = false;
+  let picked = $state(false);
   /** The ontology IRI the user wrote; `null` while it follows the suggestion. */
   let iri = $state<string | null>(null);
   let setCurrent = $state(true);
@@ -106,8 +106,16 @@
     });
   }
 
+  /** What the user entered: the default format, which comes with the formats, is no other entry. */
+  const entered = $derived({ name, iri, setCurrent, format: picked ? format : null });
+  const waiting = $derived(checked.pending !== null || (kind === "Ontology" && formats.length === 0));
+  const entry = {
+    get pending() {
+      return waiting ? entered : null;
+    },
+  };
   // Also a warning stops it: nobody has read it yet.
-  const createOnceChecked = onceChecked(checked, () => ready && checked.current?.checks.length === 0, () => void create());
+  const createOnceChecked = onceChecked(entry, () => ready && checked.current?.checks.length === 0, () => void create());
 </script>
 
 <Dialog onsubmit={create} busy={action.busy} submitReady={ready} onearly={createOnceChecked} title={worded(TITLES[kind])} {onclose}>
