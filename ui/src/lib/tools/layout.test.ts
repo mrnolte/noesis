@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SIZES, MIN_SIDE, ToolLayout, type StripeEntry } from "./layout.svelte";
+import { fitted, DEFAULT_SIZES, MIN_SIDE, ToolLayout, type StripeEntry } from "./layout.svelte";
 
 /** The tool windows of one kind, hidden left top by default. */
 const KINDS = ["classes", "objectProperties", "dataProperties", "annotationProperties", "individuals", "datatypes"];
@@ -107,6 +107,19 @@ describe("tool window layout", () => {
     expect(layout.sizes.leftSplit).toBeLessThan(0.9);
     layout.resetSize("left");
     expect(layout.sizes.left).toBe(DEFAULT_SIZES.left);
+  });
+
+  it("a_size_set_in_a_larger_window_leaves_the_editor_its_room", () => {
+    const set = { ...DEFAULT_SIZES, left: 3000, right: 900, bottom: 2000 };
+    const { sizes, max } = fitted(set, { width: 1000, height: 600 }, { left: true, right: true });
+    expect(1000 - sizes.left - sizes.right).toBeGreaterThanOrEqual(200);
+    expect(sizes.right).toBeGreaterThanOrEqual(MIN_SIDE);
+    expect(600 - sizes.bottom).toBeGreaterThanOrEqual(120);
+    // No divider can take what is left to the editor.
+    expect(max).toEqual({ left: sizes.left, right: sizes.right, bottom: sizes.bottom });
+    // With room for all, and before it is known, they are as set.
+    expect(fitted(DEFAULT_SIZES, { width: 1200, height: 700 }, { left: true, right: true }).sizes).toEqual(DEFAULT_SIZES);
+    expect(fitted(set, null, { left: true, right: true }).sizes).toEqual(set);
   });
 
   it("restore_takes_only_sizes_a_divider_could_set", () => {

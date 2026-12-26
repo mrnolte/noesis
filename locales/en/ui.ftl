@@ -288,6 +288,7 @@ read-only-imported = Imported, Read-Only
 show-everything = Show Everything
 drag-to-resize = Drag to Resize
 resize-area = Resize { $name }
+resize-split = Divide { $name }
 editors = Editors
 move-here = Move Here
 open-something = Open { $name }

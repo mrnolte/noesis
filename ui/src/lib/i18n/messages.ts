@@ -1266,6 +1266,7 @@ export interface Messages {
   "rename-saved": "file";
   "reorder-format": "format";
   "resize-area": "name";
+  "resize-split": "name";
   "resolved-catalog": never;
   "resolved-failed": never;
   "resolved-later": never;

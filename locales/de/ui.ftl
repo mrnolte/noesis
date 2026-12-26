@@ -288,6 +288,7 @@ read-only-imported = Importiert, schreibgeschützt
 show-everything = Alles anzeigen
 drag-to-resize = Zum Ändern der Größe ziehen
 resize-area = Größe ändern: { $name }
+resize-split = Aufteilung ändern: { $name }
 editors = Editoren
 move-here = Hierher verschieben
 open-something = { $name } öffnen

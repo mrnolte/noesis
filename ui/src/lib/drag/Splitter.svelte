@@ -16,6 +16,8 @@
     max,
     begin,
     reset,
+    divides,
+    onfocusout,
   }: {
     /** The direction it moves in. */
     axis: "x" | "y";
@@ -31,6 +33,9 @@
     /** Takes hold of it: gives the function that sets the size for a way in px from here, to the right or down. */
     begin: (splitter: HTMLElement) => (px: number) => void;
     reset: () => void;
+    /** The ids of the tool windows it belongs to. */
+    divides?: string;
+    onfocusout?: () => void;
   } = $props();
 
   /** The px of a key, and of one with Shift. */
@@ -46,7 +51,6 @@
 
   function press(event: PointerEvent) {
     if (event.button !== 0) return;
-    event.preventDefault();
     event.stopPropagation();
     const at = (e: PointerEvent) => (axis === "x" ? e.clientX : e.clientY);
     const start = at(event);
@@ -56,6 +60,12 @@
       held = false;
       measure();
     });
+  }
+
+  /** The pointer selects no text and leaves the focus where it is: Enter would undo the size just set. */
+  function onmousedown(event: MouseEvent) {
+    event.preventDefault();
+    event.stopPropagation();
   }
 
   function onkeydown(event: KeyboardEvent) {
@@ -83,8 +93,11 @@
   aria-valuenow={now}
   aria-valuemin={Math.min(min, now)}
   aria-valuemax={max ?? Math.max(now, axis === "x" ? window.innerWidth : window.innerHeight)}
+  data-divides={divides}
   {title}
   onpointerdown={press}
+  {onmousedown}
+  {onfocusout}
   ondblclick={reset}
   onfocus={measure}
   {onkeydown}

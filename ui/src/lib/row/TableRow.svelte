@@ -1,6 +1,6 @@
 <!-- Virtual table row sharing columns and horizontal offset with its table. Wrap, per-table scroll and whole-view scroll follow the workspace setting; the wheel listener is removed on destroy. -->
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import { untrack, type Snippet } from "svelte";
   import { tab } from "../view/context";
   import { gridColumns, LEAD, minWidth, sideways, GAP } from "../view/tables.svelte";
   import { wheelPixels } from "../scroll/wheel";
@@ -26,6 +26,25 @@
   const mode = $derived(ctx.ws.wideTables);
   const offset = $derived(mode === "Scroll" ? ctx.tables.of(table) : 0);
 
+  let clip: HTMLElement | undefined = $state();
+
+  /** Moves the table so that `target` in this row is in sight, its start if it is wider. */
+  function show(target: Element) {
+    if (!clip || ctx.ws.wideTables !== "Scroll") return;
+    const [box, at] = [clip.getBoundingClientRect(), target.getBoundingClientRect()];
+    const before = at.left - box.left;
+    const after = at.right - box.right;
+    if (before < 0) ctx.tables.by(table, Math.floor(before));
+    else if (after > 0) ctx.tables.by(table, Math.ceil(Math.min(after, before)));
+  }
+
+  // The keys on a splitter make its column wider and push it out of sight.
+  $effect(() => {
+    void minWidth(table, ctx.ws.columns);
+    const active = document.activeElement;
+    if (active?.getAttribute("role") === "separator" && clip?.contains(active)) untrack(() => show(active));
+  });
+
   /** Shift+wheel and sideways swipes scroll the table under the pointer, not the list; so does the focus. */
   function sidewaysBy(node: HTMLElement) {
     const on = (event: WheelEvent) => {
@@ -34,13 +53,10 @@
       if (dx === 0) return;
       if (ctx.tables.by(table, dx) || event.shiftKey) event.preventDefault();
     };
-    // The splitter of a column out of sight got the focus.
+    // Not for a press of the pointer: what it is on would move away before it is let go.
     const reveal = (event: FocusEvent) => {
       const target = event.target as Element;
-      if (ctx.ws.wideTables !== "Scroll" || target.getAttribute("role") !== "separator") return;
-      const [box, at] = [node.getBoundingClientRect(), target.getBoundingClientRect()];
-      const dx = at.right > box.right ? at.right - box.right : at.left < box.left ? at.left - box.left : 0;
-      if (dx !== 0) ctx.tables.by(table, dx);
+      if (target.matches(":focus-visible")) show(target);
     };
     node.addEventListener("wheel", on, { passive: false });
     node.addEventListener("focusin", reveal);
@@ -53,7 +69,7 @@
   }
 </script>
 
-<div class="tclip" use:sidewaysBy>
+<div class="tclip" bind:this={clip} use:sidewaysBy>
   <div
     class="tr {cls}"
     class:th={head}

@@ -15,6 +15,7 @@
   import type { MenuEntry } from "../shell/menu";
   import FilterChip from "../shell/FilterChip.svelte";
   import Popup from "../shell/Popup.svelte";
+  import { afterFocus } from "./focusleft";
   import type { ToolId, ToolLayout } from "./layout.svelte";
   import { t } from "../i18n/i18n.svelte";
 
@@ -153,15 +154,7 @@
     }
   }
 
-  /** The focus left: unless it went to a menu of the window or to another application. */
-  function onfocusout() {
-    setTimeout(() => {
-      if (!document.hasFocus()) return;
-      const active = document.activeElement;
-      if (active && (section?.contains(active) || active.closest(".menu-pop"))) return;
-      layout.focusLeft(id);
-    }, 0);
-  }
+  const onfocusout = () => afterFocus(id, () => layout.focusLeft(id));
 </script>
 
 {#snippet finder()}
