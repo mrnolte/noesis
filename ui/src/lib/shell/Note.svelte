@@ -3,12 +3,13 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { icons } from "../icons";
+  import { severityName } from "../problems/severity";
 
   let { kind = null, icon = kind !== null, small = false, id, children }: { kind?: "error" | "warn" | null; icon?: boolean; small?: boolean; id?: string; children: Snippet } = $props();
 </script>
 
 <div class="note {kind ?? ''}" class:small {id}>
-  {#if icon}{@html kind === "error" ? icons.warningCircle : icons.warning}{/if}
+  {#if icon}<span class="sign" role="img" aria-label={severityName(kind === "error" ? "Error" : "Warning")}>{@html kind === "error" ? icons.warningCircle : icons.warning}</span>{/if}
   {@render children()}
 </div>
 
@@ -24,9 +25,13 @@
   .note.small {
     font-size: var(--size-small);
   }
-  .note :global(svg) {
+  .sign {
+    display: inline-flex;
     flex: none;
     align-self: center;
+  }
+  .note :global(svg) {
+    flex: none;
     width: 13px;
     height: 13px;
   }

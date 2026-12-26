@@ -108,6 +108,12 @@ describe("problems tool", () => {
     expect(counts[0].querySelector("svg")?.innerHTML).not.toBe(counts[1].querySelector("svg")?.innerHTML);
   });
 
+  it("the_sign_of_a_problem_names_its_severity", async () => {
+    await mountTool(false);
+    await until(() => document.querySelector(".pr") !== null);
+    expect(document.querySelector('.pr [role="img"]')?.getAttribute("aria-label")).toBe("Warning");
+  });
+
   it("no_bar_once_the_check_is_done", async () => {
     await mountTool(false);
     expect(document.querySelector('[role="progressbar"]')).toBeNull();

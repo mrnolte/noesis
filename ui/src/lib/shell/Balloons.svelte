@@ -1,6 +1,7 @@
 <!-- The newest three notification popups, oldest on top. Hover pauses info expiry; errors and warnings stay. More opens history. -->
 <script lang="ts">
   import { icons } from "../icons";
+  import { severityName, severityOf } from "../problems/severity";
   import { MAX_BALLOONS, type Notification, type Notifications } from "./notifications.svelte";
   import { t, worded } from "../i18n/i18n.svelte";
 
@@ -49,7 +50,7 @@
         role={n.kind === "info" ? "status" : "alert"}
         use:holding={n.id}
       >
-        <span class="ic" aria-hidden="true">{@html icon(n)}</span>
+        <span class="ic" role="img" aria-label={severityName(severityOf(n.kind))}>{@html icon(n)}</span>
         <div class="body">
           <div class="text">
             {worded(n.text)}{#if n.count > 1}<span class="count" title={t("notify-times", { count: n.count })}>×{n.count}</span>{/if}

@@ -458,9 +458,11 @@ describe("Move Axioms", () => {
     );
     component = mountTest(MoveAxioms, { target: document.body, props: { ws: workspace(), ids: [{ doc: 3, key: 7 }], to: 1, onclose: () => {} } });
     await until10(() => document.querySelectorAll(".note").length >= 2);
-    const signs = ["blocks", "warns"].map((text) => [...document.querySelectorAll(".note")].find((e) => e.textContent?.includes(text))?.querySelector("svg")?.innerHTML);
-    expect(signs.every(Boolean)).toBe(true);
-    expect(signs[0]).not.toBe(signs[1]);
+    const signs = ["blocks", "warns"].map((text) => [...document.querySelectorAll(".note")].find((e) => e.textContent?.includes(text))?.querySelector('[role="img"]'));
+    expect(signs.map((sign) => sign?.getAttribute("aria-label"))).toEqual(["Error", "Warning"]);
+    const drawn = signs.map((sign) => sign?.querySelector("svg")?.innerHTML);
+    expect(drawn.every(Boolean)).toBe(true);
+    expect(drawn[0]).not.toBe(drawn[1]);
   });
 
   /** The writer's refusal: the model changed since the preview. */

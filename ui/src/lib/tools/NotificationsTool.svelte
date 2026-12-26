@@ -4,6 +4,7 @@
 -->
 <script lang="ts">
   import { icons } from "../icons";
+  import { severityName, severityOf } from "../problems/severity";
   import type { Notification } from "../shell/notifications.svelte";
   import type { Workspace } from "../shell/workspace.svelte";
   import type { ToolLayout } from "./layout.svelte";
@@ -41,7 +42,7 @@
     <ul class="list" aria-label={t("tool-notifications")}>
       {#each list as n (n.id)}
         <li class="item {n.kind}">
-          <span class="ic" aria-hidden="true">{@html icon(n)}</span>
+          <span class="ic" role="img" aria-label={severityName(severityOf(n.kind))}>{@html icon(n)}</span>
           <div class="body">
             <div class="text">{worded(n.text)}{#if n.count > 1}<span class="count">×{n.count}</span>{/if}</div>
             <div class="meta">

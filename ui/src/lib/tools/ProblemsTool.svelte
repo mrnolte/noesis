@@ -18,6 +18,7 @@
   import { Requests } from "../async/requests";
   import { entityScope, everything, filters, scopeLabel, scopeMenu } from "../shell/scope";
   import { icons } from "../icons";
+  import { severityName } from "../problems/severity";
   import VirtualList from "../list/VirtualList.svelte";
   import { msg, oneOf, searchOf, t, worded } from "../i18n/i18n.svelte";
   import Message from "../problems/Message.svelte";
@@ -586,7 +587,7 @@
                 void menuFor(r, { x: e.clientX, y: e.clientY }, e.currentTarget);
               }}
             >
-              <span class="sev s-{r.d.severity}" aria-hidden="true">{@html SEVERITY_ICON[r.d.severity]}</span>
+              <span class="sev s-{r.d.severity}" role="img" aria-label={severityName(r.d.severity)}>{@html SEVERITY_ICON[r.d.severity]}</span>
               <span class="msg"><Message text={r.d.message} /></span>
               <!-- Where it is in the model, as the views show it; the line only for places without one. -->
               <span class="where"

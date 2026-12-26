@@ -83,6 +83,24 @@ describe("notifications", () => {
     expect(n.list.find((x) => x.id === held.id)?.shown).toBe(false);
   });
 
+  it("the_sign_of_a_message_says_how_serious_it_is", () => {
+    const n = new Notifications();
+    for (const kind of ["info", "warning", "error"] as const) n.add(kind, foreign(kind));
+    component = mountTest(Balloons, { target: document.body, props: { notifications: n } });
+    flushSync();
+    const named = [...document.querySelectorAll(".balloon")].map((b) => [b.querySelector(".text")?.textContent?.trim(), b.querySelector('[role="img"]')?.getAttribute("aria-label")]);
+    expect(Object.fromEntries(named)).toEqual({ info: "Info", warning: "Warning", error: "Error" });
+  });
+
+  it("the_list_of_messages_says_how_serious_each_is", () => {
+    const ws = new Workspace();
+    ws.notifications.add("error", foreign("Failed"));
+    component = mountTest(NotificationsTool, { target: document.body, props: { ws, layout: new ToolLayout() } });
+    flushSync();
+    expect(document.querySelector('.item [role="img"]')?.getAttribute("aria-label")).toBe("Error");
+    ws.stop();
+  });
+
   it("same_message_counts_up", () => {
     const n = new Notifications();
     n.add("warning", foreign("Auto-Save Failed: a.ttl"));
