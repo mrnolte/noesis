@@ -527,9 +527,58 @@ impl Sample {
         }
     }
 
+    /// The class `name` with the label `label` and `comment` inside the axioms, on a line of its own where the format has
+    /// one there.
+    fn labelled(&self, name: &str, label: &str, comment: &str) -> String {
+        const RDFS: &str = "http://www.w3.org/2000/01/rdf-schema#";
+        let class = self.a.replace("/A", &format!("/{name}"));
+        let class = class.replace(":A", &format!(":{name}"));
+        match self.format {
+            Format::Turtle => {
+                format!(":{name} a owl:Class ;\n    # {comment}\n    <{RDFS}label> \"{label}\" .\n")
+            }
+            // A statement is one line: the comment ends it.
+            Format::NTriples => format!(
+                "{class}<http://example.org/{name}> <{RDFS}label> \"{label}\" . # {comment}\n"
+            ),
+            Format::Functional => format!(
+                "{class}AnnotationAssertion(<{RDFS}label>\n    # {comment}\n    :{name} \"{label}\")\n"
+            ),
+            Format::Manchester => format!(
+                "Class: :{name}\n    Annotations:\n        # {comment}\n        <{RDFS}label> \"{label}\"\n\n"
+            ),
+            _ => format!(
+                "    <owl:Class rdf:about=\"http://example.org/{name}\">\n        <!-- {comment} -->\n        \
+                 <rdfs:label xmlns:rdfs=\"{RDFS}\">{label}</rdfs:label>\n    </owl:Class>\n"
+            ),
+        }
+    }
+
     fn file(&self, parts: &[&str]) -> String {
         format!("{}{}{}", self.head, parts.concat(), self.foot)
     }
+}
+
+/// The label `label` of the class `name`, as [`Sample::labelled`] has it.
+fn label_of(name: &str, label: &str) -> Arc<Comp> {
+    let annotation = model::annotation::build(
+        "http://www.w3.org/2000/01/rdf-schema#label",
+        label,
+        &model::annotation::ValueType::Plain,
+    );
+    let subject = format!("http://example.org/{name}");
+    let assertion = model::annotation::assertion(&subject, annotation);
+    Arc::new(model::annotation::annotated(
+        assertion,
+        model::Annotations::new(),
+    ))
+}
+
+/// Replaces the label `old` of the class `name` by `new`.
+fn relabel(writer: &mut Writer, doc: DocId, name: &str, old: &str, new: &str) {
+    let id = key_of(&writer.snapshot(), doc, &label_of(name, old));
+    let component = label_of(name, new);
+    apply(writer, vec![Command::ReplaceComponent { id, component }]);
 }
 
 /// The components of `text` as Horned-OWL reads the file, without the source text layer.
@@ -733,6 +782,40 @@ fn a_merge_names_the_own_text_it_would_lose() {
 }
 
 #[test]
+fn a_merge_names_a_comment_of_both_that_goes_with_an_own_change() {
+    for sample in &SAMPLES {
+        let format = sample.format;
+        let text = |label: &str, more: &str| {
+            sample.file(&[&sample.labelled("A", label, "check with Graz"), more])
+        };
+        let mut writer = Writer::new();
+        let doc = read_document(&mut writer, format, &text("old", ""));
+        relabel(&mut writer, doc, "A", "old", "new");
+        // Typed in place, the comment is still there; written by a command it may have gone already.
+        let mine = match format {
+            Format::RdfXml => text_of(&writer, doc),
+            _ => {
+                writer.undo().unwrap_or_else(|r| panic!("{format}: {r}"));
+                let edit = syntax::TextEdit::between(&text("old", ""), &text("new", ""));
+                common::input::input(&mut writer, doc, edit);
+                text("new", "")
+            }
+        };
+        let theirs = compared_text(&writer, doc, format, &text("old", sample.d));
+        let plan = plan(&writer, &theirs);
+        apply_plan(&mut writer, &plan);
+        let merged = text_of(&writer, doc);
+        assert!(has(&writer, doc, &label_of("A", "new")), "{format}");
+        if mine.contains("check with Graz") && !merged.contains("check with Graz") {
+            let comment = sample.comment("check with Graz").trim().to_owned();
+            assert_eq!(plan.lost(), [comment], "{format}\n{merged}");
+        } else {
+            assert!(plan.lost().is_empty(), "{format}: {:?}", plan.lost());
+        }
+    }
+}
+
+#[test]
 fn a_merge_names_own_statements_that_state_no_axiom() {
     let base = format!("{OBJECTS}\n:B :unknown [ :p 1 ] .\n");
     let own = "[] <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> 7 .";
@@ -752,6 +835,31 @@ fn a_merge_names_own_statements_that_state_no_axiom() {
     };
     assert_eq!(plan(&mine).lost(), [own]);
     assert!(plan(&format!("{base}:E a owl:Class .\n")).lost().is_empty());
+}
+
+#[test]
+fn a_statement_that_states_no_axiom_stays_beside_an_own_change_of_its_subject() {
+    let label = "<http://www.w3.org/2000/01/rdf-schema#label>";
+    let text = |value: &str, more: &str| {
+        format!(
+            "{OBJECTS}\n:Z a owl:Class ;\n    {label} \"{value}\" ;\n    :unknown [ :p 1 ] .\n{more}"
+        )
+    };
+    let mut writer = Writer::new();
+    let doc = read_document(&mut writer, Format::Turtle, &text("old", ""));
+    relabel(&mut writer, doc, "Z", "old", "new");
+    let theirs = text("old", ":Z :unknown [ :p 2 ] .\n");
+    let plan = plan(
+        &writer,
+        &compared_text(&writer, doc, Format::Turtle, &theirs),
+    );
+    apply_plan(&mut writer, &plan);
+    let merged = text_of(&writer, doc);
+    assert!(merged.contains("\"new\""), "{merged}");
+    assert!(plan.lost().is_empty(), "{:?}", plan.lost());
+    for statement in ["[ :p 1 ]", "[ :p 2 ]"] {
+        assert!(merged.contains(statement), "{merged}");
+    }
 }
 
 #[test]
@@ -1114,29 +1222,38 @@ fn subset(mask: u16) -> Vec<Arc<Comp>> {
         .collect()
 }
 
-/// A text of `sample` from `parts`: below 5 the declaration of a class (once), else a comment.
+const CLASSES: [&str; 5] = ["P", "Q", "R", "S", "T"];
+
+/// A text of `sample` from `parts`: below 5 the declaration of a class (once), from 9 on a class with one of two labels
+/// and a comment inside (once), else a comment.
 fn text_of_parts(sample: &Sample, parts: &[usize]) -> String {
     let mut classes = BTreeSet::new();
     let parts: Vec<String> = parts
         .iter()
         .filter_map(|&part| match part {
             0..5 if classes.insert(part) => {
-                let name = ["P", "Q", "R", "S", "T"][part];
+                let name = CLASSES[part];
                 let block = sample.a.replace("/A", &format!("/{name}"));
                 Some(block.replace(":A", &format!(":{name}")))
             }
-            0..5 => None,
+            9.. if classes.insert((part - 9) / 2) => {
+                let name = CLASSES[(part - 9) / 2];
+                Some(sample.labelled(name, LABELS[(part - 9) % 2], &format!("inside {name}")))
+            }
+            0..5 | 9.. => None,
             _ => Some(sample.comment(&format!("note {part}"))),
         })
         .collect();
     sample.file(&parts.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
+const LABELS: [&str; 2] = ["one", "two"];
+
 proptest! {
     #[test]
     fn no_text_goes_with_a_merge_unsaid(
         format in 0usize..5,
-        texts in prop::array::uniform3(prop::collection::vec(0usize..9, 0..9)),
+        texts in prop::array::uniform3(prop::collection::vec(0usize..19, 0..12)),
     ) {
         let sample = &SAMPLES[format];
         let format = sample.format;
@@ -1147,18 +1264,42 @@ proptest! {
             texts[1].retain(|&part| part < 5);
             texts[1].extend(notes);
         }
+        // A class with a label in one of them is in all: a frame stays for what is said in it, which counts as a
+        // conflict and is not the subject here.
+        for class in 0..CLASSES.len() {
+            let labelled = |parts: &Vec<usize>| parts.iter().any(|&part| part >= 9 && (part - 9) / 2 == class);
+            if texts.iter().any(labelled) {
+                for parts in &mut texts {
+                    parts.push(class);
+                }
+            }
+        }
         let [base, mine, theirs] = texts.map(|parts| text_of_parts(sample, &parts));
         let mut writer = Writer::new();
         let doc = read_document(&mut writer, format, &base);
         if format == Format::RdfXml {
             let (now, then) = (read_alone(format, &base), read_alone(format, &mine));
-            for name in ["P", "Q", "R", "S", "T"] {
+            for name in CLASSES {
                 let declares = |comps: &BTreeSet<String>| {
                     comps.iter().any(|comp| comp.contains(&format!("example.org/{name}\"")))
                 };
                 match (declares(&now), declares(&then)) {
                     (false, true) => add_class(&mut writer, doc, name),
                     (true, false) => remove_class(&mut writer, doc, name),
+                    _ => {}
+                }
+                let label = |comps: &BTreeSet<String>| {
+                    LABELS.into_iter().find(|label| comps.contains(&format!("{:?}", label_of(name, label))))
+                };
+                match (label(&now), label(&then)) {
+                    (Some(old), Some(new)) if old != new => relabel(&mut writer, doc, name, old, new),
+                    (Some(old), None) => {
+                        let id = key_of(&writer.snapshot(), doc, &label_of(name, old));
+                        apply(&mut writer, vec![Command::RemoveComponent { id }]);
+                    }
+                    (None, Some(new)) => {
+                        apply(&mut writer, vec![Command::AddComponent { doc, component: label_of(name, new) }]);
+                    }
                     _ => {}
                 }
             }
@@ -1184,13 +1325,16 @@ proptest! {
             .cloned()
             .collect();
         prop_assert_eq!(in_merged, expected);
-        for note in 5..9 {
-            let note = sample.comment(&format!("note {note}")).trim().to_owned();
+        let notes = (5..9).map(|note| format!("note {note}"));
+        for note in notes.chain(CLASSES.map(|name| format!("inside {name}"))) {
+            let note = sample.comment(&note).trim().to_owned();
             let [base, mine, theirs, merged] =
                 [&base, &mine, &theirs, &merged].map(|text| text.matches(&note).count());
+            // Written on one side since the base, or left alone on both.
             let written = mine.max(theirs);
+            let due = if written > base { written } else { mine.min(theirs) };
             prop_assert!(
-                written <= base || merged >= written || plan.lost().contains(&note),
+                merged >= due || plan.lost().contains(&note),
                 "{} went from {}:\n{}", note, format, merged
             );
         }

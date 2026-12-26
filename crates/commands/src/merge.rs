@@ -266,7 +266,8 @@ impl External {
     }
 
     /// What of the texts of `mine` (`source`) and of the file goes with the merge into `merged`, beside components:
-    /// comments either side has against the base, and own statements that state no component.
+    /// comments either side has against the base, comments both still have, and own statements that state no
+    /// component.
     fn lost(
         &self,
         mine: &Document,
@@ -279,14 +280,22 @@ impl External {
             Some(text) => text.tree().comments(),
             None => self.comments.clone(),
         };
+        let own = of(source);
+        let merged_comments = of(merged);
+        // In both, so neither side gave it up: a comment inside an axiom goes when the axiom is written anew.
+        let shared = without(&own, &without(&own, &theirs));
+        let mut lost: Vec<String> = Vec::new();
+        for comment in without(&shared, &merged_comments) {
+            if !lost.contains(&comment) {
+                lost.push(comment);
+            }
+        }
         // No one types into RDF/XML: what `mine` has more there, Noesis wrote with an element.
         let own = match mine.format() {
             Format::RdfXml => Vec::new(),
-            _ => of(source),
+            _ => own,
         };
-        let merged_comments = of(merged);
         let missing = |side: &[String]| !without(side, &merged_comments).is_empty();
-        let mut lost = Vec::new();
         let base = self.base.text.as_ref().map(Text::to_contiguous);
         if missing(&own) || missing(&theirs) {
             let base = base
@@ -738,8 +747,8 @@ pub struct Plan {
 
 impl Plan {
     /// The text that goes with the merge and that no component holds: comments and statements typed in the document
-    /// since its base, and comments of the file where its text is not kept or a change of the document takes them
-    /// along. The user has to agree.
+    /// since its base, comments of the file where its text is not kept, and those inside an axiom that is written anew
+    /// for a change of the document. The user has to agree.
     pub fn lost(&self) -> &[String] {
         &self.lost
     }
