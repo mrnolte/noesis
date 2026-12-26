@@ -66,7 +66,7 @@ describe("New Entity", () => {
     const asked: NewEntityDto[] = [];
     const made: NewEntityDto[] = [];
     /** What the core goes by now; a test changes it as another window or a settings file would. */
-    const now = { revision: 4, namespace: "http://e/mfg#", targets: {} as Partial<Record<string, number>>, created: null as string | null };
+    const now = { revision: 4, namespace: "http://e/mfg#", targets: {} as Partial<Record<string, number>>, created: null as string | null, held: false };
     /** The keys and revisions `new_entity` was called with, accepted or not. */
     const sent: { key: string; expected: number }[] = [];
     const keyOf = (request: NewEntityDto) => `key:${now.namespace}:${request.name}:${request.iri ?? ""}:${request.doc ?? ""}`;
@@ -87,7 +87,7 @@ describe("New Entity", () => {
           checks: request.name.trim() === "" ? [{ code: "NameMissing", blocker: true, message: foreign("Enter a name") }] : [],
           key: keyOf(request),
         };
-        return preview;
+        return now.held ? new Promise(() => {}) : preview;
       }
       if (cmd === "new_entity") {
         const { request, expected, key } = args as { request: NewEntityDto; expected: number; key: string };
@@ -326,11 +326,13 @@ describe("New Entity", () => {
     input(document.querySelector('input[aria-label="Name"]'), "drill");
     await until10(() => create()?.disabled === false);
     now.namespace = "http://other/";
+    // However long the answer takes, the preview is the one before.
+    now.held = true;
     create()?.click();
     await until10(() => create()?.textContent === "Create" && create()?.disabled === true);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(iri()).toBe("mfg:Drill");
+    await until10(() => asked.length === 2);
     flushSync();
-    expect(asked.length).toBe(1);
     expect(iri()).toBe("mfg:Drill");
     // An IRI written by hand starts from the one shown.
     document.querySelector<HTMLInputElement>('.gen input[type="checkbox"]')?.click();
@@ -722,9 +724,8 @@ describe("files of the Project tool window", () => {
     input(name, "taken.md");
     expect(create()?.disabled).toBe(true);
     create()?.click();
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await until10(() => document.querySelector(".note")?.textContent?.trim() === "mods/taken.md exists already");
     expect(create()?.disabled).toBe(true);
-    expect(document.querySelector(".note")?.textContent?.trim()).toBe("mods/taken.md exists already");
     expect(made).toEqual([]);
   });
 

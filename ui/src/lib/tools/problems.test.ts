@@ -131,9 +131,9 @@ describe("problems tool", () => {
     await mountTool(false, calls);
     const first = document.querySelector(".grp");
     await emitCore("DiagnosticsChanged", { revision: 4, added: [], removed: [], changed: [], all: true });
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    await until(() => calls.filter((c) => c === "problem_summary").length > 1);
+    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(document.querySelector(".grp")).toBe(first);
-    expect(calls.filter((c) => c === "problem_summary").length).toBeGreaterThan(1);
   });
 
   it("severity_buttons_toggle_the_filter", async () => {

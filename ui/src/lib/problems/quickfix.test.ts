@@ -103,8 +103,7 @@ describe("quick fixes", () => {
     };
     enter("not an IRI");
     await until(() => asked.length === 1);
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    flushSync();
+    await until(() => document.querySelector('[role="alert"]') !== null);
     expect(field()?.value).toBe("not an IRI");
     expect(field()?.getAttribute("aria-invalid")).toBe("true");
     expect(document.querySelector('[role="alert"]')?.textContent).toBe("Not an absolute IRI");

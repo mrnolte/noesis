@@ -534,15 +534,15 @@ describe("drafts of the source editor", () => {
   });
 
   it("text_typed_while_the_core_answers_becomes_a_draft", async () => {
-    let release: (result: unknown) => void = () => undefined;
+    let release = null as ((result: unknown) => void) | null;
     const { view } = await editor(
       (input) => new Promise((resolve) => (release = () => resolve({ ...refused(input, "The text changed where you typed"), resync: "Class: B\n", drafts: [] }))),
     );
     view.dispatch({ changes: { from: 7, to: 8, insert: "C" } });
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await until(() => release !== null);
     // Typed while the input is out: it does not get lost when the editor takes the core's text.
     view.dispatch({ changes: { from: 0, to: 5, insert: "Individual" } });
-    release(null);
+    release?.(null);
     await until(() => document.querySelectorAll(".cm-draft").length === 1);
     expect(view.state.doc.toString()).toBe("Class: B\n");
     expect(document.querySelector(".cm-draft-label")?.textContent).toBe("Your Input: Individual");

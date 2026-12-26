@@ -173,9 +173,13 @@ describe("source editor answers", () => {
 
   it("joined_line_breaks_leave_the_editor_with_the_core_line_breaks", async () => {
     const answer = deferred<unknown>();
+    let asked = false;
     const { w, tab } = workspace((cmd) => {
       if (cmd === "open_source") return { editor: 1, view: source(3, "a\rx\nb") };
-      if (cmd === "input_text") return answer.promise;
+      if (cmd === "input_text") {
+        asked = true;
+        return answer.promise;
+      }
       return null;
     });
     mountTest(SourceEditor, { target: document.body, props: { ws: w, tab } });
@@ -183,7 +187,7 @@ describe("source editor answers", () => {
     const view = w.sources.get(tab.id);
     if (!view) throw new Error("no editor");
     view.dispatch({ changes: { from: 2, to: 3 } });
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await until(() => asked);
     // Typed while the core answers.
     view.dispatch({ changes: { from: 4, insert: "c" } });
     answer.resolve({ diagnostics: [], seq: 1, version: 6, applied: true, resync: null, joined: [1], drafts: [], message: null });

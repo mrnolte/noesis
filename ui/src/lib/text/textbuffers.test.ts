@@ -592,8 +592,7 @@ describe("text tab of a deleted file", () => {
     expect(ws.texts.paths()).toEqual(["m.md"]);
     disk.files.delete("n.md");
     ws.filesChanged([""], []);
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(ws.tabs).toEqual([]);
+    await until(() => ws.tabs.length === 0);
     expect(ws.texts.unsaved()).toEqual([]);
   });
 
