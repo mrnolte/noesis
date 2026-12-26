@@ -157,15 +157,11 @@ function checking(browser: Browser): Promise<boolean> {
   return browser.$(names.map((name) => `[aria-label="${name}"]`).join(", ")).isExisting();
 }
 
-/** What `take` gives while no task runs and the view is checked. Another check may begin after both were waited for:
- *  what was taken meanwhile is taken again. */
-export async function undisturbed<T>(browser: Browser, take: () => Promise<T>, ms = 60_000): Promise<T> {
-  for (;;) {
-    await idle(browser, ms);
-    await checked(browser, ms);
-    const taken = await take();
-    if (!(await browser.$(`button[title="${say("status-running")}"]`).isExisting()) && !(await checking(browser))) return taken;
-  }
+/** What `take` gives of a view that is checked; fails if a check began meanwhile, whose mark may be in it. */
+export async function whileChecked<T>(browser: Browser, take: () => Promise<T>): Promise<T> {
+  const taken = await take();
+  if (await checking(browser)) throw new Error("a check began while the picture was taken");
+  return taken;
 }
 
 /** A menu item (also a submenu or a radio item) of an open menu, by its label. */

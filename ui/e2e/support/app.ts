@@ -190,14 +190,20 @@ const FROM_THE_WEB = [
   ["http://www.w3.org/ns/prov-o", "prov-o.ttl"],
 ] as const;
 
-/** Fills the web cache of the profile below `dir` with what the corpus projects import from the web, so that no start
- *  asks the network or depends on what an earlier one loaded. */
+/** The ontologies of acme-mfg, which is made up: the web has nothing at their IRIs. */
+const NOT_ON_THE_WEB = ["https://w3id.org/acme/mfg", "https://w3id.org/acme/mfg-de"];
+
+/** Fills the web cache of the profile below `dir` with what the corpus projects import from the web and what it answers
+ *  at the IRIs of acme-mfg, so that no start asks the network or depends on what an earlier one loaded. */
 function fillWebCache(dir: string) {
   const files = FROM_THE_WEB.flatMap(([address, name]) => {
     const file = join(ROOT, "corpus", "fetched", "web", name);
     if (!existsSync(file)) throw new Error(`no ${file}; run \`just fetch\``);
     return [address, "text/turtle", file];
   });
+  const nothing = join(dir, "profile", "nothing.txt");
+  writeFileSync(nothing, "nothing here");
+  files.push(...NOT_ON_THE_WEB.flatMap((address) => [address, "text/plain", nothing]));
   execFileSync(binary("fill-web-cache"), [join(dir, "profile", "cache"), ...files], { stdio: ["ignore", "ignore", "inherit"] });
 }
 

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { compare, describe } from "./compare";
-import { idle, undisturbed } from "./ui";
+import { checked, idle, whileChecked } from "./ui";
 import type { Language } from "./words";
 
 type Browser = WebdriverIO.Browser;
@@ -43,6 +43,8 @@ export const sceneStart = ({ theme, language, name }: Look) => ({
   language,
   browserArgs: SCENE_ARGS,
   dir: join(tmpdir(), `noesis-ui-scenes-${name}`),
+  // What the web answers, and when, must not matter for a picture: the filled cache answers (`fillWebCache`).
+  settings: "[cache]\noffline = true\n",
 });
 
 const FIXED = `
@@ -84,6 +86,7 @@ export async function shoot(browser: Browser, name: string) {
     .catch(() => {
       throw new Error(`${name}: the window does not get the focus (another window in front?); its focus rings would differ`);
     });
+  await checked(browser);
   await fix(browser);
   await browser.execute(async () => {
     document.documentElement.style.setProperty("pointer-events", "none", "important");
@@ -98,7 +101,7 @@ export async function shoot(browser: Browser, name: string) {
     await browser.pause(400);
     return browser.takeScreenshot();
   };
-  const picture = async () => Buffer.from(await undisturbed(browser, taken), "base64");
+  const picture = async () => Buffer.from(await whileChecked(browser, taken), "base64");
   let verdict = compare(name, await picture(), `app/${scale}`);
   if (verdict.kind === "mismatch") {
     // A second picture a second later: now and then a single frame was caught mid-paint (the placeholder of the

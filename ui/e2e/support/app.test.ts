@@ -61,6 +61,7 @@ vi.mock("./failure-record", () => ({
 
 const module = await import("./app");
 const { startApp, withApp } = module;
+const { LOOKS, sceneStart } = await import("./scene");
 
 beforeEach(() => {
   steps.length = 0;
@@ -93,6 +94,9 @@ it("a_started_app_is_the_current_one_until_it_is_closed", async () => {
   expect(filled).toHaveLength(1);
   expect(filled[0][0].startsWith(app.dir)).toBe(true);
   expect(filled[0]).toContain("http://www.w3.org/ns/prov-o");
+  // Also what the web says about the ontologies of the corpus itself: a check of it asks no server.
+  expect(filled[0]).toContain("https://w3id.org/acme/mfg");
+  expect(filled[0]).toContain("https://w3id.org/acme/mfg-de");
   await app.close();
   expect(currentApp()).toBeNull();
   expect(steps).toEqual(["session closed", "driver ended"]);
@@ -138,3 +142,7 @@ it("an_app_that_does_not_close_hides_no_failure_of_its_test", async () => {
 function currentApp() {
   return module.current;
 }
+
+it("the_scenes_start_without_the_web", () => {
+  expect(LOOKS.map((look) => module.settingsOf({ ...sceneStart(look) })).every((text) => /^\[cache\]\noffline = true$/m.test(text))).toBe(true);
+});
