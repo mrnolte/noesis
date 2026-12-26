@@ -730,6 +730,8 @@ export type AppliedDto = {
 	changed_docs: DocIdDto[],
 	/**  The ids of the components it added, in command order. */
 	created: AxiomIdDto[],
+	/**  Of the edit of a field: what has another mark or name now. What is typed on is for it. */
+	renamed: Renamed[],
 };
 
 /**  What a message names. */
@@ -1654,8 +1656,10 @@ id: AxiomIdDto;
 annotation: string | null; 
 /**  The entity of the view; expressions are read in its frame. */
 subject: string | null } | 
-/**  The add row of a group of an entity view: a new component in the current ontology. */
+/**  The add row of a group of an entity view: a new component in an ontology. */
 { type: "AddToEntity"; 
+/**  The ontology that was the current one when the row was filled in; `None` if there was none. */
+doc: DocIdDto | null; 
 /**  The entity. */
 iri: string; 
 /**  The group, e.g. `class.subClassOf`. */
@@ -1691,24 +1695,27 @@ export type FieldValueDto =
 { type: "Text"; 
 /**  The text. */
 text: string } | 
-/**  An annotation: the property as prefixed name or `<IRI>`, the value as raw text, the value type. */
+/**
+ *  An annotation: the property as prefixed name or `<IRI>`, the value as raw text, the value type. A part that
+ *  is `None` stays as the annotation the edit is for has it, whatever the view showed beside the field.
+ */
 { type: "Annotation"; 
-/**  The property. */
-property: string; 
-/**  The value. */
-value: string; 
-/**  The value type. */
-value_type: ValueTypeDto } | 
+/**  The property; a new annotation needs one. */
+property: string | null; 
+/**  The value; empty for a new annotation without one. */
+value: string | null; 
+/**  The value type; plain for a new annotation without one. */
+value_type: ValueTypeDto | null } | 
 /**  A characteristic on or off. */
 { type: "Toggle"; 
 /**  On. */
 on: boolean } | 
-/**  A prefix name and namespace. */
+/**  A prefix name and namespace. A part that is `None` stays as the prefix has it; a new one needs both. */
 { type: "Prefix"; 
 /**  The name; `""` is the default prefix. */
-name: string; 
+name: string | null; 
 /**  The namespace IRI. */
-namespace: string } | 
+namespace: string | null } | 
 /**  Remove the row, nested annotation or prefix. */
 { type: "Delete" };
 
@@ -3260,6 +3267,17 @@ doc: DocIdDto } |
 { type: "Invalid"; 
 /**  The violations. */
 violations: ViolationDto[] };
+
+/**
+ *  What an edit gave another name: an annotation of an axiom, whose mark follows what it says, what those in it say and
+ *  those it is in, or a prefix.
+ */
+export type Renamed = {
+	/**  The mark or prefix name before the edit. */
+	before: string,
+	/**  The one after it. */
+	after: string,
+};
 
 /**  Whether the rows of an ontology (annotations, imports, prefixes, general class axioms) move in its text. */
 export type Reorder = 

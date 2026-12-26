@@ -14,6 +14,19 @@ export class Editing {
    *  the view waits until it is left. */
   taken: string | null = $state(null);
 
+  /** The row a field was opened in last, and the edit of it. */
+  private last = $state.raw<{ row: string; edit: { readonly mark: string | null } } | null>(null);
+
+  /** The field of `row` that opens is the one of `edit`. */
+  begin(row: string, edit: { readonly mark: string | null }) {
+    this.last = { row, edit };
+  }
+
+  /** The mark of the annotation being edited, or to which one is added. */
+  get mark(): string | null {
+    return this.last !== null && this.last.row === this.row ? this.last.edit.mark : null;
+  }
+
   /** The item key of the row being edited. */
   get row(): string | null {
     return this.key === null ? null : this.key.slice(0, this.key.lastIndexOf("#"));

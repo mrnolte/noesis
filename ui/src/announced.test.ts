@@ -72,7 +72,7 @@ test.each(DIALOGS)("what_a_dialog_refuses_is_told_while_typing: %s", async (_, d
 test("an_error_and_the_keys_of_a_field_are_told", async () => {
   mountTest(FieldBox, {
     target: document.body,
-    props: { editing: true, text: "old", editable: true, label: "Value", oncommit: async () => ({ message: foreign(REFUSED), part: "Text", range: null }) },
+    props: { editing: true, text: "old", editable: true, label: "Value", onopen: () => ({ doc: null, commit: async () => ({ message: foreign(REFUSED), part: "Text", range: null }) }) },
   });
   await until(() => document.querySelector("[contenteditable]") !== null);
   const field = document.querySelector<HTMLElement>("[contenteditable]")!;

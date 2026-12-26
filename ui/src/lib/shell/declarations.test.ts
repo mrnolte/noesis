@@ -58,7 +58,7 @@ describe("missing declarations", () => {
     mockIPC((cmd, args) => {
       if (cmd === "add_declarations") {
         calls.push(args);
-        return { revision: 6, changed: [], created: [] };
+        return { revision: 6, changed: [], created: [], renamed: [] };
       }
       return null;
     });
@@ -83,7 +83,7 @@ describe("missing declarations", () => {
         calls.push(args);
         // As the bridge says that the user's settings could not be written: the core keeps the change.
         if (calls.length === 1) throw { code: "Io", message: foreign("Cannot write settings"), rejection: null, field: null, unsaved: null };
-        return { revision: 6, changed: [], created: [] };
+        return { revision: 6, changed: [], created: [], renamed: [] };
       }
       return null;
     });
@@ -139,7 +139,7 @@ describe("missing declarations", () => {
     const calls: [string, unknown][] = [];
     mockIPC((cmd, args) => {
       calls.push([cmd, args]);
-      if (cmd === "add_declarations") return { revision: 6, changed: [], created: [] };
+      if (cmd === "add_declarations") return { revision: 6, changed: [], created: [], renamed: [] };
       return null;
     });
     const w = opened();

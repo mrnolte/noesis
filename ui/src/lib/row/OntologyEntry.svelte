@@ -4,7 +4,7 @@
   import Lock from "./icons/Lock.svelte";
   import LockMark from "./LockMark.svelte";
   import Warning from "./icons/Warning.svelte";
-  import type { FieldError, ImportInfo, ImportSource } from "../api/bindings";
+  import type { FieldError, FieldTarget, FieldValueDto, ImportInfo, ImportSource } from "../api/bindings";
   import OriginLine from "./OriginLine.svelte";
   import { sourceName } from "./resolution";
   import { ago } from "../time";
@@ -13,7 +13,7 @@
   import { openFile } from "../popup/links";
   import { motion } from "../shell/tabbar";
   import type { Entry } from "../view/model";
-  import { tab } from "../view/context";
+  import { tab, type FieldText } from "../view/context";
   import { entryKey } from "../view/flatten";
   import { externalCursor, icons } from "../icons";
   import FieldBox from "./FieldBox.svelte";
@@ -42,6 +42,37 @@
     return {
       get: () => ctx.editing.is(key, part),
       set: (on: boolean) => ctx.editing.set(key, part, on),
+    };
+  }
+
+  /** A field whose text goes to `target` as `value` makes it. */
+  function sends(target: FieldTarget, value: (text: string) => FieldValueDto): FieldText {
+    const edit = ctx.open(target);
+    return { doc: edit.doc, commit: (text) => edit.send(value(text)) };
+  }
+
+  /** The namespace of a new prefix goes out with the name typed before. */
+  function openNewNamespace(): FieldText {
+    const to = ctx.open({ type: "Prefix", doc, name: null });
+    const name = newName;
+    return {
+      doc,
+      begun: name !== "",
+      commit: async (text, moved) => {
+        const error = await to.send({ type: "Prefix", name, namespace: text });
+        if (!to.here || moved()) return error;
+        if (error === null) {
+          newName = "";
+          newNamespace = "";
+          ctx.adding("prefixes", false);
+        } else if (error.part === "Name") {
+          newNamespace = text;
+          nameProblem = error;
+          edit("name");
+          return null;
+        }
+        return error;
+      },
     };
   }
 
@@ -188,14 +219,18 @@
         problem={nameProblem}
         outside={ctx.editing.outside(key)}
         bind:editing={nameEdit.get, nameEdit.set}
-        oncommit={async (text) => {
-          const name = text.trim().replace(/:$/, "");
-          if (name === "") return { message: msg("field-type-prefix"), range: null, part: "Name" };
-          newName = name;
-          nameProblem = null;
-          edit("value");
-          return null;
-        }}
+        onopen={() => ({
+          doc,
+          part: true,
+          commit: async (text) => {
+            const name = text.trim().replace(/:$/, "");
+            if (name === "") return { message: msg("field-type-prefix"), range: null, part: "Name" };
+            newName = name;
+            nameProblem = null;
+            edit("value");
+            return null;
+          },
+        })}
         oncancel={() => ctx.adding("prefixes", false)}
       />
     </span>
@@ -209,21 +244,7 @@
         placeholder={t("namespace-iri")}
         outside={ctx.editing.outside(key)}
         bind:editing={valueEdit.get, valueEdit.set}
-        oncommit={async (text, moved) => {
-          const error = await ctx.edit({ type: "Prefix", doc, name: null }, { type: "Prefix", name: newName, namespace: text });
-          if (error === null) {
-            if (moved()) return null;
-            newName = "";
-            newNamespace = "";
-            ctx.adding("prefixes", false);
-          } else if (error.part === "Name") {
-            newNamespace = text;
-            nameProblem = error;
-            edit("name");
-            return null;
-          }
-          return error;
-        }}
+        onopen={openNewNamespace}
         oncancel={() => ctx.adding("prefixes", false)}
       />
     </span>
@@ -243,7 +264,7 @@
         pinned={ctx.ws.pinIri}
         onpin={(on) => (ctx.ws.pinIri = on)}
         bind:editing={valueEdit.get, valueEdit.set}
-        oncommit={(text) => ctx.edit({ type: "Header", doc, field: "OntologyIri" }, { type: "Text", text })}
+        onopen={() => sends({ type: "Header", doc, field: "OntologyIri" }, (text) => ({ type: "Text", text }))}
       />
       <IriLine
         label={t("version-iri")}
@@ -251,7 +272,7 @@
         mark={ctx.problems.header(doc, "VersionIri")}
         {editable}
         bind:editing={versionEdit.get, versionEdit.set}
-        oncommit={(text) => ctx.edit({ type: "Header", doc, field: "VersionIri" }, { type: "Text", text })}
+        onopen={() => sends({ type: "Header", doc, field: "VersionIri" }, (text) => ({ type: "Text", text }))}
       />
     </div>
     <!-- Where the ontology comes from, apart from what Noesis derives: beside
@@ -288,7 +309,7 @@
         label={t("section-import")}
         outside={ctx.editing.outside(key)}
         bind:editing={valueEdit.get, valueEdit.set}
-        oncommit={(text) => ctx.edit({ type: "Row", id: imp.row.id, annotation: null, subject: null }, { type: "Text", text })}
+        onopen={() => sends({ type: "Row", id: imp.row.id, annotation: null, subject: null }, (text) => ({ type: "Text", text }))}
       >
         {#snippet display()}<span
             class="ref k-Iri {classes(imark)}"
@@ -352,8 +373,8 @@
         label={t("prefix-name")}
         outside={ctx.editing.outside(key)}
         bind:editing={nameEdit.get, nameEdit.set}
-        oncommit={(text) =>
-          ctx.edit({ type: "Prefix", doc, name: prefix.name }, { type: "Prefix", name: text.replace(/:$/, ""), namespace: prefix.namespace })}
+        onopen={() =>
+          sends({ type: "Prefix", doc, name: prefix.name }, (text) => ({ type: "Prefix", name: text.replace(/:$/, ""), namespace: null }))}
       >
         {#snippet display()}<span class={classes(pmark)} data-problems={ids(pmark)}>{prefix.name === "" ? ":" : `${prefix.name}:`}</span>{/snippet}
       </FieldBox>
@@ -366,7 +387,7 @@
         label={t("prefix-namespace")}
         outside={ctx.editing.outside(key)}
         bind:editing={valueEdit.get, valueEdit.set}
-        oncommit={(text) => ctx.edit({ type: "Prefix", doc, name: prefix.name }, { type: "Prefix", name: prefix.name, namespace: text })}
+        onopen={() => sends({ type: "Prefix", doc, name: prefix.name }, (text) => ({ type: "Prefix", name: null, namespace: text }))}
       >
         {#snippet display()}<span class="ref k-Iri" data-href={prefix.namespace} data-ns={prefix.namespace} data-ns-doc={doc}
             >{prefix.namespace}</span

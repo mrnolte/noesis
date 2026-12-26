@@ -82,9 +82,9 @@ fn patch(c: &mut Criterion) {
                                 annotation: None,
                             },
                             value: FieldValueDto::Annotation {
-                                property: "rdfs:comment".to_owned(),
-                                value: "measured".to_owned(),
-                                value_type: ValueTypeDto::Plain,
+                                property: Some("rdfs:comment".to_owned()),
+                                value: Some("measured".to_owned()),
+                                value_type: Some(ValueTypeDto::Plain),
                             },
                             expected: revision,
                         }),

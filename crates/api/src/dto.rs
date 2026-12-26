@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use specta::Type;
 use tasks::{Priority, Progress, TaskEnd, TaskEvent, TaskId, TaskKind, TaskState, TaskStatus};
 
+use crate::edit::Renamed;
 use crate::error::ApiError;
 use crate::message::{Message, msg};
 
@@ -229,6 +230,8 @@ pub struct AppliedDto {
     pub changed_docs: Vec<DocIdDto>,
     /// The ids of the components it added, in command order.
     pub created: Vec<AxiomIdDto>,
+    /// Of the edit of a field: what has another mark or name now. What is typed on is for it.
+    pub renamed: Vec<Renamed>,
 }
 
 impl AppliedDto {
@@ -240,6 +243,7 @@ impl AppliedDto {
             effect: false,
             changed_docs: Vec::new(),
             created: Vec::new(),
+            renamed: Vec::new(),
         }
     }
 
@@ -261,6 +265,7 @@ impl AppliedDto {
                 .copied()
                 .map(AxiomIdDto::from)
                 .collect(),
+            renamed: Vec::new(),
         }
     }
 }

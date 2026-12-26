@@ -12,13 +12,15 @@ import { ViewKeys } from "./keys.svelte";
 import { RowMoves } from "./rowmove.svelte";
 import { ViewState } from "./state.svelte";
 import { runMenu, type MenuHost } from "./targets";
-import { cleanUp, emitCore, mountTest, pressAt, stubClipboard, until, windowKeys } from "../../test/helpers";
+import { cleanUp, emitCore, mountTest, pressAt, stubClipboard, unmountTest, until, windowKeys } from "../../test/helpers";
 import { foreign, msg, worded } from "../i18n/i18n.svelte";
 import { knownGap } from "../../test/known";
 
 const MACHINE = "https://w3id.org/acme/mfg#Machine";
 
 let ws: Workspace | null = null;
+/** The view `mountMachine` mounted. */
+let shown: Parameters<typeof unmountTest>[0] | null = null;
 const restore: (() => void)[] = [];
 
 afterEach(async () => {
@@ -82,7 +84,7 @@ async function mountMachine(views: { current: EntityView }, extra?: (cmd: string
         }
         case "edit_field":
           calls.edits.push((args as { edit: FieldEditDto }).edit);
-          return { revision: views.current.revision, label: foreign(""), effect: false, changed_docs: [], created: [] };
+          return { revision: views.current.revision, label: foreign(""), effect: false, changed_docs: [], created: [], renamed: [] };
         case "undo_state":
           return { revision: views.current.revision, undo: null, redo: null, undo_len: 0, redo_len: 0 };
         default:
@@ -99,7 +101,7 @@ async function mountMachine(views: { current: EntityView }, extra?: (cmd: string
   ws.openTab({ type: "entity", iri: MACHINE });
   const tab = ws.tab(ws.active);
   if (!tab) throw new Error("no tab");
-  mountTest(ViewTab, { target: document.body, props: { ws, tab } });
+  shown = mountTest(ViewTab, { target: document.body, props: { ws, tab } });
   await until(() => document.querySelector('[data-row="r:3:86"]') !== null);
   return calls;
 }
@@ -502,7 +504,7 @@ describe("entity tab", () => {
     const view = machineView();
     // A second editable ontology that does not declare Machine yet.
     view.documents = [...view.documents, { id: 4, name: "extra", path: shownAt("/p/ontologies/extra.ttl"), editable: true, dirty: false, gone: false }];
-    const calls = await mountMachine({ current: withIds(view) }, (cmd) => (cmd === "declare_entity" ? { revision: 5, label: foreign(""), effect: false, changed_docs: [], created: [] } : undefined));
+    const calls = await mountMachine({ current: withIds(view) }, (cmd) => (cmd === "declare_entity" ? { revision: 5, label: foreign(""), effect: false, changed_docs: [], created: [], renamed: [] } : undefined));
     // The declarations are tags in one line, with a × for an editable ontology.
     const tags = [...document.querySelectorAll(".decl .ont")];
     expect(tags.map((t) => t.textContent?.trim())).toEqual(["mfg"]);
@@ -538,7 +540,7 @@ describe("entity tab", () => {
     // Machine is also declared by the read-only web ontology of document 0.
     view.sections[0].groups[0].rows = [...view.sections[0].groups[0].rows, row(138, [entity("Machine", MACHINE)], false, 0)];
     const calls = await mountMachine({ current: withIds(view) }, (cmd) =>
-      cmd === "make_local_copy" ? { revision: 5, label: foreign(""), effect: true, changed_docs: [], created: [] } : undefined,
+      cmd === "make_local_copy" ? { revision: 5, label: foreign(""), effect: true, changed_docs: [], created: [], renamed: [] } : undefined,
     );
     if (!ws?.project) throw new Error("no project");
     ws.project = { ...ws.project, documents: [{ id: 0, path: shownAt("/cache/bfo.owl"), key: "/cache/bfo.owl", name: "", format: "RDF/XML", keeps_text: true, origin: { type: "Web", iri: "http://e/bfo", fetched: 0 } }] };
@@ -748,27 +750,57 @@ describe("entity tab", () => {
     expect(document.activeElement?.getAttribute("data-focus")).toBe("r:3:86");
   });
 
-  /** The annotation `text` of an axiom at the place `at`. */
-  const note = (text: string, at: number): NestedAnnotation => ({
-    path: [at],
-    mark: `mark of ${text}`,
-    cell: {
-      property: { type: "Entity", kind: "AnnotationProperty", iri: "http://www.w3.org/2000/01/rdf-schema#comment", text: "rdfs:comment" },
-      value: { text, value_type: { type: "Plain" }, type_label: "", display: { markdown: false, blocks: [] } },
-    },
-    fields: [{ kind: "Annotation", text }],
-    annotations: [],
-  });
-  const noted = (revision: number, ...texts: string[]): EntityView =>
-    withRow(machineView(revision), 86, { ...expr(row(86, [entity("Asset", "https://w3id.org/acme/mfg#Asset")])), annotations: texts.map(note) });
+  /** An annotation of an axiom: its text, its language and its property. */
+  type Said = string | [text: string, language: string, property?: string];
+  const markOf = (said: Said): string => `mark of ${typeof said === "string" ? said : said.join(" ")}`;
+  const note = (said: Said, at: number): NestedAnnotation => {
+    const [text, language = null, property = "rdfs:comment"] = typeof said === "string" ? [said] : said;
+    return {
+      path: [at],
+      mark: markOf(said),
+      cell: {
+        property: { type: "Entity", kind: "AnnotationProperty", iri: `http://example.org/${property}`, text: property },
+        value: { text, value_type: language === null ? { type: "Plain" } : { type: "Language", tag: language }, type_label: language === null ? "" : `@${language}`, display: { markdown: false, blocks: [] } },
+      },
+      fields: [{ kind: "Annotation", text }],
+      annotations: [],
+    };
+  };
+  const noted = (revision: number, ...list: Said[]): EntityView =>
+    withRow(machineView(revision), 86, { ...expr(row(86, [entity("Asset", "https://w3id.org/acme/mfg#Asset")])), annotations: list.map(note) });
+  const annotatedHere = (revision: number): ModelChanged => changed(revision, [{ doc: 3, key: 86 }]);
+  /** Lets each edit wait for `answers[i]`, which says what it made of which annotation. */
+  function slowEdits() {
+    const sent: FieldEditDto[] = [];
+    const answers: ((revision: number, before?: Said, after?: Said) => void)[] = [];
+    const answer = (cmd: string, args: unknown): unknown => {
+      if (cmd !== "edit_field") return undefined;
+      sent.push((args as { edit: FieldEditDto }).edit);
+      return new Promise((resolve) =>
+        answers.push((revision, before, after) => {
+          const renamed = before && after ? [{ before: markOf(before), after: markOf(after) }] : [];
+          resolve({ revision, label: foreign(""), effect: true, changed_docs: [3], created: [], renamed });
+        }),
+      );
+    };
+    return { sent, answers, answer };
+  }
+  /** Opens the field `part` of the annotation of the axiom at the place `at`. */
+  async function openNote(at: number, part: "vf" | "pcell") {
+    if (document.querySelector(`[data-row="n:3:86:${at}"]`) === null) document.querySelector<HTMLElement>('[data-row="r:3:86"] .kids')!.click();
+    await until(() => document.querySelector(`[data-row="n:3:86:${at}"]`) !== null);
+    document.querySelector<HTMLElement>(`[data-row="n:3:86:${at}"] .${part} .fb`)!.click();
+    await until(() => document.querySelector(`[data-row="n:3:86:${at}"] .${part} [contenteditable]`) !== null);
+  }
+  const told = () => ws!.notifications.list.map((n) => worded(n.text));
   const annotatedOnDisk = (revision: number): ModelChanged => ({ ...external(revision, [], []), axioms: { added: [], removed: [], replaced: [{ doc: 3, key: 86 }] } });
 
   it.each([
-    ["before_it_went", ["second"]],
-    ["before_it_came", ["another", "first", "second"]],
-    ["itself_went", ["first"]],
-    ["itself_became_another", ["first", "third"]],
-  ])("a_text_typed_for_an_annotation_never_goes_to_another_one: %s", async (_name, after) => {
+    ["before_it_went", ["second"], false],
+    ["before_it_came", ["another", "first", "second"], false],
+    ["itself_went", ["first"], true],
+    ["itself_became_another", ["first", "third"], true],
+  ])("a_text_typed_for_an_annotation_never_goes_to_another_one: %s", async (_name, after, hint) => {
     const views = { current: noted(4, "first", "second") };
     const calls = await mountMachine(views);
     document.querySelector<HTMLElement>('[data-row="r:3:86"] .kids')!.click();
@@ -781,67 +813,254 @@ describe("entity tab", () => {
     await emitCore("ModelChanged", annotatedOnDisk(5));
     await sleep(20);
     expect(editor().textContent).toBe("typed for the second");
-    expect(document.querySelector(".edhint")?.textContent).toContain("Changed on Disk");
+    // Told only if the annotation itself changed.
+    expect(document.querySelector(".edhint")?.textContent?.includes("Changed on Disk")).toBe(hint);
     // Sent all the same, it is for the annotation it was typed for: the core finds that one or refuses.
     key(editor(), "Enter");
     await until(() => calls.edits.length === 1);
     expect(calls.edits[0].target).toEqual({ type: "Row", id: { doc: 3, key: 86 }, annotation: "mark of second", subject: null });
   });
 
+  const FIRST: Said = ["first", "de"];
+  const SECOND: Said = ["second", "en", "rdfs:label"];
+
   it.each([
-    ["at_its_place", ["first", "third"]],
-    ["at_another_place", ["a third", "first"]],
-  ])("a_text_typed_on_while_waiting_goes_to_the_annotation_as_it_became: %s", async (_name, after) => {
-    const views = { current: noted(4, "first", "second") };
-    const sent: FieldEditDto[] = [];
-    let answer: (() => void) | undefined;
-    await mountMachine(views, (cmd, args) => {
-      if (cmd !== "edit_field") return undefined;
-      sent.push((args as { edit: FieldEditDto }).edit);
-      const applied = { revision: 5, label: foreign(""), effect: true, changed_docs: [3], created: [] };
-      return sent.length > 1 ? applied : new Promise((resolve) => (answer = () => resolve(applied)));
-    });
-    document.querySelector<HTMLElement>('[data-row="r:3:86"] .kids')!.click();
-    await until(() => document.querySelector('[data-row="n:3:86:1"]') !== null);
-    document.querySelector<HTMLElement>('[data-row="n:3:86:1"] .vf .fb')!.click();
-    await until(() => document.querySelector('[contenteditable="plaintext-only"]') !== null);
-    const became = after.find((text) => text.includes("third"))!;
-    editor().textContent = became;
+    ["at_its_place", 1, true],
+    ["at_another_place", 0, true],
+    ["before_the_view_shows_it", 1, false],
+  ])("a_text_typed_on_while_waiting_goes_to_the_annotation_as_it_became: %s", async (_name, place, shown) => {
+    const views = { current: noted(4, FIRST, SECOND) };
+    const { sent, answers, answer } = slowEdits();
+    await mountMachine(views, answer);
+    await openNote(1, "vf");
+    const became: Said = ["third", "en", "rdfs:label"];
+    editor().textContent = "third";
     key(editor(), "Enter");
     await until(() => sent.length === 1);
-    editor().textContent = `${became} and more`;
-    answer!();
-    views.current = noted(5, ...after);
-    await emitCore("ModelChanged", { ...annotatedOnDisk(5), label: foreign("Edit") });
-    await sleep(20);
+    editor().textContent = "third and more";
+    answers[0](5, SECOND, became);
+    if (shown) {
+      views.current = noted(5, ...(place === 1 ? [FIRST, became] : [became, FIRST]));
+      await emitCore("ModelChanged", annotatedHere(5));
+      await sleep(20);
+      expect(document.querySelector('[data-row="n:3:86:1"] .pcell')?.textContent).toContain("rdfs:label");
+      expect(document.querySelector('[data-row="n:3:86:1"] .tcell')?.textContent).toContain("@en");
+    } else await sleep(450);
+    expect(document.querySelector(".edhint")?.textContent).not.toContain("Changed");
     key(editor(), "Enter");
     await until(() => sent.length === 2);
     expect(sent.map((edit) => edit.target)).toEqual(
-      ["second", became].map((of) => ({ type: "Row", id: { doc: 3, key: 86 }, annotation: `mark of ${of}`, subject: null })),
+      [SECOND, became].map((of) => ({ type: "Row", id: { doc: 3, key: 86 }, annotation: markOf(of), subject: null })),
     );
+    // The core has the property and the language: none of a neighbour can come with the text.
+    expect(sent.map((edit) => edit.value)).toEqual(
+      ["third", "third and more"].map((value) => ({ type: "Annotation", property: null, value, value_type: null })),
+    );
+    expect(sent[1].expected).toBe(5);
+    answers[1](6);
   });
 
-  it("a_new_annotation_of_an_annotation_never_goes_to_another_one", async () => {
-    const views = { current: noted(4, "first", "second") };
-    const calls = await mountMachine(views);
-    document.querySelector<HTMLElement>('[data-row="r:3:86"] .kids')!.click();
-    await until(() => document.querySelector('[data-row="n:3:86:1"]') !== null);
-    document.querySelector<HTMLElement>('[data-focus="n:3:86:1"]')?.focus();
-    flushSync();
-    document.querySelector<HTMLElement>('[data-row="n:3:86:1"] [aria-label="Add Annotation"]')!.click();
-    await until(() => document.querySelector('[data-row="an:n:3:86:1"] [contenteditable]') !== null);
-    editor().textContent = "rdfs:comment";
+  it("a_property_typed_on_while_waiting_brings_no_value_of_a_neighbour", async () => {
+    const views = { current: noted(4, FIRST, SECOND) };
+    const { sent, answers, answer } = slowEdits();
+    await mountMachine(views, answer);
+    await openNote(1, "pcell");
+    editor().textContent = "dc:sourc";
     key(editor(), "Enter");
-    await sleep(5);
-    editor().textContent = "typed for the second";
-    views.current = noted(5, "second");
-    await emitCore("ModelChanged", annotatedOnDisk(5));
+    await until(() => sent.length === 1);
+    editor().textContent = "dc:source";
+    const became: Said = ["second", "en", "dc:sourc"];
+    answers[0](5, SECOND, became);
+    views.current = noted(5, became, FIRST);
+    await emitCore("ModelChanged", annotatedHere(5));
     await sleep(20);
-    expect(editor().textContent).toBe("typed for the second");
-    expect(document.querySelector(".edhint")?.textContent).toContain("Changed on Disk");
     key(editor(), "Enter");
-    await until(() => calls.edits.length === 1);
-    expect(calls.edits[0].target).toEqual({ type: "AddAnnotation", id: { doc: 3, key: 86 }, annotation: "mark of second" });
+    await until(() => sent.length === 2);
+    expect(sent[1].target).toMatchObject({ annotation: markOf(became) });
+    expect(sent[1].value).toEqual({ type: "Annotation", property: "dc:source", value: null, value_type: null });
+    answers[1](6);
+  });
+
+  it("a_value_opened_before_the_change_of_its_property_is_answered_is_of_the_same_annotation", async () => {
+    const views = { current: noted(4, FIRST, SECOND) };
+    const { sent, answers, answer } = slowEdits();
+    await mountMachine(views, answer);
+    await openNote(1, "pcell");
+    editor().textContent = "dc:source";
+    editor().dispatchEvent(new FocusEvent("blur"));
+    await until(() => sent.length === 1);
+    await openNote(1, "vf");
+    expect(editor().textContent).toBe("second");
+    editor().textContent = "second, better";
+    key(editor(), "Enter");
+    await sleep(10);
+    // The core would not know the annotation: its mark changes with the property.
+    expect(sent).toHaveLength(1);
+    const became: Said = ["second", "en", "dc:source"];
+    answers[0](5, SECOND, became);
+    views.current = noted(5, became, FIRST);
+    await emitCore("ModelChanged", annotatedHere(5));
+    await until(() => sent.length === 2);
+    expect(sent[1].target).toMatchObject({ annotation: markOf(became) });
+    expect(sent[1].value).toEqual({ type: "Annotation", property: null, value: "second, better", value_type: null });
+    answers[1](6);
+  });
+
+  it.each([true, false])("a_field_opened_while_its_neighbour_is_changed_is_not_compared_with_it: typed %s", async (typed) => {
+    const [a, b]: Said[] = [["a", "de"], ["b", "en"]];
+    const views = { current: noted(4, a, b) };
+    const { sent, answers, answer } = slowEdits();
+    await mountMachine(views, answer);
+    await openNote(0, "vf");
+    editor().textContent = "z";
+    editor().dispatchEvent(new FocusEvent("blur"));
+    await until(() => sent.length === 1);
+    await openNote(1, "vf");
+    answers[0](5, a, ["z", "de"]);
+    views.current = noted(5, b, ["z", "de"]);
+    await emitCore("ModelChanged", annotatedHere(5));
+    await sleep(20);
+    expect(editor().textContent).toBe("b");
+    // Each once: the changed one beside the field, which stays where it was opened.
+    const rows = [0, 1].map((at) => document.querySelector(`[data-row="n:3:86:${at}"]`)?.getAttribute("aria-label"));
+    expect(rows).toEqual(["rdfs:comment z", "rdfs:comment b"]);
+    expect(document.querySelector(".edhint")?.textContent).not.toContain("Changed");
+    if (typed) editor().textContent = "b, better";
+    editor().dispatchEvent(new FocusEvent("blur"));
+    await sleep(20);
+    expect(sent.slice(1).map((edit) => edit.value)).toEqual(typed ? [{ type: "Annotation", property: null, value: "b, better", value_type: null }] : []);
+    if (typed) expect(sent[1].target).toMatchObject({ annotation: markOf(b) });
+    else expect(document.querySelector("[contenteditable]")).toBeNull();
+    answers[1]?.(6);
+  });
+
+  it("an_annotation_that_goes_while_its_field_is_open_is_told_at_the_field", async () => {
+    const views = { current: noted(4, FIRST, SECOND) };
+    await mountMachine(views);
+    await openNote(1, "vf");
+    // As after an undo: no change on disk.
+    views.current = noted(5, FIRST, ["third", "en"]);
+    await emitCore("ModelChanged", annotatedHere(5));
+    await sleep(20);
+    expect(editor().textContent).toBe("second");
+    expect(document.querySelector(".edhint")?.textContent).toContain("Changed");
+  });
+
+  const ASSET = "https://w3id.org/acme/mfg#Asset";
+  const withAdd = (view: EntityView): EntityView => ({
+    ...view,
+    sections: view.sections.map((x) => ({ ...x, groups: x.groups.map((g) => (g.id === "class.subClassOf" ? { ...g, add: "Expression" as const } : g)) })),
+  });
+  /** Machine with the field of the axiom 86 or of a new one open. */
+  async function openAxiom(mode: string, answer: (cmd: string, args: unknown) => unknown) {
+    const views = { current: withAdd(machineView(4)) };
+    const asset: EntityView = { ...withAdd(machineView(9)), iri: ASSET, name: "Asset" };
+    await mountMachine(views, (cmd, args) => (cmd === "view_entity" && (args as { iri: string }).iri === ASSET ? asset : answer(cmd, args)));
+    if (mode === "row") field("r:3:86").click();
+    else document.querySelector<HTMLElement>('[data-key="g:class.subClassOf"] [aria-label^="Add"]')!.click();
+    await until(() => document.querySelector("[contenteditable]") !== null);
+    return views;
+  }
+  async function showAsset() {
+    const tab = ws!.tab(ws!.active)!;
+    tab.target = { type: "entity", iri: ASSET };
+    tab.key = `iri:${ASSET}`;
+    flushSync();
+    await until(() => tab.title === "Asset" || document.querySelector("[contenteditable]") === null);
+    await sleep(20);
+  }
+  const forMachine = (mode: string) =>
+    mode === "row"
+      ? { type: "Row", id: { doc: 3, key: 86 }, annotation: null, subject: MACHINE }
+      : { type: "AddToEntity", doc: 3, iri: MACHINE, group: "class.subClassOf" };
+
+  it.each(["add", "row"])("a_text_typed_on_goes_to_the_entity_it_was_typed_for_when_the_tab_shows_another_one: %s", async (mode) => {
+    const { sent, answers, answer } = slowEdits();
+    await openAxiom(mode, answer);
+    editor().textContent = "Gear";
+    key(editor(), "Enter");
+    await until(() => sent.length === 1);
+    editor().textContent = "Gear and Motor";
+    editor().dispatchEvent(new FocusEvent("blur"));
+    ws!.current = 1;
+    await showAsset();
+    answers[0](10);
+    await until(() => sent.length === 2);
+    expect(sent.map((edit) => edit.target)).toEqual([forMachine(mode), forMachine(mode)]);
+    expect(sent[1].value).toEqual({ type: "Text", text: "Gear and Motor" });
+    expect(sent[1].expected).toBe(10);
+    answers[1](11);
+    await sleep(5);
+    expect(told()).toEqual([]);
+  });
+
+  it.each(["add", "row"])("a_text_not_sent_yet_goes_to_what_it_was_typed_for_when_the_tab_shows_another_entity: %s", async (mode) => {
+    const { sent, answers, answer } = slowEdits();
+    await openAxiom(mode, answer);
+    editor().textContent = "Gear";
+    // No click left the field: the target of the tab changed by itself.
+    await showAsset();
+    await until(() => sent.length === 1);
+    expect(sent[0].target).toEqual(forMachine(mode));
+    answers[0](10);
+    await sleep(5);
+    expect(told()).toEqual([]);
+  });
+
+  it("a_text_goes_out_when_its_tab_closes_and_a_refusal_is_told", async () => {
+    let refuse: (() => void) | undefined;
+    await openAxiom("row", (cmd) => (cmd === "edit_field" ? new Promise((_, no) => (refuse = () => no({ code: "Rejected", message: foreign("no such class") }))) : undefined));
+    editor().textContent = "Gear";
+    ws!.closeTab(ws!.active!);
+    await unmountTest(shown!);
+    await until(() => refuse !== undefined);
+    refuse!();
+    await sleep(5);
+    expect(told()).toEqual([expect.stringContaining("“Gear”: no such class")]);
+  });
+
+  it("saving_and_closing_send_what_is_typed_in_a_field_first", async () => {
+    const { sent, answers, answer } = slowEdits();
+    const calls: string[] = [];
+    await openAxiom("row", (cmd, args) => {
+      calls.push(cmd);
+      if (cmd === "save_all") return { saved: [3], failed: [] };
+      return answer(cmd, args);
+    });
+    editor().textContent = "Gear";
+    const saved = ws!.saving.saveAll();
+    await until(() => sent.length === 1);
+    expect(calls).not.toContain("save_all");
+    answers[0](4);
+    expect(await saved).toBe(true);
+    expect(calls.lastIndexOf("save_all")).toBeGreaterThan(calls.indexOf("edit_field"));
+    await until(() => document.querySelector("[contenteditable]") === null);
+
+    field("r:3:187").click();
+    await until(() => document.querySelector("[contenteditable]") !== null);
+    editor().textContent = "Motor";
+    const settled = ws!.saving.settleRequested(7);
+    await until(() => sent.length === 2);
+    expect(calls).not.toContain("answer_settle");
+    answers[1](5);
+    await settled;
+    expect(calls).toContain("answer_settle");
+  });
+
+  it("a_refused_text_in_a_field_counts_as_unsaved_and_is_told_by_a_save", async () => {
+    await openAxiom("row", (cmd) => {
+      if (cmd === "edit_field") throw { code: "Rejected", message: foreign("no such class") };
+      return cmd === "save_all" ? { saved: [], failed: [] } : undefined;
+    });
+    ws!.infos = () => [{ id: 3, path: shownAt("/p/mfg.ttl") }] as never;
+    editor().textContent = "Gear";
+    expect(await ws!.saving.saveAll()).toBe(false);
+    expect(editor().textContent).toBe("Gear");
+    expect(told()).toHaveLength(1);
+    expect(ws!.untakenPaths()).toEqual([shownAt("/p/mfg.ttl").path]);
+    key(editor(), "Escape");
+    flushSync();
+    expect(ws!.untakenPaths()).toEqual([]);
   });
 
   it("a_closed_tab_does_not_load_again", async () => {
@@ -864,6 +1083,83 @@ describe("entity tab", () => {
     expect(loads).toBe(1);
     await sleep(450);
     expect(loads).toBe(1);
+  });
+
+  it("a_text_put_back_after_a_refusal_is_told_no_more", async () => {
+    await mountMachine({ current: machineView(4) }, (cmd) => {
+      if (cmd === "edit_field") throw { code: "Rejected", message: foreign("no such class") };
+      return undefined;
+    });
+    field("r:3:86").click();
+    flushSync();
+    const was = editor().textContent;
+    editor().textContent = "Nope";
+    key(editor(), "Enter");
+    await until(() => document.querySelector('[data-row="r:3:86"]')?.textContent?.includes("no such class") ?? false);
+    editor().textContent = was;
+    editor().dispatchEvent(new FocusEvent("blur"));
+    flushSync();
+    await sleep(5);
+    expect(document.querySelector("[contenteditable]")).toBeNull();
+    expect(told()).toEqual([]);
+  });
+
+  it("a_refused_value_type_goes_with_its_field", async () => {
+    const sent: FieldEditDto[] = [];
+    await mountMachine({ current: noted(4, FIRST, SECOND) }, (cmd, args) => {
+      if (cmd === "value_types") return { revision: 4, languages: ["fr"], datatypes: [] };
+      if (cmd !== "edit_field") return undefined;
+      const { edit } = args as { edit: FieldEditDto };
+      sent.push(edit);
+      if (edit.value.type === "Annotation" && edit.value.value_type !== null) {
+        const message = foreign("does not suit");
+        throw { code: "Field", message, rejection: null, field: { message, range: null, part: "Text" }, unsaved: null };
+      }
+      return { revision: 4, label: foreign(""), effect: false, changed_docs: [], created: [], renamed: [] };
+    });
+    await openNote(1, "vf");
+    key(editor(), "Escape");
+    flushSync();
+    document.querySelector<HTMLElement>('[data-row="n:3:86:1"] .tcell button')!.click();
+    await until(() => document.querySelector(".topt") !== null);
+    document.querySelector<HTMLElement>(".topt")!.click();
+    await until(() => document.querySelector(".edhint")?.textContent?.includes("does not suit") ?? false);
+    // Another field takes the editing: the type is given up with the value it waited for.
+    field("r:3:187").click();
+    flushSync();
+    await sleep(5);
+    key(editor(), "Escape");
+    // The focus goes back to the row first.
+    await sleep(20);
+    const before = sent.length;
+    await openNote(1, "vf");
+    editor().textContent = "second, better";
+    key(editor(), "Enter");
+    await until(() => sent.length === before + 1);
+    expect(sent.at(-1)?.value).toEqual({ type: "Annotation", property: null, value: "second, better", value_type: null });
+  });
+
+  it("a_new_annotation_of_an_annotation_never_goes_to_another_one", async () => {
+    const views = { current: noted(4, "first", "second") };
+    const calls = await mountMachine(views);
+    document.querySelector<HTMLElement>('[data-row="r:3:86"] .kids')!.click();
+    await until(() => document.querySelector('[data-row="n:3:86:1"]') !== null);
+    document.querySelector<HTMLElement>('[data-focus="n:3:86:1"]')?.focus();
+    flushSync();
+    document.querySelector<HTMLElement>('[data-row="n:3:86:1"] [aria-label="Add Annotation"]')!.click();
+    await until(() => document.querySelector('[data-row="an:n:3:86:1"] [contenteditable]') !== null);
+    editor().textContent = "rdfs:comment";
+    key(editor(), "Enter");
+    await sleep(5);
+    editor().textContent = "typed for the second";
+    views.current = noted(5, "second");
+    await emitCore("ModelChanged", annotatedOnDisk(5));
+    await sleep(20);
+    expect(editor().textContent).toBe("typed for the second");
+    expect(document.querySelector(".edhint")?.textContent).not.toContain("Changed on Disk");
+    key(editor(), "Enter");
+    await until(() => calls.edits.length === 1);
+    expect(calls.edits[0].target).toEqual({ type: "AddAnnotation", id: { doc: 3, key: 86 }, annotation: "mark of second" });
   });
 
   it("the_next_field_after_one_whose_row_went_on_disk_is_of_the_view_as_it_is_now", async () => {
@@ -921,7 +1217,7 @@ describe("entity tab", () => {
       if (cmd !== "edit_field") return undefined;
       const { value } = (args as { edit: FieldEditDto }).edit;
       sent.push(value.type === "Text" ? value.text : "");
-      const applied = { revision: 4, label: foreign(""), effect: false, changed_docs: [], created: [] };
+      const applied = { revision: 4, label: foreign(""), effect: false, changed_docs: [], created: [], renamed: [] };
       return sent.length > 1 ? applied : new Promise((resolve) => (answer = () => resolve(applied)));
     });
     field("r:3:86").click();

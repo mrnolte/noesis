@@ -526,7 +526,7 @@ describe("reordering in the text", () => {
             return view;
           case "move_in_text":
             moved.push(args);
-            return { revision: view.revision, created: [] };
+            return { revision: view.revision, created: [], renamed: [] };
           case "undo_state":
             return { revision: view.revision, undo: null, redo: null, undo_len: 0, redo_len: 0 };
           default:

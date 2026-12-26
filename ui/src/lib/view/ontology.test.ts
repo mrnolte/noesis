@@ -70,7 +70,7 @@ async function mountMfg(view: OntologyView = annotated(), edit?: (edit: FieldEdi
           calls.edits.push(value);
           const answer = edit?.(value);
           if (answer !== undefined) return answer;
-          return { revision: view.revision, label: foreign(""), effect: false, changed_docs: [], created: [] };
+          return { revision: view.revision, label: foreign(""), effect: false, changed_docs: [], created: [], renamed: [] };
         }
         case "value_types":
           return { revision: view.revision, languages: ["de", "en", "x-unknown"], datatypes: [] };
@@ -383,7 +383,7 @@ describe("ontology view polish", () => {
 
   it("value_type_change_while_error", async () => {
     await mountMfg(annotated(), (edit) => {
-      if (edit.value.type === "Annotation" && edit.value.value_type.type === "Iri") throw fieldError("`About mfg.` is no valid IRI", "Text");
+      if (edit.value.type === "Annotation" && edit.value.value_type?.type === "Iri") throw fieldError("`About mfg.` is no valid IRI", "Text");
       return undefined;
     });
     const tag = () => document.querySelector<HTMLButtonElement>('[data-row="r:3:5"] .tag');
@@ -515,6 +515,47 @@ describe("ontology view polish", () => {
     await until(() => document.querySelector(".tr.add") === null);
   });
 
+  it("what_is_typed_for_a_prefix_goes_to_it_under_its_new_name", async () => {
+    const answers: (() => void)[] = [];
+    const calls = await mountMfg(annotated(), (edit) => {
+      const { target, value } = edit;
+      const renamed = target.type === "Prefix" && value.type === "Prefix" && target.name && value.name ? [{ before: target.name, after: value.name }] : [];
+      const revision = 4 + calls.edits.length;
+      return new Promise((resolve) => answers.push(() => resolve({ revision, label: foreign(""), effect: true, changed_docs: [3], created: [], renamed })));
+    });
+    const open = async (part: string) => {
+      document.querySelector<HTMLElement>(`.cell[data-key="p:bfo"] [aria-label="Edit Prefix ${part}"]`)?.click();
+      await until(() => document.querySelector(`[contenteditable][aria-label="Prefix ${part}"]`) !== null);
+      return document.querySelector<HTMLElement>("[contenteditable]")!;
+    };
+    const box = await open("Name");
+    box.textContent = "b:";
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await until(() => calls.edits.length === 1);
+    box.textContent = "bf:";
+    // The namespace takes the field before either is answered.
+    const namespace = await open("Namespace");
+    namespace.textContent = "http://bfo.example/";
+    namespace.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    answers[0]();
+    await until(() => calls.edits.length === 2);
+    answers[1]();
+    await until(() => calls.edits.length === 3);
+    answers[2]();
+    const sent = calls.edits.map(({ target, value }) => [target.type === "Prefix" && target.name, value]);
+    expect(sent[0]).toEqual(["bfo", { type: "Prefix", name: "b", namespace: null }]);
+    // Each under the name the prefix has by then, and neither brings the part of the other as the view still shows it.
+    expect(sent.slice(1).map(([, value]) => value)).toEqual(
+      expect.arrayContaining([
+        { type: "Prefix", name: "bf", namespace: null },
+        { type: "Prefix", name: null, namespace: "http://bfo.example/" },
+      ]),
+    );
+    expect(sent[1][0]).toBe("b");
+    expect(["b", "bf"]).toContain(sent[2][0]);
+    expect(sent[2][0]).toBe((sent[1][1] as { name: string | null }).name ?? "b");
+  });
+
   /** Opens the row to add of the group `title` and gives its fields `texts`, each with Enter. The core takes the last
    *  one, which makes the view `after`. */
   async function add(title: string, texts: string[], after: OntologyView) {
@@ -524,7 +565,7 @@ describe("ontology view polish", () => {
       if (cmd !== "edit_field") return undefined;
       view = after;
       void emitCore("ModelChanged", { ...changedOnDisk(after.revision), label: foreign("Add"), undo_forgotten: [] });
-      return { revision: after.revision, label: foreign(""), effect: true, changed_docs: [3], created: [] };
+      return { revision: after.revision, label: foreign(""), effect: true, changed_docs: [3], created: [], renamed: [] };
     });
     const head = [...document.querySelectorAll<HTMLElement>(".grp-h, .sec-h")].find((h) => h.textContent?.includes(title));
     head?.querySelector<HTMLButtonElement>(".add")?.click();

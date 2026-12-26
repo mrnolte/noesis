@@ -16,12 +16,14 @@ import { MissingDeclarations } from "./declarations.svelte";
 import { AxiomKeys } from "./persist.svelte";
 import { ScopeFilters } from "./scopes.svelte";
 import { ValueTypesCache } from "../view/context";
+import { FieldEdits } from "../view/fieldedits.svelte";
 import { EditorGroups } from "./groups.svelte";
 import { Saving } from "./saving.svelte";
 import type { ClosedTab, Selection, Tab, ViewHandle, Workspace } from "./workspace.svelte";
 import type { InputQueue } from "../source/input";
 
-/** What the session needs of a source editor's input: a queue, or what is held while the editor is built anew. */
+/** What the session needs of typed input: the queue of a source editor, what is held while the editor is built anew, or
+ *  a field of a view being edited. */
 export type SourceInput = Pick<InputQueue, "doc" | "base" | "settle" | "end" | "holdsUntaken" | "hasPending" | "inputMark" | "drained">;
 
 export class ProjectSession {
@@ -49,6 +51,8 @@ export class ProjectSession {
   readonly undoLoads = new Requests();
   /** The value types of the documents, for the fields of the views. */
   readonly valueTypes = new ValueTypesCache();
+  /** The edits of the fields of the views. */
+  readonly fieldEdits = new FieldEdits(() => this.alive);
   /** The documents whose undo steps the last change on disk took; the status bar shows it. */
   undoForgotten: number[] = $state([]);
   /** Documents with unsaved changes whose files changed on disk; the core kept them, `saving` asks. */
@@ -83,8 +87,8 @@ export class ProjectSession {
   tabScroll: Record<string, number> = {};
   /** The editor tabs, by tab id (not reactive). */
   readonly views = new Map<string, ViewHandle>();
-  /** The input of the source editors not yet answered, also of editors gone meanwhile; saving sends it first, and it
-   *  ends with the session (not reactive). */
+  /** The input of the source editors and of the fields being edited that is not yet answered, also of ones gone
+   *  meanwhile; saving sends it first, and it ends with the session (not reactive). */
   readonly inputs = new Set<SourceInput>();
   /** The source editors, by tab id (not reactive). */
   readonly sources = new Map<string, import("@codemirror/view").EditorView>();

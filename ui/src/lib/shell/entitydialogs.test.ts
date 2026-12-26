@@ -94,7 +94,7 @@ describe("New Entity", () => {
         sent.push({ key, expected });
         if (key !== keyOf(request) || expected !== now.revision) throw previewChanged;
         made.push(request);
-        return { applied: { revision: 5, label: foreign("New Class"), effect: true, created: [] }, iri: request.iri ?? "http://e/mfg#CuttingTool" };
+        return { applied: { revision: 5, label: foreign("New Class"), effect: true, created: [], renamed: [] }, iri: request.iri ?? "http://e/mfg#CuttingTool" };
       }
       return null;
     });
@@ -479,7 +479,7 @@ describe("Move Axioms", () => {
       }
       if (cmd !== "move_axioms") return null;
       expected.push((args as { expected: number }).expected);
-      if (expected.length > 1) return { revision: 6, label: foreign("Move Axiom to mfg"), effect: true, created: [] };
+      if (expected.length > 1) return { revision: 6, label: foreign("Move Axiom to mfg"), effect: true, created: [], renamed: [] };
       revision = 5;
       return conflict();
     });
@@ -506,7 +506,7 @@ describe("Move Axioms", () => {
       if (cmd === "preview_delete_entities") return { revision, removed: [{ doc: 1, key: 7 }], per_document: [[1, "mfg", revision]], checks: [] };
       if (cmd !== "delete_entities") return null;
       expected.push((args as { expected: number }).expected);
-      if (expected.length > 1) return { revision: 6, label: foreign("Delete Class A"), effect: true, created: [] };
+      if (expected.length > 1) return { revision: 6, label: foreign("Delete Class A"), effect: true, created: [], renamed: [] };
       revision = 5;
       return conflict();
     });
@@ -540,7 +540,7 @@ describe("Move Axioms", () => {
       }
       if (cmd === "move_axioms") {
         moved.push(args);
-        return { revision: 5, label: foreign("Move 2 Axioms to mfg-de"), effect: true, created: [] };
+        return { revision: 5, label: foreign("Move 2 Axioms to mfg-de"), effect: true, created: [], renamed: [] };
       }
       return null;
     });

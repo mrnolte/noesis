@@ -53,7 +53,7 @@ describe("a change RDF reads back differently", () => {
     const calls: [string, unknown][] = [];
     mockIPC((cmd, args) => {
       calls.push([cmd, args]);
-      if (cmd === "accept_read_back") return { revision: 6, changed: [], created: [] };
+      if (cmd === "accept_read_back") return { revision: 6, changed: [], created: [], renamed: [] };
       if (cmd === "undo_state") return { revision: 6, undo: foreign("Move"), redo: null, undo_len: 1, redo_len: 0 };
       return null;
     });

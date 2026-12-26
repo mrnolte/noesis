@@ -210,6 +210,7 @@ fn a_keyword_typed_twice_is_no_class() {
     let view = entity(&open, "C");
     let edited = open.core.edit_field(edit(
         FieldTarget::AddToEntity {
+            doc: current(&open).map(Into::into),
             iri: format!("{MAIN}C"),
             group: "class.subClassOf".to_owned(),
         },
@@ -379,6 +380,7 @@ fn added_row_goes_to_current_ontology() {
         .core
         .edit_field(edit(
             FieldTarget::AddToEntity {
+                doc: current(&open).map(Into::into),
                 iri: format!("{MAIN}C"),
                 group: "class.subClassOf".to_owned(),
             },
@@ -396,15 +398,16 @@ fn added_row_goes_to_current_ontology() {
         .core
         .edit_field(edit(
             FieldTarget::AddToEntity {
+                doc: current(&open).map(Into::into),
                 iri: format!("{MAIN}C"),
                 group: "annotations".to_owned(),
             },
             FieldValueDto::Annotation {
-                property: "rdfs:label".to_owned(),
-                value: "Ce".to_owned(),
-                value_type: ValueTypeDto::Language {
+                property: Some("rdfs:label".to_owned()),
+                value: Some("Ce".to_owned()),
+                value_type: Some(ValueTypeDto::Language {
                     tag: "fr".to_owned(),
-                },
+                }),
             },
             view.revision,
         ))
@@ -496,9 +499,9 @@ fn field_edit_on_read_only_row_is_rejected() {
                 subject: Some("http://purl.obolibrary.org/obo/BFO_0000040".to_owned()),
             },
             FieldValueDto::Annotation {
-                property: "rdfs:label".to_owned(),
-                value: "changed".to_owned(),
-                value_type: ValueTypeDto::Plain,
+                property: Some("rdfs:label".to_owned()),
+                value: Some("changed".to_owned()),
+                value_type: Some(ValueTypeDto::Plain),
             },
             view.revision,
         ))
@@ -640,9 +643,9 @@ fn field_parse_error_is_structured() {
                 subject: None,
             },
             FieldValueDto::Annotation {
-                property: "nope:label".to_owned(),
-                value: "B".to_owned(),
-                value_type: ValueTypeDto::Plain,
+                property: Some("nope:label".to_owned()),
+                value: Some("B".to_owned()),
+                value_type: Some(ValueTypeDto::Plain),
             },
             view.revision,
         ))
@@ -665,9 +668,9 @@ fn value_type_iri_takes_only_an_iri() {
         subject: None,
     };
     let as_iri = |value: &str| FieldValueDto::Annotation {
-        property: "rdfs:label".to_owned(),
-        value: value.to_owned(),
-        value_type: ValueTypeDto::Iri,
+        property: Some("rdfs:label".to_owned()),
+        value: Some(value.to_owned()),
+        value_type: Some(ValueTypeDto::Iri),
     };
     // A literal whose text is no IRI keeps its value: the type change does not make one of it with the default
     // prefix.
@@ -718,11 +721,11 @@ fn axiom_annotation_edit() {
                 subject: None,
             },
             FieldValueDto::Annotation {
-                property: "rdfs:comment".to_owned(),
-                value: "Because of A.".to_owned(),
-                value_type: ValueTypeDto::Language {
+                property: Some("rdfs:comment".to_owned()),
+                value: Some("Because of A.".to_owned()),
+                value_type: Some(ValueTypeDto::Language {
                     tag: "en".to_owned(),
-                },
+                }),
             },
             view.revision,
         ))
@@ -741,9 +744,9 @@ fn axiom_annotation_edit() {
                 annotation: mark,
             },
             FieldValueDto::Annotation {
-                property: "rdfs:seeAlso".to_owned(),
-                value: "<http://example.org/main#C>".to_owned(),
-                value_type: ValueTypeDto::Iri,
+                property: Some("rdfs:seeAlso".to_owned()),
+                value: Some("<http://example.org/main#C>".to_owned()),
+                value_type: Some(ValueTypeDto::Iri),
             },
             view.revision,
         ))
@@ -780,9 +783,9 @@ fn an_edit_of_an_annotation_never_reaches_another_one() {
     let axiom = || row(&entity(&open, "B"), "class.subClassOf", "A").clone();
     let id = axiom().id;
     let note = |value: &str| FieldValueDto::Annotation {
-        property: "rdfs:comment".to_owned(),
-        value: value.to_owned(),
-        value_type: ValueTypeDto::Plain,
+        property: Some("rdfs:comment".to_owned()),
+        value: Some(value.to_owned()),
+        value_type: Some(ValueTypeDto::Plain),
     };
     let send = |target: FieldTarget, value: FieldValueDto| {
         let revision = entity(&open, "B").revision;
@@ -844,6 +847,203 @@ fn an_edit_of_an_annotation_never_reaches_another_one() {
         assert!(error.to_string().contains("no longer exists"), "{error}");
         assert_eq!(axiom().annotations, left);
     }
+}
+
+/// An edit names the part that was typed in; the rest is that of the annotation it is for.
+#[test]
+fn an_edit_of_one_part_of_an_annotation_leaves_the_others() {
+    let open = project();
+    let axiom = || row(&entity(&open, "B"), "class.subClassOf", "A").clone();
+    let id = axiom().id;
+    let send = |target: FieldTarget, value: FieldValueDto| {
+        let revision = entity(&open, "B").revision;
+        open.core.edit_field(edit(target, value, revision))
+    };
+    let part = |property: Option<&str>, value: Option<&str>, value_type: Option<ValueTypeDto>| {
+        FieldValueDto::Annotation {
+            property: property.map(str::to_owned),
+            value: value.map(str::to_owned),
+            value_type,
+        }
+    };
+    let de = ValueTypeDto::Language {
+        tag: "de".to_owned(),
+    };
+    let to_axiom = FieldTarget::AddAnnotation {
+        id,
+        annotation: None,
+    };
+    send(
+        to_axiom.clone(),
+        part(Some("rdfs:label"), Some("eins"), Some(de.clone())),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let annotation = |property: &str| -> NestedAnnotation {
+        let annotations = axiom().annotations;
+        let found = annotations
+            .into_iter()
+            .find(|a| a.cell.property.text() == property);
+        found.unwrap_or_else(|| panic!("no {property}"))
+    };
+    let says = |property: &str| {
+        let cell = annotation(property).cell;
+        (cell.value.text, cell.value.value_type)
+    };
+    let of = |property: &str| FieldTarget::Row {
+        id,
+        annotation: Some(annotation(property).mark),
+        subject: None,
+    };
+    let edits = [
+        (
+            part(None, Some("zwei"), None),
+            "rdfs:label",
+            ("zwei", de.clone()),
+        ),
+        (
+            part(Some("rdfs:seeAlso"), None, None),
+            "rdfs:seeAlso",
+            ("zwei", de),
+        ),
+        (
+            part(None, None, Some(ValueTypeDto::Plain)),
+            "rdfs:seeAlso",
+            ("zwei", ValueTypeDto::Plain),
+        ),
+        (
+            part(None, Some(":A"), Some(ValueTypeDto::Iri)),
+            "rdfs:seeAlso",
+            (&*format!("{MAIN}A"), ValueTypeDto::Iri),
+        ),
+        // The IRI itself stays, however it is written.
+        (
+            part(Some("rdfs:label"), None, None),
+            "rdfs:label",
+            (&*format!("{MAIN}A"), ValueTypeDto::Iri),
+        ),
+    ];
+    let mut property = "rdfs:label";
+    for (value, now, (text, value_type)) in edits {
+        send(of(property), value).unwrap_or_else(|e| panic!("{e}"));
+        property = now;
+        assert_eq!(says(property), (text.to_owned(), value_type));
+        assert_eq!(axiom().annotations.len(), 2);
+    }
+    // A new one has nothing to leave: it needs its property.
+    let error = send(to_axiom, part(None, Some("x"), None)).err();
+    assert!(
+        matches!(&error, Some(ApiError::Field(f)) if f.part == FieldPart::Property),
+        "{error:?}"
+    );
+}
+
+/// The answer names the marks as they are after the edit: also those of the annotations around the changed one and
+/// inside it.
+#[test]
+fn an_edit_tells_the_marks_it_changed() {
+    let dir = folder();
+    // RDF does not hold annotations of annotations in every combination.
+    let path = dir.path.join("notes.ofn");
+    let text = format!(
+        "Prefix(:=<{MAIN}>)\nPrefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)\nOntology(<http://example.org/notes>\n\
+         Declaration(Class(<{MAIN}A>))\nDeclaration(Class(<{MAIN}B>))\n\
+         SubClassOf(Annotation(rdfs:comment \"Because.\") <{MAIN}B> <{MAIN}A>)\n)\n"
+    );
+    fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
+    let open = open(&path);
+    let axiom = || row(&entity(&open, "B"), "class.subClassOf", "A").clone();
+    let id = axiom().id;
+    let note = |value: &str| FieldValueDto::Annotation {
+        property: Some("rdfs:comment".to_owned()),
+        value: Some(value.to_owned()),
+        value_type: None,
+    };
+    let send = |target: FieldTarget, value: FieldValueDto| {
+        let revision = entity(&open, "B").revision;
+        let applied = open.core.edit_field(edit(target, value, revision));
+        applied.unwrap_or_else(|e| panic!("{e}"))
+    };
+    /// Every annotation of `list` as (text, mark).
+    fn all(list: &[NestedAnnotation]) -> Vec<(String, String)> {
+        list.iter()
+            .flat_map(|a| {
+                let own = (a.cell.value.text.clone(), a.mark.clone());
+                std::iter::once(own).chain(all(&a.annotations))
+            })
+            .collect()
+    }
+    let marks = || all(&axiom().annotations);
+    let mark = |text: &str| {
+        let found = marks().into_iter().find(|(known, _)| known == text);
+        found.unwrap_or_else(|| panic!("no {text}")).1
+    };
+    let on = |text: &str| FieldTarget::AddAnnotation {
+        id,
+        annotation: Some(mark(text)),
+    };
+    let of = |text: &str| FieldTarget::Row {
+        id,
+        annotation: Some(mark(text)),
+        subject: None,
+    };
+    let to_axiom = FieldTarget::AddAnnotation {
+        id,
+        annotation: None,
+    };
+    // One of the axiom's own changes no other.
+    assert_eq!(send(to_axiom, note("beside")).renamed, []);
+    send(on("beside"), note("in it"));
+    send(on("in it"), note("innermost"));
+
+    for (old, new) in [("in it", "in between"), ("beside", "besides")] {
+        let before = marks();
+        let told = send(of(old), note(new)).renamed;
+        let mut expected: Vec<(String, String)> = before
+            .iter()
+            .filter(|(text, _)| text != "Because.")
+            .map(|(text, was)| (was.clone(), mark(if text == old { new } else { text })))
+            .collect();
+        let mut told: Vec<(String, String)> =
+            told.into_iter().map(|m| (m.before, m.after)).collect();
+        expected.sort();
+        told.sort();
+        assert_eq!(told, expected, "{old}");
+    }
+    // Taken out, it has no mark any more; the one it was in has another.
+    let (around, gone) = (mark("besides"), mark("in between"));
+    let told = send(of("in between"), FieldValueDto::Delete).renamed;
+    assert_eq!(told.len(), 1);
+    assert_eq!(
+        (&told[0].before, &told[0].after),
+        (&around, &mark("besides"))
+    );
+    assert_ne!(told[0].before, gone);
+}
+
+/// An add row belongs to the ontology that was the current one when it was filled in.
+#[test]
+fn an_added_row_goes_to_the_ontology_it_names() {
+    let open = project();
+    let (main, extra) = (doc(&open, "main.ttl"), doc(&open, "extra.ttl"));
+    assert_eq!(current(&open), Some(main));
+    let add = |doc: Option<DocIdDto>| {
+        open.core.edit_field(edit(
+            FieldTarget::AddToEntity {
+                doc,
+                iri: format!("{MAIN}C"),
+                group: "class.subClassOf".to_owned(),
+            },
+            text("A"),
+            entity(&open, "C").revision,
+        ))
+    };
+    let applied = add(Some(extra.into())).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(applied.created[0].doc, extra.into());
+    let error = add(None).err();
+    assert!(
+        matches!(&error, Some(ApiError::Field(f)) if f.part == FieldPart::Field),
+        "{error:?}"
+    );
 }
 
 #[test]
@@ -1601,9 +1801,9 @@ fn unchanged_fields_have_no_effect_on_the_corpus() {
                         FieldKind::Annotation => {
                             let cell = row.annotation.as_ref().unwrap_or_else(|| panic!("cell"));
                             FieldValueDto::Annotation {
-                                property: cell.property.text().to_owned(),
-                                value: field.text.clone(),
-                                value_type: cell.value.value_type.clone(),
+                                property: Some(cell.property.text().to_owned()),
+                                value: Some(field.text.clone()),
+                                value_type: Some(cell.value.value_type.clone()),
                             }
                         }
                         other => panic!("{other:?} in an entity view"),
@@ -1642,9 +1842,9 @@ fn unchanged_fields_have_no_effect_on_the_corpus() {
                             subject: None,
                         },
                         FieldValueDto::Annotation {
-                            property: cell.property.text().to_owned(),
-                            value: cell.value.text.clone(),
-                            value_type: cell.value.value_type.clone(),
+                            property: Some(cell.property.text().to_owned()),
+                            value: Some(cell.value.text.clone()),
+                            value_type: Some(cell.value.value_type.clone()),
                         },
                         view.revision,
                     ))
@@ -1808,6 +2008,7 @@ fn toggling_a_characteristic_adds_and_undo_removes_it() {
     let toggle = |on: bool, revision: RevisionDto| {
         open.core.edit_field(edit(
             FieldTarget::AddToEntity {
+                doc: current(&open).map(Into::into),
                 iri: format!("{MAIN}hasPart"),
                 group: group.to_owned(),
             },

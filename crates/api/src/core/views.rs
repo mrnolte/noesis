@@ -154,18 +154,22 @@ impl Core {
         self.inner.tasks.user_input();
         let state = self.project()?;
         let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
-        let Some(tx) = plan_edit(&state, &snapshot, &sources, &edit)? else {
+        let Some((tx, renamed)) = plan_edit(&state, &snapshot, &sources, &edit)? else {
             return Ok(AppliedDto::none(snapshot.revision()));
         };
         let docs = tx.documents();
         if !self.inner.mapping.any_pending(docs.iter().copied()) {
-            return self.apply(tx);
+            let applied = self.apply(tx)?;
+            return Ok(AppliedDto { renamed, ..applied });
         }
         // Planned on a document whose text was pending: once it is there, plan again on it.
         self.inner.mapping.wait(&docs)?;
         let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
         match plan_edit(&state, &snapshot, &sources, &edit)? {
-            Some(tx) => self.apply(tx),
+            Some((tx, renamed)) => {
+                let applied = self.apply(tx)?;
+                Ok(AppliedDto { renamed, ..applied })
+            }
             None => Ok(AppliedDto::none(snapshot.revision())),
         }
     }

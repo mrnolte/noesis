@@ -137,20 +137,69 @@ function annotationOf(row: Row, path: number[]): NestedAnnotation | undefined {
   return found;
 }
 
-/** Whether `view` has what the item `key` of the view `before` with a field is of: the axiom and, at the same place, the
- *  same annotation of it, the prefix, the IRIs of the ontology, or the group a row is added to. */
-export function holds(view: Arranged, key: string, before: Arranged): boolean {
+/** The place in its row of the annotation the item `key` is of. */
+function pathOf(key: string): number[] | undefined {
+  return /^(?:an:)?n:\d+:\d+:([\d.]+)$/.exec(key)?.[1].split(".").map(Number);
+}
+
+/** The annotation with the mark `mark` in `list` or inside one of it. */
+export function marked(list: NestedAnnotation[], mark: string): NestedAnnotation | null {
+  for (const one of list) {
+    const found = one.mark === mark ? one : marked(one.annotations, mark);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** Whether `view` has what the item `key` of the view `before` with a field is of: the axiom and, wherever it stands
+ *  now, the annotation of it with the mark `mark`; the prefix, the IRIs of the ontology, or the group a row is added
+ *  to. Without a mark the annotation is the one `before` has at the place. */
+export function holds(view: Arranged, key: string, before: Arranged, mark: string | null): boolean {
   const axiom = axiomOfKey(key);
   if (axiom !== null) {
     const row = rowOf(view, axiom);
-    const path = /^(?:an:)?n:\d+:\d+:([\d.]+)$/.exec(key)?.[1].split(".").map(Number);
+    const path = pathOf(key);
     if (row === undefined || path === undefined) return row !== undefined;
     const old = rowOf(before, axiom);
-    return old !== undefined && annotationOf(row, path)?.mark === annotationOf(old, path)?.mark;
+    const known = mark ?? (old && annotationOf(old, path)?.mark);
+    return known !== undefined && marked(row.annotations, known) !== null;
   }
   const groups = view.sections.flatMap((section) => section.groups);
   if (key.startsWith("a:")) return groups.some((group) => key === `a:${group.id}` && group.add !== null);
   return groups.some((group) => group.entries.some((entry) => entryKey(entry) === key));
+}
+
+/** `list` with the annotation with the mark `mark` at the place `path`, below `at`; the others keep their order. */
+function placed(list: NestedAnnotation[], path: number[], mark: string, at: number[]): NestedAnnotation[] {
+  const [here, ...below] = path;
+  const has = (one: NestedAnnotation) => marked([one], mark) !== null;
+  const held = here === undefined ? undefined : list.find(has);
+  const others = list.filter((one) => one !== held);
+  const all = others.map((one, i) => [one, held !== undefined && i >= here ? i + 1 : i] as const);
+  if (held !== undefined) all.splice(Math.min(here, all.length), 0, [held, here]);
+  return all.map(([one, i]) => {
+    const own = [...at, i];
+    return { ...one, path: own, annotations: placed(one.annotations, one === held ? below : [], mark, own) };
+  });
+}
+
+/** `items` with the annotation being edited, that with the mark `mark`, at the place `key` its field was opened at: a
+ *  change of the axiom can give it another one, and the field would show beside or instead of a neighbour. */
+export function keepPlace(items: Item[], key: string | null, mark: string | null, state: Folding): Item[] {
+  const path = key === null ? undefined : pathOf(key);
+  if (key === null || path === undefined || mark === null) return items;
+  const axiom = axiomOfKey(key);
+  const isNested = (it: Item) => (it.type === "nested" || it.type === "addNested") && axiomKey(it.row.id) === axiom;
+  const from = items.findIndex(isNested);
+  const first = items[from];
+  if (first === undefined || (first.type !== "nested" && first.type !== "addNested")) return items;
+  if (annotationOf(first.row, path)?.mark === mark || marked(first.row.annotations, mark) === null) return items;
+  let to = from;
+  while (to < items.length && isNested(items[to])) to++;
+  const row = { ...first.row, annotations: placed(first.row.annotations, path, mark, []) };
+  const own: Item[] = [];
+  nested(own, row, row.annotations, 1, state, entryKey({ type: "row", row }), first.group);
+  return [...items.slice(0, from), ...own, ...items.slice(to)];
 }
 
 /** The key of a nested annotation of `row` at `path`. */

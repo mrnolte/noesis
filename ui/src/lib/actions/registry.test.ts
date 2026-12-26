@@ -551,7 +551,7 @@ describe("keys of the window", () => {
 
     it("a_field_of_a_view_keeps_undo_but_save_runs", async () => {
       const saved = await undoAndSave(() => {
-        mountTest(FieldBox, { target: document.body, props: { editing: true, text: "Machine", editable: true, label: "Label", oncommit: async () => null } });
+        mountTest(FieldBox, { target: document.body, props: { editing: true, text: "Machine", editable: true, label: "Label", onopen: () => ({ doc: null, commit: async () => null }) } });
         flushSync();
         return document.querySelector<HTMLElement>('[contenteditable="plaintext-only"]')!;
       });

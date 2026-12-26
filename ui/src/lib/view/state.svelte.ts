@@ -14,7 +14,7 @@ import { TabProblems } from "../problems/problems.svelte";
 import { Selection } from "../select/selection.svelte";
 import { EXTERNAL_CHANGE, type Tab, type Workspace } from "../shell/workspace.svelte";
 import { Editing } from "./editing.svelte";
-import { axiomOfKey, flatten, holds, rowOf, type Item } from "./flatten";
+import { axiomOfKey, flatten, holds, keepPlace, rowOf, type Item } from "./flatten";
 import type { RowInfo } from "./menus";
 import { arrangeEntity, arrangeOntology, axiomKey, countRows, onlyDocuments, onlyRows, patchEntity, patchOntology, pending, rowsOf, withRows, type Arranged } from "./model";
 import { TableScroll } from "./tables.svelte";
@@ -119,7 +119,7 @@ export class ViewState {
   /** How many axioms the filter leaves out of the view. */
   readonly hidden = $derived(this.view && this.shownView && this.shownView !== this.view ? countRows(this.view) - countRows(this.shownView) : 0);
 
-  readonly items = $derived.by(() => {
+  private readonly flat = $derived.by(() => {
     void this.foldVersion;
     const view = this.view;
     if (!view) return [];
@@ -131,6 +131,9 @@ export class ViewState {
     this.parts.flatten += performance.now() - start;
     return this.withoutRemoving(out);
   });
+
+  /** What the view shows, one below the other. The same list as long as nothing of it changes, whatever is edited. */
+  readonly items = $derived(keepPlace(this.flat, this.editing.row, this.editing.mark, untrack(() => this.current.folding)));
 
   /** The place of each item in `items` by its key; keys are unique in the list. */
   private readonly itemIndex = $derived(new Map(this.items.map((it, i) => [it.key, i] as const)));
@@ -233,7 +236,8 @@ export class ViewState {
   private holdsBack(next: Arranged): boolean {
     const { row } = this.editing;
     if (row === null || this.view === null || (next.revision <= this.heard && this.onDisk <= this.view.revision)) return false;
-    if (!holds(this.view, row, this.view) || holds(next, row, this.view)) return false;
+    const { mark } = this.editing;
+    if (!holds(this.view, row, this.view, mark) || holds(next, row, this.view, mark)) return false;
     this.editing.taken = row;
     return true;
   }

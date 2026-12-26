@@ -5,9 +5,9 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import OntologyChooser from "../shell/OntologyChooser.svelte";
-import { Workspace } from "../shell/workspace.svelte";
-import { coreActions } from "./context";
+import { FieldEdit, FieldEdits } from "./fieldedits.svelte";
 import { entityScope, everything, filters, scopeFrom, scopeMenu, scopeTo, shownChosen, toggled, type ScopeSetting } from "../shell/scope";
+import { Workspace } from "../shell/workspace.svelte";
 import type { DocumentInfo, Row } from "../api/bindings";
 import { onlyDocuments, onlyRows, type Arranged } from "./model";
 import { cleanUp, mountTest } from "../../test/helpers";
@@ -18,12 +18,13 @@ afterEach(() => cleanUp());
 describe("add flicker", () => {
   it("ui_edit_field_stays_until_the_view_shows_the_change", async () => {
     mockWindows("main");
-    mockIPC(() => ({ revision: 2 }));
+    mockIPC(() => ({ revision: 2, effect: true, renamed: [] }));
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => (release = resolve));
-    const core = coreActions(() => new Workspace(), () => 1, () => gate);
+    const view = { live: true, revision: () => 1, here: () => true, settled: () => gate };
+    const field = new FieldEdit(new FieldEdits(() => true), { type: "Prefix", doc: 0, name: null }, view);
     let done = false;
-    const edit = core.edit({ type: "Prefix", doc: 0, name: null }, { type: "Prefix", name: "a", namespace: "http://a/" }).then((r) => {
+    const edit = field.send({ type: "Prefix", name: "a", namespace: "http://a/" }).then((r) => {
       done = true;
       return r;
     });

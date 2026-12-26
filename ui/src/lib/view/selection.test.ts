@@ -35,7 +35,7 @@ async function mountMfg(): Promise<TransactionDto[]> {
           return view;
         case "execute":
           executed.push((args as { tx: TransactionDto }).tx);
-          return { revision: view.revision + 1, label: foreign(""), effect: true, created: [] };
+          return { revision: view.revision + 1, label: foreign(""), effect: true, created: [], renamed: [] };
         case "undo_state":
           return { revision: view.revision, undo: null, redo: null, undo_len: 0, redo_len: 0 };
         default:

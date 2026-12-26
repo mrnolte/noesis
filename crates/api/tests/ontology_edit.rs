@@ -60,9 +60,9 @@ fn view(open: &Open, doc: DocId) -> OntologyView {
 
 fn annotation(property: &str, value: &str, value_type: ValueTypeDto) -> FieldValueDto {
     FieldValueDto::Annotation {
-        property: property.to_owned(),
-        value: value.to_owned(),
-        value_type,
+        property: Some(property.to_owned()),
+        value: Some(value.to_owned()),
+        value_type: Some(value_type),
     }
 }
 
@@ -299,10 +299,44 @@ fn add_prefix(open: &Open, o: DocId, name: &str) -> Result<(), ApiError> {
             name: None,
         },
         FieldValueDto::Prefix {
-            name: name.to_owned(),
-            namespace: "http://bla.example/".to_owned(),
+            name: Some(name.to_owned()),
+            namespace: Some("http://bla.example/".to_owned()),
         },
     )
+}
+
+#[test]
+fn an_edit_of_one_part_of_a_prefix_leaves_the_other() {
+    let (_dir, project, o) = turtle_project();
+    add_prefix(&project, o, "one").unwrap_or_else(|e| panic!("{e}"));
+    let change = |of: &str, name: Option<&str>, namespace: Option<&str>| {
+        let target = FieldTarget::Prefix {
+            doc: o.into(),
+            name: Some(of.to_owned()),
+        };
+        let value = FieldValueDto::Prefix {
+            name: name.map(str::to_owned),
+            namespace: namespace.map(str::to_owned),
+        };
+        edit(&project, &view(&project, o), target, value)
+    };
+    let namespace = |name: &str| {
+        let prefixes = view(&project, o).prefixes;
+        let found = prefixes.into_iter().find(|p| p.name == name);
+        found.map(|p| p.namespace)
+    };
+    change("one", None, Some("http://new.example/")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(namespace("one").as_deref(), Some("http://new.example/"));
+    change("one", Some("two"), None).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(namespace("one"), None);
+    assert_eq!(namespace("two").as_deref(), Some("http://new.example/"));
+    // Gone, it does not come back.
+    let error = change("one", None, Some("http://other.example/")).err();
+    assert!(
+        matches!(&error, Some(ApiError::Field(f)) if f.part == FieldPart::Field),
+        "{error:?}"
+    );
+    assert_eq!(namespace("one"), None);
 }
 
 #[test]

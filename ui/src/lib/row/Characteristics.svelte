@@ -23,7 +23,7 @@
       disabled={!enabled}
       title={locked ? t("characteristic-inherited") : on ? t("characteristic-remove", { name: worded(group.title) }) : t("characteristic-make", { name: worded(group.title) })}
       onclick={() =>
-        ctx.subject !== null && ctx.edit({ type: "AddToEntity", iri: ctx.subject, group: group.id }, { type: "Toggle", on: !on })}
+        ctx.subject !== null && ctx.edit({ type: "AddToEntity", doc: ctx.ws.current, iri: ctx.subject, group: group.id }, { type: "Toggle", on: !on })}
     >
       {#if locked}<span class="lk">{@html icons.lock}</span>{/if}{worded(group.title)}
     </button>

@@ -5,13 +5,14 @@
   import { focusedElement } from "../focus.svelte";
   import LockMark from "./LockMark.svelte";
   import Warning from "./icons/Warning.svelte";
-  import type { AnnotationCell, FieldError, FieldKind, FieldValueDto, Message, NestedAnnotation, Row, ValueTypeDto } from "../api/bindings";
+  import type { AnnotationCell, FieldError, FieldKind, FieldTarget, Message, NestedAnnotation, Row, ValueTypeDto } from "../api/bindings";
   import { icons } from "../icons";
   import { kindLabel } from "../kinds";
   import type { RowInfo } from "../view/menus";
   import type { VGroup } from "../view/model";
-  import { tab } from "../view/context";
-  import { entryKey, nestedKey } from "../view/flatten";
+  import { tab, type FieldText } from "../view/context";
+  import type { FieldEdit } from "../view/fieldedits.svelte";
+  import { marked, entryKey, nestedKey } from "../view/flatten";
   import FieldBox from "./FieldBox.svelte";
   import RichText from "./RichText.svelte";
   import Tokens from "./Tokens.svelte";
@@ -42,15 +43,31 @@
   /** What the problems of the view mark in this row. */
   const marks = $derived(row ? marksForRow(row, ctx.problems.ofAxiom(row.id)) : null);
   const editable = $derived(row?.provenance.editable ?? true);
+
+  const editingKey = (part: string): boolean => ctx.editing.is(key, part);
+  /** The edit of the field that was opened last. */
+  let edit = $state.raw<FieldEdit | null>(null);
+  /** The edit of the open field. */
+  const held = $derived(editingKey("property") || editingKey("value") ? edit : null);
+  /** The annotation at the place of the row: the row itself, or the one a new annotation is of. */
+  const placed = $derived(props.mode === "nested" ? props.annotation : props.mode === "addNested" ? props.to : null);
+  /** The annotation the row is of. While a field is open that is the one it was opened for, wherever it stands by now:
+   *  a change of the axiom can put another one at the place of the row. */
+  const found = $derived(held === null || held.mark === null ? placed : marked(row?.annotations ?? [], held.mark));
+  let last: NestedAnnotation | null = null;
+  const annotation = $derived(found === null && held !== null ? last : (last = found));
+  /** The annotation of the open field is no more, and no own change made it another one. */
+  const gone = $derived(held !== null && held.mark !== null && found === null && !held.changing);
+
   const cell: AnnotationCell | null = $derived(
-    props.mode === "nested" ? props.annotation.cell : props.mode === "row" ? (row?.annotation ?? null) : null,
+    props.mode === "nested" ? (annotation?.cell ?? null) : props.mode === "row" ? (row?.annotation ?? null) : null,
   );
-  const fields = $derived(props.mode === "nested" ? props.annotation.fields : props.mode === "row" ? props.row.fields : []);
+  const fields = $derived(props.mode === "nested" ? (annotation?.fields ?? []) : props.mode === "row" ? props.row.fields : []);
   const field = $derived(fields[0] ?? null);
   const addKind: FieldKind | null = $derived(
     props.mode === "add" ? props.group.add : props.mode === "addNested" ? "Annotation" : null,
   );
-  const annotations = $derived(props.mode === "nested" ? props.annotation.annotations : props.mode === "row" ? props.row.annotations : []);
+  const annotations = $derived(props.mode === "nested" ? (annotation?.annotations ?? []) : props.mode === "row" ? props.row.annotations : []);
   const doc = $derived(row ? ctx.ws.documents.get(row.provenance.doc) : undefined);
   const current = $derived(row !== null && row.provenance.doc === ctx.ws.current);
   /** Ontology annotations and general class axioms belong to the document of the view: no ontology tag. */
@@ -62,67 +79,42 @@
   /** A value type the value does not suit (e.g. IRI for `0.2`): it waits for a new value, the error says why. Another
    *  type chosen meanwhile replaces it and the error goes. */
   let pending = $state<{ type: ValueTypeDto; error: FieldError | null } | null>(null);
-  /** Commits of the value and changes of its type, each in its own order: an answer changes `pending` and the add
-   *  state only while no newer one of its kind came and the editing was not cancelled. A type change does not make a
-   *  value commit under way stale (it is written either way). */
-  const edits = new Requests();
+  /** The value type the open or last value field sends with its text; `null`: the one the annotation has. */
+  let choice: { type: ValueTypeDto | null } | null = null;
+  /** Changes of the value type: an answer acts only while no newer one came and the editing was not cancelled. */
   const typeEdits = new Requests();
   onDestroy(() => {
-    edits.end();
+    choice = null;
     typeEdits.end();
+  });
+  // It waits for the value field alone.
+  $effect(() => {
+    if (!editingKey("value")) pending = null;
   });
   let valueBox: FieldBox | undefined = $state();
   let typeTag: ValueTypeTag | undefined = $state();
   /** The type the tag shows when it is not the cell's: the pending one, or the new annotation's. */
   const shownType = $derived(pending?.type ?? (cell ? null : newType));
 
-  const editingKey = (part: string): boolean => ctx.editing.is(key, part);
   const setEditing = (part: string, on: boolean) => {
-    if (on && !editingKey(part)) opened = annotation()?.mark ?? null;
+    if (on && !editingKey(part)) {
+      edit = ctx.open(target());
+      ctx.editing.begin(key, edit);
+    }
     ctx.editing.set(key, part, on);
   };
 
-  /** The annotation the row is of now: another one may take its place in the axiom. */
-  const annotation = (): NestedAnnotation | null => (props.mode === "nested" ? props.annotation : props.mode === "addNested" ? props.to : null);
-  /** The mark of the one whose field was opened: what is typed there is for it alone. */
-  let opened: string | null = null;
-
-  /** The annotations beside `annotation()`, and itself. */
-  function beside(): NestedAnnotation[] {
-    let list = props.mode === "nested" || props.mode === "addNested" ? props.row.annotations : [];
-    for (const i of annotation()?.path.slice(0, -1) ?? []) list = list[i]?.annotations ?? [];
-    return list;
-  }
-
-  /** Sends what was typed into the open field. Taken, the annotation is another one with a mark of its own, maybe at
-   *  another place: what is typed on is for that one. */
-  async function send(value: FieldValueDto): Promise<FieldError | null> {
-    const before = new Set(beside().map((one) => one.mark));
-    const text = props.mode === "nested" && value.type === "Annotation" ? value.value : annotation()?.cell.value.text;
-    const error = await ctx.edit(target(opened ?? undefined), value);
-    if (error !== null || opened === null) return error;
-    const fresh = beside().filter((one) => !before.has(one.mark));
-    opened = (fresh.length === 1 ? fresh[0] : fresh.find((one) => one.cell.value.text === text))?.mark ?? opened;
-    return null;
-  }
-
-  /** What an edit of the row is for; `mark`: of which annotation, if it is of one. */
-  function target(mark: string | null = annotation()?.mark ?? null) {
-    if (props.mode === "row") {
-      return { type: "Row" as const, id: props.row.id, annotation: null, subject: ctx.subject };
-    }
-    if (props.mode === "nested") {
-      return { type: "Row" as const, id: props.row.id, annotation: mark, subject: null };
-    }
-    if (props.mode === "addNested") {
-      return { type: "AddAnnotation" as const, id: props.row.id, annotation: mark };
-    }
+  /** What an edit of the row is for. */
+  function target(): FieldTarget {
+    if (props.mode === "row") return { type: "Row", id: props.row.id, annotation: null, subject: ctx.subject };
+    if (props.mode === "nested") return { type: "Row", id: props.row.id, annotation: annotation?.mark ?? null, subject: null };
+    if (props.mode === "addNested") return { type: "AddAnnotation", id: props.row.id, annotation: annotation?.mark ?? null };
     const group = props.group;
-    if (ctx.subject !== null) return { type: "AddToEntity" as const, iri: ctx.subject, group: group.id };
+    if (ctx.subject !== null) return { type: "AddToEntity", doc: ctx.ws.current, iri: ctx.subject, group: group.id };
     return {
-      type: "AddToOntology" as const,
+      type: "AddToOntology",
       doc: ctx.doc ?? 0,
-      group: group.id === "imports.direct" ? ("Imports" as const) : group.id === "gca" ? ("GeneralClassAxioms" as const) : ("Annotations" as const),
+      group: group.id === "imports.direct" ? "Imports" : group.id === "gca" ? "GeneralClassAxioms" : "Annotations",
     };
   }
 
@@ -133,42 +125,48 @@
     return row?.provenance.outside ? msg("row-outside", { name: named }) : named;
   });
 
-  function annotationValue(part: { property?: string; value?: string; type?: ValueTypeDto }): FieldValueDto {
+  /** What the value field sends. Of an annotation that is there only what changes: the core has the rest. */
+  function openValue(): FieldText {
+    const to = edit ?? ctx.open(target());
+    const annotating = (addKind ?? field?.kind) === "Annotation";
+    const property = addKind !== null ? newProperty : null;
+    const mine = { type: addKind !== null ? newType : (pending?.type ?? null) };
+    choice = mine;
     return {
-      type: "Annotation",
-      property: part.property ?? cell?.property.text ?? newProperty,
-      value: part.value ?? cell?.value.text ?? "",
-      value_type: part.type ?? cell?.value.value_type ?? newType,
+      doc: to.doc,
+      begun: annotating && property !== null && property !== "",
+      commit: async (text, moved) => {
+        const error = await to.send(annotating ? { type: "Annotation", property, value: text, value_type: mine.type } : { type: "Text", text });
+        if (error !== null) return error;
+        if (addKind === null) mine.type = null;
+        if (choice === mine) {
+          pending = null;
+          if (!moved() && to.here) closeAdd();
+        }
+        return null;
+      },
     };
   }
 
-  async function commitValue(text: string, moved: () => boolean) {
-    const kind = props.mode === "add" || props.mode === "addNested" ? addKind : field?.kind;
-    const value: FieldValueDto =
-      kind === "Annotation" ? annotationValue({ value: text, type: pending?.type }) : { type: "Text", text };
-    const ticket = edits.next();
-    const error = await send(value);
-    if (ticket.current && error === null) {
-      pending = null;
-      if (!moved()) closeAdd();
-    }
-    return error;
-  }
-
-  async function commitProperty(text: string): Promise<FieldError | null> {
-    if (props.mode === "add" || props.mode === "addNested") {
-      if (text.trim() === "") return { message: msg("annotation-property-missing"), range: null, part: "Property" };
-      newProperty = text;
-
-      setEditing("value", true);
-      return null;
-    }
-    return send(annotationValue({ property: text }));
+  function openProperty(): FieldText {
+    const to = edit ?? ctx.open(target());
+    if (addKind === null) return { doc: to.doc, commit: (text) => to.send({ type: "Annotation", property: text, value: null, value_type: null }) };
+    return {
+      doc: to.doc,
+      part: true,
+      commit: async (text) => {
+        if (text.trim() === "") return { message: msg("annotation-property-missing"), range: null, part: "Property" };
+        newProperty = text;
+        setEditing("value", true);
+        return null;
+      },
+    };
   }
 
   async function changeType(next: ValueTypeDto) {
     valueBox?.clearError();
-    if (props.mode === "add" || props.mode === "addNested") {
+    if (editingKey("value") && choice !== null) choice.type = next;
+    if (addKind !== null) {
       newType = next;
       return;
     }
@@ -180,7 +178,7 @@
       return;
     }
     const ticket = typeEdits.next();
-    const error = await ctx.edit(target(), annotationValue({ type: next }));
+    const error = await ctx.edit(target(), { type: "Annotation", property: null, value: null, value_type: next });
     // The value does not suit the type: the value opens with the error, Enter takes both.
     if (ticket.current && error !== null && error.part === "Text") {
       pending = { type: next, error };
@@ -190,7 +188,7 @@
 
   /** Escape in a field: answers under way no longer act on the row, and one to add closes. */
   function cancel(part: string) {
-    edits.drop();
+    choice = null;
     typeEdits.drop();
     pending = null;
     setEditing(part, false);
@@ -290,8 +288,9 @@
             placeholder={t("row-property")}
             fresh={cell === null}
             outside={ctx.editing.outside(key)}
+            elsewhere={gone}
             bind:editing={() => editingKey("property"), (on) => setEditing("property", on)}
-            oncommit={commitProperty}
+            onopen={openProperty}
             oncancel={() => cancel("property")}
           >
             {#snippet display()}
@@ -337,9 +336,10 @@
               bind:this={valueBox}
               fresh={cell === null || pending !== null}
               outside={ctx.editing.outside(key)}
+              elsewhere={gone}
               bind:editing={() => editingKey("value"), (on) => setEditing("value", on)}
               problem={pending?.error ?? null}
-              oncommit={commitValue}
+              onopen={openValue}
               oncancel={() => cancel("value")}
             >
               {#snippet display()}
@@ -362,8 +362,9 @@
           placeholder={addKind === "Iri" ? t("ontology-iri") : t("row-manchester")}
           fresh={addKind !== null}
           outside={ctx.editing.outside(key)}
+          elsewhere={gone}
           bind:editing={() => editingKey("value"), (on) => setEditing("value", on)}
-          oncommit={commitValue}
+          onopen={openValue}
           oncancel={() => cancel("value")}
         >
           {#snippet display()}

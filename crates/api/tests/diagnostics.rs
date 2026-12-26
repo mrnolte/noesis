@@ -3465,12 +3465,12 @@ fn a_fix_does_not_remove_a_component_that_changed_after_its_preview() {
             subject: None,
         },
         value: FieldValueDto::Annotation {
-            property: "rdfs:label".to_owned(),
+            property: Some("rdfs:label".to_owned()),
             // Sorted where it was.
-            value: "AA".to_owned(),
-            value_type: ValueTypeDto::Language {
+            value: Some("AA".to_owned()),
+            value_type: Some(ValueTypeDto::Language {
                 tag: "en".to_owned(),
-            },
+            }),
         },
         expected: revision(&core),
     })

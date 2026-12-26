@@ -15,6 +15,7 @@ import {
 import { call, CoreError, messageOf } from "../api/core";
 import type { Workspace } from "../shell/workspace.svelte";
 import type { Editing } from "./editing.svelte";
+import type { FieldEdit } from "./fieldedits.svelte";
 import type { Folding } from "./flatten";
 import type { TableScroll } from "./tables.svelte";
 import type { TabProblems } from "../problems/problems.svelte";
@@ -36,6 +37,9 @@ interface TabContext {
   revision(): number;
   /** The field being edited. */
   editing: Editing;
+  /** The edit of a field that begins now: what is typed later goes to `target`, whatever the view shows then. */
+  open(target: FieldTarget): FieldEdit;
+  /** Sends `value` for `target` at once. */
   edit(target: FieldTarget, value: FieldValueDto): Promise<FieldError | null>;
   /** Tells the user that the core refused `text` for the field `field`, which is not there any more to show it. */
   refused(field: string, text: string, error: FieldError): void;
@@ -58,6 +62,19 @@ interface TabContext {
   reload(): void;
 }
 
+/** What a field does with its text, fixed when it opens: the row around it may be of something else by the time the text
+ *  goes out. */
+export interface FieldText {
+  /** The document the text is for. */
+  doc: number | null;
+  /** The text alone is no edit: the row asks for more, another field of it sends both. */
+  part?: boolean;
+  /** The row holds such a part already, which goes with this field. */
+  begun?: boolean;
+  /** Commits `text`; `moved` says whether the field holds another text by now, which an owner must not close. */
+  commit(text: string, moved: () => boolean): Promise<FieldError | null>;
+}
+
 const KEY = Symbol("tab");
 
 export function setTab(context: TabContext) {
@@ -78,19 +95,8 @@ export function fieldError(err: unknown): FieldError {
 }
 
 /** The context functions that only call the core. */
-export function coreActions(workspace: () => Workspace, revision: () => number, settled: (revision: number) => Promise<void> = () => Promise.resolve()) {
+export function coreActions(workspace: () => Workspace, revision: () => number) {
   return {
-    async edit(target: FieldTarget, value: FieldValueDto): Promise<FieldError | null> {
-      try {
-        const before = revision();
-        await call(commands.editField({ target, value, expected: before }));
-        // The field stays as typed until the view shows the new row: no gap between the two.
-        await settled(before);
-        return null;
-      } catch (err) {
-        return fieldError(err);
-      }
-    },
     async run(label: Message, list: CommandDto[]): Promise<boolean> {
       try {
         await call(commands.execute({ label, commands: list, expected: revision() }));

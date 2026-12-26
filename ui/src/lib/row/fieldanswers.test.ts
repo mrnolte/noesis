@@ -37,7 +37,7 @@ describe("answers to row fields", () => {
       target: document.body,
       props: {
         editing: true, text: "old", editable: true, label: "Value",
-        oncommit: (text: string) => (sent.push(text), pending.promise),
+        onopen: () => ({ doc: null, commit: (text: string) => (sent.push(text), pending.promise) }),
       },
     });
     await settle();
@@ -57,7 +57,7 @@ describe("answers to row fields", () => {
     const pending = deferred<FieldError | null>();
     mountTest(FieldBox, {
       target: document.body,
-      props: { editing: true, text: "old", editable: true, label: "Value", oncommit: () => pending.promise },
+      props: { editing: true, text: "old", editable: true, label: "Value", onopen: () => ({ doc: null, commit: () => pending.promise }) },
     });
     await settle();
     const box = editor()!;
@@ -77,7 +77,7 @@ describe("answers to row fields", () => {
     const sent: string[] = [];
     mountTest(FieldBox, {
       target: document.body,
-      props: { editing: true, text: "old", editable: true, label: "Value", oncommit: (text: string) => (sent.push(text), answers[sent.length - 1].promise) },
+      props: { editing: true, text: "old", editable: true, label: "Value", onopen: () => ({ doc: null, commit: (text: string) => (sent.push(text), answers[sent.length - 1].promise) }) },
     });
     await settle();
     const box = editor()!;
@@ -99,7 +99,7 @@ describe("answers to row fields", () => {
     const sent: string[] = [];
     mountTest(FieldBox, {
       target: document.body,
-      props: { editing: true, text: "old", editable: true, label: "Value", oncommit: (text: string) => (sent.push(text), answers[sent.length - 1].promise) },
+      props: { editing: true, text: "old", editable: true, label: "Value", onopen: () => ({ doc: null, commit: (text: string) => (sent.push(text), answers[sent.length - 1].promise) }) },
     });
     await settle();
     const box = editor()!;
@@ -118,7 +118,7 @@ describe("answers to row fields", () => {
     const drafts: string[] = [];
     mountTest(FieldBox, {
       target: document.body,
-      props: { editing: true, text: "old", editable: true, label: "Value", oncommit: (text: string) => (drafts.push(text), pending.promise) },
+      props: { editing: true, text: "old", editable: true, label: "Value", onopen: () => ({ doc: null, commit: (text: string) => (drafts.push(text), pending.promise) }) },
     });
     await settle();
     editor()!.textContent = "first";
@@ -140,7 +140,7 @@ describe("answers to row fields", () => {
     const drafts: string[] = [];
     mountTest(FieldBox, {
       target: document.body,
-      props: { editing: true, text: "old", editable: true, label: "Value", oncommit: (text: string) => (drafts.push(text), pending.promise) },
+      props: { editing: true, text: "old", editable: true, label: "Value", onopen: () => ({ doc: null, commit: (text: string) => (drafts.push(text), pending.promise) }) },
     });
     await settle();
     editor()!.textContent = "first";
@@ -175,7 +175,7 @@ describe("answers to row fields", () => {
         text: "old",
         editable: true,
         label: "Value",
-        oncommit: () => pending.promise,
+        onopen: () => ({ doc: null, commit: () => pending.promise }),
       },
     });
     await settle();

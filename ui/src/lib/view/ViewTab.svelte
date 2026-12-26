@@ -9,7 +9,7 @@
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import type { Place } from "../actions/context";
   import { enterPlace, leavePlace } from "../actions/place.svelte";
-  import { commands } from "../api/bindings";
+  import { commands, type FieldTarget } from "../api/bindings";
   import { call } from "../api/core";
   import VirtualList from "../list/VirtualList.svelte";
   import Characteristics from "../row/Characteristics.svelte";
@@ -22,6 +22,7 @@
   import { icons } from "../icons";
   import type { Tab, Workspace } from "../shell/workspace.svelte";
   import { coreActions, setTab } from "./context";
+  import { FieldEdit } from "./fieldedits.svelte";
   import { estimate, reachable, type Item } from "./flatten";
   import { badgeLetter } from "../kinds";
   import { pending, TYPE_MIN, type Arranged } from "./model";
@@ -56,16 +57,20 @@
   const s = new ViewState(ws, () => current);
   const folds = new ViewFolding(s);
   const nav = new ProblemNav(s, popups);
-  const core = coreActions(() => ws, s.revision, s.settled);
+  const core = coreActions(() => ws, s.revision);
   const running = s.running(core.run);
   // What changes the model goes to the target of the view shown; while another one is on its way, nothing goes.
   const actions: typeof core = {
-    edit: async (target, value) => (s.live ? core.edit(target, value) : { message: msg("view-loading-another"), range: null, part: "Field" }),
     run: async (label, list) => s.live && running(label, list),
     copy: async (row) => {
       if (s.live) await core.copy(row);
     },
   };
+  /** An edit begins in the view as it is now; it goes to its target also when the tab shows another one by then. */
+  function open(of: FieldTarget): FieldEdit {
+    const { shown, live, revision, settled } = s;
+    return new FieldEdit(ws.session.fieldEdits, of, { live, revision, here: () => s.live && s.shown === shown, settled });
+  }
   const keys = new ViewKeys(s, {
     run: actions.run,
     openMenu: (element, point) => openMenu(element, point),
@@ -192,6 +197,8 @@
     revision: s.revision,
     editing,
     ...actions,
+    open,
+    edit: (target, value) => open(target).send(value),
     refused: (field, text, error) => ws.notify({ kind: "warning", text: msg("field-refused", { field, text, why: error.message }) }),
     valueTypes: (doc) => ws.session.valueTypes.get(doc, s.revision()),
     reload: () => void s.load(),

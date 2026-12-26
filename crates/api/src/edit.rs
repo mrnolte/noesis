@@ -52,8 +52,10 @@ pub enum FieldTarget {
         /// The entity of the view; expressions are read in its frame.
         subject: Option<String>,
     },
-    /// The add row of a group of an entity view: a new component in the current ontology.
+    /// The add row of a group of an entity view: a new component in an ontology.
     AddToEntity {
+        /// The ontology that was the current one when the row was filled in; `None` if there was none.
+        doc: Option<DocIdDto>,
         /// The entity.
         iri: String,
         /// The group, e.g. `class.subClassOf`.
@@ -118,26 +120,27 @@ pub enum FieldValueDto {
         /// The text.
         text: String,
     },
-    /// An annotation: the property as prefixed name or `<IRI>`, the value as raw text, the value type.
+    /// An annotation: the property as prefixed name or `<IRI>`, the value as raw text, the value type. A part that
+    /// is `None` stays as the annotation the edit is for has it, whatever the view showed beside the field.
     Annotation {
-        /// The property.
-        property: String,
-        /// The value.
-        value: String,
-        /// The value type.
-        value_type: ValueTypeDto,
+        /// The property; a new annotation needs one.
+        property: Option<String>,
+        /// The value; empty for a new annotation without one.
+        value: Option<String>,
+        /// The value type; plain for a new annotation without one.
+        value_type: Option<ValueTypeDto>,
     },
     /// A characteristic on or off.
     Toggle {
         /// On.
         on: bool,
     },
-    /// A prefix name and namespace.
+    /// A prefix name and namespace. A part that is `None` stays as the prefix has it; a new one needs both.
     Prefix {
         /// The name; `""` is the default prefix.
-        name: String,
+        name: Option<String>,
         /// The namespace IRI.
-        namespace: String,
+        namespace: Option<String>,
     },
     /// Remove the row, nested annotation or prefix.
     Delete,
@@ -208,13 +211,89 @@ impl From<FieldError> for ApiError {
     }
 }
 
-/// The transaction of `edit` on `snapshot`; `None` if the field keeps its value.
+/// What an edit gave another name: an annotation of an axiom, whose mark follows what it says, what those in it say and
+/// those it is in, or a prefix.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct Renamed {
+    /// The mark or prefix name before the edit.
+    pub before: String,
+    /// The one after it.
+    pub after: String,
+}
+
+/// What `commands` give another name.
+fn renamed(snapshot: &Snapshot, commands: &[Command]) -> Vec<Renamed> {
+    let mut out = Vec::new();
+    for command in commands {
+        let (id, new) = match command {
+            Command::ReplaceComponent { id, component } => (*id, component.clone()),
+            Command::SetAxiomAnnotations { id, annotations } => {
+                let Some(old) = snapshot.component(*id) else {
+                    continue;
+                };
+                let component = old.component.clone();
+                let ann = annotations.clone();
+                (*id, Comp { component, ann }.into())
+            }
+            Command::RemovePrefix { prefix, .. } => {
+                let mut set = commands.iter().filter_map(|command| match command {
+                    Command::SetPrefix { prefix, .. } => Some(prefix.clone()),
+                    _ => None,
+                });
+                let before = prefix.clone();
+                out.extend(set.next().map(|after| Renamed { before, after }));
+                continue;
+            }
+            _ => continue,
+        };
+        let (Some(document), Some(old)) = (snapshot.document(id.doc), snapshot.component(id))
+        else {
+            continue;
+        };
+        let new = model::reading::shared_as_read(document.format(), &new);
+        let (old, new) = (ann::row_annotations(old), ann::row_annotations(&new));
+        changed_marks(("", old), ("", new), &mut out);
+    }
+    out
+}
+
+/// [`renamed`] between the annotations `old` and `new`, each with the mark of the one they are in. An edit
+/// changes at most one annotation of a set: the one only `old` has became the one only `new` has.
+fn changed_marks(
+    (old_parent, old): (&str, &model::Annotations),
+    (new_parent, new): (&str, &model::Annotations),
+    out: &mut Vec<Renamed>,
+) {
+    let mut gone = old.iter().filter(|annotation| !new.contains(*annotation));
+    let mut came = new.iter().filter(|annotation| !old.contains(*annotation));
+    let edited = match (gone.next(), gone.next(), came.next(), came.next()) {
+        (Some(before), None, Some(after), None) => Some((before, after)),
+        _ => None,
+    };
+    let kept = old.iter().filter(|annotation| new.contains(*annotation));
+    for (a, b) in kept
+        .map(|annotation| (annotation, annotation))
+        .chain(edited)
+    {
+        let (before, after) = (
+            annotation_mark(old_parent, a),
+            annotation_mark(new_parent, b),
+        );
+        if before != after {
+            let (inner, inner_after) = (ann::nested(a), ann::nested(b));
+            changed_marks((&before, inner), (&after, inner_after), out);
+            out.push(Renamed { before, after });
+        }
+    }
+}
+
+/// The transaction of `edit` on `snapshot` and what it renames; `None` if the field keeps its value.
 pub(crate) fn plan_edit(
     state: &ProjectState,
     snapshot: &Snapshot,
     sources: &Sources,
     edit: &FieldEditDto,
-) -> Result<Option<Transaction>, ApiError> {
+) -> Result<Option<(Transaction, Vec<Renamed>)>, ApiError> {
     let planned = match &edit.target {
         FieldTarget::Row {
             id,
@@ -234,8 +313,10 @@ pub(crate) fn plan_edit(
                 Some(mark) => edit_nested(snapshot, id, mark, &edit.value)?,
             }
         }
-        FieldTarget::AddToEntity { iri, group } => {
-            add_to_entity(state, snapshot, sources, iri, group, &edit.value)?
+        FieldTarget::AddToEntity { doc, iri, group } => {
+            let doc = doc.ok_or_else(no_current)?;
+            let target = document(snapshot, doc.into())?;
+            add_to_entity(state, snapshot, sources, (target, iri), group, &edit.value)?
         }
         FieldTarget::AddToOntology { doc, group } => {
             add_to_ontology(state, snapshot, sources, (*doc).into(), *group, &edit.value)?
@@ -246,10 +327,14 @@ pub(crate) fn plan_edit(
         FieldTarget::Header { doc, field } => header(snapshot, (*doc).into(), *field, &edit.value)?,
         FieldTarget::Prefix { doc, name } => prefix(snapshot, (*doc).into(), name, &edit.value)?,
     };
-    Ok(planned.map(|(label, commands)| Transaction {
-        label: label.into(),
-        commands,
-        expected: edit.expected.into(),
+    Ok(planned.map(|(label, commands)| {
+        let renamed = renamed(snapshot, &commands);
+        let transaction = Transaction {
+            label: label.into(),
+            commands,
+            expected: edit.expected.into(),
+        };
+        (transaction, renamed)
     }))
 }
 
@@ -373,11 +458,12 @@ fn is_bare_name(text: &str) -> bool {
     !text.starts_with('<') && !text.contains(':')
 }
 
-/// The annotation a field edit describes, with the prefixes of `document`; `nested` are its own annotations.
+/// The annotation a field edit describes, with the prefixes of `document`; `old`: the one it changes, which gives the
+/// parts the edit does not name and its own annotations.
 fn annotation_of(
     document: &Document,
     value: &FieldValueDto,
-    nested: model::Annotations,
+    old: Option<&Annotation>,
 ) -> Result<Annotation, FieldError> {
     let FieldValueDto::Annotation {
         property,
@@ -390,9 +476,23 @@ fn annotation_of(
             msg!("field-takes-annotation"),
         ));
     };
-    let iri = iri_text(property, document.prefixes())
-        .ok_or_else(|| FieldError::new(FieldPart::Property, msg!("field-property-unknown")))?;
-    let value_type = ValueType::from(value_type);
+    let nested = old.map(|old| ann::nested(old).clone()).unwrap_or_default();
+    let old = old.map(ann::parts);
+    let iri = match (property, &old) {
+        (None, Some(old)) => Some(old.property.clone()),
+        // An empty text would be the default prefix alone.
+        (text, _) => text
+            .as_deref()
+            .filter(|text| !text.trim().is_empty())
+            .and_then(|text| iri_text(text, document.prefixes())),
+    }
+    .ok_or_else(|| FieldError::new(FieldPart::Property, msg!("field-property-unknown")))?;
+    let same_value = value.is_none() && value_type.is_none();
+    let (old_value, old_type) = old.map_or((String::new(), ValueType::Plain), |old| {
+        (old.value, old.value_type)
+    });
+    let value = value.as_ref().unwrap_or(&old_value);
+    let value_type = value_type.as_ref().map_or(old_type, ValueType::from);
     match &value_type {
         ValueType::Language(tag) if !ann::is_language_tag(tag) => {
             return Err(FieldError::new(
@@ -418,6 +518,7 @@ fn annotation_of(
         _ => {}
     }
     let text = match value_type {
+        _ if same_value => value.clone(),
         // A value needs to name its IRI itself: a bare name such as `0.2` (a literal before the type changed) is no
         // IRI here, it would only become one through the default prefix.
         ValueType::Iri if is_bare_name(value) => {
@@ -453,7 +554,7 @@ fn edit_row(
         )));
     }
     let new = if let Some(annotation) = ann::of_component(&comp.component) {
-        let annotation = annotation_of(document, value, ann::nested(annotation).clone())?;
+        let annotation = annotation_of(document, value, Some(annotation))?;
         let label = msg!(
             "undo-edit",
             name = text(tokens::short_name(
@@ -538,7 +639,7 @@ fn apply_nested(
             return Err(gone());
         };
         let mut out = set.clone();
-        out.insert(annotation_of(document, value, model::Annotations::new())?);
+        out.insert(annotation_of(document, value, None)?);
         return Ok(out);
     };
     let at = set
@@ -550,7 +651,7 @@ fn apply_nested(
     if rest.is_empty() {
         match op {
             NestedOp::Replace(value) => {
-                out.insert(annotation_of(document, value, ann::nested(at).clone())?);
+                out.insert(annotation_of(document, value, Some(at))?);
             }
             NestedOp::Remove => {}
             NestedOp::Add(_) => {
@@ -651,25 +752,28 @@ fn current(snapshot: &Snapshot) -> Result<&Document, FieldError> {
         .current_ontology()
         .and_then(|doc| snapshot.document(doc))
         .map(|d| &**d)
-        .ok_or_else(|| FieldError::new(FieldPart::Field, msg!("check-no-current-ontology")))
+        .ok_or_else(no_current)
+}
+
+fn no_current() -> FieldError {
+    FieldError::new(FieldPart::Field, msg!("check-no-current-ontology"))
 }
 
 fn add_to_entity(
     state: &ProjectState,
     snapshot: &Snapshot,
     sources: &Sources,
-    iri: &str,
+    (target, iri): (&Document, &str),
     group: &str,
     value: &FieldValueDto,
 ) -> Result<Planned, ApiError> {
     let (kind, slot) = group_slot(group)
         .ok_or_else(|| FieldError::new(FieldPart::Field, msg!("field-group-closed")))?;
-    let target = current(snapshot)?;
     let doc = target.id();
     let name = tokens::short_name(iri, target.prefixes());
     match (slot, value) {
         (Slot::Annotation, value) => {
-            let annotation = annotation_of(target, value, model::Annotations::new())?;
+            let annotation = annotation_of(target, value, None)?;
             let label = msg!(
                 "undo-add-to",
                 name = text(tokens::short_name(
@@ -772,7 +876,7 @@ fn add_to_ontology(
     let document = document(snapshot, doc)?;
     match group {
         OntologyGroup::Annotations => {
-            let annotation = annotation_of(document, value, model::Annotations::new())?;
+            let annotation = annotation_of(document, value, None)?;
             let label = msg!(
                 "undo-add",
                 name = text(tokens::short_name(
@@ -883,7 +987,17 @@ fn prefix(
             )))
         }
         FieldValueDto::Prefix { name, namespace } => {
+            let before = old
+                .as_deref()
+                .and_then(|old| Some((old, document.prefixes().get(old)?)));
+            // Renamed or deleted meanwhile, it is not made anew from the part the edit names.
+            if before.is_none() && old.is_some() {
+                return Err(FieldError::new(FieldPart::Field, msg!("field-row-gone")).into());
+            }
+            let (old_name, old_namespace) = before.unwrap_or_default();
+            let name = name.as_deref().unwrap_or(old_name);
             let name = name.trim().trim_end_matches(':').to_owned();
+            let namespace = namespace.as_deref().unwrap_or(old_namespace);
             let namespace = namespace
                 .trim()
                 .trim_start_matches('<')

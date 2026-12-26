@@ -230,6 +230,7 @@ fn every_catalog_command_via_api_undoes_and_redoes() {
         let applied = edit(
             open,
             FieldTarget::AddToEntity {
+                doc: Some(o.into()),
                 iri: format!("{O}A"),
                 group: "class.subClassOf".to_owned(),
             },
@@ -259,9 +260,9 @@ fn every_catalog_command_via_api_undoes_and_redoes() {
                 annotation: None,
             },
             FieldValueDto::Annotation {
-                property: "rdfs:comment".to_owned(),
-                value: "why".to_owned(),
-                value_type: ValueTypeDto::Plain,
+                property: Some("rdfs:comment".to_owned()),
+                value: Some("why".to_owned()),
+                value_type: Some(ValueTypeDto::Plain),
             },
         );
     });

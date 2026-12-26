@@ -1224,11 +1224,11 @@ fn a_language_tag_with_capitals_goes_into_every_rdf_document() {
             open.core.edit_field(FieldEditDto {
                 target,
                 value: FieldValueDto::Annotation {
-                    property: "http://www.w3.org/2000/01/rdf-schema#comment".to_owned(),
-                    value: "Centre".to_owned(),
-                    value_type: ValueTypeDto::Language {
+                    property: Some("http://www.w3.org/2000/01/rdf-schema#comment".to_owned()),
+                    value: Some("Centre".to_owned()),
+                    value_type: Some(ValueTypeDto::Language {
                         tag: tag.to_owned(),
-                    },
+                    }),
                 },
                 expected: latest(),
             })

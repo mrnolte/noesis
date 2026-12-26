@@ -536,6 +536,7 @@ impl Core {
             effect: true,
             changed_docs: Vec::new(),
             created: Vec::new(),
+            renamed: Vec::new(),
         })
     }
 }

@@ -38,7 +38,7 @@ async function mountMfg(language: () => LanguageDto): Promise<{ asked: number; s
       switch (cmd) {
         case "set_language_targets":
           calls.set.push(args);
-          return { type: "Set", applied: { revision: view.revision, label: foreign("Set Targets"), effect: true, changed_docs: [], created: [] } };
+          return { type: "Set", applied: { revision: view.revision, label: foreign("Set Targets"), effect: true, changed_docs: [], created: [], renamed: [] } };
         case "read_language_target": {
           const text = (args as { text: string }).text;
           if (text === "ALC") return "ALC";
