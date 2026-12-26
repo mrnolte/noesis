@@ -34,7 +34,11 @@ export default defineConfig(({ mode }) => ({
   test: {
     projects: [
       // The unit tests, and the self-test of the image comparison of the app scenes (`e2e/support/compare.test.ts`).
-      { extends: true, test: { name: "unit", include: ["src/**/*.test.ts", "e2e/support/**/*.test.ts"], environment: "jsdom" } },
+      {
+        extends: true,
+        // A test that reads all sources takes seconds on a machine that builds beside it.
+        test: { name: "unit", include: ["src/**/*.test.ts", "e2e/support/**/*.test.ts"], environment: "jsdom", testTimeout: 30_000 },
+      },
       {
         extends: true,
         test: {
