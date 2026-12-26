@@ -1,5 +1,5 @@
-// Every menu of the app opened once, with its submenus: each entry has a name and is an action of the table of actions
-// and places, and every action of that table showed in some menu.
+// Every menu of the table of actions and places opened once, with its submenus: each entry has a name and is an action of
+// that table, and every action of it showed in some menu.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -20,6 +20,15 @@ afterAll(async () => {
 
 /** The ids of the actions, from the table. */
 const ACTIONS = [...readFileSync(join(import.meta.dirname, "../../src/lib/actions/places.md"), "utf8").matchAll(/^\| .*? \| `([\w.]+)` \|/gm)].map((match) => match[1]);
+
+/** The places of the table, each a menu. */
+const PLACES = new Set(
+  [...readFileSync(join(import.meta.dirname, "../../src/lib/actions/places.md"), "utf8").matchAll(/^\| .*? \| `[\w.]+` \| .*? \| (.*?) \| [^|]* \|$/gm)].flatMap((match) =>
+    match[1].split(", ").map((place) => place.replace(" (mouse only)", "")),
+  ),
+);
+/** The place that is no menu: its actions are buttons in the text. */
+const NO_MENU = "Source Not Taken";
 
 /** The actions that show in no menu here, each with its reason; those of developers show in some builds only. */
 const NOT_SHOWN: Record<string, string> = {
@@ -46,12 +55,16 @@ const entriesAt = (b: Browser, level: number): Promise<Entry[]> =>
   }, level);
 
 const seen = new Set<string>();
+/** The menus that opened: by the names of their places, else as the test calls them. */
+const opened = new Set<string>();
 
-/** Looks at the open menu `name` with all its submenus, then closes it. `actions`: whether its entries are actions. */
+/** Looks at the open menu `name` (its place in the table, where it has one) with all its submenus, then closes it. `actions`:
+ *  whether its entries are actions. */
 async function look(b: Browser, name: string, { actions = true } = {}) {
   await b.$(".menu-pop").waitForDisplayed({ timeout: 10_000, timeoutMsg: `${name}: no menu` });
   const visit = async (level: number, path: string) => {
     const entries = await entriesAt(b, level);
+    opened.add(path);
     expect(entries.length, `${path}: entries`).toBeGreaterThan(0);
     expect(entries.filter((entry) => entry.name === ""), `${path}: entries without a name`).toEqual([]);
     for (const [at, entry] of entries.entries()) {
@@ -67,6 +80,16 @@ async function look(b: Browser, name: string, { actions = true } = {}) {
   await visit(0, name);
   await dismiss(b);
   await until(b, async () => !(await b.$(".menu-pop").isExisting()), `${name} closed`, 5_000);
+}
+
+/** Selects the row with the part `selector` of the open view and the one below it, and looks at their menu. */
+async function onSelected(b: Browser, name: string, selector: string) {
+  await inView(b, selector);
+  await b.execute(() => document.querySelector("[data-probe]")!.closest<HTMLElement>(".cell")!.focus());
+  await shortcut(b, [Key.Shift, Key.Down]);
+  // In this view: those behind it keep their own.
+  await until(b, () => b.execute(() => document.querySelector("[data-probe]")!.closest(".viewport")!.querySelectorAll(".cell.selected").length === 2), `${name}: two are selected`, 5_000);
+  await onPart(b, name, selector);
 }
 
 /** Opens the menu of the button `selector` with Enter and looks at it. */
@@ -121,17 +144,17 @@ test("every_menu_opens_and_names_its_entries", async () => {
   await checked(b);
 
   await byKey(b, "Main Menu", '[data-menu-button="main"]');
-  await byKey(b, "Switch Project", ".wid");
+  await byKey(b, "Project Switcher", ".wid");
   await byKey(b, "Tab Actions", '[aria-label="Tab Actions"]');
   await contextMenu(b, await byText(b, '[role="tab"]', "mfg"));
   await look(b, "Tab");
   for (const tool of ["Classes", "Project", "Problems", "Language", "Notifications"]) {
     await showTool(b, tool);
-    await byKey(b, `${tool} Options`, `[aria-label="${tool} Options"]`, { actions: false });
+    await byKey(b, "Tool Window Options", `[aria-label="${tool} Options"]`, { actions: false });
   }
 
   // The trees.
-  await byKey(b, "New", 'section[aria-label="Project"] [aria-haspopup="menu"]');
+  await byKey(b, "New File", 'section[aria-label="Project"] [aria-haspopup="menu"]');
   await contextMenu(b, await treeRow(b, "Project", "mfg.ttl"));
   await look(b, "File");
   await contextMenu(b, await treeRow(b, "Classes", "Machine", "Maschine"));
@@ -151,6 +174,7 @@ test("every_menu_opens_and_names_its_entries", async () => {
   await onPart(b, "Import", '[aria-label^="Import "] .num');
   await onPart(b, "Import of the Web", '[aria-label="Import http://www.w3.org/2006/time"] .num');
   await onPart(b, "Prefix", '[aria-label^="Prefix "] .num');
+  await onSelected(b, "Selected Prefixes", '[aria-label^="Prefix bfo"] .num');
   // An ontology of the web is read-only.
   await contextMenu(b, await inView(b, '[aria-label="Import http://www.w3.org/2006/time"] .num'));
   await choose(b, "ontology.open");
@@ -168,6 +192,9 @@ test("every_menu_opens_and_names_its_entries", async () => {
   await onPart(b, "Ontology of a Row", "button.ont");
   await onPart(b, "Row", '[role="group"][aria-label="rdfs:label Maschine"]');
 
+  await onSelected(b, "Selected Rows", '[role="group"][aria-label="rdfs:label Maschine"]');
+  await onPart(b, "View", ".editor .ann-head");
+
   // The tab of an entity, alone, beside another group and as a preview.
   await contextMenu(b, await byText(b, '[role="tab"]', "Maschine"));
   await choose(b, "tab.splitRight");
@@ -184,6 +211,7 @@ test("every_menu_opens_and_names_its_entries", async () => {
   await byKey(b, "Focus Mode Actions", '[aria-label="Focus Mode Actions"]');
   await leaveFocusMode(b);
 
+  expect([...PLACES].filter((place) => !opened.has(place)), "menus that did not open").toEqual([NO_MENU]);
   expect([...seen].filter((action) => !ACTIONS.includes(action)), "actions of no table").toEqual([]);
   expect(ACTIONS.filter((action) => !seen.has(action) && !action.startsWith("dev.")).sort(), "actions in no menu").toEqual(Object.keys(NOT_SHOWN).sort());
-});
+}, 300_000);
