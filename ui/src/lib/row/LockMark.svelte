@@ -36,7 +36,7 @@
   <button type="button" class="lock fix" class:small title={t("lock-click", { why })} aria-label={t("lock-read-only-fix")} aria-haspopup="menu" onclick={open}><Lock /></button>
   {#if menu}<ContextMenu {menu} onclose={() => (menu = null)} />{/if}
 {:else}
-  <span class="lock" class:small title={why} aria-label={t("read-only")}><Lock /></span>
+  <span class="lock" class:small title={why} role="img" aria-label={t("read-only")}><Lock /></span>
 {/if}
 
 <style>

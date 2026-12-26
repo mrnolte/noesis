@@ -206,6 +206,7 @@
       editable.of(editability(readOnly)),
       editorTheme,
       EditorView.lineWrapping,
+      EditorView.contentAttributes.of(() => ({ "aria-label": current.title })),
       EditorView.updateListener.of((update) => {
         if (update.docChanged && queue) {
           for (const tr of update.transactions) {

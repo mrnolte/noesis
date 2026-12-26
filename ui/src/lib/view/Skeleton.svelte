@@ -25,6 +25,7 @@
   class:shown
   class:late={delay > 0}
   aria-busy="true"
+  role="img"
   aria-label={t("loading")}
   style:padding-top="{top(shape)}px"
 >

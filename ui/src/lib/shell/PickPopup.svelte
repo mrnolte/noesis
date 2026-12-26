@@ -91,6 +91,7 @@
           onclick={() => pick(target)}
           ><span class="od {target.tag}"></span><span class="name">{target.name}</span>{#if target.note}<span class="note">{target.note}</span>{/if}{#if target.sign}<span
               class="imp"
+              role="img"
               aria-label={target.sign}>{@html icons.arrowSquareIn}</span
             >{:else if target.pending}<span class="wait">…</span>{/if}</button
         >

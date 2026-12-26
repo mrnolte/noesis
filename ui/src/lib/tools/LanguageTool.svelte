@@ -440,11 +440,11 @@
                 {#if details?.expressivity}
                   <span class="dl"><DlName name={details.expressivity} /></span>
                 {:else}
-                  <span class="bone" aria-busy="true" aria-label={t("computing")}></span>
+                  <span class="bone" aria-busy="true" role="img" aria-label={t("computing")}></span>
                 {/if}
               {:else}
                 <span class="pn">{entry.id}</span>
-                {#if entry.group.met}<span class="met" aria-label={t("language-met")}>{@html icons.check}</span>{:else}<span class="vc">{entry.group.count}</span>{/if}
+                {#if entry.group.met}<span class="met" role="img" aria-label={t("language-met")}>{@html icons.check}</span>{:else}<span class="vc">{entry.group.count}</span>{/if}
               {/if}
             </button>
           </FramedTab>

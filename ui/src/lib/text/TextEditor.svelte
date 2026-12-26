@@ -7,6 +7,7 @@
   import { Annotation, EditorState, Transaction } from "@codemirror/state";
   import { EditorView, drawSelection, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
   import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+  import { fileName } from "../paths";
   import { external } from "../source/input";
   import { applyEditorEdits, breaksFrom, editorText, fileText, lineBreaks, type EditorEdit } from "./lineBreaks";
   import { editorTheme } from "../source/theme";
@@ -56,6 +57,7 @@
           keymap.of([...historyKeymap, ...defaultKeymap]),
           editorTheme,
           EditorView.lineWrapping,
+          EditorView.contentAttributes.of({ "aria-label": fileName(file) }),
           // Without its buffer (the tab points elsewhere, whose text is not there yet or cannot be read) nothing typed
           // here could be saved.
           EditorState.changeFilter.of(() => ws.texts.get(file) !== undefined),

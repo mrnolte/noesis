@@ -128,7 +128,7 @@
           <span class="bad" role="img" aria-label={t("language-incomplete")} title={t("language-incomplete-tip")}><Warning /></span>
         {/if}
       {:else}
-        <span class="bone" class:still={motion() === 0} aria-busy="true" aria-label={t("computing")}></span>
+        <span class="bone" class:still={motion() === 0} aria-busy="true" role="img" aria-label={t("computing")}></span>
       {/if}
     </span>
   {/each}
@@ -150,7 +150,7 @@
           >
         {/each}
       {:else}
-        <span class="bone" class:still={motion() === 0} aria-busy="true" aria-label={t("computing")}></span>
+        <span class="bone" class:still={motion() === 0} aria-busy="true" role="img" aria-label={t("computing")}></span>
       {/if}
     </span>
   {/each}

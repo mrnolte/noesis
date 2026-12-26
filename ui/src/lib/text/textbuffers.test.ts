@@ -205,6 +205,16 @@ describe("text tab", () => {
     expect(ws.saving.dialog).toMatchObject({ type: "unsaved", attempt: 1, docs: [], files: ["docs/notes.md", "other.md"] });
   });
 
+  it("the_editor_of_a_text_is_named_after_its_file", async () => {
+    const disk = new Disk();
+    disk.files.set("notes/a.txt", "hello");
+    const ws = workspace(disk);
+    mountTest(EditorArea, { target: document.body, props: { ws } });
+    await ws.openFile("notes/a.txt");
+    await until(() => editors().length === 1);
+    expect(editors()[0].getAttribute("aria-label")).toBe("a.txt");
+  });
+
   it("text_tabs_of_same_file_share_buffer", async () => {
     const disk = new Disk();
     disk.files.set("a.txt", "hello");

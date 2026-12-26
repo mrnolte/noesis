@@ -91,7 +91,7 @@
 {#if problems.pending || counts.length > 0 || problems.checking}
 <span class="pp" role="group" aria-label={t("menu-problems")}>
   {#if problems.pending}
-    <span class="skel" aria-busy="true" aria-label={t("problems-checking")}></span>
+    <span class="skel" role="img" aria-busy="true" aria-label={t("problems-checking")}></span>
   {:else}
     {#each counts as k (k.severity)}
       <!-- svelte-ignore a11y_no_static_element_interactions -->

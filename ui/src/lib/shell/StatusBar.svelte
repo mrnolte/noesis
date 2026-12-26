@@ -44,7 +44,7 @@
         >
           <span class="lab">{t("ontology-current")}</span>
           {#if ws.project === null}
-            <span class="bone cur-bone" class:still={motion() === 0} aria-label={t("loading")}></span>
+            <span class="bone cur-bone" class:still={motion() === 0} role="img" aria-label={t("loading")}></span>
           {:else if ws.current !== null}
             <span class="ont {ws.tagClass(ws.current)}"><span class="od"></span>{name(ws.current)}</span>
           {:else}

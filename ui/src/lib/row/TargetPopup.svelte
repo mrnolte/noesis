@@ -127,7 +127,7 @@
     <div class="mlab">{t("language-profiles")}</div>
     {#each PROFILES as profile (profile.value)}
       {@const on = chosen.includes(profile.value)}
-      <button type="button" class="mi" role="menuitemcheckbox" aria-checked={on} onclick={() => toggle(profile.value)}
+      <button type="button" class="mi" role="checkbox" aria-checked={on} onclick={() => toggle(profile.value)}
         ><span class="chk">{on ? "✓" : ""}</span>{profile.label}</button
       >
     {/each}

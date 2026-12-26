@@ -61,10 +61,10 @@
     {/if}
     <span class="tl" class:mono={tab.kind !== "Ontology"} class:gone={tab.gone}>{tab.title}</span>
     {#if outside !== null}<span class="tpath">{outside}</span>{/if}
-    {#if tab.readOnly}<span class="lk" title={t("read-only")} aria-label={t("read-only")}>{@html icons.lock}</span>{/if}
+    {#if tab.readOnly}<span class="lk" title={t("read-only")} role="img" aria-label={t("read-only")}>{@html icons.lock}</span>{/if}
     {#if tab.dirty}
       {@const unsaved = tab.gone ? t("tab-deleted") : t("tab-unsaved")}
-      <span class="dirty" title={unsaved} aria-label={unsaved}></span>
+      <span class="dirty" title={unsaved} role="img" aria-label={unsaved}></span>
     {/if}
   </button>
   {#if pinned}

@@ -360,7 +360,7 @@
           <button type="button" class="ib sm" aria-label={t("refresh-something", { name: e.iri ?? address })} title={t("refresh-web")}
             disabled={refreshing.includes(address)} onclick={(event) => { event.stopPropagation(); void refreshWeb(address); }}>{@html icons.refresh}</button>
         {/if}
-        <span class="tright"><span class="lk" title={t("read-only")} aria-label={t("read-only")}>{@html icons.lock}</span></span>
+        <span class="tright"><span class="lk" title={t("read-only")} role="img" aria-label={t("read-only")}>{@html icons.lock}</span></span>
       {:else}
         {@const e = item.entry}
         {#if e.kind === "Folder"}
@@ -382,7 +382,7 @@
           title={e.kind === "Ontology" && e.doc === null ? t("project-not-loaded", { path: e.path }) : e.path}><Hit text={model.filtered ? e.path : e.name} query={model.filtered?.text} /></span
         >
         <span class="tright">
-          {#if e.doc !== null && !e.editable}<span class="lk" title={t("read-only")} aria-label={t("read-only")}>{@html icons.lock}</span>{/if}
+          {#if e.doc !== null && !e.editable}<span class="lk" title={t("read-only")} role="img" aria-label={t("read-only")}>{@html icons.lock}</span>{/if}
           {#if e.current}<span class="chip">{t("project-current")}</span>{/if}
         </span>
       {/if}

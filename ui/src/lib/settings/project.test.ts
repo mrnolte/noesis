@@ -143,7 +143,7 @@ async function choose(file: string, side: 0 | 1, ...titles: string[]) {
   cells(file)[side].click();
   await until(() => popup() !== null);
   for (const title of titles) {
-    [...popup()!.querySelectorAll<HTMLElement>("[role=menuitemcheckbox]")].find((item) => words(item).endsWith(title))!.click();
+    [...popup()!.querySelectorAll<HTMLElement>("[role=checkbox]")].find((item) => words(item).endsWith(title))!.click();
     flushSync();
   }
   press("OK", popup()!);

@@ -379,7 +379,7 @@
           onclick={() => deletePrefix(prefix.name)}>{@html icons.trash}</button
         >
       {:else}
-        <span class="lock" title={prefix.built_in ? t("why-built-in") : t("read-only")} aria-label={t("read-only")}
+        <span class="lock" title={prefix.built_in ? t("why-built-in") : t("read-only")} role="img" aria-label={t("read-only")}
           ><Lock /></span
         >
       {/if}

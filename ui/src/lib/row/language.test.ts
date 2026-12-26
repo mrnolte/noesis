@@ -158,7 +158,7 @@ describe("the metrics explain themselves and set targets", () => {
     expect(document.querySelector(".lang .tag")?.classList.contains("none")).toBe(true);
     document.querySelector<HTMLButtonElement>(".lang .tag")?.click();
     await until(() => document.querySelector('[role="dialog"] .in') !== null);
-    const profiles = () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] [role="menuitemcheckbox"]')];
+    const profiles = () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] [role="checkbox"]')];
     expect(profiles().map((p) => p.textContent?.replace("✓", ""))).toEqual(["OWL 2 DL", "OWL 2 EL", "OWL 2 QL", "OWL 2 RL"]);
     profiles()[1].click();
     profiles()[3].click();

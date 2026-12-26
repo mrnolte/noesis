@@ -358,7 +358,7 @@
           ><Hit text={shownName(item.node)} query={model.filtered?.text} /></span
         >
         {#if item.node.imported}<span class="tright"
-            ><span class="lk" title={t("read-only-imported")} aria-label={t("read-only-imported")}>{@html icons.lock}</span></span
+            ><span class="lk" title={t("read-only-imported")} role="img" aria-label={t("read-only-imported")}>{@html icons.lock}</span></span
           >{/if}
       {/if}
     {/snippet}
