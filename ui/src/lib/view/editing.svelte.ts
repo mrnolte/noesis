@@ -10,8 +10,9 @@ import { reachable, type Item } from "./flatten";
 export class Editing {
   /** `<item key>#<field>`; without a field while the row of the item is still to open its first one. */
   key: string | null = $state(null);
-  /** A change on disk took the row being edited: the field keeps its text and says so, and the view waits for it. */
-  outside = $state(false);
+  /** The row (its item key) that a change on disk took while it was edited: its field keeps its text and says so, and
+   *  the view waits until it is left. */
+  taken: string | null = $state(null);
 
   /** The item key of the row being edited. */
   get row(): string | null {
@@ -26,6 +27,11 @@ export class Editing {
   set(row: string, field: string, on: boolean) {
     if (on) this.key = `${row}#${field}`;
     else if (this.is(row, field)) this.key = null;
+  }
+
+  /** Whether a change on disk took `row` while it was edited. */
+  outside(row: string): boolean {
+    return this.taken === row;
   }
 
   /** The new row `row` opens its first field, which it alone knows. */

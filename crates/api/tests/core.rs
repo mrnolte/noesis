@@ -706,11 +706,27 @@ fn portable(value: Value, root: &str) -> Value {
 /// `value` as pretty JSON for a snapshot, portable.
 fn json(value: &impl serde::Serialize) -> String {
     let root = corpus("");
-    let value = portable(
+    let mut value = portable(
         serde_json::to_value(value).unwrap_or_else(|e| panic!("{e}")),
         root.as_str().trim_end_matches(['/', '\\']),
     );
+    unmarked(&mut value);
     serde_json::to_string_pretty(&value).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Takes the marks of annotations out of `value`: they are hashes, which another build of the program may make anew.
+fn unmarked(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            if let Some(mark) = fields.get_mut("mark") {
+                assert!(mark.is_string(), "{mark}");
+                *mark = Value::from("…");
+            }
+            fields.values_mut().for_each(unmarked);
+        }
+        Value::Array(items) => items.iter_mut().for_each(unmarked),
+        _ => {}
+    }
 }
 
 #[test]

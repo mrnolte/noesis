@@ -499,6 +499,7 @@ export interface Messages {
   "field-prefix-exists": "prefix";
   "field-prefix-invalid": "name";
   "field-property-unknown": never;
+  "field-refused": "field" | "text" | "why";
   "field-row-gone": never;
   "field-takes-annotation": never;
   "field-takes-prefix": never;

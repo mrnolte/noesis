@@ -77,7 +77,10 @@ fn patch(c: &mut Criterion) {
                     let revision = core.snapshots().latest().revision().into();
                     must(
                         core.edit_field(FieldEditDto {
-                            target: FieldTarget::AddAnnotation { id, path: vec![] },
+                            target: FieldTarget::AddAnnotation {
+                                id,
+                                annotation: None,
+                            },
                             value: FieldValueDto::Annotation {
                                 property: "rdfs:comment".to_owned(),
                                 value: "measured".to_owned(),

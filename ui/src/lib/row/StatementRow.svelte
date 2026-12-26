@@ -20,10 +20,10 @@
   import { msg, t, worded } from "../i18n/i18n.svelte";
 
   type Props =
-    | { mode: "row"; row: Row; group: VGroup; depth?: number; annotation?: undefined; path?: undefined }
-    | { mode: "nested"; row: Row; annotation: NestedAnnotation; depth: number; group?: undefined; path?: undefined }
-    | { mode: "add"; group: VGroup; row?: undefined; depth?: number; annotation?: undefined; path?: undefined }
-    | { mode: "addNested"; row: Row; path: number[]; depth: number; group?: undefined; annotation?: undefined };
+    | { mode: "row"; row: Row; group: VGroup; depth?: number; annotation?: undefined; to?: undefined }
+    | { mode: "nested"; row: Row; annotation: NestedAnnotation; depth: number; group?: undefined; to?: undefined }
+    | { mode: "add"; group: VGroup; row?: undefined; depth?: number; annotation?: undefined; to?: undefined }
+    | { mode: "addNested"; row: Row; to: NestedAnnotation | null; depth: number; group?: undefined; annotation?: undefined };
 
   let props: Props = $props();
   const ctx = tab();
@@ -35,7 +35,7 @@
         ? nestedKey(props.row, props.annotation.path)
         : props.mode === "add"
           ? `a:${props.group.id}`
-          : `an:${props.path.length === 0 ? entryKey({ type: "row", row: props.row }) : nestedKey(props.row, props.path)}`,
+          : `an:${props.to === null ? entryKey({ type: "row", row: props.row }) : nestedKey(props.row, props.to.path)}`,
   );
   const depth = $derived(props.depth ?? 0);
   const row = $derived(props.mode === "add" ? null : props.row);
@@ -77,17 +77,45 @@
   const shownType = $derived(pending?.type ?? (cell ? null : newType));
 
   const editingKey = (part: string): boolean => ctx.editing.is(key, part);
-  const setEditing = (part: string, on: boolean) => ctx.editing.set(key, part, on);
+  const setEditing = (part: string, on: boolean) => {
+    if (on && !editingKey(part)) opened = annotation()?.mark ?? null;
+    ctx.editing.set(key, part, on);
+  };
 
-  function target() {
+  /** The annotation the row is of now: another one may take its place in the axiom. */
+  const annotation = (): NestedAnnotation | null => (props.mode === "nested" ? props.annotation : props.mode === "addNested" ? props.to : null);
+  /** The mark of the one whose field was opened: what is typed there is for it alone. */
+  let opened: string | null = null;
+
+  /** The annotations beside `annotation()`, and itself. */
+  function beside(): NestedAnnotation[] {
+    let list = props.mode === "nested" || props.mode === "addNested" ? props.row.annotations : [];
+    for (const i of annotation()?.path.slice(0, -1) ?? []) list = list[i]?.annotations ?? [];
+    return list;
+  }
+
+  /** Sends what was typed into the open field. Taken, the annotation is another one with a mark of its own, maybe at
+   *  another place: what is typed on is for that one. */
+  async function send(value: FieldValueDto): Promise<FieldError | null> {
+    const before = new Set(beside().map((one) => one.mark));
+    const text = props.mode === "nested" && value.type === "Annotation" ? value.value : annotation()?.cell.value.text;
+    const error = await ctx.edit(target(opened ?? undefined), value);
+    if (error !== null || opened === null) return error;
+    const fresh = beside().filter((one) => !before.has(one.mark));
+    opened = (fresh.length === 1 ? fresh[0] : fresh.find((one) => one.cell.value.text === text))?.mark ?? opened;
+    return null;
+  }
+
+  /** What an edit of the row is for; `mark`: of which annotation, if it is of one. */
+  function target(mark: string | null = annotation()?.mark ?? null) {
     if (props.mode === "row") {
-      return { type: "Row" as const, id: props.row.id, path: [], subject: ctx.subject };
+      return { type: "Row" as const, id: props.row.id, annotation: null, subject: ctx.subject };
     }
     if (props.mode === "nested") {
-      return { type: "Row" as const, id: props.row.id, path: props.annotation.path, subject: null };
+      return { type: "Row" as const, id: props.row.id, annotation: mark, subject: null };
     }
     if (props.mode === "addNested") {
-      return { type: "AddAnnotation" as const, id: props.row.id, path: props.path };
+      return { type: "AddAnnotation" as const, id: props.row.id, annotation: mark };
     }
     const group = props.group;
     if (ctx.subject !== null) return { type: "AddToEntity" as const, iri: ctx.subject, group: group.id };
@@ -119,7 +147,7 @@
     const value: FieldValueDto =
       kind === "Annotation" ? annotationValue({ value: text, type: pending?.type }) : { type: "Text", text };
     const ticket = edits.next();
-    const error = await ctx.edit(target(), value);
+    const error = await send(value);
     if (ticket.current && error === null) {
       pending = null;
       if (!moved()) closeAdd();
@@ -135,7 +163,7 @@
       setEditing("value", true);
       return null;
     }
-    return ctx.edit(target(), annotationValue({ property: text }));
+    return send(annotationValue({ property: text }));
   }
 
   async function changeType(next: ValueTypeDto) {
@@ -261,7 +289,7 @@
             label={kindLabel("AnnotationProperty")}
             placeholder={t("row-property")}
             fresh={cell === null}
-            outside={ctx.editing.outside}
+            outside={ctx.editing.outside(key)}
             bind:editing={() => editingKey("property"), (on) => setEditing("property", on)}
             oncommit={commitProperty}
             oncancel={() => cancel("property")}
@@ -308,7 +336,7 @@
               placeholder={t("row-value")}
               bind:this={valueBox}
               fresh={cell === null || pending !== null}
-              outside={ctx.editing.outside}
+              outside={ctx.editing.outside(key)}
               bind:editing={() => editingKey("value"), (on) => setEditing("value", on)}
               problem={pending?.error ?? null}
               oncommit={commitValue}
@@ -333,7 +361,7 @@
           label={props.mode === "add" ? t("row-new-of", { title: props.group.title }) : t("row-expression")}
           placeholder={addKind === "Iri" ? t("ontology-iri") : t("row-manchester")}
           fresh={addKind !== null}
-          outside={ctx.editing.outside}
+          outside={ctx.editing.outside(key)}
           bind:editing={() => editingKey("value"), (on) => setEditing("value", on)}
           oncommit={commitValue}
           oncancel={() => cancel("value")}

@@ -192,6 +192,7 @@
     revision: s.revision,
     editing,
     ...actions,
+    refused: (field, text, error) => ws.notify({ kind: "warning", text: msg("field-refused", { field, text, why: error.message }) }),
     valueTypes: (doc) => ws.session.valueTypes.get(doc, s.revision()),
     reload: () => void s.load(),
     toggle: folds.toggleRow,
@@ -448,10 +449,11 @@
     if (list && current.scrollTop > 0) list.scrollTo(current.scrollTop);
   });
 
-  // Editing ended after a change on disk held the view back: it shows what is on disk now.
+  // The field whose row a change on disk took is left, for no field or for another one: the view shows what is on disk
+  // now.
   $effect(() => {
-    if (editing.key === null && editing.outside) {
-      editing.outside = false;
+    if (editing.taken !== null && editing.row !== editing.taken) {
+      editing.taken = null;
       void s.load();
     }
   });
@@ -506,6 +508,7 @@
       bind:this={s.list}
       {items}
       key={(it) => it.key}
+      keep={editing.row}
       {estimate}
       onindexed={s.indexed}
       label={view.head.title}
@@ -691,7 +694,7 @@
               {/if}
             </div>
           {:else if it.type === "addNested"}
-            <div class="ind"><StatementRow mode="addNested" row={it.row} path={it.path} depth={it.depth} /></div>
+            <div class="ind"><StatementRow mode="addNested" row={it.row} to={it.to} depth={it.depth} /></div>
           {:else if it.type === "gap"}
             <div class="gap"></div>
           {:else if it.type === "empty"}

@@ -37,6 +37,8 @@ interface TabContext {
   /** The field being edited. */
   editing: Editing;
   edit(target: FieldTarget, value: FieldValueDto): Promise<FieldError | null>;
+  /** Tells the user that the core refused `text` for the field `field`, which is not there any more to show it. */
+  refused(field: string, text: string, error: FieldError): void;
   /** Runs the commands as one transaction; whether the core took them. */
   run(label: Message, list: CommandDto[]): Promise<boolean>;
   copy(row: Row): Promise<void>;
@@ -62,6 +64,7 @@ export function setTab(context: TabContext) {
   setContext(KEY, context);
 }
 
+/** The tab a component is in; every row is in one. */
 export function tab(): TabContext {
   return getContext<TabContext>(KEY);
 }

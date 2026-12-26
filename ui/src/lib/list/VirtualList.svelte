@@ -26,12 +26,15 @@
     tail = 0,
     width = 0,
     overlay,
+    keep = null,
     marks = [],
     onmark,
   }: {
     /** Marks along the scroll bar: where the problems are. */
     marks?: import("../scroll/overlay").RailMark[];
     onmark?: (key: string) => void;
+    /** The key of an item that stays in the DOM where it is, however far it is scrolled away: the user types in it. */
+    keep?: string | null;
     items: T[];
     key: (item: T) => string;
     estimate: (item: T) => number;
@@ -166,7 +169,7 @@
   });
   // Rows a folding part cuts off entirely stay out of the DOM: a part of 40 000 rows that shuts would put them all
   // in otherwise.
-  const visible = $derived.by(() => {
+  const shown = $derived.by(() => {
     if (regions.length === 0) return items.slice(range.start, range.end).map((it, i) => ({ it, i: range.start + i }));
     const out: { it: T; i: number }[] = [];
     let i = range.start;
@@ -180,6 +183,13 @@
       i++;
     }
     return out;
+  });
+  const keptAt = $derived(keep === null ? -1 : items.findIndex((it) => key(it) === keep));
+  // In the order of the list, so that the item kept is not moved in the DOM, where it would lose the focus.
+  const visible = $derived.by(() => {
+    if (keptAt < 0 || (keptAt >= range.start && keptAt < range.end)) return shown;
+    const kept = { it: items[keptAt], i: keptAt };
+    return keptAt < range.start ? [kept, ...shown] : [...shown, kept];
   });
   const top = $derived(current.index.offset(range.start));
 
@@ -401,8 +411,11 @@
     <div class="window" style:transform="translateY({top}px)">
       {#each visible as { it, i } (key(it))}
         {@const moved = regions.length > 0 ? look(i) : null}
+        {@const away = i < range.start || i >= range.end}
         <div
           class="item"
+          class:away
+          style:top={away ? `${current.index.offset(i) - top}px` : undefined}
           class:gone={moved !== null && moved.cut > 0 && moved.cut >= current.index.height(i)}
           data-index={i}
           data-key={key(it)}
@@ -439,6 +452,12 @@
   /* Cut off entirely while its part folds: no hover, no clicks. */
   .item.gone {
     pointer-events: none;
+  }
+  /* Beside the items in sight, at its own place. */
+  .item.away {
+    position: absolute;
+    left: 0;
+    right: 0;
   }
   .window {
     position: absolute;

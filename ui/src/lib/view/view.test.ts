@@ -1,7 +1,7 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync, tick } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { EntityView, FieldEditDto, ModelChanged, Row, TaskStatusDto } from "../api/bindings";
+import type { EntityView, FieldEditDto, ModelChanged, NestedAnnotation, Row, TaskStatusDto } from "../api/bindings";
 import { newer } from "../api/core";
 import { entity, expr, machineView, mfgView, patchOf, row, shownAt, withIds } from "../fixtures";
 import { Workspace } from "../shell/workspace.svelte";
@@ -748,6 +748,157 @@ describe("entity tab", () => {
     expect(document.activeElement?.getAttribute("data-focus")).toBe("r:3:86");
   });
 
+  /** The annotation `text` of an axiom at the place `at`. */
+  const note = (text: string, at: number): NestedAnnotation => ({
+    path: [at],
+    mark: `mark of ${text}`,
+    cell: {
+      property: { type: "Entity", kind: "AnnotationProperty", iri: "http://www.w3.org/2000/01/rdf-schema#comment", text: "rdfs:comment" },
+      value: { text, value_type: { type: "Plain" }, type_label: "", display: { markdown: false, blocks: [] } },
+    },
+    fields: [{ kind: "Annotation", text }],
+    annotations: [],
+  });
+  const noted = (revision: number, ...texts: string[]): EntityView =>
+    withRow(machineView(revision), 86, { ...expr(row(86, [entity("Asset", "https://w3id.org/acme/mfg#Asset")])), annotations: texts.map(note) });
+  const annotatedOnDisk = (revision: number): ModelChanged => ({ ...external(revision, [], []), axioms: { added: [], removed: [], replaced: [{ doc: 3, key: 86 }] } });
+
+  it.each([
+    ["before_it_went", ["second"]],
+    ["before_it_came", ["another", "first", "second"]],
+    ["itself_went", ["first"]],
+    ["itself_became_another", ["first", "third"]],
+  ])("a_text_typed_for_an_annotation_never_goes_to_another_one: %s", async (_name, after) => {
+    const views = { current: noted(4, "first", "second") };
+    const calls = await mountMachine(views);
+    document.querySelector<HTMLElement>('[data-row="r:3:86"] .kids')!.click();
+    await until(() => document.querySelector('[data-row="n:3:86:1"]') !== null);
+    document.querySelector<HTMLElement>('[data-row="n:3:86:1"] .vf .fb')!.click();
+    await until(() => document.querySelector('[contenteditable="plaintext-only"]') !== null);
+    editor().textContent = "typed for the second";
+
+    views.current = noted(5, ...after);
+    await emitCore("ModelChanged", annotatedOnDisk(5));
+    await sleep(20);
+    expect(editor().textContent).toBe("typed for the second");
+    expect(document.querySelector(".edhint")?.textContent).toContain("Changed on Disk");
+    // Sent all the same, it is for the annotation it was typed for: the core finds that one or refuses.
+    key(editor(), "Enter");
+    await until(() => calls.edits.length === 1);
+    expect(calls.edits[0].target).toEqual({ type: "Row", id: { doc: 3, key: 86 }, annotation: "mark of second", subject: null });
+  });
+
+  it.each([
+    ["at_its_place", ["first", "third"]],
+    ["at_another_place", ["a third", "first"]],
+  ])("a_text_typed_on_while_waiting_goes_to_the_annotation_as_it_became: %s", async (_name, after) => {
+    const views = { current: noted(4, "first", "second") };
+    const sent: FieldEditDto[] = [];
+    let answer: (() => void) | undefined;
+    await mountMachine(views, (cmd, args) => {
+      if (cmd !== "edit_field") return undefined;
+      sent.push((args as { edit: FieldEditDto }).edit);
+      const applied = { revision: 5, label: foreign(""), effect: true, changed_docs: [3], created: [] };
+      return sent.length > 1 ? applied : new Promise((resolve) => (answer = () => resolve(applied)));
+    });
+    document.querySelector<HTMLElement>('[data-row="r:3:86"] .kids')!.click();
+    await until(() => document.querySelector('[data-row="n:3:86:1"]') !== null);
+    document.querySelector<HTMLElement>('[data-row="n:3:86:1"] .vf .fb')!.click();
+    await until(() => document.querySelector('[contenteditable="plaintext-only"]') !== null);
+    const became = after.find((text) => text.includes("third"))!;
+    editor().textContent = became;
+    key(editor(), "Enter");
+    await until(() => sent.length === 1);
+    editor().textContent = `${became} and more`;
+    answer!();
+    views.current = noted(5, ...after);
+    await emitCore("ModelChanged", { ...annotatedOnDisk(5), label: foreign("Edit") });
+    await sleep(20);
+    key(editor(), "Enter");
+    await until(() => sent.length === 2);
+    expect(sent.map((edit) => edit.target)).toEqual(
+      ["second", became].map((of) => ({ type: "Row", id: { doc: 3, key: 86 }, annotation: `mark of ${of}`, subject: null })),
+    );
+  });
+
+  it("a_new_annotation_of_an_annotation_never_goes_to_another_one", async () => {
+    const views = { current: noted(4, "first", "second") };
+    const calls = await mountMachine(views);
+    document.querySelector<HTMLElement>('[data-row="r:3:86"] .kids')!.click();
+    await until(() => document.querySelector('[data-row="n:3:86:1"]') !== null);
+    document.querySelector<HTMLElement>('[data-focus="n:3:86:1"]')?.focus();
+    flushSync();
+    document.querySelector<HTMLElement>('[data-row="n:3:86:1"] [aria-label="Add Annotation"]')!.click();
+    await until(() => document.querySelector('[data-row="an:n:3:86:1"] [contenteditable]') !== null);
+    editor().textContent = "rdfs:comment";
+    key(editor(), "Enter");
+    await sleep(5);
+    editor().textContent = "typed for the second";
+    views.current = noted(5, "second");
+    await emitCore("ModelChanged", annotatedOnDisk(5));
+    await sleep(20);
+    expect(editor().textContent).toBe("typed for the second");
+    expect(document.querySelector(".edhint")?.textContent).toContain("Changed on Disk");
+    key(editor(), "Enter");
+    await until(() => calls.edits.length === 1);
+    expect(calls.edits[0].target).toEqual({ type: "AddAnnotation", id: { doc: 3, key: 86 }, annotation: "mark of second" });
+  });
+
+  it("the_next_field_after_one_whose_row_went_on_disk_is_of_the_view_as_it_is_now", async () => {
+    const views = { current: machineView(4) };
+    await mountMachine(views, (cmd) => {
+      if (cmd === "edit_field") throw { code: "Rejected", message: foreign("the row changed meanwhile") };
+      return undefined;
+    });
+    field("r:3:86").click();
+    flushSync();
+    editor().textContent = "Asset and Thing";
+    views.current = withRow(machineView(5), 86, expr(row(901, [entity("Equipment", "https://w3id.org/acme/mfg#Equipment")])));
+    await emitCore("ModelChanged", external(5, [{ doc: 3, key: 86 }], [{ doc: 3, key: 901 }]));
+    await until(() => (document.querySelector(".edhint")?.textContent ?? "").includes("Changed on Disk"));
+
+    // A click into the next field leaves the first.
+    editor().dispatchEvent(new FocusEvent("blur"));
+    field("r:3:187").click();
+    flushSync();
+    await until(() => document.querySelector('[data-row="r:3:901"]') !== null);
+    expect(document.querySelector('[data-row="r:3:86"]'), "the stale row").toBeNull();
+    expect(document.querySelector('[data-row="r:3:187"] [contenteditable]'), "the next field stays open").not.toBeNull();
+    expect(document.querySelector(".edhint")?.textContent).not.toContain("Changed on Disk");
+    // What was typed for the row that went is told, with the reason.
+    const told = ws!.notifications.list.map((n) => worded(n.text)).filter((text) => text.includes("not changed to"));
+    expect(told).toHaveLength(1);
+    expect(told[0]).toContain("Asset and Thing");
+    expect(told[0]).toContain("the row changed meanwhile");
+  });
+
+  it("a_text_typed_while_waiting_goes_out_when_another_field_closed_this_one", async () => {
+    const sent: string[] = [];
+    let answer: (() => void) | undefined;
+    await mountMachine({ current: machineView(4) }, (cmd, args) => {
+      if (cmd !== "edit_field") return undefined;
+      const { value } = (args as { edit: FieldEditDto }).edit;
+      sent.push(value.type === "Text" ? value.text : "");
+      const applied = { revision: 4, label: foreign(""), effect: false, changed_docs: [], created: [] };
+      return sent.length > 1 ? applied : new Promise((resolve) => (answer = () => resolve(applied)));
+    });
+    field("r:3:86").click();
+    flushSync();
+    const box = editor();
+    box.textContent = "first";
+    key(box, "Enter");
+    await until(() => sent.length === 1);
+    box.textContent = "first and more";
+    box.dispatchEvent(new FocusEvent("blur"));
+    field("r:3:187").click();
+    flushSync();
+    expect(document.querySelector('[data-row="r:3:86"] [contenteditable]')).toBeNull();
+    answer!();
+    await until(() => sent.length === 2);
+    expect(sent).toEqual(["first", "first and more"]);
+    expect(ws!.notifications.list).toHaveLength(0);
+  });
+
   it("ctrl_s_reaches_the_app_from_a_field", async () => {
     await mountMachine({ current: machineView(4) });
     field("r:3:86").click();
@@ -772,7 +923,7 @@ describe("entity tab", () => {
     key(box, "Enter");
     await until(() => calls.edits.length === 1);
     expect(calls.edits[0]).toEqual({
-      target: { type: "Row", id: { doc: 3, key: 86 }, path: [], subject: MACHINE },
+      target: { type: "Row", id: { doc: 3, key: 86 }, annotation: null, subject: MACHINE },
       value: { type: "Text", text: "Asset and Thing" },
       expected: 4,
     });
@@ -1113,6 +1264,89 @@ describe("entity tab", () => {
     expect(document.querySelector('[contenteditable="plaintext-only"]')?.textContent).toBe("typed");
     key(editor(), "Escape");
     await until(() => document.querySelector('[data-row="r:3:1210"]')?.textContent?.includes("B210") === true);
+  });
+
+  it.each(["another_revision", "an_error"])("a_text_being_typed_stays_when_the_content_of_its_row_comes_with_%s", async (answer) => {
+    const view = mfgView();
+    const gca = (i: number) => expr(row(1000 + i, [entity(`A${i}`, `http://e/A${i}`)]));
+    view.general_class_axiom_ids = Array.from({ length: 300 }, (_, i) => ({ doc: 3, key: 1000 + i }));
+    view.general_class_axioms = Array.from({ length: 100 }, (_, i) => gca(i));
+    let late = false;
+    let refused = 0;
+    mockIPC(
+      (cmd, args) => {
+        if (cmd === "view_ontology") return view;
+        if (cmd !== "view_rows") return null;
+        const ids = (args as { ids: { key: number }[] }).ids;
+        if (late && ids.length === 1 && refused++ === 0) {
+          if (answer === "an_error") throw { code: "Internal", message: foreign("no") };
+          return { revision: view.revision + 1, rows: [] };
+        }
+        return { revision: view.revision, rows: ids.map((id) => gca(id.key - 1000)) };
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("main");
+    ws = new Workspace();
+    ws.listen();
+    ws.project = { revision: 4, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
+    ws.openTab({ type: "ontology", doc: 3 });
+    mountTest(ViewTab, { target: document.body, props: { ws, tab: ws.tab(ws.active)! } });
+    await until(() => document.querySelector('[data-row="r:3:1000"]') !== null);
+    const viewport = document.querySelector<HTMLElement>(".viewport")!;
+    viewport.scrollTop = 220 * 27;
+    viewport.dispatchEvent(new Event("scroll"));
+    await until(() => document.querySelector('[data-row="r:3:1210"] .fb') !== null);
+    field("r:3:1210").click();
+    flushSync();
+    editor().textContent = "typed";
+    late = true;
+    await emitCore("NamesChanged", { revision: view.revision });
+    await until(() => refused > 0);
+    await sleep(20);
+    expect(document.querySelector('[contenteditable="plaintext-only"]')?.textContent).toBe("typed");
+    // The view is asked for again.
+    await until(() => refused > 1);
+    await sleep(20);
+    expect(document.querySelector('[contenteditable="plaintext-only"]')?.textContent).toBe("typed");
+  });
+
+  it("a_field_scrolled_away_stays_with_its_text", async () => {
+    const view = mfgView();
+    const gca = (i: number) => expr(row(1000 + i, [entity(`A${i}`, `http://e/A${i}`)]));
+    view.general_class_axiom_ids = Array.from({ length: 300 }, (_, i) => ({ doc: 3, key: 1000 + i }));
+    view.general_class_axioms = Array.from({ length: 300 }, (_, i) => gca(i));
+    mockIPC((cmd) => (cmd === "view_ontology" ? view : null), { shouldMockEvents: true });
+    mockWindows("main");
+    ws = new Workspace();
+    ws.listen();
+    ws.project = { revision: 4, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
+    ws.openTab({ type: "ontology", doc: 3 });
+    mountTest(ViewTab, { target: document.body, props: { ws, tab: ws.tab(ws.active)! } });
+    await until(() => document.querySelector('[data-row="r:3:1002"] .fb') !== null);
+    field("r:3:1002").click();
+    flushSync();
+    const box = editor();
+    box.textContent = "typed";
+    const viewport = document.querySelector<HTMLElement>(".viewport")!;
+    const scroll = (top: number) => {
+      viewport.scrollTop = top;
+      viewport.dispatchEvent(new Event("scroll"));
+      flushSync();
+    };
+    scroll(250 * 27);
+    await until(() => document.querySelector('[data-row="r:3:1240"]') !== null);
+    expect(document.querySelector('[data-row="r:3:1004"]')).toBeNull();
+    expect(editor()).toBe(box);
+    expect(document.activeElement).toBe(box);
+    scroll(0);
+    await until(() => document.querySelector('[data-row="r:3:1004"]') !== null);
+    expect(editor()).toBe(box);
+    expect(document.activeElement).toBe(box);
+    expect(box.textContent).toBe("typed");
+    key(box, "Escape");
+    scroll(250 * 27);
+    await until(() => document.querySelector('[data-row="r:3:1002"]') === null);
   });
 
   it("entity_group_rows_come_as_they_come_into_sight", async () => {

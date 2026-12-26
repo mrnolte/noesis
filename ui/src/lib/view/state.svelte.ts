@@ -83,6 +83,7 @@ export class ViewState {
   private chased = 0;
   private catchingUp: ReturnType<typeof setTimeout> | null = null;
   private filling: ReturnType<typeof setTimeout> | null = null;
+  private again: ReturnType<typeof setTimeout> | null = null;
   /** The parts of a patch's script time while a measurement listens: flattening and the height index. */
   private parts: { flatten: number; index: number } | null = null;
   private waiters: { revision: number; done: () => void }[] = [];
@@ -220,9 +221,9 @@ export class ViewState {
   };
 
   /** Whether the view waits for the field being edited, whose row a change on disk took: no other view comes before
-   *  the editing ends, which loads it. */
+   *  the field is left, which loads it. */
   private held(): boolean {
-    return this.editing.outside;
+    return this.editing.taken !== null;
   }
 
   /** Whether `next`, a later view of the same target, waits for the field being edited: a change on disk, or one not
@@ -230,21 +231,22 @@ export class ViewState {
   private holdsBack(next: Arranged): boolean {
     const { row } = this.editing;
     if (row === null || this.view === null || (next.revision <= this.heard && this.onDisk <= this.view.revision)) return false;
-    if (!holds(this.view, row) || holds(next, row)) return false;
-    this.editing.outside = true;
+    if (!holds(this.view, row, this.view) || holds(next, row, this.view)) return false;
+    this.editing.taken = row;
     return true;
   }
 
   /** `next` with the content of the row being edited, which a load brings for its first rows only: a placeholder has no
-   *  field for the text. */
-  private async withEdited(next: Arranged): Promise<Arranged> {
+   *  field for the text. `null` if the content did not come, or came of another revision: that view must not be shown. */
+  private async withEdited(next: Arranged): Promise<Arranged | null> {
     const axiom = axiomOfKey(this.editing.key);
     const row = axiom === null ? undefined : rowOf(next, axiom);
     const ref = this.viewRef();
     if (!row || !pending(row) || ref === null) return next;
-    // Without an answer the placeholder asks again.
     const answer = await call(commands.viewRows(ref, [row.id])).catch(() => null);
-    return answer?.revision === next.revision ? withRows(next, answer.rows) : next;
+    // Left meanwhile, it asks for its content like any other.
+    if (axiomOfKey(this.editing.key) !== axiom) return next;
+    return answer?.revision === next.revision ? withRows(next, answer.rows) : null;
   }
 
   /** The loads of the view: an older one brings nothing new to a view as late as its answer. */
@@ -264,6 +266,10 @@ export class ViewState {
       );
       // Meanwhile the tab shows something else: that load answers.
       if (key !== current.key || this.held()) return;
+      if (next === null) {
+        this.loadLater();
+        return;
+      }
       const fresh = this.shown !== key;
       if (!fresh && this.holdsBack(next)) return;
       if (this.view === null || fresh || next.revision > this.view.revision || (ticket.current && next.revision === this.view.revision)) {
@@ -315,7 +321,7 @@ export class ViewState {
     this.selection.clear();
     this.selection.focus = null;
     this.editing.key = null;
-    this.editing.outside = false;
+    this.editing.taken = null;
     this.error = null;
     this.behind = [];
     const key = this.current.key;
@@ -347,6 +353,15 @@ export class ViewState {
     for (const change of this.behind) if (change.revision <= revision) this.gone(change.removed);
     this.behind = this.behind.filter((change) => change.revision > revision);
     this.through = Math.max(this.through, revision);
+  }
+
+  /** Loads the view anew after a moment: what it needs besides was not there. */
+  private loadLater() {
+    if (this.again) clearTimeout(this.again);
+    this.again = setTimeout(() => {
+      this.again = null;
+      void this.load();
+    }, SETTLE_MS);
   }
 
   /** An answer knows the change `revision`, the view not yet: its event brings it, as a rule. Without one, the view
@@ -408,7 +423,7 @@ export class ViewState {
     if (this.held()) return;
     const edited = external ? axiomOfKey(this.editing.key) : null;
     if (edited !== null && event.axioms.removed.some((id) => axiomKey(id) === edited)) {
-      this.editing.outside = true;
+      this.editing.taken = this.editing.row;
       return;
     }
     const ids: AxiomIdDto[] = [...event.axioms.added, ...event.axioms.replaced];
@@ -521,6 +536,7 @@ export class ViewState {
     if (this.filling) clearTimeout(this.filling);
     if (this.overdueTimer) clearTimeout(this.overdueTimer);
     if (this.catchingUp) clearTimeout(this.catchingUp);
+    if (this.again) clearTimeout(this.again);
     for (const waiter of this.waiters) waiter.done();
     this.waiters = [];
   };

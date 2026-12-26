@@ -1155,7 +1155,7 @@ fn language_page_pairs_the_replaced_axiom_with_its_current_violation() {
             expected: before.revision,
             target: FieldTarget::Row {
                 id,
-                path: Vec::new(),
+                annotation: None,
                 subject: Some("http://example.com/A".into()),
             },
             value: FieldValueDto::Text {

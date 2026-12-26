@@ -16,7 +16,8 @@ export type Item =
   | { type: "entry"; key: string; entry: Entry; group: VGroup }
   | { type: "nested"; key: string; row: Row; annotation: NestedAnnotation; depth: number; group: VGroup }
   | { type: "add"; key: string; group: VGroup }
-  | { type: "addNested"; key: string; row: Row; path: number[]; depth: number; group: VGroup }
+  /** The row to add an annotation to `to`, or to the axiom itself. */
+  | { type: "addNested"; key: string; row: Row; to: NestedAnnotation | null; depth: number; group: VGroup }
   | { type: "empty"; key: string; group: VGroup }
   /** The room after the content of an open section before the next one: part of the section, so
    *  it folds with it and stays when one of its groups folds. */
@@ -123,11 +124,30 @@ export function rowOf(view: Arranged, axiom: string): Row | undefined {
   return undefined;
 }
 
-/** Whether `view` has what the item `key` with a field is of: the axiom, the prefix, the IRIs of the ontology, or the
- *  group a row is added to. */
-export function holds(view: Arranged, key: string): boolean {
+/** The annotation of `row` the item `key` is of: a nested one, or one to add an annotation to. Its place in the row is
+ *  another annotation's as soon as one before it comes or goes. */
+function annotationOf(row: Row, path: number[]): NestedAnnotation | undefined {
+  let list = row.annotations;
+  let found: NestedAnnotation | undefined;
+  for (const i of path) {
+    found = list[i];
+    if (found === undefined) return undefined;
+    list = found.annotations;
+  }
+  return found;
+}
+
+/** Whether `view` has what the item `key` of the view `before` with a field is of: the axiom and, at the same place, the
+ *  same annotation of it, the prefix, the IRIs of the ontology, or the group a row is added to. */
+export function holds(view: Arranged, key: string, before: Arranged): boolean {
   const axiom = axiomOfKey(key);
-  if (axiom !== null) return rowOf(view, axiom) !== undefined;
+  if (axiom !== null) {
+    const row = rowOf(view, axiom);
+    const path = /^(?:an:)?n:\d+:\d+:([\d.]+)$/.exec(key)?.[1].split(".").map(Number);
+    if (row === undefined || path === undefined) return row !== undefined;
+    const old = rowOf(before, axiom);
+    return old !== undefined && annotationOf(row, path)?.mark === annotationOf(old, path)?.mark;
+  }
   const groups = view.sections.flatMap((section) => section.groups);
   if (key.startsWith("a:")) return groups.some((group) => key === `a:${group.id}` && group.add !== null);
   return groups.some((group) => group.entries.some((entry) => entryKey(entry) === key));
@@ -146,17 +166,17 @@ function nested(
   state: Folding,
   parent: string,
   group: VGroup,
+  to: NestedAnnotation | null = null,
 ) {
   // The add row first, as in a group.
   if (state.addingNested.has(parent) && depth <= 3) {
-    const path = parent.startsWith("n:") ? parent.split(":")[3].split(".").map(Number) : [];
-    out.push({ type: "addNested", key: `an:${parent}`, row, path, depth, group });
+    out.push({ type: "addNested", key: `an:${parent}`, row, to, depth, group });
   }
   for (const annotation of list) {
     const key = nestedKey(row, annotation.path);
     out.push({ type: "nested", key, row, annotation, depth, group });
     if (state.expanded.has(key) || state.addingNested.has(key)) {
-      nested(out, row, annotation.annotations, depth + 1, state, key, group);
+      nested(out, row, annotation.annotations, depth + 1, state, key, group, annotation);
     }
   }
 }

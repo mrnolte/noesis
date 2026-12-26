@@ -151,6 +151,7 @@ describe("arranged views", () => {
     const view = machineView();
     const note: NestedAnnotation = {
       path: [0],
+      mark: "0",
       cell: {
         property: { type: "Entity", kind: "AnnotationProperty", iri: "http://www.w3.org/2000/01/rdf-schema#comment", text: "rdfs:comment" },
         value: { text: "A note", value_type: { type: "Plain" }, type_label: "", display: { markdown: false, blocks: [] } },

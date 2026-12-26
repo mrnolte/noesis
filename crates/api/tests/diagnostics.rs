@@ -3461,7 +3461,7 @@ fn a_fix_does_not_remove_a_component_that_changed_after_its_preview() {
     core.edit_field(FieldEditDto {
         target: FieldTarget::Row {
             id: a.into(),
-            path: Vec::new(),
+            annotation: None,
             subject: None,
         },
         value: FieldValueDto::Annotation {

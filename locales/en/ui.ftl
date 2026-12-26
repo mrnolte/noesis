@@ -432,6 +432,7 @@ field-bold = Bold
 field-italic = Italic
 field-code = Code
 field-changed-disk = Changed on Disk · Esc Takes the File
+field-refused = { $field } not changed to “{ $text }”: { $why }
 field-changed = Changed elsewhere · Enter Keeps Yours · Esc Takes the New Value
 field-edit = Edit { $what }
 iri-unpin-tip = Unpin: Let the Line Scroll Away

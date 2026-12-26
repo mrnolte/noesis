@@ -157,7 +157,7 @@ fn ontology_annotation_nested_annotations_roundtrip() {
             &before,
             FieldTarget::AddAnnotation {
                 id: row.id,
-                path: Vec::new(),
+                annotation: None,
             },
             annotation("rdfs:label", "Why", ValueTypeDto::Plain),
         )

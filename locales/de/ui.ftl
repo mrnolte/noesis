@@ -432,6 +432,7 @@ field-bold = Fett
 field-italic = Kursiv
 field-code = Code
 field-changed-disk = Auf der Platte geändert · Esc übernimmt die Datei
+field-refused = { $field } nicht auf „{ $text }“ geändert: { $why }
 field-changed = Anderswo geändert · Eingabetaste behält die eigene Fassung · Esc übernimmt den neuen Wert
 field-edit = { $what } bearbeiten
 iri-unpin-tip = Lösen: Die Zeile scrollt mit

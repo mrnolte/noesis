@@ -1644,8 +1644,12 @@ export type FieldTarget =
 { type: "Row"; 
 /**  The row's axiom. */
 id: AxiomIdDto; 
-/**  The path of a nested annotation; empty for the row itself. */
-path: number[]; 
+/**
+ *  The mark of a nested annotation ([`NestedAnnotation::mark`](crate::view::NestedAnnotation::mark)); `None`
+ *  for the row itself. An annotation the axiom does not have any more is not edited, nor is the one in its
+ *  place.
+ */
+annotation: string | null; 
 /**  The entity of the view; expressions are read in its frame. */
 subject: string | null } | 
 /**  The add row of a group of an entity view: a new component in the current ontology. */
@@ -1660,12 +1664,12 @@ group: string } |
 doc: DocIdDto; 
 /**  Which add row. */
 group: OntologyGroup } | 
-/**  A new annotation of an axiom, or of its nested annotation at `path`. */
+/**  A new annotation of an axiom, or of its nested annotation `annotation`. */
 { type: "AddAnnotation"; 
 /**  The axiom. */
 id: AxiomIdDto; 
-/**  The path of the annotated annotation; empty for the axiom. */
-path: number[] } | 
+/**  The mark of the annotated annotation; `None` for the axiom. */
+annotation: string | null } | 
 /**  The ontology IRI or the version IRI of a document. */
 { type: "Header"; 
 /**  The document. */
@@ -2517,13 +2521,18 @@ export type NamespaceView = {
 	usages: number,
 };
 
-/**  An annotation of an axiom or of another annotation, addressed by its path from the axiom. */
+/**  An annotation of an axiom or of another annotation. */
 export type NestedAnnotation = {
 	/**
-	 *  The indexes from the axiom's annotations down to this one (with the axiom's id, the address of a nested
-	 *  annotation).
+	 *  The indexes from the axiom's annotations down to this one: its place, which another annotation takes when one
+	 *  before it comes or goes.
 	 */
 	path: number[],
+	/**
+	 *  What an edit names it by, with the axiom's id: the same as long as the annotation is, wherever it stands
+	 *  ([`annotation_mark`]).
+	 */
+	mark: string,
 	/**  Property and value. */
 	cell: AnnotationCell,
 	/**  The field, if it can be edited. */

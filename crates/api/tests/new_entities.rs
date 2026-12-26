@@ -1270,7 +1270,7 @@ fn a_language_tag_with_capitals_goes_into_every_rdf_document() {
         let added = popup("en-GB", to_ontology()).unwrap_or_else(|e| panic!("{file}: {e}"));
         let row = || FieldTarget::Row {
             id: added.created[0],
-            path: Vec::new(),
+            annotation: None,
             subject: None,
         };
         let again = popup("EN-gb", row()).unwrap_or_else(|e| panic!("{file}: {e}"));

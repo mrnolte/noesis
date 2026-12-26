@@ -432,7 +432,10 @@ fn go_base_annotate_general_class_axiom() {
     let start = Instant::now();
     let applied = core
         .edit_field(FieldEditDto {
-            target: FieldTarget::AddAnnotation { id, path: vec![] },
+            target: FieldTarget::AddAnnotation {
+                id,
+                annotation: None,
+            },
             value: FieldValueDto::Annotation {
                 property: "rdfs:comment".to_owned(),
                 value: "measured".to_owned(),

@@ -244,7 +244,7 @@ fn every_catalog_command_via_api_undoes_and_redoes() {
             open,
             FieldTarget::Row {
                 id: added,
-                path: Vec::new(),
+                annotation: None,
                 subject: Some(format!("{O}A")),
             },
             text("p some B"),
@@ -256,7 +256,7 @@ fn every_catalog_command_via_api_undoes_and_redoes() {
             open,
             FieldTarget::AddAnnotation {
                 id: added,
-                path: Vec::new(),
+                annotation: None,
             },
             FieldValueDto::Annotation {
                 property: "rdfs:comment".to_owned(),

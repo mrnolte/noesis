@@ -1,10 +1,11 @@
-<!-- Inline text editing with stable display geometry. Enter/blur commits; Escape cancels. External changes stay visible as a hint without replacing the draft. Unchanged Ctrl/Cmd+click follows the underlying reference. -->
+<!-- Inline text editing with stable display geometry. Enter/blur commits; Escape cancels. A text refused after its field closed is told by the tab. External changes stay visible as a hint without replacing the draft. Unchanged Ctrl/Cmd+click follows the underlying reference. -->
 <script lang="ts">
   import { composing } from "../shell/keys";
   import { onDestroy, tick, untrack, type Snippet } from "svelte";
   import type { FieldError } from "../api/bindings";
   import { Requests, type Ticket } from "../async/requests";
   import { icons } from "../icons";
+  import { tab } from "../view/context";
   import { t, worded } from "../i18n/i18n.svelte";
 
   let {
@@ -56,14 +57,22 @@
   let ghost: HTMLSpanElement | undefined = $state();
   let start = $state("");
   let error: FieldError | null = $state(null);
+  const ctx = tab();
   /** One ticket per editing session: a commit's answer acts only on the session it was made in. */
   const sessions = new Requests();
-  let session: Ticket = sessions.next();
+  interface Session {
+    ticket: Ticket;
+    /** Ended with Escape: what was typed is given up. */
+    cancelled: boolean;
+    /** The text at the time the field was left while a commit waited for its answer: it goes out after that. */
+    left: string | null;
+  }
+  const begun = (): Session => ({ ticket: sessions.next(), cancelled: false, left: null });
+  let session = begun();
   /** A commit of the current session waits for its answer. */
   let busy = false;
   /** The core took a commit, whose text the owner has not brought yet: the next one is no change from elsewhere. */
   let awaited = $state(false);
-  let cancelled = false;
   /** Where the click that started editing was, for the caret. */
   let clickAt: { x: number; y: number } | null = null;
 
@@ -73,13 +82,12 @@
   $effect(() => {
     if (editing && box && box.dataset.started !== "1") {
       box.dataset.started = "1";
-      session = sessions.next();
+      session = begun();
       busy = false;
       awaited = false;
       start = text;
       box.textContent = text;
       error = problem;
-      cancelled = false;
       box.focus();
       const at = clickAt;
       clickAt = null;
@@ -159,21 +167,40 @@
   });
   onDestroy(() => sessions.end());
 
+  /** The field of `ended` closed before the core answered the commit of `text` with `result`: text typed after it goes
+   *  out now, and one refused is told, as no field shows it any more. */
+  async function answered(ended: Session, text: string, result: FieldError | null, send: typeof oncommit) {
+    if (ended.cancelled) return;
+    let last = text;
+    let refused = result;
+    if (ended.left !== null && ended.left !== text) {
+      last = ended.left;
+      refused = await send(last, () => false);
+    }
+    if (refused !== null) ctx?.refused(label, last, refused);
+  }
+
   async function commit() {
+    if (busy) session.left = box?.textContent ?? null;
     if (busy || !box) return;
     const draft = box.textContent ?? "";
     if (draft === start && !changedElsewhere && problem === null && !fresh) {
       editing = false;
       return;
     }
-    const ticket = session;
+    const mine = session;
+    const { ticket } = mine;
+    const send = oncommit;
     const moved = () => ticket.current && (box?.textContent ?? "") !== draft;
     busy = true;
     // Typed on while the answer was out, and the field left since: that text goes out too.
     let again = false;
     try {
-      const result = await oncommit(draft, moved);
-      if (!ticket.current) return;
+      const result = await send(draft, moved);
+      if (!ticket.current) {
+        await answered(mine, draft, result, send);
+        return;
+      }
       if (moved()) {
         // The answer is about another text: the field keeps the newer one, without the error of the older.
         error = null;
@@ -203,7 +230,7 @@
   }
 
   function cancel() {
-    cancelled = true;
+    session.cancelled = true;
     error = null;
     editing = false;
     oncancel?.();
@@ -222,7 +249,7 @@
   }
 
   function onblur() {
-    if (cancelled || !editing) return;
+    if (session.cancelled || !editing) return;
     // Leaving a field of a new row as it started ends editing only.
     if (fresh && (box?.textContent ?? "") === start && problem === null) {
       editing = false;

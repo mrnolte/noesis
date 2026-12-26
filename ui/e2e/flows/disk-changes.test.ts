@@ -210,6 +210,46 @@ test("a_field_keeps_its_text_when_its_row_and_a_name_change_on_disk", async () =
   });
 });
 
+test("a_text_refused_after_its_field_was_left_is_told_and_one_scrolled_away_stays", async () => {
+  await withApp({ project: "acme-mfg", settings: SETTINGS }, async (app) => {
+    const b = app.browser;
+    const file = join(app.project as string, "ontologies", "mfg-de.ttl");
+    const base = readFileSync(file, "utf8");
+    await switchTo(b, "main");
+    await openFromProject(b, "mfg-de.ttl");
+    const version = '[role="group"][aria-label^="owl:versionInfo"] [aria-label="Edit Annotation Value"]';
+    await (await b.$(version)).click();
+    await shortcut(b, [Key.Ctrl, "a"]);
+    await type(b, "typed far away");
+    const field = b.$('[aria-label="Annotation Value"][contenteditable]');
+    const holds = async () => (await field.isExisting()) && (await textOf(await field.getElement())) === "typed far away";
+    const scroll = (top: number) =>
+      b.execute((top) => {
+        const list = document.querySelector("[contenteditable]")!.closest(".viewport")!;
+        list.scrollTop = top < 0 ? list.scrollHeight : top;
+        return list.scrollTop;
+      }, top);
+    // Down to the end of the view, and typed on there: the field is where it was, with the focus.
+    expect(await scroll(-1)).toBeGreaterThan(300);
+    await b.pause(500);
+    expect(await b.$('[role="group"][aria-label^="dcterms:title"]').isExisting(), "the row before it is not in the page").toBe(false);
+    expect(await holds(), "scrolled away").toBe(true);
+    expect(await b.execute(() => document.activeElement?.hasAttribute("contenteditable"))).toBe(true);
+    await scroll(0);
+    expect(await holds(), "scrolled back").toBe(true);
+
+    // The row goes on disk; a click into another field leaves the first, whose text the core refuses.
+    const theirs = base.replace(/owl:versionInfo "[^"]*"/, 'owl:versionInfo "9.9.9"');
+    expect(theirs).not.toBe(base);
+    writeOver(file, theirs);
+    await until(b, async () => (await textOf(await b.$(".edhint").getElement())).includes("Changed on Disk"), "the field says so");
+    await (await b.$('[aria-label="Edit Version IRI"]')).click();
+    await byLabel(b, "owl:versionInfo 9.9.9", "group");
+    await until(b, () => b.execute(() => document.body.innerText.includes("typed far away")), "the refused text is told");
+    expect(await b.execute(() => document.querySelector(".edhint")?.textContent?.includes("Changed on Disk") ?? false), "the next field inherits the hint").toBe(false);
+  });
+});
+
 test("a_prefix_being_edited_keeps_its_text_when_it_goes_on_disk", async () => {
   await withApp({ project: "acme-mfg", settings: SETTINGS }, async (app) => {
     const b = app.browser;

@@ -24,7 +24,7 @@ use crate::dto::{AxiomIdDto, DocIdDto, RevisionDto};
 use crate::error::ApiError;
 use crate::message::{Message, msg};
 use crate::project::ProjectState;
-use crate::view::{ValueTypeDto, entity_scope_of, group_slot};
+use crate::view::{ValueTypeDto, annotation_mark, entity_scope_of, group_slot};
 
 /// An edit of one field (sent when the field is confirmed with Enter or by leaving it).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -45,8 +45,10 @@ pub enum FieldTarget {
     Row {
         /// The row's axiom.
         id: AxiomIdDto,
-        /// The path of a nested annotation; empty for the row itself.
-        path: Vec<u32>,
+        /// The mark of a nested annotation ([`NestedAnnotation::mark`](crate::view::NestedAnnotation::mark)); `None`
+        /// for the row itself. An annotation the axiom does not have any more is not edited, nor is the one in its
+        /// place.
+        annotation: Option<String>,
         /// The entity of the view; expressions are read in its frame.
         subject: Option<String>,
     },
@@ -64,12 +66,12 @@ pub enum FieldTarget {
         /// Which add row.
         group: OntologyGroup,
     },
-    /// A new annotation of an axiom, or of its nested annotation at `path`.
+    /// A new annotation of an axiom, or of its nested annotation `annotation`.
     AddAnnotation {
         /// The axiom.
         id: AxiomIdDto,
-        /// The path of the annotated annotation; empty for the axiom.
-        path: Vec<u32>,
+        /// The mark of the annotated annotation; `None` for the axiom.
+        annotation: Option<String>,
     },
     /// The ontology IRI or the version IRI of a document.
     Header {
@@ -214,19 +216,22 @@ pub(crate) fn plan_edit(
     edit: &FieldEditDto,
 ) -> Result<Option<Transaction>, ApiError> {
     let planned = match &edit.target {
-        FieldTarget::Row { id, path, subject } => {
+        FieldTarget::Row {
+            id,
+            annotation,
+            subject,
+        } => {
             let id = AxiomId::from(*id);
-            if path.is_empty() {
-                edit_row(
+            match annotation {
+                None => edit_row(
                     state,
                     snapshot,
                     sources,
                     id,
                     subject.as_deref(),
                     &edit.value,
-                )?
-            } else {
-                edit_nested(snapshot, id, path, &edit.value)?
+                )?,
+                Some(mark) => edit_nested(snapshot, id, mark, &edit.value)?,
             }
         }
         FieldTarget::AddToEntity { iri, group } => {
@@ -235,8 +240,8 @@ pub(crate) fn plan_edit(
         FieldTarget::AddToOntology { doc, group } => {
             add_to_ontology(state, snapshot, sources, (*doc).into(), *group, &edit.value)?
         }
-        FieldTarget::AddAnnotation { id, path } => {
-            add_annotation(snapshot, (*id).into(), path, &edit.value)?
+        FieldTarget::AddAnnotation { id, annotation } => {
+            add_annotation(snapshot, (*id).into(), annotation.as_deref(), &edit.value)?
         }
         FieldTarget::Header { doc, field } => header(snapshot, (*doc).into(), *field, &edit.value)?,
         FieldTarget::Prefix { doc, name } => prefix(snapshot, (*doc).into(), name, &edit.value)?,
@@ -560,20 +565,39 @@ fn apply_nested(
     Ok(out)
 }
 
+/// The path to the annotation marked `mark` in `set`, the annotations under the one marked `parent`.
+fn path_to(set: &model::Annotations, parent: &str, mark: &str) -> Option<Vec<u32>> {
+    set.iter().zip(0u32..).find_map(|(annotation, i)| {
+        let here = annotation_mark(parent, annotation);
+        if here == mark {
+            return Some(vec![i]);
+        }
+        let mut path = path_to(ann::nested(annotation), &here, mark)?;
+        path.insert(0, i);
+        Some(path)
+    })
+}
+
+/// `op` at the annotation marked `mark`, wherever it stands now; without a mark at the axiom.
 fn set_annotations(
     snapshot: &Snapshot,
     id: AxiomId,
-    path: &[u32],
+    mark: Option<&str>,
     op: NestedOp,
     label: Message,
 ) -> Result<Planned, ApiError> {
-    if path.len() > crate::view::MAX_ANNOTATION_DEPTH {
-        return Err(FieldError::new(FieldPart::Field, msg!("field-nesting")).into());
-    }
     let document = document(snapshot, id.doc)?;
     let comp = component(snapshot, id)?;
     let own = ann::row_annotations(comp);
-    let annotations = apply_nested(document, own, path, &op)?;
+    let path = match mark {
+        None => Vec::new(),
+        Some(mark) => path_to(own, "", mark)
+            .ok_or_else(|| FieldError::new(FieldPart::Field, msg!("field-annotation-gone")))?,
+    };
+    if matches!(op, NestedOp::Add(_)) && path.len() >= crate::view::MAX_ANNOTATION_DEPTH {
+        return Err(FieldError::new(FieldPart::Field, msg!("field-nesting")).into());
+    }
+    let annotations = apply_nested(document, own, &path, &op)?;
     if annotations == *own {
         return Ok(None);
     }
@@ -591,7 +615,7 @@ fn set_annotations(
 fn edit_nested(
     snapshot: &Snapshot,
     id: AxiomId,
-    path: &[u32],
+    mark: &str,
     value: &FieldValueDto,
 ) -> Result<Planned, ApiError> {
     let op = match value {
@@ -603,22 +627,19 @@ fn edit_nested(
     } else {
         msg!("undo-edit-annotation")
     };
-    set_annotations(snapshot, id, path, op, label)
+    set_annotations(snapshot, id, Some(mark), op, label)
 }
 
 fn add_annotation(
     snapshot: &Snapshot,
     id: AxiomId,
-    path: &[u32],
+    mark: Option<&str>,
     value: &FieldValueDto,
 ) -> Result<Planned, ApiError> {
-    if path.len() >= crate::view::MAX_ANNOTATION_DEPTH {
-        return Err(FieldError::new(FieldPart::Field, msg!("field-nesting")).into());
-    }
     set_annotations(
         snapshot,
         id,
-        path,
+        mark,
         NestedOp::Add(value.clone()),
         msg!("undo-add-annotation"),
     )

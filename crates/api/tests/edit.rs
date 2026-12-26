@@ -14,7 +14,7 @@ use api::dto::{
 use api::edit::{FieldEditDto, FieldPart, FieldTarget, FieldValueDto};
 use api::literal::{TextBlock, TextRun};
 use api::source::{InputDto, TextEditDto};
-use api::view::{EntityView, FieldKind, LinkTarget, Row, ValueTypeDto, ViewRef};
+use api::view::{EntityView, FieldKind, LinkTarget, NestedAnnotation, Row, ValueTypeDto, ViewRef};
 use api::{ApiError, Core, CurrentOntology, DocId, Event, ModelChanged, OpenOptions, ProjectInfo};
 use camino::{Utf8Path, Utf8PathBuf};
 
@@ -183,7 +183,7 @@ fn text(text: &str) -> FieldValueDto {
 fn row_target(id: AxiomIdDto, subject: &str) -> FieldTarget {
     FieldTarget::Row {
         id,
-        path: Vec::new(),
+        annotation: None,
         subject: Some(format!("{MAIN}{subject}")),
     }
 }
@@ -492,7 +492,7 @@ fn field_edit_on_read_only_row_is_rejected() {
         .edit_field(edit(
             FieldTarget::Row {
                 id: read_only.id,
-                path: Vec::new(),
+                annotation: None,
                 subject: Some("http://purl.obolibrary.org/obo/BFO_0000040".to_owned()),
             },
             FieldValueDto::Annotation {
@@ -636,7 +636,7 @@ fn field_parse_error_is_structured() {
         .edit_field(edit(
             FieldTarget::Row {
                 id: label,
-                path: Vec::new(),
+                annotation: None,
                 subject: None,
             },
             FieldValueDto::Annotation {
@@ -661,7 +661,7 @@ fn value_type_iri_takes_only_an_iri() {
     let label = row(&view, "annotations", "rdfs:label \"B\"@en").id;
     let target = || FieldTarget::Row {
         id: label,
-        path: Vec::new(),
+        annotation: None,
         subject: None,
     };
     let as_iri = |value: &str| FieldValueDto::Annotation {
@@ -709,11 +709,12 @@ fn axiom_annotation_edit() {
     assert_eq!(nested.cell.value.text, "Because.");
     assert_eq!(nested.fields[0].kind, FieldKind::Annotation);
     let id = axiom.id;
+    let mark = Some(nested.mark.clone());
     open.core
         .edit_field(edit(
             FieldTarget::Row {
                 id,
-                path: vec![0],
+                annotation: mark,
                 subject: None,
             },
             FieldValueDto::Annotation {
@@ -732,9 +733,13 @@ fn axiom_annotation_edit() {
     assert_eq!(axiom.annotations[0].cell.value.text, "Because of A.");
     assert_eq!(axiom.annotations[0].cell.value.type_label, "@en");
     // A nested annotation of the annotation (depth 2), then removed again.
+    let mark = Some(axiom.annotations[0].mark.clone());
     open.core
         .edit_field(edit(
-            FieldTarget::AddAnnotation { id, path: vec![0] },
+            FieldTarget::AddAnnotation {
+                id,
+                annotation: mark,
+            },
             FieldValueDto::Annotation {
                 property: "rdfs:seeAlso".to_owned(),
                 value: "<http://example.org/main#C>".to_owned(),
@@ -748,11 +753,12 @@ fn axiom_annotation_edit() {
     let inner = &axiom.annotations[0].annotations[0];
     assert_eq!(inner.path, vec![0, 0]);
     assert_eq!(inner.cell.value.text, format!("{MAIN}C"));
+    let mark = Some(inner.mark.clone());
     open.core
         .edit_field(edit(
             FieldTarget::Row {
                 id,
-                path: vec![0, 0],
+                annotation: mark,
                 subject: None,
             },
             FieldValueDto::Delete,
@@ -765,6 +771,79 @@ fn axiom_annotation_edit() {
             .annotations
             .is_empty()
     );
+}
+
+/// An annotation is named by what it says: another one that takes its place is not edited for it.
+#[test]
+fn an_edit_of_an_annotation_never_reaches_another_one() {
+    let open = project();
+    let axiom = || row(&entity(&open, "B"), "class.subClassOf", "A").clone();
+    let id = axiom().id;
+    let note = |value: &str| FieldValueDto::Annotation {
+        property: "rdfs:comment".to_owned(),
+        value: value.to_owned(),
+        value_type: ValueTypeDto::Plain,
+    };
+    let send = |target: FieldTarget, value: FieldValueDto| {
+        let revision = entity(&open, "B").revision;
+        open.core.edit_field(edit(target, value, revision))
+    };
+    let add = |value: &str| {
+        let target = FieldTarget::AddAnnotation {
+            id,
+            annotation: None,
+        };
+        send(target, note(value)).unwrap_or_else(|e| panic!("{e}"));
+    };
+    let of = |annotation: &NestedAnnotation| FieldTarget::Row {
+        id,
+        annotation: Some(annotation.mark.clone()),
+        subject: None,
+    };
+    let texts = || -> Vec<String> {
+        let annotations = axiom().annotations;
+        annotations.into_iter().map(|a| a.cell.value.text).collect()
+    };
+    let at = |text: &str| -> NestedAnnotation {
+        let annotations = axiom().annotations;
+        let found = annotations.into_iter().find(|a| a.cell.value.text == text);
+        found.unwrap_or_else(|| panic!("no {text}"))
+    };
+    for text in ["b", "d"] {
+        add(text);
+    }
+    let (first, edited) = (at("b"), at("d"));
+    let place = edited.path.clone();
+
+    // One before it goes, and one comes: it has another place, and the edit still finds it.
+    send(of(&first), FieldValueDto::Delete).unwrap_or_else(|e| panic!("{e}"));
+    assert_ne!(at("d").path, place);
+    send(of(&edited), note("e")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(texts(), ["Because.", "e"]);
+    let edited = at("e");
+    add("c");
+    assert_ne!(at("e").path, edited.path);
+    send(of(&edited), note("f")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(texts(), ["Because.", "c", "f"]);
+
+    // It goes itself: nothing else is changed, deleted or annotated for it.
+    let gone = at("c");
+    send(of(&gone), FieldValueDto::Delete).unwrap_or_else(|e| panic!("{e}"));
+    let left = axiom().annotations;
+    let to = FieldTarget::AddAnnotation {
+        id,
+        annotation: Some(gone.mark.clone()),
+    };
+    let edits = [
+        (of(&gone), note("x")),
+        (of(&gone), FieldValueDto::Delete),
+        (to, note("x")),
+    ];
+    for (target, value) in edits {
+        let error = send(target, value).err().unwrap_or_else(|| panic!("taken"));
+        assert!(error.to_string().contains("no longer exists"), "{error}");
+        assert_eq!(axiom().annotations, left);
+    }
 }
 
 #[test]
@@ -1341,7 +1420,7 @@ fn broken_header_keeps_ontology_iri() {
         .edit_field(edit(
             FieldTarget::Row {
                 id: asset,
-                path: Vec::new(),
+                annotation: None,
                 subject: Some(machine.to_owned()),
             },
             text("Asset and (hasComponent some Spindle)"),
@@ -1534,7 +1613,7 @@ fn unchanged_fields_have_no_effect_on_the_corpus() {
                         .edit_field(edit(
                             FieldTarget::Row {
                                 id: row.id,
-                                path: Vec::new(),
+                                annotation: None,
                                 subject: Some(iri.clone()),
                             },
                             value,
@@ -1559,7 +1638,7 @@ fn unchanged_fields_have_no_effect_on_the_corpus() {
                     .edit_field(edit(
                         FieldTarget::Row {
                             id: row.id,
-                            path: Vec::new(),
+                            annotation: None,
                             subject: None,
                         },
                         FieldValueDto::Annotation {
@@ -1579,7 +1658,7 @@ fn unchanged_fields_have_no_effect_on_the_corpus() {
                     .edit_field(edit(
                         FieldTarget::Row {
                             id: import.row.id,
-                            path: Vec::new(),
+                            annotation: None,
                             subject: None,
                         },
                         text(&import.iri),

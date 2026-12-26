@@ -671,6 +671,7 @@ expression: json(&view)
                       "text": "https://w3id.org/acme/docs/glossary#machine"
                     }
                   ],
+                  "mark": "…",
                   "path": [
                     0
                   ]
@@ -1064,6 +1065,7 @@ expression: json(&view)
                       "text": "Plant convention: every spindle-driven machine is **CNC-controlled**. Manual lathes are modeled under `ManualMachine`."
                     }
                   ],
+                  "mark": "…",
                   "path": [
                     0
                   ]
