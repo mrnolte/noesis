@@ -350,6 +350,46 @@ impl External {
             Format::RdfXml => Vec::new(),
             _ => own,
         };
+        let store = mine.store();
+        let both = self
+            .base
+            .text
+            .as_ref()
+            .filter(|_| merged.is_some())
+            .map_or_else(Vec::new, |base| {
+                let gone = without(&without(&theirs, &merged_comments), &own);
+                if gone.is_empty() {
+                    return gone;
+                }
+                let base = syntax::comments(mine.format(), &base.to_contiguous());
+                without(&gone, &without(&gone, &base))
+            });
+        // An own change of an axiom wrote it anew and dropped the comment: the axiom has the key it had. A comment that
+        // went with its axiom, or from an axiom that is as it was, was given up.
+        if let (false, Some(text)) = (both.is_empty(), &self.text) {
+            let rewritten = self
+                .base
+                .version
+                .store()
+                .iter_shared()
+                .filter(|(key, old)| {
+                    let now = store.get_shared(*key);
+                    now.is_some_and(|now| !Arc::ptr_eq(now, old) && now != *old)
+                });
+            let blocks: BTreeSet<usize> = rewritten
+                .flat_map(|(key, _)| text.spans(key))
+                .map(|span| span.block)
+                .collect();
+            let around = |comment: &String| {
+                let mut blocks = blocks.iter().filter_map(|block| text.blocks().get(*block));
+                blocks.any(|block| text.text().find_in(block.range.clone(), comment).is_some())
+            };
+            for comment in both {
+                if around(&comment) && !lost.contains(&comment) {
+                    lost.push(comment);
+                }
+            }
+        }
         let missing = |side: &[String]| !without(side, &merged_comments).is_empty();
         let base = self.base.text.as_ref().map(Text::to_contiguous);
         if missing(&own) || missing(&theirs) {

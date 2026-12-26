@@ -845,6 +845,58 @@ fn a_merge_names_a_comment_of_both_that_goes_with_an_own_change() {
     }
 }
 
+/// The writer drops a comment inside the axiom it writes anew: the own text does not have it any more when it comes to
+/// the merge.
+#[test]
+fn a_merge_names_a_comment_an_own_change_had_taken_out_already() {
+    let mut dropped = 0;
+    for sample in &SAMPLES {
+        let format = sample.format;
+        let comment = sample.comment("check with Graz").trim().to_owned();
+        let text = |label: &str, more: &str| {
+            sample.file(&[&sample.labelled("A", label, "check with Graz"), more])
+        };
+        let mut writer = Writer::new();
+        let doc = read_document(&mut writer, format, &text("old", ""));
+        relabel(&mut writer, doc, "A", "old", "new");
+        let plan = plan(
+            &writer,
+            &compared_text(&writer, doc, format, &text("old", sample.d)),
+        );
+        apply_plan(&mut writer, &plan);
+        let merged = text_of(&writer, doc);
+        assert!(has(&writer, doc, &label_of("A", "new")), "{format}");
+        if merged.contains(&comment) {
+            assert!(plan.lost().is_empty(), "{format}: {:?}", plan.lost());
+        } else {
+            assert_eq!(plan.lost(), [comment], "{format}\n{merged}");
+            dropped += 1;
+        }
+    }
+    assert!(dropped > 0, "no format drops the comment");
+}
+
+/// Taken out with the axiom around it, a comment is given up.
+#[test]
+fn a_merge_does_not_name_a_comment_that_went_with_its_axiom() {
+    for sample in &SAMPLES {
+        let format = sample.format;
+        let labelled = sample.labelled("A", "old", "check with Graz");
+        let mut writer = Writer::new();
+        let doc = read_document(&mut writer, format, &sample.file(&[&labelled]));
+        let id = key_of(&writer.snapshot(), doc, &label_of("A", "old"));
+        apply(&mut writer, vec![Command::RemoveComponent { id }]);
+        let theirs = sample.file(&[&labelled, sample.d]);
+        let plan = plan(&writer, &compared_text(&writer, doc, format, &theirs));
+        assert!(!text_of(&writer, doc).contains("old"), "{format}");
+        assert!(
+            plan.lost().is_empty() || text_of(&writer, doc).contains("Graz"),
+            "{format}: {:?}",
+            plan.lost()
+        );
+    }
+}
+
 #[test]
 fn a_merge_names_own_statements_that_state_no_axiom() {
     let base = format!("{OBJECTS}\n:B :unknown [ :p 1 ] .\n");
