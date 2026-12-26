@@ -76,7 +76,8 @@
     (items()[0] ?? box)?.focus();
   }
 
-  function items(): HTMLButtonElement[] {
+  /** The entries of this level that can be chosen, without the buttons beside them and the levels opened from it. */
+  export function items(): HTMLButtonElement[] {
     return [...(box?.querySelectorAll<HTMLButtonElement>(":scope > button.mi:not([aria-disabled='true']), :scope > .mrow > button.mi:not([aria-disabled='true'])") ?? [])];
   }
 
@@ -152,7 +153,8 @@
       >
     {:else if entry.remove}
       {@const remove = entry.remove}
-      <!-- Separate buttons keep removal outside the primary action. -->
+      <!-- Separate buttons keep removal outside the primary action. A menu holds entries only, so a screen reader does
+           not see it: there Delete on the entry removes it. -->
       <div class="mrow" role="none">
         {@render item(entry, index)}
         <button
@@ -161,6 +163,7 @@
           title={remove.title}
           aria-label="{remove.title}: {entry.label}"
           tabindex="-1"
+          aria-hidden="true"
           onclick={(e) => {
             e.stopPropagation();
             remove.run();
