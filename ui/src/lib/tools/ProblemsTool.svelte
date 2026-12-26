@@ -436,7 +436,7 @@
     selected = row.key;
     const ticket = menus.next();
     const d = await current(row);
-    if (d && ticket.current) menu = { entries: problemMenu(ws, [d]), ...menuAt(point, anchor), label: t("problems-problem") };
+    if (d && ticket.current) menu = { entries: problemMenu(ws, [d]), ...menuAt(point, rowElement(row.key) ?? anchor), label: t("problems-problem") };
   }
 
   /** Opens the problem of `row`, as it is now. */
@@ -450,8 +450,8 @@
   /** The element of the row `key`. */
   const rowElement = (key: string) => document.getElementById(rowId(uid, key));
 
-  /** The row `row` comes into sight, for a menu that opens at it. */
-  const show = (row: Row) => list?.scrollToIndex(rows.indexOf(row));
+  /** The row `key` comes into sight, for a menu that opens at it. By its key: an answer may come after new rows. */
+  const show = (key: string) => list?.scrollToIndex(rows.findIndex((r) => r.key === key));
 
   /** The selected problem's row, if a problem is selected. */
   const selectedRow = () => problemRows.find((r) => r.key === selected) ?? null;
@@ -462,7 +462,7 @@
     enabled: () => (selectedRow() ? true : NO_PROBLEM_SELECTED),
     show: () => {
       const row = selectedRow();
-      if (row) show(row);
+      if (row) show(row.key);
       const element = row && rowElement(row.key);
       if (row && element) void menuFor(row, null, element);
     },
@@ -474,7 +474,7 @@
       void current(row).then((d) => {
         if (!d || !ticket.current) return;
         void applyFirstFixOf(ws, [d], () => {
-          show(row);
+          show(row.key);
           const anchor = rowElement(row.key);
           if (anchor) menu = { entries: problemMenu(ws, [d]), ...menuAt(null, anchor), label: t("problems-problem") };
         });
@@ -492,7 +492,7 @@
       list?.scrollToIndex(rows.indexOf(target));
       return;
     }
-    if (intent.type === "menu") show(target);
+    if (intent.type === "menu") show(target.key);
     if ((intent.type === "expand" || intent.type === "collapse" || intent.type === "activate") && target.type === "group") toggle(target.group);
     else if (intent.type === "activate" && target.type === "problem") void openRow(target);
     else if (intent.type === "menu" && target.type === "problem") void menuFor(target, null, rowElement(target.key) ?? (event.currentTarget as HTMLElement));

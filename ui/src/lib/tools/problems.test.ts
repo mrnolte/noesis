@@ -541,6 +541,32 @@ describe("pages of the problems as the content changes", () => {
     expect(ws!.tab(ws!.active)?.target).toEqual({ type: "ontology", doc: 3 });
   });
 
+  it("a_fix_asked_for_before_a_new_page_came_shows_at_its_row", async () => {
+    const page = deferred<unknown>();
+    const waiting = deferred<Diagnostic[]>();
+    const all = Array.from({ length: 40 }, (_, i) => problem(`d${i}`, `p${i}`));
+    const two = { ...all[39], fixes: [...all[39].fixes, { ...all[39].fixes[0], title: foreign("Another Fix"), key: "another" }] };
+    let looking = false;
+    const core = { revision: 4, text: null, total: 40, page: (): unknown => ({ revision: 4, total: 40, items: all }), byId: () => ((looking = true), waiting.promise) };
+    mountPages(core);
+    await until(() => shown().length > 0);
+    const list = document.querySelector<HTMLElement>('[data-tool="problems"] [role="tree"]')!;
+    pressAt(list, { key: "End" });
+    await until(() => shown().includes("p39"));
+    core.revision = 5;
+    core.page = () => page.promise;
+    await emitCore("DiagnosticsChanged", { revision: 5, added: [], removed: [], changed: [], all: true });
+    await new Promise((r) => setTimeout(r, 300));
+    pressAt(list, { key: "Enter", altKey: true, shiftKey: true });
+    await until(() => looking);
+    page.resolve({ revision: 5, total: 40, items: all.map((d) => ({ ...d })) });
+    await new Promise((r) => setTimeout(r, 50));
+    list.scrollTop = 0;
+    waiting.resolve([two]);
+    await until(() => document.querySelector(".menu-pop") !== null);
+    expect(list.scrollTop).toBeGreaterThan(0);
+  });
+
   it("alt_enter_on_a_stale_row_shows_its_problem_as_it_is_now", async () => {
     const later = deferred<unknown>();
     // Before the new check the problem had no fix; now it has one.
