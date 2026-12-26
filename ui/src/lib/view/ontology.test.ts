@@ -5,7 +5,7 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { flushSync, mount, tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
-import type { FieldEditDto, OntologyView, Row } from "../api/bindings";
+import type { FieldEditDto, ModelChanged, OntologyView, Row } from "../api/bindings";
 import { mfgView, row, shownAt } from "../fixtures";
 import IriLine from "../row/IriLine.svelte";
 import { Workspace } from "../shell/workspace.svelte";
@@ -13,7 +13,7 @@ import { flatten, folding } from "./flatten";
 import { arrangeOntology, typeColumn } from "./model";
 import ViewTab from "./ViewTab.svelte";
 import { cleanUp, emitCore, mountTest, unmountTest, until } from "../../test/helpers";
-import { foreign } from "../i18n/i18n.svelte";
+import { foreign, msg } from "../i18n/i18n.svelte";
 import { knownGap } from "../../test/known";
 
 let component: ReturnType<typeof mount> | null = null;
@@ -97,6 +97,15 @@ async function mountMfg(view: OntologyView = annotated(), edit?: (edit: FieldEdi
   component = mountTest(ViewTab, { target: document.body, props: { ws: w, tab } });
   await until(() => document.querySelector('.tr[data-table="imports.direct"]:not(.th)') !== null);
   return calls;
+}
+
+/** The event of a change of the head or the prefixes on disk, which names no row. */
+function changedOnDisk(revision: number): ModelChanged {
+  return {
+    revision, label: msg("undo-external-change"), changed_docs: [3], changed_iris: [], headers: [], prefixes: [], texts: [3], saved: [],
+    current_ontology: false, current: null, documents_added: [], documents_removed: [], documents_moved: [], undo_forgotten: [3],
+    axioms: { added: [], removed: [], replaced: [] }, rerender: true, input: null,
+  };
 }
 
 function fieldError(message: string, part: "Text" | "Name") {
@@ -514,11 +523,7 @@ describe("ontology view polish", () => {
       if (cmd === "view_ontology") return view;
       if (cmd !== "edit_field") return undefined;
       view = after;
-      void emitCore("ModelChanged", {
-        revision: after.revision, label: foreign("Add"), changed_docs: [3], changed_iris: [], headers: [], prefixes: [], texts: [3], saved: [],
-        current_ontology: false, current: null, documents_added: [], documents_removed: [], documents_moved: [], undo_forgotten: [],
-        axioms: { added: [], removed: [], replaced: [] }, rerender: true, input: null,
-      });
+      void emitCore("ModelChanged", { ...changedOnDisk(after.revision), label: foreign("Add"), undo_forgotten: [] });
       return { revision: after.revision, label: foreign(""), effect: true, changed_docs: [3], created: [] };
     });
     const head = [...document.querySelectorAll<HTMLElement>(".grp-h, .sec-h")].find((h) => h.textContent?.includes(title));
@@ -547,6 +552,42 @@ describe("ontology view polish", () => {
     view.imports = [...view.imports, { ...first, iri: "http://example.org/new", row: { ...first.row, id: { doc: 3, key: 902 } } }];
     await add("Direct", ["http://example.org/new"], view);
     expect(document.activeElement?.getAttribute("data-focus")).toBe("i:3:902");
+  });
+
+  const prefixes = '.tr[data-table="prefixes"]';
+  const direct = '.tr[data-table="imports.direct"]';
+  const withoutBfo = (view: OntologyView) => ({ ...view, prefixes: view.prefixes.filter((prefix) => prefix.name !== "bfo") });
+  it.each<[string, string, (view: OntologyView) => OntologyView, "ModelChanged" | "NamesChanged"]>([
+    ["name_of_a_prefix", `${prefixes}[aria-label="Prefix bfo:"] [aria-label="Edit Prefix Name"]`, withoutBfo, "ModelChanged"],
+    ["namespace_of_a_prefix", `${prefixes}[aria-label="Prefix bfo:"] [aria-label="Edit Prefix Namespace"]`, withoutBfo, "ModelChanged"],
+    ["prefix_whose_view_comes_before_the_change_is_told", `${prefixes}[aria-label="Prefix bfo:"] [aria-label="Edit Prefix Name"]`, withoutBfo, "NamesChanged"],
+    ["new_prefix_of_an_ontology_that_became_read_only", ".sec-h .add", (view) => ({ ...view, doc: { ...view.doc, editable: false } }), "ModelChanged"],
+    ["version_iri", '[aria-label="Edit Version IRI"]', (view) => ({ ...view, header: { ...view.header, version_iri: null } }), "ModelChanged"],
+    ["import_whose_view_comes_before_the_change_is_told", `${direct}:not(.th) [aria-label="Edit Import"]`, (view) => ({ ...view, imports: [] }), "NamesChanged"],
+  ])("a_text_being_typed_stays_when_its_field_goes_on_disk: %s", async (_name, field, after, told) => {
+    const first = annotated();
+    const [imp] = first.imports;
+    first.imports = [{ ...imp, row: { ...imp.row, fields: [{ kind: "Iri", text: imp.iri }] } }];
+    let view = first;
+    await mountMfg(view, undefined, (cmd) => (cmd === "view_ontology" ? view : undefined));
+    const buttons = [...document.querySelectorAll<HTMLElement>(field)];
+    (buttons.find((button) => button.closest(".sec-h")?.textContent?.includes("Prefixes")) ?? buttons[0]).click();
+    await until(() => document.activeElement?.hasAttribute("contenteditable") === true);
+    const typed = () => document.querySelector("[contenteditable]")?.textContent;
+    document.activeElement!.textContent = "typed";
+
+    view = { ...after(first), revision: 5 };
+    if (told === "NamesChanged") await emitCore("NamesChanged", { revision: 5 });
+    else await emitCore("ModelChanged", changedOnDisk(5));
+    await new Promise((done) => setTimeout(done, 20));
+    expect(typed()).toBe("typed");
+    expect(document.querySelector(".edhint")?.textContent).toMatch(/^\s*Changed (on Disk|elsewhere)/);
+
+    // Escape takes what the file says.
+    document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await until(() => document.querySelector("[contenteditable]") === null);
+    await until(() => document.querySelector(field) === null || field.includes("Version") || field.includes(".add"));
+    expect(ws?.tab(ws.active)).toBeDefined();
   });
 
   it("escape_in_a_new_prefix_leaves_the_focus_in_the_view", async () => {

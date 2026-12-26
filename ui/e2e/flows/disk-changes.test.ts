@@ -172,6 +172,36 @@ test("a_field_keeps_its_text_when_its_row_and_a_name_change_on_disk", async () =
   });
 });
 
+test("a_prefix_being_edited_keeps_its_text_when_it_goes_on_disk", async () => {
+  await withApp({ project: "acme-mfg", settings: SETTINGS }, async (app) => {
+    const b = app.browser;
+    const file = join(app.project as string, "ontologies", "mfg-de.ttl");
+    const base = readFileSync(file, "utf8");
+    await switchTo(b, "main");
+    await openFromProject(b, "mfg-de.ttl");
+    await byLabel(b, "owl:versionInfo 2.3.0", "group");
+    const edit = '[data-table="prefixes"][aria-label="Prefix bfo:"] [aria-label="Edit Prefix Name"]';
+    await until(b, () => b.execute((of) => {
+      document.querySelector(".editor .viewport")!.scrollTop += 150;
+      return document.querySelector(of) !== null;
+    }, edit), "the prefix is in sight", 10_000);
+    await b.$(edit).click();
+    await shortcut(b, [Key.Ctrl, "a"]);
+    await type(b, "typed");
+    const field = b.$('[aria-label="Prefix Name"][contenteditable]');
+    expect(await textOf(await field.getElement())).toBe("typed");
+
+    writeOver(file, base.replaceAll("bfo:", "obo:"));
+    await until(b, async () => (await field.isExisting()) && (await textOf(await b.$(".edhint").getElement())).includes("Changed on Disk"), "the field says so", 15_000);
+    await b.pause(2_000);
+    expect(await textOf(await field.getElement()), "the text being typed").toBe("typed");
+
+    await shortcut(b, [Key.Escape]);
+    await b.$('[data-table="prefixes"][aria-label="Prefix obo:"]').waitForExist({ timeout: 10_000 });
+    expect(await b.$(edit).isExisting()).toBe(false);
+  });
+});
+
 test("the_views_beside_the_source_of_a_deleted_ontology_follow_the_change", async () => {
   await withApp({ project: "acme-mfg", settings: SETTINGS }, async (app) => {
     const b = app.browser;

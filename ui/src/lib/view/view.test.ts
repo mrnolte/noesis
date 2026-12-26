@@ -1073,6 +1073,48 @@ describe("entity tab", () => {
     expect(document.querySelector(".pend")).toBeNull();
   });
 
+  it("a_text_being_typed_far_down_stays_when_a_new_view_comes", async () => {
+    const view = mfgView();
+    const gca = (i: number, name = "A") => expr(row(1000 + i, [entity(`${name}${i}`, `http://e/A${i}`)]));
+    view.general_class_axiom_ids = Array.from({ length: 300 }, (_, i) => ({ doc: 3, key: 1000 + i }));
+    view.general_class_axioms = Array.from({ length: 100 }, (_, i) => gca(i));
+    let name = "A";
+    mockIPC(
+      (cmd, args) => {
+        if (cmd === "view_ontology") return view;
+        if (cmd === "view_rows") return { revision: view.revision, rows: (args as { ids: { key: number }[] }).ids.map((id) => gca(id.key - 1000, name)) };
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    mockWindows("main");
+    ws = new Workspace();
+    ws.listen();
+    ws.project = { revision: 4, root: "/p", documents: [], current: 3, name: "p", has_settings: true };
+    ws.openTab({ type: "ontology", doc: 3 });
+    const tab = ws.tab(ws.active)!;
+    mountTest(ViewTab, { target: document.body, props: { ws, tab } });
+    await until(() => document.querySelector('[data-row="r:3:1000"]') !== null);
+    view.revision = 5;
+    await emitCore("ModelChanged", { ...changed(5, []), rerender: true });
+    await sleep(20);
+    const viewport = document.querySelector<HTMLElement>(".viewport")!;
+    viewport.scrollTop = 220 * 27;
+    viewport.dispatchEvent(new Event("scroll"));
+    await until(() => document.querySelector('[data-row="r:3:1210"]') !== null);
+    field("r:3:1210").click();
+    flushSync();
+    editor().textContent = "typed";
+
+    // Names shown in another way load the view anew, which holds the content of its first rows only.
+    name = "B";
+    await emitCore("NamesChanged", { revision: 5 });
+    await until(() => document.querySelector('[data-row="r:3:1209"]')?.textContent?.includes("B209") === true);
+    expect(document.querySelector('[contenteditable="plaintext-only"]')?.textContent).toBe("typed");
+    key(editor(), "Escape");
+    await until(() => document.querySelector('[data-row="r:3:1210"]')?.textContent?.includes("B210") === true);
+  });
+
   it("entity_group_rows_come_as_they_come_into_sight", async () => {
     // A long group of usages: the ids of all, the content of the first 100.
     const usage = (i: number) => ({

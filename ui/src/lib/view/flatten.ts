@@ -3,7 +3,7 @@
 
 import type { Message, NestedAnnotation, Row } from "../api/bindings";
 import { msg, sameMessage } from "../i18n/i18n.svelte";
-import { axiomKey, typeColumn, type Arranged, type Entry, type VGroup } from "./model";
+import { axiomKey, rowsOf, typeColumn, type Arranged, type Entry, type VGroup } from "./model";
 import { isTable } from "./tables.svelte";
 
 export type Item =
@@ -110,6 +110,27 @@ export function entryKey(entry: Entry): string {
 export function axiomOfKey(key: string | null): string | null {
   const match = key === null ? null : /^(?:an:)?(?:r|i|n):(\d+:\d+)/.exec(key);
   return match ? match[1] : null;
+}
+
+/** The row of the axiom `axiom` (`doc:key`) in `view`, which may be a placeholder. */
+export function rowOf(view: Arranged, axiom: string): Row | undefined {
+  for (const section of view.sections)
+    for (const group of section.groups)
+      for (const entry of group.entries) {
+        const row = rowsOf(entry).find((row) => axiomKey(row.id) === axiom);
+        if (row) return row;
+      }
+  return undefined;
+}
+
+/** Whether `view` has what the item `key` with a field is of: the axiom, the prefix, the IRIs of the ontology, or the
+ *  group a row is added to. */
+export function holds(view: Arranged, key: string): boolean {
+  const axiom = axiomOfKey(key);
+  if (axiom !== null) return rowOf(view, axiom) !== undefined;
+  const groups = view.sections.flatMap((section) => section.groups);
+  if (key.startsWith("a:")) return groups.some((group) => key === `a:${group.id}` && group.add !== null);
+  return groups.some((group) => group.entries.some((entry) => entryKey(entry) === key));
 }
 
 /** The key of a nested annotation of `row` at `path`. */

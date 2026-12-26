@@ -14,7 +14,7 @@ import { TabProblems } from "../problems/problems.svelte";
 import { Selection } from "../select/selection.svelte";
 import { EXTERNAL_CHANGE, type Tab, type Workspace } from "../shell/workspace.svelte";
 import { Editing } from "./editing.svelte";
-import { axiomOfKey, flatten, type Item } from "./flatten";
+import { axiomOfKey, flatten, holds, rowOf, type Item } from "./flatten";
 import type { RowInfo } from "./menus";
 import { arrangeEntity, arrangeOntology, axiomKey, countRows, onlyDocuments, onlyRows, patchEntity, patchOntology, pending, rowsOf, withRows, type Arranged } from "./model";
 import { TableScroll } from "./tables.svelte";
@@ -72,6 +72,8 @@ export class ViewState {
   private readonly asked = new WeakMap<Arranged["rows"], Set<string>>();
   /** The latest change told by an event. */
   private heard = 0;
+  /** The latest change on disk told by an event. */
+  private onDisk = 0;
   /** The changes told that the view does not have yet, with the rows they name: a patch asks for those that came or
    *  changed, so any answer brings the view up to its revision, in whatever order the answers come. */
   private behind: { revision: number; ids: AxiomIdDto[]; removed: AxiomIdDto[] }[] = [];
@@ -223,6 +225,28 @@ export class ViewState {
     return this.editing.outside;
   }
 
+  /** Whether `next`, a later view of the same target, waits for the field being edited: a change on disk, or one not
+   *  told of yet, took what the field is of. */
+  private holdsBack(next: Arranged): boolean {
+    const { row } = this.editing;
+    if (row === null || this.view === null || (next.revision <= this.heard && this.onDisk <= this.view.revision)) return false;
+    if (!holds(this.view, row) || holds(next, row)) return false;
+    this.editing.outside = true;
+    return true;
+  }
+
+  /** `next` with the content of the row being edited, which a load brings for its first rows only: a placeholder has no
+   *  field for the text. */
+  private async withEdited(next: Arranged): Promise<Arranged> {
+    const axiom = axiomOfKey(this.editing.key);
+    const row = axiom === null ? undefined : rowOf(next, axiom);
+    const ref = this.viewRef();
+    if (!row || !pending(row) || ref === null) return next;
+    // Without an answer the placeholder asks again.
+    const answer = await call(commands.viewRows(ref, [row.id])).catch(() => null);
+    return answer?.revision === next.revision ? withRows(next, answer.rows) : next;
+  }
+
   /** The loads of the view: an older one brings nothing new to a view as late as its answer. */
   private readonly loads = new Requests();
 
@@ -235,16 +259,13 @@ export class ViewState {
     // A text tab has its own editor.
     if (of.type === "file") return;
     try {
-      const next = of.type === "entity" ? arrangeEntity(await call(commands.viewEntity(of.iri))) : arrangeOntology(await call(commands.viewOntology(of.doc)));
+      const next = await this.withEdited(
+        of.type === "entity" ? arrangeEntity(await call(commands.viewEntity(of.iri))) : arrangeOntology(await call(commands.viewOntology(of.doc))),
+      );
       // Meanwhile the tab shows something else: that load answers.
       if (key !== current.key || this.held()) return;
       const fresh = this.shown !== key;
-      const edited = axiomOfKey(this.editing.key);
-      if (!fresh && edited !== null && next.revision > this.heard && this.view?.rows.has(edited) && !next.rows.has(edited)) {
-        // A change not told of yet took the row being edited.
-        this.editing.outside = true;
-        return;
-      }
+      if (!fresh && this.holdsBack(next)) return;
       if (this.view === null || fresh || next.revision > this.view.revision || (ticket.current && next.revision === this.view.revision)) {
         this.view = next;
         this.viewChanged();
@@ -360,8 +381,10 @@ export class ViewState {
     }
     // A change told since, whose rows this answer does not have: the request made for it brings both.
     if (this.behind.some((change) => change.revision <= revision && !asked.has(change))) return null;
+    const next = answer.of === "entity" ? patchEntity(this.view, answer.patch) : patchOntology(this.view, answer.patch);
+    if (this.holdsBack(next)) return null;
     this.parts = this.ws.onPatched ? { flatten: 0, index: 0 } : null;
-    this.view = answer.of === "entity" ? patchEntity(this.view, answer.patch) : patchOntology(this.view, answer.patch);
+    this.view = next;
     this.reached(revision);
     this.viewChanged();
     const arranged = performance.now();
@@ -374,6 +397,8 @@ export class ViewState {
   readonly patch = async (event: ModelChanged, received: number) => {
     const before = Math.max(this.heard, this.view?.revision ?? 0);
     this.heard = Math.max(this.heard, event.revision);
+    const external = event.label.id === EXTERNAL_CHANGE;
+    if (external) this.onDisk = Math.max(this.onDisk, event.revision);
     if (!this.view) return this.load();
     // The view of the target before is still shown; the load under way brings the current state.
     const current = this.current;
@@ -381,7 +406,7 @@ export class ViewState {
     if (this.shown !== key) return;
     // The row being edited changed on disk: the field keeps its text; the view catches up after editing.
     if (this.held()) return;
-    const edited = event.label.id === EXTERNAL_CHANGE ? axiomOfKey(this.editing.key) : null;
+    const edited = external ? axiomOfKey(this.editing.key) : null;
     if (edited !== null && event.axioms.removed.some((id) => axiomKey(id) === edited)) {
       this.editing.outside = true;
       return;

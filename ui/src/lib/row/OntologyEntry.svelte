@@ -186,6 +186,7 @@
         label={t("prefix-name")}
         placeholder={t("prefix-name-hint")}
         problem={nameProblem}
+        outside={ctx.editing.outside}
         bind:editing={nameEdit.get, nameEdit.set}
         oncommit={async (text) => {
           const name = text.trim().replace(/:$/, "");
@@ -206,6 +207,7 @@
         mono
         label={t("prefix-namespace")}
         placeholder={t("namespace-iri")}
+        outside={ctx.editing.outside}
         bind:editing={valueEdit.get, valueEdit.set}
         oncommit={async (text, moved) => {
           const error = await ctx.edit({ type: "Prefix", doc, name: null }, { type: "Prefix", name: newName, namespace: text });
@@ -348,6 +350,7 @@
         editable={can}
         mono
         label={t("prefix-name")}
+        outside={ctx.editing.outside}
         bind:editing={nameEdit.get, nameEdit.set}
         oncommit={(text) =>
           ctx.edit({ type: "Prefix", doc, name: prefix.name }, { type: "Prefix", name: text.replace(/:$/, ""), namespace: prefix.namespace })}
@@ -361,6 +364,7 @@
         editable={can}
         mono
         label={t("prefix-namespace")}
+        outside={ctx.editing.outside}
         bind:editing={valueEdit.get, valueEdit.set}
         oncommit={(text) => ctx.edit({ type: "Prefix", doc, name: prefix.name }, { type: "Prefix", name: prefix.name, namespace: text })}
       >
