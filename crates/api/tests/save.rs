@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 use api::dto::{CommandDto, RevisionDto, TaskEventDto, TaskKindDto, TransactionDto};
 use api::source::{InputDto, TextEditDto};
 use api::{
-    AutoSave, Core, CoreOptions, DiskChange, DocId, Event, FileVersionDto, Layer, MergeLoss,
-    ModelChanged, OpenOptions, ProjectInfo, ReloadOptions, SaveErrorCode, SaveReport, SaveRequest,
-    SettingValueDto, UserSettings, options,
+    AutoSave, BothValues, Core, CoreOptions, DiskChange, DocId, Event, FileVersionDto, Layer,
+    MergeLoss, MergedDocument, ModelChanged, OpenOptions, ProjectInfo, ReloadOptions,
+    SaveErrorCode, SaveReport, SaveRequest, SettingValueDto, UserSettings, options,
 };
 use camino::{Utf8Path, Utf8PathBuf};
 use model::ContentHash;
@@ -536,6 +536,61 @@ fn a_merge_keeps_the_comments_of_the_file_or_says_that_they_go() {
     assert!(
         text(&core, a).contains("# checked by a colleague") || !report.failed.is_empty(),
         "the comment written on disk is gone"
+    );
+}
+
+#[test]
+fn a_merge_says_which_values_both_replaced() {
+    let file = |label: &str, version: &str| {
+        format!(
+            "{A_TTL}:A rdfs:label \"{label}\"@en .\n<http://example.org/a> owl:versionInfo \"{version}\" .\n"
+        )
+    };
+    let folder = project(&[("a.ttl", &file("old", "1"))]);
+    let core = core();
+    let info = open(&core, &folder);
+    let a = doc(&info, "a.ttl");
+    let input = |old: &str, new: &str| {
+        let opened = core.open_source(a, "main", None);
+        let opened = opened.unwrap_or_else(|e| panic!("{e}"));
+        let from = text(&core, a).find(old).unwrap_or_else(|| panic!("{old}"));
+        let input = InputDto {
+            editor: opened.editor,
+            seq: 1,
+            base: opened.view.version,
+            edits: vec![TextEditDto {
+                from,
+                to: from + old.len(),
+                text: new.to_owned(),
+            }],
+        };
+        core.input_text(input, "main")
+            .unwrap_or_else(|e| panic!("{e}"));
+    };
+    input("\"old\"", "\"mine\"");
+    input("\"1\"", "\"2\"");
+    let path = folder.write("a.ttl", &file("theirs", "3"));
+    core.reload(std::slice::from_ref(&path), &ReloadOptions::default())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let report = core
+        .merge_external(&[a], &[])
+        .unwrap_or_else(|e| panic!("{e}"));
+    let both = |subject: Option<&str>, property: &str, mine: &str, theirs: &str| BothValues {
+        subject: subject.map(str::to_owned),
+        property: property.to_owned(),
+        mine: vec![mine.to_owned()],
+        theirs: vec![theirs.to_owned()],
+    };
+    assert_eq!(
+        report.merged,
+        [MergedDocument {
+            doc: a.into(),
+            conflicts: 0,
+            both: vec![
+                both(None, "owl:versionInfo", "\"2\"", "\"3\""),
+                both(Some("A"), "rdfs:label", "\"mine\"@en", "\"theirs\"@en"),
+            ],
+        }]
     );
 }
 

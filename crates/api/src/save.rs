@@ -6,6 +6,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use camino::{Utf8Path, Utf8PathBuf};
+use commands::merge::ReplacedTwice;
 use commands::save::{FileVersion, SaveError};
 use model::{ContentHash, DocId};
 use serde::{Deserialize, Serialize};
@@ -180,6 +181,42 @@ pub struct MergedDocument {
     pub doc: DocIdDto,
     /// The changes of the file that the document's own changes overrode.
     pub conflicts: u32,
+    /// The annotations that the document and its file gave another value each: it has both now.
+    pub both: Vec<BothValues>,
+}
+
+/// An annotation replaced in the document and in its file, each by another value, as it is shown.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct BothValues {
+    /// The short name of what it is said of; `None` for the ontology.
+    pub subject: Option<String>,
+    /// The short name of the property.
+    pub property: String,
+    /// The new values of the document.
+    pub mine: Vec<String>,
+    /// The new values of the file.
+    pub theirs: Vec<String>,
+}
+
+impl BothValues {
+    /// `replaced` with the prefixes of the document.
+    pub(crate) fn of(replaced: &ReplacedTwice, prefixes: &model::Prefixes) -> BothValues {
+        let values = |annotations: &[model::Annotation]| {
+            let value = |annotation| model::tokens::annotation_value(annotation, prefixes);
+            annotations.iter().map(value).collect()
+        };
+        let name = |iri: &str| model::tokens::short_name(iri, prefixes);
+        let property = replaced
+            .mine
+            .first()
+            .map(|annotation| name(&annotation.ap.0));
+        BothValues {
+            subject: replaced.subject.as_deref().map(name),
+            property: property.unwrap_or_default(),
+            mine: values(&replaced.mine),
+            theirs: values(&replaced.theirs),
+        }
+    }
 }
 
 /// When the core saves by itself, as the settings `save.*` say; either, both or neither.

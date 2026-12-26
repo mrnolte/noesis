@@ -144,6 +144,34 @@ test("merging_keeps_the_comments_of_the_file_and_asks_before_it_loses_an_own_one
   });
 });
 
+test("a_merge_names_the_label_both_replaced", async () => {
+  await withApp({ project: "acme-mfg", settings: SETTINGS }, async (app) => {
+    const b = app.browser;
+    const file = join(app.project as string, "ontologies", "mfg.ttl");
+    const base = readFileSync(file, "utf8");
+    await switchTo(b, "main");
+    await openEntity(b, "Classes", "Machine", "Maschine");
+    await (await b.$('[role="group"][aria-label="skos:altLabel equipment"] [aria-label="Edit Annotation Value"]')).click();
+    await shortcut(b, [Key.Ctrl, "a"]);
+    await type(b, "own gear");
+    await shortcut(b, [Key.Enter]);
+    await byLabel(b, "skos:altLabel own gear", "group");
+    const theirs = base.replace('"equipment"@en', '"their gear"@en');
+    expect(theirs).not.toBe(base);
+    writeOver(file, theirs);
+    const shown = () => b.$(CHANGED).isExisting();
+    await until(b, shown, "asked about the change on disk");
+    await (await byText(b, `${CHANGED} button`, "Merge")).click();
+
+    const merged = '[role="dialog"][aria-label="mfg.ttl Merged"]';
+    await until(b, () => b.$(merged).isExisting(), "said what both replaced");
+    expect(await textOf(await b.$(merged).getElement())).toMatch(/skos:altLabel\s+"own gear"@en \(yours\), "their gear"@en \(file\)/);
+    await (await dialogButton(b, "OK")).click();
+    await byLabel(b, "skos:altLabel own gear", "group");
+    await byLabel(b, "skos:altLabel their gear", "group");
+  });
+});
+
 test("a_field_keeps_its_text_when_its_row_and_a_name_change_on_disk", async () => {
   await withApp({ project: "acme-mfg", settings: SETTINGS }, async (app) => {
     const b = app.browser;

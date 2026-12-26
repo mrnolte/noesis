@@ -471,7 +471,7 @@ describe("saving", () => {
         case "reload_documents":
           return 6;
         case "merge_external":
-          return { revision: 7, merged: [{ doc: 1, conflicts: 2 }], failed: [], losses: [] };
+          return { revision: 7, merged: [{ doc: 1, conflicts: 2, both: [] }], failed: [], losses: [] };
         case "save":
           return report([], [1]);
         default:
@@ -591,7 +591,7 @@ describe("saving", () => {
       // The file changed again before the answer went out: the core knows it, and merges what it reads.
       w.saving.externally({ revision: 6, changed: [at("h2")], resolved: [] });
       w.saving.externally({ revision: 7, changed: [], resolved: [at("h2")] });
-      return { revision: 7, merged: [{ doc: 1, conflicts: 0 }], failed: [], losses: [] };
+      return { revision: 7, merged: [{ doc: 1, conflicts: 0, both: [] }], failed: [], losses: [] };
     });
     w.externallyChanged = [1];
     w.saving.externally({ revision: 5, changed: [at("h1")], resolved: [] });
@@ -604,7 +604,7 @@ describe("saving", () => {
     const calls: string[] = [];
     mockIPC((cmd) => {
       calls.push(cmd);
-      if (cmd === "merge_external") return { revision: 7, merged: [{ doc: 1, conflicts: 0 }], failed: [], losses: [] };
+      if (cmd === "merge_external") return { revision: 7, merged: [{ doc: 1, conflicts: 0, both: [] }], failed: [], losses: [] };
       return cmd === "save" ? report([], [1]) : null;
     });
     const w = opened();
@@ -639,7 +639,7 @@ describe("saving", () => {
   it("a_document_merge_could_not_take_stays_to_be_decided", async () => {
     mockIPC((cmd) =>
       cmd === "merge_external"
-        ? { revision: 7, merged: [{ doc: 1, conflicts: 0 }], failed: [{ ...failure(2, "Io"), message: foreign("o.ofn does not read at line 3") }], losses: [] }
+        ? { revision: 7, merged: [{ doc: 1, conflicts: 0, both: [] }], failed: [{ ...failure(2, "Io"), message: foreign("o.ofn does not read at line 3") }], losses: [] }
         : null,
     );
     const w = opened();
@@ -651,6 +651,21 @@ describe("saving", () => {
     expect(w.externallyChanged).toEqual([2]);
   });
 
+  it("a_merge_that_leaves_the_values_of_both_names_them", async () => {
+    const both = [
+      { subject: "Machine", property: "rdfs:label", mine: ['"machinery"@en'], theirs: ['"apparatus"@en'] },
+      { subject: null, property: "owl:versionInfo", mine: ['"2"'], theirs: ['"3"'] },
+    ];
+    mockIPC((cmd) => (cmd === "merge_external" ? { revision: 7, merged: [{ doc: 1, conflicts: 0, both }, { doc: 2, conflicts: 0, both: [] }], failed: [], losses: [] } : null));
+    const w = opened();
+    await w.saving.merge([1, 2]);
+    flushSync();
+    expect(title()).toBe("a.ttl Merged");
+    const items = [...document.querySelectorAll('[aria-label="Values of Both in a.ttl"] li')].map((li) => li.textContent?.replace(/\s+/g, " ").trim());
+    expect(items).toEqual(['Machine rdfs:label "machinery"@en (yours), "apparatus"@en (file)', 'a.ttl owl:versionInfo "2" (yours), "3" (file)']);
+    expect(document.querySelector('[role="dialog"]')?.textContent, "nothing was kept against the file").not.toContain("your version was kept");
+  });
+
   it("a_merge_that_would_lose_text_asks_and_loses_only_what_was_agreed_to", async () => {
     const losses = [{ doc: 1, texts: ["# my note"] }];
     const asked: unknown[] = [];
@@ -658,7 +673,7 @@ describe("saving", () => {
       if (cmd !== "merge_external") return null;
       asked.push(args);
       const agreed = (args as { agreed: unknown[] }).agreed.length > 0;
-      return { revision: 7, merged: agreed ? [{ doc: 1, conflicts: 0 }] : [], failed: [], losses: agreed ? [] : losses };
+      return { revision: 7, merged: agreed ? [{ doc: 1, conflicts: 0, both: [] }] : [], failed: [], losses: agreed ? [] : losses };
     });
     const w = opened();
     w.externallyChanged = [1];
@@ -678,7 +693,7 @@ describe("saving", () => {
     const calls: string[] = [];
     mockIPC((cmd) => {
       calls.push(cmd);
-      return cmd === "merge_external" ? { revision: 7, merged: [{ doc: 1, conflicts: 0 }], failed: [], losses: [] } : null;
+      return cmd === "merge_external" ? { revision: 7, merged: [{ doc: 1, conflicts: 0, both: [] }], failed: [], losses: [] } : null;
     });
     const w = opened();
     const send = async (): Promise<InputResult> => {
@@ -697,7 +712,7 @@ describe("saving", () => {
     mockIPC((cmd, args) => {
       if (cmd !== "merge_external") return null;
       asked.push(args);
-      return { revision: 7, merged: [{ doc: 2, conflicts: 0 }], failed: [], losses: [] };
+      return { revision: 7, merged: [{ doc: 2, conflicts: 0, both: [] }], failed: [], losses: [] };
     });
     const w = opened();
     const queue = refusedInput(w);
@@ -713,7 +728,7 @@ describe("saving", () => {
 
   it("a_question_that_comes_while_another_is_answered_stays", async () => {
     const answers: { click: string; command: string; answer: unknown }[] = [
-      { click: "Merge", command: "merge_external", answer: { revision: 7, merged: [{ doc: 1, conflicts: 0 }], failed: [], losses: [] } },
+      { click: "Merge", command: "merge_external", answer: { revision: 7, merged: [{ doc: 1, conflicts: 0, both: [] }], failed: [], losses: [] } },
       { click: "Take External Changes and Discard Mine", command: "reload_documents", answer: null },
     ];
     for (const { click, command, answer } of answers) {

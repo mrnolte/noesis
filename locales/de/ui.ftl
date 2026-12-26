@@ -671,7 +671,7 @@ remember-decision = Entscheidung merken
 
 ## Speichern und Änderungen auf der Platte
 
-disk-merge-why = „Zusammenführen“ nimmt die Datei auf der Platte mit ihren Kommentaren und ihrer Anordnung und trägt die eigenen Änderungen ein; wo beide dasselbe Axiom geändert haben, bleibt die eigene Fassung.
+disk-merge-why = „Zusammenführen“ nimmt die Datei auf der Platte mit ihren Kommentaren und ihrer Anordnung und trägt die eigenen Änderungen ein. Wo beide dasselbe Label oder dieselbe Oberklasse ersetzt haben, bleiben beide Fassungen; wo es nur eine geben kann, etwa bei einem Präfix oder den Annotationen eines Axioms, bleibt die eigene.
 merge-loses = { $name } zusammenführen und Text verlieren?
 merge-loses-why = Der zusammengeführte Text ist der Text der Datei auf der Platte mit den eigenen geänderten Axiomen. Dieser Text enthält kein Axiom und ginge verloren:
 merge-loses-text = Text, den das Zusammenführen in { $name } verliert
@@ -1022,6 +1022,12 @@ save-merged-kept = { $count ->
     [one] { $count } Änderung auf der Platte betraf auch eigene Änderungen; die eigene Fassung blieb.
    *[other] { $count } Änderungen auf der Platte betrafen auch eigene Änderungen; die eigene Fassung blieb.
     }
+save-merged-both = { $count ->
+    [one] Ein Wert wurde hier und in der Datei ersetzt; das Dokument enthält jetzt beide:
+   *[other] { $count } Werte wurden hier und in der Datei ersetzt; das Dokument enthält jetzt beide:
+    }
+save-merged-both-in = Werte beider Seiten in { $name }
+save-merged-both-values = { $mine } (eigener), { $theirs } (Datei)
 save-before-closing = Änderungen an { $name } vor dem Schließen speichern?
 save-before-closing-many = Änderungen an { $count } Dateien vor dem Schließen speichern?
 save-input-title = { $action ->

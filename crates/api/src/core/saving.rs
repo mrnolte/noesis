@@ -299,9 +299,15 @@ impl Core {
                     self.applied(&done.applied);
                     let read = FileVersion::Content(hash);
                     self.settle_versions(&state.session, doc, known, Some(read));
+                    let snapshot = self.inner.snapshots.latest();
+                    let both = snapshot.document(doc).map(|document| {
+                        let values = |replaced| BothValues::of(replaced, document.prefixes());
+                        done.both.iter().map(values).collect()
+                    });
                     merged.push(MergedDocument {
                         doc: doc.into(),
                         conflicts: u32::try_from(done.conflicts).unwrap_or(u32::MAX),
+                        both: both.unwrap_or_default(),
                     });
                 }
                 Ok(Err(texts)) => losses.push(MergeLoss {

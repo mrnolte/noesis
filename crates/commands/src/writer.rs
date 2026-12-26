@@ -747,7 +747,11 @@ impl Writer {
             },
         );
         applied.changed.saved.insert(doc);
-        Ok(merge::Merged { applied, conflicts })
+        Ok(merge::Merged {
+            applied,
+            conflicts,
+            both: plan.both.clone(),
+        })
     }
 
     /// The documents the steps to redo change.

@@ -71,8 +71,8 @@ use crate::project::{
 };
 use crate::reload::{self, ReloadOptions, ReloadReport, Work};
 use crate::save::{
-    AutoSave, Choices, DiskChange, Hold, MergeLoss, MergeReport, MergedDocument, OwnWrites,
-    SaveErrorCode, SaveErrorDto, SaveReport, SaveRequest,
+    AutoSave, BothValues, Choices, DiskChange, Hold, MergeLoss, MergeReport, MergedDocument,
+    OwnWrites, SaveErrorCode, SaveErrorDto, SaveReport, SaveRequest,
 };
 use crate::source::{
     DraftDto, EditorId, EntitySourceView, InputDto, InputRef, InputResult, LineOrigin,

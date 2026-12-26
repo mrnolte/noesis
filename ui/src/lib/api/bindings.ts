@@ -782,6 +782,18 @@ export type AxiomIdDto = {
 	key: number,
 };
 
+/**  An annotation replaced in the document and in its file, each by another value, as it is shown. */
+export type BothValues = {
+	/**  The short name of what it is said of; `None` for the ontology. */
+	subject: string | null,
+	/**  The short name of the property. */
+	property: string,
+	/**  The new values of the document. */
+	mine: string[],
+	/**  The new values of the file. */
+	theirs: string[],
+};
+
 /**  A box in px. */
 export type BoxPart = {
 	/**  From the left. */
@@ -2317,6 +2329,8 @@ export type MergedDocument = {
 	doc: DocIdDto,
 	/**  The changes of the file that the document's own changes overrode. */
 	conflicts: number,
+	/**  The annotations that the document and its file gave another value each: it has both now. */
+	both: BothValues[],
 };
 
 /**

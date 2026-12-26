@@ -91,6 +91,13 @@ pub fn annotation(annotation: &Annotation, prefixes: &Prefixes) -> Vec<Token> {
     w.out
 }
 
+/// The value of `annotation` alone, as [`annotation`] writes it.
+pub fn annotation_value(annotation: &Annotation, prefixes: &Prefixes) -> String {
+    let mut w = Writer::new(prefixes);
+    w.annotation_value(&annotation.av);
+    plain(&w.out)
+}
+
 /// The short name of `iri` for showing it: the prefix with the longest matching namespace, `:` left out; the IRI in
 /// angle brackets if no prefix fits. Text that is read again takes [`field_name`].
 pub fn short_name(iri: &str, prefixes: &Prefixes) -> String {

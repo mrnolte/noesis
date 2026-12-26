@@ -671,7 +671,7 @@ remember-decision = Remember My Decision
 
 ## Saving and changes on disk
 
-disk-merge-why = Merge takes the file on disk, with its comments and order, and puts your changes into it; where both changed the same axiom, yours is kept.
+disk-merge-why = Merge takes the file on disk, with its comments and order, and puts your changes into it. Where both replaced the same label or superclass, both versions stay; where there can be only one, as with a prefix or the annotations of an axiom, yours is kept.
 merge-loses = Merge { $name } and Lose Text?
 merge-loses-why = The merged text is the one of the file on disk with your changed axioms. This text states no axiom and would be gone:
 merge-loses-text = Text Merging Loses in { $name }
@@ -990,6 +990,12 @@ save-merged-kept = { $count ->
     [one] { $count } change on disk touched what you changed too; your version was kept.
    *[other] { $count } changes on disk touched what you changed too; your version was kept.
     }
+save-merged-both = { $count ->
+    [one] One value was replaced by you and in the file; the document has both now:
+   *[other] { $count } values were replaced by you and in the file; the document has both now:
+    }
+save-merged-both-in = Values of Both in { $name }
+save-merged-both-values = { $mine } (yours), { $theirs } (file)
 save-before-closing = Save the changes to { $name } before closing?
 save-before-closing-many = Save the changes to { $count } files before closing?
 save-input-title = { $action ->

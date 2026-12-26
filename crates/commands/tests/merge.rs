@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use commands::merge::{External, MergeRejection, Merged, Plan, ReadText};
+use commands::merge::{External, MergeRejection, Merged, Plan, ReadText, ReplacedTwice};
 use commands::save::SaveRecord;
 use commands::{Command, Writer};
 use model::{AxiomId, Comp, DocId, Document, FileState, Format, ParsedOntology};
@@ -835,6 +835,50 @@ fn a_merge_names_own_statements_that_state_no_axiom() {
     };
     assert_eq!(plan(&mine).lost(), [own]);
     assert!(plan(&format!("{base}:E a owl:Class .\n")).lost().is_empty());
+}
+
+#[test]
+fn a_merge_names_a_label_both_replaced_and_keeps_both() {
+    for sample in &SAMPLES {
+        let format = sample.format;
+        let text = |label: &str| sample.file(&[&sample.labelled("A", label, "note")]);
+        let merge = |own: Option<&str>, theirs: &str| {
+            let mut writer = Writer::new();
+            let doc = read_document(&mut writer, format, &text("old"));
+            match own {
+                Some(own) => relabel(&mut writer, doc, "A", "old", own),
+                None => {
+                    let id = key_of(&writer.snapshot(), doc, &label_of("A", "old"));
+                    apply(&mut writer, vec![Command::RemoveComponent { id }]);
+                }
+            }
+            let plan = plan(&writer, &compared_text(&writer, doc, format, theirs));
+            let merged = apply_plan(&mut writer, &plan);
+            assert_eq!(merged.conflicts, 0, "{format}");
+            assert_eq!(merged.both, plan.both(), "{format}");
+            (writer, doc, merged.both)
+        };
+        let annotation = |label: &str| {
+            let comp = label_of("A", label);
+            let annotation = model::annotation::of_component(&comp.component);
+            annotation.cloned().unwrap_or_else(|| panic!("no label"))
+        };
+
+        let (writer, doc, both) = merge(Some("mine"), &text("theirs"));
+        assert!(has(&writer, doc, &label_of("A", "mine")), "{format}");
+        assert!(has(&writer, doc, &label_of("A", "theirs")), "{format}");
+        let replaced = ReplacedTwice {
+            subject: Some("http://example.org/A".into()),
+            mine: vec![annotation("mine")],
+            theirs: vec![annotation("theirs")],
+        };
+        assert_eq!(both, [replaced], "{format}");
+
+        // One side alone, both alike, or only taken out here: nothing stands twice for one.
+        assert_eq!(merge(Some("mine"), &text("old")).2, [], "{format}");
+        assert_eq!(merge(Some("same"), &text("same")).2, [], "{format}");
+        assert_eq!(merge(None, &text("theirs")).2, [], "{format}");
+    }
 }
 
 #[test]

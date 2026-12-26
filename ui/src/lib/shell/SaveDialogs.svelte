@@ -88,13 +88,25 @@
     {/snippet}
   </Dialog>
 {:else if dialog?.type === "merged"}
-  {@const docs = dialog.conflicts.map((c) => c.doc)}
+  {@const docs = dialog.merged.map((c) => c.doc)}
   <Dialog title={t("save-merged", { name: subject(docs) })} onclose={() => saving.dismiss()}>
     <ul class="errors">
-      {#each dialog.conflicts as merged (merged.doc)}
+      {#each dialog.merged as merged (merged.doc)}
+        {@const file = ws.fileName(merged.doc)}
         <li>
-          <span class="file">{ws.fileName(merged.doc)}</span>
-          {t("save-merged-kept", { count: merged.conflicts })}
+          <span class="file">{file}</span>
+          {#if merged.conflicts > 0}{t("save-merged-kept", { count: merged.conflicts })}{/if}
+          {#if merged.both.length > 0}
+            {t("save-merged-both", { count: merged.both.length })}
+            <ul class="both" aria-label={t("save-merged-both-in", { name: file })}>
+              {#each merged.both as both, i (i)}
+                <li>
+                  <span class="file">{both.subject ?? file} {both.property}</span>
+                  {t("save-merged-both-values", { mine: both.mine.join(", "), theirs: both.theirs.join(", ") })}
+                </li>
+              {/each}
+            </ul>
+          {/if}
         </li>
       {/each}
     </ul>
@@ -192,6 +204,13 @@
   .errors {
     margin: 0 0 10px;
     padding-left: 18px;
+  }
+  .both {
+    max-height: 200px;
+    overflow: auto;
+    overscroll-behavior: none;
+    padding-left: 18px;
+    overflow-wrap: anywhere;
   }
   .lost {
     max-height: 200px;

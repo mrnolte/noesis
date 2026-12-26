@@ -56,7 +56,10 @@ const DIALOGS: readonly Case[] = [
   saving("rewrite", { type: "rewrite", docs: [3] }),
   saving("save failed", { type: "failed", errors: [{ doc: 3, message: foreign("No") }] as never }),
   saving("merge-loses", { type: "mergeLoses", losses: [{ doc: 3, texts: ["# Checked with the plant in Graz", "# TODO: units of the torque"] }] }),
-  saving("merged", { type: "merged", conflicts: [{ doc: 3, conflicts: 1 }] }),
+  saving("merged", {
+    type: "merged",
+    merged: [{ doc: 3, conflicts: 1, both: [{ subject: "Machine", property: "rdfs:label", mine: ['"machinery"@en'], theirs: ['"apparatus"@en'] }] }],
+  }),
   saving("unsaved", { type: "unsaved", attempt: 1, docs: [3], lost: [], files: [], subject: "mfg" }),
   saving("text changed on disk", { type: "textConflict", path: "a.txt", disk: version as never }),
   saving("close a text", { type: "closeText", path: "a.txt", proceed: async () => {} }),

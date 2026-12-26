@@ -1478,6 +1478,9 @@ export interface Messages {
   "save-lost": "components" | "format";
   "save-malformed": "component" | "format" | "why";
   "save-merged": "name";
+  "save-merged-both": "count";
+  "save-merged-both-in": "name";
+  "save-merged-both-values": "mine" | "theirs";
   "save-merged-kept": "count";
   "save-merged-unsaved": never;
   "save-named": "name";

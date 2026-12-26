@@ -9,17 +9,21 @@
 //! removed stays while the other side uses it. A declaration that came from an import the document removed does not
 //! come back: the merge is refused then.
 //!
+//! A value that both sides replaced, each by another, changes no component in both: the document has both new ones. The
+//! plan names the annotations where that happened ([`Plan::both`]).
+//!
 //! The text is the one of the file, with its comments, order and layout, and the changes of the document written into
 //! it. What the document's own text holds beside its components is not in it; the plan names it ([`Plan::lost`]).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
+use model::annotation::{self as ann, ValueType};
 use model::prefixes::{name_fits, namespace_fits};
 use model::wellformed::Malformed;
 use model::{
-    AxiomId, Comp, Component, DocDiff, DocId, Document, EntityKind, Format, Iri, OntologyId,
-    ParsedOntology, Prefixes, Revision,
+    Annotation, AxiomId, Comp, Component, ComponentKind, DocDiff, DocId, Document, EntityKind,
+    Format, Iri, OntologyId, ParsedOntology, Prefixes, Revision,
 };
 use syntax::{DocChange, PendingSource, PrefixChange, SourceText, Text, TextEdit};
 
@@ -156,6 +160,7 @@ impl External {
             return Err(MergeRejection::NoText(doc));
         }
         let (mut commands, mut conflicts) = self.commands(mine);
+        let both = self.replaced_twice(mine, &commands);
         let written = loop {
             let tx = Transaction {
                 label: LABEL.into(),
@@ -208,8 +213,58 @@ impl External {
             commands,
             edits,
             conflicts,
+            both,
             lost,
         })
+    }
+
+    /// The annotations `mine` and the file replaced, each by another value, which `mine` has beside its own after
+    /// `commands`.
+    fn replaced_twice(&self, mine: &Document, commands: &[Command]) -> Vec<ReplacedTwice> {
+        let has = |document: &Document, comp: &Comp| {
+            let mut equal = document.store().logically_equal(&comp.component);
+            equal.next().is_some()
+        };
+        let gone: BTreeSet<Place> = self
+            .diff
+            .removed
+            .iter()
+            .filter(|(_, old)| !has(mine, old))
+            .filter_map(|(_, old)| place(old))
+            .collect();
+        let mut both: BTreeMap<Place, (Vec<Annotation>, Vec<Annotation>)> = BTreeMap::new();
+        for command in commands {
+            if let Command::AddComponent { component, .. } = command
+                && let Some(annotation) = ann::of_component(&component.component)
+                && let Some(place) = place(component).filter(|place| gone.contains(place))
+            {
+                both.entry(place).or_default().1.push(annotation.clone());
+            }
+        }
+        if both.is_empty() {
+            return Vec::new();
+        }
+        let store = mine.store();
+        let annotations = store
+            .by_kind(ComponentKind::OntologyAnnotation)
+            .chain(store.by_kind(ComponentKind::AnnotationAssertion));
+        for comp in annotations.filter_map(|key| store.get(key)) {
+            if let Some(annotation) = ann::of_component(&comp.component)
+                && let Some((own, _)) = place(comp).and_then(|place| both.get_mut(&place))
+                && !has(&self.base.version, comp)
+                && !has(&self.theirs, comp)
+            {
+                own.push(annotation.clone());
+            }
+        }
+        both.into_iter()
+            .filter(|(_, (own, _))| !own.is_empty())
+            .map(|((subject, ..), (mine, theirs))| ReplacedTwice {
+                subject,
+                mine,
+                theirs,
+            })
+            .collect()
     }
 
     /// The text of the file, `theirs`, changed to hold the components of `merged` and `prefixes`.
@@ -674,6 +729,24 @@ fn without(texts: &[String], others: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Where an annotation stands: subject (`None`: the ontology), property and language. Two annotations at one place say
+/// the same in other words.
+type Place = (Option<String>, String, String);
+
+/// The place of `comp`, an annotation of the ontology or of an IRI.
+fn place(comp: &Comp) -> Option<Place> {
+    let parts = ann::parts(ann::of_component(&comp.component)?);
+    let subject = match &comp.component {
+        Component::OntologyAnnotation(_) => None,
+        assertion => Some(ann::assertion_subject(assertion)?),
+    };
+    let language = match parts.value_type {
+        ValueType::Language(tag) => tag.to_lowercase(),
+        _ => String::new(),
+    };
+    Some((subject, parts.property, language))
+}
+
 fn declares(comp: &Comp, kind: EntityKind, iri: &Iri) -> bool {
     model::declared(&comp.component) == Some((kind, iri))
 }
@@ -742,6 +815,7 @@ pub struct Plan {
     /// What makes the merged text of `source`.
     pub(crate) edits: Vec<TextEdit>,
     pub(crate) conflicts: usize,
+    pub(crate) both: Vec<ReplacedTwice>,
     lost: Vec<String>,
 }
 
@@ -752,6 +826,23 @@ impl Plan {
     pub fn lost(&self) -> &[String] {
         &self.lost
     }
+
+    /// The annotations both sides replaced: no conflict, as the document has the values of both afterwards.
+    pub fn both(&self) -> &[ReplacedTwice] {
+        &self.both
+    }
+}
+
+/// An annotation that the document and its file replaced since the base, each by another value: in the same language, if
+/// it has one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplacedTwice {
+    /// The IRI it is said of; `None` for the ontology.
+    pub subject: Option<String>,
+    /// The new values of the document; all of one property.
+    pub mine: Vec<Annotation>,
+    /// The new values of the file, of the same property.
+    pub theirs: Vec<Annotation>,
 }
 
 /// What a merge did.
@@ -761,6 +852,8 @@ pub struct Merged {
     pub applied: crate::Applied,
     /// The changes where the document was kept against the file.
     pub conflicts: usize,
+    /// The annotations of which it has the values of both now.
+    pub both: Vec<ReplacedTwice>,
 }
 
 /// Why a merge was refused. Nothing changed.

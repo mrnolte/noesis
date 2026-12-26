@@ -1,7 +1,7 @@
 // Save confirmations and failure dialogs.
 // The core owns document saves; Save All also saves this window's local text buffers.
 
-import { type CloseAnswer, type CloseRequestedEvent, commands, type DiskChange, type ExternallyChanged, type FileVersionDto, type MergeLoss, type SaveErrorDto, type SaveReport } from "../api/bindings";
+import { type CloseAnswer, type CloseRequestedEvent, commands, type DiskChange, type ExternallyChanged, type FileVersionDto, type MergedDocument, type MergeLoss, type SaveErrorDto, type SaveReport } from "../api/bindings";
 import { call } from "../api/core";
 import { holdPage } from "./modal";
 import type { ProjectSession, SourceInput } from "./session.svelte";
@@ -19,8 +19,8 @@ type SaveDialog =
   | { type: "failed"; errors: Pick<SaveErrorDto, "doc" | "message">[]; merging?: boolean }
   /** Merging would lose text of the documents that no axiom holds: „Merge Anyway“ agrees to exactly this. */
   | { type: "mergeLoses"; losses: MergeLoss[] }
-  /** A merge kept the user's version where the file changed the same parts. */
-  | { type: "merged"; conflicts: { doc: number; conflicts: number }[] }
+  /** A merge kept the user's version where the file changed the same parts, or left the values of both. */
+  | { type: "merged"; merged: MergedDocument[] }
   /** Unsaved changes before closing, of documents and text files (also of other windows of the project), asked for
    *  the app's attempt to close `attempt`; dismissed, the answer is „Cancel“. `lost`: read-only ontologies whose files
    *  are gone, which go with the window and cannot be saved. */
@@ -292,7 +292,8 @@ export class Saving {
     return this.save([doc]);
   }
 
-  /** „Merge“: the file with the changes of the document; where both changed the same axiom, the user's version stays.
+  /** „Merge“: the file with the changes of the document. Where there can be only one version (the annotations of an
+   *  axiom, a prefix), the user's stays; a label both replaced is there twice afterwards, and the user is told.
    *  What was just typed goes along: a document with typed text the core did not take is not merged. `agreed`: the
    *  text the user agreed to lose; other text that would go is asked about. A document that was not merged stays to be
    *  decided about. */
@@ -308,8 +309,8 @@ export class Saving {
       const report = ready.length > 0 ? await call(commands.mergeExternal(ready, agreed)) : { merged: [], failed: [], losses: [] };
       const errors = [...report.failed, ...untaken.map((doc) => ({ doc, message: msg("merge-input-untaken") }))];
       this.settled(report.merged.map((m) => m.doc), seen);
-      const conflicts = report.merged.filter((m) => m.conflicts > 0);
-      if (conflicts.length > 0) this.show({ type: "merged", conflicts });
+      const merged = report.merged.filter((m) => m.conflicts > 0 || m.both.length > 0);
+      if (merged.length > 0) this.show({ type: "merged", merged });
       if (report.losses.length > 0) this.show({ type: "mergeLoses", losses: report.losses });
       if (errors.length > 0) this.show({ type: "failed", errors, merging: true });
     } catch (err) {
