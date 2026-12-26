@@ -14,20 +14,26 @@ type Browser = WebdriverIO.Browser;
 const MACHINE = '[role="tree"][aria-label="Maschine"]';
 
 let app: App;
+/** The settings file of the project at the start; `null`: there is none. */
+let settings: string | null;
 beforeAll(async () => {
   app = await startApp({ project: "acme-mfg" });
+  settings = textOfFile(projectFile());
 });
 afterAll(async () => {
   await app?.close();
 });
-// A dialog one test left open must not block the next.
-afterEach(async () => {
+// A dialog one test left open must not block the next, nor the settings of one that failed half way change it.
+afterEach(async ({ task }) => {
   const b = app.browser;
   const dialog = b.$('[role="dialog"]');
   if (await dialog.isExisting()) {
     await (await dialogButton(b, say("button-cancel"))).click();
     await dialogClosed(b);
   }
+  if (task.result?.state !== "fail" || textOfFile(projectFile()) === settings) return;
+  if (settings === null) rmSync(projectFile());
+  else writeFileSync(projectFile(), settings);
 });
 
 const userFile = () => join(app.dir, "profile", "settings.toml");

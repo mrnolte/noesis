@@ -4,7 +4,7 @@
 
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, Socket } from "node:net";
+import { type AddressInfo, createServer, type Server, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { expect } from "vitest";
@@ -116,15 +116,16 @@ function tauriDriver(): string {
   return path;
 }
 
-async function freePort(): Promise<number> {
-  return new Promise((done, fail) => {
+/** Two free ports. Both are held until both are known: a system may give one that was let go again at once. */
+async function freePorts(): Promise<[number, number]> {
+  const held = await Promise.all([1, 2].map(() => new Promise<Server>((done, fail) => {
     const server = createServer();
     server.once("error", fail);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      server.close(() => (typeof address === "object" && address ? done(address.port) : fail(new Error("no port"))));
-    });
-  });
+    server.listen(0, "127.0.0.1", () => done(server));
+  })));
+  const [port, other] = held.map((server) => (server.address() as AddressInfo).port);
+  await Promise.all(held.map((server) => new Promise((done) => server.close(done))));
+  return [port, other];
 }
 
 async function waitForPort(port: number, ms: number): Promise<void> {
@@ -287,8 +288,7 @@ export async function startApp(options: StartOptions): Promise<App> {
   if (options.missing) args.push(`--project=${join(dir, options.missing)}`);
   if (project) args.push(`--project=${options.file ? join(project, options.file) : project}`);
 
-  const port = await freePort();
-  const nativePort = await freePort();
+  const [port, nativePort] = await freePorts();
   const driver: ChildProcess = spawn(
     tauriDriver(),
     ["--port", String(port), "--native-port", String(nativePort), "--native-driver", nativeDriver()],

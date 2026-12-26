@@ -131,6 +131,9 @@ async function inView(b: Browser, selector: string): Promise<WebdriverIO.Element
 }
 
 async function onPart(b: Browser, name: string, selector: string) {
+  // The view draws its rows anew when a task or a check of it ends.
+  await idle(b);
+  await checked(b);
   await contextMenu(b, await inView(b, selector));
   await look(b, name);
 }

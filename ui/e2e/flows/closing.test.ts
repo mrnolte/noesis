@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { type App, startApp, withApp } from "../support/app";
 import { leaveFocusMode, openFromProject } from "../support/project";
-import { byLabel, byText, choose, chooseIn, dialogClosed, fileHolds, Key, mainMenu, shortcut, switchTo, switchToShowing, textOf, type, until, windowsOf } from "../support/ui";
+import { byLabel, byText, choose, chooseIn, clickLast, dialogClosed, fileHolds, Key, mainMenu, shortcut, switchTo, switchToShowing, textOf, type, until, windowsOf } from "../support/ui";
 
 const QUESTION = '[role="dialog"][aria-label$="Has Unsaved Changes"]';
 
@@ -56,8 +56,10 @@ async function question(b: WebdriverIO.Browser, page: "main" | "editor") {
 
 /** Answers the question showing with `label`; with `last`, the app ends on it and nothing is left to wait for. */
 async function answer(b: WebdriverIO.Browser, label: string, last = false) {
-  await (await byText(b, `${QUESTION} button`, label)).click();
-  if (!last) await dialogClosed(b);
+  const button = await byText(b, `${QUESTION} button`, label);
+  if (last) return clickLast(b, button);
+  await button.click();
+  await dialogClosed(b);
 }
 
 /** No window shows a question, and both windows are still there. */

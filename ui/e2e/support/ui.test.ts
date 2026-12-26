@@ -74,6 +74,31 @@ describe("whileChecked", () => {
     await expect(whileChecked(page, () => flash(task))).rejects.toThrow("a task ran");
   });
 
+  it("a_check_that_follows_a_task_fails_as_a_check", async () => {
+    let taken = 0;
+    const taking = whileChecked(page, async () => {
+      taken++;
+      await flash(task);
+      await flash(mark);
+    });
+    await expect(taking).rejects.toThrow("a check ran");
+    expect(taken).toBe(1);
+  });
+
+  it("the_picture_is_taken_again_once_the_view_is_checked", async () => {
+    // What the task brought begins a check.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {
+      document.body.innerHTML = mark;
+      setTimeout(() => (document.body.innerHTML = ""), 20);
+    });
+    let taken = 0;
+    await whileChecked(page, async () => {
+      if (++taken === 1) await flash(task);
+    });
+    expect(taken).toBe(2);
+    warn.mockRestore();
+  });
+
   it("after_a_task_the_picture_is_taken_again_twice_at_most_and_after_a_check_not", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     /** Takes with `html` showing in the first `busy` attempts: how many there were. */

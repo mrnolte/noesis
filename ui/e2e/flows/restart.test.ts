@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { type App, appProcesses, startApp } from "../support/app";
 import { leaveFocusMode, openEntity, openFromProject } from "../support/project";
-import { byLabel, choose, switchTo, switchToShowing, until, windowsOf } from "../support/ui";
+import { byLabel, choose, clickLast, switchTo, switchToShowing, until, windowsOf } from "../support/ui";
 
 const TABS = '[role="tablist"][aria-label="Tabs"]';
 
@@ -40,7 +40,7 @@ test("a_restart_brings_back_windows_groups_and_tabs", { timeout: 180_000 }, asyn
     // The window tells the app once a second what it shows.
     await b.pause(2_500);
     const ended = app;
-    await (await byLabel(b, "Close Window")).click();
+    await clickLast(b, await (await byLabel(b, "Close Window")).getElement());
     await expect.poll(() => appProcesses(ended), { timeout: 20_000, interval: 500 }).toEqual([]);
     cpSync(dir, left, { recursive: true });
     await app.close();

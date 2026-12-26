@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { type App, appProcesses, withApp, within } from "../support/app";
 import { leaveFocusMode, openFromProject, toolButton } from "../support/project";
-import { actionItem, byLabel, byText, choose, chooseIn, dialogClosed, dismiss, fileHolds, Key, mainMenu, menuItem, shortcut, switchTo, type, until, windowsOf } from "../support/ui";
+import { actionItem, byLabel, byText, choose, chooseIn, clickLast, dialogClosed, dismiss, fileHolds, Key, mainMenu, menuItem, shortcut, switchTo, type, until, windowsOf } from "../support/ui";
 
 const LIMIT = 100_000;
 const TREE = '[role="tree"][aria-label="Project"]';
@@ -53,7 +53,8 @@ async function openFromWelcome(b: WebdriverIO.Browser, name: string) {
 
 /** × of the window showing; the app ends with it. */
 async function closeLast(app: App) {
-  await closeWindow(app.browser);
+  const b = app.browser;
+  await step("the last window closes", 10_000, async () => clickLast(b, await (await byLabel(b, "Close Window", undefined, 5_000)).getElement()));
   await ended(app);
 }
 
@@ -64,6 +65,17 @@ async function closeWindow(b: WebdriverIO.Browser) {
 /** The app has ended. */
 async function ended(app: App) {
   await expect.poll(() => appProcesses(app), { timeout: 15_000, interval: 500 }).toEqual([]);
+}
+
+/** Opens the recent project in a second window beside `first`, and waits until it shows its files: a project window that
+ *  is ready takes the place of the welcome window, also of one that came meanwhile. */
+async function openRecentBeside(b: WebdriverIO.Browser, first: string) {
+  await mainMenu(b, "File", "file.recent");
+  await chooseIn(b, "file.recent", "recent");
+  await (await byText(b, '[role="dialog"] button', "New Window")).click();
+  await until(b, async () => (await windowsOf(b, "main")).length === 2, "a second project window", 20_000);
+  await b.switchToWindow((await windowsOf(b, "main")).find((window) => window !== first)!);
+  await b.$(`${TREE} [role="treeitem"]`).waitForDisplayed({ timeout: 20_000, timeoutMsg: "no files in the second project window" });
 }
 
 test("closing_the_project_from_the_switcher_leaves_a_usable_welcome_window", { timeout: LIMIT + 60_000 }, async () => {
@@ -148,10 +160,7 @@ test("windows_of_a_closed_project_go_with_it_and_another_project_stays", { timeo
     await (await toolButton(b, "Classes", "Classes Options")).click();
     await chooseIn(b, "tool.viewMode", "Window");
     await until(b, async () => (await windowsOf(b, "tool")).length === 1, "a tool window", 15_000);
-    await mainMenu(b, "File", "file.recent");
-    await chooseIn(b, "file.recent", "recent");
-    await (await byText(b, '[role="dialog"] button', "New Window")).click();
-    await until(b, async () => (await windowsOf(b, "main")).length === 2, "a second project window", 20_000);
+    await openRecentBeside(b, first);
 
     await b.switchToWindow(first);
     // The second click comes while the project closes.
@@ -180,15 +189,15 @@ test("exit_ends_the_app_beside_the_welcome_window", { timeout: LIMIT + 60_000 },
   await withApp({ project: "acme-mfg", recent: "acme-mfg" }, async (app) => {
     const b = app.browser;
     const first = await switchTo(b, "main");
-    await mainMenu(b, "File", "file.recent");
-    await chooseIn(b, "file.recent", "recent");
-    await (await byText(b, '[role="dialog"] button', "New Window")).click();
-    await until(b, async () => (await windowsOf(b, "main")).length === 2, "a second project window", 20_000);
+    await openRecentBeside(b, first);
     await b.switchToWindow(first);
     await step("Close Project", 15_000, () => closeFromSwitcher(b));
     await welcomeWith(b, 1);
     await switchTo(b, "main");
-    await step("Exit", 15_000, () => mainMenu(b, "File", "file.exit"));
+    await step("Exit", 15_000, async () => {
+      await mainMenu(b, "File");
+      await clickLast(b, await (await actionItem(b, "file.exit")).getElement());
+    });
     await ended(app);
   });
 });
@@ -197,10 +206,7 @@ test("a_tool_window_in_its_own_window_leaves_the_welcome_window", { timeout: LIM
   await withApp({ project: "acme-mfg", recent: "acme-mfg" }, async (app) => {
     const b = app.browser;
     const first = await switchTo(b, "main");
-    await mainMenu(b, "File", "file.recent");
-    await chooseIn(b, "file.recent", "recent");
-    await (await byText(b, '[role="dialog"] button', "New Window")).click();
-    await until(b, async () => (await windowsOf(b, "main")).length === 2, "a second project window", 20_000);
+    await openRecentBeside(b, first);
     await b.switchToWindow(first);
     await step("Close Project", 15_000, () => closeFromSwitcher(b));
     await welcomeWith(b, 1);
