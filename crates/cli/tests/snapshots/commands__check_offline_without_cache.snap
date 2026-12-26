@@ -10,7 +10,7 @@ imports/bfo-2020.owl
                                                     No IRI of the document starts with `http://purl.obolibrary.org/obo/bfo-temporalized-relations.owl/`.
   13:30   Info        modeling.iri-file-extension    The ontology IRI ends with a file extension
                                                     The IRI names the ontology, not a file in one format; with an extension it breaks when format or place changes, and the server cannot offer other formats. OOPS! P36.
-  13:30   Error       project.duplicate-ontology-iri Another project file has the same ontology IRI <http://purl.obolibrary.org/obo/bfo.owl>
+  13:30   Error       project.duplicate-ontology-iri imports/bfo-2020.owl has the same ontology IRI as another project file: <http://purl.obolibrary.org/obo/bfo.owl>
                                                     Imports of it resolve through the catalog, else to the file with the shortest path.
   17:19   WeakWarning literal.no-language            Text without language tag in <http://purl.org/dc/terms/title>
                                                     Labels, comments and definitions are text in a language.
@@ -137,7 +137,7 @@ imports/bfo-2020.owl
 imports/bfo-core.owl
   12:30   Info        modeling.iri-file-extension    The ontology IRI ends with a file extension
                                                     The IRI names the ontology, not a file in one format; with an extension it breaks when format or place changes, and the server cannot offer other formats. OOPS! P36.
-  12:30   Error       project.duplicate-ontology-iri Another project file has the same ontology IRI <http://purl.obolibrary.org/obo/bfo.owl>
+  12:30   Error       project.duplicate-ontology-iri imports/bfo-core.owl has the same ontology IRI as another project file: <http://purl.obolibrary.org/obo/bfo.owl>
                                                     Imports of it resolve through the catalog, else to the file with the shortest path.
   16:19   WeakWarning literal.no-language            Text without language tag in <http://purl.org/dc/terms/title>
                                                     Labels, comments and definitions are text in a language.

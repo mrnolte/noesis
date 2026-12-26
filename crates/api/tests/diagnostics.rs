@@ -118,9 +118,7 @@ fn revision(core: &Core) -> api::dto::RevisionDto {
         .revision
 }
 
-// Known gap: all such rows of the list read alike.
 #[test]
-#[should_panic(expected = "the problem does not name its file")]
 fn an_ontology_without_an_iri_is_named_by_its_file() {
     let fixture = fixture();
     fs::write(

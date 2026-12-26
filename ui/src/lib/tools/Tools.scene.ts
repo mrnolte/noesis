@@ -104,7 +104,7 @@ for (const look of LOOKS) {
 }
 
 test("a_message_breaks_between_its_words_not_in_a_name", async () => {
-  const PROBLEM = problem("d1", "Error", "project.duplicate-ontology-iri", msg("problem-duplicate-ontology-iri", { iris: named("http://example.org/bfo.owl") }), [12]);
+  const PROBLEM = problem("d1", "Error", "project.duplicate-ontology-iri", msg("problem-duplicate-ontology-iri", { file: { type: "File", value: FILE }, iris: named("http://example.org/bfo.owl") }), [12]);
   mockApp(LOOKS[0], (cmd, args) => (cmd === "problem_page" ? { revision: 4, stand: 1, total: 1, items: [PROBLEM] } : core(cmd, args)));
   const ws = new Workspace();
   ws.project = projectInfo();
