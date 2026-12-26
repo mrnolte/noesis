@@ -84,6 +84,8 @@ export class ViewState {
   private catchingUp: ReturnType<typeof setTimeout> | null = null;
   private filling: ReturnType<typeof setTimeout> | null = null;
   private again: ReturnType<typeof setTimeout> | null = null;
+  /** The tab closed: an answer still on its way asks for nothing more. */
+  private closed = false;
   /** The parts of a patch's script time while a measurement listens: flattening and the height index. */
   private parts: { flatten: number; index: number } | null = null;
   private waiters: { revision: number; done: () => void }[] = [];
@@ -253,7 +255,7 @@ export class ViewState {
   private readonly loads = new Requests();
 
   readonly load = async () => {
-    if (this.held()) return;
+    if (this.closed || this.held()) return;
     const ticket = this.loads.next();
     const current = this.current;
     const key = current.key;
@@ -357,6 +359,7 @@ export class ViewState {
 
   /** Loads the view anew after a moment: what it needs besides was not there. */
   private loadLater() {
+    if (this.closed) return;
     if (this.again) clearTimeout(this.again);
     this.again = setTimeout(() => {
       this.again = null;
@@ -533,6 +536,7 @@ export class ViewState {
 
   /** The tab closed: nothing it waited for acts any more. */
   readonly dispose = () => {
+    this.closed = true;
     if (this.filling) clearTimeout(this.filling);
     if (this.overdueTimer) clearTimeout(this.overdueTimer);
     if (this.catchingUp) clearTimeout(this.catchingUp);

@@ -844,6 +844,28 @@ describe("entity tab", () => {
     expect(calls.edits[0].target).toEqual({ type: "AddAnnotation", id: { doc: 3, key: 86 }, annotation: "mark of second" });
   });
 
+  it("a_closed_tab_does_not_load_again", async () => {
+    let loads = 0;
+    const waiting = machineView(4);
+    const far = { ...waiting, sections: waiting.sections.map((x) => ({ ...x, groups: x.groups.map((g) => ({ ...g, rows: g.id === "class.subClassOf" ? [] : g.rows })) })) };
+    mockIPC((cmd) => {
+      if (cmd === "view_entity") {
+        loads++;
+        return far;
+      }
+      // Of another revision than the view each time: that one cannot be shown.
+      return cmd === "view_rows" ? { revision: 99, rows: [] } : null;
+    });
+    const state = machineState(waiting);
+    state.editing.set("r:3:86", "value", true);
+    const loading = state.load();
+    state.dispose();
+    await loading;
+    expect(loads).toBe(1);
+    await sleep(450);
+    expect(loads).toBe(1);
+  });
+
   it("the_next_field_after_one_whose_row_went_on_disk_is_of_the_view_as_it_is_now", async () => {
     const views = { current: machineView(4) };
     await mountMachine(views, (cmd) => {
