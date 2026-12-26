@@ -333,6 +333,42 @@ impl Core {
         Ok(crate::source::stripe_marks(&index, doc, source))
     }
 
+    /// The place of the problem `id` in the source text of `doc`: where the problem is, or the `related` place it
+    /// names. Found anew in the latest text, so that text typed since the problem was shown does not shift it.
+    pub fn source_place(
+        &self,
+        doc: DocId,
+        id: &str,
+        related: Option<usize>,
+    ) -> Result<SourcePlace, ApiError> {
+        let state = self.project()?;
+        self.inner.mapping.raise(&BTreeSet::from([doc]));
+        let (snapshot, sources) = self.inner.snapshots.latest_with_sources();
+        let (_, _, index) = self.diagnostic_index_soon()?;
+        let Some(source) = sources.get(doc) else {
+            return Ok(SourcePlace::Later);
+        };
+        if !index.fits_texts(&crate::diagnostic::view::texts_key(&sources)) {
+            return Ok(SourcePlace::Later);
+        }
+        let range = index
+            .place(id, related)
+            .filter(|place| place.doc == Some(doc))
+            .and_then(|place| place.range.clone());
+        Ok(range.map_or(SourcePlace::Gone, |range| {
+            let text = source.text();
+            SourcePlace::At {
+                version: state
+                    .session
+                    .lock_editors()
+                    .version(doc, source, snapshot.revision())
+                    .into(),
+                from: text.to_editor(range.start),
+                to: text.to_editor(range.end),
+            }
+        }))
+    }
+
     /// The next (or previous) range with a problem after editor position `offset` in the source text of `doc`,
     /// wrapping at the end of the file; information is skipped.
     pub fn source_next_problem(

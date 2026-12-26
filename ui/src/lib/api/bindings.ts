@@ -438,6 +438,8 @@ name: string } | null, expected: RevisionDto) => typedError<AppliedDto, ErrorDto
 	problemPage: (key: ProblemGroupKey, filter: ProblemFilter, offset: number, limit: number) => typedError<ProblemPage, ErrorDto>(__TAURI_INVOKE("problem_page", { key, filter, offset, limit })),
 	/**  The marks of the scroll bar of a source text. */
 	sourceProblemMarks: (doc: DocIdDto) => typedError<StripeMark[], ErrorDto>(__TAURI_INVOKE("source_problem_marks", { doc })),
+	/**  The place of the problem `id` in the source text of `doc`: its own, or the `related` one it names. */
+	sourcePlace: (doc: DocIdDto, id: string, related: number | null) => typedError<SourcePlace, ErrorDto>(__TAURI_INVOKE("source_place", { doc, id, related })),
 	/**  The next or previous range with a problem in a source text. */
 	sourceNextProblem: (doc: DocIdDto, offset: number, forward: boolean) => typedError<{
 	/**  From. */
@@ -3801,6 +3803,21 @@ export type SourceDecorations = {
 	 */
 	provisional: boolean,
 };
+
+/**  Where a problem is in the text of a source editor, in editor positions. */
+export type SourcePlace = 
+/**  In the text of `version`. */
+{ type: "At"; 
+/**  The version of the text of the document, as an opened source names it. */
+version: RevisionDto; 
+/**  From. */
+from: number; 
+/**  To. */
+to: number } | 
+/**  The problems are not found in the latest text yet; the window is told once they are. */
+{ type: "Later" } | 
+/**  The problem is gone, or has no such place in a source text. */
+{ type: "Gone" };
 
 /**  The source text of a document. */
 export type SourceView = {

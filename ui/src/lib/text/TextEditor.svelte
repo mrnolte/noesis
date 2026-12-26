@@ -128,6 +128,19 @@
     });
   });
 
+  // A line asked for from elsewhere, once the text is there; one the file no longer has is its last.
+  $effect(() => {
+    const wanted = ws.pendingLine;
+    if (!wanted || wanted.tab !== tab.id || wanted.path !== path || shown !== path) return;
+    untrack(() => {
+      if (!view) return;
+      ws.pendingLine = null;
+      const line = view.state.doc.line(Math.min(view.state.doc.lines, Math.max(1, wanted.line)));
+      view.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: "center" }) });
+      view.focus();
+    });
+  });
+
   onMount(() => {
     return () => {
       view?.destroy();

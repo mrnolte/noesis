@@ -1672,6 +1672,104 @@ fn source_next_problem_wraps() {
     assert_eq!(second.as_ref(), marks.get(1));
 }
 
+/// The text of `core`'s only document from `place`, as its source editor holds it.
+fn text_at(core: &Core, place: &api::SourcePlace) -> String {
+    let api::SourcePlace::At { version, from, to } = place else {
+        panic!("no place: {place:?}")
+    };
+    let opened = core
+        .open_source(doc_of(core), "main", None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(opened.view.version, *version);
+    // The editor holds every line break as one line feed.
+    let held = opened.view.text.replace("\r\n", "\n");
+    utf16_slice(&held, *from, *to)
+}
+
+const REPEATED: &str = ":r :p [ rdf:type :A ] .";
+
+#[test]
+fn the_place_of_a_broken_statement_is_its_range_in_the_editor() {
+    let broken = ":Broken rdf:type rdf:type rdf:type ; .";
+    let text = format!(
+        "# Straße 😀\n{ONTOLOGY}\n:r rdf:type owl:NamedIndividual .\n{REPEATED}\n# 😀\n{REPEATED}\n{broken}\n"
+    );
+    for (what, text) in [
+        ("line feeds", text.clone()),
+        ("both line breaks", text.replace('\n', "\r\n")),
+        ("a byte order mark", format!("\u{feff}{text}")),
+    ] {
+        let f = fixture();
+        fs::write(f.project.join("main.ttl"), &text).unwrap_or_else(|e| panic!("{e}"));
+        let (core, _) = open(&f.project);
+        wait_positioned(&core);
+        let doc = doc_of(&core);
+        let place = |id: &str, related| {
+            core.source_place(doc, id, related)
+                .unwrap_or_else(|e| panic!("{e}"))
+        };
+        let error = find(&core, rules::SYNTAX_PARSE_ERROR).unwrap_or_else(|| panic!("{what}"));
+        let range = error.locations[0].range.clone().unwrap_or_default();
+        let shown = text_at(&core, &place(&error.id, None));
+        assert_eq!(shown, text[range], "{what}");
+        assert!(!shown.is_empty() && broken.contains(&shown), "{shown:?}");
+
+        let twice =
+            find(&core, rules::SYNTAX_DUPLICATE_STATEMENT).unwrap_or_else(|| panic!("{what}"));
+        let (second, first) = (place(&twice.id, None), place(&twice.id, Some(0)));
+        for at in [&second, &first] {
+            assert!(
+                REPEATED.starts_with(text_at(&core, at).trim_end()),
+                "{what}"
+            );
+        }
+        assert_ne!(second, first, "{what}");
+        assert_eq!(place(&twice.id, Some(1)), api::SourcePlace::Gone, "{what}");
+    }
+}
+
+#[test]
+fn a_place_that_is_gone_has_no_range() {
+    let f = fixture();
+    let (core, _) = open(&f.project);
+    wait_positioned(&core);
+    let doc = doc_of(&core);
+    let place = |id: &str| {
+        core.source_place(doc, id, None)
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    let unused = unused_prefix(&core);
+    assert!(text_at(&core, &place(&unused.id)).ends_with(':'));
+    assert_eq!(place("ffffffffffffffff"), api::SourcePlace::Gone);
+    // Text above it: the place moves along, and is never told for a text the problems were not found in.
+    let opened = core
+        .open_source(doc, "main", None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let taken = core
+        .input_text(
+            api::source::InputDto {
+                editor: opened.editor,
+                seq: 1,
+                base: opened.view.version,
+                edits: vec![api::source::TextEditDto {
+                    from: 0,
+                    to: 0,
+                    text: "# 😀 above\n".to_owned(),
+                }],
+            },
+            "main",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(taken.applied, "{taken:?}");
+    let deadline = Instant::now() + GUARD;
+    let mut moved = place(&unused.id);
+    while moved == api::SourcePlace::Later && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+        moved = place(&unused.id);
+    }
+    assert!(text_at(&core, &moved).ends_with(':'), "{moved:?}");
+}
+
 #[test]
 fn source_stripe_has_at_most_400_marks() {
     let f = fixture();

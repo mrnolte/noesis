@@ -414,7 +414,7 @@
   );
 
   function open(d: Diagnostic) {
-    openLocation(ws, d.locations[0], [d.id]);
+    openLocation(ws, d.locations[0], d);
   }
 
   /** The context menus asked for: one that comes late opens only if it is still the last. */

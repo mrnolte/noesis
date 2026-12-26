@@ -150,6 +150,47 @@
     return true;
   }
 
+  /** The problem whose popup is pinned once its mark is drawn, from where the editor just went to it: at `from`. */
+  let due: { id: string; from: number } | null = null;
+
+  /** Selects `from` to `to` in the middle of the editor and pins the popup of the problem `id` there. */
+  function goTo(from: number, to: number, id: string) {
+    if (!view) return;
+    view.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: "center" }) });
+    view.focus();
+    due = { id, from };
+    requestDecorations();
+  }
+
+  /** Pins the popup due, now that the marks of `from` to `to` are drawn. */
+  function pinDue(from: number, to: number) {
+    // Not scrolled there yet: the marks of the new part follow.
+    if (!view || !due || due.from < from || due.from > to) return;
+    const { id } = due;
+    due = null;
+    const marked = [...view.dom.querySelectorAll<HTMLElement>("[data-problems]")];
+    const at = marked.find((m) => m.dataset.problems?.split(" ").includes(id));
+    if (at) popups.pin(at, null, null);
+  }
+
+  /** Goes to a place asked for from elsewhere, once the core knows it in the text the editor has. */
+  async function reveal() {
+    const wanted = ws.pendingReveal;
+    const ticket = shownTicket;
+    if (!wanted?.text || wanted.tab !== current.id || target.type !== "ontology" || wanted.view.type !== "Ontology") return;
+    if (wanted.view.doc !== target.doc || !view || !ticket?.current || shown !== current.key || queue?.busy()) return;
+    try {
+      const place = await call(commands.sourcePlace(target.doc, wanted.text.id, wanted.text.related));
+      if (!ticket.current || ws.pendingReveal !== wanted) return;
+      // Asked again with the next text or the next problems.
+      if (place.type === "Later" || (place.type === "At" && (place.version !== textBase() || queue?.busy()))) return;
+      ws.pendingReveal = null;
+      if (place.type === "At") goTo(place.from, place.to, wanted.text.id);
+    } catch {
+      // The project closed.
+    }
+  }
+
   /** F2 / Shift+F2 in the source: the next or previous range with a problem, with its popup pinned. */
   async function step(forward: boolean) {
     const ticket = shownTicket;
@@ -157,13 +198,7 @@
     try {
       const mark = await call(commands.sourceNextProblem(target.doc, view.state.selection.main.head, forward));
       if (!mark || !view || !ticket.current) return;
-      view.dispatch({ selection: { anchor: mark.from, head: mark.to }, effects: EditorView.scrollIntoView(mark.from, { y: "center" }) });
-      view.focus();
-      setTimeout(() => {
-        const marked = [...(view?.dom.querySelectorAll<HTMLElement>("[data-problems]") ?? [])];
-        const at = marked.find((m) => m.dataset.problems?.split(" ").includes(mark.ids[0])) ?? marked[0];
-        if (at) popups.pin(at, null, null);
-      }, 80);
+      goTo(mark.from, mark.to, mark.ids[0]);
     } catch {
       // The project closed.
     }
@@ -219,6 +254,8 @@
           queue.setDrafts(count);
           ws.textsChanged();
         }
+        // The user moved on meanwhile: no popup over it.
+        if (update.docChanged || update.selectionSet) due = null;
         if (update.viewportChanged || update.docChanged) requestDecorations();
       }),
       ...extra,
@@ -247,7 +284,10 @@
       return;
     }
     if (decorationTimer) clearTimeout(decorationTimer);
-    decorationTimer = setTimeout(() => void decorate(), 40);
+    decorationTimer = setTimeout(() => {
+      void decorate();
+      void reveal();
+    }, 40);
   }
 
   /** The version of the text the editor has: input the core took moves it on. */
@@ -263,6 +303,7 @@
       if (!ticket.current) return;
       if (view && part.version === textBase() && !(queue && queue.busy())) {
         view.dispatch({ effects: setPart.of({ ...part, from, to }) });
+        pinDue(from, to);
       }
     } catch {
       // Keep the old decorations.
@@ -678,6 +719,11 @@
     untrack(() => {
       if (loading !== null && loading !== key) void load();
     });
+  });
+
+  // A place asked for while the text shows already; one that loads asks with its first colors.
+  $effect(() => {
+    if (ws.pendingReveal) untrack(() => void reveal());
   });
 
   onMount(() => {

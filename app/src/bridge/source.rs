@@ -62,6 +62,22 @@ pub async fn source_problem_marks(
     .await
 }
 
+/// The place of the problem `id` in the source text of `doc`: its own, or the `related` one it names.
+#[tauri::command]
+#[specta::specta]
+pub async fn source_place(
+    window: WebviewWindow,
+    windows: State<'_, Windows>,
+    doc: DocIdDto,
+    id: String,
+    related: Option<usize>,
+) -> Result<api::SourcePlace, ErrorDto> {
+    blocking(&windows, &window, move |core| {
+        core.source_place(doc.into(), &id, related)
+    })
+    .await
+}
+
 /// The next or previous range with a problem in a source text.
 #[tauri::command]
 #[specta::specta]

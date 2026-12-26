@@ -316,7 +316,7 @@
   }
 
   function open(item: LanguageItem) {
-    if (item.location) openLocation(ws, item.location, []);
+    if (item.location) openLocation(ws, item.location, null);
   }
 
   function choose(tab: string) {

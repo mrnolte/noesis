@@ -33,7 +33,7 @@ import type { DialogRequest } from "./dialogs.svelte";
 import { openLocation } from "../problems/navigate";
 import { type Given, msg, sameMessage, t, worded } from "../i18n/i18n.svelte";
 import { runFix } from "../problems/quickfix";
-import type { Reveal } from "../problems/navigate";
+import type { Pending, Reveal } from "../problems/navigate";
 import type { ToolId } from "../tools/layout.svelte";
 import type { Saving, SourceLeaveAction } from "./saving.svelte";
 import type { MissingDeclarations } from "./declarations.svelte";
@@ -312,12 +312,24 @@ export class Workspace {
   set rejected(rejected: Diagnostic[]) {
     this.session.rejected = rejected;
   }
-  /** A place of a problem to show in its tab once the tab has its view: scroll to it, pin the popup. */
-  get pendingReveal(): Reveal | null {
+  /** A place of a problem to show in its tab, see the session. */
+  get pendingReveal(): Pending<Reveal> | null {
     return this.session.pendingReveal;
   }
-  set pendingReveal(reveal: Reveal | null) {
+  set pendingReveal(reveal: Pending<Reveal> | null) {
     this.session.pendingReveal = reveal;
+  }
+  /** A line to show in a text tab, see the session. */
+  get pendingLine(): Pending<{ path: string; line: number }> | null {
+    return this.session.pendingLine;
+  }
+  set pendingLine(line: Pending<{ path: string; line: number }> | null) {
+    this.session.pendingLine = line;
+  }
+  /** The user goes elsewhere: no place still on its way takes them back. */
+  private dropPlaces() {
+    this.pendingReveal = null;
+    this.pendingLine = null;
   }
   /** The kind of the entity the user chose last by hand, in a tree or by its tab: what „+“ of the Entities tool
    *  window makes. */
@@ -877,7 +889,7 @@ export class Workspace {
     const place: NotificationAction[] = show
       ? [show]
       : first?.locations[0]
-        ? [{ label: msg("button-show"), run: () => openLocation(this, first.locations[0], [first.id]) }]
+        ? [{ label: msg("button-show"), run: () => openLocation(this, first.locations[0], first) }]
         : [];
     // A failed copy of an error message adds no second error.
     const copy: NotificationAction = { label: msg("action-copy"), secondary: true, run: () => void copyText(worded(message), () => {}) };
@@ -941,10 +953,13 @@ export class Workspace {
     step?.(forward);
   }
 
-  /** Opens the tab of `reveal.view` and has it show the place. */
+  /** Opens the tab of `reveal.view` and has it show the place; one in the source text in its source. */
   revealProblem(reveal: Reveal) {
-    this.pendingReveal = reveal;
-    this.openTab(reveal.view.type === "Entity" ? { type: "entity", iri: reveal.view.iri } : { type: "ontology", doc: reveal.view.doc });
+    const { view } = reveal;
+    this.openTab(view.type === "Entity" ? { type: "entity", iri: view.iri } : { type: "ontology", doc: view.doc }, undefined, undefined, (tab) => {
+      if (reveal.text) tab.mode = "source";
+      this.pendingReveal = { ...reveal, tab: tab.id };
+    });
   }
 
   /** The display name of the project: from its settings, else the folder's. */
@@ -1291,17 +1306,22 @@ export class Workspace {
     return `o-${(doc % 5) + 1}`;
   }
 
-  openTab(target: TabTarget, title?: string, kind?: TabKind) {
+  /** Opens `target` where this window shows it; `then` gets the tab once it shows it. From the own window of a tool
+   *  window it opens in the project's window, and `then` is not called. */
+  openTab(target: TabTarget, title?: string, kind?: TabKind, then?: (tab: Tab) => void) {
+    this.dropPlaces();
     if (this.redirect) {
       this.redirect(target, title, kind);
       return;
     }
     if (this.focusMode) {
       this.session.selecting.drop();
-      this.showFocused({ target, title, kind });
+      this.showFocused({ target, title, kind }, "new", then);
       return;
     }
     this.addTab(target, title, kind);
+    const tab = this.tab(this.active);
+    if (tab) then?.(tab);
   }
 
   /** In a tool window in its own window: the one tab the project window shows, for marking its row. */
@@ -1385,7 +1405,9 @@ export class Workspace {
 
   /** Activates a tab, in whichever group it is. */
   set active(id: string | null) {
-    if (id !== null) this.editors.activate(id);
+    if (id === null) return;
+    if (id !== this.active) this.dropPlaces();
+    this.editors.activate(id);
   }
 
   /** Activates a tab the user chose by hand: its entity kind is what „+“ of the Entities tool window makes next
@@ -1894,6 +1916,7 @@ export class Workspace {
    *  shows it; without one, it opens if the user's settings say so and no tab shows the selection yet. */
   select(target: TabTarget, title?: string, kind?: TabKind) {
     this.session.selecting.drop();
+    this.dropPlaces();
     if (this.redirectSelect) {
       this.redirectSelect({ target, title, kind });
       return;
@@ -2044,15 +2067,21 @@ export class Workspace {
   }
 
   /** In the focus mode: its surface shows `shown` now, in the mode it has. */
-  private showFocused(shown: Selection, step: "new" | "back" | "forward" = "new") {
+  /** The focus mode shows `shown`, once nothing typed in the source it leaves would be lost; `then` gets its tab. */
+  private showFocused(shown: Selection, step: "new" | "back" | "forward" = "new", then?: (tab: Tab) => void) {
+    this.dropPlaces();
     const before = this.focusTab;
     const ticket = this.session.sourceNavigation.next();
-    if (before?.key === targetKey(shown.target)) return;
+    if (before?.key === targetKey(shown.target)) {
+      then?.(before);
+      return;
+    }
     this.leaveSource(before ? [before] : [], "Switch", (commit) => {
       if (!commit()) return;
       if (step === "back") this.focusBack = this.focusBack.slice(0, -1);
       if (step === "forward") this.focusForward = this.focusForward.slice(0, -1);
       this.showFocusedNow(shown, step);
+      if (this.focusTab) then?.(this.focusTab);
     }, () => ticket.current && this.focusMode && this.focusTab === before &&
       (step === "new" || (step === "back" ? this.focusBack : this.focusForward).at(-1) === shown));
   }
@@ -2164,9 +2193,12 @@ export class Workspace {
   }
 
   /** Opens the file `path` as a text tab; not if it does not open as text, which the status bar says. */
-  async openFile(path: string) {
+  async openFile(path: string, line: number | null = null) {
     const session = this.session;
-    if ((await session.texts.open(path)) && session.alive) this.openTab({ type: "file", path });
+    const then = (tab: Tab) => {
+      if (line !== null) this.pendingLine = { tab: tab.id, path, line };
+    };
+    if ((await session.texts.open(path)) && session.alive) this.openTab({ type: "file", path }, undefined, undefined, then);
     else if (!this.showsFile(path)) session.texts.release(path);
   }
 

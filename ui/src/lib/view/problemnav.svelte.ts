@@ -98,7 +98,8 @@ export class ProblemNav {
   readonly revealPending = () => {
     const s = this.s;
     const wanted = s.ws.pendingReveal;
-    if (!wanted || !s.view || s.shown !== s.current.key) return;
+    // A place in the source text is the source editor's to show.
+    if (!wanted || wanted.text || wanted.tab !== s.current.id || !s.view || s.shown !== s.current.key) return;
     const target = s.target;
     const mine =
       wanted.view.type === "Entity" ? target.type === "entity" && target.iri === wanted.view.iri : target.type === "ontology" && target.doc === wanted.view.doc;

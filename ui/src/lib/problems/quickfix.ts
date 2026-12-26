@@ -59,7 +59,7 @@ export async function runFix(ws: Workspace, d: Diagnostic, index: number): Promi
   if (!current()) return false;
   try {
     if (fix.kind.type === "Navigate") {
-      openLocation(ws, fix.kind.location, [d.id]);
+      openLocation(ws, fix.kind.location, d);
       return true;
     }
     if (fix.kind.type === "AcceptReadBack") {

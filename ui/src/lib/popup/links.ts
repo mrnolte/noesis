@@ -31,14 +31,15 @@ export async function followLink(ws: Workspace, href: string) {
 }
 
 /** Opens the file `path` (absolute) on Ctrl/Cmd+click, as a double click in the Project tool window does: a loaded
- *  ontology in its view, any other file as text. Which document is at that place, the core says. */
-export async function openFile(ws: Workspace, path: string) {
+ *  ontology in its view, any other file as text, at `line` if it is given (from 1). Which document is at that place, the
+ *  core says. */
+export async function openFile(ws: Workspace, path: string, line: number | null = null) {
   const session = ws.session;
   try {
     const target = await call(commands.fileTarget(path));
     if (!session.alive) return;
     if (target.type === "Document") ws.openTab({ type: "ontology", doc: target.doc });
-    else await ws.openFile(target.path);
+    else await ws.openFile(target.path, line);
   } catch (err) {
     if (session.alive) ws.report(err);
   }
