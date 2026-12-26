@@ -596,7 +596,6 @@
 {/if}
 
 <style>
-  /* Keep the controls above the scrolling tree. */
   .chk {
     position: absolute;
     top: 0;
@@ -607,6 +606,7 @@
     overflow: hidden;
     background: var(--bg-hover);
   }
+  /* Keep the controls above the scrolling tree. */
   .body {
     position: relative;
     height: 100%;

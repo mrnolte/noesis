@@ -15,6 +15,21 @@ export function rule(css, selector) {
   return new Map(rules(css).findLast((r) => r.selectors.includes(selector))?.declarations);
 }
 
+/** What `css` says of an element with the classes `classes` in the states `states` (`disabled`) alone, by property: the
+ *  more precise rule counts, then the later one. */
+export function styleOf(css, classes, states = []) {
+  const found = [];
+  for (const { selectors, declarations } of rules(css)) {
+    for (const selector of selectors) {
+      const parts = selector.match(/:not\([^)]*\)|[.:][\w-]+/g) ?? [];
+      if (parts.join("") !== selector) continue;
+      const holds = (part) => (part.startsWith(":not(") ? !holds(part.slice(5, -1)) : (part.startsWith(".") ? classes : states).includes(part.slice(1)));
+      if (parts.every(holds)) found.push([parts.length, declarations]);
+    }
+  }
+  return new Map(found.sort(([a], [b]) => a - b).flatMap(([, declarations]) => declarations));
+}
+
 /** The selectors of the themes in the token file. The light theme is there twice: by the choice of the user and by the
  *  system. */
 const THEMES = { dark: ':root[data-theme="dark"]', light: ':root[data-theme="light"]', "light by the system": ':root:not([data-theme="dark"])' };

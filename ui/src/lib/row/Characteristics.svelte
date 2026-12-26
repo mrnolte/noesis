@@ -65,8 +65,11 @@
     outline-offset: -3px;
   }
   .cc.rod {
-    color: var(--text-dim);
     cursor: not-allowed;
+  }
+  /* One that holds says something, also where it cannot be switched off. */
+  .cc.rod:not(.on) {
+    color: var(--text-dim);
   }
   .lk {
     display: inline-flex;

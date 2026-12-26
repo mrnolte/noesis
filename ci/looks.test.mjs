@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { difference, palettes, rule, seen } from "./support/colors.mjs";
+import { contrast, difference, palettes, rule, seen, styleOf } from "./support/colors.mjs";
 
 const sources = join(fileURLToPath(import.meta.url), "..", "..", "ui", "src");
 const read = (path) => readFileSync(join(sources, path), "utf8");
@@ -22,7 +22,7 @@ const styles = () =>
   );
 
 test("what_is_disabled_looks_different_from_what_works", () => {
-  const works = { ".ib:disabled": [css, ".ib"], ".cc.rod": [styles().get("lib/row/Characteristics.svelte"), ".cc"], ".mopt:disabled": [styles().get("lib/shell/PickPopup.svelte"), ".mopt"] };
+  const works = { ".ib:disabled": [css, ".ib"], ".cc.rod:not(.on)": [styles().get("lib/row/Characteristics.svelte"), ".cc"], ".mopt:disabled": [styles().get("lib/shell/PickPopup.svelte"), ".mopt"] };
   for (const [disabled, [style, active]] of Object.entries(works)) {
     for (const [theme, tokens] of Object.entries(palettes(css))) {
       const color = (selector) => seen(["var(--bg-island)", rule(style, selector).get("color") ?? "var(--text)"], tokens);
@@ -30,6 +30,19 @@ test("what_is_disabled_looks_different_from_what_works", () => {
       assert.ok(apart >= APART, `${theme}: ${disabled} is ${apart.toFixed(1)} from ${active}`);
     }
   }
+});
+
+test("what_is_chosen_and_disabled_stays_readable", () => {
+  const chosen = styleOf(styles().get("lib/row/Characteristics.svelte"), ["cc", "on", "rod"], ["disabled"]);
+  for (const [theme, tokens] of Object.entries(palettes(css))) {
+    const has = contrast(seen([chosen.get("color")], tokens), seen(["var(--bg-island)", chosen.get("background")], tokens));
+    assert.ok(has >= 4.5, `${theme}: ${has.toFixed(2)}:1`);
+  }
+});
+
+test("a_bar_that_stands_still_is_as_strong_as_one_that_moves", () => {
+  const style = styles().get("lib/shell/ProgressBar.svelte");
+  assert.doesNotMatch(style, /opacity/);
 });
 
 test("the_focus_shows_on_what_is_chosen", () => {
