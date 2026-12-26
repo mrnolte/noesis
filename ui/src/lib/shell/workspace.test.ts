@@ -22,7 +22,7 @@ function project(revision: number, root: string, docs: number[]): ProjectInfo {
   return {
     revision,
     root,
-    documents: docs.map((id) => ({ id, path: shownAt(`${root}/o${id}.ttl`), key: `o${id}.ttl`, name: "", format: "Turtle", origin: { type: "Project" } })),
+    documents: docs.map((id) => ({ id, path: shownAt(`${root}/o${id}.ttl`), key: `o${id}.ttl`, name: "", format: "Turtle", keeps_text: true, origin: { type: "Project" } })),
     current: docs[0] ?? null,
     name: root.split("/").pop() ?? root,
     has_settings: true,
@@ -704,8 +704,8 @@ describe("names of documents", () => {
       revision: 1,
       root: "/p",
       documents: [
-        { id: 1, path: shownAt("/cache/a1/content"), key: "/cache/a1/content", name: "time", format: "RDF/XML", origin: { type: "Project" } },
-        { id: 2, path: shownAt("/cache/b2/content"), key: "/cache/b2/content", name: "prov", format: "RDF/XML", origin: { type: "Project" } },
+        { id: 1, path: shownAt("/cache/a1/content"), key: "/cache/a1/content", name: "time", format: "RDF/XML", keeps_text: true, origin: { type: "Project" } },
+        { id: 2, path: shownAt("/cache/b2/content"), key: "/cache/b2/content", name: "prov", format: "RDF/XML", keeps_text: true, origin: { type: "Project" } },
       ],
       current: null,
       name: "p",

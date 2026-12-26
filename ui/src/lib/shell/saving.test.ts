@@ -26,8 +26,8 @@ function project(): ProjectInfo {
     name: "p",
     has_settings: true,
     documents: [
-      { id: 1, path: shownAt("/p/a.ttl"), key: "a.ttl", name: "", format: "Turtle", origin: { type: "Project" } },
-      { id: 2, path: shownAt("/p/o.ofn"), key: "o.ofn", name: "", format: "Functional Syntax", origin: { type: "Project" } },
+      { id: 1, path: shownAt("/p/a.ttl"), key: "a.ttl", name: "", format: "Turtle", keeps_text: true, origin: { type: "Project" } },
+      { id: 2, path: shownAt("/p/o.ofn"), key: "o.ofn", name: "", format: "Functional Syntax", keeps_text: true, origin: { type: "Project" } },
     ],
     current: 1,
   };
@@ -687,6 +687,39 @@ describe("saving", () => {
     await until(() => w.externallyChanged.length === 0);
     expect(asked).toEqual([{ docs: [1], agreed: [] }, { docs: [1], agreed: losses }]);
     expect(w.saving.dialog).toBeNull();
+  });
+
+  it("merge_promises_comments_and_order_only_where_noesis_keeps_them", async () => {
+    const losses = [1, 2].map((doc) => ({ doc, texts: [`# of ${doc}`] }));
+    mockIPC((cmd, args) => {
+      if (cmd !== "merge_external") return null;
+      const { docs } = args as { docs: number[] };
+      return { revision: 7, merged: [], failed: [], losses: losses.filter((loss) => docs.includes(loss.doc)) };
+    });
+    const w = opened();
+    const files = project().documents.map((doc) => ({ ...doc, key: doc.id === 2 ? "o.owx" : doc.key, path: doc.id === 2 ? shownAt("/p/o.owx") : doc.path, keeps_text: doc.id === 1 }));
+    w.project = { ...project(), documents: files };
+    const kept = "Merge takes the file on disk, with its comments and order, and puts your changes into it.";
+    const anew = "Noesis writes o.owx anew when saving: Merge takes the content on disk and puts your changes into it, but not its comments and order.";
+    const both = "Where both replaced the same label or superclass, both versions stay";
+    const lost = "The merged text is the one of the file on disk with your changed axioms.";
+    const lostAnew = "Noesis writes o.owx anew when saving, without its comments.";
+    for (const docs of [[1], [2], [1, 2]]) {
+      const says = (text: string, when: boolean) =>
+        expect(document.querySelector('[role="dialog"]')?.textContent?.includes(text), `${docs.join()}: ${text}`).toBe(when);
+      w.saving.show({ type: "external", deleted: false, changes: docs.map((doc) => ({ doc, disk: { hash: "h" } })), saving: [] });
+      flushSync();
+      says(kept, docs.includes(1));
+      says(anew, docs.includes(2));
+      says(both, true);
+      w.saving.dismiss();
+      await w.saving.merge(docs);
+      flushSync();
+      says(lost, docs.includes(1));
+      says(lostAnew, docs.includes(2));
+      w.saving.dismiss();
+      flushSync();
+    }
   });
 
   it("a_merge_takes_what_was_just_typed_along", async () => {

@@ -115,7 +115,7 @@ async function editor(input: (input: InputDto) => unknown, area = false, readFil
   w.project = {
     revision: 5,
     root: "/p",
-    documents: [{ id: 3, path: shownAt("/p/a.omn"), key: "a.omn", name: "a", format: "Manchester Syntax", origin: { type: "Project" } }],
+    documents: [{ id: 3, path: shownAt("/p/a.omn"), key: "a.omn", name: "a", format: "Manchester Syntax", keeps_text: true, origin: { type: "Project" } }],
     current: 3,
     name: "p",
     has_settings: false,

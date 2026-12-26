@@ -124,7 +124,7 @@ describe("status bar", () => {
         name: "p",
         has_settings: false,
         current: 1,
-        documents: [1, 2].map((id) => ({ id, path: shownAt(`/p/${id}.ttl`), key: `${id}.ttl`, name: `o${id}`, format: "Turtle", origin: { type: "Project" as const } })),
+        documents: [1, 2].map((id) => ({ id, path: shownAt(`/p/${id}.ttl`), key: `${id}.ttl`, name: `o${id}`, format: "Turtle", keeps_text: true, origin: { type: "Project" as const } })),
       };
       ws.current = 1;
       return ws;

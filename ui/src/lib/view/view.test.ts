@@ -509,7 +509,7 @@ describe("entity tab", () => {
     expect(document.querySelector(".decl")?.textContent).not.toContain("Declaration(");
     expect(document.querySelector('.decl [aria-label="Remove Declaration from mfg"]')).not.toBeNull();
     if (!ws?.project) throw new Error("no project");
-    const info = (id: number, name: string) => ({ id, path: shownAt(`/p/${name}.ttl`), key: `${name}.ttl`, name: "", format: "Turtle", origin: { type: "Project" } as const });
+    const info = (id: number, name: string) => ({ id, path: shownAt(`/p/${name}.ttl`), key: `${name}.ttl`, name: "", format: "Turtle", keeps_text: true, origin: { type: "Project" } as const });
     ws.project = { ...ws.project, documents: [info(0, "bfo-2020"), info(3, "mfg"), info(4, "extra")] };
     document.querySelector<HTMLButtonElement>('[aria-label="Declare in Another Ontology"]')?.click();
     flushSync();
@@ -541,7 +541,7 @@ describe("entity tab", () => {
       cmd === "make_local_copy" ? { revision: 5, label: foreign(""), effect: true, changed_docs: [], created: [] } : undefined,
     );
     if (!ws?.project) throw new Error("no project");
-    ws.project = { ...ws.project, documents: [{ id: 0, path: shownAt("/cache/bfo.owl"), key: "/cache/bfo.owl", name: "", format: "RDF/XML", origin: { type: "Web", iri: "http://e/bfo", fetched: 0 } }] };
+    ws.project = { ...ws.project, documents: [{ id: 0, path: shownAt("/cache/bfo.owl"), key: "/cache/bfo.owl", name: "", format: "RDF/XML", keeps_text: true, origin: { type: "Web", iri: "http://e/bfo", fetched: 0 } }] };
     flushSync();
     await until(() => document.querySelector('[aria-label="Read-Only, Quick Fix"]') !== null);
     document.querySelector<HTMLButtonElement>('[aria-label="Read-Only, Quick Fix"]')?.click();

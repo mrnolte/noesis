@@ -560,6 +560,9 @@ fn described(
                 format: document
                     .map(|document| document.format().name().to_owned())
                     .unwrap_or_default(),
+                keeps_text: document.is_some_and(|document| {
+                    syntax::SyntaxLanguage::for_format(document.format()).is_some()
+                }),
             }
         })
         .collect()

@@ -18,8 +18,8 @@ function project(): ProjectInfo {
     revision: 4,
     root: "C:\\p",
     documents: [
-      { id: 3, path: shownAt("C:\\p\\onto\\a.ttl"), key: "onto/a.ttl", name: "", format: "Turtle", origin: { type: "Project" } },
-      { id: 5, path: shownAt("C:\\p\\b.owl"), key: "b.owl", name: "", format: "RDF/XML", origin: { type: "Project" } },
+      { id: 3, path: shownAt("C:\\p\\onto\\a.ttl"), key: "onto/a.ttl", name: "", format: "Turtle", keeps_text: true, origin: { type: "Project" } },
+      { id: 5, path: shownAt("C:\\p\\b.owl"), key: "b.owl", name: "", format: "RDF/XML", keeps_text: true, origin: { type: "Project" } },
     ],
     current: 3,
     name: "p",

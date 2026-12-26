@@ -672,9 +672,12 @@ remember-decision = Remember My Decision
 
 ## Saving and changes on disk
 
-disk-merge-why = Merge takes the file on disk, with its comments and order, and puts your changes into it. Where both replaced the same label or superclass, both versions stay; where there can be only one, as with a prefix or the annotations of an axiom, yours is kept.
+disk-merge-why = Merge takes the file on disk, with its comments and order, and puts your changes into it.
+disk-merge-why-anew = Noesis writes { $name } anew when saving: Merge takes the content on disk and puts your changes into it, but not its comments and order.
+disk-merge-both = Where both replaced the same label or superclass, both versions stay; where there can be only one, as with a prefix or the annotations of an axiom, yours is kept.
 merge-loses = Merge { $name } and Lose Text?
 merge-loses-why = The merged text is the one of the file on disk with your changed axioms. This text states no axiom and would be gone:
+merge-loses-why-anew = Noesis writes { $name } anew when saving, without its comments. This text would be gone:
 merge-loses-text = Text Merging Loses in { $name }
 merge-anyway = Merge Anyway
 merge-input-untaken = what you typed in the source text is not taken yet, as it does not read; correct or undo it, then merge again

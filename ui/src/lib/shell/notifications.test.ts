@@ -177,7 +177,7 @@ describe("notifications", () => {
     ws.project = {
       revision: 1,
       root: "/p",
-      documents: [{ id: 3, path: shownAt("/p/mfg.ttl"), key: "mfg.ttl", name: "", format: "Turtle", origin: { type: "Project" } }],
+      documents: [{ id: 3, path: shownAt("/p/mfg.ttl"), key: "mfg.ttl", name: "", format: "Turtle", keeps_text: true, origin: { type: "Project" } }],
       current: 3,
       name: "p",
       has_settings: true,

@@ -39,8 +39,8 @@ function workspace(handler: (cmd: string, args: Record<string, unknown>) => unkn
     revision: 4,
     current: 1,
     documents: [
-      { id: 1, path: shownAt("/p/A.ttl"), key: "A.ttl", name: "A", format: "Turtle", origin: { type: "Project" } },
-      { id: 2, path: shownAt("/p/a.ttl"), key: "a.ttl", name: "a", format: "Turtle", origin: { type: "Project" } },
+      { id: 1, path: shownAt("/p/A.ttl"), key: "A.ttl", name: "A", format: "Turtle", keeps_text: true, origin: { type: "Project" } },
+      { id: 2, path: shownAt("/p/a.ttl"), key: "a.ttl", name: "a", format: "Turtle", keeps_text: true, origin: { type: "Project" } },
     ],
   };
   w.current = 1;

@@ -672,9 +672,12 @@ remember-decision = Entscheidung merken
 
 ## Speichern und Änderungen auf der Platte
 
-disk-merge-why = „Zusammenführen“ nimmt die Datei auf der Platte mit ihren Kommentaren und ihrer Anordnung und trägt die eigenen Änderungen ein. Wo beide dasselbe Label oder dieselbe Oberklasse ersetzt haben, bleiben beide Fassungen; wo es nur eine geben kann, etwa bei einem Präfix oder den Annotationen eines Axioms, bleibt die eigene.
+disk-merge-why = „Zusammenführen“ nimmt die Datei auf der Platte mit ihren Kommentaren und ihrer Anordnung und trägt die eigenen Änderungen ein.
+disk-merge-why-anew = { $name } schreibt Noesis beim Speichern neu: „Zusammenführen“ nimmt den Inhalt von der Platte und trägt die eigenen Änderungen ein, aber nicht Kommentare und Anordnung.
+disk-merge-both = Wo beide dasselbe Label oder dieselbe Oberklasse ersetzt haben, bleiben beide Fassungen; wo es nur eine geben kann, etwa bei einem Präfix oder den Annotationen eines Axioms, bleibt die eigene.
 merge-loses = { $name } zusammenführen und Text verlieren?
 merge-loses-why = Der zusammengeführte Text ist der Text der Datei auf der Platte mit den eigenen geänderten Axiomen. Dieser Text enthält kein Axiom und ginge verloren:
+merge-loses-why-anew = { $name } schreibt Noesis beim Speichern neu, ohne Kommentare. Dieser Text ginge verloren:
 merge-loses-text = Text, den das Zusammenführen in { $name } verliert
 merge-anyway = Trotzdem zusammenführen
 merge-input-untaken = der im Quelltext eingegebene Text ist noch nicht übernommen, weil er nicht lesbar ist; berichtigen oder rückgängig machen, dann erneut zusammenführen

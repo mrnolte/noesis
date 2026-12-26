@@ -110,6 +110,8 @@ pub struct DocumentInfo {
     /// The name of the format its file was read in (`Turtle`, `OWL/XML`); empty for a document the snapshot does not
     /// have. A file read again in another format is another document.
     pub format: String,
+    /// Whether saving keeps the layout and the comments of its file; `false` for a format written anew.
+    pub keeps_text: bool,
 }
 
 /// An open project.

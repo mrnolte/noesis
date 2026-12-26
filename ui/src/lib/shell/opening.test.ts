@@ -19,7 +19,7 @@ afterEach(async () => {
 });
 
 function project(root: string): ProjectInfo {
-  return { revision: 4, root, documents: [{ id: 0, path: shownAt(`${root}/o.ttl`), key: `o.ttl`, name: "", format: "Turtle", origin: { type: "Project" } }], current: 0, name: root.split("/").pop() ?? root, has_settings: true };
+  return { revision: 4, root, documents: [{ id: 0, path: shownAt(`${root}/o.ttl`), key: `o.ttl`, name: "", format: "Turtle", keeps_text: true, origin: { type: "Project" } }], current: 0, name: root.split("/").pop() ?? root, has_settings: true };
 }
 
 function error(code: ErrorCode, message: string = code) {

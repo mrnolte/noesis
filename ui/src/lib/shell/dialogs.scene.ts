@@ -11,6 +11,7 @@ import { knownGap } from "../../test/known";
 import { CATALOG, PAGES, SCHEMA } from "../../test/settings";
 import { inaccessible } from "../accessible";
 import { foreign } from "../i18n/i18n.svelte";
+import { shownAt } from "../fixtures";
 import { coreMock, LOOKS, MFG, mockApp, mounted, projectInfo, settled, until } from "../scene";
 import type { DialogRequest } from "./dialogs.svelte";
 import { FileDrops } from "./filedrops.svelte";
@@ -33,6 +34,8 @@ interface Case {
   open: (window: Window) => void;
 }
 
+/** A document of a format that Noesis writes anew. */
+const ANEW = 9;
 const version = { modified: 0, len: 1, hash: "0" };
 const asked = (name: string, file: string, request: DialogRequest): Case => ({ name, file, open: ({ ws }) => void ws.dialog.replace(request) });
 const saving = (name: string, dialog: Parameters<Workspace["saving"]["show"]>[0]): Case => ({ name, file: "SaveDialogs", open: ({ ws }) => ws.saving.show(dialog) });
@@ -52,10 +55,10 @@ const DIALOGS: readonly Case[] = [
   { name: "file from outside", file: "FileDrop", open: ({ drops }) => void (drops.external = { names: ["a.ttl"], addable: true }) },
   { name: "file that exists", file: "FileDrop", open: ({ drops }) => void (drops.conflict = { name: "a.ttl", more: true }) },
   { name: "settings", file: "SettingsDialog", loaded: ".dlg [data-key]", open: ({ ws }) => void (ws.settingsOpen = true) },
-  saving("changed on disk", { type: "external", deleted: false, changes: [{ doc: 3, disk: version }] as never, saving: [] }),
+  saving("changed on disk", { type: "external", deleted: false, changes: [3, ANEW].map((doc) => ({ doc, disk: version })) as never, saving: [] }),
   saving("rewrite", { type: "rewrite", docs: [3] }),
   saving("save failed", { type: "failed", errors: [{ doc: 3, message: foreign("No") }] as never }),
-  saving("merge-loses", { type: "mergeLoses", losses: [{ doc: 3, texts: ["# Checked with the plant in Graz", "# TODO: units of the torque"] }] }),
+  saving("merge-loses", { type: "mergeLoses", losses: [{ doc: 3, texts: ["# Checked with the plant in Graz", "# TODO: units of the torque"] }, { doc: ANEW, texts: ["<!-- checked -->"] }] }),
   saving("merged", {
     type: "merged",
     merged: [{ doc: 3, conflicts: 1, both: [{ subject: "Machine", property: "rdfs:label", mine: ['"machinery"@en'], theirs: ['"apparatus"@en'] }] }],
@@ -176,7 +179,8 @@ const page = createRawSnippet(() => ({ render: () => `<main><button id="opener">
 async function inWindow(run: (window: Window) => Promise<void>) {
   mockApp(LOOKS[0], answers);
   const ws = new Workspace();
-  ws.project = projectInfo();
+  const project = projectInfo();
+  ws.project = { ...project, documents: [...project.documents, { ...project.documents[1], id: ANEW, key: "ontologies/old.owx", path: shownAt("/p/acme-mfg/ontologies/old.owx"), format: "OWL/XML", keeps_text: false }] };
   ws.current = 3;
   const drops = new FileDrops(ws, () => {});
   try {

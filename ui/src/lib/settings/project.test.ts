@@ -111,7 +111,7 @@ async function opened(files = new Files(), page = "project") {
   mockWindows("main");
   uiSettings.current ??= uiSettingsOf();
   ws = new Workspace();
-  const doc = (key: string, origin: "Project" | "External") => ({ id: 0, path: { path: key, shown: key }, key, origin: { type: origin }, name: "", format: "Turtle" });
+  const doc = (key: string, origin: "Project" | "External") => ({ id: 0, path: { path: key, shown: key }, key, origin: { type: origin }, name: "", format: "Turtle", keeps_text: true });
   ws.project = { revision: 1, root: "/p", documents: [doc("sub/b.ttl", "Project"), doc("a.ttl", "Project"), doc("/x/far.ttl", "External")], current: null, name: "p", has_settings: true } as unknown as Workspace["project"];
   ws.settingsPage = page;
   await ws.listen();

@@ -326,7 +326,9 @@ export interface Messages {
   "disk-discard-mine": never;
   "disk-keep-overwrite": never;
   "disk-keep-recreate": never;
+  "disk-merge-both": never;
   "disk-merge-why": never;
+  "disk-merge-why-anew": "name";
   "disk-take-external": never;
   "drag-to-resize": never;
   "drop-apply-all": never;
@@ -782,6 +784,7 @@ export interface Messages {
   "merge-loses": "name";
   "merge-loses-text": "name";
   "merge-loses-why": never;
+  "merge-loses-why-anew": "name";
   "merge-undo-cleared": "what";
   "metric-annotation-properties": never;
   "metric-axioms": never;

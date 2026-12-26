@@ -46,7 +46,7 @@ function workspace(): Workspace {
     has_settings: false,
     revision: 4,
     current: 1,
-    documents: [1, 2].map((id) => ({ id, path: shownAt(`/p/${id}.ttl`), key: `${id}.ttl`, name: `${id}`, format: "Turtle", origin: { type: "Project" as const } })),
+    documents: [1, 2].map((id) => ({ id, path: shownAt(`/p/${id}.ttl`), key: `${id}.ttl`, name: `${id}`, format: "Turtle", keeps_text: true, origin: { type: "Project" as const } })),
   };
   w.current = 1;
   w.revision = 4;

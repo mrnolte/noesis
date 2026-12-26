@@ -39,7 +39,7 @@ function project(docs: number[]): ProjectInfo {
   return {
     revision: 1,
     root: "/p",
-    documents: docs.map((id) => ({ id, path: shownAt(`/p/o${id}.ttl`, "/p"), key: `o${id}.ttl`, name: "", format: "Turtle", origin: { type: "Project" } })),
+    documents: docs.map((id) => ({ id, path: shownAt(`/p/o${id}.ttl`, "/p"), key: `o${id}.ttl`, name: "", format: "Turtle", keeps_text: true, origin: { type: "Project" } })),
     current: docs[0] ?? null,
     name: "p",
     has_settings: true,

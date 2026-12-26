@@ -1154,6 +1154,8 @@ export type DocumentInfo = {
 	 *  have. A file read again in another format is another document.
 	 */
 	format: string,
+	/**  Whether saving keeps the layout and the comments of its file; `false` for a format written anew. */
+	keeps_text: boolean,
 };
 
 /**  A part of the ontology view that owns axioms. */

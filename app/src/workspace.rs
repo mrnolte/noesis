@@ -1210,6 +1210,7 @@ mod tests {
             origin: api::Origin::Project,
             name: String::new(),
             format: String::new(),
+            keeps_text: true,
         };
         let info = ProjectInfo {
             revision: api::dto::RevisionDto(1),

@@ -35,8 +35,8 @@ describe("add flicker", () => {
 });
 
 const docs = [
-  { id: 1, path: shownAt("C:/p/main.ttl", "C:/p"), key: "main.ttl", format: "Turtle", origin: { type: "Project" } },
-  { id: 2, path: shownAt("C:/p/lib.ttl", "C:/p"), key: "lib.ttl", format: "Turtle", origin: { type: "Project" } },
+  { id: 1, path: shownAt("C:/p/main.ttl", "C:/p"), key: "main.ttl", format: "Turtle", keeps_text: true, origin: { type: "Project" } },
+  { id: 2, path: shownAt("C:/p/lib.ttl", "C:/p"), key: "lib.ttl", format: "Turtle", keeps_text: true, origin: { type: "Project" } },
 ] as unknown as DocumentInfo[];
 
 describe("filter by ontology", () => {
@@ -87,7 +87,7 @@ describe("filter by ontology", () => {
       name: "p",
       has_settings: false,
       current: 1,
-      documents: [1, 2].map((id) => ({ id, path: shownAt(`/p/${id}.ttl`), key: `${id}.ttl`, name: `${id}`, format: "Turtle", origin: { type: "Project" as const } })),
+      documents: [1, 2].map((id) => ({ id, path: shownAt(`/p/${id}.ttl`), key: `${id}.ttl`, name: `${id}`, format: "Turtle", keeps_text: true, origin: { type: "Project" as const } })),
     };
     let setting: ScopeSetting = { mode: "All", chosen: [1] };
     mountTest(OntologyChooser, {

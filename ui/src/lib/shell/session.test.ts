@@ -20,7 +20,7 @@ const project: ProjectInfo = {
   revision: 1,
   current: 0,
   has_settings: true,
-  documents: [{ id: 0, path: shownAt("/a/a.ttl"), key: "a.ttl", name: "a", format: "Turtle", origin: { type: "Project" } }],
+  documents: [{ id: 0, path: shownAt("/a/a.ttl"), key: "a.ttl", name: "a", format: "Turtle", keeps_text: true, origin: { type: "Project" } }],
 };
 
 function opened(): Workspace {

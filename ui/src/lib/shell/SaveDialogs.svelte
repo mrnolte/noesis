@@ -17,6 +17,11 @@
     return docs.map((doc) => ws.fileName(doc)).join(", ");
   }
 
+  /** Those of `docs` that Noesis writes anew, without their comments and layout. */
+  function anew(docs: number[]): number[] {
+    return docs.filter((doc) => ws.project?.documents.find((known) => known.id === doc)?.keeps_text === false);
+  }
+
   /** „pizza.ttl“ for one file, „3 Files“ for more. */
   function subject(docs: number[]): Given {
     return docs.length === 1 ? ws.fileName(docs[0]) : msg("files-count", { count: docs.length });
@@ -30,7 +35,10 @@
     <p>{allDeleted ? t("disk-deleted-files", { count: docs.length }) : t("disk-changed-files", { count: docs.length })}</p>
     {#if docs.length > 1}<p class="files">{names(docs)}</p>{/if}
     {#if !dialog.deleted}
-      <p class="hint">{t("disk-merge-why")}</p>
+      {@const rewritten = anew(docs)}
+      {#if rewritten.length < docs.length}<p class="hint">{t("disk-merge-why")}</p>{/if}
+      {#if rewritten.length > 0}<p class="hint">{t("disk-merge-why-anew", { name: names(rewritten) })}</p>{/if}
+      <p class="hint">{t("disk-merge-both")}</p>
     {/if}
     {#snippet footer()}
       <button type="button" class="btn" onclick={() => saving.takeExternal(docs)}
@@ -75,7 +83,9 @@
   {@const { losses } = dialog}
   {@const docs = losses.map((loss) => loss.doc)}
   <Dialog title={t("merge-loses", { name: subject(docs) })} onclose={() => saving.dismiss()}>
-    <p>{t("merge-loses-why")}</p>
+    {@const rewritten = anew(docs)}
+    {#if rewritten.length < docs.length}<p>{t("merge-loses-why")}</p>{/if}
+    {#if rewritten.length > 0}<p>{t("merge-loses-why-anew", { name: names(rewritten) })}</p>{/if}
     {#each losses as loss (loss.doc)}
       {#if losses.length > 1}<p class="files">{ws.fileName(loss.doc)}</p>{/if}
       <ul class="lost" aria-label={t("merge-loses-text", { name: ws.fileName(loss.doc) })}>

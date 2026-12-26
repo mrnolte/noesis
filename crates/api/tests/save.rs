@@ -743,6 +743,12 @@ fn a_merge_into_a_format_written_anew_names_the_comments_of_the_file() {
     let core = core();
     let info = open(&core, &folder);
     let o = doc(&info, "o.owx");
+    let kept: Vec<bool> = [o, doc(&info, "b.ttl")]
+        .iter()
+        .filter_map(|id| info.documents.iter().find(|document| document.id == *id))
+        .map(|document| document.keeps_text)
+        .collect();
+    assert_eq!(kept, [false, true]);
     change(&core, o);
     let class = r#"<Declaration><Class IRI="http://example.org/o#D"/></Declaration>"#;
     let path = folder.write("o.owx", &owx(class, "<!-- checked -->"));

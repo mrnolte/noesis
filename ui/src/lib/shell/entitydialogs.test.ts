@@ -34,9 +34,9 @@ function workspace(): Workspace {
     revision: 4,
     root: "/p",
     documents: [
-      { id: 1, path: shownAt("/p/mfg.ttl"), key: "mfg.ttl", name: "", format: "Turtle", origin: { type: "Project" } },
-      { id: 2, path: shownAt("/p/mfg-de.ttl"), key: "mfg-de.ttl", name: "", format: "Turtle", origin: { type: "Project" } },
-      { id: 3, path: shownAt("/p/bfo.owl"), key: "bfo.owl", name: "", format: "RDF/XML", origin: { type: "External" } },
+      { id: 1, path: shownAt("/p/mfg.ttl"), key: "mfg.ttl", name: "", format: "Turtle", keeps_text: true, origin: { type: "Project" } },
+      { id: 2, path: shownAt("/p/mfg-de.ttl"), key: "mfg-de.ttl", name: "", format: "Turtle", keeps_text: true, origin: { type: "Project" } },
+      { id: 3, path: shownAt("/p/bfo.owl"), key: "bfo.owl", name: "", format: "RDF/XML", keeps_text: true, origin: { type: "External" } },
     ],
     current: 1,
     name: "p",
