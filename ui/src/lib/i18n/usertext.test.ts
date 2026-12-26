@@ -81,7 +81,7 @@ const ALLOWED: { why: string; texts: Record<string, string[]> }[] = [
 
 test("no_user_text_outside_resources", () => {
   // What the scenes check with and the sequence of screenshots are no part of the app the user sees.
-  const outside = ["lib/readable.ts", "lib/scene.ts", "lib/shell/sequence.ts", "lib/theme/contrast-gaps.ts"];
+  const outside = ["lib/accessible.ts", "lib/readable.ts", "lib/scene.ts", "lib/shell/sequence.ts", "lib/theme/contrast-gaps.ts"];
   const found = userText(uiSources()).filter(({ file }) => !outside.includes(file));
   const written = new Set(found.map(({ file, text }) => `${file}: ${text}`));
   const allowed = ALLOWED.flatMap(({ texts }) => Object.entries(texts).flatMap(([file, list]) => list.map((text) => `${file}: ${text}`)));
