@@ -56,7 +56,7 @@ function movingOf(ws: Workspace): Moving {
 }
 
 /** The entries of File ▸ New. */
-const NEW_ITEMS: readonly LayoutItem<MainContext>[] = [file.newEntity, "-", file.newOntology, file.newFolder, file.newTextFile, file.newCatalog];
+export const NEW_ITEMS: readonly LayoutItem<MainContext>[] = [file.newEntity, "-", file.newOntology, file.newFolder, file.newTextFile, file.newCatalog];
 
 /** File ▸ New. */
 export const newMenu = defineAction<MainContext>({
