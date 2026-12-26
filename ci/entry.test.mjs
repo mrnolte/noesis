@@ -19,7 +19,8 @@ test("a_script_called_through_a_link_does_its_work", () => {
       ["ui/scripts/check-licenses.mjs", ["no-such-folder"], /licenses list failed/],
       ["ci/site-links.mjs", [], /usage/],
       ["ci/missing-scenes.mjs", [], /usage/],
-      ["ci/typing-ab.mjs", [dir], /Could not build typing test/],
+      // It says so of a build that fails, and also where the program that builds is missing.
+      ["ci/typing-ab.mjs", [dir], /^Typing comparison: /m],
       ["site/scripts/screens.mjs", [dir], /is not in/],
     ]) {
       for (const from of [root, link]) {
