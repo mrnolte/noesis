@@ -92,10 +92,11 @@ test("editor_window_move_dialog", async () => {
 test("editor_window_quickfix_with_input", async () => {
   const b = app.browser;
   await editorOf(b, QUALITY);
-  // The declaration row carries the problems of the entity; Alt+Shift+Enter applies the first fix of the row in
-  // focus: „Add Comment…“ asks for the text.
+  // The declaration row carries the problems of the entity, a missing comment and a missing label: with a fix for each,
+  // Alt+Shift+Enter shows them. „Add Comment…“ asks for the text.
   await b.$(`${view(QUALITY)} [data-focus="d"]`).click();
   await shortcut(b, [Key.Alt, Key.Shift, Key.Enter]);
+  await (await byText(b, ".pinned button.fix", "Add Comment")).click();
   await dialog(b, "Add Comment");
 });
 
