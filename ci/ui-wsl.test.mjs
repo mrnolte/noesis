@@ -46,6 +46,9 @@ beforeEach(() => {
   home = join(dir, "home");
   for (const folder of ["ci", "corpus", "ui"]) mkdirSync(join(tree, folder), { recursive: true });
   for (const name of ["linux-references.sh", "ui-wsl.sh", "missing-scenes.mjs"]) copyFileSync(join(ci, name), join(tree, "ci", name));
+  // What `missing-scenes.mjs` imports.
+  mkdirSync(join(tree, "ui", "scripts"));
+  copyFileSync(join(ci, "../ui/scripts/entry.mjs"), join(tree, "ui", "scripts", "entry.mjs"));
   writeFileSync(join(tree, "corpus", "fetch.sh"), "");
   writeFileSync(
     join(tree, "ui", "package.json"),
