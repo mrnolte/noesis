@@ -280,7 +280,7 @@ impl Core {
         // The suppressions change what is shown, not what is loaded.
         let suppressions = state.settings_file(settings::SUPPRESSIONS);
         if paths.iter().all(|p| suppressions.as_ref() == Some(p)) {
-            self.diagnostics_reset();
+            self.refresh_suppressions(&state);
             self.step_changed_files(done);
             return Ok(());
         }
@@ -322,7 +322,7 @@ impl Core {
             self.refresh_settings(true);
         }
         if paths.iter().any(|p| suppressions.as_ref() == Some(p)) {
-            self.diagnostics_reset();
+            self.refresh_suppressions(&state);
         }
         self.step_changed_files(done);
         reloaded

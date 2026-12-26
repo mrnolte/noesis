@@ -166,16 +166,8 @@ impl ProjectState {
                 Some(d)
             })
             .collect();
-        if let Some(root) = self.settings_root() {
-            match settings::read_suppressions(root) {
-                Ok(entries) => {
-                    crate::diagnostic::suppress::retain_unsuppressed(
-                        self, snapshot, &mut out, &entries,
-                    );
-                }
-                Err(err) => tracing::warn!(%err, "cannot read the suppressions"),
-            }
-        }
+        let hidden = self.session.suppressions();
+        crate::diagnostic::suppress::retain_unsuppressed(self, snapshot, &mut out, &hidden);
         crate::diagnostic::sort(&mut out);
         out
     }

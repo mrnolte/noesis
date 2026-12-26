@@ -174,6 +174,7 @@ impl Core {
         // The settings were read before loading; what changed since, while no project could hear it, counts now,
         // once the source texts are on their way like after any other opening.
         self.refresh_settings(true);
+        self.refresh_suppressions(&state);
         // The answer is of this opening alone, whatever opened since.
         let snapshot = self.inner.snapshots.latest();
         let current = snapshot
@@ -284,12 +285,7 @@ impl Core {
                 && let Ok(state) = core.project()
             {
                 core.refresh_settings(true);
-                if state
-                    .settings_file(settings::SUPPRESSIONS)
-                    .is_some_and(|file| changes.noted.contains(&file))
-                {
-                    core.diagnostics_reset();
-                }
+                core.refresh_suppressions(&state);
             }
             if changes.paths.is_empty() {
                 return;

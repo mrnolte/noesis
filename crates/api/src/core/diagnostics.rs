@@ -1023,6 +1023,14 @@ impl Core {
         })
     }
 
+    /// Reads the suppressions of `state` again after a change of their file or folder; only if they changed, the problems
+    /// are built again.
+    pub(super) fn refresh_suppressions(&self, state: &ProjectState) {
+        if state.session.read_suppressions(state.settings_root()) {
+            self.diagnostics_reset();
+        }
+    }
+
     /// Tells the views that every diagnostic may have changed.
     pub(super) fn diagnostics_reset(&self) {
         self.inner

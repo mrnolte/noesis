@@ -483,11 +483,13 @@ impl ProjectState {
         let target = resolver::absolute(target).unwrap_or_else(|_| target.to_owned());
         let single_file = target.is_file().then(|| target.clone());
         let (names, languages, project_languages) = naming(&settings, &options.system_languages);
+        let session = crate::core::Session::with_settings(settings);
+        session.read_suppressions(single_file.is_none().then_some(loaded.root.as_path()));
         ProjectState {
             web: Arc::default(),
             closed: Arc::default(),
             language_findings: Arc::default(),
-            session: Arc::new(crate::core::Session::with_settings(settings)),
+            session: Arc::new(session),
             shown: Arc::default(),
             options: options.clone(),
             single_file,

@@ -216,6 +216,9 @@ impl Core {
             .reloading
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        if let Ok(state) = self.project() {
+            self.refresh_suppressions(&state);
+        }
         let (mut report, mut again) = self.reload_once(paths, reread, refreshed, options)?;
         while !again.is_empty() {
             let paths: Vec<Utf8PathBuf> = again.values().cloned().collect();
@@ -828,8 +831,10 @@ impl Core {
     }
 
     /// The settings files `paths` were written by the core itself: the language values follow the targets, the
-    /// file tree its files. Called inside a reload, so it never reloads.
+    /// file tree its files, the suppressions theirs. Called inside a reload, so it never reloads; the caller has the
+    /// problems built again.
     fn settings_written(&self, state: &ProjectState, paths: &[Utf8PathBuf]) {
+        state.session.read_suppressions(state.settings_root());
         state.session.language.clear();
         state.session.language_details.clear();
         self.files_changed(&paths.iter().cloned().collect());

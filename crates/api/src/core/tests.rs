@@ -655,3 +655,71 @@ fn two_new_entities_at_once_never_share_an_iri() {
     assert!(one.is_ok(), "{one:?}");
     assert!(matches!(two, Err(ApiError::PreviewChanged)), "{two:?}");
 }
+
+/// Whether all problems were told as changed before another file of the project was, or right after it: what was
+/// written earlier has been seen by then. The file stays: one that is gone might have been a folder and is looked for.
+fn rechecked(root: &Utf8Path, events: &Receiver<Event>) -> bool {
+    fs::write(root.join("seen.md"), "seen").unwrap_or_else(|e| panic!("{e}"));
+    let mut all = false;
+    let mut end = Instant::now() + GUARD;
+    let mut seen = false;
+    while Instant::now() < end {
+        match events.recv_timeout(Duration::from_millis(50)) {
+            Ok(Event::DiagnosticsChanged(changed)) => all |= changed.all,
+            Ok(Event::FilesChanged(_)) if !seen => {
+                seen = true;
+                end = Instant::now() + Duration::from_millis(700);
+            }
+            _ => {}
+        }
+    }
+    assert!(seen, "the watcher told nothing");
+    all
+}
+
+#[test]
+fn only_a_changed_suppression_checks_again() {
+    let (_dir, root) = folder(&[("a.ttl", A_TTL)]);
+    let suppressions = root.join(settings::SUPPRESSIONS);
+    fs::create_dir_all(root.join(".noesis")).unwrap_or_else(|e| panic!("{e}"));
+    let hidden = |rule: &str| format!("[[suppress]]\nrule = \"{rule}\"\nfile = \"a.ttl\"\n");
+    fs::write(&suppressions, hidden("prefix.unused")).unwrap_or_else(|e| panic!("{e}"));
+    let core = Core::new().unwrap_or_else(|e| panic!("{e}"));
+    let watched = OpenOptions {
+        watch: true,
+        ..options(&root)
+    };
+    core.open_project(&root, &watched)
+        .unwrap_or_else(|e| panic!("{e}"));
+    core.wait_for_sources().unwrap_or_else(|e| panic!("{e}"));
+    let session = Arc::clone(&core.project().unwrap_or_else(|e| panic!("{e}")).session);
+    let builds = || {
+        core.diagnostic_index().unwrap_or_else(|e| panic!("{e}"));
+        session.index_builds.load(Ordering::SeqCst)
+    };
+    let events = core.subscribe();
+    let before = builds();
+    // What the opening and the build itself still tell.
+    rechecked(&root, &events);
+    assert!(!rechecked(&root, &events), "nothing was written");
+    assert_eq!(builds(), before);
+
+    // The state of the window goes into the same folder, whose change some systems report as well.
+    let workspace = root.join(crate::workspace::WORKSPACE_FILE);
+    for text in ["{\"version\":1}", "{\"version\":2}"] {
+        crate::workspace::write_workspace(&workspace, text).unwrap_or_else(|e| panic!("{e}"));
+        assert!(!rechecked(&root, &events), "checked again for {text}");
+    }
+    // Written again with the same entries.
+    fs::write(
+        &suppressions,
+        format!("# hidden\n{}", hidden("prefix.unused")),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!rechecked(&root, &events), "checked again for a comment");
+    assert_eq!(builds(), before);
+
+    fs::write(&suppressions, hidden("import.unused")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(rechecked(&root, &events), "a changed entry counts");
+    assert_eq!(builds(), before + 1);
+}

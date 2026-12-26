@@ -244,6 +244,9 @@ pub(crate) struct Session {
     watcher: Mutex<Option<resolver::watch::Watcher>>,
     /// The settings in effect: the user's and the project's, as last read.
     settings: RwLock<Arc<settings::Settings>>,
+    /// The suppressions in effect, as last read ([`Core::refresh_suppressions`]): what the check hides, and what a
+    /// changed file is compared with.
+    suppressions: RwLock<Arc<Vec<settings::Suppression>>>,
     /// Documents with unsaved changes whose files changed on disk and were not reloaded, with what the files held
     /// when the change was seen. Read and changed through [`Session::disk_versions`].
     externally_changed: Mutex<BTreeMap<DocId, FileVersion>>,
@@ -335,6 +338,37 @@ impl Session {
     /// The settings in effect now.
     pub(crate) fn settings(&self) -> Arc<settings::Settings> {
         Arc::clone(&self.settings.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// The suppressions in effect now.
+    pub(crate) fn suppressions(&self) -> Arc<Vec<settings::Suppression>> {
+        Arc::clone(
+            &self
+                .suppressions
+                .read()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
+    }
+
+    /// Reads the suppressions of the project in `root` again, none without one; whether they changed. A file that does
+    /// not read hides nothing.
+    pub(crate) fn read_suppressions(&self, root: Option<&Utf8Path>) -> bool {
+        // Read under the lock: of two at once, the later one has read the later file.
+        let mut in_effect = self
+            .suppressions
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let now = root.map_or_else(Vec::new, |root| {
+            settings::read_suppressions(root).unwrap_or_else(|err| {
+                tracing::warn!(%err, "cannot read the suppressions");
+                Vec::new()
+            })
+        });
+        let changed = **in_effect != now;
+        if changed {
+            *in_effect = Arc::new(now);
+        }
+        changed
     }
 
     fn lock_editors(&self) -> std::sync::MutexGuard<'_, source_editors::SourceEditors> {

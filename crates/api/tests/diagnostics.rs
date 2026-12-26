@@ -2669,14 +2669,17 @@ fn external_change_of_suppressions_rechecks() {
     )
     .expect("write");
     let deadline = Instant::now() + GUARD;
-    let mut all = false;
-    while !all && Instant::now() < deadline {
+    let mut hidden = false;
+    while !hidden && Instant::now() < deadline {
+        // One may still tell of what came before.
         if let Ok(Event::DiagnosticsChanged(e)) = events.recv_timeout(Duration::from_millis(100)) {
-            all = e.all;
+            hidden = e.all && find(&core, rules::PREFIX_UNUSED).is_none();
         }
     }
-    assert!(all, "DiagnosticsChanged with all");
-    assert!(find(&core, rules::PREFIX_UNUSED).is_none());
+    assert!(
+        hidden,
+        "DiagnosticsChanged with all, and the problem is hidden"
+    );
 }
 
 #[test]
