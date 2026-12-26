@@ -2171,11 +2171,17 @@ fn an_excluded_file_stays_in_its_tab_when_it_is_saved() {
                 save(&core, b);
             }
             _ => {
+                // A round that ended before the input was refused says nothing about it.
+                let rounds = core.auto_save_rounds();
                 if way == "focus" {
                     core.focus_lost();
+                } else {
+                    // The quiet time starts anew, also if it was over already.
+                    change(&core, b);
+                    undo(&core);
                 }
                 let until = Instant::now() + GUARD;
-                while core.auto_save_rounds() < 1 {
+                while core.auto_save_rounds() <= rounds {
                     assert!(Instant::now() < until, "{way}: never saved by itself");
                     thread::sleep(Duration::from_millis(5));
                 }

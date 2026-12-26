@@ -578,7 +578,8 @@ fn inverse_label(label: &str) -> String {
 
 /// The label of `iri` that one in `language` is made from: one in that language, else in another variant of it, else
 /// without a language. One in another language only if the name of `iri` has no words the new label could be made from
-/// instead (`BFO_0000051`): the one its name comes from. `None` without any.
+/// instead (`BFO_0000051`): the one its name comes from. Without a `language` none is another language: one without a
+/// language, else in English, as the words added to it are, else the one its name comes from. `None` without any.
 fn label_for(
     state: &crate::project::ProjectState,
     snapshot: &Snapshot,
@@ -600,6 +601,7 @@ fn label_for(
     let distance = |lang: Option<&str>| match (lang, language) {
         (Some(lang), Some(language)) if lang.eq_ignore_ascii_case(language) => Some(0),
         (Some(lang), Some(language)) if primary(lang) == primary(language) => Some(1),
+        (Some(lang), None) if primary(lang) == "en" => Some(3),
         (None, _) => Some(2),
         _ => None,
     };
@@ -609,8 +611,8 @@ fn label_for(
         .min()
         .map(|(_, text)| text)
         .or_else(|| {
-            let wordless = !has_words(names::local_name(iri));
-            wordless.then(|| state.names.pick(&labels)).flatten()
+            let any = language.is_none() || !has_words(names::local_name(iri));
+            any.then(|| state.names.pick(&labels)).flatten()
         })
         .map(str::to_owned)
 }

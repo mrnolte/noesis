@@ -1068,6 +1068,7 @@ fn the_preview_of_an_inverse_shows_what_the_rules_warn_of() {
 /// IRI from the property's, as the title of the fix says.
 #[test]
 fn the_label_of_an_inverse_follows_the_label_of_its_property() {
+    let english = "[project]\nlanguages = [\"en\"]\n";
     let cases = [
         ("BFO_0000051", "", "Inverse Of BFO 0000051"),
         ("BFO_0000051", "\"has part\"@en", "is part of"),
@@ -1101,8 +1102,24 @@ fn the_label_of_an_inverse_follows_the_label_of_its_property() {
             "\"in_vitro test\"@en",
             "inverse of in_vitro test",
         ),
-    ];
-    for (name, label, expected) in cases {
+    ]
+    .map(|case| (english, case));
+    // Without a language for the new label none is another language: one without a language comes first, then one in
+    // English, as the added words are, then the one that shows.
+    let of_no_language = [
+        ("partOf", "\"is part of\"@en", "has part"),
+        ("hasPart", "\"has part\"@en", "is part of"),
+        (
+            "hasPart",
+            "\"hat Teil\"@de, \"has a part\"@en-GB",
+            "is a part of",
+        ),
+        ("hasPart", "\"has a part\"@en, \"has part\"", "is part of"),
+        ("hasPart", "\"hat Teil\"@de", "inverse of hat Teil"),
+        ("hasPart", "", "Is Part Of"),
+    ]
+    .map(|case| ("", case));
+    for (settings, (name, label, expected)) in cases.into_iter().chain(of_no_language) {
         let labelled = match label {
             "" => String::new(),
             label => format!(" ; <http://www.w3.org/2000/01/rdf-schema#label> {label}"),
@@ -1111,7 +1128,6 @@ fn the_label_of_an_inverse_follows_the_label_of_its_property() {
             ":hasPart a owl:ObjectProperty",
             &format!(":{name} a owl:ObjectProperty{labelled}"),
         );
-        let settings = "[project]\nlanguages = [\"en\"]\n";
         let open = open_as(&[("o.ttl", &text), (".noesis/settings.toml", settings)], "");
         let o = doc(&open, "o.ttl");
         let before = components(&open, o);
@@ -1129,6 +1145,7 @@ fn the_label_of_an_inverse_follows_the_label_of_its_property() {
         assert!(has(&format!("\"{expected}\"")), "{name} {label}: {new:#?}");
         let iri = match name {
             "hasPart" => "o#isPartOf",
+            "partOf" => "o#inverseOfPartOf",
             "P51" => "o#inverseOfP51",
             _ => "o#inverseOfBFO",
         };
