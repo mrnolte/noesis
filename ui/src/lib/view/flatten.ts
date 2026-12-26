@@ -105,9 +105,10 @@ export function entryKey(entry: Entry): string {
   }
 }
 
-/** The axiom (`doc:key`) of the row an item key or field key belongs to: rows, imports, nested annotations. */
+/** The axiom (`doc:key`) of the row an item key or field key belongs to: rows, imports, nested annotations, the row to
+ *  add one. */
 export function axiomOfKey(key: string | null): string | null {
-  const match = key === null ? null : /^(?:r|i|n):(\d+:\d+)/.exec(key);
+  const match = key === null ? null : /^(?:an:)?(?:r|i|n):(\d+:\d+)/.exec(key);
   return match ? match[1] : null;
 }
 

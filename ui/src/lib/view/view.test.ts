@@ -681,9 +681,43 @@ describe("entity tab", () => {
     // The change brings a name too: the index of the names is made anew and told of.
     await emitCore("EntityIndexReady", { revision: 5 });
     await sleep(20);
-    await knownGap("the text being typed", () =>
-      expect(document.querySelector('[contenteditable="plaintext-only"]')?.textContent, "the text being typed").toBe("Asset and Thing"),
-    );
+    expect(document.querySelector('[contenteditable="plaintext-only"]')?.textContent).toBe("Asset and Thing");
+    key(editor(), "Escape");
+    await until(() => document.querySelector('[data-row="r:3:901"]') !== null);
+    expect(document.querySelector('[data-row="r:3:86"]')).toBeNull();
+  });
+
+  it("a_new_annotation_being_typed_stays_when_its_row_changes_on_disk", async () => {
+    const views = { current: machineView(4) };
+    await mountMachine(views);
+    document.querySelector<HTMLElement>('[data-focus="r:3:86"]')?.focus();
+    flushSync();
+    document.querySelector<HTMLElement>('[data-row="r:3:86"] [aria-label="Add Annotation"]')?.click();
+    await until(() => document.querySelector('[contenteditable="plaintext-only"]') !== null);
+    editor().textContent = "rdfs:comment";
+    views.current = withRow(machineView(5), 86, expr(row(901, [entity("Equipment", "https://w3id.org/acme/mfg#Equipment")])));
+    await emitCore("ModelChanged", external(5, [{ doc: 3, key: 86 }], [{ doc: 3, key: 901 }]));
+    await sleep(20);
+    expect(document.querySelector('[contenteditable="plaintext-only"]')?.textContent).toBe("rdfs:comment");
+  });
+
+  it("a_text_being_typed_stays_when_a_view_knows_of_the_change_before_it_is_told", async () => {
+    const views = { current: machineView(4) };
+    await mountMachine(views);
+    field("r:3:86").click();
+    flushSync();
+    editor().textContent = "Asset and Thing";
+    views.current = withRow(machineView(5), 86, expr(row(901, [entity("Equipment", "https://w3id.org/acme/mfg#Equipment")])));
+    // Names shown in another way load the view anew.
+    await emitCore("NamesChanged", { revision: 5 });
+    await sleep(20);
+    expect(document.querySelector('[contenteditable="plaintext-only"]')?.textContent).toBe("Asset and Thing");
+    await emitCore("ModelChanged", external(5, [{ doc: 3, key: 86 }], [{ doc: 3, key: 901 }]));
+    await sleep(20);
+    expect(editor().textContent).toBe("Asset and Thing");
+    expect(document.querySelector(".edhint")?.textContent).toContain("Changed on Disk");
+    key(editor(), "Escape");
+    await until(() => document.querySelector('[data-row="r:3:901"]') !== null);
   });
 
   it.each(["Enter", "Escape"])("after_%s_in_a_field_the_focus_is_on_the_row_again", async (name) => {

@@ -409,7 +409,7 @@
     });
     const stopIndex = ws.onIndexReady(() => void s.renamed());
     // Every row can hold a name.
-    const stopNames = ws.onNames(() => !editing.outside && void s.load());
+    const stopNames = ws.onNames(() => void s.load());
     const stopProblems = ws.onDiagnostics(() => problems.changed());
     ws.steppers.set(current.id, (forward) => void nav.step(forward));
     ws.views.set(current.id, {

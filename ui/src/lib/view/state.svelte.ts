@@ -216,10 +216,17 @@ export class ViewState {
       .catch(forget);
   };
 
+  /** Whether the view waits for the field being edited, whose row a change on disk took: no other view comes before
+   *  the editing ends, which loads it. */
+  private held(): boolean {
+    return this.editing.outside;
+  }
+
   /** The loads of the view: an older one brings nothing new to a view as late as its answer. */
   private readonly loads = new Requests();
 
   readonly load = async () => {
+    if (this.held()) return;
     const ticket = this.loads.next();
     const current = this.current;
     const key = current.key;
@@ -229,8 +236,14 @@ export class ViewState {
     try {
       const next = of.type === "entity" ? arrangeEntity(await call(commands.viewEntity(of.iri))) : arrangeOntology(await call(commands.viewOntology(of.doc)));
       // Meanwhile the tab shows something else: that load answers.
-      if (key !== current.key) return;
+      if (key !== current.key || this.held()) return;
       const fresh = this.shown !== key;
+      const edited = axiomOfKey(this.editing.key);
+      if (!fresh && edited !== null && next.revision > this.heard && this.view?.rows.has(edited) && !next.rows.has(edited)) {
+        // A change not told of yet took the row being edited.
+        this.editing.outside = true;
+        return;
+      }
       if (this.view === null || fresh || next.revision > this.view.revision || (ticket.current && next.revision === this.view.revision)) {
         this.view = next;
         this.viewChanged();
@@ -330,7 +343,7 @@ export class ViewState {
    *  arranged, if it was taken. */
   private readonly advance = async (key: string): Promise<{ data: number; arranged: number } | null> => {
     const target = this.target;
-    if (target.type === "file") return null;
+    if (target.type === "file" || this.held()) return null;
     const asked = new Set(this.behind);
     const ids = [...new Map(this.behind.flatMap((change) => change.ids).map((id) => [axiomKey(id), id])).values()];
     const answer =
@@ -339,7 +352,7 @@ export class ViewState {
         : { of: "ontology" as const, patch: await call(commands.viewOntologyPatch(target.doc, ids)) };
     const data = performance.now();
     const revision = answer.patch.revision;
-    if (!this.view || this.shown !== key || this.current.key !== key || revision < this.view.revision) return null;
+    if (!this.view || this.shown !== key || this.current.key !== key || revision < this.view.revision || this.held()) return null;
     if (revision > Math.max(this.heard, this.view.revision)) {
       this.catchUp(revision);
       return null;
@@ -366,7 +379,7 @@ export class ViewState {
     const key = current.key;
     if (this.shown !== key) return;
     // The row being edited changed on disk: the field keeps its text; the view catches up after editing.
-    if (this.editing.outside) return;
+    if (this.held()) return;
     const edited = event.label.id === EXTERNAL_CHANGE ? axiomOfKey(this.editing.key) : null;
     if (edited !== null && event.axioms.removed.some((id) => axiomKey(id) === edited)) {
       this.editing.outside = true;
