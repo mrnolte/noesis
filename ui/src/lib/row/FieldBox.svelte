@@ -66,8 +66,10 @@
     cancelled: boolean;
     /** The text at the time the field was left while a commit waited for its answer: it goes out after that. */
     left: string | null;
+    /** Why the core refused what the field holds, which shows it. */
+    refused: FieldError | null;
   }
-  const begun = (): Session => ({ ticket: sessions.next(), cancelled: false, left: null });
+  const begun = (): Session => ({ ticket: sessions.next(), cancelled: false, left: null, refused: null });
   let session = begun();
   /** A commit of the current session waits for its answer. */
   let busy = false;
@@ -161,6 +163,17 @@
     hit.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: event.ctrlKey, metaKey: event.metaKey }));
   }
 
+  // The owner closed a field that shows a refusal, as another one was opened: the click on that one may have begun
+  // before the refusal came, so nobody read it.
+  $effect(() => {
+    if (!editing || !box) return;
+    const held = box;
+    return () => {
+      const { cancelled, refused } = session;
+      if (!cancelled && refused !== null) ctx?.refused(label, held.textContent ?? "", refused);
+    };
+  });
+
   // Editing ended (here or by the owner): a commit still under way no longer acts on the field.
   $effect(() => {
     if (!editing) sessions.drop();
@@ -193,6 +206,7 @@
     const send = oncommit;
     const moved = () => ticket.current && (box?.textContent ?? "") !== draft;
     busy = true;
+    mine.refused = null;
     // Typed on while the answer was out, and the field left since: that text goes out too.
     let again = false;
     try {
@@ -213,6 +227,7 @@
         return;
       }
       error = result;
+      mine.refused = result;
       if (result === null) editing = false;
       else {
         await tick();
@@ -227,6 +242,7 @@
   /** The error goes: what it was about changed (another value type). */
   export function clearError() {
     error = null;
+    session.refused = null;
   }
 
   function cancel() {

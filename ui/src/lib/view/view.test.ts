@@ -872,6 +872,26 @@ describe("entity tab", () => {
     expect(told[0]).toContain("the row changed meanwhile");
   });
 
+  it.each(["another_field", "escape"])("a_text_refused_before_the_click_that_leaves_its_field_ends_is_told: %s", async (left) => {
+    await mountMachine({ current: machineView(4) }, (cmd) => {
+      if (cmd === "edit_field") throw { code: "Rejected", message: foreign("no such class") };
+      return undefined;
+    });
+    field("r:3:86").click();
+    flushSync();
+    editor().textContent = "Asset and Thing";
+    // The button of the mouse goes down on the next field: the refusal is back in this one before it goes up.
+    editor().dispatchEvent(new FocusEvent("blur"));
+    await until(() => document.querySelector('[data-row="r:3:86"]')?.textContent?.includes("no such class") ?? false);
+    if (left === "escape") key(editor(), "Escape");
+    else field("r:3:187").click();
+    flushSync();
+    await sleep(5);
+    expect(document.querySelector('[data-row="r:3:86"] [contenteditable]')).toBeNull();
+    const told = ws!.notifications.list.map((n) => worded(n.text));
+    expect(told).toEqual(left === "escape" ? [] : [expect.stringContaining("“Asset and Thing”: no such class")]);
+  });
+
   it("a_text_typed_while_waiting_goes_out_when_another_field_closed_this_one", async () => {
     const sent: string[] = [];
     let answer: (() => void) | undefined;
