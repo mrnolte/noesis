@@ -19,13 +19,13 @@ function recent(path: string, missing = false): RecentProject {
 }
 
 /** The welcome window with `projects` as the recent ones; every call recorded. */
-function welcome(projects: RecentProject[], answers: Record<string, unknown> = {}) {
+function welcome(projects: RecentProject[], answers: Record<string, unknown> = {}, list: () => unknown = () => projects) {
   const calls: [string, unknown][] = [];
   mockWindows("welcome");
   mockIPC(
     (cmd, args) => {
       calls.push([cmd, args]);
-      if (cmd === "recent_projects") return projects;
+      if (cmd === "recent_projects") return list();
       const answer = answers[cmd] ?? null;
       return typeof answer === "function" ? answer() : answer;
     },
@@ -134,6 +134,13 @@ describe("welcome window", () => {
 
   it("failed_opening_says_why", async () => {
     welcome([], { welcome_error: foreign("/b: access denied") });
+    await until(() => document.querySelector('[role="alert"]') !== null);
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("/b: access denied");
+  });
+
+  it("the_reason_shows_also_without_the_recent_projects", async () => {
+    // The window stays until its page has read the reason.
+    welcome([], { welcome_error: foreign("/b: access denied") }, () => Promise.reject("no list"));
     await until(() => document.querySelector('[role="alert"]') !== null);
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("/b: access denied");
   });

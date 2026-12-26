@@ -352,7 +352,7 @@ fn watch_welcome(app: AppHandle) {
         .spawn(move || {
             std::thread::sleep(TIMEOUT);
             let shell = app.state::<Shell>();
-            if shell.splash.may_show() || !shell.welcome.late() {
+            if !shell.welcome.late() || shell.splash.may_show() {
                 return;
             }
             tracing::error!("the welcome window was not ready after {TIMEOUT:?}");
@@ -367,9 +367,21 @@ fn watch_welcome(app: AppHandle) {
     }
 }
 
-/// Hides the welcome window: the user closed it, or a project window takes its place. The app does not go on for it.
+/// Hides the welcome window if the window `label`, whose page is ready, takes its place ([`Welcome::replaced`]).
+fn replace_welcome(app: &AppHandle, label: &str) {
+    let project = app.state::<Windows>().is_project_window(label);
+    if app.state::<Shell>().welcome.replaced(project) {
+        hide_window(app);
+    }
+}
+
+/// Hides the welcome window: the user closed it, or the app ends. The app does not go on for it.
 pub(crate) fn hide_welcome(app: &AppHandle) {
     app.state::<Shell>().welcome.hide();
+    hide_window(app);
+}
+
+fn hide_window(app: &AppHandle) {
     if let Some(welcome) = app.get_webview_window(WELCOME)
         && let Err(err) = welcome.hide()
     {
@@ -510,7 +522,7 @@ pub(crate) fn exit_if_done(app: &AppHandle) {
 }
 
 /// The page of this window is ready to draw: it shows, the start window closes, and a project window
-/// hides the welcome window. A tool window whose opening was given up meanwhile stays hidden until it is closed, and so
+/// takes the place of the welcome window. A tool window whose opening was given up meanwhile stays hidden until it is closed, and so
 /// does the welcome window if it was hidden before it could show.
 #[tauri::command]
 #[specta::specta]
@@ -532,7 +544,7 @@ pub fn ready(
         tracing::warn!(%err, label = window.label(), "cannot show the window");
     }
     if window.label() != WELCOME {
-        hide_welcome(&app);
+        replace_welcome(&app, window.label());
     }
     if shell.splash.ready()
         && let Some(splash) = app.get_webview_window(SPLASH)
@@ -1017,7 +1029,7 @@ pub async fn open_from_welcome(
     let label = open_window(&app, path, WindowOrigin::Welcome).await?;
     // A new window hides the welcome window once its page is ready.
     if windows.is_ready(&label) {
-        hide_welcome(&app);
+        replace_welcome(&app, &label);
     }
     Ok(())
 }

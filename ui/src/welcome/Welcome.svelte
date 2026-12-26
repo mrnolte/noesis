@@ -39,11 +39,12 @@
   const website = $derived(docsHome());
 
   async function refresh() {
+    // First, on its own: the window stays until this is read.
+    error = await commands.welcomeError().catch(() => null);
     recentHeard = false;
     try {
       const list = (await commands.recentProjects()) ?? [];
       if (!recentHeard) recent = list;
-      error = await commands.welcomeError();
     } catch {
       // Without the list the welcome window shows none.
     }

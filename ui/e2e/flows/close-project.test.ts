@@ -193,6 +193,34 @@ test("exit_ends_the_app_beside_the_welcome_window", { timeout: LIMIT + 60_000 },
   });
 });
 
+test("a_tool_window_in_its_own_window_leaves_the_welcome_window", { timeout: LIMIT + 60_000 }, async () => {
+  await withApp({ project: "acme-mfg", recent: "acme-mfg" }, async (app) => {
+    const b = app.browser;
+    const first = await switchTo(b, "main");
+    await mainMenu(b, "File", "file.recent");
+    await chooseIn(b, "file.recent", "recent");
+    await (await byText(b, '[role="dialog"] button', "New Window")).click();
+    await until(b, async () => (await windowsOf(b, "main")).length === 2, "a second project window", 20_000);
+    await b.switchToWindow(first);
+    await step("Close Project", 15_000, () => closeFromSwitcher(b));
+    await welcomeWith(b, 1);
+
+    await switchTo(b, "main");
+    await (await toolButton(b, "Classes", "Classes Options")).click();
+    await chooseIn(b, "tool.viewMode", "Window");
+    await until(b, async () => (await windowsOf(b, "tool")).length === 1, "a tool window", 15_000);
+    await switchTo(b, "tool");
+    await b.$('section[aria-label="Classes"]').waitForDisplayed({ timeout: 15_000 });
+    await b.pause(1_000);
+    // The app goes on for the welcome window after the last project window: it was not hidden.
+    await switchTo(b, "main");
+    await closeWindow(b);
+    await welcomeWith(b, 0);
+    expect(appProcesses(app)).toHaveLength(1);
+    await closeLast(app);
+  });
+});
+
 test("a_project_that_cannot_open_leaves_a_welcome_window_that_says_why", { timeout: LIMIT + 60_000 }, async () => {
   await withApp({ project: null, missing: "gone", recent: "acme-mfg" }, async (app) => {
     const b = app.browser;

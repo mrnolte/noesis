@@ -12,7 +12,7 @@ enum Window {
     None,
     /// It is being made, or its page is not ready.
     Coming,
-    /// Its page is ready.
+    /// Its page is ready, or had all the time it gets.
     Ready,
 }
 
@@ -45,11 +45,14 @@ impl Welcome {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The window is to show from now on, with `error` if an opening failed.
+    /// The window is to show from now on, with `error` if an opening failed; one that its
+    /// page has not read yet stays otherwise.
     pub fn show(&self, error: Option<api::Message>) -> Showing {
         let mut state = self.lock();
         state.wanted = true;
-        state.error = error;
+        if error.is_some() {
+            state.error = error;
+        }
         match state.window {
             Window::None => {
                 state.window = Window::Coming;
@@ -67,15 +70,30 @@ impl Welcome {
         state.wanted
     }
 
-    /// The window is not to show any more: the user closed it, or a project window took its place.
+    /// The window is not to show any more: the user closed it, or the app ends.
     pub fn hide(&self) {
-        self.lock().wanted = false;
+        let mut state = self.lock();
+        state.wanted = false;
+        state.error = None;
+    }
+
+    /// The page of another window is ready; `project`: it is a project window, which takes the place of this one.
+    /// Whether this one goes: not for a tool or editor window, whose project window is there already, and not before
+    /// its page has the error it shows for.
+    pub fn replaced(&self, project: bool) -> bool {
+        let mut state = self.lock();
+        let goes = project && state.error.is_none();
+        if goes {
+            state.wanted = false;
+        }
+        goes
     }
 
     /// There is no window: it could not be made, or it is gone.
     pub fn gone(&self) {
         let mut state = self.lock();
         state.wanted = false;
+        state.error = None;
         state.window = Window::None;
     }
 
@@ -84,10 +102,15 @@ impl Welcome {
         self.lock().wanted
     }
 
-    /// Whether the window is to show and its page is still not ready.
+    /// Its page had all the time it gets. Whether the window shows now without it, for the user to see and close; from
+    /// here on it shows like one whose page is ready.
     pub fn late(&self) -> bool {
-        let state = self.lock();
-        state.wanted && state.window == Window::Coming
+        let mut state = self.lock();
+        let coming = state.window == Window::Coming;
+        if coming {
+            state.window = Window::Ready;
+        }
+        state.wanted && coming
     }
 
     /// Why the window shows (a failed opening), for it to say once.
@@ -106,9 +129,9 @@ mod tests {
         assert!(!welcome.wanted(), "an app started with a project");
         assert_eq!(welcome.show(None), Showing::Make);
         assert!(welcome.wanted(), "before its page is ready");
-        assert!(welcome.late());
         assert!(welcome.ready());
-        assert!(welcome.wanted() && !welcome.late());
+        assert!(!welcome.late());
+        assert!(welcome.wanted());
         welcome.hide();
         assert!(!welcome.wanted(), "closed by the user");
         assert_eq!(welcome.show(None), Showing::Show, "without a new window");
@@ -135,9 +158,50 @@ mod tests {
     }
 
     #[test]
+    fn only_a_project_window_takes_the_place_of_the_welcome_window() {
+        let welcome = Welcome::default();
+        welcome.show(None);
+        welcome.ready();
+        assert!(!welcome.replaced(false), "a tool window came out");
+        assert!(welcome.wanted());
+        assert!(welcome.replaced(true));
+        assert!(!welcome.wanted());
+    }
+
+    #[test]
+    fn the_welcome_window_stays_until_its_error_is_read() {
+        let welcome = Welcome::default();
+        welcome.show(Some(api::msg!("app-window-closing")));
+        assert!(!welcome.replaced(true), "before its page is ready");
+        assert!(welcome.ready());
+        assert!(!welcome.replaced(true), "before its page asked");
+        welcome.show(None);
+        assert!(welcome.take_error().is_some(), "another project closed");
+        assert!(welcome.replaced(true));
+        assert!(!welcome.wanted());
+    }
+
+    #[test]
+    fn a_welcome_window_whose_page_never_reports_shows_each_time() {
+        let welcome = Welcome::default();
+        welcome.show(None);
+        assert!(welcome.late(), "it shows without its page");
+        assert!(!welcome.late(), "once");
+        welcome.hide();
+        assert_eq!(welcome.show(None), Showing::Show, "closed by the user");
+
+        let welcome = Welcome::default();
+        welcome.show(None);
+        welcome.hide();
+        assert!(!welcome.late(), "hidden when its time was over");
+        assert_eq!(welcome.show(None), Showing::Show);
+    }
+
+    #[test]
     fn the_welcome_window_says_why_it_shows_now() {
         let welcome = Welcome::default();
         welcome.show(Some(api::msg!("app-window-closing")));
+        welcome.hide();
         welcome.show(None);
         assert!(
             welcome.take_error().is_none(),
