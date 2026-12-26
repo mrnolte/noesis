@@ -11,6 +11,7 @@ import { expect } from "vitest";
 import { commands, type Locator, page } from "vitest/browser";
 import type { EntityNode, LanguageChoice, ProjectInfo, Theme } from "./api/bindings";
 import { machineView, mfgView, shownAt } from "./fixtures";
+import { inaccessible } from "./accessible";
 import { unreadable } from "./readable";
 import { uiSettings } from "./settings.svelte";
 import { uiSettingsOf } from "../test/helpers";
@@ -66,10 +67,11 @@ export function setTheme(theme: SceneTheme) {
 /** The app's name of `theme`, for the mocked settings of a page. */
 export const themeOf = (theme: SceneTheme): Theme => (theme === "dark" ? "Dark" : "Light");
 
-/** Checks that the text of the page can be read, with or without a reference, then compares `what` (or the whole page)
+/** Checks that the text of the page can be read and the page be used without seeing it, with or without a reference, then compares `what` (or the whole page)
  *  with the reference `name`. */
 export async function shoot(what: Locator | typeof page, name: string) {
   expect(await unreadable(name), `text of the scene ${name}`).toEqual([]);
+  expect(await inaccessible(name), `rules of accessibility in the scene ${name}`).toEqual([]);
   const picture = await commands.pictureOf(name);
   if (picture === "render") return;
   if (picture === "fail") throw new Error(`no reference for the scene ${name}; run \`just ui-accept\` after looking at it`);
