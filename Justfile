@@ -6,6 +6,10 @@ set windows-shell := ["pwsh", "-NoLogo", "-NoProfile", "-Command"]
 # Found from `git --exec-path` (`<git>/mingw64/libexec/git-core`), whichever `git.exe` (`cmd/` or `mingw64/bin/`) is first.
 bash := if os_family() == "windows" { "& (Join-Path (git --exec-path) '../../../bin/bash.exe')" } else { "bash" }
 
+# On Windows a desktop no screen shows, for the windows of the UI tests; nothing elsewhere (`ui-wsl` and CI have a virtual
+# display on Linux).
+own_desktop := if os_family() == "windows" { "& ./ci/own-desktop.ps1" } else { "" }
+
 default: check
 
 # The binaries of the workspace, built as one (`build`): Cargo unifies features per call, so every other selection
@@ -130,15 +134,17 @@ webdriver:
 
 # The flows of the app over WebDriver: UI and binaries as `build` builds them, then `ui/e2e/flows`.
 # Not part of `check` (driver needed, minutes). Arguments go to Vitest, e.g. `just ui-flows edit-ontology`.
+# On Windows no window of the app shows; with `NOESIS_UI_SHOW=1` in the environment they do, to watch the test, and then
+# they take the focus. The same for `ui-scenes`.
 ui-flows *args: ui-build build webdriver
-    pnpm -C ui exec vitest run --project flows {{args}}
+    {{own_desktop}} pnpm -C ui exec vitest run --project flows {{args}}
 
 # The scenes of the app: pictures of fixed states of the app over WebDriver, compared
 # with the references of this system in `ui/e2e/references/<os>/app/` (not versioned; the first run writes them).
 # Current and difference images of failed scenes go to `target/ui-scenes/<os>/app/`. Not part of `check`.
 # Arguments go to Vitest, e.g. `just ui-scenes welcome`.
 ui-scenes *args: ui-build build webdriver
-    pnpm -C ui exec vitest run --project scenes {{args}}
+    {{own_desktop}} pnpm -C ui exec vitest run --project scenes {{args}}
 
 # Accept the current images as the references (after looking at the artifacts `ui-scenes-<system>` of the last run):
 # the workflow `ui-tests.yml` runs with `accept` on this branch and keeps them as the artifacts

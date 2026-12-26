@@ -196,6 +196,20 @@ export function appProcesses(app: Pick<App, "dir">): number[] {
     .map((line) => Number.parseInt(line, 10));
 }
 
+/** Gives the focus to the project window of `app` from its editor window, the current and only other one, as the system
+ *  gives it. */
+export async function focusProjectWindow(app: Pick<App, "browser" | "dir">) {
+  if (process.env.NOESIS_OWN_DESKTOP === "1") {
+    const [pid] = appProcesses(app);
+    execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(import.meta.dirname, "activate-other.ps1"), String(pid)]);
+    return;
+  }
+  await app.browser.execute(() => {
+    const { invoke } = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args: object) => Promise<void> } }).__TAURI_INTERNALS__;
+    void invoke("plugin:window|set_focus", { label: "main" });
+  });
+}
+
 /** Leaves a picture of the window `app` shows and a note as `name` in `target/ui-scenes/<os>/failures/`, while its session
  *  lives; says on the console what it could not get. */
 export async function recordApp(app: Pick<App, "browser" | "dir">, name: string) {
