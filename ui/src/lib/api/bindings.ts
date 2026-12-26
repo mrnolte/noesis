@@ -13,7 +13,7 @@ export const commands = {
 	startup: () => __TAURI_INVOKE<StartupInfo>("startup"),
 	/**
 	 *  The page of this window is ready to draw: it shows, the start window closes, and a project window
-	 *  hides the welcome window. A tool window whose opening was given up meanwhile stays hidden until it is closed, and so
+	 *  takes the place of the welcome window. A tool window whose opening was given up meanwhile stays hidden until it is closed, and so
 	 *  does the welcome window if it was hidden before it could show.
 	 */
 	ready: () => __TAURI_INVOKE<void>("ready"),
