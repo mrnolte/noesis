@@ -9,6 +9,7 @@
   import { icons } from "../icons";
   import { DialogAction } from "./dialogs.svelte";
   import Dialog from "./Dialog.svelte";
+  import Note from "./Note.svelte";
   import { mounted } from "./mounted";
   import type { Workspace } from "./workspace.svelte";
   import { fileName } from "../paths";
@@ -84,8 +85,8 @@
           </ul>
         </div>
       {/each}
-      {#if renewed}<div class="chk">{t("dialog-delete-changed")}</div>{/if}
-      {#each preview.checks as check, i (i)}<div class="chk" class:block={check.blocker}>{worded(check.message)}</div>{/each}
+      {#if renewed}<Note kind="warn">{t("dialog-delete-changed")}</Note>{/if}
+      {#each preview.checks as check, i (i)}<Note kind={check.blocker ? "error" : "warn"}>{worded(check.message)}</Note>{/each}
       {#if !preview.undoable}
         <div class="muted">
           {forGood ? t("dialog-undo-off-gone", { count: paths.length }) : t("dialog-undo-off-trash", { count: paths.length })}
@@ -140,11 +141,5 @@
   }
   .muted {
     color: var(--text-faint);
-  }
-  .chk {
-    color: var(--warning-text);
-  }
-  .chk.block {
-    color: var(--error-text);
   }
 </style>

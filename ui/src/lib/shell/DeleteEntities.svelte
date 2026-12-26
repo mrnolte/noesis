@@ -8,6 +8,7 @@
   import { call, conflicting } from "../api/core";
   import { DialogAction } from "./dialogs.svelte";
   import Dialog from "./Dialog.svelte";
+  import Note from "./Note.svelte";
   import { mounted } from "./mounted";
   import type { Workspace } from "./workspace.svelte";
   import { t, worded } from "../i18n/i18n.svelte";
@@ -79,8 +80,8 @@
           {/each}
         </ul>
       {/if}
-      {#if renewed}<div class="chk">{t("dialog-delete-changed")}</div>{/if}
-      {#each preview.checks as check, i (i)}<div class="chk" class:block={check.blocker}>{worded(check.message)}</div>{/each}
+      {#if renewed}<Note kind="warn">{t("dialog-delete-changed")}</Note>{/if}
+      {#each preview.checks as check, i (i)}<Note kind={check.blocker ? "error" : "warn"}>{worded(check.message)}</Note>{/each}
     {/if}
   </div>
   {#snippet footer()}
@@ -118,11 +119,5 @@
   }
   .muted {
     color: var(--text-faint);
-  }
-  .chk {
-    color: var(--warning-text);
-  }
-  .chk.block {
-    color: var(--error-text);
   }
 </style>

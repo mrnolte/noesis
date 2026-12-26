@@ -43,7 +43,7 @@ for (const look of LOOKS) {
           says("dcterms:creator", { type: "Iri", iri: me, text: me }),
           says("dcterms:created", { type: "Literal", value: now, lang: null, datatype: "http://www.w3.org/2001/XMLSchema#dateTime", text: `"${now}"^^xsd:dateTime` }),
         ],
-        checks: full ? [{ code: "Settings", blocker: true, message: msg("check-range-full", { range: "2000-2999" }) }] : [],
+        checks: full ? [{ code: "Settings", blocker: true, message: msg("check-range-full", { range: "2000-2999" }) }, { code: "Settings", blocker: false, message: msg("check-no-creator") }] : [],
         key: "",
       };
       mockApp(look, (cmd, args) => (cmd === "preview_new_entity" ? preview : coreMock(cmd, args)));
@@ -52,7 +52,7 @@ for (const look of LOOKS) {
       ws.current = 3;
       await mounted(NewEntity, { ws, context: { type: "any" as const, kind: "Class" as const }, onclose: () => {} }, async () => {
         await page.getByRole("textbox").first().fill("cutting tool");
-        await until(() => document.querySelector(full ? ".ne .block" : ".ne .fold") !== null, "the preview");
+        await until(() => document.querySelector(full ? ".ne .note.error" : ".ne .fold") !== null, "the preview");
         const fold = document.querySelector<HTMLElement>('.ne .fold[aria-expanded="false"]');
         fold?.click();
         await settled();

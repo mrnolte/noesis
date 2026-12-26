@@ -391,8 +391,8 @@
     color: var(--text-faint);
   }
   .fb.ed.err {
-    border-color: var(--squiggle-error);
-    box-shadow: 0 0 0 1px var(--squiggle-error);
+    border-color: var(--error);
+    box-shadow: 0 0 0 1px var(--error);
   }
   .ovl {
     position: absolute;

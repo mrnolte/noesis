@@ -45,6 +45,17 @@ test("a_bar_that_stands_still_is_as_strong_as_one_that_moves", () => {
   assert.doesNotMatch(style, /opacity/);
 });
 
+test("a_problem_is_dark_red_only_where_its_color_stands_alone", () => {
+  // The underlines in texts and the marks of the scroll rail; signs and words have the clear red.
+  const wrong = [];
+  for (const [file, style] of [...styles(), ["tokens.css", css]]) {
+    for (const [, property] of style.matchAll(/([\w-]+):[^;{}]*var\(--squiggle-error\)/g)) {
+      if (!["text-decoration", "text-decoration-color", "border-bottom", "border-left", "background"].includes(property)) wrong.push(`${file}: ${property}`);
+    }
+  }
+  assert.deepEqual(wrong, []);
+});
+
 test("the_focus_shows_on_what_is_chosen", () => {
   // The edge of a chosen control has the color of the focus and hides an outline drawn on it.
   const hidden = [];

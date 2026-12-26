@@ -1,12 +1,13 @@
-<!-- A line below an option that says more about it: where its value comes from, what is wrong, what it risks. -->
+<!-- A line that says more about what is above it: where a value comes from, what is wrong (an error keeps from going on), what it
+  risks. The sign tells an error from a warning, not the color alone. -->
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { icons } from "../icons";
 
-  let { kind = null, icon = kind !== null, id, children }: { kind?: "error" | "warn" | null; icon?: boolean; id?: string; children: Snippet } = $props();
+  let { kind = null, icon = kind !== null, small = false, id, children }: { kind?: "error" | "warn" | null; icon?: boolean; small?: boolean; id?: string; children: Snippet } = $props();
 </script>
 
-<div class="note {kind ?? ''}" {id}>
+<div class="note {kind ?? ''}" class:small {id}>
   {#if icon}{@html kind === "error" ? icons.warningCircle : icons.warning}{/if}
   {@render children()}
 </div>
@@ -19,6 +20,9 @@
     margin-top: 3px;
     color: var(--text-muted);
     overflow-wrap: anywhere;
+  }
+  .note.small {
+    font-size: var(--size-small);
   }
   .note :global(svg) {
     flex: none;

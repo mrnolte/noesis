@@ -12,7 +12,7 @@
   import Hit from "../tools/Hit.svelte";
   import type { SettingsDraft } from "./draft.svelte";
   import LayerSwitch from "./LayerSwitch.svelte";
-  import Note from "./Note.svelte";
+  import Note from "../shell/Note.svelte";
   import Prose from "./Prose.svelte";
   import { CHOICES, type Choice, type EntryOf, entryText, fromUser, groupOn, GROUPS, ofGroup, ofRule, personal, problemText, ruleBefore, ruleChosen, RULES, setGroup, setRule, UNSET } from "./rules";
 

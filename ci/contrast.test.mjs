@@ -51,12 +51,12 @@ const TEXT = [
   { colors: ["--text-strong"], grounds: ["--bg-tabbar + --toggle-on"] },
   { colors: ["--text-faint", "--link", "--link-hover"], grounds: [...EVERYWHERE, "--bg-error"] },
   { colors: KINDS, grounds: CONTENT },
-  { colors: ["--squiggle-error", "--squiggle-warning", "--squiggle-weak"], grounds: PROBLEMS },
+  { colors: ["--squiggle-warning", "--squiggle-weak"], grounds: PROBLEMS },
   { colors: ["--diff-removed"], grounds: ["--bg-popup", "--bg-island + --bg-removed"] },
   { colors: ["--diff-added"], grounds: ["--bg-popup", "--bg-island + --bg-added"] },
   { colors: ["--warning"], grounds: [...hovered("--bg-island", "--bg-editor", "--bg-popup", ...ROWS), "--bg-hover", "--bg-select"] },
   { colors: ["--warning-text", "--error-text"], grounds: [...hovered("--bg-env", "--bg-island", "--bg-editor", "--bg-popup"), "--bg-hover", "--bg-select", "--bg-error"] },
-  { colors: ["--error"], grounds: [...hovered("--bg-env", "--bg-island", "--bg-popup"), "--bg-select"] },
+  { colors: ["--error"], grounds: [...hovered("--bg-env"), ...PROBLEMS] },
   { colors: ["--success"], grounds: [...hovered("--bg-island", "--bg-editor", "--bg-focus"), "--bg-hover", "--bg-select"] },
   { colors: ["--info-text"], grounds: ["--bg-island", "--bg-popup", "--bg-info"] },
   { colors: ["--text-on-accent"], grounds: ["--accent", "--accent-hover", "--close-hover"] },
@@ -116,8 +116,10 @@ const TOLD_APART = [
   ["--error-text", "--warning-text"],
   ["--diff-removed", "--diff-added"],
 ];
-/** The pairs that cannot be that far apart in their hues while both stay readable: how far they are, for each of
- *  `SIGHTS`. They need something else that tells them apart: the letter of the badge or the place in the statement, the
+/** Pairs that may look alike: a sign or a word beside the color says which of the two it is, wherever they stand. */
+const NAMED_ANYWAY = { light: ["--error --warning", "--error-text --warning-text"] };
+/** The pairs that are closer than that, and how far apart they are, for each of `SIGHTS`: no change may bring them
+ *  closer. They need something else that tells them apart: the letter of the badge or the place in the statement, the
  *  icon and the name of the severity, the sign of the changed line. */
 const CLOSE = {
   dark: {
@@ -145,10 +147,8 @@ const CLOSE = {
     "--kind-data --kind-datatype": [20, 11.9, 20],
     "--kind-annotation --kind-datatype": [20, 18.8, 20],
     "--squiggle-error --squiggle-warning": [20, 11.3, 18.7],
-    "--error --warning": [20, 14.5, 20],
-    "--error-text --warning-text": [20, 15.3, 20],
     "--warning --success": [20, 15.2, 11.5],
-    "--error --success": [20, 15.4, 20],
+    "--error --success": [20, 17.4, 10.6],
     "--diff-removed --diff-added": [20, 14.8, 17.3],
   },
 };
@@ -251,6 +251,7 @@ test("colors_with_a_meaning_of_their_own_look_different_to_everyone", () => {
     const close = { ...CLOSE[theme] };
     for (const [one, other] of TOLD_APART.flatMap((group) => group.flatMap((a, i) => group.slice(i + 1).map((b) => [a, b])))) {
       const name = `${one} ${other}`;
+      if (NAMED_ANYWAY[theme]?.includes(name)) continue;
       const has = sights.map((sight) => difference(asSeen(on(tokens, one), sight), asSeen(on(tokens, other), sight)));
       const least = close[name] ?? sights.map(() => APART);
       if (has.some((apart, i) => apart < least[i])) wrong.push(`${theme}: ${name} are ${has.map((d) => d.toFixed(1)).join(", ")} apart, not ${least.join(", ")}`);

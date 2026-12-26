@@ -10,7 +10,7 @@
   import TagPill from "../row/TagPill.svelte";
   import TargetPopup from "../row/TargetPopup.svelte";
   import type { SettingsDraft } from "./draft.svelte";
-  import Note from "./Note.svelte";
+  import Note from "../shell/Note.svelte";
   import Prose from "./Prose.svelte";
   import { SIDES, sideTitle, TARGETS, targetsWords } from "./targets";
 

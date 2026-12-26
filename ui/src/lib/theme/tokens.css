@@ -207,8 +207,8 @@
     --warning: #7d5b07;
     --success: #1e6b46;
     --warning-text: #875700;
-    --error: #6f0000;
-    --error-text: #6f0000;
+    --error: #c11518;
+    --error-text: #c01919;
     --squiggle-error: #850014;
     --squiggle-warning: #865800;
     --squiggle-weak: #285fb3;
@@ -294,8 +294,8 @@
   --warning: #7d5b07;
   --success: #1e6b46;
   --warning-text: #875700;
-  --error: #6f0000;
-  --error-text: #6f0000;
+  --error: #c11518;
+  --error-text: #c01919;
   --squiggle-error: #850014;
   --squiggle-warning: #865800;
   --squiggle-weak: #285fb3;

@@ -720,7 +720,7 @@
     height: 11px;
   }
   .c.Error {
-    color: var(--squiggle-error);
+    color: var(--error);
   }
   .c.Warning {
     color: var(--squiggle-warning);
@@ -758,7 +758,7 @@
     height: 13px;
   }
   .s-Error {
-    color: var(--squiggle-error);
+    color: var(--error);
   }
   .s-Warning {
     color: var(--squiggle-warning);

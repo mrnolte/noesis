@@ -793,7 +793,7 @@
     gap: 4px;
     margin: 0 4px;
     padding: 0 4px;
-    border: 1px dashed var(--squiggle-error);
+    border: 1px dashed var(--error);
     border-radius: var(--radius-small);
     background: var(--bg-error);
     font-family: var(--font-ui);

@@ -9,6 +9,7 @@
   import { checkedInput } from "./checked.svelte";
   import { DialogAction } from "./dialogs.svelte";
   import Dialog from "./Dialog.svelte";
+  import Note from "./Note.svelte";
   import type { Workspace } from "./workspace.svelte";
   import { msg, t, worded } from "../i18n/i18n.svelte";
 
@@ -135,8 +136,8 @@
     <div class="path">
       {t("new-creates")} <span class="mono">{preview?.path ?? "…"}</span>
     </div>
-    {#if checked.renewed}<div class="chk">{t("dialog-make-changed")}</div>{/if}
-    {#each blockers as check, i (i)}<div class="chk">{worded(check.message)}</div>{/each}
+    {#if checked.renewed}<Note kind="warn" small>{t("dialog-make-changed")}</Note>{/if}
+    {#each blockers as check, i (i)}<Note kind="error" small>{worded(check.message)}</Note>{/each}
   </div>
   {#snippet footer()}
     <button type="button" class="btn" onclick={onclose}>{t("button-cancel")}</button>
@@ -202,9 +203,5 @@
   }
   .path .mono {
     color: var(--text-strong);
-  }
-  .chk {
-    font-size: var(--size-small);
-    color: var(--error-text);
   }
 </style>

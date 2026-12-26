@@ -156,7 +156,7 @@
     height: 13px;
   }
   .e .ic {
-    color: var(--squiggle-error);
+    color: var(--error);
   }
   .w .ic {
     color: var(--squiggle-warning);

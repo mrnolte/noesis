@@ -9,6 +9,7 @@
   import { checkedInput } from "./checked.svelte";
   import { DialogAction } from "./dialogs.svelte";
   import Dialog from "./Dialog.svelte";
+  import Note from "./Note.svelte";
   import type { Workspace } from "./workspace.svelte";
   import { fileName } from "../paths";
   import { around, GAP, t, worded } from "../i18n/i18n.svelte";
@@ -106,7 +107,7 @@
             >{/if}<span class="path">{fileName(info.path.path)}</span></button
         >
       {:else}
-        <div class="chk block">{t("pick-no-other")}</div>
+        <Note kind="error" small>{t("pick-no-other")}</Note>
       {/each}
     </div>
     {#if preview && preview.imports.length > 0 && to !== null}
@@ -122,9 +123,9 @@
     {/if}
     {#if preview}
       <div class="sum">{summary}</div>
-      {#if checked.renewed}<div class="chk">{t("dialog-move-changed")}</div>{/if}
+      {#if checked.renewed}<Note kind="warn" small>{t("dialog-move-changed")}</Note>{/if}
       {#each preview.checks as check, i (i)}
-        <div class="chk" class:block={check.blocker}>{worded(check.message)}</div>
+        <Note kind={check.blocker ? "error" : "warn"} small>{worded(check.message)}</Note>
       {/each}
       {#if preview.axioms.length > 0}
         <button type="button" class="more" aria-expanded={details} onclick={() => (details = !details)}>{details ? t("move-hide-axioms") : t("move-show-axioms")}</button>
@@ -137,7 +138,7 @@
         {/if}
       {/if}
     {:else if error}
-      <div class="chk block">{error}</div>
+      <Note kind="error" small>{error}</Note>
     {:else}
       <div class="sum muted">…</div>
     {/if}
@@ -222,13 +223,6 @@
   }
   .sum.muted {
     color: var(--text-faint);
-  }
-  .chk {
-    font-size: var(--size-small);
-    color: var(--warning-text);
-  }
-  .chk.block {
-    color: var(--error-text);
   }
   .more {
     align-self: flex-start;

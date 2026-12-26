@@ -10,7 +10,7 @@
   import type { Workspace } from "../shell/workspace.svelte";
   import Hit from "../tools/Hit.svelte";
   import type { SettingsDraft } from "./draft.svelte";
-  import Note from "./Note.svelte";
+  import Note from "../shell/Note.svelte";
   import Prose from "./Prose.svelte";
   import type { Suppression } from "./suppressed.svelte";
 

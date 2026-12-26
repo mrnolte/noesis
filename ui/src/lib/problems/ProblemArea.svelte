@@ -235,7 +235,7 @@
     letter-spacing: 0.04em;
   }
   .sev-Error {
-    color: var(--squiggle-error);
+    color: var(--error);
   }
   .sev-Warning {
     color: var(--squiggle-warning);
@@ -311,7 +311,7 @@
     gap: 6px;
   }
   .rm {
-    color: var(--squiggle-error);
+    color: var(--diff-removed);
   }
   .ad {
     color: var(--diff-added);

@@ -159,7 +159,7 @@ describe("New Entity", () => {
     document.querySelector<HTMLButtonElement>('button[aria-label="Target Ontology"]')!.click();
     flushSync();
     document.querySelectorAll<HTMLButtonElement>(".mopt")[1].click();
-    await until10(() => document.querySelector(".ne .block")?.textContent === "No namespace");
+    await until10(() => document.querySelector(".ne .note.error")?.textContent?.trim() === "No namespace");
     expect(field().value).toBe("");
     expect(tipOwner(field())?.getAttribute("data-tip")).not.toBe("http://e/mfg#Drill");
   });
@@ -437,14 +437,30 @@ describe("Move Axioms", () => {
       checks: [{ code: "ImportCycle", blocker: false, message: foreign(message) }],
     });
     pending[2].reply(preview(6, "latest"));
-    await until10(() => document.querySelector(".chk")?.textContent === "latest");
+    await until10(() => document.querySelector(".note")?.textContent?.trim() === "latest");
     // The answer to the first question comes last: it is older and not taken.
     pending[0].reply(preview(4, "oldest"));
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(document.querySelector(".chk")?.textContent).toBe("latest");
+    expect(document.querySelector(".note")?.textContent?.trim()).toBe("latest");
     [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Move")?.click();
     await until10(() => applied.length === 1);
     expect(applied[0]).toMatchObject({ to: 1, expected: 6 });
+  });
+
+  it("what_blocks_and_what_is_only_warned_of_have_signs_of_their_own", async () => {
+    mockIPC((cmd) =>
+      cmd === "preview_move"
+        ? ({
+            revision: 4, moved: [{ doc: 3, key: 7 }], removed: [], unchanged: [], axioms: [], imports: [],
+            checks: [{ code: "ImportCycle", blocker: true, message: foreign("blocks") }, { code: "ImportCycle", blocker: false, message: foreign("warns") }],
+          } satisfies MovePreview)
+        : null,
+    );
+    component = mountTest(MoveAxioms, { target: document.body, props: { ws: workspace(), ids: [{ doc: 3, key: 7 }], to: 1, onclose: () => {} } });
+    await until10(() => document.querySelectorAll(".note").length >= 2);
+    const signs = ["blocks", "warns"].map((text) => [...document.querySelectorAll(".note")].find((e) => e.textContent?.includes(text))?.querySelector("svg")?.innerHTML);
+    expect(signs.every(Boolean)).toBe(true);
+    expect(signs[0]).not.toBe(signs[1]);
   });
 
   /** The writer's refusal: the model changed since the preview. */
@@ -469,7 +485,7 @@ describe("Move Axioms", () => {
     let closed = false;
     component = mountTest(MoveAxioms, { target: document.body, props: { ws: w, ids: [{ doc: 3, key: 7 }], to: 1, onclose: () => (closed = true) } });
     const move = () => [...document.querySelectorAll<HTMLButtonElement>(".dlg-f .btn")].find((b) => b.textContent === "Move");
-    const says = (text: string) => [...document.querySelectorAll(".chk")].some((e) => e.textContent?.includes(text));
+    const says = (text: string) => [...document.querySelectorAll(".note")].some((e) => e.textContent?.includes(text));
     await until10(() => says("at 4"));
     move()?.click();
     await until10(() => says("at 5"));
@@ -706,7 +722,7 @@ describe("files of the Project tool window", () => {
     create()?.click();
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(create()?.disabled).toBe(true);
-    expect(document.querySelector(".chk")?.textContent).toBe("mods/taken.md exists already");
+    expect(document.querySelector(".note")?.textContent?.trim()).toBe("mods/taken.md exists already");
     expect(made).toEqual([]);
   });
 

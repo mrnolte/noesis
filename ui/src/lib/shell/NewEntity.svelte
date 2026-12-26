@@ -19,6 +19,7 @@
   import { checkedInput } from "./checked.svelte";
   import { DialogAction } from "./dialogs.svelte";
   import Dialog from "./Dialog.svelte";
+  import Note from "./Note.svelte";
   import PickPopup from "./PickPopup.svelte";
   import type { NewEntityContext, Workspace } from "./workspace.svelte";
   import { around, GAP, oneOf, t, worded } from "../i18n/i18n.svelte";
@@ -215,9 +216,9 @@
         {/if}
       </div>
     {/if}
-    {#if checked.renewed}<div class="chk">{t("dialog-make-changed")}</div>{/if}
-    {#each shownBlockers as check, i (i)}<div class="chk block">{worded(check.message)}</div>{/each}
-    {#each warnings as check, i (i)}<div class="chk">{worded(check.message)}</div>{/each}
+    {#if checked.renewed}<Note kind="warn" small>{t("dialog-make-changed")}</Note>{/if}
+    {#each shownBlockers as check, i (i)}<Note kind="error" small>{worded(check.message)}</Note>{/each}
+    {#each warnings as check, i (i)}<Note kind="warn" small>{worded(check.message)}</Note>{/each}
   </div>
   {#snippet footer()}
     <button type="button" class="btn" onclick={onclose}>{t("button-cancel")}</button>
@@ -366,12 +367,5 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-  }
-  .chk {
-    font-size: var(--size-small);
-    color: var(--warning-text);
-  }
-  .chk.block {
-    color: var(--error-text);
   }
 </style>

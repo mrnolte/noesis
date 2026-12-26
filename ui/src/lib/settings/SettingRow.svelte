@@ -13,7 +13,7 @@
   import { type SettingsDraft, valueText } from "./draft.svelte";
   import LayerSwitch from "./LayerSwitch.svelte";
   import ListSetting from "./ListSetting.svelte";
-  import Note from "./Note.svelte";
+  import Note from "../shell/Note.svelte";
   import Prose from "./Prose.svelte";
   import { problemText } from "./rules";
   import TargetsSetting from "./TargetsSetting.svelte";
